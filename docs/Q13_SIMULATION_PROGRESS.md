@@ -29,7 +29,7 @@ The pre-flight rulings of plan section 11 stand as decided:
 
 ## Task 1 — The package, the arithmetic and the guards
 
-**Status.** Done, in commit `4818c5b`. CI: pending.
+**Status.** Done, in commit `4818c5b`. CI run 46160697450 for `246d2e2` was green (check, contracts, postgres, browsers, alpha-local).
 
 **Scope.** The new package `@blink/mechanism-model` (`packages/mechanism-model`) has no dependency, does no I/O and exports its source.
 - `mulDiv` takes a mandatory `Floor` or `Ceil`. It is full precision, like OpenZeppelin's, and its operands, its divisor and its result are checked as uint256.
@@ -58,7 +58,7 @@ The pre-flight rulings of plan section 11 stand as decided:
 - `pnpm check`: 923 tests pass, and the typechecks and package boundaries pass.
 - `pnpm typecheck` and `pnpm check:boundaries` pass.
 - Plan section 11 ruling 1 applies: no `apps/*` or service code imports the package, so the web and service rows of the Definition of Done do not apply, and `pnpm check` is the covering command.
-- CI: pending. The CI run for the pushed commit has not been read yet.
+- CI run 46160697450 for `246d2e2` was green (check, contracts, postgres, browsers, alpha-local).
 
 **Review.** Three rounds, ending APPROVED, with no Critical or High finding.
 - The arithmetic was checked against an oracle that follows OpenZeppelin's semantics: 400,000 fuzzed `mulDiv` calls with no mismatch, and 50,000 `Rational` pairs.
@@ -73,7 +73,56 @@ The pre-flight rulings of plan section 11 stand as decided:
 
 ## Task 2 — The bounty engine, the exact engine and the first vectors
 
-Not started.
+**Status.** Done, in commit `7932066`. CI: pending.
+
+**Scope.**
+- `bounty.ts` implements the operations of spec 4.2.3 to 4.2.9: `openBounty`, `addEscrow`, `commit`, `reveal`, `closeWindow`, `releaseUnfilled`, `settle`, `claimForecast`, `claimEscrow` and `sweepResidue`, plus the 4.2.10 views.
+  - It is written once over a number algebra and instantiated twice: `IntegerAlgebra` (`mulDiv` and the checked helpers) and `ExactAlgebra` (`Rational`).
+  - The frozen `ROUNDING_SITES` table has 25 sites, and both engines enforce each site's direction. The I-23 shadow check runs inside the integer `mulDiv`.
+  - Actions are atomic over a draft, and roll back the ledger, the bound sink and the shadow counts.
+  - The clock is monotone: going backwards is the model error `ClockWentBackwards`.
+  - Views and events are detached frozen copies.
+  - The commitment must be 32 bytes of hex, and is compared lower-case.
+- `keccak.ts` is a pure keccak256 for the A-13 commitment.
+- The pure formulas of 4.3 and 4.10 are in `Formulas`.
+- The vectors are three JSON files from `worked_example.py`, `reconfirmed_examples.py` and `reopen_cashflow.py`. Each records the script path, its git blob hash, the command and the printed output, and a test re-hashes the scripts.
+- The tests are `tests/mechanism-model-vectors.test.ts`, `tests/mechanism-model-bounty.test.ts` and `tests/mechanism-model-rounding.test.ts`, with the shared `tests/mechanism-model-fixtures.ts`.
+
+**Departures from the plan and spec-silent choices.**
+- The files `keccak.ts` and `tests/mechanism-model-fixtures.ts` are not in the plan's list. The package may import no chain library, and Node's SHA3 is not Keccak.
+- `meanWad` rounds down, for display only.
+- The OQ-3 (b) step check is done without division.
+- The `openBounty` check order follows the spec; only the empty and uint64 checks on the first start come earlier.
+- A second sweep reverts `ResidueNotReady` ("already swept").
+- The model errors outside the spec's list are `ClockWentBackwards` and `MalformedCommitment`.
+- The clock is one per engine, across markets.
+- The plan's safe depth is corrected to 14.4 (14.37; the script rounds half up). The plan is updated in the same commit.
+
+**Verification**, with the pinned Node and pnpm:
+- The mechanism-model test files: 149 tests, 149 pass.
+- `pnpm typecheck` passes.
+- `pnpm check`: 1029 tests, 1029 pass, and the boundary check passes.
+- Plan section 11 ruling 1 applies: no `apps/*` or service code imports the package, so the web and service rows of the Definition of Done do not apply, and `pnpm check` is the covering command.
+- CI: pending. The CI run for the pushed commit has not been read yet.
+
+**Review.** A conformance review and an adversarial review, in three rounds, both ending APPROVED, with no Critical or High finding open.
+- Fixed during review:
+  - a clock going backwards let a deposit be refunded twice (High);
+  - the event and view aliasing;
+  - shadow counts on reverted actions;
+  - a throwing observer tearing an action apart;
+  - the commitment format;
+  - test gaps found by surviving mutants: the forfeit floor, the INVALID claim and sweep gating, and a fractional numeric case for each rounding site.
+- Evidence:
+  - about 75 mutants, with all survivors killed;
+  - a fuzz of up to 1,500 random bounties: conservation and the I-24 residue bound held, and the solvency guard never fired;
+  - the commitment matched viem on 0 to 600 bytes.
+
+**Known properties for later tasks.**
+- At rounding edges the integer and exact engines can revert differently: an `addEscrow` onto X = X_min can revert `InsufficientEscrow` in the integer engine only. Scenarios should keep escrow off the edge, or expect divergent reverts.
+- `IntegerAlgebra({ shadow: false })` exists. Tasks 3 and 6 keep the shadow check on, and assert that shadow checks were made.
+- Integer-against-exact drift grows with T, through the floored baseline (about 8,000 base units at T ≥ 2 in the fuzz). Bounding it is Task 3's trajectory work.
+- Harnesses advance one clock for all markets, and must not treat model errors as strategy reverts.
 
 ## Task 3 — The invariant checker, the scenario generator and the benchmark
 
@@ -113,4 +162,4 @@ Not started.
 
 ## State of the milestone
 
-The Q13 attack simulation is not complete. Task 1 is done (CI pending) and Tasks 2 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
+The Q13 attack simulation is not complete. Tasks 1 and 2 are done (Task 2's CI is pending) and Tasks 3 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
