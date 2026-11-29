@@ -1,0 +1,198 @@
+{
+  "script": "reopen_cashflow.py",
+  "scriptPath": "docs/superpowers/specs/2026-11-17-long-horizon-review/scripts/reopen_cashflow.py",
+  "scriptGitBlobSha": "2eedd0dc775581abaeb521a61c3045dd1bd54bd8",
+  "command": "python3 -I reopen_cashflow.py",
+  "commandCwd": "docs/superpowers/specs/2026-11-17-long-horizon-review/scripts",
+  "note": "Section 1 sponsor expected cost under the earlier rule 7, scenarios A to F. Comparison column for the sponsor-cost report, not a Mechanism R result.",
+  "printed": [
+    "== 1. Two-year question, sponsor money 10,000 unless stated. 'record' = the reviewer's model of the accepted design. ==",
+    "A public-info LLM, 5 rivals, edge 5pt, noise 3pt, yield-bearing",
+    "   record (fee 0.1% of stake, miss = whole stake): window-1 liquidity 1,053; own capital locked 2,000; expected revenue at FINAL +3.2 (PV +2.9, sd ~100); costs: inference+gas+registration 28.7, entry fees 2.0, carry 0.0, missed reveals 10.0 => expected net -37.8",
+    "   proposal, fee 0.02% of request            : window-1 liquidity 40,000; own capital locked 3,990; expected revenue at FINAL +121.6 (PV +110.3, sd ~3,800); costs: inference+gas+registration 28.7, entry fees 15.2, carry 0.0, missed reveals 41.8 => expected net +24.6",
+    "   proposal, fee 0.1% of request             : window-1 liquidity 40,000; own capital locked 3,990; expected revenue at FINAL +121.6 (PV +110.3, sd ~3,800); costs: inference+gas+registration 28.7, entry fees 76.0, carry 0.0, missed reveals 41.8 => expected net -36.2",
+    "   proposal, fee 0.02%, rivals over-request (contest, capped at B per identity): window-1 liquidity 40,000; own capital locked 3,990; expected revenue at FINAL +121.6 (PV +110.3, sd ~3,800); costs: inference+gas+registration 28.7, entry fees 76.0, carry 0.0, missed reveals 41.8 => expected net -36.2",
+    "   sponsor under the proposal: escrow 10,000, expected cost if all 5 forecasters are as described = 608.0 (the rest of the escrow returns at FINAL); worst case 10,000",
+    "B same, collateral bears no yield",
+    "   record (fee 0.1% of stake, miss = whole stake): window-1 liquidity 1,053; own capital locked 2,000; expected revenue at FINAL +3.2 (PV +2.9, sd ~100); costs: inference+gas+registration 28.7, entry fees 2.0, carry 152.8, missed reveals 10.0 => expected net -190.6",
+    "   proposal, fee 0.02% of request            : window-1 liquidity 40,000; own capital locked 3,990; expected revenue at FINAL +121.6 (PV +110.3, sd ~3,800); costs: inference+gas+registration 28.7, entry fees 15.2, carry 304.8, missed reveals 41.8 => expected net -280.2",
+    "   proposal, fee 0.1% of request             : window-1 liquidity 40,000; own capital locked 3,990; expected revenue at FINAL +121.6 (PV +110.3, sd ~3,800); costs: inference+gas+registration 28.7, entry fees 76.0, carry 304.8, missed reveals 41.8 => expected net -341.0",
+    "   proposal, fee 0.02%, rivals over-request (contest, capped at B per identity): window-1 liquidity 40,000; own capital locked 3,990; expected revenue at FINAL +121.6 (PV +110.3, sd ~3,800); costs: inference+gas+registration 28.7, entry fees 76.0, carry 304.8, missed reveals 41.8 => expected net -341.0",
+    "   sponsor under the proposal: escrow 10,000, expected cost if all 5 forecasters are as described = 608.0 (the rest of the escrow returns at FINAL); worst case 10,000",
+    "C public-info LLM, edge 4pt, noise 7pt",
+    "   record (fee 0.1% of stake, miss = whole stake): window-1 liquidity 1,053; own capital locked 2,000; expected revenue at FINAL -6.6 (PV -6.0, sd ~80); costs: inference+gas+registration 28.7, entry fees 2.0, carry 0.0, missed reveals 10.0 => expected net -46.7",
+    "   proposal, fee 0.02% of request            : window-1 liquidity 40,000; own capital locked 3,162; expected revenue at FINAL -250.8 (PV -227.5, sd ~3,040); costs: inference+gas+registration 28.7, entry fees 15.2, carry 0.0, missed reveals 32.8 => expected net -304.2",
+    "   proposal, fee 0.1% of request             : window-1 liquidity 40,000; own capital locked 3,162; expected revenue at FINAL -250.8 (PV -227.5, sd ~3,040); costs: inference+gas+registration 28.7, entry fees 76.0, carry 0.0, missed reveals 32.8 => expected net -365.0",
+    "   proposal, fee 0.02%, rivals over-request (contest, capped at B per identity): window-1 liquidity 40,000; own capital locked 3,162; expected revenue at FINAL -250.8 (PV -227.5, sd ~3,040); costs: inference+gas+registration 28.7, entry fees 15.2, carry 0.0, missed reveals 32.8 => expected net -304.2",
+    "   sponsor under the proposal: escrow 10,000, expected cost if all 5 forecasters are as described = -1,254.0 (the rest of the escrow returns at FINAL); worst case 10,000",
+    "D private data, edge 10pt, noise 2pt, 2 sharing",
+    "   record (fee 0.1% of stake, miss = whole stake): window-1 liquidity 1,053; own capital locked 5,000; expected revenue at FINAL +48.0 (PV +43.5, sd ~500); costs: inference+gas+registration 28.7, entry fees 5.0, carry 0.0, missed reveals 25.0 => expected net -15.2",
+    "   proposal, fee 0.02% of request            : window-1 liquidity 40,000; own capital locked 20,900; expected revenue at FINAL +1824.0 (PV +1654.4, sd ~19,000); costs: inference+gas+registration 28.7, entry fees 38.0, carry 0.0, missed reveals 228.0 => expected net +1359.7",
+    "   proposal, fee 0.1% of request             : window-1 liquidity 40,000; own capital locked 20,900; expected revenue at FINAL +1824.0 (PV +1654.4, sd ~19,000); costs: inference+gas+registration 28.7, entry fees 190.0, carry 0.0, missed reveals 228.0 => expected net +1207.7",
+    "   proposal, fee 0.02%, rivals over-request (contest, capped at B per identity): window-1 liquidity 40,000; own capital locked 20,900; expected revenue at FINAL +1824.0 (PV +1654.4, sd ~19,000); costs: inference+gas+registration 28.7, entry fees 76.0, carry 0.0, missed reveals 228.0 => expected net +1321.7",
+    "   sponsor under the proposal: escrow 10,000, expected cost if all 2 forecasters are as described = 3,648.0 (the rest of the escrow returns at FINAL); worst case 10,000",
+    "E private data, alone, sponsor 100,000",
+    "   record (fee 0.1% of stake, miss = whole stake): window-1 liquidity 10,526; own capital locked 100,000; expected revenue at FINAL +960.0 (PV +870.7, sd ~10,000); costs: inference+gas+registration 28.7, entry fees 100.0, carry 0.0, missed reveals 500.0 => expected net +242.0",
+    "   proposal, fee 0.02% of request            : window-1 liquidity 400,000; own capital locked 418,000; expected revenue at FINAL +36480.0 (PV +33088.4, sd ~380,000); costs: inference+gas+registration 28.7, entry fees 760.0, carry 0.0, missed reveals 4560.0 => expected net +27739.7",
+    "   proposal, fee 0.1% of request             : window-1 liquidity 400,000; own capital locked 418,000; expected revenue at FINAL +36480.0 (PV +33088.4, sd ~380,000); costs: inference+gas+registration 28.7, entry fees 3800.0, carry 0.0, missed reveals 4560.0 => expected net +24699.7",
+    "   sponsor under the proposal: escrow 100,000, expected cost if all 1 forecasters are as described = 36,480.0 (the rest of the escrow returns at FINAL); worst case 100,000",
+    "F creator-funded at the fee ceiling (12.5), alone",
+    "   record (fee 0.1% of stake, miss = whole stake): window-1 liquidity 1; own capital locked 12; expected revenue at FINAL +0.1 (PV +0.1, sd ~1); costs: inference+gas+registration 28.7, entry fees 0.0, carry 0.0, missed reveals 0.1 => expected net -28.7",
+    "   proposal, fee 0.02% of request            : window-1 liquidity 50; own capital locked 52; expected revenue at FINAL +4.6 (PV +4.1, sd ~48); costs: inference+gas+registration 28.7, entry fees 0.1, carry 0.0, missed reveals 0.6 => expected net -25.2",
+    "   proposal, fee 0.1% of request             : window-1 liquidity 50; own capital locked 52; expected revenue at FINAL +4.6 (PV +4.1, sd ~48); costs: inference+gas+registration 28.7, entry fees 0.5, carry 0.0, missed reveals 0.6 => expected net -25.6",
+    "   sponsor under the proposal: escrow 12, expected cost if all 1 forecasters are as described = 4.6 (the rest of the escrow returns at FINAL); worst case 12",
+    "flat liquidity instead of declining (scenario A, fee 0.02%):",
+    "   flat: window-1 liquidity 40,000; own capital locked 7,560; expected revenue at FINAL +230.4 (PV +209.0, sd ~7,200); costs: inference+gas+registration 28.7, entry fees 28.8, carry 0.0, missed reveals 79.2 => expected net +72.3",
+    "scenario A with a missed-reveal chance of 0.1% instead of 0.5% (anyone may submit the preimage):",
+    "   p_miss 0.1%: window-1 liquidity 40,000; own capital locked 3,990; expected revenue at FINAL +121.6 (PV +110.3, sd ~3,800); costs: inference+gas+registration 28.7, entry fees 15.2, carry 0.0, missed reveals 8.4 => expected net +58.0",
+    "",
+    "== 1b. risk: one question is one draw. expected net / sd, and the number of INDEPENDENT questions for expected total = 2 sd ==",
+    "  A public-info LLM, 5 rivals, edge 5pt, noise 3pt, yield-bearing: net/sd = 0.0065 -> 95,642 questions",
+    "  B same, collateral bears no yield: expected net is not positive",
+    "  C public-info LLM, edge 4pt, noise 7pt: expected net is not positive",
+    "  D private data, edge 10pt, noise 2pt, 2 sharing: net/sd = 0.0716 -> 782 questions",
+    "  E private data, alone, sponsor 100,000: net/sd = 0.0730 -> 751 questions",
+    "",
+    "== 1c. Kelly view per unit of collateral (b=0.5, report b+d, true probability b+d, no noise) ==",
+    "  edge 0.05: win +0.905 with prob 0.55, lose -1; expected return on collateral 4.8%; Kelly share of bankroll 5.3%; growth per question 0.126% of bankroll -> bankroll needed to cover 28.72 of fixed cost: 22,871",
+    "  edge 0.10: win +0.818 with prob 0.60, lose -1; expected return on collateral 9.1%; Kelly share of bankroll 11.1%; growth per question 0.509% of bankroll -> bankroll needed to cover 28.72 of fixed cost: 5,638",
+    "  edge 0.20: win +0.667 with prob 0.70, lose -1; expected return on collateral 16.7%; Kelly share of bankroll 25.0%; growth per question 2.160% of bankroll -> bankroll needed to cover 28.72 of fixed cost: 1,330",
+    "  same edge bought at a FIXED price 0.5 on an order book (for comparison): growth = 0.05: 0.501%, 0.10: 2.014%, 0.20: 8.228%",
+    "",
+    "== 2. identity: exposure e moved from b to p  ==  buying 2e(p-b) YES shares at the average price (b+p)/2 ==",
+    "  e=1000 b=0.5 p=0.6 y=1: scoring-rule payout +90.00; +200 shares at 0.550 pay +90.00",
+    "  e=1000 b=0.5 p=0.6 y=0: scoring-rule payout -110.00; +200 shares at 0.550 pay -110.00",
+    "  e=8000 b=0.5 p=0.55 y=1: scoring-rule payout +380.00; +800 shares at 0.525 pay +380.00",
+    "  e=8000 b=0.5 p=0.55 y=0: scoring-rule payout -420.00; +800 shares at 0.525 pay -420.00",
+    "  e=1000 b=0.7 p=0.4 y=1: scoring-rule payout -270.00; -600 shares at 0.550 pay -270.00",
+    "  e=1000 b=0.7 p=0.4 y=0: scoring-rule payout +330.00; -600 shares at 0.550 pay +330.00",
+    "",
+    "== 3. escrow per unit of window-1 liquidity, by the opening baseline b0 (= max(b0^2,(1-b0)^2)) ==",
+    "  b0=0.5: 0.2500, b0=0.3: 0.4900, b0=0.2: 0.6400, b0=0.1: 0.8100, b0=0.05: 0.9025",
+    "== 3b. what flipping the outcome is worth (liquidity 1000, honest forecasters moved the baseline b0 -> b1) ==",
+    "  0.5->0.6: forecasters get +90 if YES, -110 if NO. Sponsor's gain from choosing the outcome: record/'burn the losses' 90; 'losses return to the sponsor' 200; forecasters' own gain from choosing it 200; proposed bound counts 2*e*|p-b| = 200",
+    "  0.5->0.9: forecasters get +240 if YES, -560 if NO. Sponsor's gain from choosing the outcome: record/'burn the losses' 240; 'losses return to the sponsor' 800; forecasters' own gain from choosing it 800; proposed bound counts 2*e*|p-b| = 800",
+    "  0.2->0.05: forecasters get -262 if YES, +38 if NO. Sponsor's gain from choosing the outcome: record/'burn the losses' 38; 'losses return to the sponsor' 300; forecasters' own gain from choosing it 300; proposed bound counts 2*e*|p-b| = 300",
+    "",
+    "== 4. pinning (honest requests B at 0.7, baseline 0.5, B=1000): what the pinner pays under each fee base ==",
+    "  pin request 4xB: honest fill 20%, baseline -> 0.540; pinner pays: fee on stake/request at 0.2% = 8.0; fee on FILLED exposure at 0.2% = 1.60 (never more than 2); honest pays on request 2.0 vs on fill 0.40",
+    "  pin request 9xB: honest fill 10%, baseline -> 0.520; pinner pays: fee on stake/request at 0.2% = 18.0; fee on FILLED exposure at 0.2% = 1.80 (never more than 2); honest pays on request 2.0 vs on fill 0.20",
+    "  pin request 19xB: honest fill 5%, baseline -> 0.510; pinner pays: fee on stake/request at 0.2% = 38.0; fee on FILLED exposure at 0.2% = 1.90 (never more than 2); honest pays on request 2.0 vs on fill 0.10",
+    "  pin request 99xB: honest fill 1%, baseline -> 0.502; pinner pays: fee on stake/request at 0.2% = 198.0; fee on FILLED exposure at 0.2% = 1.98 (never more than 2); honest pays on request 2.0 vs on fill 0.02",
+    "== 4b. over-request contest: share of the forecasters' expected rent that ends up in fees = min((n-1)/n, n*phi/D) with the cap x<=B ==",
+    "  n=5 D=0.0016 phi=0.001: 80%   (without the per-identity cap: 80% whenever the window is over-subscribed)",
+    "  n=5 D=0.0016 phi=0.0002: 62%   (without the per-identity cap: 80% whenever the window is over-subscribed)",
+    "  n=5 D=0.0096 phi=0.0002: 10%   (without the per-identity cap: 80% whenever the window is over-subscribed)",
+    "  n=2 D=0.0096 phi=0.0002: 4%   (without the per-identity cap: 50% whenever the window is over-subscribed)",
+    "  n=10 D=0.0016 phi=0.0002: 90%   (without the per-identity cap: 90% whenever the window is over-subscribed)",
+    "  n=5 D=0.0016 phi=5e-05: 16%   (without the per-identity cap: 80% whenever the window is over-subscribed)",
+    "== 4c. smallest edge worth reporting when the fee is phi per unit of exposure: d > sqrt(phi) ==",
+    "  phi=5e-05: 0.7 points, phi=0.0002: 1.4 points, phi=0.001: 3.2 points, phi=0.002: 4.5 points",
+    "",
+    "== 5. Q19: what a temporary drag of delta is CERTAIN to cost (nobody else corrects) vs what it costs if rivals take the correction ==",
+    "  liquidity 1,000, next window lower by 56, fee 0.0002: drag 0.10: certain cost 1.0, contested cost 10; shares a maker can sell off the dragged baseline before the certain cost is covered: 14 (contested: 152)",
+    "  liquidity 1,000, next window lower by 56, fee 0.0002: drag 0.20: certain cost 2.6, contested cost 40; shares a maker can sell off the dragged baseline before the certain cost is covered: 16 (contested: 241)",
+    "  liquidity 40,000, next window lower by 2,222, fee 0.0002: drag 0.10: certain cost 38.2, contested cost 400; shares a maker can sell off the dragged baseline before the certain cost is covered: 579 (contested: 6,061)",
+    "  liquidity 40,000, next window lower by 2,222, fee 0.0002: drag 0.20: certain cost 104.9, contested cost 1,600; shares a maker can sell off the dragged baseline before the certain cost is covered: 632 (contested: 9,639)",
+    "  liquidity 40,000, next window lower by 2,222, fee 0.001: drag 0.10: certain cost 102.2, contested cost 400; shares a maker can sell off the dragged baseline before the certain cost is covered: 1,549 (contested: 6,061)",
+    "  liquidity 40,000, next window lower by 2,222, fee 0.001: drag 0.20: certain cost 168.9, contested cost 1,600; shares a maker can sell off the dragged baseline before the certain cost is covered: 1,017 (contested: 9,639)",
+    "  liquidity 40,000, next window lower by 0, fee 0.0002: drag 0.10: certain cost 16.0, contested cost 400; shares a maker can sell off the dragged baseline before the certain cost is covered: 242 (contested: 6,061)",
+    "  liquidity 40,000, next window lower by 0, fee 0.0002: drag 0.20: certain cost 16.0, contested cost 1,600; shares a maker can sell off the dragged baseline before the certain cost is covered: 96 (contested: 9,639)",
+    "",
+    "== 6. Q16: what a creator can fund from the fee share (cap 12.5-25 bUSD) ==",
+    "  recoverable 12.5: as escrow at b0=0.5 it buys liquidity 50; a lone forecaster with a 10-point edge earns 0.50 per window, with a 5-point edge 0.125; inference is assumed at 1.00",
+    "  recoverable 25.0: as escrow at b0=0.5 it buys liquidity 100; a lone forecaster with a 10-point edge earns 1.00 per window, with a 5-point edge 0.250; inference is assumed at 1.00",
+    "",
+    "== 7. Q21: power of 'arm 4 beats arm 2' (paired, 95% interval excludes zero); errors of the two arms share a common part ==",
+    "  arm-2 error sd 0.1, arm-4 error sd 0.05: true Brier gain +0.0070 = 3.7% of arm 2's Brier; N=50: 9% N=100: 16% N=300: 38% N=1000: 84% N=3000: 100%",
+    "  arm-2 error sd 0.14, arm-4 error sd 0.07: true Brier gain +0.0125 = 6.4% of arm 2's Brier; N=50: 12% N=100: 23% N=300: 60% N=1000: 98% N=3000: 100%",
+    "  arm-2 error sd 0.1, arm-4 error sd 0.1: true Brier gain +0.0000 = 0.0% of arm 2's Brier; N=50: 4% N=100: 2% N=300: 3% N=1000: 2% N=3000: 2%",
+    "  (the third row is the false-positive check: equal arms should pass about 2.5% of the time)"
+  ],
+  "scenarios": {
+    "A": {
+      "name": "public-info LLM, 5 rivals, edge 5pt, noise 3pt, yield-bearing",
+      "proposalFee0_02": {
+        "window1Liquidity": "40000",
+        "ownCapitalLocked": "3990",
+        "expectedRevenueAtFinal": "+121.6"
+      },
+      "sponsorUnderTheProposal": {
+        "escrow": "10000",
+        "forecasters": "5",
+        "expectedCost": "608.0",
+        "worstCase": "10000"
+      }
+    },
+    "B": {
+      "name": "same, collateral bears no yield",
+      "proposalFee0_02": {
+        "window1Liquidity": "40000",
+        "ownCapitalLocked": "3990",
+        "expectedRevenueAtFinal": "+121.6"
+      },
+      "sponsorUnderTheProposal": {
+        "escrow": "10000",
+        "forecasters": "5",
+        "expectedCost": "608.0",
+        "worstCase": "10000"
+      }
+    },
+    "C": {
+      "name": "public-info LLM, edge 4pt, noise 7pt",
+      "proposalFee0_02": {
+        "window1Liquidity": "40000",
+        "ownCapitalLocked": "3162",
+        "expectedRevenueAtFinal": "-250.8"
+      },
+      "sponsorUnderTheProposal": {
+        "escrow": "10000",
+        "forecasters": "5",
+        "expectedCost": "-1254.0",
+        "worstCase": "10000"
+      }
+    },
+    "D": {
+      "name": "private data, edge 10pt, noise 2pt, 2 sharing",
+      "proposalFee0_02": {
+        "window1Liquidity": "40000",
+        "ownCapitalLocked": "20900",
+        "expectedRevenueAtFinal": "+1824.0"
+      },
+      "sponsorUnderTheProposal": {
+        "escrow": "10000",
+        "forecasters": "2",
+        "expectedCost": "3648.0",
+        "worstCase": "10000"
+      }
+    },
+    "E": {
+      "name": "private data, alone, sponsor 100,000",
+      "proposalFee0_02": {
+        "window1Liquidity": "400000",
+        "ownCapitalLocked": "418000",
+        "expectedRevenueAtFinal": "+36480.0"
+      },
+      "sponsorUnderTheProposal": {
+        "escrow": "100000",
+        "forecasters": "1",
+        "expectedCost": "36480.0",
+        "worstCase": "100000"
+      }
+    },
+    "F": {
+      "name": "creator-funded at the fee ceiling (12.5), alone",
+      "proposalFee0_02": {
+        "window1Liquidity": "50",
+        "ownCapitalLocked": "52",
+        "expectedRevenueAtFinal": "+4.6"
+      },
+      "sponsorUnderTheProposal": {
+        "escrow": "12",
+        "forecasters": "1",
+        "expectedCost": "4.6",
+        "worstCase": "12"
+      }
+    }
+  }
+}

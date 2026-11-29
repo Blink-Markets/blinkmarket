@@ -1,0 +1,155 @@
+{
+  "script": "worked_example.py",
+  "scriptPath": "docs/superpowers/specs/2026-11-17-long-horizon-review/scripts/worked_example.py",
+  "scriptGitBlobSha": "4758233b675efa437f66807374fe7662b4cc294f",
+  "command": "python3 -I worked_example.py",
+  "commandCwd": "docs/superpowers/specs/2026-11-17-long-horizon-review/scripts",
+  "note": "Rain example. Amounts are shares rounded half up to cents by the script.",
+  "printed": [
+    "== The rain question: b0 30%, allowances 1,000 / 600 / 300 ==",
+    "  escrow X = 1,000 x max(0.30^2, 0.70^2) = 490.00",
+    "  window 1: allowance 1,000, requested 2,000, each filled at 50%, mean report 37.5%, baseline 30.0% -> 37.5%",
+    "  window 2: allowance 600, requested 600, each filled at 100%, mean report 60.0%, baseline 37.5% -> 60.0%",
+    "  window 3: allowance 300, requested 300, each filled at 100%, mean report 85.0%, baseline 60.0% -> 85.0%",
+    "  name  deposit  fee   filled  shares          lock    (first proposal)  returned  rain     no rain  own view",
+    "  A     232.50  1.00     500  100 YES at 0.3500    35.00  (  65.00)         197.50    +65.00    -35.00  5.00",
+    "  B     150.00  1.00     500   50 YES at 0.3250    16.25  (  33.75)         133.75    +33.75    -16.25  1.25",
+    "  C     225.00  0.60     600  270 YES at 0.4875   131.63  ( 138.38)          93.38   +138.38   -131.63  30.38",
+    "  D     135.00  0.30     300  150 YES at 0.7250   108.75  ( 108.75)          26.25    +41.25   -108.75  18.75",
+    "  entry fees 2.90; pool before settlement 492.90",
+    "  rain: forecasters +278.38; sponsor gets back 214.53 (first adopted rule: 214.53); burned 0.00",
+    "  no rain: forecasters -291.63; sponsor gets back 490.00 (first adopted rule: 784.53); burned 294.53",
+    "  security bound: shares counted = 570",
+    "  missed reveal: C forfeits the deposit on its filled part = 225.00",
+    "  if 85% is right: forecasters expect to net 189.98; sponsor expects to pay 234.15 (first adopted rule: 189.98); expected burned 44.18; share reaching forecasters 81%",
+    "",
+    "== Score per 100 units at a 30% baseline ==",
+    "  report 30%: rain +0.00, no rain +0.00",
+    "  report 40%: rain +13.00, no rain -7.00",
+    "  report 60%: rain +33.00, no rain -27.00",
+    "  report 15%: rain -23.25, no rain +6.75",
+    "",
+    "== Window 1 only: A reports 40%, B 35%, each requests the whole allowance; 37.5% taken as the truth ==",
+    "  setting      escrow    A own view  B own view  forecasters net  sponsor pays  burned   share  locks A / B",
+    "  30%, 1,000    490.00        5.00        1.25             3.00         36.28   33.28   8.3%  35.00 / 16.25",
+    "  50%, 1,000    250.00        5.00       11.25            13.00         66.72   53.72  19.5%  55.00 / 86.25",
+    "  50%, 4,000  1,000.00       20.00       45.00            52.00        266.88  214.88  19.5%  220.00 / 345.00",
+    "",
+    "== One forecaster at a 50% baseline who is right: the share of the sponsor's expected payment that reaches it ==",
+    "  edge 5 points: forecaster expects 2.50 per 1,000 units; sponsor expects to pay 26.13; share 9.6%",
+    "  edge 10 points: forecaster expects 10.00 per 1,000 units; sponsor expects to pay 54.00; share 18.5%",
+    "  edge 20 points: forecaster expects 40.00 per 1,000 units; sponsor expects to pay 112.00; share 35.7%"
+  ],
+  "rainExample": {
+    "escrow": "490.00",
+    "windows": [
+      {
+        "window": 1,
+        "allowance": "1000",
+        "requested": "2000",
+        "filledPercent": "50",
+        "meanReportPercent": "37.5",
+        "baselineFromPercent": "30.0",
+        "baselineToPercent": "37.5"
+      },
+      {
+        "window": 2,
+        "allowance": "600",
+        "requested": "600",
+        "filledPercent": "100",
+        "meanReportPercent": "60.0",
+        "baselineFromPercent": "37.5",
+        "baselineToPercent": "60.0"
+      },
+      {
+        "window": 3,
+        "allowance": "300",
+        "requested": "300",
+        "filledPercent": "100",
+        "meanReportPercent": "85.0",
+        "baselineFromPercent": "60.0",
+        "baselineToPercent": "85.0"
+      }
+    ],
+    "forecasters": {
+      "A": {
+        "deposit": "232.50",
+        "fee": "1.00",
+        "filled": "500",
+        "outcomeShares": "100",
+        "side": "YES",
+        "price": "0.3500",
+        "lock": "35.00",
+        "lockFirstProposal": "65.00",
+        "returned": "197.50",
+        "rain": "+65.00",
+        "noRain": "-35.00",
+        "ownView": "5.00"
+      },
+      "B": {
+        "deposit": "150.00",
+        "fee": "1.00",
+        "filled": "500",
+        "outcomeShares": "50",
+        "side": "YES",
+        "price": "0.3250",
+        "lock": "16.25",
+        "lockFirstProposal": "33.75",
+        "returned": "133.75",
+        "rain": "+33.75",
+        "noRain": "-16.25",
+        "ownView": "1.25"
+      },
+      "C": {
+        "deposit": "225.00",
+        "fee": "0.60",
+        "filled": "600",
+        "outcomeShares": "270",
+        "side": "YES",
+        "price": "0.4875",
+        "lock": "131.63",
+        "lockFirstProposal": "138.38",
+        "returned": "93.38",
+        "rain": "+138.38",
+        "noRain": "-131.63",
+        "ownView": "30.38"
+      },
+      "D": {
+        "deposit": "135.00",
+        "fee": "0.30",
+        "filled": "300",
+        "outcomeShares": "150",
+        "side": "YES",
+        "price": "0.7250",
+        "lock": "108.75",
+        "lockFirstProposal": "108.75",
+        "returned": "26.25",
+        "rain": "+41.25",
+        "noRain": "-108.75",
+        "ownView": "18.75"
+      }
+    },
+    "fees": "2.90",
+    "poolBeforeSettlement": "492.90",
+    "settlement": {
+      "YES": {
+        "forecastersNet": "+278.38",
+        "sponsorGetsBack": "214.53",
+        "burned": "0.00"
+      },
+      "NO": {
+        "forecastersNet": "-291.63",
+        "sponsorGetsBack": "490.00",
+        "burned": "294.53"
+      }
+    },
+    "securityBoundShares": "570",
+    "missedRevealForfeitC": "225.00",
+    "expectationAt85Percent": {
+      "forecastersNet": "189.98",
+      "sponsorPays": "234.15",
+      "burned": "44.18",
+      "sharePercent": "81"
+    }
+  }
+}

@@ -1,0 +1,132 @@
+{
+  "script": "reconfirmed_examples.py",
+  "scriptPath": "docs/superpowers/specs/2026-11-17-long-horizon-review/scripts/reconfirmed_examples.py",
+  "scriptGitBlobSha": "4d9080af2d93809d93bed70eb8d0f9b8e67b2076",
+  "command": "python3 -I reconfirmed_examples.py",
+  "commandCwd": "docs/superpowers/specs/2026-11-17-long-horizon-review/scripts",
+  "note": "Round 3 (Q19) and round 5 (Q7) numbers. Round 3 amounts are printed to the precision shown.",
+  "printed": [
+    "== Q9: a forecaster whose report p equals the true probability q = 0.55, baseline b = 0.5 ==",
+    "  baseline loss 0.2500; forecaster loss 0.2025 (YES) / 0.3025 (NO)",
+    "  relative score: +0.0475 if YES, -0.0525 if NO",
+    "  mean 0.0025, standard deviation 0.0497, sd / mean = 19.9",
+    "  questions for the mean to reach two standard errors: (2 x sd / mean)^2 = 1,584",
+    "  chance the total over 50 questions is positive: 0.6134",
+    "  chance the total over 1,600 questions is positive: 0.9763",
+    "",
+    "== Q9: free consensus dragged to c = 0.01; main identity reports 0.5, true probability 0.5 ==",
+    "  expected relative score per question against the free consensus: 0.2401",
+    "  that is 96.04 times the honest 5-point edge of 0.0025",
+    "",
+    "== Q16: what the creator can recover from fees, and what the escrow supports ==",
+    "  taker pays 1.0 per pair: creator recovers at most 10,000 x 1.0 x 1% x 25% = 25.00",
+    "  taker pays 0.5 per pair: creator recovers at most 10,000 x 0.5 x 1% x 25% = 12.50",
+    "  escrow 12.50 supports a first-window allowance of 12.50 / 0.25 = 50.00",
+    "  edge 10 points, whole allowance taken: expects 50 x 0.1^2 = 0.500 per window",
+    "  edge 5 points, whole allowance taken: expects 50 x 0.05^2 = 0.125 per window",
+    "",
+    "== Q10 (round 2): an unfunded question with three agents and four new identities ==",
+    "  four new identities cost 40 bUSD in registration fees plus 400 bUSD of refundable deposits",
+    "  plain mean of all seven: 28.6%",
+    "  median of all seven: 5%",
+    "  median of the three qualified agents: 60%",
+    "",
+    "== Q19 (round 3): drag the paid baseline, buy from a maker that quotes off it, drag it back ==",
+    "  allowance 1,000.0 in the first window and 944.4 in the second; drag 10 points",
+    "  window t:   M reports 40%, expected loss 10.000, entry fee 0.200",
+    "  window t+1: M reports 50%, expected gain 9.444, entry fee 0.189",
+    "  K sells YES at 0.43; M expects 0.0657 a share",
+    "  certain cost 0.9444; cost with a counterparty 10.2000",
+    "   14 shares (certain cost / gain per share): gain 0.92, after the certain cost -0.02",
+    "  136 shares (the review's safe depth): gain 8.94, after the certain cost +7.99",
+    "  500 shares (the cap per identity): gain 32.85, after the certain cost +31.91",
+    "  safe depth, the total across all makers that quote off the baseline: 0.9444 / 0.0657 = 14.4 shares",
+    "  smallest safe depth over drags of 4 to 40 points: 13.8 shares (at 12.6 points)",
+    "  first-window allowance 40,000: certain cost 37.78, safe depth 575 shares",
+    "  the proposals charge both entry fees at this window's allowance:",
+    "    allowance 1,000: certain cost 1.0",
+    "    allowance 40,000: certain cost 38.2",
+    "",
+    "== Q21 (round 4): which arms to compare, and what 100 questions can tell ==",
+    "  forecast p on a question whose true probability is 70%: expected error = (p - 0.7)^2 + 0.21",
+    "  arm 1: 12 points off -> expected error 0.2244",
+    "  arm 2: 7 points off -> expected error 0.2149",
+    "  arm 4: 5 points off -> expected error 0.2125",
+    "  arm 4 against arm 1: 5.3% better",
+    "  arm 2 against arm 1: 4.2% better",
+    "  arm 4 against arm 2: 1.1% better",
+    "  a perfect forecast against one 10 points off: 4.5% better",
+    "  a perfect forecast against one 15 points off: 9.7% better",
+    "  arm 4 is better (arm 2 is 10 points off, arm 4 5, errors correlated 0.5): true improvement 3.6% of arm 2's error 0.1864",
+    "      100 questions: typical interval -4.0% to +11.2%; improvement proven 15%; shelved by a gate 85%, by rule (c) 1%",
+    "      300 questions: typical interval -0.8% to +8.0%; improvement proven 36%; shelved by a gate 64%, by rule (c) 0%",
+    "    1,000 questions: typical interval +1.2% to +6.0%; improvement proven 84%; shelved by a gate 16%, by rule (c) 0%",
+    "  arm 4 is no better (arm 2 is 10 points off, arm 4 10, errors correlated 0.5): true improvement 0.0% of arm 2's error 0.1864",
+    "      100 questions: typical interval -8.8% to +8.8%; improvement proven 3%; shelved by a gate 97%, by rule (c) 6%",
+    "      300 questions: typical interval -5.1% to +5.1%; improvement proven 3%; shelved by a gate 97%, by rule (c) 12%",
+    "    1,000 questions: typical interval -2.8% to +2.8%; improvement proven 3%; shelved by a gate 97%, by rule (c) 28%",
+    "",
+    "== Q7 (round 5): what interest on collateral is worth on a two-year question ==",
+    "  one vault share after 2 years at 4%: 1.0816",
+    "  F reports the true probability 60% against a 50% baseline: expected payout 10.00, locked 110.00, entry fee 0.20",
+    "    the locked stake would earn 8.98 elsewhere; F keeps +0.82 without interest and +9.80 with collateral in vault shares",
+    "  F reports the true probability 55% against a 50% baseline: expected payout 2.50, locked 52.50, entry fee 0.20",
+    "    the locked stake would earn 4.28 elsewhere; F keeps -1.98 without interest and +2.30 with collateral in vault shares",
+    "  forgone interest as a share of the expected payout: 90%",
+    "  at 3.25% a year: forgone 7.27, F keeps +2.53 without interest",
+    "  at 3.50% a year: forgone 7.83, F keeps +1.97 without interest",
+    "  payouts in vault shares grow 8.2% in stablecoin terms over 2 years, and the jurors' stake does not: a market exactly at the security bound at creation is that much over it at resolution"
+  ],
+  "round3": {
+    "firstAllowance": "1000.0",
+    "secondAllowance": "944.4",
+    "dragPoints": "10",
+    "windowT": {
+      "expectedLoss": "10.000",
+      "entryFee": "0.200"
+    },
+    "windowT1": {
+      "expectedGain": "9.444",
+      "entryFee": "0.189"
+    },
+    "makerSellsYesAt": "0.43",
+    "expectedGainPerShare": "0.0657",
+    "certainCost": "0.9444",
+    "contestedCost": "10.2000",
+    "depth": {
+      "14": {
+        "label": "certain cost / gain per share",
+        "gain": "0.92",
+        "afterCertainCost": "-0.02"
+      },
+      "136": {
+        "label": "the review's safe depth",
+        "gain": "8.94",
+        "afterCertainCost": "+7.99"
+      },
+      "500": {
+        "label": "the cap per identity",
+        "gain": "32.85",
+        "afterCertainCost": "+31.91"
+      }
+    },
+    "safeDepth": {
+      "certainCost": "0.9444",
+      "gainPerShare": "0.0657",
+      "shares": "14.4"
+    },
+    "bestDrag": {
+      "safeDepth": "13.8",
+      "atPoints": "12.6"
+    },
+    "firstAllowance40000": {
+      "certainCost": "37.78",
+      "safeDepth": "575"
+    }
+  },
+  "round5": {
+    "years": "2",
+    "ratePercent": "4",
+    "sharePriceAfterTwoYears": "1.0816"
+  }
+}

@@ -213,7 +213,7 @@ The review scripts are the first vectors (spec 9.4, 9.2). A one-off run of each 
 | Rain example, main case (C reveals 60%) | `worked_example.py`; spec 3.3, 4.2.3 to 4.2.9 | X_min = 490.00 shares + 6,000 base units; b: 30% → 37.5% → 60% → 85%; A's lockFull 70.00, 162.50 back at reveal, 35.00 back at release; G, L, refund and burn at YES (back 214.525 + 6,000 base units, burn 0), NO (back X, burn 294.525) and INVALID (back X, 2.90 fees to the treasury); bound 150 + 270 + 150 = 570 |
 | Rain example, "Other rules" variant (C misses its reveal) | `worked_example.py`; spec 4.2.7 | C, alone with x = 600 = B in window 2, forfeits 225.00 and gets nothing back; R = 0 so the baseline stays 37.5% (rule 5) |
 | T-13a coalition | Section 11, ruling 5 | Sponsor with its own identity S′: +53.25 at NO and −150.225 at YES; an outsider with the same report: +59.775 at NO; the sponsor role adds −6.525 |
-| Round 3 | `reconfirmed_examples.py`; spec 4.10 | Certain cost 0.94, contested cost 10.20, safe depth 14.3 shares, +8.0 at 136 shares, +31.9 at 500; best drag 12.6 points with depth 13.8; 575 at B_1 = 40,000 |
+| Round 3 | `reconfirmed_examples.py`; spec 4.10 | Certain cost 0.94, contested cost 10.20, safe depth 14.4 shares (14.37; the script rounds half up), +8.0 at 136 shares, +31.9 at 500; best drag 12.6 points with depth 13.8; 575 at B_1 = 40,000 |
 | Round 5 | `reconfirmed_examples.py`; spec 4.3 | Price 1.0816 after two years at 4%; bound 570 shares worth 616.51; reserve 80, 40, 0 |
 | Cash flows | `reopen_cashflow.py` | Scenario A and D numbers 608 and 3,648, as a comparison column for section 6 (they are the earlier rule, not burning) |
 | Other spec worked numbers | spec 4.2.4 to 4.2.8, 4.3 | b′ = 37.5% and 60%; forfeit 62.5% at R = 600, x = 1,000, B = 1,000; cap 40,000 against 80,000 per identity (OQ-16); INVALID worth 275.475 to sponsor S |
@@ -576,7 +576,7 @@ Same as the direction-1 plan's: run the task's verification and the review, the 
 
 **Files:** `packages/mechanism-model/src/bound.ts`, `maker.ts`, `resolution.ts`, `credit.ts`, `q19.ts`; `tests/mechanism-model-bound.test.ts`, `-maker.test.ts`, `-resolution.test.ts`, `-credit.test.ts`, `-q19.test.ts`.
 
-- [ ] Failing tests: round 3 (certain cost 0.94, contested 10.20, safe depth 14.3, +8.0, +31.9), round 5 (price 1.0816, 616.51, 80/40/0), the window cap example (40,000 against 80,000), the quorum rounds and the slash of section 2.7, and the credit score example (0.13 and −0.07).
+- [ ] Failing tests: round 3 (certain cost 0.94, contested 10.20, safe depth 14.4 (14.37; the script rounds half up), +8.0, +31.9), round 5 (price 1.0816, 616.51, 80/40/0), the window cap example (40,000 against 80,000), the quorum rounds and the slash of section 2.7, and the credit score example (0.13 and −0.07).
 - [ ] Implement the layers; each file's header says "stylised" and cites the spec section it copies.
 - **Verify:** the five test files, `pnpm typecheck`, `pnpm check`. **CI job:** check.
 
@@ -600,7 +600,7 @@ Same as the direction-1 plan's: run the task's verification and the review, the 
 
 **Files:** `scripts/q13/sweeps.ts`, `scripts/q13/oq-measurements.ts`, `scripts/q13/sponsor-cost.ts`; `tests/q13-sweeps.test.ts`, `tests/q13-sponsor-cost.test.ts`.
 
-- [ ] Failing tests: the picking rules of section 5 on small synthetic curves (including the 14.3-share and 9-share safe-depth example); the sponsor-cost formula against the rain example (275.475 at YES, 0 at NO, expected 234.15 at q = 85%) and against the scenarios A and D of `reopen_cashflow.py` as the comparison column.
+- [ ] Failing tests: the picking rules of section 5 on small synthetic curves (including the 14.4-share (14.37; the script rounds half up) and 9-share safe-depth example); the sponsor-cost formula against the rain example (275.475 at YES, 0 at NO, expected 234.15 at q = 85%) and against the scenarios A and D of `reopen_cashflow.py` as the comparison column.
 - [ ] Implement the sweeps, the OQ measurement procedures of section 7 and the sponsor-cost report. Read the reference agents' polling interval for the commit-phase rule from their configuration and record the value found.
 - **Verify:** the test files, `pnpm check`. **CI job:** check.
 
