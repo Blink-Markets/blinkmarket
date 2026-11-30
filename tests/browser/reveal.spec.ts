@@ -11,6 +11,11 @@ for (const route of ["/", "/how-it-works"]) {
       fallback: document.documentElement.classList.contains("reveal-fallback"),
       total: document.querySelectorAll("[data-reveal]").length,
       hidden: Array.from(document.querySelectorAll("[data-reveal]"))
+        // Elements that are not rendered at all (display: none — e.g. the
+        // intentionally collapsed advantages on mobile) never intersect, so
+        // the fallback reveal never marks them visible; they are out of
+        // scope for this check, which covers displayed reveal content.
+        .filter((el) => getComputedStyle(el).display !== "none")
         .filter((el) => Number(getComputedStyle(el).opacity) < 0.99)
         .map((el) => `${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""}`),
     }));

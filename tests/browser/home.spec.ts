@@ -107,8 +107,14 @@ test("with reduced motion the video waits for the viewer", async ({ page }) => {
   expect(await mediaCalls(page)).toEqual([]);
 });
 
-test("the advantages continue the home page and /advantages is gone", async ({ page }) => {
+test("the advantages continue the home page and /advantages is gone", async ({ page }, info) => {
   await page.goto("./");
+  if (info.project.name.endsWith("-mobile")) {
+    // On mobile the advantages from the fifth onward start collapsed behind
+    // the show-all toggle; role locators cannot reach links inside the
+    // display:none articles, so expand the section before asserting.
+    await page.getByRole("button", { name: `Show all ${advantages.length} advantages` }).click();
+  }
   const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Checkable results, bounded risk" }) });
   await expect(section.locator("article h3")).toHaveText(advantages.map((a) => a.title));
   for (const a of advantages) await expect(section.locator(`article#${a.id}`).getByRole("link", { name: "Read more →" })).toHaveAttribute("href", new RegExp(`${a.docs}/?$`));
@@ -127,6 +133,8 @@ test("on mobile the advantages start collapsed behind a show-all button and the 
   const toggle = page.getByRole("button", { name: `Show all ${advantages.length} advantages` });
   await expect(toggle).toBeVisible();
   await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  // The click renames the button to "Show fewer advantages", so the `toggle`
+  // locator no longer resolves; assert aria-expanded via a stable locator.
+  await expect(page.locator("section#why-blink button[aria-expanded]")).toHaveAttribute("aria-expanded", "true");
   await expect(articles.nth(4)).toBeVisible();
 });
