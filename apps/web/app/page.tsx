@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Aperture } from "../components/home/Aperture";
+import { AdvantagesToggle } from "../components/home/AdvantagesToggle";
 import { IntroVideo } from "../components/home/IntroVideo";
 import { Hero } from "../components/home/Hero";
 import { TrailSvg } from "../components/illustrations/Trail";
@@ -38,7 +39,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="container section">
+      <section id="why-blink" className="container section">
         <span className="eyebrow">Why Blink</span>
         <h2>Checkable results, bounded risk</h2>
         <div className={styles.advantages}>
@@ -50,6 +51,7 @@ export default function Home() {
             </article>
           ))}
         </div>
+        <AdvantagesToggle total={advantages.length} />
       </section>
 
       <section className="container section">

@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
 import styles from "./SiteHeader.module.css";
 
@@ -8,6 +11,7 @@ const links = [
 ];
 
 export function SiteHeader() {
+  const [open, setOpen] = useState(false);
   return (
     <header className={`container ${styles.header}`}>
       <Link href="/" className={styles.wordmark} aria-label="Blink home">
@@ -20,11 +24,20 @@ export function SiteHeader() {
         </svg>
         <span>Blink</span>
       </Link>
-      <nav aria-label="Primary" className={styles.nav}>
+      <button
+        type="button"
+        className={styles.menuButton}
+        aria-expanded={open}
+        aria-controls="primary-nav"
+        onClick={() => setOpen((value) => !value)}
+      >
+        Menu
+      </button>
+      <nav id="primary-nav" aria-label="Primary" className={styles.nav} data-open={open ? "true" : undefined}>
         {links.map((l) => (
-          <Link key={l.href} href={l.href}>{l.label}</Link>
+          <Link key={l.href} href={l.href} onClick={() => setOpen(false)}>{l.label}</Link>
         ))}
-        <a href="https://github.com/Blink-Markets/blinkmarket">GitHub</a>
+        <a href="https://github.com/Blink-Markets/blinkmarket" onClick={() => setOpen(false)}>GitHub</a>
       </nav>
     </header>
   );

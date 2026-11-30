@@ -1,0 +1,20 @@
+.toggle { display: none; }
+
+@media (max-width: 760px) {
+  .toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    margin-top: 32px;
+    padding: 11px 20px;
+    border: 1px solid var(--cobalt);
+    background: var(--paper);
+    color: var(--cobalt);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+}

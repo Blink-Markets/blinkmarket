@@ -16,6 +16,10 @@
 .copy { position: relative; z-index: 1; width: fit-content; max-width: 100%; }
 .lede { max-width: 36ch; margin-top: clamp(28px, 4vw, 48px); font-size: clamp(18px, 1.6vw, 21px); }
 .status { margin-top: 16px; color: var(--cobalt); }
+.ctaRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 24px; }
+.ctaPrimary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 11px 20px; background: var(--cobalt); color: var(--paper); font-weight: 600; text-decoration: none; }
+.ctaPrimary:hover { text-decoration: underline; text-underline-offset: 4px; }
+.ctaSecondary { display: inline-flex; align-items: center; min-height: 44px; padding: 11px 4px; color: var(--cobalt); font-weight: 600; text-underline-offset: 4px; }
 
 .trailSvg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 0; }
 .trailSvg:not([data-ready]) { visibility: hidden; }
@@ -27,6 +31,9 @@
 .node figcaption { margin-top: 4px; color: var(--ink-soft); }
 
 @media (max-width: 640px) {
+  .hero { padding-block: 32px 40px; }
+  .headline { font-size: clamp(44px, 11.5vw, 176px); }
+  .lede { margin-top: 20px; }
   .band { aspect-ratio: 400 / 460; }
   .node { left: var(--mx); top: var(--my); width: 36%; }
 }

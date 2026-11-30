@@ -22,3 +22,10 @@
   .state { grid-area: s; text-align: right; }
   .updated { grid-area: u; }
 }
+
+@media (max-width: 640px) {
+  /* One meta row on small phones: Mode, State and Updated sit side by side. */
+  .row { grid-template-columns: auto 1fr auto; grid-template-areas: "q q q" "f f f" "m s u"; gap: 10px 16px; padding-block: 16px; }
+  .state { text-align: center; }
+  .updated { text-align: right; }
+}

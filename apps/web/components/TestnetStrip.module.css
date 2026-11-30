@@ -1,0 +1,5 @@
+.strip { background: var(--cobalt); color: var(--paper); padding: 8px var(--gutter); text-align: center; }
+
+@media (max-width: 760px) {
+  .strip { padding-block: 6px; line-height: 1.4; }
+}

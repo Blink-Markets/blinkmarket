@@ -114,3 +114,19 @@ test("the advantages continue the home page and /advantages is gone", async ({ p
   for (const a of advantages) await expect(section.locator(`article#${a.id}`).getByRole("link", { name: "Read more →" })).toHaveAttribute("href", new RegExp(`${a.docs}/?$`));
   expect((await page.goto("./advantages"))?.status()).toBe(404);
 });
+
+test("on mobile the advantages start collapsed behind a show-all button and the hero CTA shows", async ({ page }, info) => {
+  test.skip(!info.project.name.endsWith("-mobile"), "375px projects only");
+  await page.goto("./");
+  await expect(page.getByRole("link", { name: "Browse sample markets" })).toBeVisible();
+  const section = page.locator("section#why-blink");
+  const articles = section.locator("article");
+  await expect(articles).toHaveCount(advantages.length);
+  await expect(articles.nth(3)).toBeVisible();
+  await expect(articles.nth(4)).toBeHidden();
+  const toggle = page.getByRole("button", { name: `Show all ${advantages.length} advantages` });
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(articles.nth(4)).toBeVisible();
+});

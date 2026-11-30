@@ -9,10 +9,15 @@ test("docs sidebar details is collapsible on mobile", async ({ page }, info) => 
   await expect(details).toHaveJSProperty("open", true);
 });
 
-test("nav links visible at desktop and mobile widths", async ({ page }) => {
+test("nav links visible at desktop and mobile widths", async ({ page }, info) => {
   await page.goto("./");
   const nav = page.getByRole("navigation", { name: "Primary" });
   await expect(nav.getByRole("link", { name: "Advantages" })).toHaveCount(0);
+  if (info.project.name.endsWith("-mobile")) {
+    // On mobile the nav sits behind the Menu button until it is tapped.
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(page.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "true");
+  }
   for (const name of ["Markets", "How it works", "Docs"]) {
     await expect(nav.getByRole("link", { name })).toBeVisible();
   }

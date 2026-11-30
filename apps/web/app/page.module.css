@@ -29,5 +29,12 @@
   .pillars { grid-template-columns: 1fr; }
   .advantages { grid-template-columns: 1fr; }
   .advantage:nth-child(n) { grid-column: auto; }
-  .steps { grid-template-columns: 1fr 1fr; }
+  /* Collapsed by default on mobile: only the first four advantages show until
+     the section is expanded via the AdvantagesToggle (data-expanded="true"). */
+  :global(#why-blink):not([data-expanded="true"]) .advantages > :nth-child(n+5) { display: none; }
+  /* The Loop becomes a single-column vertical timeline on mobile. */
+  .loopTrail { display: none; }
+  .steps { grid-template-columns: 1fr; gap: 0; margin-top: 0; border-left: 2px solid var(--terracotta); }
+  .steps li { grid-template-columns: 3ch 1fr; align-items: baseline; gap: 6px 14px; padding-block: 14px; padding-left: 18px; }
+  .code { font-size: 12.5px; padding: 16px; }
 }

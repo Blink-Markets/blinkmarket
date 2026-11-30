@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import Link from "next/link";
 import { Evidence } from "../illustrations/Evidence";
 import { Forecast } from "../illustrations/Forecast";
 import { Quote } from "../illustrations/Quote";
@@ -41,6 +42,10 @@ export function Hero({ people, agents }: { people: string; agents: string }) {
           <p className={styles.lede}>{people}</p>
           <p className={styles.lede}>{agents}</p>
           <p className={`mono ${styles.status}`}>Base Sepolia testnet · No trading here</p>
+          <div className={styles.ctaRow}>
+            <Link href="/markets" className={styles.ctaPrimary}>Browse sample markets</Link>
+            <Link href="/how-it-works" className={styles.ctaSecondary}>How it works</Link>
+          </div>
         </div>
         <div className={styles.band} data-trail-band="">
           {nodes.map(({ label, Art, x, y, mx, my }, n) => (

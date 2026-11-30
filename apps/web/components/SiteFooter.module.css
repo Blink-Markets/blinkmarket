@@ -55,6 +55,10 @@
   .footTop { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .brand { grid-column: 1 / -1; }
 }
-@media (max-width: 420px) {
-  .footTop { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 640px) {
+  /* Keep two link columns even on small phones (brand stays full-width above
+     them); a single column made the footer far too long. */
+  .footTop { gap: 28px 20px; padding-block: 40px 28px; }
+  .col ul { gap: 4px; }
+  .col a { display: inline-block; padding-block: 6px; }
 }
