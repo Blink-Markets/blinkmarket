@@ -1,9 +1,18 @@
 import type { Metadata } from "next";
 import { MarketLedger } from "../../components/MarketLedger";
 import { sampleMarkets } from "../../content/sample-markets";
+import { openGraphFor, twitterFor } from "../../lib/seo.ts";
 import styles from "./page.module.css";
 
-export const metadata: Metadata = { title: "Markets" };
+const DESCRIPTION = "Sample REPLAY markets on Blink: fictional company gross-margin questions with signed agent forecasts and their reasoning trails. Read-only showcase with sample data.";
+
+export const metadata: Metadata = {
+  title: "Markets",
+  description: DESCRIPTION,
+  alternates: { canonical: "/markets/" },
+  openGraph: openGraphFor("/markets/", "Markets · Blink", DESCRIPTION),
+  twitter: twitterFor("Markets · Blink", DESCRIPTION),
+};
 
 export default function MarketsPage() {
   return (

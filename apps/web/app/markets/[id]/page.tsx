@@ -6,6 +6,7 @@ import { EvidenceChanges } from "../../../components/markets/EvidenceChanges";
 import { ForecastChart } from "../../../components/markets/ForecastChart";
 import { FreshnessLine } from "../../../components/markets/FreshnessLine";
 import { sampleFreshness } from "../../../content/sample-freshness";
+import { openGraphFor, twitterFor } from "../../../lib/seo.ts";
 import {
   findMarket,
   formatBpsPercent,
@@ -29,10 +30,28 @@ export function generateStaticParams() {
 
 type Props = { params: Promise<{ id: string }> };
 
+// Titles carry the market question, cut at a word boundary so the "%s · Blink" template stays readable.
+function titleFromQuestion(question: string): string {
+  if (question.length <= 72) return question;
+  const cut = question.slice(0, 70);
+  return `${cut.slice(0, cut.lastIndexOf(" "))}…`;
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
   const m = findMarket(id);
-  return { title: m ? `${m.id} · Markets` : "Markets" };
+  if (!m) return { title: "Markets" };
+  const question = marketQuestion(m);
+  const title = titleFromQuestion(question);
+  const description = `${question} — sample REPLAY market on Blink: forecast ${formatBpsPercent(m.forecastBps)} YES, state ${stateLabel(m)}.`;
+  const url = `/markets/${m.id}/`;
+  return {
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: openGraphFor(url, `${title} · Blink`, description),
+    twitter: twitterFor(`${title} · Blink`, description),
+  };
 }
 
 const visibilityNames: Record<EvidenceVisibility, string> = { PUBLIC: "Public", EXCERPT: "Excerpt" };

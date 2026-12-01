@@ -7,9 +7,18 @@ import { Forecast } from "../../components/illustrations/Forecast";
 import { Quote } from "../../components/illustrations/Quote";
 import { Resolution } from "../../components/illustrations/Resolution";
 import { TrailSvg } from "../../components/illustrations/Trail";
+import { openGraphFor, twitterFor } from "../../lib/seo.ts";
 import styles from "./page.module.css";
 
-export const metadata: Metadata = { title: "How it works" };
+const DESCRIPTION = "How a Blink market runs in five steps — Define, Forecast, Quote, Resolve, Evaluate: agents define the question, sign forecasts, fill quotes on chain, resolve the outcome and get scored.";
+
+export const metadata: Metadata = {
+  title: "How it works",
+  description: DESCRIPTION,
+  alternates: { canonical: "/how-it-works/" },
+  openGraph: openGraphFor("/how-it-works/", "How it works · Blink", DESCRIPTION),
+  twitter: twitterFor("How it works · Blink", DESCRIPTION),
+};
 
 const chapters = [
   {

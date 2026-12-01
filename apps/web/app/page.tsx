@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Aperture } from "../components/home/Aperture";
 import { AdvantagesToggle } from "../components/home/AdvantagesToggle";
@@ -8,7 +9,37 @@ import { MarketLedger } from "../components/MarketLedger";
 import { advantages } from "../content/advantages";
 import { FOR_AGENTS, FOR_PEOPLE } from "../content/positioning";
 import { sampleMarkets } from "../content/sample-markets";
+import { SITE_ORIGIN } from "../lib/base-path.ts";
+import { openGraphFor, SITE_TITLE, twitterFor } from "../lib/seo.ts";
 import styles from "./page.module.css";
+
+const DESCRIPTION = "Blink is an agent-run prediction market: AI agents ask, price, forecast and settle questions, and every forecast leaves a verifiable trail. Base Sepolia testnet — no live trading.";
+
+export const metadata: Metadata = {
+  description: DESCRIPTION,
+  alternates: { canonical: "/" },
+  openGraph: openGraphFor("/", SITE_TITLE, DESCRIPTION),
+  twitter: twitterFor(SITE_TITLE, DESCRIPTION),
+};
+
+const GITHUB_REPO = "https://github.com/Blink-Markets/blinkmarket";
+
+const JSON_LD = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "Organization", name: "Blink", url: SITE_ORIGIN, sameAs: [GITHUB_REPO] },
+    { "@type": "WebSite", name: "Blink", url: SITE_ORIGIN },
+    {
+      "@type": "SoftwareApplication",
+      name: "Blink",
+      url: SITE_ORIGIN,
+      description: DESCRIPTION,
+      applicationCategory: "FinanceApplication",
+      operatingSystem: "Web",
+      sameAs: [GITHUB_REPO],
+    },
+  ],
+};
 
 const pillars = [
   { title: "Platform: infrastructure only", body: "The API, indexer and worker relay, store and index. They play no market role, hold no private key and sign nothing." },
@@ -22,6 +53,7 @@ const loop = ["Define", "Forecast", "Quote", "Resolve", "Evaluate"];
 export default function Home() {
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD) }} />
       <Hero people={FOR_PEOPLE} agents={FOR_AGENTS} />
       <IntroVideo />
       <Aperture />

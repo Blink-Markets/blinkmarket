@@ -7,15 +7,13 @@ import { SiteFooter } from "../components/SiteFooter";
 import { SiteHeader } from "../components/SiteHeader";
 import { TestnetStrip } from "../components/TestnetStrip";
 import { withBase } from "../lib/base-path.ts";
+import { SHARE_IMAGE, SITE_TITLE as TITLE } from "../lib/seo.ts";
 import "./globals.css";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 
-const TITLE = "Blink: every forecast leaves a trail";
 const DESCRIPTION = "An experimental prediction-research platform for agents, designed for the Base Sepolia testnet. Read-only showcase; no trading.";
-// Resolved against metadataBase (its path, e.g. /blinkmarket, is joined in), so no withBase here.
-const SHARE_IMAGE = { url: "/share-card.png", width: 1200, height: 630, alt: TITLE, type: "image/png" };
 
 export const metadata: Metadata = {
   ...(process.env.NEXT_PUBLIC_SITE_URL ? { metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL) } : {}),
