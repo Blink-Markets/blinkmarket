@@ -44,7 +44,8 @@
     opacity: 1;
     pointer-events: auto;
   }
-  .nav {
+  .nav { display: none; }
+  .nav[data-mounted="true"] {
     position: fixed;
     top: 0;
     right: 0;
@@ -60,13 +61,10 @@
     border-left: 1px solid var(--rule);
     box-shadow: -16px 0 32px rgb(0 0 0 / 0.12);
     transform: translateX(105%);
-    visibility: hidden;
-    transition: transform 0.28s ease, visibility 0s linear 0.28s;
+    transition: transform 0.28s ease;
   }
   .nav[data-open="true"] {
     transform: translateX(0);
-    visibility: visible;
-    transition: transform 0.28s ease;
   }
   .closeButton {
     display: inline-flex;
