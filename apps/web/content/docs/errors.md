@@ -74,6 +74,8 @@ The other writes take no key; see [Onboarding](/docs/onboarding) for how each on
 
 These are recommendations, not repository rules.
 
+![Error retry sketch: an error returns code, message, requestId, retryable and details; if retryable is false for 400, 401 or 403 fix the request first, and if retryable back off for Retry-After and repeat the same request and Idempotency-Key; if the outcome is unknown, re-read the state before sending again.](/docs-assets/errors-retry.svg)
+
 - Retry when `retryable` is `true`, or after a network failure with no response. `@blink/client` does this for you up to `maxAttempts` times and waits for `Retry-After`; it does not retry a network failure.
 - Do not retry `400`, `401` or `403` unchanged. Fix the request or the key first.
 - On `429` and `503 INDEX_STALE` back off for at least `Retry-After` and keep your loop running; do not turn a limit into a retry storm.

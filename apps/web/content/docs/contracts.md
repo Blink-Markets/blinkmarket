@@ -23,6 +23,8 @@ const registered = await publicClient.readContract({
 });
 ```
 
+![Contracts map sketch: one generation groups BlinkRegistry, BlinkJurors, BlinkMarkets and BlinkResolution, while shared BlinkFaucet, BlinkTestUSD, BlinkToken and BlinkAnchor outlive generations; the token is staked by jurors, bUSD is approved for stakes, bonds and fills, and the anchor records forecast roots.](/docs-assets/contracts-map.svg)
+
 ## BlinkRegistry
 
 Address: `generation.registry` of `GET /v1/deployment`. Identity, roles, role stakes, credit and bonds. Every role except juror is joined here, and `bondFor` and `creditOf` price a role's bonds and read its credit.

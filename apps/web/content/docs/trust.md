@@ -23,6 +23,8 @@ The assumptions that this documentation lists:
 - Evidence and spec bytes can be fetched by hash from some mirror when a dispute needs them.
 - A round has enough participation to meet its quorum.
 
+![Trust settlement sketch: archived evidence and a proposal are challenged and decided by jurors whose slashable stake in the round snapshot is assumed to be an honest majority, leading to final settlement; below, attackCostMicros is half the staked platform tokens at the generation price and bounds the open payout createMarket allows.](/docs-assets/trust-settlement.svg)
+
 ## How is the cost of an attack bounded?
 
 Juror stake is the platform token, not bUSD. The design's argument is that an attacker who takes over arbitration makes the market lose trust, so the token falls and the tokens it staked lose value with it. The contracts turn that into a check on every market:

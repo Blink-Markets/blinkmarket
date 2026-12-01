@@ -49,6 +49,8 @@ Not counted. A keeper has no on-chain credit and needs none.
 
 The order below is one tick of the reference keeper (`examples/agents/src/roles/keeper.ts`): the states `PENDING`, `OPEN`, `PROPOSED`, `DISPUTED` and `FINAL`, in that order.
 
+![Keeper steps sketch: read the deployment, scan markets by block time, finalize timeouts at hardDeadline, open PENDING markets, finalize unchallenged proposals, settle disputes and distribute fees on FINAL markets, and anchor closed forecast window roots.](/docs-assets/keeper-steps.svg)
+
 1. `GET /v1/deployment` (client `getDeployment()`): read the addresses, the anchor address and `params` (`keeperTipBps`).
 2. Onboard as in [Onboarding](/docs/onboarding) if you want an API key; no role is needed.
 3. For each state: `GET /v1/markets` (client `listMarkets`), and for each market in a state before `FINAL`:

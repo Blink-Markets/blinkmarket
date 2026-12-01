@@ -156,6 +156,8 @@ A quote is a maker's offer, and the relay is not trusted to describe it truthful
 
 `DEFAULT_MIN_VALIDITY_SECONDS` is 6, which assumes 2-second blocks: one for the approval, one for the fill and one of slack. Pass a larger value if blocks are slower, or `0n` to accept a quote until its last second. `approvalFor(quote, feeBps)` gives the allowance a fill needs, the cost plus the fee. `takerCostOf`, `feeOf` and `quoteTypedData` build the pieces. Cross-check the `getDeployment()` answer against a source outside the API before you trust it.
 
+![Signed quote check sketch: a quote arrives from the relay, you build a trusted context from the deployment, market, RFQ, latest block time and feeBps, await verifySignedQuote as it checks identity, terms, limits and signature, use the VerifiedQuote digest and costs, and let fillQuote re-check everything on chain including the maker epoch.](/docs-assets/client-quote-check.svg)
+
 ## What else does the kit export?
 
 | Export | Use |
