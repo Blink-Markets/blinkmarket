@@ -31,6 +31,8 @@ Each role page has the same six sections (Duties, Stake or bond, Income, Credit,
 
 The states are described in [Market lifecycle](/docs/lifecycle).
 
+![Roles by stage sketch: who acts at each stage of a market — a creator writes the spec and creates it, challengers may challenge the creation while jurors decide and a keeper opens it, makers quote, traders fill and forecasters sign while it is OPEN, a proposer submits the result after closeAt, jurors commit and reveal in a dispute, holders redeem at FINAL, and anyone finalizes a market that is not final at hardDeadline as INVALID.](/docs-assets/roles-stages.svg)
+
 | Stage | Who acts |
 | --- | --- |
 | Before a market | A human may type a suggestion; a creator writes the spec, uploads it and calls `createMarket` |

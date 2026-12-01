@@ -25,6 +25,8 @@ A market stores one of six states. `OPEN` is closed for trading once the clock p
 
 ## How does a market move between states?
 
+![Market lifecycle sketch: a market is created into PENDING, opens to OPEN, has a result proposed into PROPOSED and ends FINAL, where holders redeem; a challenged result goes to DISPUTED for jurors to decide by commit and reveal, an upheld creation challenge cancels the market instead, and finalizeTimeout ends any market that is not final by its hardDeadline as FINAL with outcome INVALID.](/docs-assets/lifecycle.svg)
+
 | Call | Who | Condition | Result |
 | --- | --- | --- | --- |
 | `BlinkMarkets.createMarket` | A creator (role CREATOR) | Valid spec and times; within the security bound and the creator's exposure limit; creation bond posted | `PENDING` |

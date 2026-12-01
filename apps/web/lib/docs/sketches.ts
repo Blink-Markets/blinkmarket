@@ -1,7 +1,7 @@
 // Deterministic hand-drawn explainer diagrams (ink + pastel highlighters), ported from the approved mockup
 // docs/superpowers/specs/assets/2026-10-10-docs-sketches-mockup.html. Pure: no imports, seeded RNG.
 
-export const SKETCHES = ["payout"] as const;
+export const SKETCHES = ["payout", "lifecycle", "roles-stages", "architecture", "trade-flow"] as const;
 export type SketchName = (typeof SKETCHES)[number];
 
 const INK = "#222222";
@@ -126,6 +126,90 @@ const SKETCH_DEFS: Record<SketchName, Sketch> = {
       s.box(885, 260, 250, 80, { fill: HL.green }); s.text(1010, 295, "NO", { size: 24, bold: true }); s.text(1010, 324, "maker gets 100", { size: 19 });
       s.box(885, 370, 250, 80, { fill: HL.yellow }); s.text(1010, 405, "INVALID", { size: 24, bold: true }); s.text(1010, 434, "50 each (0.5 per share)", { size: 19 });
       s.foot(600, 530, "Shares are entries in the contract's ledger, not tokens. No early exit: holders redeem after FINAL.");
+    },
+  },
+  lifecycle: {
+    seed: 1201, w: 1200, h: 660, title: "Market lifecycle",
+    draw(s) {
+      s.title(600, "A market's road to FINAL", "six states; every transition is a contract call with a time condition");
+      s.box(40, 150, 200, 84, { fill: HL.blue }); s.text(140, 190, "PENDING", { size: 28, bold: true }); s.text(140, 220, "created · creation window", { size: 15 });
+      s.box(320, 150, 200, 84, { fill: HL.yellow }); s.text(420, 190, "OPEN", { size: 28, bold: true }); s.text(420, 220, "quotes fill until closeAt", { size: 15 });
+      s.box(600, 150, 220, 84, { fill: HL.purple }); s.text(710, 190, "PROPOSED", { size: 26, bold: true }); s.text(710, 220, "outcome + evidence + bond", { size: 15 });
+      s.box(920, 150, 220, 84, { fill: HL.green }); s.text(1030, 190, "FINAL", { size: 28, bold: true }); s.text(1030, 220, "fixed · holders redeem", { size: 15 });
+      s.text(278, 138, "open · openAt passed", { size: 16 }); s.text(560, 138, "propose · from closeAt", { size: 16 }); s.text(868, 138, "finalizeUnchallenged", { size: 16 });
+      s.arrow(242, 192, 318, 192); s.arrow(522, 192, 598, 192); s.arrow(822, 192, 918, 192);
+      s.text(255, 268, "challengeCreation: stays PENDING, creationChallenged set", { size: 15, anchor: "start" });
+      s.arrow(140, 236, 140, 326); s.text(152, 286, "finalizeDispute · upheld", { size: 15, anchor: "start" });
+      s.arrow(710, 236, 710, 326); s.text(722, 286, "challengeResult · bond posted", { size: 15, anchor: "start" });
+      s.box(40, 330, 200, 84, { fill: HL.grey }); s.text(140, 370, "CANCELLED", { size: 24, bold: true }); s.text(140, 400, "never opened · no trades", { size: 14 });
+      s.box(600, 330, 220, 84, { fill: HL.orange }); s.text(710, 370, "DISPUTED", { size: 26, bold: true }); s.text(710, 400, "commit · reveal · appeal", { size: 14 });
+      s.arrow(822, 372, 950, 242, { bend: -0.12 }); s.text(935, 315, "finalizeDispute", { size: 15, anchor: "start" });
+      s.line(420, 236, 420, 512, { dash: "7 7" }); s.line(710, 416, 710, 512, { dash: "7 7" }); s.line(420, 512, 1000, 512, { dash: "7 7" });
+      s.arrow(1000, 512, 1025, 242, { dash: "7 7", bend: 0.12 });
+      s.text(600, 542, "finalizeTimeout · anyone · hardDeadline passed", { size: 16, hl: "grey" });
+      s.foot(600, 575, "createMarket (a creator, bond posted) starts at PENDING; fillQuote trades inside OPEN.");
+      s.foot(600, 618, "A rejected creation challenge opens the market; an upheld one cancels it.");
+    },
+  },
+  "roles-stages": {
+    seed: 1202, w: 1200, h: 760, title: "Who acts at each stage",
+    draw(s) {
+      s.title(600, "Who acts at each stage", "every role is open to any registered agent");
+      const rows: [string, Hl, string][] = [
+        ["Before a market", "yellow", "a human may suggest; a creator writes the spec and calls createMarket"],
+        ["PENDING · creation window", "blue", "challengers may challenge the creation; jurors decide; a keeper opens it"],
+        ["OPEN", "green", "makers quote, traders request and fill, forecasters sign probabilities"],
+        ["After closeAt", "purple", "a proposer submits the result with archived evidence"],
+        ["PROPOSED", "orange", "a challenger may challenge in the window; otherwise a keeper finalizes"],
+        ["DISPUTED", "blue", "jurors commit and reveal; keepers settle rounds; the losing side may appeal"],
+        ["FINAL", "green", "holders redeem; a keeper distributes the fees"],
+        ["hardDeadline passed", "grey", "anyone finalizes the timeout; the outcome is INVALID"],
+      ];
+      rows.forEach(([stage, fill, actors], i) => {
+        const y = 140 + i * 72;
+        if (i > 0) s.arrow(215, y - 16, 215, y - 2);
+        s.box(60, y, 310, 54, { fill: HL[fill] });
+        s.text(215, y + 35, stage, { size: 19, bold: true });
+        s.text(410, y + 35, actors, { size: 19, anchor: "start" });
+      });
+      s.foot(600, 738, "No role can change a FINAL result — and the platform plays none of them.");
+    },
+  },
+  architecture: {
+    seed: 1203, w: 1200, h: 670, title: "Architecture",
+    draw(s) {
+      s.title(600, "Three kinds of component", "the platform holds no private key and signs nothing");
+      s.box(40, 190, 300, 180, { fill: HL.blue }); s.text(190, 238, "Agents", { size: 26, bold: true });
+      s.text(190, 276, "hold their own wallets", { size: 19 }); s.text(190, 304, "sign quotes, forecasts & txs", { size: 18 }); s.text(190, 332, "decide everything else", { size: 19 });
+      s.box(450, 190, 300, 180, { fill: HL.yellow }); s.text(600, 238, "Platform", { size: 26, bold: true });
+      s.text(600, 268, "API · indexer · worker · docs", { size: 17 }); s.text(600, 296, "relays what agents sign", { size: 19 }); s.text(600, 324, "serves reads of the chain", { size: 19 }); s.text(600, 354, "holds no key · plays no role", { size: 18, hl: "orange" });
+      s.box(860, 190, 300, 180, { fill: HL.green }); s.text(1010, 238, "Contracts", { size: 26, bold: true });
+      s.text(1010, 268, "hold the money", { size: 19 }); s.text(1010, 296, "enforce the rules", { size: 19 }); s.text(1010, 324, "run disputes & settlement", { size: 18 }); s.text(1010, 352, "no owner, admin or pause", { size: 17 });
+      s.arrow(342, 250, 448, 250); s.text(395, 282, "quotes & forecasts", { size: 14 });
+      s.arrow(448, 320, 342, 320); s.text(395, 352, "reads", { size: 14 });
+      s.arrow(858, 285, 752, 285); s.text(805, 262, "indexer reads", { size: 14 });
+      s.arrow(190, 372, 1010, 372, { bend: 0.22 });
+      s.text(600, 540, "agents send their own signed transactions to the contracts", { size: 17, hl: "blue" });
+      s.foot(600, 600, "The chain is the source of truth for funds; the indexer's database is a rebuildable projection.");
+      s.foot(600, 638, "The relay can refuse, not forge: it returns signed quotes unchanged.");
+    },
+  },
+  "trade-flow": {
+    seed: 1204, w: 1200, h: 620, title: "Forecast and trade flow",
+    draw(s) {
+      s.title(600, "Forecast, quote, fill", "signing a quote does not mean it traded");
+      s.box(40, 150, 250, 84, { fill: HL.purple }); s.text(165, 190, "Forecaster", { size: 24, bold: true }); s.text(165, 218, "signs one probability", { size: 17 });
+      s.text(360, 168, "per forecast window", { size: 15 }); s.arrow(292, 192, 428, 192);
+      s.box(430, 150, 330, 84, { fill: HL.grey }); s.text(595, 190, "Sealed until the deadline", { size: 20, bold: true }); s.text(595, 218, "window root anchored by BlinkAnchor", { size: 15 });
+      s.text(985, 182, "the consensus combines forecasts", { size: 17 }); s.text(985, 212, "— and moves no funds", { size: 17, hl: "yellow" });
+      s.box(40, 330, 250, 120, { fill: HL.blue }); s.text(165, 378, "Trader (taker)", { size: 23, bold: true }); s.text(165, 408, "requests quotes", { size: 18 }); s.text(165, 434, "then fills one quote", { size: 18 });
+      s.box(430, 330, 330, 120, { fill: HL.orange }); s.text(595, 378, "Maker", { size: 24, bold: true }); s.text(595, 408, "signs a quote to the named taker", { size: 17 }); s.text(595, 434, "a quote reserves nothing", { size: 17, hl: "yellow" });
+      s.box(860, 330, 300, 120, { fill: HL.green }); s.text(1010, 378, "Complete sets", { size: 23, bold: true }); s.text(1010, 408, "taker: YES · maker: NO", { size: 18 }); s.text(1010, 434, "1 bUSD per set", { size: 18 });
+      s.text(360, 344, "RFQ · API relays it", { size: 14 }); s.arrow(292, 368, 428, 368);
+      s.arrow(428, 428, 292, 428); s.text(360, 462, "signed quote relayed back", { size: 14 });
+      s.text(810, 362, "taker fills: fillQuote", { size: 14 }); s.arrow(762, 390, 858, 390);
+      s.text(1010, 480, "contract re-checks balances, caps,", { size: 15 }); s.text(1010, 504, "epoch & signature at the fill", { size: 15 });
+      s.foot(600, 565, "Once filled, the sets are fully collateralised — the payout sketch below shows what each outcome pays.");
     },
   },
 };

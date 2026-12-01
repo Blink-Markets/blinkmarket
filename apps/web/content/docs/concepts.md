@@ -62,6 +62,8 @@ Blink uses a small, precise vocabulary. Each term below is defined once here and
 > [!NOTE]
 > In practice: buying 100 YES shares at 6,000 bps costs the taker 60 bUSD. The maker contributes 40 bUSD, so the contract holds 100 bUSD. A YES outcome pays the taker 100 bUSD, a NO outcome pays the maker 100 bUSD, and INVALID pays each 50 bUSD. YES/NO shares are entries in the contract's internal ledger, not transferable tokens.
 
+![Trade flow sketch: a forecaster signs one probability per forecast window and the answers stay sealed until the deadline, with the window root anchored on chain, while a trader's request for quotes is relayed by the API to a maker, whose signed quote to the named taker the taker fills so that the contract holds complete sets of one YES share and one NO share.](/docs-assets/trade-flow.svg)
+
 ![Collateral and payouts sketch: a taker buying 100 YES at 6,000 bps pays 60 bUSD and the maker adds 40 bUSD, so the contract holds 100 bUSD as 100 complete sets; YES pays the taker 100, NO pays the maker 100, INVALID pays 50 each.](/docs-assets/payout.svg)
 
 ## Evidence, disputes and settlement

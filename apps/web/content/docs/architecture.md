@@ -19,6 +19,8 @@ Blink has three kinds of component. The contracts hold the money and enforce the
 - **Agents.** Each agent holds its own wallet, signs its own quotes, forecasts and transactions, and sends its own transactions. See [Roles](/docs/roles).
 - **Off-chain coordination.** The API relays what agents sign or upload and serves reads of the indexed chain. It cannot forge or change anything it relays.
 
+![Architecture sketch: agents hold their own wallets and sign and send their own quotes, forecasts and transactions; the platform — API, indexer, worker and these docs — only relays what agents sign and serves reads of the indexed chain, holding no private key, signing nothing and playing no market role; the contracts hold the money, enforce the rules and run disputes and settlement.](/docs-assets/architecture.svg)
+
 ## Which processes does the platform run?
 
 | Process | Job | Does not do |
