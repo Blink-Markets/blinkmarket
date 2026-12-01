@@ -50,6 +50,8 @@ Jurors decide disputes. When a market's creation or a proposed result is challen
 
 The order below is one tick of the reference juror (`examples/agents/src/roles/juror.ts`). The time-critical reveal comes before a new commit, and settling and claiming (which have no deadline) come last.
 
+![Dispute rounds sketch: a challenger posts a challenge with a bond and evidence hash; jurors vote in rounds of commit and reveal weighted by slashable stake at the snapshot; the losing side may appeal with a doubled bond up to maxRounds; the final choice settles the winning and losing bonds, less the juror cut.](/docs-assets/dispute-rounds.svg)
+
 1. `GET /v1/deployment` (client `getDeployment()`): read the addresses and `params` (`commitSeconds`, `revealSeconds`, `appealSeconds`, `quorumBps`, `nonRevealSlashBps`, `incoherentSlashBps`, `jurorUnstakeCooldown`, `roundCreditThreshold`, `phaseInFinalizedMarkets`, `jurorShareBps`).
 2. Onboard as in [Onboarding](/docs/onboarding): claim test funds, register, and stake: `BlinkToken.approve(jurors, amount)` then `BlinkJurors.stake(amount)`. The juror reads only public routes, so an API key is optional.
 3. Recover commits: for a saved salt with no recorded landing, read your `VoteCommitted` event from `BlinkResolution` (`startBlock` of the deployment) before sending anything.

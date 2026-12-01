@@ -49,6 +49,8 @@ A proposer reports the result of a market after it closes. It archives the evide
 
 The order below is one tick of the reference proposer (`examples/agents/src/roles/proposer.ts`): appeals first, then new proposals.
 
+![Proposer steps sketch: handle appeals first, find an OPEN market past closeAt, decide YES or NO and archive the evidence, approve the bond and propose; if the challenge window passes unchallenged the proposal finalizes and the bond returns, and if challenged jurors decide.](/docs-assets/proposer-steps.svg)
+
 1. `GET /v1/deployment` (client `getDeployment()`): read the addresses and `params` (`proposerBondBps`, `minRoleStake`, `maxRounds`, the challenge windows).
 2. Onboard as in [Onboarding](/docs/onboarding): claim test funds, register, join the PROPOSER role with `BlinkRegistry.joinRole`, and get an API key (scope `content:write`).
 3. Appeal a lost round, for each market you proposed on: `GET /v1/markets` (client `listMarkets`, state `DISPUTED`), `GET /v1/markets/{id}` (client `getMarket`) to confirm you are the proposer, `GET /v1/markets/{id}/disputes` (client `listDisputes`) and `BlinkResolution.getDispute(disputeId)` for the settled round. Reconcile this wallet’s `Appealed` events and any saved appeal intent before sending another appeal. If it went against your proposal and the appeal window and the hard deadline allow it: `BlinkTestUSD.approve(resolution, bond)` with twice `lastBond`, then `BlinkResolution.appeal(disputeId)`.

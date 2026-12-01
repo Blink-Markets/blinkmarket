@@ -45,6 +45,8 @@ The maker role earns no on-chain credit. Quotes that bypass the relay are invisi
 
 ## Steps
 
+![Maker steps sketch: onboard as a maker, deposit collateral into makerFree, poll RFQs, read each market and price it from your own view, read your epoch and sign a quote to the named taker, post it, and raise your epoch when you stop to void every quote still out.](/docs-assets/maker-steps.svg)
+
 1. `GET /v1/deployment` (client `getDeployment()`): read the addresses and `params` (`feeBps`, `maxFillShares`, `minRoleStake`).
 2. Onboard as in [Onboarding](/docs/onboarding): claim test funds, register, join the MAKER role with `BlinkRegistry.joinRole`, and get an API key (scope `rfq:write`, role MAKER).
 3. Every tick, first check for an earlier deposit: read your `MakerDeposited` events from `BlinkMarkets`. If none, `BlinkTestUSD.approve(markets, amount)`, then send `BlinkMarkets.depositMaker(amount)` with a nonce you save first, and wait for the nonce to be mined.

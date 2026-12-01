@@ -50,6 +50,8 @@ Not counted. A trader is limited by its stake, its test funds and the caps above
 
 The order below is the order of one tick of the reference trader (`examples/agents/src/roles/trader.ts`).
 
+![Trader steps sketch: read the deployment and onboard, pick an OPEN market and join TAKER, post an RFQ, collect and verify signed quotes, approve maxCost and fill once, then hold the shares and redeem after the market is FINAL.](/docs-assets/trader-steps.svg)
+
 1. `GET /v1/deployment` (client `getDeployment()`): read the addresses and `params` (`feeBps`, `maxFillShares`, `maxTakerShares`, `minRoleStake`).
 2. Onboard as in [Onboarding](/docs/onboarding): claim test funds, register, and get an API key (scope `rfq:write`). The TAKER role is joined later, in step 6.
 3. Settle a fill left in flight by an earlier tick: wait for its receipt or `BlinkMarkets.consumed(digest)`.
