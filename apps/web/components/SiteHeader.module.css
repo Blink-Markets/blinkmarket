@@ -7,6 +7,8 @@
 }
 @keyframes eye-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.08); } }
 .menuButton { display: none; }
+.backdrop { display: none; }
+.closeButton { display: none; }
 .nav { display: flex; flex-wrap: wrap; gap: 8px 24px; font-family: var(--font-mono); font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; }
 .nav a { color: var(--ink); text-decoration: none; }
 .nav a:hover { color: var(--cobalt); }
@@ -28,19 +30,68 @@
     text-transform: uppercase;
     cursor: pointer;
   }
-  .nav { display: none; }
-  .nav[data-open="true"] {
+  .backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    background: rgb(0 0 0 / 0.4);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+  }
+  .backdrop[data-open="true"] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .nav {
+    position: fixed;
+    top: 0;
+    right: 0;
+    z-index: 2;
     display: flex;
     flex-direction: column;
     flex-wrap: nowrap;
     gap: 0;
-    width: 100%;
-    padding-top: 8px;
+    width: min(320px, 85vw);
+    height: 100dvh;
+    padding: 14px 20px;
+    background: var(--paper);
+    border-left: 1px solid var(--rule);
+    box-shadow: -16px 0 32px rgb(0 0 0 / 0.12);
+    transform: translateX(105%);
+    visibility: hidden;
+    transition: transform 0.28s ease, visibility 0s linear 0.28s;
+  }
+  .nav[data-open="true"] {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.28s ease;
+  }
+  .closeButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    align-self: flex-end;
+    min-height: 44px;
+    margin-bottom: 8px;
+    padding: 10px 16px;
+    border: 1px solid var(--rule);
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: pointer;
   }
   .nav a {
     display: flex;
     align-items: center;
-    min-height: 44px;
+    min-height: 48px;
     padding-block: 6px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .nav, .backdrop { transition: none; }
   }
 }

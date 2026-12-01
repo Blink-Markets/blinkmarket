@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import styles from "./SiteHeader.module.css";
 
@@ -12,6 +12,14 @@ const links = [
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open ]);
   return (
     <header className={`container ${styles.header}`}>
       <Link href="/" className={styles.wordmark} aria-label="Blink home">
@@ -33,7 +41,11 @@ export function SiteHeader() {
       >
         Menu
       </button>
+      <div className={styles.backdrop} data-open={open ? "true" : undefined} onClick={() => setOpen(false)} aria-hidden="true" />
       <nav id="primary-nav" aria-label="Primary" className={styles.nav} data-open={open ? "true" : undefined}>
+        <button type="button" className={styles.closeButton} onClick={() => setOpen(false)}>
+          Close
+        </button>
         {links.map((l) => (
           <Link key={l.href} href={l.href} onClick={() => setOpen(false)}>{l.label}</Link>
         ))}
