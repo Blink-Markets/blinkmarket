@@ -6,3 +6,8 @@ export * from "./events.ts";
 export * from "./keccak.ts";
 export * from "./bounty.ts";
 export * from "./exact.ts";
+export * from "./q19.ts";
+export * from "./maker.ts";
+export * from "./bound.ts";
+export * from "./resolution.ts";
+export * from "./credit.ts";

@@ -622,6 +622,11 @@ export interface EngineOptions<N> {
   bound?: BoundSink<N>;
   /** The commitment function; the default is the keccak256 encoding of spec 4.2.5 and needs address accounts. */
   commitmentFn?: (fields: CommitmentFields) => string;
+  /**
+   * A clock shared with the other layers (`ModelClock`). The engine moves it to the time of each action before the action's
+   * body runs, so a bound that reads it sees the action's time; a reverted action puts it back (`tentative` returns the undo).
+   */
+  clock?: { tentative(time: bigint): () => void };
 }
 
 /**
@@ -637,6 +642,7 @@ export class BountyEngine<N> {
   protected readonly commitmentFn: (fields: CommitmentFields) => string;
   /** The latest time an accepted action carried; the contracts' clock never goes backwards (H1 of the adversarial review). */
   protected lastNow = 0n;
+  private readonly sharedClock: { tentative(time: bigint): () => void } | undefined;
 
   constructor(
     readonly algebra: Algebra<N>,
@@ -651,6 +657,7 @@ export class BountyEngine<N> {
     this.ledger = options.ledger;
     this.bound = options.bound ?? NO_BOUND<N>();
     this.commitmentFn = options.commitmentFn ?? commitmentHash;
+    this.sharedClock = options.clock;
   }
 
   // ------------------------------------------------------------------------------------------ views
@@ -757,6 +764,7 @@ export class BountyEngine<N> {
     const restoreLedger = this.ledger.snapshot();
     const restoreBound = this.bound.snapshot();
     const events: BountyEvent<N>[] = [];
+    const restoreClock = now !== undefined ? this.sharedClock?.tentative(now) : undefined;
     this.algebra.beginScope?.();
     let open = true; // the scope is closed exactly once: a failing observer must not pop a parent's scope
     try {
@@ -770,6 +778,7 @@ export class BountyEngine<N> {
       if (open) this.algebra.endScope?.(false);
       restoreLedger();
       restoreBound();
+      restoreClock?.();
       throw error;
     }
   }

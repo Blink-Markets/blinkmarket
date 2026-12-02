@@ -344,8 +344,8 @@ test("round 3: certain cost 0.94, contested cost 10.20, safe depth, the gains at
 
   const gain = gainPerShare(d);
   assert.equal(plain(gain, 4), r3.expectedGainPerShare);
-  // The safe depth: certain cost over the gain per share. The script prints 14.4 (rounded half up). Only the plan had
-  // 14.3, the same number cut at one decimal; the spec says "about 14". The model's value is 14.3746..., which is both.
+  // The safe depth: certain cost over the gain per share. The model's value is 14.3751...; the plan's 14.37 is that cut at
+  // two decimals, and the script's 14.4 is the same value rounded to one decimal. The spec says "about 14".
   const depth = certainCost.div(Rational.of(WAD)).div(gain);
   assert.equal(plain(depth, 1), r3.safeDepth.shares);
   assert.equal(truncated(depth.mul(Rational.of(WAD)), 1), "14.3");
