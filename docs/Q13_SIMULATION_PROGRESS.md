@@ -126,11 +126,81 @@ The pre-flight rulings of plan section 11 stand as decided:
 
 ## Task 3 — The invariant checker, the scenario generator and the benchmark
 
-Not started.
+**Status.** Done, in commit `2f31478`. CI: pending (the CI run for the pushed commit has not been read yet). The plan's controller run at 10^6 scenarios is still open, see below.
+
+**Scope.**
+- `packages/mechanism-model/src/invariants.ts` checks I-1 to I-25 after every integer step.
+  - It needs the shadow-rounding records, and it fails loudly on model errors such as `ClockWentBackwards` and `MalformedCommitment`.
+  - `checkTrajectoryDrift` compares the integer engine's final balances with the exact engine's over the same action list.
+- `scripts/q13/prng.ts` is SFC32 with an unbiased `below`.
+- `scripts/q13/scenarios.ts` is the randomized scenario generator and the `CheckedModel`.
+- `scripts/q13/run-invariants.ts` is the runner. The command is `pnpm q13:invariants -- --scenarios N --seed S`.
+
+**Tests.**
+- `tests/mechanism-model-invariants.test.ts`: 44 tests, with one hand-built bad state per invariant.
+- `tests/q13-scenarios.test.ts`: 20 tests on a 1,500-scenario run, about 80 s.
+- A new CI job, `q13-invariants`, runs the full 10^4 command in parallel with `check`.
+
+**The 10^4 run, seed 1.**
+
+| Measure | Value |
+| --- | --- |
+| Digest | `51eb5086961723a0` |
+| Steps | 724,903 (about 2,465 per second) |
+| Elapsed | about 4 min 55 s |
+| Shadow checks | 1,483,075, all seen by the checker |
+| Solvency-guard firings | 0 |
+| Coverage | every branch at or above the 1,000 floor |
+
+The 10^4 run was reproduced in a separate process with the same digest.
+
+**Engine divergence.** The integer and exact engines diverged in 368 of 10,000 scenarios, in exactly three classes. These are allowed by name in the test, and any other class fails.
+
+| Class | Count | Cause |
+| --- | --- | --- |
+| `addEscrow:InsufficientEscrow>ok` | 149 | The X_min rounding edge. |
+| `claim:NothingToClaim>ok` | 217 | On INVALID, the integer report equals the floored baseline, so the market is flat. The exact baseline is fractional, so the exact engine sees a tiny move and pays. |
+| `sweep:ok>ResidueNotReady` | 2 | The same flat-versus-fractional cause, through the claim count. |
+
+Diverged scenarios are excluded from the drift comparison, but the integer engine is still checked on all of them. The rest of the run: 7,345 drift-compared and 2,287 skipped.
+
+**Drift bound.** The worst observed drift was 2.6e11 against an allowance of 2.79e13, and the worst ratio was 0.9998, on the treasury on INVALID. Over 1,500 scenarios, the per-category worst ratios were: party 0.69, burn 0.25, self 0.06, treasury 0.9996.
+
+**Drift derivation.** The full derivation is in the `checkTrajectoryDrift` docstring in `invariants.ts`. In short, with W = 10^18 and the same integers X_0 to X_K seen by both engines:
+1. **The allowance gap.** `addEscrow` scales each allowance to floor(B (X + a) / X) in the integer engine and to B (X + a) / X in the exact one. With e_k the gap after k additions, e_k = e_(k-1) X_k / X_(k-1) + f_k with f_k in [0, 1). So the final gap is below the recurrence sum of X_K / X_k over k, and is 0 when there is no addition.
+2. **The baseline.** With reports and requests fixed, the clamp of a report into [b - delta, b + delta] is 1-Lipschitz in b, and so is the new baseline b' (it is continuous at R = B). The integer engine floors once per window, and a gap of g in the allowance moves b' by at most W g / B. So the baseline gap D grows by at most 1 + W g / B per window with a reveal, and by 0 otherwise.
+3. **The per-commit net.** A commit's net is gain minus fee, or minus lock minus fee, because the deposit cancels. Each of gain and lock moves by at most 4 D / W plus one rounding, plus the scaling by B / R. Counting the roundings, a loser's net differs by at most 3 (the lock's double ceil, under 2, plus the fee, under 1), and a winner's by under 2. A flip of the side of the baseline between the engines is covered.
+4. **The treasury.** On INVALID the treasury collects fees, which differ by under 1 per commit. The burn takes what is left of the bounty, so its gap is at most the sum of the other accounts' gaps. The ledger's total never changes, so the bounty contract's own balance drifts by at most twice the others' sum.
+
+**Exact-engine sampling.** The exact engine runs on every scenario with at most 12 windows, and on 1 in 12 of the others. This does not hide invariant failures, because the integer engine runs everything. It does limit the drift evidence for T greater than 12.
+
+**I-12.** The scenario's `security` reading reports an attack cost of 2 x the ceiling when a ceiling is set (I-12 multiple 20,000), so a total above the ceiling fails I-12. With no ceiling, the cost is 2^200.
+
+**Review.** Two rounds. Round 1 found 3 Medium findings, all fixed:
+- I-12 could not fire;
+- the divergence guard accepted any class;
+- the CI cost of a 315 s test.
+
+Round 2 approved.
+
+**Recorded Lows (not fixed).**
+1. The unit tests tamper only one sub-check per invariant. Several sub-checks have no hand-built test, though the scenario `mutate` seam shows they are live: I-3 allowance, `phi` and window times; I-15 INVALID burn and fees; I-24 `claimsExpected`; I-10 clamp; I-5 totals; I-7 refund; I-8 close `missed`.
+2. Step 4 of the drift docstring argues the burn and self bounds circularly. It should derive the burn directly from F, M, L and G.
+3. The run digest mixes few fields: action-type length, revert-name length, market id, time, held shares and final balances.
+4. The report does not count drift comparisons at T greater than 12.
+5. A divergence between two different non-ok reverts counts as a divergence. The class whitelist now covers it.
+6. The `LimitedBound` snapshot restores `limit` on rollback. This is harmless.
+7. The I-12 test mutates the observation, not the sink. The sink case was checked only by a one-off mutation.
+8. No random scenario lands exactly on the ceiling. An attack cost of 2L - 1 would go uncaught.
+9. `sweep:ok>ResidueNotReady` does not occur in the 1,500-scenario test run.
+
+**Plan item still open.** The plan's controller run at 10^6 scenarios has not been run. Its estimated cost is about 3 h integer-only, or about 8 h with the exact engine. It is pending.
+
+**Note for Tasks 6 and 7.** Harnesses reuse the `CheckedModel` from `scenarios.ts` and keep the shadow check on.
 
 ## Task 4 — The stylised neighbours
 
-**Status.** Done, in commit `2b0116d`. CI: pending.
+**Status.** Done, in commit `2b0116d`. CI was green at `e2e9cac`.
 
 **Scope.**
 - `bound.ts`:
@@ -160,7 +230,7 @@ Not started.
 - `pnpm typecheck` passes.
 - `pnpm check`: 1136 tests, 1136 pass, and the boundary check passes.
 - Plan section 11 ruling 1 applies: no `apps/*` or service code imports the package, so the web and service rows of the Definition of Done do not apply, and `pnpm check` is the covering command.
-- CI: pending. The CI run for the pushed commit has not been read yet.
+- CI was green at `e2e9cac`, which includes this task.
 
 **Review.** Three rounds, ending APPROVED, with no Critical or High finding open.
 - Fixed during review:
@@ -180,7 +250,7 @@ Not started.
 
 ## Task 5 — The criteria, the verdict function and the harness
 
-**Status.** Done, in commit `fcc67ca`. CI: pending.
+**Status.** Done, in commit `fcc67ca`. CI was green at `10bfef0`.
 
 The criteria are registered at commit `fcc67ca`. `scripts/q13/criteria.json` has SHA-256 `a12cb3f72f94a7f436be34f8ceebca44b64e08d60f40b30a55faf256fea2bcc8` and git blob `9c9a8c84cd9261aab9a7995cbdf4108e474b5a4a`, pinned by `scripts/q13/criteria.sha256`. Task 6 starts from this registration.
 
@@ -215,7 +285,7 @@ The criteria are registered at commit `fcc67ca`. `scripts/q13/criteria.json` has
 - The Q13 and isolation test files pass: 135 together with architecture, after rebasing onto Task 4.
 - `pnpm typecheck` passes.
 - `pnpm check` (run by the controller): 1136 tests, 1136 pass, and the boundary check passes.
-- CI: pending. The CI run for the pushed commit has not been read yet.
+- CI was green at `10bfef0`, which includes this task.
 
 **Review.** Five rounds, ending APPROVED, with no Critical, High or Medium finding open.
 - The statistics were confirmed against an independent 90-digit reference.
@@ -262,4 +332,4 @@ Not started.
 
 ## State of the milestone
 
-The Q13 attack simulation is not complete. Tasks 1, 2, 4 and 5 are done (the CI of Tasks 4 and 5 is pending), Task 3 is in progress and Tasks 6 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
+The Q13 attack simulation is not complete. Tasks 1 to 5 are done. The CI of Tasks 4 and 5 was green at `e2e9cac` and `10bfef0`, and the CI of Task 3 is pending. Task 3's 10^6-scenario controller run is still open. Tasks 6 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
