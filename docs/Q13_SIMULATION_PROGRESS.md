@@ -180,7 +180,61 @@ Not started.
 
 ## Task 5 — The criteria, the verdict function and the harness
 
-Not started.
+**Status.** Done, in commit `fcc67ca`. CI: pending.
+
+The criteria are registered at commit `fcc67ca`. `scripts/q13/criteria.json` has SHA-256 `a12cb3f72f94a7f436be34f8ceebca44b64e08d60f40b30a55faf256fea2bcc8` and git blob `9c9a8c84cd9261aab9a7995cbdf4108e474b5a4a`, pinned by `scripts/q13/criteria.sha256`. Task 6 starts from this registration.
+
+**Scope.**
+- `criteria.json` holds:
+  - the 27 strategies;
+  - the expected classes, plus the `otherClasses` entries with machine-checked `requires` facts;
+  - the disclosed entries, keyed by `cellKey` facts, or named rules for T-42, T-13b and T-31 (T-31 has zero tolerance);
+  - the bound limits for T-18, T-21, T-26, T-28, T-48 and T-49 (T-48 is zero tolerance);
+  - the confidence settings;
+  - the SQ1 to SQ5 values.
+- `criteria-amendments.json` is an empty list.
+- `verdict.ts`: `classify`, `judgeExact`, `judgeBound`, `judgeSampled`, `climbLadder` (a 10^6 rerun for every BORDERLINE) and `resolveBorderline`.
+  - Only criteria loaded from disk or through `applyAmendments` are accepted.
+  - Every amendment needs `allowCriteriaChange` and dated, ordered entries.
+  - Verdicts are issued and frozen.
+- `report.ts`: the stamp holds `criteriaSha256` and `amendmentsSha256` and is issued only by `loadRegistration`.
+  - `gateG1` takes only issued rows, keeps the last row per cell and metric, lists unjudged bounds, and enforces K.
+- `stats.ts`: Student's t and batch means.
+- `.gitattributes`: LF line endings for the criteria files.
+- `tests/q13-criteria.test.ts`.
+
+**Decisions and departures.**
+- The controller set K = 10,000 sampled cells, up from the plan's example of 1,000.
+  - The grid count was already 939 before further sweeps, and a larger K only widens intervals (about 13%). It never eases a PASS.
+  - This gives t = 5.7855 at df 49 and alpha 2.5e-7, and plan section 1.4 is updated.
+- The plan's earlier "t about 5.5" was wrong: at K = 1,000 the value is 5.1268.
+- Sampled cells compare against tau_s (plan 1.4 and SQ4 (a)).
+- T-21 above 1.2 gives BORDERLINE with "goes to the user".
+
+**Verification**, with the pinned Node and pnpm:
+- The Q13 and isolation test files pass: 135 together with architecture, after rebasing onto Task 4.
+- `pnpm typecheck` passes.
+- `pnpm check` (run by the controller): 1136 tests, 1136 pass, and the boundary check passes.
+- CI: pending. The CI run for the pushed commit has not been read yet.
+
+**Review.** Five rounds, ending APPROVED, with no Critical, High or Medium finding open.
+- The statistics were confirmed against an independent 90-digit reference.
+- Fixed during review:
+  - a caller-chosen class, scope or disclosed entry;
+  - sampled cells ignoring violations;
+  - stale-hash laundering;
+  - untraced amendments;
+  - parent-object amendments bypassing the guard;
+  - forged criteria objects and a public registration path;
+  - unjudged bounds passing the gate.
+- About 150 mutants were run.
+- Red-first was not kept in round 1; mutation kills stand in for it.
+
+**Known limits** (for the Task 6, 7 and 9 briefs).
+- Facts and rule inputs forged inside the process are out of scope. Strategies must take `escrow`, `payout`, `windows`, `reference` and the cell facts from the model, and facts are decimal strings.
+- Runs judge under `loadRegistration().amended` and gate with `loadRegistration().stamp`.
+- The report shows both the raw and the amended criteria.
+- The T-42 OQ-24 flag has no verdict code yet; it is a Task 7 report item.
 
 ## Task 6 — The scripted strategies
 
@@ -208,4 +262,4 @@ Not started.
 
 ## State of the milestone
 
-The Q13 attack simulation is not complete. Tasks 1, 2 and 4 are done (Task 4's CI is pending), Tasks 3 and 5 are in progress and Tasks 6 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
+The Q13 attack simulation is not complete. Tasks 1, 2, 4 and 5 are done (the CI of Tasks 4 and 5 is pending), Task 3 is in progress and Tasks 6 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
