@@ -73,7 +73,7 @@ The pre-flight rulings of plan section 11 stand as decided:
 
 ## Task 2 — The bounty engine, the exact engine and the first vectors
 
-**Status.** Done, in commit `7932066`. CI: pending.
+**Status.** Done, in commit `7932066`. The CI run for `dd68a85` was green (check, contracts, postgres, browsers, alpha-local).
 
 **Scope.**
 - `bounty.ts` implements the operations of spec 4.2.3 to 4.2.9: `openBounty`, `addEscrow`, `commit`, `reveal`, `closeWindow`, `releaseUnfilled`, `settle`, `claimForecast`, `claimEscrow` and `sweepResidue`, plus the 4.2.10 views.
@@ -96,14 +96,14 @@ The pre-flight rulings of plan section 11 stand as decided:
 - A second sweep reverts `ResidueNotReady` ("already swept").
 - The model errors outside the spec's list are `ClockWentBackwards` and `MalformedCommitment`.
 - The clock is one per engine, across markets.
-- The plan's safe depth is corrected to 14.4 (14.37; the script rounds half up). The plan is updated in the same commit.
+- The plan's safe depth is corrected to 14.4 (exactly 14.3751). The plan is updated in the same commit.
 
 **Verification**, with the pinned Node and pnpm:
 - The mechanism-model test files: 149 tests, 149 pass.
 - `pnpm typecheck` passes.
 - `pnpm check`: 1029 tests, 1029 pass, and the boundary check passes.
 - Plan section 11 ruling 1 applies: no `apps/*` or service code imports the package, so the web and service rows of the Definition of Done do not apply, and `pnpm check` is the covering command.
-- CI: pending. The CI run for the pushed commit has not been read yet.
+- The CI run for `dd68a85` was green (check, contracts, postgres, browsers, alpha-local).
 
 **Review.** A conformance review and an adversarial review, in three rounds, both ending APPROVED, with no Critical or High finding open.
 - Fixed during review:
@@ -130,7 +130,53 @@ Not started.
 
 ## Task 4 — The stylised neighbours
 
-Not started.
+**Status.** Done, in commit `2b0116d`. CI: pending.
+
+**Scope.**
+- `bound.ts`:
+  - `SecurityBound` is a `BoundSink` with the reserve, the high-water mark price `max(hwm, sharePrice+1)` (A-17), the attack cost and the unstake check.
+  - `ModelClock` is a shared clock. The engine moves it to each action's time and puts it back on a revert, through the engine option `clock`, which is a 9-line change to `bounty.ts`.
+  - Increasing or decreasing an uncreated market throws.
+- `maker.ts`: the reference maker's depth guard. The `directions` option is "both" (the default) or "down", and Task 6 reports both.
+- `resolution.ts`: result disputes copied from `BlinkResolution`.
+  - The quorum is on committed weight, ties restart, and there is the hard deadline and the stake snapshot at now−1.
+  - It covers bonds (doubled on appeal), slashes, timeout forfeits and fee shares.
+  - `hasStakeOf` and `boundSharesOf` are required wiring.
+- `credit.ts`: the credit read model, with scores and a t test.
+- `q19.ts`: the manipulation cost, the gain per share, the safe depth, the mover's net gain and the minimum safe depth.
+- The five test files: `tests/mechanism-model-bound.test.ts`, `-maker`, `-resolution`, `-credit` and `-q19`.
+
+**Departures from the plan and spec-silent choices.**
+- Bonds round down as `BlinkResolution` does, while spec 4.0 rule 1 would round up. The differential test arbitrates, and the difference is at most 1 base unit.
+- Fee shares are redirected only on INVALID, as OQ-29 (d) reads.
+- Resolution covers result disputes only, with a sealed choice and no hash.
+- The Q19 "accepting window" is the first window whose `commitEnd` is after now. `specHash` is passed as an argument.
+- Credit: dust entries are dropped before the first-revealed pick, INVALID earns nothing, and with zero variance the mean decides.
+- `keeperTipBps` is named `callerTipBps` because of the plan's naming rule.
+- The plan's safe depth is written as "14.4 (exactly 14.3751)". The plan is updated in the same commit.
+
+**Verification**, with the pinned Node and pnpm:
+- The mechanism-model tests: 256 tests, 256 pass.
+- `pnpm typecheck` passes.
+- `pnpm check`: 1136 tests, 1136 pass, and the boundary check passes.
+- Plan section 11 ruling 1 applies: no `apps/*` or service code imports the package, so the web and service rows of the Definition of Done do not apply, and `pnpm check` is the covering command.
+- CI: pending. The CI run for the pushed commit has not been read yet.
+
+**Review.** Three rounds, ending APPROVED, with no Critical or High finding open.
+- Fixed during review:
+  - The bound's clock was separate from the engine's and defaulted to 0, which overstated the reserve and made capacity attacks look weaker (High).
+  - Unwired resolution defaults.
+  - Missing tests for the quorum on committed weight, the hard-deadline gate and the snapshot second.
+  - About 10 further mutant survivors, killed by new tests.
+- Evidence: about 110 mutants were run in total, and every non-equivalent survivor was killed.
+- Red-first was not kept for some round-1 fixes; mutation kills stand in for it.
+
+**Known limits.**
+- `quorumBps[3]` needs `maxRounds` 4.
+- OQ-29 (b) is not modelled.
+- Bonds use a single challenge-window length.
+
+**Note for Task 6.** Task 6 must drive `SecurityBound` and the engine with one `ModelClock`, wire `hasStakeOf` to the engine's `hasStake`, and report both maker directions.
 
 ## Task 5 — The criteria, the verdict function and the harness
 
@@ -162,4 +208,4 @@ Not started.
 
 ## State of the milestone
 
-The Q13 attack simulation is not complete. Tasks 1 and 2 are done (Task 2's CI is pending) and Tasks 3 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
+The Q13 attack simulation is not complete. Tasks 1, 2 and 4 are done (Task 4's CI is pending), Tasks 3 and 5 are in progress and Tasks 6 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
