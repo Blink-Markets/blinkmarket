@@ -27,6 +27,16 @@ jobs:
       - run: pnpm build
       - run: pnpm build:services
       - run: pnpm test:service-build
+  q13-invariants:
+    runs-on: ubuntu-latest
+    # The Q13 mechanism model's random scenarios: 10^4 seeded scenarios with every invariant checked
+    # on the integer and the exact engine, about five minutes. The command exits 1 on an invariant
+    # violation, a drift beyond its bound or a coverage branch below the floor.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: pnpm q13:invariants -- --scenarios 10000 --seed 1
   postgres:
     runs-on: ubuntu-latest
     # The PostgreSQL suites and the restore drill, about two minutes.

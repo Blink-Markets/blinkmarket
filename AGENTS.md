@@ -109,6 +109,7 @@ A task is done only when all of these hold:
    | --- | --- | --- |
    | Web app, or a shared package the web consumes | `pnpm build`, `pnpm test:browsers`, `pnpm build:pages && node scripts/check-pages-export.mjs` | check, browsers |
    | API, worker or indexer, or a package they bundle | `pnpm build:services`, then `pnpm test:service-build` | check |
+   | Mechanism model (`packages/mechanism-model`) or the Q13 harness (`scripts/q13/`) | `pnpm q13:invariants -- --scenarios 10000 --seed 1` (about 5 minutes) | q13-invariants |
    | Contracts, or code that talks to the chain (deployment, indexer, RFQ relay, signatures, wallets, client and example agents) | `pnpm test:contracts`, `pnpm test:anvil`, `pnpm test:contracts:seeds` | contracts |
    | Migrations, or code that runs against PostgreSQL (adapters, runtime roles and functions, jobs, alerts), and backup and restore | `pnpm test:postgres`, `pnpm drill:restore:test` | postgres |
    | Flows across the API, worker and indexer | `pnpm alpha:local` | alpha-local |

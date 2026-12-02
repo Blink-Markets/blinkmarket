@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "pnpm --parallel --filter './apps/*' dev",
+    "q13:invariants": "node --import tsx scripts/q13/run-invariants.ts",
     "typecheck": "tsc --noEmit && pnpm --filter @blink/web typecheck && pnpm --filter @blink/video typecheck",
     "test": "node --import tsx --test tests/*.test.ts",
     "check": "pnpm typecheck && pnpm check:contracts && pnpm test && pnpm check:boundaries",
