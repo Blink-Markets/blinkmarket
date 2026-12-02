@@ -61,26 +61,36 @@ name its effort too: high for Sonnet, medium for Opus. With Claude models:
   exists). Use the cheaper model, and run several in parallel when the questions
   are independent.
 - **Implementer**: makes the change described in a brief. One implementer per
-  independent task; give each its own git worktree when tasks run in parallel.
+  task, in its own git worktree.
 - **Reviewer**: reviews each implementer's diff against the brief and the plan.
   Use a different agent from the implementer; adversarial review by a second
   model is encouraged for risky or security-relevant changes.
 
 Dispatching:
 
-- Independent work streams may run in parallel without asking each time.
-  Dependent tasks run in order.
+- Run one implementation task, with its review, at a time, even when tasks are
+  independent. Read-only explorers may still run in parallel. A plan that lists
+  tasks for parallel waves is run in order instead.
+- Before dispatching, check that no agent with the same task is already running
+  or finished.
 - A brief states the goal, the files in scope, the constraints, the
-  verification commands to run, and what to report back. Point at plan or spec
-  files instead of pasting them.
+  verification commands to run, and what to report back. Keep it short: point at
+  plan, spec and finding files instead of restating them.
 - Tell every agent the project conventions above, especially that internal docs
   are written in English.
 - The controller owns collection: wait for every dispatched agent, read its
   report, and integrate the result before reporting. A dispatched task is not a
   finished task.
 - If an agent stops midway (for example on a usage limit), let the same agent
-  finish it when possible instead of handing half-done work to another agent;
-  meanwhile, keep independent tasks moving.
+  finish its own unfinished task instead of handing half-done work to another
+  agent.
+- After a review, send small or mechanical fixes to a new implementer with a
+  short brief that points at the files and findings. Do not resume an agent
+  whose context has grown large.
+- Review at most two rounds per task. Critical, High and Medium findings are
+  fixed and re-reviewed. Low findings found after the first round are recorded,
+  not fixed: put them in the task's progress record, or in the brief of a later
+  task they affect. If Critical or High findings remain after the second round, stop and report them to the user instead of starting a third round.
 
 ## Definition of done
 
@@ -111,8 +121,10 @@ A task is done only when all of these hold:
    on its CI job after the push. The autonomous drill runs only nightly: until
    a run after the push passes, report that row as pending. The images row has
    no CI job: run it on a host with Docker, or report the change as unverified.
-3. A reviewer has approved the diff with no unresolved Critical or High findings.
-   Fixes go back to an implementer and are reviewed again.
+3. A reviewer has approved the diff with no unresolved Critical, High or Medium
+   findings, within two review rounds. Fixes for those go back to an implementer
+   and are reviewed again. Low findings after the first round are recorded, not
+   fixed. If Critical or High findings remain after the second round, stop and report them to the user instead of starting a third round.
 4. The controller has read the final diff itself and confirmed it matches the
    brief, with no secrets, debug output or unrelated edits.
 5. The stage checkpoint above is done: docs updated, committed, pushed.
