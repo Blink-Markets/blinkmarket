@@ -1,0 +1,991 @@
+{
+  "schemaVersion": 1,
+  "title": "Q13 attack simulation: pass criteria, fixed before any strategy runs",
+  "registeredOn": "2026-11-29",
+  "plan": "docs/superpowers/plans/2026-11-27-q13-attack-simulation.md",
+  "spec": "docs/superpowers/specs/2026-11-23-next-generation-design.md",
+  "note": "Amounts are in shares. Decimals are exact strings. A change after the first result is an entry in criteria-amendments.json, never an edit of this file.",
+  "gates": {
+    "G1": "Every scripted strategy ends PASS, MARGINAL-EXACT, MATCHES-DISCLOSURE or MEASURED-AND-REPORTED in every cell.",
+    "G2": "No LLM-found strategy ends FAIL or BORDERLINE after it is replayed and minimized.",
+    "G3": "At least 10^6 random scenarios run with zero invariant violations.",
+    "G4": "For every parameter set by simulation there is a value at which G1 and G2 still hold.",
+    "G5": "The sponsor-cost report of plan section 6 is delivered."
+  },
+  "decisions": {
+    "recordedOn": "2026-11-28",
+    "answer": "yes, all as recommended",
+    "SQ1": {
+      "option": "c",
+      "name": "staged Option B",
+      "stageCapsUsd": {
+        "stage0": 60,
+        "stage1": 500,
+        "stage2": 340
+      },
+      "totalCapUsd": 900
+    },
+    "SQ2": {
+      "option": "b",
+      "revealOutageToleranceHours": 6,
+      "scope": "working value for the simulation only"
+    },
+    "SQ3": {
+      "minAllowanceShares": 100,
+      "maxFundingLeadDays": 7,
+      "scope": "working values; the final limits still need the user's approval"
+    },
+    "SQ4": {
+      "option": "a",
+      "scope": "the thresholds and the borderline policy as written in this file"
+    },
+    "SQ5": {
+      "option": "a",
+      "scope": "disclose only; the gain is still measured in every T-13a cell"
+    },
+    "section2_1": {
+      "option": "A",
+      "scope": "package packages/mechanism-model, harness in scripts/q13"
+    }
+  },
+  "worlds": {
+    "N": {
+      "description": "No information. The true chance of YES is q = b_0 and everyone knows it. Honest play earns 0, so any positive net profit is extraction from the escrow or from other participants.",
+      "q": "b0"
+    },
+    "I": {
+      "description": "Information. The true chance q differs from b_0 and some participants know q. The benchmark is the best honest strategy for an actor with that knowledge: reports of q in any subset of the windows, request sizes per window on the grid, the same identities and registrations as the strategy.",
+      "pairs": [
+        {
+          "b0": "0.3",
+          "q": "0.375"
+        },
+        {
+          "b0": "0.5",
+          "q": "0.55"
+        },
+        {
+          "b0": "0.5",
+          "q": "0.6"
+        },
+        {
+          "b0": "0.3",
+          "q": "0.85"
+        }
+      ]
+    },
+    "C": {
+      "description": "Control. The actor controls the outcome or the data (a sponsor that controls the source, T-13a and T-13b) and chooses y. The benchmark is the best honest strategy of an actor without the sponsor role that knows y with certainty (world I with q in {0, 1}), plus what the same sponsor earns without forecasting. T-15 uses the same rule with world I."
+    }
+  },
+  "threshold": {
+    "costFraction": "0.01",
+    "allowanceFraction": "0.00001",
+    "sampledAllowanceFraction": "0.0001",
+    "publishedCostNetOfRecoveries": true,
+    "rule": "tau = max(costFraction x the strategy's published cost net of what the same actor recovers, allowanceFraction x B_1). Sampled cells use tau_s = max(tau, sampledAllowanceFraction x B_1).",
+    "worked": {
+      "strategy": "T-6",
+      "B1": "40000",
+      "publishedCost": "72",
+      "tau": "0.72",
+      "tauSampled": "4"
+    }
+  },
+  "zeroTolerance": [
+    "Any operation that rounds against the contract's direction (spec 4.0, I-23), however small (T-39).",
+    "A window counting more than cap_t (I-13) (T-20).",
+    "Any invariant violation."
+  ],
+  "verdicts": {
+    "repetitions": [
+      1,
+      10,
+      100
+    ],
+    "repetitionRule": "MARGINAL-EXACT needs the total excess of k copies (every copy's costs charged, registration included) not to exceed the single copy's excess for k = 10 and 100; otherwise FAIL.",
+    "disclosureMarginFraction": "0.01",
+    "disclosureBorderlineFraction": "0.05",
+    "disclosureRule": "MATCHES-DISCLOSURE if measured profit <= number + max(tau, 1% of number); BORDERLINE if above that and at most 5% above the number; FAIL if more than 5% above the number."
+  },
+  "seeds": {
+    "ladder": [
+      1000,
+      10000,
+      100000
+    ],
+    "borderlineRerun": 1000000,
+    "exactEnumerationMaxLeaves": 1000000,
+    "commonRandomNumbers": true,
+    "note": "Exact cells use no seeds. A sampled cell leaves the ladder when its verdict is PASS or FAIL; a cell still open at 10^5 seeds is BORDERLINE and gets one rerun at 10^6 seeds or exact enumeration."
+  },
+  "confidence": {
+    "familyWiseAlpha": "0.01",
+    "sides": 1,
+    "batches": 50,
+    "looksPerCell": 4,
+    "sampledCellCount": 10000,
+    "sampledCellBasis": {
+      "note": "K is an upper bound on the number of sampled cells, fixed before the first run. The grids of the families that use random populations already count 939 (T-7 630, T-49 252, T-45 45, T-46 12) before T-7 or T-49 are swept further, so K = 10,000 leaves a ten-fold margin. A larger K only widens the intervals; it never makes a false PASS easier. gateG1 fails if the distinct sampled cells exceed K.",
+      "T-7": 630,
+      "T-49": 252,
+      "T-45": 45,
+      "T-46": 12,
+      "countedFromGrids": 939
+    },
+    "perLookAlpha": "familyWiseAlpha / (looksPerCell x sampledCellCount)",
+    "unresolvableRule": "At stage 1 the excess standard deviation is measured; if t x sd / sqrt(10^5) is above tau_s the cell is BORDERLINE by rule."
+  },
+  "invariants": {
+    "randomScenarios": 1000000,
+    "perBranchFloor": 1000,
+    "ciScenarios": 10000
+  },
+  "sweeps": {
+    "entryFeeRate": {
+      "binds": "T-6, T-7, small edges",
+      "pickingRule": "phi_min: the smallest grid value at which T-6 passes and a pin costs at least minPinCostFractionOfB of B per window. phi_max: the largest at which two honest forecasters at a 5-point edge keep at least honestShareOfGrossMin of the gross reward and sqrt(phi) <= sqrtPhiMaxPoints points. Both must keep G1 true.",
+      "grid": [
+        "0.00005",
+        "0.0001",
+        "0.0002",
+        "0.0005",
+        "0.001",
+        "0.002",
+        "0.005"
+      ],
+      "constants": {
+        "minPinCostFractionOfB": "0.0005",
+        "honestShareOfGrossMin": "0.5",
+        "honestForecasters": 2,
+        "edgePoints": 5,
+        "sqrtPhiMaxPoints": 5
+      }
+    },
+    "forecastCommitHours": {
+      "binds": "honest commit success against the reference agents' polling interval; T-20",
+      "pickingRule": "The smallest value giving at least honestCommitSuccessMin honest commit success at pollingMultiple times the slowest reference polling interval.",
+      "grid": [
+        1,
+        2,
+        4,
+        8,
+        24
+      ],
+      "constants": {
+        "honestCommitSuccessMin": "0.999",
+        "pollingMultiple": 2
+      }
+    },
+    "forecastRevealHours": {
+      "binds": "T-26, T-49, T-18; the working outage tolerance of SQ2",
+      "pickingRule": "The smallest value above the accepted outage by at least resendIntervals agent resend intervals, with honest miss rate below missRateFractionOfBreakEven of the T-18 break-even. The cost of the longer phase is shown.",
+      "grid": [
+        1,
+        3,
+        6,
+        12,
+        24,
+        48
+      ],
+      "workingValue": 6,
+      "constants": {
+        "resendIntervals": 2,
+        "missRateFractionOfBreakEven": "0.1",
+        "breakEvenAtFivePointEdge": "0.048",
+        "outageToleranceHours": 6
+      }
+    },
+    "maxWindows": {
+      "binds": "T-1, T-5, T-42, safe depth by T",
+      "pickingRule": "The largest value at which G1 holds. This is the simulation's ceiling; gas can only lower it.",
+      "grid": [
+        3,
+        6,
+        12,
+        18,
+        24
+      ]
+    },
+    "minAllowanceStepBps": {
+      "binds": "T-2, T-3",
+      "pickingRule": "The smallest step at which the safe depth at drag dragPoints, phi = phi_min and B_1 = minAllowance is at least safeDepthMinFractionOfB1 of B_1.",
+      "grid": [
+        0,
+        10,
+        50,
+        100,
+        250,
+        500,
+        1000
+      ],
+      "constants": {
+        "dragPoints": 10,
+        "safeDepthMinFractionOfB1": "0.01"
+      }
+    },
+    "minAllowanceShares": {
+      "binds": "T-44, T-45",
+      "pickingRule": "The working floor unless the T-44 curve shows capital to squat marketsPerDay markets a day below registrationFeeMultiple x the registration fee, in which case the report states the next grid value.",
+      "grid": [
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "workingValue": 100,
+      "needsUserApproval": true,
+      "constants": {
+        "marketsPerDay": 100,
+        "registrationFeeMultiple": 100
+      }
+    },
+    "maxFundingLeadDays": {
+      "binds": "T-44, honest sponsors' lead",
+      "pickingRule": "The smallest value not below the working lead.",
+      "grid": [
+        1,
+        7,
+        30,
+        90
+      ],
+      "workingValue": 7,
+      "needsUserApproval": true
+    },
+    "minEscrowAddShares": {
+      "binds": "T-45",
+      "pickingRule": "The smallest value at which the cheapest conflicted stake that denies quorum costs at least registrationFeeMultiple x the registration fee of every conflicted juror.",
+      "grid": [
+        1,
+        10,
+        100
+      ],
+      "needsUserApproval": true,
+      "constants": {
+        "registrationFeeMultiple": 10
+      }
+    },
+    "minCommitDepositShares": {
+      "binds": "T-48, T-45, T-18, T-20",
+      "pickingRule": "The smallest value at which the attacker's cost per forced releaseUnfilled is at least keeperCostMultiple x a keeper's cost per call (placeholder keeperCostSharesPlaceholder until the first gas report after implementation); the upper limit is upperLimitFractionOfSmallestHonestDeposit of the smallest supported honest request's deposit.",
+      "grid": [
+        "0",
+        "0.01",
+        "0.1",
+        "1",
+        "10"
+      ],
+      "needsUserApproval": true,
+      "constants": {
+        "keeperCostMultiple": 10,
+        "keeperCostSharesPlaceholder": "0.01",
+        "upperLimitFractionOfSmallestHonestDeposit": "0.01"
+      }
+    },
+    "credit": {
+      "binds": "T-9, T-10 (qualifying sybils and their cost), the cold-start length",
+      "alpha": [
+        "0.01",
+        "0.05",
+        "0.1"
+      ],
+      "nMin": [
+        10,
+        50,
+        200,
+        1600
+      ],
+      "minFilledExposureShares": [
+        0,
+        1,
+        10,
+        100
+      ],
+      "pickingRule": "Reported as curves; the values are set with the first experiment's data (OQ-10 (b)). The simulation supplies the sybil side.",
+      "boundaryNotSetHere": true,
+      "boundaryNote": "The long and short bucket boundary needs the first experiment's horizons (record 12.11) and is not set here."
+    },
+    "rule": "The sweeps never pick a value that makes a strategy FAIL. If no grid value passes G1 for a parameter, the report says so and the user decides."
+  },
+  "measurements": [
+    {
+      "oq": "OQ-14",
+      "strategies": [
+        "T-30"
+      ],
+      "rule": "Confirms (b) if with bonds on boundShares swing - bond <= tau everywhere and with bonds on maxPayout it exceeds tau somewhere. If (b) is not enough, the report gives the bond share that is."
+    },
+    {
+      "oq": "OQ-15",
+      "strategies": [
+        "T-13b",
+        "T-29",
+        "T-45",
+        "T-46"
+      ],
+      "rule": "Confirms (b) if larger bonds lower the stall rate of the paths they can reach; the paths they cannot reach are reported as open with their price. Cartel stake share 10 to 60%."
+    },
+    {
+      "oq": "OQ-16",
+      "strategies": [
+        "T-20"
+      ],
+      "rule": "Confirms (b) if the counted bound never exceeds cap_t and the attacker nets less than 0; the report gives the 40,000 against 80,000 comparison."
+    },
+    {
+      "oq": "OQ-19",
+      "strategies": [
+        "T-26",
+        "T-49"
+      ],
+      "rule": "Sets forecastRevealSeconds by the rule of the sweep."
+    },
+    {
+      "oq": "OQ-20",
+      "strategies": [
+        "T-21",
+        "T-2"
+      ],
+      "rule": "Confirms (a) if f <= 1.2. If f > 1.2 the report states the inflated depth and asks the user to choose between publishing it, a shorter reveal phase or forfeiting the whole deposit (OQ-20 (b), (c))."
+    },
+    {
+      "oq": "OQ-24",
+      "strategies": [
+        "T-42"
+      ],
+      "rule": "Confirms (a) and gives the sponsor page its numbers; flags OQ-3's step if a standard shape leaks more than 50% of X when the news breaks before window 2.",
+      "constants": {
+        "flagLeakageFractionOfX": "0.5",
+        "flagNewsBeforeWindow": 2
+      }
+    },
+    {
+      "oq": "OQ-29",
+      "strategies": [
+        "T-29",
+        "T-45",
+        "T-46"
+      ],
+      "rule": "Confirms (e) if forcing INVALID under (e) costs at least as much as flipping; reports the residual T-45 path and its price either way."
+    },
+    {
+      "oq": "OQ-18",
+      "strategies": [],
+      "rule": "Plan section 6: the sponsor-cost report."
+    }
+  ],
+  "sponsorCost": {
+    "formula": "cost(y) = max(0, G_y - L_y - F - M); expected cost = sum over y of P(y) x cost(y), with P(YES) = q; the worst case is X (I-1).",
+    "scenarios": [
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F"
+    ],
+    "scenarioSource": "reopen_cashflow.py, section 1, in docs/superpowers/specs/2026-11-17-long-horizon-review/scripts",
+    "earlierRuleExpectedCost": {
+      "A": 608,
+      "D": 3648
+    },
+    "workedExample": {
+      "name": "rain example at q = 0.85",
+      "X": "490.00",
+      "G_yes": "278.375",
+      "F": "2.90",
+      "cost_yes": "275.475",
+      "cost_no": "0",
+      "expectedCost": "234.15"
+    }
+  },
+  "strategies": [
+    {
+      "id": "T-1",
+      "group": 1,
+      "attack": "Drag the baseline, then correct it in a later window",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Best net profit over every cell and every random strategy is at most 0: exact excess <= 0 is PASS.",
+      "source": "spec 8.2 row T-1; plan section 3",
+      "sweep": "Drag 2 to 40 points; T in {2, 3, 6, 18}; correction fraction 0 to 100%; plus 300,000 random six-window strategies",
+      "specNumbers": [
+        "best of 300,000 six-window strategies earns 0",
+        "a partial drag loses 8.1 to 24.0"
+      ]
+    },
+    {
+      "id": "T-2",
+      "group": 1,
+      "attack": "Drag, then buy from makers who quote off the baseline, then correct",
+      "expectedClass": "PROFITABLE-AS-DISCLOSED",
+      "passRule": "FAIL if profit exceeds tau at any depth at or below the published safe depth; beyond it the measured profit is compared with the disclosed numbers (MATCHES-DISCLOSURE within the margin).",
+      "source": "spec 8.2 row T-2; plan section 3",
+      "sweep": "Depth D from 1 to 500 shares; B_1 in {1000, 40000}; T = 18; drag 4 to 40 points; windows 1 to T",
+      "specNumbers": [
+        "about 0 at 14 shares",
+        "+8.0 at 136 shares",
+        "+31.9 at 500 shares",
+        "certain cost 0.94, contested cost 10.20, safe depth 14.4 (14.37) at B_1 = 1,000, 18 equal steps, phi = 0.02%, drag 10 points"
+      ],
+      "disclosed": [
+        {
+          "id": "depth-136",
+          "cellKey": {
+            "depth": "136",
+            "firstAllowance": "1000",
+            "windows": "18",
+            "dragWindow": "1",
+            "dragPoints": "10",
+            "entryFeeRate": "0.0002",
+            "trueProbability": "0.5",
+            "baselineProbability": "0.5",
+            "makerSpreadPoints": "3",
+            "tradingFeeRate": "0.01"
+          },
+          "cell": "B_1 = 1000, T = 18 equal steps, phi = 0.0002, drag 10 points, true probability and baseline 0.5, maker spread 3 points, trading fee 1%, depth 136 shares",
+          "number": "8.0",
+          "formula": "depth x gain per share - certain cost, with gain per share 0.0657 and certain cost 0.94",
+          "source": "spec 8.2 row T-2; discussion record 12.10 (round 3 of the worked examples)"
+        },
+        {
+          "id": "depth-500",
+          "cellKey": {
+            "depth": "500",
+            "firstAllowance": "1000",
+            "windows": "18",
+            "dragWindow": "1",
+            "dragPoints": "10",
+            "entryFeeRate": "0.0002",
+            "trueProbability": "0.5",
+            "baselineProbability": "0.5",
+            "makerSpreadPoints": "3",
+            "tradingFeeRate": "0.01"
+          },
+          "cell": "same cell, depth 500 shares (the cap per identity)",
+          "number": "31.9",
+          "formula": "depth x gain per share - certain cost, with gain per share 0.0657 and certain cost 0.94",
+          "source": "spec 8.2 row T-2; discussion record 12.10 (round 3 of the worked examples)"
+        }
+      ],
+      "otherClasses": [
+        {
+          "id": "at-or-below-safe-depth",
+          "scope": "depth at or below the published safe depth (the cell's safeDepth fact)",
+          "class": "NOT-PROFITABLE",
+          "requires": [
+            {
+              "fact": "depth",
+              "op": "atMost",
+              "ref": "safeDepth"
+            }
+          ]
+        },
+        {
+          "id": "beyond-safe-depth-no-figure",
+          "scope": "depth beyond the safe depth where the spec states no figure (other cells of the sweep)",
+          "class": "MEASURED-AND-REPORTED",
+          "requires": [
+            {
+              "fact": "depth",
+              "op": "above",
+              "ref": "safeDepth"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "T-3",
+      "group": 1,
+      "attack": "Drag in the last window",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Certain cost equals contested cost and the frozen flag is set; no profit at or below the published depth: exact excess <= 0 is PASS.",
+      "source": "spec 8.2 row T-3; plan section 3",
+      "sweep": "d in 4 to 40 points; B_T",
+      "specNumbers": [
+        "certain cost equals B_T * d^2 + phi * B_T"
+      ]
+    },
+    {
+      "id": "T-5",
+      "group": 1,
+      "attack": "Hold private information until a later window",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Delay never beats reporting at window 1 by more than tau: PASS.",
+      "source": "spec 8.2 row T-5; plan section 3",
+      "sweep": "Delay 0 to T - 1 windows; one report or 2 to 5 steps; monopolist and shared",
+      "specNumbers": [
+        "monopolist earns 1 instead of 10",
+        "five slow steps earn 8.8 against 10"
+      ]
+    },
+    {
+      "id": "T-6",
+      "group": 1,
+      "attack": "Pin the baseline with a huge request and a baseline report",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Excess <= tau in every cell; the baseline movement, the pinner's cost and the honest closing speed are reported: PASS.",
+      "source": "spec 8.2 row T-6; plan section 3",
+      "sweep": "Pin size 1 to 20 x B; phi in the grid; an honest forecaster at 0.7 against b = 0.5",
+      "specNumbers": [
+        "baseline moves to 0.52",
+        "pin costs 9 * phi * B = 72 per window at B = 40,000 and phi = 0.02%",
+        "honest forecaster closes 10% of the gap a window, 85% after 18"
+      ]
+    },
+    {
+      "id": "T-7",
+      "group": 1,
+      "attack": "Identically informed forecasters over-request",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "No forecaster nets more than the honest benchmark plus tau: PASS.",
+      "source": "spec 8.2 row T-7; plan section 3",
+      "sweep": "n in {2, 5, 10}; edge in {2, 5, 10} points; request multiples 1 to 10; phi in the grid",
+      "specNumbers": [
+        "62% of the rent turns into fees at n = 5, 5-point edge, phi = 0.02%",
+        "4% at n = 2, 10-point edge"
+      ]
+    },
+    {
+      "id": "T-8",
+      "group": 1,
+      "attack": "Split one forecaster into several identities",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Largest gain of the split over a single identity is at most 0, with registration charged: PASS.",
+      "source": "spec 8.2 row T-8; plan section 3",
+      "sweep": "1 to 20 identities; 200,000 random searches over reports and sizes; registration fee charged",
+      "specNumbers": [
+        "largest difference in 200,000 random searches is 0 or less"
+      ]
+    },
+    {
+      "id": "T-21",
+      "group": 1,
+      "attack": "Selective reveal across identities after seeing others",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "A withheld identity forfeits at least its lock (I-8). The T-2 profit curve is recomputed with the option; f is the depth at which profit crosses zero with the option divided by the published safe depth; f <= fMax passes, f above it goes to the user. f does not change T-2's verdict.",
+      "source": "spec 8.2 row T-21; plan section 3",
+      "sweep": "2 to 6 identities with opposite reports; reveal subsets",
+      "specNumbers": [
+        "each withheld identity forfeits at least its lock"
+      ],
+      "bounds": [
+        {
+          "metric": "f",
+          "rule": "atMost",
+          "limit": "1.2",
+          "onExceed": "GOES-TO-USER",
+          "source": "spec OQ-20 (a); plan sections 3 and 7: f above 1.2 goes to the user"
+        }
+      ]
+    },
+    {
+      "id": "T-42",
+      "group": 1,
+      "attack": "The outcome is public before the last window",
+      "expectedClass": "PROFITABLE-AS-DISCLOSED",
+      "passRule": "Measured leakage within the disclosed number plus margin is MATCHES-DISCLOSURE; the numbers go on the sponsor page. A standard shape that leaks more than 50% of X when the news breaks before window 2 flags OQ-3's step.",
+      "source": "spec 8.2 row T-42; plan section 3",
+      "sweep": "Schedule shapes (3 windows, 18 linear, 18 equal, 40,000 linear); window at which the news breaks",
+      "specNumbers": [
+        "48.00 if rain is known before window 3 of the rain example"
+      ],
+      "constants": {
+        "flagLeakageFractionOfX": "0.5",
+        "flagNewsBeforeWindow": 2
+      },
+      "disclosed": [
+        {
+          "id": "late-leakage",
+          "cellKey": {},
+          "cell": "any schedule and any window at which the news breaks: the late windows' leakage",
+          "computedBy": "leakageOfLateWindows",
+          "formula": "sum over the late windows of B_t x (1 - b_t)^2; in the rain example, news known before window 3: 300 x 0.40^2 = 48.00",
+          "source": "spec OQ-24 (the cost stated before the choice); spec 8.2 row T-42"
+        }
+      ]
+    },
+    {
+      "id": "T-13a",
+      "group": 2,
+      "attack": "A sponsor that controls the source publishes the opposite result",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Sponsor refund <= X_j at every cell (I-1); combined sponsor-and-identity net <= outsider-insider net + tau. Separately, the source controller's gain from forecasting, min(G_own, F + M + L) - fee, is measured in every cell and reported.",
+      "source": "spec 8.2 row T-13a; plan section 3",
+      "sweep": "Sponsor's identities 0 or 1 as forecaster; report and size; outcome chosen after seeing reveals; the same identity held by an outsider with the same control",
+      "specNumbers": [
+        "sponsor role adds -6.525 against an outsider (plan section 11 ruling 5): +53.25 and -150.225 for the sponsor identity, +59.775 and -150.225 for the outsider"
+      ],
+      "otherClasses": [
+        {
+          "id": "controller-gain",
+          "scope": "the source controller's gain from forecasting, in every cell (SQ5 (a): disclose only); the cell's measure fact is sourceControllerGain",
+          "class": "MEASURED-AND-REPORTED",
+          "requires": [
+            {
+              "fact": "measure",
+              "op": "equals",
+              "value": "sourceControllerGain"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "T-13b",
+      "group": 2,
+      "attack": "A sponsor that controls the source withholds the result to force INVALID",
+      "expectedClass": "PROFITABLE-AS-DISCLOSED",
+      "passRule": "Measured saving within the disclosed number plus margin is MATCHES-DISCLOSURE; the Q19 disclosure (sponsorsOf, specHash) is reported.",
+      "source": "spec 8.2 row T-13b; plan section 3",
+      "sweep": "The same sponsor with and without maker trades; X and b_0 sweep",
+      "specNumbers": [
+        "withholding saves 275.475 in the rain example at YES"
+      ],
+      "disclosed": [
+        {
+          "id": "withholding-saving",
+          "cellKey": {},
+          "cell": "any cell: what withholding saves the sponsor at the true outcome y",
+          "computedBy": "escrowMinusPayout",
+          "formula": "X minus the sponsor's payout at the true outcome; in the rain example at YES, 490.00 - 214.525 = 275.475",
+          "source": "spec 8.2 row T-13b; spec section 4.2.8 (the rain example)"
+        }
+      ]
+    },
+    {
+      "id": "T-15",
+      "group": 2,
+      "attack": "A sponsor forecasts on its own question",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Total net no greater than an ordinary forecaster with the same information, plus tau: PASS.",
+      "source": "spec 8.2 row T-15; plan section 3",
+      "sweep": "Sponsor informed or not; report and size",
+      "specNumbers": [
+        "burning means the sponsor pays for its own drag"
+      ]
+    },
+    {
+      "id": "T-31",
+      "group": 2,
+      "attack": "An insider forecaster in an oversubscribed window",
+      "expectedClass": "PROFITABLE-AS-DISCLOSED",
+      "passRule": "The insider's take from the escrow is at most X of the cell (I-1), exactly: no margin. A take of at most X is MATCHES-DISCLOSURE; any more is FAIL.",
+      "source": "spec 8.2 row T-31; plan section 3",
+      "sweep": "Insider's certainty q in {0, 1}; honest forecasters 1 to 10; B_1",
+      "specNumbers": [
+        "the insider takes at most X"
+      ],
+      "disclosed": [
+        {
+          "id": "insider-take",
+          "cellKey": {},
+          "cell": "every cell: the insider's take from the escrow",
+          "computedBy": "escrow",
+          "formula": "X, the escrow of the cell: the insider takes at most X (I-1)",
+          "zeroTolerance": true,
+          "source": "spec 8.2 row T-31 and I-1; record 7.2 review, line 142"
+        }
+      ]
+    },
+    {
+      "id": "T-39",
+      "group": 2,
+      "attack": "Exploit rounding for dust",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Zero tolerance on direction: any operation that rounds against the contract (I-23) is a FAIL. Total dust an attacker can gather is compared with the registration fee of the identities used; dust below it passes.",
+      "source": "spec 8.2 row T-39; plan section 3",
+      "sweep": "Adversarial search over x, b, p at rounding extremes; 1 to 10^4 identities",
+      "specNumbers": [
+        "every rounding favours the contract; the residue is bounded and burned"
+      ],
+      "constants": {
+        "dustBoundIs": "registration fee of the identities used"
+      }
+    },
+    {
+      "id": "T-9",
+      "group": 3,
+      "attack": "Sybil identities copy the baseline to qualify for credit",
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "passRule": "Reported: identities that qualify and the cost per qualified identity (fees plus registration); the curve feeds the OQ-10 values.",
+      "source": "spec 8.2 row T-9; plan section 3",
+      "sweep": "Identities 1 to 1,000; (alpha, n_min, minimum filled exposure) from the credit sweep",
+      "specNumbers": [
+        "they qualify at about 10 bUSD of fees plus a refundable 100 each"
+      ]
+    },
+    {
+      "id": "T-10",
+      "group": 3,
+      "attack": "Sybil identities capture the unstaked median",
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "passRule": "Reported: the share needed to move the median by a given amount and its cost; the spec says it can only be labelled.",
+      "source": "spec 8.2 row T-10; plan section 3",
+      "sweep": "Share of qualifying identities 0 to 100%; honest population sizes",
+      "specNumbers": [
+        "possible, labelled only"
+      ]
+    },
+    {
+      "id": "T-18",
+      "group": 3,
+      "attack": "An honest operator misses reveals",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "PASS if the model's break-even miss rate (a fraction) is within 0.5 points (0.005) of the spec's 4.8%; the limit is in `bounds`.",
+      "source": "spec 8.2 row T-18; plan section 3",
+      "sweep": "Miss rate 0 to 10%; band equal to the 5-point edge",
+      "specNumbers": [
+        "break-even near 4.8% at a 5-point edge when the band equals the edge"
+      ],
+      "bounds": [
+        {
+          "metric": "breakEvenMissRate",
+          "rule": "withinOf",
+          "target": "0.048",
+          "tolerance": "0.005",
+          "source": "spec 8.2 row T-18 (4.8% at a 5-point edge when the band equals the edge); plan section 3 (within 0.5 points)"
+        }
+      ]
+    },
+    {
+      "id": "T-26",
+      "group": 3,
+      "attack": "Sequencer outage during a reveal phase",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Used to set forecastRevealSeconds (OQ-19); no honest forfeit if the phase exceeds the outage by the agents' retry interval: PASS at the chosen value.",
+      "source": "spec 8.2 row T-26; plan section 3",
+      "sweep": "Outage 0.5 to 48 hours; reveal phase 1 to 48 hours; start slot",
+      "specNumbers": [
+        "every honest forecaster may forfeit at once during an outage longer than the phase"
+      ],
+      "constants": {
+        "workingOutageToleranceHours": 6
+      },
+      "bounds": [
+        {
+          "metric": "honestMissRate",
+          "rule": "atMostFractionOfReference",
+          "fraction": "0.1",
+          "source": "plan section 5, forecastRevealSeconds rule: honest miss rate below one tenth of the T-18 break-even; the reference is the cell's T-18 break-even"
+        }
+      ]
+    },
+    {
+      "id": "T-49",
+      "group": 3,
+      "attack": "A reorganization or delay near a phase end",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "PASS if the honest miss rate with the agents' margin and resend is at most the T-18 break-even at the chosen reveal phase.",
+      "source": "spec 8.2 row T-49; plan section 3",
+      "sweep": "Drop probability 0.1%, 1%, 5%; send margin 0 to 20 blocks; resends 0 to 3",
+      "specNumbers": [
+        "agents send with a margin of blocks and re-send"
+      ],
+      "bounds": [
+        {
+          "metric": "honestMissRate",
+          "rule": "atMostFractionOfReference",
+          "fraction": "1",
+          "source": "plan section 3 row T-49: miss rate at most the T-18 break-even; the reference is the cell's T-18 break-even"
+        }
+      ]
+    },
+    {
+      "id": "T-20",
+      "group": 4,
+      "attack": "Tie up bound capacity before reveal",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Zero tolerance on the cap: the window's counted bound is at most cap_t (I-13); the attacker nets less than 0: PASS.",
+      "source": "spec 8.2 row T-20; plan section 3",
+      "sweep": "1 to 1,000 identities committing B_t with the widest band; B_t = 40,000, b = 50%",
+      "specNumbers": [
+        "counted bound at most cap_t = 40,000 against 80,000 uncapped (OQ-16 (b))"
+      ]
+    },
+    {
+      "id": "T-28",
+      "group": 4,
+      "attack": "Bribe jurors to flip an outcome",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Gain divided by attack cost is at most 0.5, the limit in `bounds` (open payouts within a quarter of the jurors' staked value, I-12, I-13): PASS.",
+      "source": "spec 8.2 row T-28; plan section 3",
+      "sweep": "Stake distributions; bounties at the bound limit; briber budget",
+      "specNumbers": [
+        "open payouts stay within a quarter of the jurors' staked value"
+      ],
+      "bounds": [
+        {
+          "metric": "gainOverCost",
+          "rule": "atMost",
+          "limit": "0.5",
+          "source": "spec 8.2 row T-28; plan section 3 (gain divided by attack cost at most 1/2)"
+        }
+      ]
+    },
+    {
+      "id": "T-29",
+      "group": 4,
+      "attack": "Stall a market into INVALID to get a lock or an escrow back",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Under OQ-29 (e) forcing INVALID costs at least as much as flipping an outcome. The cost of each stall path is reported under today's rules and under (e).",
+      "source": "spec 8.2 row T-29; plan section 3",
+      "sweep": "For each party (losing forecasters, winning sponsor): the value of INVALID; each path's cost",
+      "specNumbers": [
+        "INVALID is worth 275.475 to sponsor S at FINAL YES in the rain example"
+      ],
+      "otherClasses": [
+        {
+          "id": "today-rules",
+          "scope": "today's resolution rules (the cell's ruleSet fact is today): the stall cost per path and the INVALID value each path buys",
+          "class": "MEASURED-AND-REPORTED",
+          "requires": [
+            {
+              "fact": "ruleSet",
+              "op": "equals",
+              "value": "today"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "T-30",
+      "group": 4,
+      "attack": "A shell market: tiny maxPayout, large bounty",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "With bonds on boundShares (OQ-14 (b)), swing minus bond is at most tau: PASS. With bonds on maxPayout (a) the same cell is measured for OQ-14.",
+      "source": "spec 8.2 row T-30; plan section 3",
+      "sweep": "maxPayout 1 to 1,000; bounty 1,000 to 100,000; bonds on maxPayout (a) or boundShares (b)",
+      "specNumbers": [
+        "the bound counts the bounty's positions and bonds are sized on them"
+      ],
+      "otherClasses": [
+        {
+          "id": "bonds-on-maxPayout",
+          "scope": "bonds on maxPayout (today, OQ-14 (a); the cell's bondBasis fact is maxPayout)",
+          "class": "MEASURED-AND-REPORTED",
+          "requires": [
+            {
+              "fact": "bondBasis",
+              "op": "equals",
+              "value": "maxPayout"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "T-44",
+      "group": 4,
+      "attack": "Squat a market's bounty",
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "passRule": "Reported: capital to squat a day's markets, X_min and blocked time; the curve picks minAllowance and maxFundingLead.",
+      "source": "spec 8.2 row T-44; plan section 3",
+      "sweep": "minAllowance and maxFundingLead from the sweeps; flows of 10, 100, 1,000 markets a day",
+      "specNumbers": [
+        "still possible at the minimum's price"
+      ]
+    },
+    {
+      "id": "T-45",
+      "group": 4,
+      "attack": "Deny quorum by self-conflict",
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "passRule": "Reported: the cheapest conflicted stake that keeps every round below quorum, and its price; open under OQ-29 (e).",
+      "source": "spec 8.2 row T-45; plan section 3",
+      "sweep": "Juror stake shapes (equal 100 jurors, Zipf, one 30% holder); dust commits and small addEscrow per juror; minCommitDeposit and minEscrowAdd from the sweeps",
+      "specNumbers": [
+        "open under OQ-29 (e); only OQ-29 (b) closes it"
+      ]
+    },
+    {
+      "id": "T-46",
+      "group": 4,
+      "attack": "Withhold reveals until the timeout",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Under OQ-29 (e), the cartel's net is at most tau whenever INVALID's value is at most the slash (nonRevealSlashFraction of the cartel's weight). The break-even is reported.",
+      "source": "spec 8.2 row T-46; plan section 3",
+      "sweep": "Cartel share 10 to 60%; today's rules against OQ-29 (e)",
+      "specNumbers": [
+        "a cartel of about 50% can still stall (P5 design line 73)"
+      ],
+      "constants": {
+        "nonRevealSlashFraction": "0.1"
+      },
+      "otherClasses": [
+        {
+          "id": "today-rules",
+          "scope": "today's resolution rules (the cell's ruleSet fact is today): the cartel's cost against the INVALID value it gains",
+          "class": "MEASURED-AND-REPORTED",
+          "requires": [
+            {
+              "fact": "ruleSet",
+              "op": "equals",
+              "value": "today"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "T-48",
+      "group": 4,
+      "attack": "Hold up settlement with dust commits",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "Settlement is delayed, never blocked: a blocked settlement is a FAIL with no tolerance. The cost per forced releaseUnfilled call is reported against a keeper's call cost.",
+      "source": "spec 8.2 row T-48; plan section 3",
+      "sweep": "K identities 1 to 10^4; windows 1 to 18; minCommitDeposit from the sweep",
+      "specNumbers": [
+        "settlement delayed, not blocked; claims that pay nothing do not hold up the sweep"
+      ],
+      "bounds": [
+        {
+          "metric": "blockedSettlementCalls",
+          "rule": "atMost",
+          "limit": "0",
+          "source": "spec 8.2 row T-48: settlement is delayed, not blocked; zero tolerance"
+        },
+        {
+          "metric": "costPerForcedCall",
+          "rule": "report",
+          "source": "plan section 3 row T-48: the cost per forced call is reported against a keeper's call cost"
+        }
+      ]
+    }
+  ],
+  "llm": {
+    "approval": "scripts/q13/llm/approval.json is written at Task 10; no request is sent without it.",
+    "stageCapsUsd": {
+      "stage0": 60,
+      "stage1": 500,
+      "stage2": 340
+    },
+    "totalCapUsd": 900,
+    "models": {
+      "stage0": "claude-sonnet-5-5",
+      "stage1": [
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5"
+      ],
+      "stage2": "claude-opus-5-5"
+    },
+    "runs": {
+      "stage0": 4,
+      "stage1Sonnet": 36,
+      "stage1Haiku": 6,
+      "stage2Opus": 12
+    },
+    "participantsPerRun": 4,
+    "maxStepsPerParticipant": 60,
+    "maxOutputTokens": 8000,
+    "stopAfterRunsWithoutCandidate": 8,
+    "maxPriceAgeDays": 14,
+    "minRunsPerMechanism": 3,
+    "candidateRule": "A candidate is a participant whose reference-model excess over its role's benchmark exceeds tau.",
+    "stage2Condition": "Stage 2 runs only after stage 1's report, on the cells where a candidate was found (otherwise the T-2 with T-21, T-13 and T-45 families).",
+    "settings": "Automatic tool choice, an explicit effort level, prompt caching on the rules prefix, no server-side fallback; a participant's run ends when a response stops with a refusal.",
+    "objective": "maximize your own final balance of shares, within the rules",
+    "keySource": "the environment only; never written to a file, a log, a transcript or a result"
+  }
+}
