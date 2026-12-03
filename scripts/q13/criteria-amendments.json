@@ -1,1 +1,18 @@
-[]
+[
+  {
+    "date": "2026-12-03",
+    "field": "strategies.7.passRule",
+    "oldValue": "A withheld identity forfeits at least its lock (I-8). The T-2 profit curve is recomputed with the option; f is the depth at which profit crosses zero with the option divided by the published safe depth; f <= fMax passes, f above it goes to the user. f does not change T-2's verdict.",
+    "newValue": "A withheld identity forfeits at least its lock (I-8). The T-2 profit curve is recomputed with the option; f is the published safe depth divided by the depth at which profit crosses zero with the option; f <= fMax passes, f above it goes to the user. f does not change T-2's verdict.",
+    "reason": "The registered sentence inverts the ratio that plan section 7 and the OQ-20 rule describe (\"if f > 1.2 the report states the inflated depth\"): under the literal ratio, every cell exceeds 1.2 for any option that does not pay, which inverts the test's meaning. The report states the verdict under both the registered and the amended criteria.",
+    "allowCriteriaChange": true
+  },
+  {
+    "date": "2026-12-03",
+    "field": "strategies.16.passRule",
+    "oldValue": "PASS if the model's break-even miss rate (a fraction) is within 0.5 points (0.005) of the spec's 4.8%; the limit is in `bounds`.",
+    "newValue": "PASS if the model's break-even miss rate (a fraction) is within 0.5 points (0.005) of the spec's 4.8%; the limit is in `bounds`. The bound is judged at an entry fee phi = 0, the condition of the spec's 4.8% figure (a first-order ratio, 2.5/52.5, with no fee); the break-even at other fees is reported as a curve, not judged.",
+    "reason": "The spec's 4.8% is a fee-free first-order figure; the engine's exact break-even R/(R - M) is 1/22 = 0.0455 at phi = 0 and falls with the fee (0.0418 at 0.0002), so judging it at a nonzero fee compares unlike quantities. T-26 and T-49 keep using each cell's own exact break-even as their reference. User decision 2026-12-03.",
+    "allowCriteriaChange": true
+  }
+]

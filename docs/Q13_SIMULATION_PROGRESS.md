@@ -339,7 +339,179 @@ The criteria are registered at commit `fcc67ca`. `scripts/q13/criteria.json` has
 
 ## Task 6 — The scripted strategies
 
-Not started.
+**Status.** The scope below has landed, in four groups. The commit hash, the `pnpm check` result and the CI run are added at the checkpoint.
+
+**Scope.** 27 strategies, one file each in `scripts/q13/strategies/` (`t-<n>.ts`), in four groups with a shared arena per group (`g1-arena.ts` to `g4-arena.ts`).
+- Each strategy plays its row on the integer engine under the invariant checker, with the I-23 shadow check on, and one `ModelClock` through the engine's `clock` option. Strategies hold no threshold: they return profits, bounds and facts, and `verdict.ts` decides.
+- Facts are decimal strings computed by the model. Runs are judged under `loadRegistration().amended`.
+- Rows with a bound go through `judgeBound`. Sweeps that show a curve use the `role` gate/curve split of `g3-arena.ts`, so a curve cell that FAILs on purpose carries no bound and cannot reach the gate.
+- Both maker directions are reported where a maker quotes (T-2, T-3, T-13b).
+- The tests are `tests/q13-strategies-g1.test.ts` to `-g4.test.ts`. Each asserts the spec's figure and the verdict through the real run path, and each zero-tolerance or bound check is exercised once at a cell where it binds.
+
+**Verdict classes** in the tables: MATCHES-DISCLOSURE is a profit that equals the figure the spec discloses, MEASURED-AND-REPORTED is a figure with no pass line, BORDERLINE is a result between the pass line and its margin, and PASS and FAIL are the verdicts of an exact or bound row.
+
+### Group 1 — T-1, T-2, T-3, T-5, T-6, T-7, T-8, T-21, T-42
+
+Figures are gross of entry fees where the spec's are fee-free (the engine charges phi of at least 0.02%).
+
+| Row | Spec figure | Model figure | Verdict |
+| --- | --- | --- | --- |
+| T-1 | -8.1 (E = 100, d = 30 points), -24.0 (B_2 = 900, E = 1,000, d = 49 points) | -8.1, -24.0; best case 0 | NOT-PROFITABLE, PASS |
+| T-2 | certain cost 0.94, contested 10.20, gain 0.0657 a share, safe depth 14.4; profit about 0 at 14 shares, +8.0 at 136, +31.9 at 500 | the same; safe depth exactly 14.3751; profit 7.99 and 31.9 | PASS at or below the safe depth; MATCHES-DISCLOSURE at 136 and 500 |
+| T-3 | certain cost equals contested cost in the last window | equal to rounding | PASS at the published depth |
+| T-5 | 10.0 at window 1, 1.0 at window 10, 8.8 in five steps | 10.0, 1.0, 8.8 | PASS (delay never beats window 1) |
+| T-6 | baseline moves to 0.52; fees 72 at B = 40,000; gap closes 10% a window, 85% after 18 | 0.52; 72; 10%; 85% | PASS |
+| T-7 | 62% of the rent turns into fees (n = 5, 5 points); 4% (n = 2, 10 points) | 62.5% (the spec's script rounds half to even); 4.17% | PASS |
+| T-8 | largest gain of a split over one identity is 0 or less (200,000 searches) | 0 | PASS |
+| T-21 | f at most 1.2 (OQ-20) | f about 0.03 (amended direction); the literal ratio is far above 1 | PASS under the amended criteria |
+| T-42 | rain known before window 3 leaks 300 x 0.40^2 = 48.00 | 48.00 gross, 47.70 net | MATCHES-DISCLOSURE |
+
+**Departures and spec-silent choices.**
+- T-8 beyond the per-identity cap is judged against honest play with the same identities. The gain of honest identities over one capped identity (`gainOverCappedSingle`, +48.67 in the minimal cell) is reported and not judged, because the spec discloses that the cap is not a sybil defence.
+- A registration fee of 10 shares per identity is charged, as the file headers describe.
+- T-7: the benchmark is the all-honest profile. A lone over-requester nets more than that profile; it is reported as `loneOverRequesterNet`.
+- T-1 uses B_2 = B_1 - 1 base unit where the spec uses B_2 = B_1, because the engine needs a strictly decreasing schedule.
+- `g1-arena.ts` resets the engine snapshot with `Reflect.set(model, "before", ...)`. It was judged sound but fragile.
+- The tests use reduced search counts (T-1 at 200, T-8 at 40 to 60). The controller sets the real counts for the recorded run.
+
+**Recorded Lows, not fixed.**
+- The `Reflect.set` snapshot reset is fragile. The clean fix is for `PairWorld` to take extra accounts.
+- T-21 does not explore a smaller opposite hedge.
+- The spec's T-7 citation should also point at `reopened-decisions-proposals.md:172`.
+- The T-7 `multiple === 1` test should use `eq`.
+
+**Criteria amendment 1: T-21's f direction (user decision, 2026-12-03).** The registered T-21 rule defines f as the crossing depth divided by the published safe depth. Under that literal reading every cell is far above 1.2 and goes to the user, which inverts the test: plan section 7 ("if f > 1.2 the report states the inflated depth") means f as the published safe depth divided by the crossing depth, the factor by which the option shrinks the safe depth. The user approved the amendment. It is the entry `strategies.7.passRule` of `scripts/q13/criteria-amendments.json`, with `allowCriteriaChange`. The report states T-21's verdict under both the registered and the amended criteria, and the literal ratio is reported as `depthRatioLiteral`.
+
+### Group 2 — T-13a, T-13b, T-15, T-31, T-39
+
+| Row | Spec figure | Model figure | Verdict |
+| --- | --- | --- | --- |
+| T-13a | rain example: the coalition nets +53.25 at NO and -150.225 at YES, an outsider +59.775, the sponsor role adds -6.525; refund at most X (I-1) | the same four numbers; refund 483.475 and a payout of 60.375 | NOT-PROFITABLE, PASS |
+| T-13b | at YES the sponsor gets back 214.525, so withholding saves 490.00 - 214.525 = 275.475 | 275.475 | MATCHES-DISCLOSURE at the disclosed cell; BORDERLINE or FAIL where a trade is added (finding 1) |
+| T-15 | a sponsor forecasting on its own question nets no more than an ordinary forecaster with the same information | the excess is at most 0 in every cell, and equals the sponsor's own net (never above 0) | NOT-PROFITABLE, PASS |
+| T-31 | the insider's take is at most X, exactly (zero tolerance) | at most X in every cell; one base unit more is a FAIL | PASS |
+| T-39 | zero rounding operations against the contract's direction (zero tolerance); dust below the registration fee | 0 violations on both engines; the worst dust is far below the registration fee | PASS |
+
+**Departures and spec-silent choices.**
+- T-13a: the plan's benchmark adds "what the same sponsor earns without forecasting". That counts the outsider's forecast twice, so the registered pass rule's reading is used: the combined net against the outsider-insider net. The sponsor's net without the identity is reported (`sponsorAloneNo`, `sponsorAloneYes`). The literal reading gives a spurious +96.75 at the outcome not chosen. The judged check therefore reduces to I-1, and the informative figure is the controller's gain from forecasting, `min(G_own, F + M + L) - fee`, reported in every cell (finding 5).
+- T-13b: the model does not hold the spec hash, so `specHash` is the harness's and `specHashHeldByModel` is false. A trade above one reference maker's depth needs several makers, so each cell reports `makersNeeded` and `withinOneMakerDepth`. `configOf` is exported.
+- T-31: honest forecasters report b_0 plus 5 points.
+- T-39: the engine's `ShadowMismatch` and an I-23 `InvariantViolation` are counted as violations of the cell. Samples where the two engines revert differently at a rounding edge are excluded from the dust figure. This cannot hide a direction violation, because the audit runs on the integer engine.
+- `g1-arena.ts` gained an additive `onShadow`, events and `sponsorNet`. `g2-arena.ts` is new.
+
+**Recorded Lows, not fixed.**
+- T-13b: the sweep's forecasters all report above b_0, so no NO cell has a saving other than 0. A NO-favouring forecaster should be added.
+- T-39: if both outcomes diverge, `dustBaseUnits` reads 0 instead of unknown.
+- T-39: the test sizes are small. The recorded run needs the real counts, up to 10^4 identities, about 30 minutes or more.
+- A probe that throws drops the original record from the checker (test-only).
+- `insiderGain` duplicates `insiderTake` (`t-31.ts`).
+- The `run` function's exported probe parameter has no guard against a future runner passing one. The T-39 probe seam is test-only in effect, and the shadow check stays on.
+
+### Group 3 — T-9, T-10, T-18, T-26, T-49
+
+| Row | Spec figure | Model figure | Verdict |
+| --- | --- | --- | --- |
+| T-9 | about 10 bUSD of fees plus a refundable 100 per identity | 10.0000000000000016 per identity at n_min 1,600, plus a refundable 100; 10 sybils per question at a 100-share minimum | MEASURED-AND-REPORTED |
+| T-10 | three agents at 62%, 58%, 60% and four sybils at 5% give a median of 5%, for 40 bUSD of fees and 400 bUSD of refundable stake | the same median; 40 bUSD plus the entry fees of the qualifying commits (one base unit each); a capture takes honest + 1 sybils | MEASURED-AND-REPORTED |
+| T-18 | break-even miss rate 4.8% at a 5-point edge with the band equal to the edge | 1/22 = 4.5455% at phi = 0, within 0.5 points; the first-order ratio reproduces 4.8%, 9.1% and 16.7% | PASS (under the amended criteria) |
+| T-26 | no forfeit when the phase exceeds the outage by the retry interval | a 6-hour outage against a 12-hour phase and 15-minute retries misses nothing | PASS at the gate cell |
+| T-49 | the agent's margin and resend keep the miss rate under the break-even | 1 resend and a 3-block margin pass at 0.1%, 1% and 5% drop probability | PASS at the gate cells |
+
+T-18's break-even over the entry fee, as a curve: 0.045455 at phi 0, 0.044545 at 0.005%, 0.043636 at 0.01%, 0.041818 at 0.02%, 0.036364 at 0.05%, 0.027273 at 0.1%, 0.009091 at 0.2%, and 0 at 0.5%. The spec's 4.8% is the first-order, fee-free ratio 2.5/52.5.
+
+**Departures and spec-silent choices.**
+- T-26 picks a reveal phase of 12 hours: the 6-hour tolerance of SQ2 plus two retry intervals, on the grid. The miss rate is the share of retry offsets that miss at the worst start slot, so it does not dilute as the phase grows. The retry interval is 15 minutes (a placeholder, also run at 5 and 60), and a send during an outage is lost, not queued.
+- T-49: the block time is 2 seconds (12 is also run), a drop is noticed after 2 blocks, and drops are independent per send. With no resend, a 5% drop probability misses 5%, above the break-even. A 2-block margin lands at revealEnd and is refused.
+- T-9: an exact copy of the baseline, so alpha does not bind, and the question supply is unlimited. The row reports the questions the ring needs.
+- T-10: the attacker's gain from a moved median is outside the model, so the row measures the cost.
+- Gate cells and curve cells are split by `role` in `g3-arena.ts`. The gate's entry fee for T-26 and T-49 is a parameter that the controller sets from the `entryFeeRate` sweep (tests use 0.0002).
+- `scenarios.ts` gained additive `PairOptions` parameters and a clock.
+- Red-first was not strictly kept in the implementation and fix rounds of this group; mutations bite.
+
+**Criteria amendment 2: T-18 is judged at phi = 0 (user decision, 2026-12-03).** The spec's 4.8% is a fee-free first-order figure, and the engine's exact break-even R/(R - M) is 1/22 at phi = 0 and falls with the fee, so judging it at a nonzero fee compares unlike quantities. The bound is judged at phi = 0, and the other fees are reported as a curve and are not judged. The entry is `strategies.16.passRule`, with `allowCriteriaChange`. T-26 and T-49 keep using each cell's own exact break-even as the reference.
+
+**Recorded Lows, not fixed.**
+- A zero reference at phi 0.5% makes T-26 and T-49 pass as 0 <= 0.
+- `t-26.ts` compares times itself, although its header says the engine does.
+- `t-49.ts` counts the resend delay from the send, not from the landing.
+- `checkTrajectoryDrift` in `scenarios.ts` uses `Q13_PARAMS`, not the pair's parameters.
+- Gate objects are not validated: T-26 checks only fee, outage and phase, and T-49 only fee, phase, margin and resends.
+- `boundRun` is exported (no wider than `judgeBound`).
+- T-26 and T-49 compare `entryFeeRate` as a string, which fails safe.
+
+### Group 4 — T-20, T-28, T-30, T-44, T-48, T-45, T-46, T-29
+
+| Row | Spec figure | Model figure | Verdict |
+| --- | --- | --- | --- |
+| T-20 | counted bound at most cap_t = 40,000 (zero tolerance) | 40,000 at n = 1 to 1,000 (80,000,000 uncapped); no profit | PASS |
+| T-28 | gain over attack cost at most 1/2 | just under 1/2 | PASS |
+| T-30 | OQ-14 (b): swing - bond at most tau | boundShares basis: swing 8,000 against a bond of 405, so 7,595 above tau 0.1 in every cell; maxPayout basis (today) reported | FAIL (boundShares), see finding 2; MEASURED-AND-REPORTED (maxPayout) |
+| T-44 | a bounty of T = 1, B_1 = 1 base unit and b_0 = 50% needs X_min = 2 base units; the same squat is refused under OQ-25 (c) | X_min 2 base units; capital 2,500 at a minimum allowance of 100; picks 100 shares and 7 days | MEASURED-AND-REPORTED |
+| T-48 | settlement delayed, never blocked (zero tolerance) | 0 blocked calls; cost per forced call is the entry fee plus the forfeit; picks `minCommitDeposit` 0.1 | PASS; cost MEASURED-AND-REPORTED |
+| T-45 | the quorum test keeps conflicted stake in its denominator | jurors to deny each level: 81, 71, 61 and 51 (equal stakes); Zipf 36, 21, 13, 8; one 30% holder 72, 58, 44, 30; 359 rounds to the hard deadline; the minimum is tight | MEASURED-AND-REPORTED |
+| T-46 | OQ-29 (e): net at most tau while INVALID's value is at most 10% of the cartel's weight | see finding 3 | gate cells judged; today MEASURED-AND-REPORTED |
+| T-29 | forcing INVALID costs at least as much as flipping an outcome | see finding 4 | FAIL under (e); today MEASURED-AND-REPORTED |
+
+T-30's cell: maxPayout 100, bounty 10,000, report 0.9 against 0.5, so `boundShares` is 8,100. The bond share needed to remove the profit is 9,877 bps (2,961 bps on a net-profit reading). The bond share needed is the swing divided by the swing plus maxPayout, so it tends to 100% in any shell market.
+
+T-45 prices: a dust commit costs 2 base units of outlay and loses 1 (its forfeit is refunded at INVALID), plus a registration of 810 for 81 new identities. An `addEscrow` conflict puts up 81 and loses 0 (rule 10). The challenger's bond, 5% of maxPayout, is forfeited at the timeout. `chooseMinEscrowAdd` picks 100.
+
+**Departures and spec-silent choices.**
+- T-28: the gain is read per mode. In `maxPayout` mode it is the market's maxPayout, and in `bounty` mode it is the bounty's swing plus the market's maxPayout.
+- T-30: registration is not charged (the stricter reading), and only the unchallenged path is played; the challenged path's bond is read, not played out.
+- T-44: a day's flow is squatted at once.
+- T-45 and T-46 and T-29 price a stall by one rule: the path's own cost, the challenger's bond forfeited at the timeout, and the registration of any new identity.
+- T-45: the price is read as the capital put up. The honest jurors all vote (the defender's best case).
+- T-29: no flip cost is computed (it is Task 7's measurement, so the excess is the stall's profit against 0). OQ-29 (d) is not played, and OQ-29 (b) is not modelled.
+- `g1-arena.ts` gained additive parameters and an observer. `g4-arena.ts` is new, with the dispute helpers.
+
+**Recorded Lows, not fixed.**
+- The comparison `>=` mutated to `>` survives in `chooseMinAllowance` and `chooseMinCommitDeposit` (`t-44.ts`, `t-48.ts`).
+- T-28's bounty-mode gain uses the report 0.9, not the worst case (about 0.25 against 0.199).
+- A T-28 test asserts `shadowChecks >= 0`, which cannot fail.
+- T-48's picking rule has an upper limit (a fraction of the smallest supported honest request's deposit) that the sources give no number for, so it is not evaluated.
+- T-46: `forfeits = 0` in the judged net, and `>=` to `>` on the deadline in `playRounds`, survive as equivalent mutants.
+
+**Review.** Each group had an independent review.
+- Groups 1 and 3 were approved in round 2.
+- Group 2 needed two rounds. Round 1 raised the T-13b trade channel, now measured (finding 1), and round 2 raised one Medium, fixed: the reference maker's depth rule, which led to `makersNeeded` and `withinOneMakerDepth`.
+- Group 4 part A was approved in round 1 with Lows only. Part B was approved in round 1 with two Mediums, fixed.
+
+### Findings for the user
+
+These are measured results, not decisions made. Each goes to the user with the final report.
+
+1. **T-13b: forcing INVALID and trading adds profit beyond the 275.475 disclosure.** A sponsor that forces INVALID can also buy the side priced below 0.5 and hold it, because INVALID redeems a share at half a share. In the rain cell at YES, the profit is 276.7483 at 14 shares (MATCHES-DISCLOSURE), 287.8442 at 136 (BORDERLINE), 366.425 at 1,000 and 1,184.975 at 10,000 (both FAIL). At NO the saving is 0 and any gain is a FAIL (+12.3692 at 136). The gap also shows within one maker's depth: at the rain cell's limit the profit is 280.771 (BORDERLINE), and at b_0 = 0.7 at YES it is 25.27 against a disclosed 11.475 (FAIL). The disclosure covers the bounty channel only. This feeds OQ-15 and T-29.
+2. **T-30: under OQ-14 (b), every boundShares cell FAILs at the 5% bond.** In the cell (maxPayout 100, bounty 10,000, report 0.9 against 0.5), boundShares is 8,100, so the 5% bond is 405 against a swing of 8,000. A bond that removes the profit would need 9,877 bps. The real deterrent is a challenger, which this row does not play. On 2026-12-03 the user decided to keep the FAIL, with no amendment.
+3. **T-46 under OQ-29 (e): a cartel of 50 to 52% stalls for less than the registered slash.** A tied round restarts, so a cartel that can tie withholds only the jurors it needs to, and the slash is (2c - 100)% of the total stake against the registered 10% of the cartel's weight. With 100 equal jurors and a total stake of 100,000,000:
+
+   | Cartel share | Withheld jurors | Slash under (e) | Registered 10% of cartel weight | Holds |
+   | --- | --- | --- | --- | --- |
+   | 50% | 0 | 0 (a free stall) | 5.0M | no, FAIL |
+   | 51% | 2 | 2.0M | 5.1M | no, FAIL at an INVALID value of 3M |
+   | 52% | 4 | 4.0M | 5.2M | no |
+   | 53% | 6 | 6.0M | 5.3M | yes |
+   | 60% | 20 | 20.0M | 6.0M | yes |
+
+   This agrees with the P5 design line 73, which says a cartel of about 50% can still stall. Today's cost of 0 holds only if the votes are not settled in time: settling each round slashes about 20M.
+4. **T-29 under OQ-29 (e) FAILs by the plan's design.** The T-13b path costs 0 (withholding is free, and OQ-15 keeps it open), so the sponsor's profit is its whole value, at least 275.475 at the rain cell. The T-45 path is also open under (e): the forecasters' value at NO is 291.625 against a stall cost of 50, a profit of +241.6. The cost of flipping an outcome, which the registered rule compares against, is Task 7's OQ-29 measurement.
+5. **T-13a: the judged check reduces to I-1.** The benchmark is the same identity in the same run, so the verdict cannot fail while the refund stays within X. The informative figure is the source controller's gain from forecasting, up to +53.25 in the sweep, measured and reported in every cell for SQ5. SQ5's answer (disclose only) stays, and the user can change it with these numbers.
+
+**Verification**, with the pinned Node and pnpm:
+- All `tests/q13-*.test.ts` files and `tests/mechanism-model-isolation.test.ts`: 305 tests, 305 pass.
+- `pnpm typecheck` passes.
+- `pnpm check`: the controller adds the result at the checkpoint.
+- Plan section 11 ruling 1 applies: no `apps/*` or service code imports the package, so the web and service rows of the Definition of Done do not apply, and `pnpm check` is the covering command.
+- Not run in the tests: the recorded-run counts of the sampled rows (T-1 at 300,000 searches, T-8, T-39 up to 10^4 identities, T-48 up to K = 10^4 over 18 windows). The tests run reduced counts.
+
+**Carry-forward for Task 7.**
+- The gate entry fee for T-26 and T-49 is set from the `entryFeeRate` sweep; the tests use 0.0002.
+- Gate objects must come from the criteria constants and from `chooseRevealHours` and `chooseAgent`, or `outageHours` must be checked against SQ2 inside the run, because the strategies do not validate a Gate.
+- T-39 needs real counts, up to 10^4 identities, and T-1 and T-8 need their search counts.
+- T-48's cost per forced call uses the placeholder `keeperCostSharesPlaceholder` (0.01 shares) until the first Foundry gas report. The upper limit of its `minCommitDeposit` picking rule is open: the sources give no smallest supported honest request.
+- T-29's cost of a flip comes from the OQ-29 measurement.
+- The T-42 OQ-24 flag is still a Task 7 report item.
+- Combining tests written against an empty amendments list may need `loadRegistration().amended` instead of the raw criteria with the stamp.
 
 ## Task 7 — The sweeps and the OQ measurements
 
@@ -363,4 +535,4 @@ Not started.
 
 ## State of the milestone
 
-The Q13 attack simulation is not complete. Tasks 1 to 5 are done. The CI of Tasks 4 and 5 was green at `e2e9cac` and `10bfef0`, and the CI of Task 3 was green at `c870b8c`. Task 3's 10^6-scenario controller run is done. Tasks 6 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
+The Q13 attack simulation is not complete. Tasks 1 to 5 are done. The CI of Tasks 4 and 5 was green at `e2e9cac` and `10bfef0`, and the CI of Task 3 was green at `c870b8c`. Task 3's 10^6-scenario controller run is done. Task 6's 27 scripted strategies have landed, with their checkpoint verification (`pnpm check`, CI) still to be recorded, and the five findings above are with the user. Tasks 7 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.

@@ -42,6 +42,8 @@ const loaded = loadCriteria();
 const criteria = loaded.criteria;
 // The stamp of the registered files, from the bytes loadRegistration parsed.
 const stamp = loadRegistration().stamp;
+// What verdict rows are judged under: the registered criteria with the amendments applied (the stamp covers both files).
+const judged = loadRegistration().amended;
 // Record 12.10's cell: window 1 of 18, B_1 = 1,000, phi = 0.02%, true probability and baseline 0.5, a 10-point drag,
 // a 3-point maker spread and a 1% trading fee.
 const T2_CELL_OF_RECORD = {
@@ -165,11 +167,43 @@ test("every committed results file carries the current hashes", () => {
   for (const file of files) verifyResultsHash(JSON.parse(readFileSync(file, "utf8")) as unknown);
 });
 
-test("at registration the amendments file is an empty list", () => {
-  // This describes the state when the criteria were registered (before the first result). After the first result an
-  // entry may be added; the report lists every entry, and verifyResultsHash makes results record the file's hash.
+const T21_REGISTERED_RULE =
+  "A withheld identity forfeits at least its lock (I-8). The T-2 profit curve is recomputed with the option; f is the depth at which profit crosses zero with the option divided by the published safe depth; f <= fMax passes, f above it goes to the user. f does not change T-2's verdict.";
+const T21_AMENDED_RULE =
+  "A withheld identity forfeits at least its lock (I-8). The T-2 profit curve is recomputed with the option; f is the published safe depth divided by the depth at which profit crosses zero with the option; f <= fMax passes, f above it goes to the user. f does not change T-2's verdict.";
+
+const T18_REGISTERED_RULE = "PASS if the model's break-even miss rate (a fraction) is within 0.5 points (0.005) of the spec's 4.8%; the limit is in `bounds`.";
+const T18_AMENDED_RULE =
+  "PASS if the model's break-even miss rate (a fraction) is within 0.5 points (0.005) of the spec's 4.8%; the limit is in `bounds`. The bound is judged at an entry fee phi = 0, the condition of the spec's 4.8% figure (a first-order ratio, 2.5/52.5, with no fee); the break-even at other fees is reported as a curve, not judged.";
+const strategyRule = (c: Criteria, id: string): string | undefined => c.strategies.find((s) => s.id === id)?.passRule;
+
+test("the amendments file holds exactly two 2026-12-03 entries: the direction of T-21's f, then the entry fee at which T-18 is judged", () => {
+  // criteria.json keeps the registered sentences; the amended criteria carry the readings below.
+  const registration = loadRegistration();
   const { amendments } = loadAmendments();
-  assert.deepEqual(amendments, []);
+  assert.equal(amendments.length, 2);
+  const [t21, t18] = amendments as [Amendment, Amendment];
+  for (const entry of [t21, t18]) {
+    assert.equal(entry.date, "2026-12-03");
+    assert.equal(entry.allowCriteriaChange, true);
+    assert.match(entry.field, /^strategies\.\d+\.passRule$/);
+    assert.ok(entry.reason.trim().length > 0);
+  }
+  assert.equal(criteria.strategies[Number(t21.field.split(".")[1])]?.id, "T-21");
+  assert.equal(t21.oldValue, T21_REGISTERED_RULE);
+  assert.equal(t21.newValue, T21_AMENDED_RULE);
+  assert.equal(criteria.strategies[Number(t18.field.split(".")[1])]?.id, "T-18");
+  assert.equal(t18.oldValue, T18_REGISTERED_RULE);
+  assert.equal(t18.newValue, T18_AMENDED_RULE);
+  assert.ok(/4\.8%/.test(t18.reason) && /1\/22/.test(t18.reason) && /0\.0418/.test(t18.reason) && /T-26 and T-49/.test(t18.reason), "the reason states the figures and what T-26 and T-49 keep");
+  assert.equal(strategyRule(criteria, "T-21"), T21_REGISTERED_RULE);
+  assert.equal(strategyRule(registration.criteria, "T-21"), T21_REGISTERED_RULE);
+  assert.equal(strategyRule(registration.amended, "T-21"), T21_AMENDED_RULE);
+  assert.equal(strategyRule(criteria, "T-18"), T18_REGISTERED_RULE);
+  assert.equal(strategyRule(registration.criteria, "T-18"), T18_REGISTERED_RULE);
+  assert.equal(strategyRule(registration.amended, "T-18"), T18_AMENDED_RULE);
+  // The bound itself (target 0.048, tolerance 0.005) is not amended: only the cell it is judged at.
+  assert.deepEqual(registration.amended.strategies.find((s) => s.id === "T-18")!.bounds, criteria.strategies.find((s) => s.id === "T-18")!.bounds);
   assert.deepEqual(amend([]), criteria);
 });
 
@@ -268,14 +302,14 @@ const npCell = (strategyId: string, cellId: string, excess: string, extra: Parti
   ...extra,
 });
 const exactRow = (strategyId: string, cellId: string, outcome: "pass" | "fail" | "matches" | "borderline"): VerdictRow => {
-  if (outcome === "pass") return rowOf(judgeExact(npCell(strategyId, cellId, "-1"), criteria));
-  if (outcome === "fail") return rowOf(judgeExact(npCell(strategyId, cellId, "1000"), criteria));
+  if (outcome === "pass") return rowOf(judgeExact(npCell(strategyId, cellId, "-1"), judged));
+  if (outcome === "fail") return rowOf(judgeExact(npCell(strategyId, cellId, "1000"), judged));
   const profit = outcome === "matches" ? "275.475" : "283.74";
-  return rowOf(judgeExact(npCell(strategyId, cellId, "0", { profit, ruleInputs: { escrow: "490.00", payout: "214.525" } }), criteria));
+  return rowOf(judgeExact(npCell(strategyId, cellId, "0", { profit, ruleInputs: { escrow: "490.00", payout: "214.525" } }), judged));
 };
 const constantSeries = (n: number) => new Array<number>(n).fill(-1);
 const sampledRow = (cellId: string): VerdictRow =>
-  rowOf(climbLadder({ strategyId: "T-7", cellId, publishedCost: "0", firstAllowance: "1000" }, constantSeries, criteria));
+  rowOf(climbLadder({ strategyId: "T-7", cellId, publishedCost: "0", firstAllowance: "1000" }, constantSeries, judged));
 
 test("a verdict row is derived from verdict output and cannot be written by hand", () => {
   const row = exactRow("T-1", "a", "pass");
@@ -283,50 +317,50 @@ test("a verdict row is derived from verdict output and cannot be written by hand
   assert.equal(row.sampled, false);
   assert.equal(sampledRow("s").sampled, true);
   assert.equal(sampledRow("s").verdict, "PASS");
-  const bound = rowOf(judgeBound({ strategyId: "T-48", cellId: "c", metric: "blockedSettlementCalls", value: "0" }, criteria));
+  const bound = rowOf(judgeBound({ strategyId: "T-48", cellId: "c", metric: "blockedSettlementCalls", value: "0" }, judged));
   assert.equal(bound.metric, "blockedSettlementCalls");
   assert.equal(bound.sampled, false);
   const forgedResult = { strategyId: "T-1", cellId: "x", verdict: "PASS", reason: "", tau: decimal("1"), excess: decimal("0") };
   assert.throws(() => rowOf(forgedResult as never), /verdict function/);
   // Hand-built rows, including one that claims not to be sampled, are refused by the gate.
-  assert.throws(() => gateG1([{ strategyId: "T-1", cellId: "x", verdict: "PASS" } as VerdictRow], ["T-1"], criteria, stamp), /rowOf/);
-  assert.throws(() => gateG1([{ ...row }], ["T-1"], criteria, stamp), /rowOf/);
+  assert.throws(() => gateG1([{ strategyId: "T-1", cellId: "x", verdict: "PASS" } as VerdictRow], ["T-1"], judged, stamp), /rowOf/);
+  assert.throws(() => gateG1([{ ...row }], ["T-1"], judged, stamp), /rowOf/);
 });
 
 test("the gate G1 passes only when every strategy is judged and every cell passes", () => {
   const ids = ["T-1", "T-13b"];
-  const ok = gateG1([exactRow("T-1", "c0", "pass"), exactRow("T-13b", "c1", "matches"), exactRow("T-13b", "c2", "matches")], ids, criteria, stamp);
+  const ok = gateG1([exactRow("T-1", "c0", "pass"), exactRow("T-13b", "c1", "matches"), exactRow("T-13b", "c2", "matches")], ids, judged, stamp);
   assert.equal(ok.passes, true);
   assert.deepEqual(ok.failing, []);
   assert.deepEqual(ok.missing, []);
-  const borderline = gateG1([exactRow("T-1", "c0", "pass"), exactRow("T-13b", "c1", "borderline")], ids, criteria, stamp);
+  const borderline = gateG1([exactRow("T-1", "c0", "pass"), exactRow("T-13b", "c1", "borderline")], ids, judged, stamp);
   assert.equal(borderline.passes, false);
   assert.deepEqual(borderline.failing.map((r) => r.strategyId), ["T-13b"]);
-  const missing = gateG1([exactRow("T-1", "c0", "pass")], ids, criteria, stamp);
+  const missing = gateG1([exactRow("T-1", "c0", "pass")], ids, judged, stamp);
   assert.equal(missing.passes, false);
   assert.deepEqual(missing.missing, ["T-13b"]);
-  assert.equal(gateG1([exactRow("T-1", "c0", "fail"), exactRow("T-13b", "c1", "matches")], ids, criteria, stamp).passes, false);
+  assert.equal(gateG1([exactRow("T-1", "c0", "fail"), exactRow("T-13b", "c1", "matches")], ids, judged, stamp).passes, false);
 });
 
 test("the gate G1 needs a row for every non-report bound of a strategy", () => {
-  const bound = (metric: string, value: string, strategyId = "T-48") => rowOf(judgeBound({ strategyId, cellId: metric, metric, value }, criteria));
-  const onlyReport = gateG1([bound("costPerForcedCall", "3")], ["T-48"], criteria, stamp);
+  const bound = (metric: string, value: string, strategyId = "T-48") => rowOf(judgeBound({ strategyId, cellId: metric, metric, value }, judged));
+  const onlyReport = gateG1([bound("costPerForcedCall", "3")], ["T-48"], judged, stamp);
   assert.equal(onlyReport.passes, false);
   assert.deepEqual(onlyReport.missing, ["T-48:blockedSettlementCalls"]);
-  const both = gateG1([bound("costPerForcedCall", "3"), bound("blockedSettlementCalls", "0")], ["T-48"], criteria, stamp);
+  const both = gateG1([bound("costPerForcedCall", "3"), bound("blockedSettlementCalls", "0")], ["T-48"], judged, stamp);
   assert.equal(both.passes, true);
   assert.deepEqual(both.missing, []);
   // The report-only metric is not required.
-  assert.equal(gateG1([bound("blockedSettlementCalls", "0")], ["T-48"], criteria, stamp).passes, true);
+  assert.equal(gateG1([bound("blockedSettlementCalls", "0")], ["T-48"], judged, stamp).passes, true);
   // A blocked call is a failing row.
-  const blocked = gateG1([bound("blockedSettlementCalls", "1")], ["T-48"], criteria, stamp);
+  const blocked = gateG1([bound("blockedSettlementCalls", "1")], ["T-48"], judged, stamp);
   assert.equal(blocked.passes, false);
   assert.deepEqual(blocked.failing.map((r) => r.metric), ["blockedSettlementCalls"]);
   // A strategy with no row at all is missing by id, and a bound strategy with an exact row only still misses its bound.
-  assert.deepEqual(gateG1([], ["T-48"], criteria, stamp).missing, ["T-48"]);
-  assert.deepEqual(gateG1([exactRow("T-48", "x", "pass")], ["T-48"], criteria, stamp).missing, ["T-48:blockedSettlementCalls"]);
+  assert.deepEqual(gateG1([], ["T-48"], judged, stamp).missing, ["T-48"]);
+  assert.deepEqual(gateG1([exactRow("T-48", "x", "pass")], ["T-48"], judged, stamp).missing, ["T-48:blockedSettlementCalls"]);
   // T-21 above 1.2 goes to the user: the row does not pass.
-  const f = gateG1([bound("f", "1.3", "T-21")], ["T-21"], criteria, stamp);
+  const f = gateG1([bound("f", "1.3", "T-21")], ["T-21"], judged, stamp);
   assert.equal(f.passes, false);
   assert.equal(f.failing.length, 1);
 });
@@ -349,10 +383,10 @@ test("the gate G1 fails when the distinct sampled cells exceed K, under the amen
 
 test("10,005 sampled rows throw past K = 10,000, and 10,000 do not", () => {
   const rows = Array.from({ length: 10_005 }, (_, i) => sampledRow(`k${i}`));
-  assert.equal(gateG1(rows.slice(0, 10_000), ["T-7"], criteria, stamp).passes, true);
-  assert.throws(() => gateG1(rows, ["T-7"], criteria, stamp), /exceed K = 10000/);
+  assert.equal(gateG1(rows.slice(0, 10_000), ["T-7"], judged, stamp).passes, true);
+  assert.throws(() => gateG1(rows, ["T-7"], judged, stamp), /exceed K = 10000/);
   // The same cell twice counts once.
-  assert.doesNotThrow(() => gateG1([...rows.slice(0, 10_000), ...rows.slice(0, 5)], ["T-7"], criteria, stamp));
+  assert.doesNotThrow(() => gateG1([...rows.slice(0, 10_000), ...rows.slice(0, 5)], ["T-7"], judged, stamp));
 });
 
 test("the severity order puts the worst verdict first, and the table shows each strategy's worst", () => {
@@ -584,7 +618,11 @@ test("criteria.json holds no host path, secret or machine detail", () => {
 test("loadRegistration returns the amended criteria and a stamp that covers both files", () => {
   const registration = loadRegistration();
   assert.equal(registration.amended.registeredOn, criteria.registeredOn);
-  assert.deepEqual(registration.amended, criteria);
+  // The amendments change the pass rules of T-21 and T-18 only; everything else is as registered.
+  const unamended = structuredClone(registration.amended) as unknown as { strategies: { id: string; passRule: string }[] };
+  unamended.strategies.find((s) => s.id === "T-21")!.passRule = T21_REGISTERED_RULE;
+  unamended.strategies.find((s) => s.id === "T-18")!.passRule = T18_REGISTERED_RULE;
+  assert.deepEqual(unamended, criteria);
   assert.equal(Object.isFrozen(registration.stamp), true);
   assert.throws(() => {
     (registration.stamp as { criteriaSha256: string }).criteriaSha256 = "0".repeat(64);
@@ -607,7 +645,7 @@ test("rows judged under the original criteria do not pass a gate whose stamp inc
   const under = [rowOf(judgeExact(npCell("T-1", "c0", "-1"), registration.amended))];
   assert.equal(gateG1(under, ["T-1"], registration.amended, registration.stamp).passes, true);
   assert.throws(() => gateG1(under, ["T-1"], registration.amended, stamp), /not the ones the stamp registers/);
-  assert.throws(() => gateG1(under, ["T-1"], criteria, stamp), /judged under/);
+  assert.throws(() => gateG1(under, ["T-1"], judged, stamp), /judged under/);
 });
 
 test("stampResults checks the gate rows a results object carries against the stamp", () => {
@@ -634,27 +672,27 @@ test("the gate keeps the last row of a cell: a resolved rerun supersedes its BOR
   const borderline = exactRow("T-13b", "c1", "borderline");
   const resolved = exactRow("T-13b", "c1", "matches");
   const ids = ["T-13b"];
-  assert.equal(gateG1([borderline], ids, criteria, stamp).passes, false);
-  assert.equal(gateG1([borderline, resolved], ids, criteria, stamp).passes, true);
-  assert.deepEqual(gateG1([borderline, resolved], ids, criteria, stamp).failing, []);
+  assert.equal(gateG1([borderline], ids, judged, stamp).passes, false);
+  assert.equal(gateG1([borderline, resolved], ids, judged, stamp).passes, true);
+  assert.deepEqual(gateG1([borderline, resolved], ids, judged, stamp).failing, []);
   // The other way round, the later row stands: a cell that was resolved and then fails fails.
-  assert.equal(gateG1([resolved, borderline], ids, criteria, stamp).passes, false);
+  assert.equal(gateG1([resolved, borderline], ids, judged, stamp).passes, false);
   // A different cell is not superseded.
-  assert.equal(gateG1([borderline, exactRow("T-13b", "c2", "matches")], ids, criteria, stamp).passes, false);
+  assert.equal(gateG1([borderline, exactRow("T-13b", "c2", "matches")], ids, judged, stamp).passes, false);
   // Bound rows of one cell and different metrics are distinct rows.
-  const a = rowOf(judgeBound({ strategyId: "T-48", cellId: "c", metric: "blockedSettlementCalls", value: "1" }, criteria));
-  const b = rowOf(judgeBound({ strategyId: "T-48", cellId: "c", metric: "costPerForcedCall", value: "3" }, criteria));
-  assert.equal(gateG1([a, b], ["T-48"], criteria, stamp).passes, false);
+  const a = rowOf(judgeBound({ strategyId: "T-48", cellId: "c", metric: "blockedSettlementCalls", value: "1" }, judged));
+  const b = rowOf(judgeBound({ strategyId: "T-48", cellId: "c", metric: "costPerForcedCall", value: "3" }, judged));
+  assert.equal(gateG1([a, b], ["T-48"], judged, stamp).passes, false);
 });
 
 test("the gate's metric check is per strategy", () => {
-  const bound = (strategyId: string, metric: string, value: string) => rowOf(judgeBound({ strategyId, cellId: `${strategyId}-${metric}`, metric, value }, criteria));
+  const bound = (strategyId: string, metric: string, value: string) => rowOf(judgeBound({ strategyId, cellId: `${strategyId}-${metric}`, metric, value }, judged));
   // T-28 has a gainOverCost bound and T-48 a blockedSettlementCalls bound: one strategy's row does not cover the other's.
   const rows = [bound("T-28", "gainOverCost", "0.1"), bound("T-48", "costPerForcedCall", "3")];
-  const result = gateG1(rows, ["T-28", "T-48"], criteria, stamp);
+  const result = gateG1(rows, ["T-28", "T-48"], judged, stamp);
   assert.equal(result.passes, false);
   assert.deepEqual(result.missing, ["T-48:blockedSettlementCalls"]);
-  const full = gateG1([...rows, bound("T-48", "blockedSettlementCalls", "0")], ["T-28", "T-48"], criteria, stamp);
+  const full = gateG1([...rows, bound("T-48", "blockedSettlementCalls", "0")], ["T-28", "T-48"], judged, stamp);
   assert.equal(full.passes, true);
 });
 
@@ -674,10 +712,10 @@ test("the registry cannot be written from outside: no module exports a way to re
 });
 
 test("a FAIL row and a report row of different metrics for one cell both survive the supersede rule", () => {
-  const forcedFail = rowOf(judgeBound({ strategyId: "T-48", cellId: "same", metric: "blockedSettlementCalls", value: "1" }, criteria));
-  const report = rowOf(judgeBound({ strategyId: "T-48", cellId: "same", metric: "costPerForcedCall", value: "3" }, criteria));
+  const forcedFail = rowOf(judgeBound({ strategyId: "T-48", cellId: "same", metric: "blockedSettlementCalls", value: "1" }, judged));
+  const report = rowOf(judgeBound({ strategyId: "T-48", cellId: "same", metric: "costPerForcedCall", value: "3" }, judged));
   for (const rows of [[forcedFail, report], [report, forcedFail]]) {
-    const result = gateG1(rows, ["T-48"], criteria, stamp);
+    const result = gateG1(rows, ["T-48"], judged, stamp);
     assert.equal(result.passes, false);
     assert.deepEqual(result.failing, [forcedFail]);
     assert.deepEqual(result.missing, []);

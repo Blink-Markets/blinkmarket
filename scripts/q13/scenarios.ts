@@ -228,6 +228,13 @@ export interface PairOptions {
   readonly scenarioIndex?: number;
   /** A test seam: rewrites an observation of the integer model before its checker reads it. */
   readonly mutate?: (observation: Observation<bigint>, scenarioIndex: number) => Observation<bigint>;
+  /** The generation parameters of both engines and of the checker (default `Q13_PARAMS`): a strategy that sweeps a phase length or the fee bounds sets them here. */
+  readonly params?: BountyParams;
+  /**
+   * A `ModelClock` for the integer engine (the engine moves it to each action's time, and puts it back on a revert). It needs the
+   * exact engine off: two engines would move one clock twice.
+   */
+  readonly clock?: { tentative(time: bigint): () => void };
 }
 
 const SECURITY_ATTACK_COST = Rational.of(2n ** 200n);
@@ -249,14 +256,14 @@ function newSide<N>(kind: "integer" | "exact", options: PairOptions): Side<N> {
     ledger = new IntegerShareLedger(alg) as unknown as ShareLedger<N>;
     bound = new LimitedBound<N>(algebra);
     guard = guardLedger<N>(ledger);
-    engine = new IntegerBounty(Q13_PARAMS, env, { ledger: guard.ledger as never, bound: bound as never, algebra: alg, ...(commitmentFn ? { commitmentFn } : {}) }) as unknown as BountyEngine<N>;
+    engine = new IntegerBounty(options.params ?? Q13_PARAMS, env, { ledger: guard.ledger as never, bound: bound as never, algebra: alg, ...(commitmentFn ? { commitmentFn } : {}), ...(options.clock ? { clock: options.clock } : {}) }) as unknown as BountyEngine<N>;
   } else {
     const alg = new ExactAlgebra();
     algebra = alg as unknown as Algebra<N>;
     ledger = new ExactShareLedger(alg) as unknown as ShareLedger<N>;
     bound = new LimitedBound<N>(algebra);
     guard = guardLedger<N>(ledger);
-    engine = new ExactBounty(Q13_PARAMS, env, { ledger: guard.ledger as never, bound: bound as never, ...(commitmentFn ? { commitmentFn } : {}) }) as unknown as BountyEngine<N>;
+    engine = new ExactBounty(options.params ?? Q13_PARAMS, env, { ledger: guard.ledger as never, bound: bound as never, ...(commitmentFn ? { commitmentFn } : {}) }) as unknown as BountyEngine<N>;
     algebra = engine.algebra;
   }
   for (const account of [...Q13_ACCOUNTS.sponsors, ...Q13_ACCOUNTS.forecasters, Q13_ACCOUNTS.bystander]) ledger.mint(account, algebra.int(FUNDS));
@@ -266,7 +273,7 @@ function newSide<N>(kind: "integer" | "exact", options: PairOptions): Side<N> {
     engine,
     ledger,
     env,
-    params: Q13_PARAMS,
+    params: options.params ?? Q13_PARAMS,
     algebra,
     shadow: integerAlgebra,
     guard,
@@ -298,6 +305,7 @@ export class PairWorld {
   private digestState = 0xcbf2_9ce4_8422_2325n;
 
   constructor(options: PairOptions) {
+    if (options.clock !== undefined && options.exact !== false) throw new Error("a shared clock needs the exact engine off (exact: false): two engines would move it twice");
     this.integer = newSide<bigint>("integer", options);
     this.exact = options.exact === false ? undefined : newSide<Rational>("exact", options);
   }
