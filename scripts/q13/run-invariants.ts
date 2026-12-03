@@ -3,7 +3,7 @@
 // on the exact engine. Exits with 1 on a violation, a harness failure, or a coverage branch below the floor.
 
 import { pathToFileURL } from "node:url";
-import { runInvariantScenarios, ScenarioFailure, type RunReport } from "./scenarios.ts";
+import { runInvariantScenarios, ScenarioFailure, unknownDivergenceClasses, type RunReport } from "./scenarios.ts";
 
 export interface Arguments {
   scenarios: number;
@@ -52,11 +52,29 @@ function lines(report: RunReport, seconds: number): string[] {
   out.push(`shadow checks ${report.shadow.checks}, seen by the checker ${report.shadow.seenByChecker}`);
   out.push(`solvency guard fired ${report.solvencyGuard} times`);
   out.push(`strategy reverts: ${Object.entries(report.reverts).sort().map(([name, n]) => `${name}=${n}`).join(" ")}`);
-  out.push(`integer-exact divergences: ${report.divergence.scenarios} scenarios; ${Object.entries(report.divergence.classes).sort().map(([k, n]) => `${k}=${n}`).join(" ") || "none"}`);
+  out.push(`integer-exact divergences: ${report.divergence.scenarios} scenarios; ${Object.entries(report.divergence.classes).sort().map(([k, n]) => `${k}=${n} (first at scenario ${report.divergence.first[k]})`).join(" ") || "none"}`);
   const d = report.drift;
   out.push(`trajectory drift: ${d.scenarios} scenarios compared, ${d.skipped} skipped; largest account drift ${d.maxAccountDrift} base units against a bound of ${d.maxAccountBound} (worst ratio ${d.maxRatio.toFixed(4)}); baseline drift ${d.maxBaselineDrift} against ${d.maxBaselineBound}; allowance drift ${d.allowanceDrift}`);
   return out;
 }
+
+/** One progress line: scenarios done, seconds elapsed and the estimate of the seconds left at the pace so far. */
+export function progressLine(done: number, total: number, elapsedSeconds: number): string {
+  const left = done > 0 ? (elapsedSeconds / done) * Math.max(total - done, 0) : 0;
+  return `progress ${done} of ${total} scenarios, ${elapsedSeconds.toFixed(1)} s elapsed, about ${Math.round(left)} s left`;
+}
+
+/** The exit code of a finished run and the messages that explain a 1: a coverage branch below the floor, or a divergence class that is not known. */
+export function exitVerdict(report: RunReport): { code: number; messages: string[] } {
+  const messages: string[] = [];
+  if (report.belowFloor.length > 0) messages.push(`coverage branch below the floor of ${report.floor}: ${report.belowFloor.join(", ")}`);
+  const unknown = unknownDivergenceClasses(report.divergence.classes);
+  if (unknown.length > 0)
+    messages.push(`divergence class not known: ${unknown.map((k) => `${k} (${report.divergence.classes[k]} times, first at scenario index ${report.divergence.first[k]})`).join("; ")}; replay it with --scenarios 1 --seed ${report.seed} --first <index>`);
+  return { code: messages.length === 0 ? 0 : 1, messages };
+}
+
+const PROGRESS_EVERY = 10_000;
 
 function main(): number {
   let args: Arguments;
@@ -68,10 +86,20 @@ function main(): number {
   }
   const started = performance.now();
   try {
-    const report = runInvariantScenarios({ scenarios: args.scenarios, seed: args.seed, first: args.first, exact: args.exact, keccak: args.keccak });
+    const report = runInvariantScenarios({
+      scenarios: args.scenarios,
+      seed: args.seed,
+      first: args.first,
+      exact: args.exact,
+      keccak: args.keccak,
+      progressEvery: PROGRESS_EVERY,
+      onProgress: (done) => console.error(progressLine(done, args.scenarios, (performance.now() - started) / 1000)),
+    });
     const seconds = (performance.now() - started) / 1000;
     for (const line of lines(report, seconds)) console.log(line);
-    return report.belowFloor.length === 0 ? 0 : 1;
+    const verdict = exitVerdict(report);
+    for (const message of verdict.messages) console.error(message);
+    return verdict.code;
   } catch (error) {
     console.error(error instanceof ScenarioFailure ? error.message : error);
     return 1;

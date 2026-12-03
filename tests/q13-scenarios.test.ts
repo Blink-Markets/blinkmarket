@@ -9,12 +9,14 @@ import {
   Overflow,
   Rational,
   ShadowMismatch,
+  checkTrajectoryDrift,
   type Observation,
 } from "../packages/mechanism-model/src/index.ts";
 import { Prng, scenarioSeed } from "../scripts/q13/prng.ts";
 import {
   COVERAGE_BRANCHES,
   ExpectationFailed,
+  KNOWN_DIVERGENCE_CLASSES,
   PairWorld,
   Q13_ACCOUNTS,
   Q13_PARAMS,
@@ -26,7 +28,8 @@ import {
   runOneScenario,
   type RunReport,
 } from "../scripts/q13/scenarios.ts";
-import { parseArguments } from "../scripts/q13/run-invariants.ts";
+import { exitVerdict, parseArguments, progressLine } from "../scripts/q13/run-invariants.ts";
+import { A, B, PARAMS, S, S2, MARKET, exactWorld, integerWorld, runScenario, units, type LogEntry, type Scenario } from "./mechanism-model-fixtures.ts";
 
 // Plan section 2.6: a seeded generator that reaches every branch of the list, so that a run which never reaches the
 // interesting cases fails. This file runs 1,500 scenarios to keep `pnpm check` short; the 10^4 run is the CI job
@@ -165,14 +168,11 @@ test("the solvency guard never fires, and a model error never occurs, in the 1,5
     assert.ok((report.reverts[name] ?? 0) > 0, `${name} was never provoked`);
 });
 
-test("integer-against-exact divergences are counted by class and not hidden, and only the three known rounding-edge classes occur", () => {
+test("integer-against-exact divergences are counted by class and not hidden, and only the four known rounding-edge classes occur", () => {
   const report = bigRun();
   assert.ok(report.divergence.scenarios >= 0);
-  const allowed = new Set([
-    "addEscrow:InsufficientEscrow>ok", // the X_min rounding edge: only the integer engine finds the escrow short of the minimum
-    "claim:NothingToClaim>ok", // a flat integer baseline against a fractional exact baseline on an INVALID outcome
-    "sweep:ok>ResidueNotReady", // the same flat-against-fractional baseline gap on INVALID, seen at the sweep
-  ]);
+  assert.equal(KNOWN_DIVERGENCE_CLASSES.length, 4);
+  const allowed = new Set<string>(KNOWN_DIVERGENCE_CLASSES);
   for (const key of Object.keys(report.divergence.classes)) assert.ok(allowed.has(key), `unexpected divergence class ${key}`);
   const total = Object.values(report.divergence.classes).reduce((a, b) => a + b, 0);
   assert.ok(total >= report.divergence.scenarios, "every diverged scenario is counted in at least one class");
@@ -188,6 +188,100 @@ test("the trajectory drift of the integer engine stays within the derived bound 
   assert.ok(report.drift.maxRatio <= 1 && report.drift.maxRatio > 0);
   assert.ok(report.drift.maxBaselineDrift > 0n);
   assert.ok(report.drift.maxBaselineDrift <= report.drift.maxBaselineBound);
+});
+
+test("the first scenario index of each divergence class is reported, and it replays that class", () => {
+  const report = runInvariantScenarios({ scenarios: 400, seed: 1n, first: 50 });
+  assert.deepEqual(Object.keys(report.divergence.first).sort(), Object.keys(report.divergence.classes).sort());
+  assert.ok(Object.keys(report.divergence.first).length > 0, "this run diverges");
+  for (const [key, index] of Object.entries(report.divergence.first)) {
+    assert.ok(index >= 50 && index < 450, `${key} first seen at ${index}, outside the run`);
+    const replay = runInvariantScenarios({ scenarios: 1, seed: 1n, first: index });
+    assert.ok((replay.divergence.classes[key] ?? 0) > 0, `scenario ${index} shows ${key}`);
+  }
+});
+
+// ------------------------------------------------------------------------------------------------ the command line gate
+
+const reportWith = (classes: Record<string, number>, first: Record<string, number>, belowFloor: string[] = []): RunReport => ({
+  ...runInvariantScenarios({ scenarios: 1, seed: 1n }),
+  belowFloor,
+  divergence: { scenarios: 1, classes, first },
+});
+
+test("the command line exits 1 on a divergence class that is not known, and names the class and its first index", () => {
+  const known = KNOWN_DIVERGENCE_CLASSES[0]!;
+  assert.deepEqual(exitVerdict(reportWith({ [known]: 3 }, { [known]: 7 })), { code: 0, messages: [] });
+  const bad = exitVerdict(reportWith({ [known]: 3, "claim:ok>Overflow": 2 }, { [known]: 7, "claim:ok>Overflow": 12 }));
+  assert.equal(bad.code, 1);
+  assert.equal(bad.messages.length, 1);
+  assert.match(bad.messages[0]!, /claim:ok>Overflow/);
+  assert.match(bad.messages[0]!, /index 12/);
+  assert.doesNotMatch(bad.messages[0]!, new RegExp(known));
+  const floor = exitVerdict(reportWith({}, {}, ["forfeit"]));
+  assert.equal(floor.code, 1);
+  assert.match(floor.messages[0]!, /forfeit/);
+});
+
+test("the progress line gives the done count, the elapsed seconds and the estimated seconds left, and the run reports it every N scenarios without changing the report", () => {
+  assert.equal(progressLine(10_000, 1_000_000, 50), "progress 10000 of 1000000 scenarios, 50.0 s elapsed, about 4950 s left");
+  assert.equal(progressLine(1_000_000, 1_000_000, 4_000), "progress 1000000 of 1000000 scenarios, 4000.0 s elapsed, about 0 s left");
+  const done: number[] = [];
+  const quiet = runInvariantScenarios({ scenarios: 25, seed: 2n });
+  const loud = runInvariantScenarios({ scenarios: 25, seed: 2n, progressEvery: 10, onProgress: (n) => done.push(n) });
+  assert.deepEqual(done, [10, 20]);
+  assert.deepEqual(loud, quiet);
+});
+
+// ------------------------------------------------------------------------------------------------ the fourth class, by hand
+
+// `claim:ok>NothingToClaim`: after addEscrow the exact window-1 quotient lands on the report grid while the floored
+// integer allowance makes the integer ceil add one unit, so the exact baseline b_2 is on the grid and the integer one is a
+// unit lower. On an INVALID outcome a window-2 forecaster reporting the exact baseline is flat on the exact engine and
+// gets a 10-unit lock back on the integer engine. A rounding edge of under one unit, not a model error.
+test("claim:ok>NothingToClaim is a rounding edge: the integer engine returns a 10-unit lock the exact engine does not, and the drift stays under one unit", () => {
+  const jPrime = 10n ** 13n + 1n;
+  const added = 100_000n * jPrime;
+  const b0 = units("0.50");
+  const baselineGrid = b0 - 3n * 10n ** 14n;
+  const scenario: Scenario = {
+    b0,
+    phi: units("0.001"),
+    allowances: [10n ** 20n, 5n * 10n ** 19n],
+    escrow: 3n * 10n ** 22n,
+    sponsor: S,
+    coSponsors: [{ who: S2, amount: added }],
+    participants: [
+      { who: A, window: 1n, request: 3n * 10n ** 17n + jPrime, band: units("0.3"), report: units("0.40") },
+      { who: B, window: 2n, request: units("10"), band: units("0.2"), report: baselineGrid },
+    ],
+    outcome: "INVALID",
+  };
+  const integer = integerWorld(PARAMS);
+  const exact = exactWorld(PARAMS);
+  const integerLog = runScenario(integer, scenario);
+  const exactLog = runScenario(exact, scenario);
+  const entry = <N>(log: LogEntry<N>[], label: string): LogEntry<N> => log.find((l) => l.label === label)!;
+  const baselineAfter = <N>(log: LogEntry<N>[]): N => (entry(log, "close:1").events.find((e) => e.name === "WindowClosed") as unknown as { baselineAfterWad: N }).baselineAfterWad;
+
+  const integerClaim = entry(integerLog, `claim:${B}`);
+  assert.equal(integerClaim.reverted, undefined);
+  assert.equal((integerClaim.events[0] as unknown as { amount: bigint }).amount, 10n);
+  assert.equal(entry(exactLog, `claim:${B}`).reverted, "NothingToClaim");
+
+  assert.equal(baselineAfter(integerLog), 499_699_999_999_999_999n);
+  assert.equal(baselineAfter(exactLog).equals(Rational.of(499_700_000_000_000_000n)), true);
+
+  const balances = <N>(world: typeof integer | typeof exact) => new Map<string, N>(world.ledger.accounts().map((account: string) => [account, world.ledger.balanceOf(account) as N] as const));
+  const drift = checkTrajectoryDrift({
+    integer: { views: new Map([[MARKET, integer.engine.bountyOf(MARKET)]]), balances: balances<bigint>(integer) },
+    exact: { views: new Map([[MARKET, exact.engine.bountyOf(MARKET)]]), balances: balances<Rational>(exact) },
+    escrowHistory: new Map([[MARKET, [scenario.escrow, scenario.escrow + added]]]),
+    params: PARAMS,
+  });
+  assert.ok(drift.maxAccountDrift.lt(Rational.of(1n)), `account drift ${drift.maxAccountDrift} is under one unit`);
+  assert.ok(drift.maxAccountDrift.gt(Rational.ZERO), "the engines do differ here");
+  assert.ok(drift.maxRatio <= 1, "and within the derived bound");
 });
 
 // ------------------------------------------------------------------------------------------------ reproducibility

@@ -150,6 +150,26 @@ export interface Divergence {
   readonly step: number;
 }
 
+/**
+ * The integer-against-exact divergence classes (`action:integer>exact`) that are understood rounding edges, each under one
+ * base unit of drift. A class outside this list fails the run: it is either a model bug or a new edge to investigate.
+ */
+export const KNOWN_DIVERGENCE_CLASSES: readonly string[] = [
+  // The X_min rounding edge: only the integer engine finds the escrow short of the minimum.
+  "addEscrow:InsufficientEscrow>ok",
+  // A flat integer baseline against a fractional exact baseline on an INVALID outcome: the integer engine pays nothing.
+  "claim:NothingToClaim>ok",
+  // The same flat-against-fractional baseline gap on INVALID, seen at the sweep.
+  "sweep:ok>ResidueNotReady",
+  // After addEscrow the exact window-1 quotient lands on the report grid while the floored integer allowance makes the
+  // integer ceil add one unit, so a window-2 forecaster reporting the exact baseline gets a 10-unit lock back only here.
+  "claim:ok>NothingToClaim",
+];
+
+/** The classes of a report that are not in `KNOWN_DIVERGENCE_CLASSES`, sorted. */
+export const unknownDivergenceClasses = (classes: Readonly<Record<string, number>>): string[] =>
+  Object.keys(classes).filter((key) => !KNOWN_DIVERGENCE_CLASSES.includes(key)).sort();
+
 export interface StepOutcome {
   /** "ok" or the revert's name. */
   readonly integer: string;
@@ -1010,6 +1030,9 @@ export interface RunOptions extends ScenarioOptions {
   readonly seed: bigint;
   /** The index of the first scenario (default 0), to replay a part of a run. */
   readonly first?: number;
+  /** Calls `onProgress` with the count of scenarios done after every `progressEvery` scenarios. It changes nothing in the report. */
+  readonly progressEvery?: number;
+  readonly onProgress?: (done: number) => void;
 }
 
 export interface RunReport {
@@ -1024,7 +1047,8 @@ export interface RunReport {
   readonly shadow: { checks: number; seenByChecker: number; bySite: Record<string, number> };
   readonly solvencyGuard: number;
   readonly reverts: Record<string, number>;
-  readonly divergence: { scenarios: number; classes: Record<string, number> };
+  /** `first` is the scenario index (`first + i`) at which each class was first seen. */
+  readonly divergence: { scenarios: number; classes: Record<string, number>; first: Record<string, number> };
   readonly drift: {
     scenarios: number;
     skipped: number;
@@ -1049,6 +1073,7 @@ export function runInvariantScenarios(options: RunOptions): RunReport {
   const shadow = { checks: 0, seenByChecker: 0, bySite: {} as Record<string, number> };
   const reverts: Record<string, number> = {};
   const classes: Record<string, number> = {};
+  const firstSeen: Record<string, number> = {};
   const drift = { scenarios: 0, skipped: 0, maxAccountDrift: 0n, maxAccountBound: 0n, maxRatio: 0, maxBaselineDrift: 0n, maxBaselineBound: 0n, allowanceDrift: 0n };
   let divergedScenarios = 0;
   let steps = 0;
@@ -1070,6 +1095,7 @@ export function runInvariantScenarios(options: RunOptions): RunReport {
       for (const d of result.divergences) {
         const key = `${d.action}:${d.integer}>${d.exact}`;
         classes[key] = (classes[key] ?? 0) + 1;
+        firstSeen[key] ??= first + i;
       }
     } else if (result.drift) {
       drift.scenarios++;
@@ -1080,6 +1106,7 @@ export function runInvariantScenarios(options: RunOptions): RunReport {
       if (result.drift.maxBaselineBound > drift.maxBaselineBound) drift.maxBaselineBound = result.drift.maxBaselineBound;
       if (result.drift.allowanceDrift > drift.allowanceDrift) drift.allowanceDrift = result.drift.allowanceDrift;
     } else drift.skipped++;
+    if (options.onProgress !== undefined && options.progressEvery !== undefined && options.progressEvery > 0 && (i + 1) % options.progressEvery === 0) options.onProgress(i + 1);
   }
   const floor = coverageFloor(options.scenarios);
   return {
@@ -1094,7 +1121,7 @@ export function runInvariantScenarios(options: RunOptions): RunReport {
     shadow,
     solvencyGuard,
     reverts,
-    divergence: { scenarios: divergedScenarios, classes },
+    divergence: { scenarios: divergedScenarios, classes, first: firstSeen },
     drift,
     digest: foldDigests(digests),
   };
