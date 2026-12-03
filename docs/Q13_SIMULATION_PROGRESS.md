@@ -126,7 +126,7 @@ The pre-flight rulings of plan section 11 stand as decided:
 
 ## Task 3 — The invariant checker, the scenario generator and the benchmark
 
-**Status.** Done, in commit `2f31478`. CI: pending (the CI run for the pushed commit has not been read yet). The plan's controller run at 10^6 scenarios is still open, see below.
+**Status.** Done, in commit `2f31478`. CI was green at `c870b8c`. The plan's controller run at 10^6 scenarios is done, see below.
 
 **Scope.**
 - `packages/mechanism-model/src/invariants.ts` checks I-1 to I-25 after every integer step.
@@ -138,7 +138,7 @@ The pre-flight rulings of plan section 11 stand as decided:
 
 **Tests.**
 - `tests/mechanism-model-invariants.test.ts`: 44 tests, with one hand-built bad state per invariant.
-- `tests/q13-scenarios.test.ts`: 20 tests on a 1,500-scenario run, about 80 s.
+- `tests/q13-scenarios.test.ts`: 24 tests, most on a 1,500-scenario run of about 80 s.
 - A new CI job, `q13-invariants`, runs the full 10^4 command in parallel with `check`.
 
 **The 10^4 run, seed 1.**
@@ -154,13 +154,14 @@ The pre-flight rulings of plan section 11 stand as decided:
 
 The 10^4 run was reproduced in a separate process with the same digest.
 
-**Engine divergence.** The integer and exact engines diverged in 368 of 10,000 scenarios, in exactly three classes. These are allowed by name in the test, and any other class fails.
+**Engine divergence.** The integer and exact engines diverged in 368 of 10,000 scenarios, in exactly three classes. At 10^6 scenarios a fourth class appears, see below. The classes are allowed by name, and any other class fails.
 
 | Class | Count | Cause |
 | --- | --- | --- |
 | `addEscrow:InsufficientEscrow>ok` | 149 | The X_min rounding edge. |
 | `claim:NothingToClaim>ok` | 217 | On INVALID, the integer report equals the floored baseline, so the market is flat. The exact baseline is fractional, so the exact engine sees a tiny move and pays. |
 | `sweep:ok>ResidueNotReady` | 2 | The same flat-versus-fractional cause, through the claim count. |
+| `claim:ok>NothingToClaim` | 0 (2 in 10^6) | A rounding edge on INVALID, in the other direction. After `addEscrow`, the exact allowance is fractional and the integer one is floored. When the exact window-1 baseline step lands on the report grid, the integer `ceil` adds 1, so the exact b_2 is on the grid and the integer b_2 is one unit lower. A window-2 forecaster who reports the exact baseline is then flat in the exact engine, but the integer engine gives back a 10-unit lock. This is a rounding edge, not a model bug: the drift is under 1 unit, and a regression test pins it. |
 
 Diverged scenarios are excluded from the drift comparison, but the integer engine is still checked on all of them. The rest of the run: 7,345 drift-compared and 2,287 skipped.
 
@@ -193,8 +194,38 @@ Round 2 approved.
 7. The I-12 test mutates the observation, not the sink. The sink case was checked only by a one-off mutation.
 8. No random scenario lands exactly on the ceiling. An attack cost of 2L - 1 would go uncaught.
 9. `sweep:ok>ResidueNotReady` does not occur in the 1,500-scenario test run.
+10. The header comment of `run-invariants.ts` (line 3) does not yet name an unknown divergence class as an exit-1 cause.
+11. The `KNOWN_DIVERGENCE_CLASSES.length === 4` assertion does not pin the fourth class by name.
+12. No test calls the CLI's `main()` directly. The wiring was checked by hand.
 
-**Plan item still open.** The plan's controller run at 10^6 scenarios has not been run. Its estimated cost is about 3 h integer-only, or about 8 h with the exact engine. It is pending.
+**The 10^6 run, seed 1.** The plan's controller run, `pnpm q13:invariants -- --scenarios 1000000 --seed 1`, exited 0.
+
+| Measure | Value |
+| --- | --- |
+| Digest | `12637a9fcc90e444` |
+| Steps | 73,004,073 in 46,302 s (about 12.9 h, 1,577 per second) |
+| Invariants | every invariant held |
+| Shadow checks | 149,191,734, all seen by the checker |
+| Solvency-guard firings | 0 |
+| Coverage | every branch reached the 1,000 floor |
+| Diverged scenarios | 35,861 |
+| Drift-compared / skipped | 731,902 / 232,237 |
+
+| Divergence class | Count |
+| --- | --- |
+| `addEscrow:InsufficientEscrow>ok` | 15,265 |
+| `claim:NothingToClaim>ok` | 20,329 |
+| `claim:ok>NothingToClaim` | 2 |
+| `sweep:ok>ResidueNotReady` | 265 |
+
+The largest account drift was 439,730,919,469 base units, against a bound of 65,747,761,867,131 (worst ratio 0.9998). The baseline drift was 6 against a bound of 63, and the allowance drift was 4.
+
+**Follow-up from the 10^6 run.** The run found the fourth class, `claim:ok>NothingToClaim`, which the CLI did not flag.
+- `KNOWN_DIVERGENCE_CLASSES` in `scripts/q13/scenarios.ts` is the one whitelist. The test and the CLI both use it, and the CLI, and so the `q13-invariants` CI job, exits 1 on an unknown class.
+- The CLI prints the first scenario index of each class, and a progress line to stderr every 10,000 scenarios.
+- The 10^4 digest is unchanged at `51eb5086961723a0`.
+- The test file now has 24 tests.
+- Commit: `e42f145`.
 
 **Note for Tasks 6 and 7.** Harnesses reuse the `CheckedModel` from `scenarios.ts` and keep the shadow check on.
 
@@ -332,4 +363,4 @@ Not started.
 
 ## State of the milestone
 
-The Q13 attack simulation is not complete. Tasks 1 to 5 are done. The CI of Tasks 4 and 5 was green at `e2e9cac` and `10bfef0`, and the CI of Task 3 is pending. Task 3's 10^6-scenario controller run is still open. Tasks 6 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
+The Q13 attack simulation is not complete. Tasks 1 to 5 are done. The CI of Tasks 4 and 5 was green at `e2e9cac` and `10bfef0`, and the CI of Task 3 was green at `c870b8c`. Task 3's 10^6-scenario controller run is done. Tasks 6 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
