@@ -25,6 +25,8 @@
 .col a { color: var(--footer-paper); text-decoration: none; font-size: 16px; }
 .col a:hover { text-decoration: underline; text-underline-offset: 4px; }
 .col a code { font-size: 14px; }
+.socialLink { display: inline-flex; align-items: center; gap: 8px; }
+.socialLink svg { width: 15px; height: 15px; flex: none; fill: currentColor; }
 .footMeta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding-top: 20px; border-top: 1px solid var(--on-rule); color: var(--on-soft); }
 
 .land { position: relative; width: 100%; height: clamp(220px, 27vw, 400px); margin-top: clamp(16px, 3vw, 40px); }
