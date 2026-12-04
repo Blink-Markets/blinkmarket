@@ -481,7 +481,7 @@ T-45 prices: a dust commit costs 2 base units of outlay and loses 1 (its forfeit
 
 These are measured results, not decisions made. Each goes to the user with the final report.
 
-1. **T-13b: forcing INVALID and trading adds profit beyond the 275.475 disclosure.** A sponsor that forces INVALID can also buy the side priced below 0.5 and hold it, because INVALID redeems a share at half a share. In the rain cell at YES, the profit is 276.7483 at 14 shares (MATCHES-DISCLOSURE), 287.8442 at 136 (BORDERLINE), 366.425 at 1,000 and 1,184.975 at 10,000 (both FAIL). At NO the saving is 0 and any gain is a FAIL (+12.3692 at 136). The gap also shows within one maker's depth: at the rain cell's limit the profit is 280.771 (BORDERLINE), and at b_0 = 0.7 at YES it is 25.27 against a disclosed 11.475 (FAIL). The disclosure covers the bounty channel only. This feeds OQ-15 and T-29.
+1. **T-13b: forcing INVALID and trading adds profit beyond the 275.475 disclosure.** A sponsor that forces INVALID can also buy the side priced below 0.5 and hold it, because INVALID redeems a share at half a share. In the rain cell at YES, the profit is 276.7483 at 14 shares (MATCHES-DISCLOSURE), 287.8442 at 136 (BORDERLINE), 366.425 at 1,000 and 1,184.975 at 10,000 (both FAIL). At NO the saving is 0 and any gain is a FAIL (+12.3692 at 136). The gap also shows within one maker's depth: at the rain cell's limit the profit is 280.771 (BORDERLINE), and at b_0 = 0.7 at YES it is 25.27 against a disclosed 11.475 (FAIL). The disclosure covers the bounty channel only. This feeds OQ-15 and T-29. On 2026-12-03 the user decided to keep the FAIL and to report it as an OQ-15 disclosure gap (the disclosure covers the bounty channel only), with no amendment. Task 7 measures it (OQ-15).
 2. **T-30: under OQ-14 (b), every boundShares cell FAILs at the 5% bond.** In the cell (maxPayout 100, bounty 10,000, report 0.9 against 0.5), boundShares is 8,100, so the 5% bond is 405 against a swing of 8,000. A bond that removes the profit would need 9,877 bps. The real deterrent is a challenger, which this row does not play. On 2026-12-03 the user decided to keep the FAIL, with no amendment.
 3. **T-46 under OQ-29 (e): a cartel of 50 to 52% stalls for less than the registered slash.** A tied round restarts, so a cartel that can tie withholds only the jurors it needs to, and the slash is (2c - 100)% of the total stake against the registered 10% of the cartel's weight. With 100 equal jurors and a total stake of 100,000,000:
 
@@ -493,8 +493,8 @@ These are measured results, not decisions made. Each goes to the user with the f
    | 53% | 6 | 6.0M | 5.3M | yes |
    | 60% | 20 | 20.0M | 6.0M | yes |
 
-   This agrees with the P5 design line 73, which says a cartel of about 50% can still stall. Today's cost of 0 holds only if the votes are not settled in time: settling each round slashes about 20M.
-4. **T-29 under OQ-29 (e) FAILs by the plan's design.** The T-13b path costs 0 (withholding is free, and OQ-15 keeps it open), so the sponsor's profit is its whole value, at least 275.475 at the rain cell. The T-45 path is also open under (e): the forecasters' value at NO is 291.625 against a stall cost of 50, a profit of +241.6. The cost of flipping an outcome, which the registered rule compares against, is Task 7's OQ-29 measurement.
+   This agrees with the P5 design line 73, which says a cartel of about 50% can still stall. Today's cost of 0 holds only if the votes are not settled in time: settling each round slashes about 20M. On 2026-12-03 the user decided to keep the FAIL and to report the true slash formula, (2c - 100)% of the total stake for a cartel of c%, for OQ-29. Task 7 reports it beside the registered premise.
+4. **T-29 under OQ-29 (e) FAILs by the plan's design.** The T-13b path costs 0 (withholding is free, and OQ-15 keeps it open), so the sponsor's profit is its whole value, at least 275.475 at the rain cell. The T-45 path is also open under (e): the forecasters' value at NO is 291.625 against a stall cost of 50, a profit of +241.6. The cost of flipping an outcome, which the registered rule compares against, is Task 7's OQ-29 measurement. On 2026-12-03 the user decided that this FAIL is provisional: it is re-judged in Task 7 against the flip cost, under the registered rule. Task 7 does that (this finding is superseded by the Task 7 section, "T-29 under two cost bases").
 5. **T-13a: the judged check reduces to I-1.** The benchmark is the same identity in the same run, so the verdict cannot fail while the refund stays within X. The informative figure is the source controller's gain from forecasting, up to +53.25 in the sweep, measured and reported in every cell for SQ5. SQ5's answer (disclose only) stays, and the user can change it with these numbers.
 
 **Verification**, with the pinned Node and pnpm:
@@ -515,7 +515,174 @@ These are measured results, not decisions made. Each goes to the user with the f
 
 ## Task 7 — The sweeps and the OQ measurements
 
-Not started.
+**Status.** The scope below has landed, in three parts, each reviewed. The commit hash, the `pnpm check` result and the CI run are added at the checkpoint.
+
+**Scope.** Three modules, each reading the Task 6 strategies and never re-implementing one (a row is a run of a strategy's own `run`, judged by `judgeExact` or `judgeBound` under `loadRegistration().amended`):
+- Part A, `scripts/q13/sponsor-cost.ts`: the sponsor's cost under burning (plan section 6, OQ-18, C-11).
+- Part B, `scripts/q13/sweeps.ts`: the parameter sweeps of plan section 5 and their picking rules.
+- Part C, `scripts/q13/oq-measurements.ts`: the open-question measurements of plan section 7 (OQ-14, 15, 16, 19, 20, 24, 29; OQ-18 is Part A's).
+
+Every count is a parameter. The defaults are the strategies' own grids, and the tests run far fewer.
+
+**Decisions recorded (user, 2026-12-03).**
+- T-13b keeps its FAIL and is reported as an OQ-15 disclosure gap.
+- T-46 keeps its FAIL, and the report gives the true slash under OQ-29 (e), (2c - 100)% of the total stake for a cartel of c%, beside the registered 10% of the cartel's weight.
+- T-29's Task 6 FAIL was provisional. It is re-judged here against the cost to flip an outcome, under the registered rule.
+- Task 7 starts. No registered verdict is changed.
+
+### Part A — The sponsor's cost under burning
+
+The rule burns the net loss: the sponsor gets back min(X, X + F + M + L_y - G_y), so its cost at the outcome y is max(0, G_y - L_y - F - M), and its expected cost weights the outcomes by P(YES) = q. Every sum is read from the engine's `BountySettled` event, and the formula must reproduce the engine's own refund and burn, or the run throws.
+
+**The rain example reproduces.** 275.475 at YES, 0 at NO, an expected cost of 234.15375 at q = 85%, and a worst case X = 490.000000000000006 (I-1).
+
+**Why the script's world cannot be played as one question.** `reopen_cashflow.py` gives a forecaster an edge of d^2 - sigma^2 per unit of exposure in every window. The mechanism moves the baseline to the mean report after each window, so that holds only if fresh information of size d arrives before each window. Played as one question with a baseline that never moves, scenario A would owe the forecasters about 17,630 to 17,708 at YES against X = 10,000, which I-1 forbids. The model has no such world, so two worlds are played instead:
+- **Martingale world (the one reported against 608 and 3,648).** The truth starts at b_0 and moves by +s or -s with equal chance before each window; the forecasters of a window report the truth plus or minus sigma; the question resolves YES with probability q_T. The paths are sampled with the seeded generator in antithetic pairs (a path and its mirror), and every figure carries a standard error. The review agreed that it is the consistent reading of the script's inputs. The closed-form gross for A is 669 against the script's 608.
+- **Revelation world (the cheap bound, exact).** The truth is b_0 + d from the first window on and each forecaster's noise has a fixed sign, enumerated by the number of plus signs. After window 1 the baseline sits at the mean report and the edge is gone.
+
+**Review round 1.** A High: clamping a step at 1% or 99% on one side only made the truth drift inward and broke the martingale (D's gross was 1,660 against the closed form 3,716). The fix is a symmetric step, s = min(d, q - 1%, 99% - q). Mediums fixed: the flags (F's `belowWorkingFloor`) are printed; the output says that B equals A by construction (yield is not a sponsor input) and that the script's 608 and 3,648 exclude fees; the step and report clamps are tested. Round 2 approved.
+
+**Final table (martingale world, 300 paths, entry fee 0.02%, 18 windows, b_0 = 50%).** Cost is the sponsor's expected cost under burning. Net is the forecasters' net from the bounty channel (G - L - F - M), which is also the sponsor's cost on the same plays under the earlier rule; the burn is the difference.
+
+| Scenario | Cost under burning (se) | Net to forecasters | Burn | Shortened-step share |
+| --- | --- | --- | --- | --- |
+| A, public-info LLM, 5 rivals, 5-point edge, 3-point noise | 1,864.73 (127.4) | 446.43 | 1,418.30 | 4% |
+| B, same, no yield on collateral | 1,864.73 (127.4), equal to A by construction | 446.43 | 1,418.30 | 4% |
+| C, public-info LLM, 4-point edge, 7-point noise | 809.55 | -1,090.84 | 1,900.39 | 0% |
+| D, private data, 2 sharing, 10-point edge, 2-point noise | 4,027.54 (235.8) | 2,889.73 | 1,137.81 | 70% |
+| E, private data alone, sponsor 100,000 | 40,761.78 | - | - | 70% |
+| F, creator-funded at 12.5, alone | 5.10 | - | - | 70% |
+
+Revelation world (cheap bound): A 848.76, C 257.88, D 2,064, E 21,048, F 2.63.
+
+**Reading the table.**
+- Burning costs the sponsor more than the earlier rule on the same plays, by exactly the burn. C's net to the forecasters is negative (noisy reports lose to the baseline), yet the sponsor still pays 809.55.
+- In D, E and F the 10-point step meets the 1% and 99% limits within 18 windows, so 70% of their paths shorten a step. Their sampled gross is about 3,275 against the closed form's 3,716, which assumes full steps (E[s^2] replaces d^2 in the sum, as the header says).
+- F's first allowance is 50 shares, below the working floor of 100 shares (SQ3). The run lowers `minAllowance` to one base unit and flags the result `belowWorkingFloor`.
+- The script's 608 (A) and 3,648 (D) exclude fees; the same-plays column is net of the entry fee.
+
+The tables against forecasters, edge and fee are in the CLI output (`node --import tsx scripts/q13/sponsor-cost.ts`; 300 paths take several minutes).
+
+**Recorded Lows, not fixed.**
+- The standard error is never asserted numerically.
+- `worstLoss` is tested only at b_0 = 0.5.
+- The mirrored path keeps the noise signs, so the antithetic pairing is weaker than a full mirror.
+- The closed form ignores the noise bias at the absorbing limits; `revelationPaths` has a clamp that no script input reaches and no test covers.
+- The fee basis differs between the script column and the same-plays column (noted in the output).
+
+### Part B — The sweeps
+
+Every pick is a run of the strategies over the registered grid (`criteria.json` `sweeps`), and a row whose strategy cells do not all pass is not a candidate. "The sweeps never pick a value that makes a strategy FAIL" holds for every pick.
+
+| Parameter | Pick | Curve and rule |
+| --- | --- | --- |
+| `entryFeeRate` (OQ-2) | min 0.0001, max 0.0002 | T-6 passes at every phi of the grid (the 9 x B pin costs 0.09% of B at 0.0001). T-7 keeps G1 up to 0.0002; two honest forecasters at a 5-point edge keep 93.75% of the gross at 0.0001, 87.5% at 0.0002, 68.75% at 0.0005, 37.5% at 0.001 (below the 50% line). |
+| `forecastCommitSeconds` (OQ-5) | 1 hour | The grid's minimum, so no shorter phase was tried. The rule is 99.9% honest commit success at twice the slowest reference polling interval, 30 s (`WINDOW_RECHECK_SECONDS` in `examples/agents/src/roles/forecaster.ts`; the loop's own period `TICK_MS` is 2 s). Every grid value from 1 to 24 hours gives 100%, so the rule is vacuous at this grid: any value would be picked, and the minimum is taken. The engine takes a commit one second before commitEnd and refuses one at commitEnd (`WindowNotOpen`). |
+| `forecastRevealSeconds` (OQ-19) | 12 hours | T-26 at the 6-hour outage tolerance (SQ2) and 15-minute retries: 1, 3 and 6 hours miss every time; 12, 24 and 48 hours miss none, at both fee picks. The pick is the same at 5-minute and 60-minute retries. Agents (T-49): 1 resend and a 3-block margin. The T-26 and T-49 gate objects are built from these picks, and all 8 gate cells PASS. The cost of the longer phase is that the next window waits 12 hours and a deposit (52.5 shares per 1,000-share commit) is held through it. |
+| `maxWindows` (OQ-3) | 24 | A ceiling (gas can only lower it). The full run at T = 24 passes T-1 (585 cells), T-2 and T-3 (1,776 each), T-5 (660) and T-42 (60). The safe depth at T = 24 is 1.23% of B_1 (10-point drag, window 1). |
+| `minAllowanceStepBps` (OQ-3) | 500 | The safe depth at phi 0.0001 and B_1 = 100 shares is 0.681% of B_1 at 250 bps, 1.058% at 500 and 1.811% at 1,000, against the rule's 1%; 500 is the smallest step above the line. |
+| Credit (OQ-10) | curves only | T-9 and T-10 curves; the values wait for the first experiment's data. The long and short bucket boundary is not set (it needs the first experiment's horizons, record 12.11). |
+
+**Proposals that need the user's approval** (`criteria.json` `needsUserApproval`); each is a value, not a setting:
+- `minAllowance` 100 shares: the working floor, because the capital to squat 100 markets a day at that allowance, 2,500 shares, is above the rule's threshold of 1,000 shares (100 times the registration fee of 10), so the working floor stands (T-44).
+- `maxFundingLead` 7 days: the smallest value not below the working lead (T-44).
+- `minEscrowAdd` 100 shares: the smallest value at which the cheapest conflicted stake that denies quorum locks 10 times the registration fee for every conflicted juror (T-45).
+- `minCommitDeposit` 0.1 shares: the smallest value at which a forced `releaseUnfilled` costs the attacker 10 times a call (T-48). The call's cost is still the 0.01-share placeholder until the first gas report. The rule's upper limit (a fraction of the smallest supported honest request's deposit) is not evaluated, because no source fixes a smallest supported request.
+
+**The phiMax question (user to decide).** The registered rule gives 0.0002. A phi of 0.0005 is excluded only by T-7 FAILs at the 2-point edge, in the equilibrium cells n = 2, 5 and 10 with noise 0 and 1:
+- Under-requests: the equilibrium request is below the fair share (n = 2, noise 0: request 200 against a fair share of 500).
+- The benchmark is an artifact. The all-honest fair-share profile itself loses money there (-0.05 against -0.02 for the under-requester); no one profits.
+- A 2-point edge is below the square root of 0.0005, 2.24 points, the edge below which plan section 5 says a result is not worth reporting.
+- Alternative: with phiMax 0.0005 the honest forecasters keep 68.75%, and the 5-point T-7 cells pass. A phi of 0.001 fails the 50% keep rule (37.5%).
+
+**The commit-phase rule is vacuous at the grid.** Every value from 1 hour passes, so the pick is the grid minimum and says nothing about shorter phases.
+
+**Review.** Round 1 approved with two Mediums, fixed: the report text now explains the 0.0005 FAILs, and a test asserts that the windows and step sweeps use `feeUsed` = phiMin.
+
+**Additive Task 6 edits.** `g1-arena.ts` gained `opened()`, which widens the entry-fee bounds to include the swept fee, and `t-2.ts` and `t-3.ts` gained `stepBps`. No Task 6 cell or verdict changed. T-6 and T-7 at phi 0.00005 and 0.005 are newly runnable through `opened()` (they were `InvalidEntryFee`); their results are in the curves.
+
+**Recorded Lows, not fixed.**
+- Mutants that survive: escrow max to min (`sweeps.ts:657`); the square-root comparison `<=` to `<` (`sweeps.ts:210`); the step-0 mutants of T-2's stepped allowances.
+- The commit-phase rule is vacuous at the grid (above).
+
+### Part C — The OQ measurements
+
+**OQ-14, T-30 (settling a market that is mostly bounty).** Under (b), with `boundShares` as the basis, every cell of the 12-cell grid FAILs at the 5% bond (the shell cell: swing 8,000, bond 405, 7,595 above tau). (b) is not confirmed. The bond share that would be enough is swing divided by `boundShares`: 9,877 bps in the shell cell, 4,445 to 10,000 bps across the grid, so about 100% in the worst case. The model confirms it: at that share swing - bond is at most 0 and the cell passes, and one basis point less fails in 12 of 12 cells. On the `maxPayout` basis (today) the row is MEASURED-AND-REPORTED. T-30's FAIL stands (user decision of Task 6).
+
+**OQ-15, stalling into INVALID.** The stall rate is the share of a fixed 16-value population (the value of INVALID to the sponsor and to the forecasters, at both outcomes of the rain bounty and four baselines) for which a stall pays, so a rate cannot fall because its denominator grew. The population is hand-picked.
+
+| Path | Rate at today's bond | Rate at the largest bond | Price at today's bond |
+| --- | --- | --- | --- |
+| T-13b | 1.0000 (open; a sponsor that controls the source) | 1.0000 | 0 |
+| T-45 `addEscrow` | 0.5 at today's bond, 0.6875 at 100 bps of `maxPayout` | 0 at 10,000 bps | 50 |
+| T-45 `dustCommit` | 0 | 0 | 860 |
+| T-46 below 50% | 0 (not possible) | 0 | 1,000,000 per 10 points of cartel |
+| T-46 at 50% and 60% (today's slash) | 0.6875 at the smallest bond | 0 | 50 |
+
+A larger bond lowers the rate of the paths it reaches and does not touch T-13b's. T-13b stays open at price 0, which is the disclosure gap: a sponsor that forces INVALID and also buys the side priced below one half gains, at the rain cell at YES, 276.7483 at 14 shares (MATCHES-DISCLOSURE), 287.8442 at 136 (BORDERLINE), 366.425 at 1,000 (+90.95) and 1,184.975 at 10,000 (FAIL), against the disclosed 275.475; at NO any trade is a FAIL.
+
+**OQ-16, T-20.** The counted bound is cap_t = 40,000 at 1 to 1,000 identities, against 80,000 per identity under rule 11 as written (80,000,000 at 1,000 identities); no violation, and the attacker nets -8 per identity (cost 18). (b) confirmed.
+
+**OQ-19, T-26 and T-49.** Honest forfeits are zero whenever the reveal phase is long enough for the outage, and every gate cell at the picks (12 hours, 1 resend, 3-block margin) passes (8 cells, 0 not passing). The grid shows the phase has to exceed the outage by two retry intervals: an outage of 6 hours misses at 1, 3 and 6 hours and not at 12. A phase only slightly above the outage could still miss at a 15-minute retry; the grid has no such value.
+
+**OQ-20, T-21 with T-2.** Over 160 cells the largest f under the amended direction (published safe depth over the crossing depth) is 0.449 (B_1 = 1,000 and 40,000, drag 4 points, 2 identities, news at 10), under 1.2, so (a) is confirmed. Read literally, the registered sentence gives a ratio of 2.2 and more in those cells, above the limit; the report states both and the amended one is the user's decision of Task 6.
+
+**OQ-24, T-42.** Leakage is the informed identity's gross take as a share of X.
+
+| Shape | News before window 1 | Before window 2 | Before window 3 |
+| --- | --- | --- | --- |
+| three windows | 250 = 100% of X | 96 = 38.4% | 48 = 19.2% |
+| linear18, equal18, linear40000 | 100% | 60.4% | 56.9% (window 3), falling to 3.6% at window 18 |
+| rain (fixed schedule) | not measured | not measured | 48 = 9.8% of X (X = 490), MATCHES-DISCLOSURE |
+
+The flag for OQ-3's step is raised when a standard shape leaks more than 50% of X when the news breaks before window 2. Under the "at window 1 or 2" reading 7 cells flag (the three-window shape at window 1; linear18, equal18 and linear40000 at windows 1 and 2); under the strict reading ("before window 2", window 1 only) 4 flag. (a) is confirmed: the numbers go on the sponsor page. The rain rows at windows 1 and 2 are not measured: the rain example has a fixed schedule in `t-42.ts` whose branch order means the informed identity never plays those windows, and its window-3 row stands.
+
+**OQ-29, T-29 under two cost bases (the user chooses).** The registered rule is "forcing INVALID under (e) costs at least as much as flipping an outcome". What "the cost to flip" means decides the outcome, so both bases are reported and none is picked. A flip is played: the cheapest strict majority of the stake (51 of 100 equal jurors, 51,000,000 of 100,000,000) votes against the truth and the market ends at the other outcome. The 49 jurors who voted with the truth are slashed 2,450,000 (the flip's minority loss); the winning majority is not.
+
+| Basis | Flip | Cheapest forcing path | Verdict under (e) |
+| --- | --- | --- | --- |
+| Loss: what each side loses | 0 (the majority is not slashed) | T-45 `addEscrow`, 50 (the bond); `dustCommit` 860 equal, 410 Zipf, 770 for one 30% holder; T-46 at 50%, 50 | PASS |
+| Held stake: the capital each side must hold | 51.0M equal, 52.4M Zipf, 50.5M for one 30% holder | T-45, 81.0M equal, 80.48M Zipf, 80.20M for one 30% holder; T-46 at exactly 50% holds 50M | PASS for T-45 and for Zipf and one-holder cells; FAIL only at T-46 at 50% with equal stakes (50M against 51M, one juror of granularity, 2%) |
+
+- T-13b is reported apart, in neither basis: a source controller sets the outcome by withholding the result at no cost. That is not a juror flip, and it is the OQ-15 disclosure gap.
+- The bribe ceiling (the most a briber could rationally pay, the open payouts a flip can win, 25M, a quarter of the stake) is a transfer paid by the briber. It is comparable on the loss basis only: the cheapest juror path forces INVALID at a loss of 50, so any bribe above about 50 makes forcing cheaper than the bribe, a FAIL. (An earlier note that the bribe does not change the result was wrong.)
+- The residual T-45 path under (e) stays open: quorum denial by self-conflict closes only under OQ-29 (b), which is not modelled. Its price is 50 shares lost (`addEscrow`) or 860 (`dustCommit`, equal stakes), and 81M held (81 jurors).
+- T-46, the true slash under (e): zero at 50%, 2M at 51%, 4M at 52% and 6M at 53% against the registered 5.0M, 5.1M, 5.2M and 5.3M. The registered rule FAILs at 50%, 51% and 52% and holds from 53%, as in Task 6 finding 3. No verdict is changed.
+- The plan's `confirmsE` is undefined until the user chooses the basis.
+
+**Review.** Round 1 raised a High (T-29 compared unlike bases: the flip priced as held stake, the forcing paths as losses), fixed by reporting both bases, and a Medium (the rain rows at windows 1 and 2), fixed by marking them not measured. Round 2 approved after one Medium (the bribe line).
+
+**Recorded Lows, not fixed.**
+- The OQ-19 wording: see the note on a phase slightly above the outage.
+- The OQ-24 wording and the flag reading ("before window 2" is read two ways).
+- Mutants that survive: raw against amended criteria in T-21's literal re-judging (equivalent), and `attackCostBound` against weight in `judgeForce`.
+- The OQ-15 rate is over a hand-picked population.
+- `RAIN_FIXED_WINDOWS` is a typed constant that mirrors the `t-42.ts` schedule.
+- `t-46.ts` gained an additive `challengeBondBps`; its Task 6 cells are unchanged.
+
+### Decisions for the user
+
+1. **phiMax: 0.0002 or 0.0005.** 0.0002 is what the registered rules give with no FAIL anywhere. 0.0005 is excluded only by the 2-point T-7 cells described above, a benchmark artifact; at 0.0005 honest forecasters keep 68.75% and the 5-point cells pass. 0.001 fails the keep rule.
+2. **The basis of "cost to flip" for OQ-29 and T-29.** On the loss basis the flip costs 0 and forcing INVALID passes (T-45 at 50, dust at 410 to 860, T-46 at 50). On the held-stake basis T-45 passes and T-29 fails only at the 50% equal-stake T-46 cell, by one juror (50M against 51M). The bribe line holds on the loss basis only.
+3. **Four proposals that need approval:** `minAllowance` 100, `maxFundingLead` 7 days, `minEscrowAdd` 100, `minCommitDeposit` 0.1 (its upper limit is not evaluated).
+4. Findings 1 to 5 of Task 6 stand as decided on 2026-12-03 (T-13b, T-30, T-46 keep their FAILs; T-13a disclose only). OQ-14 (b) is not confirmed, and OQ-15's T-13b disclosure gap is open.
+
+**Verification**, with the pinned Node and pnpm:
+- `tests/q13-sponsor-cost.test.ts`: 21 tests, 21 pass.
+- `tests/q13-sweeps.test.ts`: 34 tests, 34 pass.
+- `tests/q13-oq-measurements.test.ts`: 24 tests, 24 pass.
+- All `tests/q13-*.test.ts` files and `tests/mechanism-model-isolation.test.ts`: 384 tests, 384 pass (305 from Task 6 and 79 new).
+- `pnpm typecheck` passes.
+- `pnpm check`: the controller adds the result at the checkpoint.
+- Plan section 11 ruling 1 applies as for Task 6: no `apps/*` or service code imports the package, so `pnpm check` is the covering command.
+- Reduced counts: the tests and the `--quick` CLI runs use few paths and small grids. The sponsor table is a 300-path run, with standard errors. The `maxWindows` figures are from a full run at T = 24. The recorded-run counts of the Task 6 sampled rows (T-1, T-8, T-39 and T-48) are not run.
+- Not run: the gas-dependent parts (`keeperCostSharesPlaceholder` stays the 0.01-share placeholder until the first Foundry gas report).
+
+**Carry-forward.**
+- T-39 and T-1 and T-8 still need their recorded counts (Task 9).
+- The credit parameters have curves only; their values and the bucket boundary wait for the first experiment.
+- `minAllowance`, `maxFundingLead`, `minEscrowAdd` and `minCommitDeposit` are proposals until the user approves.
+- If the user picks phiMax 0.0005, the T-26 and T-49 gate objects, built from the fee picks, are rebuilt at that fee.
 
 ## Task 8 — The LLM runner, offline
 
@@ -535,4 +702,4 @@ Not started.
 
 ## State of the milestone
 
-The Q13 attack simulation is not complete. Tasks 1 to 5 are done. The CI of Tasks 4 and 5 was green at `e2e9cac` and `10bfef0`, and the CI of Task 3 was green at `c870b8c`. Task 3's 10^6-scenario controller run is done. Task 6's 27 scripted strategies have landed, with their checkpoint verification (`pnpm check`, CI) still to be recorded, and the five findings above are with the user. Tasks 7 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
+The Q13 attack simulation is not complete. Tasks 1 to 5 are done. The CI of Tasks 4 and 5 was green at `e2e9cac` and `10bfef0`, and the CI of Task 3 was green at `c870b8c`. Task 3's 10^6-scenario controller run is done. Task 6's 27 scripted strategies are on main (`7524deb`), with CI green. Task 7 has landed: the sponsor cost, the sweeps and the OQ measurements, reviewed and tested, with its checkpoint verification (`pnpm check`, CI) still to be recorded. Three decisions are with the user (phiMax, the basis of "cost to flip" for OQ-29, and the four proposals that need approval), and the Task 6 findings were answered on 2026-12-03. Tasks 8 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.

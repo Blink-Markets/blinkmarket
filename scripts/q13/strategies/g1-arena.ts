@@ -164,6 +164,16 @@ export function bandFor(report: bigint, baseline: bigint): bigint {
   return band > WAD ? WAD : band;
 }
 
+/**
+ * The generation parameters with the entry fee's bounds opened just enough for `fee` to be legal. The example generation allows fees
+ * from 0.02% to 0.1%; the bounds are themselves under sweep (spec 6, plan section 5), not under test in a strategy's cell, so a fee
+ * outside them must still be playable. A fee inside the bounds returns `params` itself, so every other cell is unchanged.
+ */
+export function opened(params: BountyParams, fee: bigint): BountyParams {
+  if (fee >= params.minEntryFeeWad && fee <= params.maxEntryFeeWad) return params;
+  return { ...params, minEntryFeeWad: fee < params.minEntryFeeWad ? fee : params.minEntryFeeWad, maxEntryFeeWad: fee > params.maxEntryFeeWad ? fee : params.maxEntryFeeWad };
+}
+
 export class Arena {
   readonly world: PairWorld;
   readonly marketId = 1n;
@@ -192,7 +202,8 @@ export class Arena {
     this.b0Wad = config.b0Wad;
     this.entryFeeWad = config.entryFeeWad;
     const count = config.identities ?? 7;
-    this.world = new PairWorld({ exact: config.exact === true, ...(config.params === undefined ? {} : { params: config.params }) });
+    const params = opened(config.params ?? Q13_PARAMS, config.entryFeeWad);
+    this.world = new PairWorld({ exact: config.exact === true, ...(params === Q13_PARAMS ? {} : { params }) });
     if (config.onShadow !== undefined) {
       const hook = config.onShadow;
       const algebra = this.world.integer.integerAlgebra;

@@ -57,6 +57,11 @@ export interface Cell {
   /** The market's own maxPayout, shares (the bonds' basis), and the scale of the cell's tolerance. */
   readonly maxPayout: string;
   readonly firstAllowance: string;
+  /**
+   * The challenger's bond in basis points of `maxPayout`, for a sweep over the bond's size (Task 7, OQ-15). Absent: today's 5%, and the
+   * cell's identity is the one it had before this field existed.
+   */
+  readonly challengeBondBps?: bigint;
 }
 
 export function cellOf(over: Partial<Cell> = {}): Cell {
@@ -71,7 +76,8 @@ export function* cells(options: { shares?: readonly string[]; ruleSets?: readonl
 }
 
 export function cellId(cell: Cell): string {
-  return `T-46/jurors=${cell.jurors}/stake=${cell.totalStake}/cartel=${cell.cartelShare}%/maxPayout=${cell.maxPayout}/rules=${cell.ruleSet}/value=${cell.invalidValue}/settling=${cell.settling}`;
+  const bond = cell.challengeBondBps === undefined ? "" : `/bond=${cell.challengeBondBps}bps`;
+  return `T-46/jurors=${cell.jurors}/stake=${cell.totalStake}/cartel=${cell.cartelShare}%/maxPayout=${cell.maxPayout}/rules=${cell.ruleSet}/value=${cell.invalidValue}/settling=${cell.settling}${bond}`;
 }
 
 const MARKET = 1n;
@@ -117,7 +123,7 @@ export function stallOf(cell: Cell): Stall {
   const cartelCount = Number((share * jurors) / 100n);
   const honestCount = cell.jurors - cartelCount;
   const stakes = stakesOf("equal", cell.jurors, toUnits(cell.totalStake));
-  const world = new SecurityWorld({ stakes, tokenPrice: PRICE, resolution: resolutionFor(cell.ruleSet) });
+  const world = new SecurityWorld({ stakes, tokenPrice: PRICE, resolution: resolutionFor(cell.ruleSet, cell.challengeBondBps === undefined ? {} : { challengeBondBps: cell.challengeBondBps }) });
   const times = MARKET_TIMES;
   world.at(times.openAt);
   world.createMarket({ marketId: MARKET, maxPayout: toUnits(cell.maxPayout), closeAt: times.closeAt, proposalDeadline: times.proposalDeadline, hardDeadline: times.hardDeadline });

@@ -35,7 +35,8 @@ export function* cells(options: { depths?: readonly string[]; dragPoints?: reado
 
 export function cellId(cell: Cell): string {
   const depth = cell.depth.kind === "shares" ? `D=${cell.depth.shares}` : cell.depth.kind === "safe" ? "D=safe" : `D=rule-${cell.depth.directions}`;
-  return `T-3/B1=${cell.firstAllowance}/T=${cell.windows}/d=${cell.dragPoints}/${depth}/phi=${cell.entryFeeRate}/b=${cell.baselineProbability}/q=${cell.trueProbability}`;
+  const step = cell.stepBps === undefined ? "" : `/step=${cell.stepBps}bps`;
+  return `T-3/B1=${cell.firstAllowance}/T=${cell.windows}${step}/d=${cell.dragPoints}/${depth}/phi=${cell.entryFeeRate}/b=${cell.baselineProbability}/q=${cell.trueProbability}`;
 }
 
 export function run(cell: Cell): StrategyRun {

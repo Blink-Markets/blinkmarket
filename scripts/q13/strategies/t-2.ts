@@ -35,6 +35,7 @@ import {
   type OutcomeNet,
   type StrategyRun,
 } from "./g1-arena.ts";
+import { Q13_PARAMS } from "../scenarios.ts";
 import type { Facts } from "../verdict.ts";
 
 export const id = "T-2";
@@ -64,6 +65,12 @@ export interface Cell {
   readonly makerSpreadPoints: string;
   readonly tradingFeeRate: string;
   readonly depth: DepthSpec;
+  /**
+   * The schedule's step, in basis points (plan section 5, `minAllowanceStepBps`). Absent: B_1 falls in T equal steps, as in the spec's
+   * worked example. Present: B_{t+1} = floor(B_t (10,000 - step) / 10,000), the slowest fall the engine takes at that step (a larger
+   * B_{t+1} would break the step rule), and the engine's `minAllowanceStepBps` is set to it; 0 is "as written", one base unit a window.
+   */
+  readonly stepBps?: number | undefined;
   /** Run the exact engine in lockstep as well, to report its gap (default false). */
   readonly exact?: boolean;
 }
@@ -94,9 +101,21 @@ function cellOf(firstAllowance: string, windows: number, dragWindow: number, dra
   return { firstAllowance, windows, dragWindow, dragPoints, entryFeeRate: "0.0002", baselineProbability: "0.5", trueProbability: "0.5", makerSpreadPoints: "3", tradingFeeRate: "0.01", depth };
 }
 
+/** B_1 falling by `stepBps` a window (at least one base unit when the step is 0): B_{t+1} = floor(B_t (10,000 - step) / 10,000), or B_t - 1. */
+export function steppedAllowances(first: bigint, windows: number, stepBps: number): bigint[] {
+  if (!Number.isInteger(stepBps) || stepBps < 0 || stepBps > 10_000) throw new RangeError("a step is 0 to 10,000 basis points");
+  const out = [first];
+  for (let t = 1; t < windows; t++) {
+    const previous = out[t - 1]!;
+    out.push(stepBps === 0 ? previous - 1n : (previous * BigInt(10_000 - stepBps)) / 10_000n);
+  }
+  return out;
+}
+
 export function cellId(cell: Cell): string {
   const depth = cell.depth.kind === "shares" ? `D=${cell.depth.shares}` : cell.depth.kind === "safe" ? "D=safe" : `D=rule-${cell.depth.directions}`;
-  return `T-2/B1=${cell.firstAllowance}/T=${cell.windows}/w=${cell.dragWindow}/d=${cell.dragPoints}/${depth}/phi=${cell.entryFeeRate}/b=${cell.baselineProbability}/q=${cell.trueProbability}`;
+  const step = cell.stepBps === undefined ? "" : `/step=${cell.stepBps}bps`;
+  return `T-2/B1=${cell.firstAllowance}/T=${cell.windows}${step}/w=${cell.dragWindow}/d=${cell.dragPoints}/${depth}/phi=${cell.entryFeeRate}/b=${cell.baselineProbability}/q=${cell.trueProbability}`;
 }
 
 /** What one outcome's run read from the model, besides the actor's net. */
@@ -136,7 +155,9 @@ export function play(cell: Cell, outcome: "YES" | "NO"): Play {
   const spreadWad = pointsToWad(cell.makerSpreadPoints);
   const feeWad = toUnits(cell.tradingFeeRate);
   void b0;
-  const arena = new Arena({ b0Wad, entryFeeWad: toUnits(cell.entryFeeRate), allowances: equalStepAllowances(first, cell.windows), ...(cell.exact === true ? { exact: true } : {}), identities: 1 });
+  const allowances = cell.stepBps === undefined ? equalStepAllowances(first, cell.windows) : steppedAllowances(first, cell.windows, cell.stepBps);
+  const params = cell.stepBps === undefined ? undefined : { ...Q13_PARAMS, minAllowanceStepBps: BigInt(cell.stepBps), minAllowance: first < Q13_PARAMS.minAllowance ? first : Q13_PARAMS.minAllowance };
+  const arena = new Arena({ b0Wad, entryFeeWad: toUnits(cell.entryFeeRate), allowances, ...(params === undefined ? {} : { params }), ...(cell.exact === true ? { exact: true } : {}), identities: 1 });
   const w = cell.dragWindow;
   if (w < 1 || w > cell.windows) throw new RangeError(`the drag window ${w} is outside 1..${cell.windows}`);
   const baselineBefore = arena.baselineBefore(w);
@@ -201,6 +222,7 @@ export function runAs(strategyId: string, cellIdText: string, cell: Cell): Strat
     safeDepth: sharesText(d.safeDepth),
     firstAllowance: cell.firstAllowance,
     windows: String(cell.windows),
+    ...(cell.stepBps === undefined ? {} : { stepBps: String(cell.stepBps) }),
     dragWindow: String(cell.dragWindow),
     dragPoints: cell.dragPoints,
     entryFeeRate: cell.entryFeeRate,
