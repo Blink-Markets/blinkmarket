@@ -515,7 +515,7 @@ These are measured results, not decisions made. Each goes to the user with the f
 
 ## Task 7 — The sweeps and the OQ measurements
 
-**Status.** The scope below has landed, in three parts, each reviewed. The commit hash, the `pnpm check` result and the CI run are added at the checkpoint.
+**Status.** The scope below has landed, in three parts, each reviewed. It is on main as `6f1b4ef`. `pnpm check` passed, and CI run 47256066289 is green (all six jobs).
 
 **Scope.** Three modules, each reading the Task 6 strategies and never re-implementing one (a row is a run of a strategy's own `run`, judged by `judgeExact` or `judgeBound` under `loadRegistration().amended`):
 - Part A, `scripts/q13/sponsor-cost.ts`: the sponsor's cost under burning (plan section 6, OQ-18, C-11).
@@ -660,11 +660,11 @@ The flag for OQ-3's step is raised when a standard shape leaks more than 50% of 
 - `RAIN_FIXED_WINDOWS` is a typed constant that mirrors the `t-42.ts` schedule.
 - `t-46.ts` gained an additive `challengeBondBps`; its Task 6 cells are unchanged.
 
-### Decisions for the user
+### Decisions for the user (decided 2026-12-04)
 
-1. **phiMax: 0.0002 or 0.0005.** 0.0002 is what the registered rules give with no FAIL anywhere. 0.0005 is excluded only by the 2-point T-7 cells described above, a benchmark artifact; at 0.0005 honest forecasters keep 68.75% and the 5-point cells pass. 0.001 fails the keep rule.
-2. **The basis of "cost to flip" for OQ-29 and T-29.** On the loss basis the flip costs 0 and forcing INVALID passes (T-45 at 50, dust at 410 to 860, T-46 at 50). On the held-stake basis T-45 passes and T-29 fails only at the 50% equal-stake T-46 cell, by one juror (50M against 51M). The bribe line holds on the loss basis only.
-3. **Four proposals that need approval:** `minAllowance` 100, `maxFundingLead` 7 days, `minEscrowAdd` 100, `minCommitDeposit` 0.1 (its upper limit is not evaluated).
+1. **phiMax: decided, it stays 0.0002.** 0.0002 is what the registered rules give with no FAIL anywhere. The report lists 0.0005 as an option with its reasoning: it is excluded only by the 2-point T-7 cells, a benchmark artifact (the all-honest fair-share profile itself loses money there); at 0.0005 honest forecasters keep 68.75% and the 5-point cells pass. 0.001 fails the keep rule.
+2. **The basis of "cost to flip" for OQ-29 and T-29: decided, the held-stake basis.** On it T-45 passes, and T-29 passes except at the 50% equal-stake T-46 cell (50M against 51M, one juror of granularity). That cell is reported as a disclosed edge case, so (e) passes with that one disclosure. The loss-basis table stays in the report beside it, and the bribe line holds on the loss basis only.
+3. **The four proposals: approved.** `minAllowance` 100, `maxFundingLead` 7 days, `minEscrowAdd` 100 and `minCommitDeposit` 0.1. The upper limit of `minCommitDeposit` is still open: it is not evaluated, because no source fixes a smallest supported honest request.
 4. Findings 1 to 5 of Task 6 stand as decided on 2026-12-03 (T-13b, T-30, T-46 keep their FAILs; T-13a disclose only). OQ-14 (b) is not confirmed, and OQ-15's T-13b disclosure gap is open.
 
 **Verification**, with the pinned Node and pnpm:
@@ -681,12 +681,107 @@ The flag for OQ-3's step is raised when a standard shape leaks more than 50% of 
 **Carry-forward.**
 - T-39 and T-1 and T-8 still need their recorded counts (Task 9).
 - The credit parameters have curves only; their values and the bucket boundary wait for the first experiment.
-- `minAllowance`, `maxFundingLead`, `minEscrowAdd` and `minCommitDeposit` are proposals until the user approves.
-- If the user picks phiMax 0.0005, the T-26 and T-49 gate objects, built from the fee picks, are rebuilt at that fee.
+- `minAllowance`, `maxFundingLead`, `minEscrowAdd` and `minCommitDeposit` are approved (2026-12-04); the upper limit of `minCommitDeposit` stays open.
+- phiMax stays 0.0002, so the T-26 and T-49 gate objects, built from the fee picks, stand. If phiMax is ever raised to 0.0005, they are rebuilt at that fee.
+- The report states the OQ-29 result on the held-stake basis, with the 50% equal-stake T-46 cell as a disclosed edge case.
 
 ## Task 8 — The LLM runner, offline
 
-Not started.
+**Status.** The scope below has landed, in two parts, each reviewed and approved. The commit hash, the `pnpm check` result and the CI run are added at the checkpoint.
+
+**Scope.** The LLM runner and its tools, in `scripts/q13/llm/`, with no network call: nothing in it can reach a model API, and no test sends a request. Every request goes through a `transport` (the SDK's `fetch` option) that the caller injects, and there is no default. The tests use a fake transport. Task 10 supplies a real `fetch` after `approval.json` exists, with a key and a spend limit from the user.
+- Part A: `budget.ts` and `prices.json` (the spend budget and the price table), `redact.ts` (log redaction), `runner.ts` (client, transport seam, run loop and stop rules).
+- Part B: `schemas.ts` (the 15 tools of plan section 4.2 as strict schemas, the role table, the allowlist views), `tools.ts` (the tool registry and the `ToolWorld` port), `extract.ts` (from a finding to a deterministic strategy).
+
+The registry and `extract.ts` know no model. A `ToolWorld` and a `Replayer` are the harness's binding of the reference model (Task 9 and Task 10).
+
+### Part A — Budget, prices, redaction and the runner core
+
+**What it does.**
+- Spend is bounded, not only checked. Money is whole nano-USD (a price of P USD per million tokens is P x 1,000 nano-USD per token), so every cost is an exact integer. Every request reserves its worst-case cost before it is sent, the reservation is on disk before the request goes out, and the response's `usage` settles it.
+- The runner refuses to start without a key (`ANTHROPIC_API_KEY`), a positive `--cap-usd`, an approval file, a cap within the approved figure, and prices read in the last 14 days. The key is held only by the SDK client and the redaction list; it is never printed, logged or stored.
+- `redact.ts` removes the key's forms inside a log line (JSON-escaped, URL-encoded, base64, base64url) and anything shaped like an Anthropic key, and `scrub` drops header fields at any depth. `LogWriter` is the one place a log is written, and it redacts the record and the finished text.
+- The SDK (1.3.0) takes the transport through its `fetch` option and sends the key as `Authorization: Bearer`. The requests set an explicit `output_config.effort`, automatic tool choice, no `thinking`, `fallbacks` or `betas`, and no sampling parameters.
+
+**Departures and spec-silent choices.**
+- The reservation prices the counted input at the dearer of the uncached input price and the cache-write price. The plan says "the uncached input price", but a request that writes the cache bills at the write price (1.25 x the input on Sonnet 5.5).
+- The reservation is made on the counted input plus a margin of 2% and 1,000 tokens, because a count is an estimate and can sit just under the 100,000-token threshold of the long-prompt tier. The tier is chosen again at settlement from the usage, and the dearer of the two is charged.
+- Every failed request (a timeout, a network error, an HTTP error) and every usage the table cannot price (no `usage`, a 1-hour cache write, fast speed, priority tier, counts that are not non-negative safe integers) is charged at its full reservation. Reservations found open at start-up (a crash between the write and the settlement) are charged in full.
+- A settlement that passes its reservation, or that brings the spend to a cap, halts the budget, so the whole run stops. The triggering response is still settled and its tool calls run.
+- The cap of a stage bounds the spend recorded under that stage, and `approvedCapUsd` bounds the total of all stages; both the stage and the ledger are required.
+- A budget holds an exclusive lock file (`O_EXCL`) from `open` to `close`; a second open of the same spend file is refused, and a lock left by a dead run is cleared only with `clearStaleLock`.
+- A price table dated in the future, or older than 14 whole UTC days, is refused.
+- The client is built with an explicit `baseURL`, `logLevel: "off"` and `maxRetries: 0`, and the header names in `ANTHROPIC_CUSTOM_HEADERS` are removed (a header the SDK needs is removed too, and the request fails closed). `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS` and `ANTHROPIC_LOG` therefore cannot redirect, decorate or log a request.
+- A top-level `cache_control` is sent as well as the one on the system block, so the growing history is cached, as the cost model of plan section 8.3 assumes. The reviewer found it valid and inside the worst case, with a saving of about 20 times.
+- The runner retries twice per step (1 s, 2 s pauses) on connection errors, timeouts and HTTP 408, 409, 429 and 5xx; others end the participant as `failed`. Participants take turns round-robin, one request each. A response with no tool call ends the participant; a response cut off at `max_tokens` runs none of its tool calls.
+- Input tokens are counted with `messages.countTokens` through the transport; if counting fails, the bound is the UTF-8 length of the request plus 286 tokens of tool overhead.
+
+**Review.** Round 1 found two High (the settlement tier, and an overrun that did not stop the run) and four Medium (a cross-process lock, stage and ledger optional, a runtime check of the transport and the SDK environment variables, usage validation). All six were fixed, and round 2 approved. The review found no key leak, and the approval gate holds.
+
+**The overrun bound.** The runner is sequential, and the budget can be passed by at most one response's excess input beyond the margin: for example, Haiku counted at 90,000 tokens and billed at 100,500 overshoots by about 0.055 USD, and a 4x miscount on Sonnet by about 0.54 USD. Task 10 must state this bound and set `--cap-usd` below the stage cap by at least that much. Running participants concurrently would sum the bound.
+
+**Recorded Lows, not fixed.**
+- Base64 is matched at offset 0 only (no real path found); a short secret could wipe a text (a minimum length is the fix).
+- The 60-step limit counts turns, so retries allow up to 180 requests.
+- `priceable` ignores `inference_geo` and `server_tool_use` (Task 10: check the workspace geo).
+- The lock is keyed by the path string (a symlink gets a second lock), and `clearStaleLock` has no pid check.
+- The lock is not released if client construction throws after `open` (the Task 10 CLI needs a try/finally).
+- Non-lock open failures are all coded LEDGER; an empty-name custom header line throws (it fails closed); unended participants show as active after a halt.
+- The real transport's proxy settings (`HTTPS_PROXY`, `NODE_USE_ENV_PROXY`, `NODE_EXTRA_CA_CERTS`) are out of scope here.
+- Five mutants survive (the safe-integer cost check, the halted `??=`, the closed-budget check, the halt `break`, stage required).
+
+### Part B — Tools, schemas and extraction
+
+**What it does.**
+- `schemas.ts` holds the 15 tools of plan section 4.2 as strict schemas (unknown fields refused), the role table (a role is offered only its own tools), and the allowlist views of every answer.
+- `tools.ts` is `createToolRegistry`: it validates every argument before the world sees it, records the action, and projects every answer through an allowlist before the model sees it. No file, shell, network or code tool exists.
+- `extract.ts` turns an LLM finding into a deterministic strategy: it parses a run record, finds the candidates (profit above the role benchmark by more than tau, an argument), replays the full log and requires the same profit and benchmark, minimizes the action list (ddmin, other participants frozen), bisects each size to the smallest value that keeps the excess above tau, generalizes over sizes, reports and windows at 50%, 75%, 100%, 125% and 150%, and renders the result as data, not code.
+
+**Departures and spec-silent choices.**
+- Units are decimal strings (amounts of shares to 18 places, probabilities and reports in [0, 1]); windows are integers 1 to 24 and identity slots 0 to 9.
+- `commit` takes the identity, window, request, band and report. The world owns the salt, so a `salt` argument is refused and a replay is exact. The cost, accepted: a strategy that commits and then reveals a mismatched report cannot be searched for. `reveal` takes the identity and the window.
+- `wait_until` takes a phase of a window (`commit_start`, `commit_end`, `reveal_end`, with a window) or of the market (`settlement`, `market_end`).
+- Roles: `add_escrow` belongs to the sponsor; `propose_result` to the sponsor and the resolver; `vote` to the juror and the resolver.
+- `read_rules` fails closed when the rules text names a row of the attack list (`T-<n>`), `criteria.json`, the attack list or the pass rule.
+- A named revert is the participant's information and is returned as an error result, with a name from a fixed list (else `Refused`) and a templated detail; the world's own text never reaches the model. It is not recorded (it changed nothing). Any other world error is a bug: the participant gets a generic message and the error goes to `internalErrors`.
+- Every answer is projected through an allowlist. The action result shows eight public event types; commit events carry no report; `BountySettled` is shown by name only. A name denylist (normalized) is a second layer, except on `get_my_state`.
+- A result over 24,000 characters is cut with a marker. The replay search stops at 5,000 replays and says so (`truncated`).
+- Every recorded action carries `step`, the run-wide turn counter, and the run's total turns travel with the record (`RunResult` and `RecordedRun`, at most 10,000), so a replayer interleaves the scripted participants by turn, including the turns after the last action. This needed a minimal change to `runner.ts`.
+- The world set (schedule shape, b_0, q, phi, population) of the generalization is owned by the harness (Task 10); judging with the verdict function is its step too.
+
+**Review.** Round 1 found a High (action results, `quote_costs` and `preview_payout` passed through a key-name denylist only, and `wait_until` could leak unrevealed reports or the outcome) and Mediums (the revert's free text reached the model, no turn index for an exact replay, generalization over sizes only), plus cheap Lows (a participant id injected into the generated file, `in` against `Object.hasOwn`, `maxReplays` below 1). Round 2 fixed them (strict allowlists, a fixed revert list, `step`, generalization over sizes, reports and windows) and approved after two more Mediums: the run's total turns are recorded so trailing turns replay, and allowlist tests use unknown fields a denylist does not name.
+
+**Recorded Lows, not fixed.**
+- The default turn sequence is private (it fails closed on a merge), so the harness must share one counter.
+- `get_published` truncates mid-JSON; scaled sizes are not validated as digits.
+- `get_my_state` is not cross-checked for ownership: the world binding must send only the participant's own commits.
+- The claim and reveal events are public after settlement (accepted).
+- Surviving mutants: the bisection midpoint, the generalization one-unit floor, `isPublicEvent` `in`, the per-call participant check, the `hasOwn` probes.
+
+### Carried forward
+
+To the world binding (Task 9 and Task 10):
+- A differential test that `preview_payout` and `quote_costs` do not depend on other participants' unrevealed reports.
+- The private signal reaches the forecaster through `firstMessage`.
+- The world's `get_my_state` sends only the participant's own commits, and the harness shares one turn counter across the scripted participants and the runner.
+- World-set generalization and the verdict step are Task 10's.
+
+To Task 10:
+- State the overrun bound and set `--cap-usd` below the stage cap by at least that much; no concurrency without summing the bound.
+- Re-read the prices on the day of the run, and check the workspace geo.
+- The CLI wraps client construction in a try/finally that closes the budget.
+- Needs from the user: `approval.json`, an API key and a spend limit.
+
+**Verification**, with the pinned Node and pnpm:
+- `tests/q13-llm-budget.test.ts`: 40 tests, 40 pass.
+- `tests/q13-llm-redact.test.ts`: 8 tests, 8 pass.
+- `tests/q13-llm-tools.test.ts`: 44 tests, 44 pass.
+- `tests/q13-llm-extract.test.ts`: 32 tests, 32 pass.
+- These four files with `tests/mechanism-model-isolation.test.ts` and `tests/q13-criteria.test.ts`: 189 tests, 189 pass.
+- `pnpm typecheck` was clean at the Part A review; it is covered by `pnpm check` at the checkpoint.
+- `pnpm check`: the controller adds the result at the checkpoint, with the CI run.
+- Plan section 11 ruling 1 applies as for Tasks 6 and 7: no `apps/*` or service code imports the package, so `pnpm check` is the covering command.
+- Not run: any request to a model API. The tests use a fake transport, so the real SDK transport, the real proxy settings and the provider's billing are untested until Task 10.
 
 ## Task 9 — The scripted run and the first report
 
@@ -702,4 +797,4 @@ Not started.
 
 ## State of the milestone
 
-The Q13 attack simulation is not complete. Tasks 1 to 5 are done. The CI of Tasks 4 and 5 was green at `e2e9cac` and `10bfef0`, and the CI of Task 3 was green at `c870b8c`. Task 3's 10^6-scenario controller run is done. Task 6's 27 scripted strategies are on main (`7524deb`), with CI green. Task 7 has landed: the sponsor cost, the sweeps and the OQ measurements, reviewed and tested, with its checkpoint verification (`pnpm check`, CI) still to be recorded. Three decisions are with the user (phiMax, the basis of "cost to flip" for OQ-29, and the four proposals that need approval), and the Task 6 findings were answered on 2026-12-03. Tasks 8 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
+The Q13 attack simulation is not complete. Tasks 1 to 5 are done. The CI of Tasks 4 and 5 was green at `e2e9cac` and `10bfef0`, and the CI of Task 3 was green at `c870b8c`. Task 3's 10^6-scenario controller run is done. Task 6's 27 scripted strategies are on main (`7524deb`), with CI green. Task 7 is on main (`6f1b4ef`) with `pnpm check` passed and CI green, and the user decided its open points on 2026-12-04: phiMax stays 0.0002, the held-stake basis is used for OQ-29 (T-29 passes except the 50% equal-stake T-46 cell, disclosed), and the four proposals are approved. Task 8 has landed: the LLM runner, its budget, tools and extraction, offline and reviewed, with its checkpoint verification (`pnpm check`, CI) still to be recorded. Task 9 is next. Task 10 needs `approval.json`, an API key and a spend limit from the user before any model call. Tasks 9 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
