@@ -92,6 +92,25 @@ Dispatching:
   not fixed: put them in the task's progress record, or in the brief of a later
   task they affect. If Critical or High findings remain after the second round, stop and report them to the user instead of starting a third round.
 
+Handoff notes:
+
+- The controller keeps its working notes as files under `.claude/handoff/` in
+  the checkout. They stay local and are never committed.
+- `HANDOFF.md` holds the running state of the current milestone. After each
+  stage the controller appends one dated line with the commit, the user's
+  decisions and the next step. A new session (after a context reset, or another
+  developer) resumes by reading its last lines first.
+- Each dispatched task gets a brief: `<task>-brief.md`, `<task>-review-<n>.md`,
+  `<task>-fix-brief-<n>.md`. It states the goal, the files in scope, the
+  constraints, the verification commands and what to report. Point agents at
+  the brief instead of pasting it, so the implementer and the reviewer read the
+  same rules. Rules shared by a milestone go in one common file that every
+  brief points to.
+- `<task>-records.md` collects figures, review findings, decisions and Lows
+  while the task runs. The progress-record update is written from it.
+- These notes are working material. The tracked record remains the progress
+  document: move anything durable from the notes there at the stage checkpoint.
+
 ## Definition of done
 
 A task is done only when all of these hold:
