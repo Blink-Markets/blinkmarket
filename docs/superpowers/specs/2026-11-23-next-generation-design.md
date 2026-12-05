@@ -142,6 +142,7 @@ The spec makes these choices where the sources are silent and the choice has lit
 | Q13 Staging | Record §8 (line 153, note of 2026-11-23) | Mechanism R enters the generation only after the attack simulation, which uses scripted strategies and LLM participants. The user approves the cost of the LLM runs first. | §9.7 |
 | Q14 (c), refined | Record 12.5; 12.6 item 3 | The allowance and the escrow are separate numbers. The deposit covers the worst report the band allows (its form at a clamped band end is the loss form, OQ-28); after reveal only the losing side stays locked. | §4.2.4–4.2.7, OQ-28 |
 | Q15 (c) Entry fee | Record 12.5 | A fee of φ·x on the requested exposure, not refunded, paid into the question's pool. φ is set by the sponsor within the protocol's bounds. | §4.2.4, OQ-2 |
+| Step rounding after co-sponsor scaling (decided 2026-12-05) | Q13 simulation, Task 9 (G3 at the picks); user decision Q12 of the Q13 follow-up (answered "是", yes, to the recommendation) | The `addEscrow` re-check of the OQ-3 step accepts one base unit of rounding per step; strict decrease, B_T′ > 0 and B₁′ ≤ `maxAllowance` stay exact, and `openBounty` keeps the exact rule. To be built with the next generation's implementation plan. | §4.2.3, OQ-3 |
 | Q16 (b) No creator default bounty | Record 12.5; confirmed 12.8 | There is no default path from the creator's fees. A creator funds like any sponsor, and nobody tops up after window 1 opens. | §4.2.3, OQ-4, OQ-25 |
 | Q17 (c) Allowance schedule | Record 12.5 | The allowance never rises and has no rollover; the schedule is strictly decreasing. | §4.2.3, I-2, OQ-3 |
 | Q18 (b) Missed reveal | Record 12.5; record 6.3 (line 96) | Staked forecasts are committed and revealed on-chain. A missed reveal forfeits the deposit on the part that would have filled. Anyone may reveal with the preimage. Unstaked forecasts stay on the off-chain windows. | §4.2.5, §4.2.7, §4.8, OQ-6, OQ-26 |
@@ -201,6 +202,7 @@ The spec makes these choices where the sources are silent and the choice has lit
 - **O-20. U13.** The design table (line 75) is revised by record 7.1 (line 119) and §10 (line 169).
 - **O-21. Q12 and Q21.** Record §8 (lines 148–152), changed by record 12.11. Out of scope here.
 - **O-22. The website.** Record 12.5 (line 268): the website keeps the plain-mean fallback and "the protocol pays a forecaster nothing" until the change is built [User U24].
+- **O-23. The OQ-3 step after scaling (2026-12-05).** §4.2.3 first said the scaled schedule meets the minimum step after rounding down. Q13 simulation, Task 9 (G3 at the picks) found that two floors can leave B′_{t+1} one base unit above the floored limit for an honest co-sponsor. Amended by the user's decision (Q12 of the Q13 follow-up, "是", yes): one base unit of rounding per step after `addEscrow` scaling.
 
 ### 2.3 Conflicts and gaps that the dates do not settle
 
@@ -479,7 +481,7 @@ function addEscrow(uint256 marketId, uint256 amount) external; // OQ-4 (c)
 | commitStarts[0] − `block.timestamp` ≤ `maxFundingLead` (OQ-25 (c)). | `InvalidSchedule` |
 | 1 ≤ T ≤ `maxWindows`, and both arrays have T entries. | `InvalidSchedule` |
 | For each t < T, commitStart_{t+1} ≥ commitStart_t + `forecastCommitSeconds` + `forecastRevealSeconds`, and commitStart_T + `forecastCommitSeconds` + `forecastRevealSeconds` ≤ `closeAt` (A-4). | `InvalidSchedule` |
-| Strictly decreasing allowances (record 12.5 Q17, C-1), with B_T > 0, B_1 ≤ `maxAllowance` and the minimum step of OQ-3. | `InvalidAllowance` |
+| Strictly decreasing allowances (record 12.5 Q17, C-1), with B_T > 0, B_1 ≤ `maxAllowance` and the minimum step of OQ-3, exactly (`addEscrow` scaling allows one base unit per step, §4.2.3). | `InvalidAllowance` |
 | B_1 ≥ `minAllowance` (OQ-25 (c)). | `InvalidAllowance` |
 | b0Wad within [`b0MinWad`, `b0MaxWad`] (OQ-13). | `InvalidBaseline` |
 | entryFeeWad within [`minEntryFeeWad`, `maxEntryFeeWad`] (record 12.5 Q15). | `InvalidEntryFee` |
@@ -514,7 +516,8 @@ Worked: in the rain example, B₁ = 1,000 shares, b₀ = 30% and T = 3, with 18-
 - The vault circuit breaker is not tripped (§4.12).
 - The amount is at least `minEscrowAdd` (OQ-4), a sybil limit set by simulation with the user's approval (P5 R5).
 - Each allowance becomes floor(B_t · (X + a) ÷ X). The schedule stays strictly decreasing, because B_t − B_{t+1} ≥ 1 and (X + a) ÷ X ≥ 1.
-- The scaled schedule is checked again, after rounding down: B₁′ ≤ `maxAllowance` and the minimum step of OQ-3. So is the escrow requirement.
+- The scaled schedule is checked again, after rounding down: B₁′ ≤ `maxAllowance`, strict decrease (B′_{t+1} < B′_t) and B_T′ > 0, each exactly, and the minimum step of OQ-3 with one base unit of rounding per step: B′_{t+1} ≤ floor(B′_t · (10,000 − `minAllowanceStepBps`) ÷ 10,000) + 1. So is the escrow requirement. `openBounty` keeps the exact step rule.
+  - Why: scaling two floored values can leave B′_{t+1} one base unit above the floored limit, although the unrounded scaled schedule meets the step. Without the unit, `addEscrow` would refuse an honest co-sponsor (Q13 simulation, Task 9: about 4% of 10^4 random scenarios at a step of 500 bps; funds were never at risk).
 - Then `escrowOf[msg.sender] += a`, the caller joins the list of sponsors if it is new, and `hasStake` is set.
 - **Errors:** `NoBounty`, `FundingClosed`, `VaultBreakerTripped`, `InvalidAmount` (when a < `minEscrowAdd`), `InvalidAllowance`, `InsufficientEscrow`, `UnexpectedTransferAmount`.
 - **Event:** `EscrowAdded`.
@@ -524,6 +527,12 @@ Worked: sponsor S opened the rain bounty with X = X_min = 490 × 10^18 + 6,000 b
 - X becomes 735 × 10^18 + 9,000, and the allowances become exactly 1,500, 900 and 450 shares.
 - The new requirement is 735 × 10^18 + 9,000, so it is met exactly.
 - Adding a round 245.00 instead also passes, but leaves the allowances 6,123, 3,674 and 1,837 base units short of 1,500, 900 and 450. Adding 245.00 to an escrow of exactly 490.00 is impossible, because 490.00 cannot open the bounty.
+
+Worked, the one-unit case: a bounty has B₁ = 20 and B₂ = 19 base units, which sits exactly on a step of 500 bps (floor(20 × 9,500 ÷ 10,000) = 19). A co-sponsor adds a = X ÷ 3, so the factor is (X + a) ÷ X = 4/3.
+
+- B₁′ = floor(20 × 4/3) = floor(26.67) = 26, and B₂′ = floor(19 × 4/3) = floor(25.33) = 25.
+- The floored limit is floor(26 × 9,500 ÷ 10,000) = floor(24.7) = 24, and 25 is one above it. The unrounded schedule still meets the step: 25.33 ≤ 0.95 × 26.67 = 25.33.
+- The re-check accepts 25 ≤ 24 + 1. Without the extra unit, `addEscrow` would revert `InvalidAllowance`. Strict decrease holds exactly (25 < 26).
 
 **After window 1 starts**, nothing can change X, b₀, φ, the starts or the allowances (rule 2; record 12.5 Q16; record 12.7 Q24; I-3, I-21).
 
@@ -1425,7 +1434,7 @@ The implementation plan turns every function table in §4.2, every invariant in 
   - the Q19 costs, 0.94 and 10.20 (§4.10);
   - the bound with the price at 1.0816, and the high-water mark after a 3.5% fall (§4.1, §4.3);
   - the high-water mark's callers (§4.3): `createMarket`, `increaseBound` and `pokePrice()` raise `hwm` when the price is higher, and anyone may call `pokePrice()`; `decreaseBound`, `finalize` and `resolveCreation` leave `hwm` unchanged;
-  - the co-sponsor scaling of §4.2.3 (OQ-4 (c)): adding 245 × 10^18 + 3,000 gives exactly 1,500, 900 and 450, and a scaled schedule that breaks `maxAllowance` or the OQ-3 step reverts `InvalidAllowance`;
+  - the co-sponsor scaling of §4.2.3 (OQ-4 (c)): adding 245 × 10^18 + 3,000 gives exactly 1,500, 900 and 450, and a scaled schedule that breaks `maxAllowance` or the OQ-3 step reverts `InvalidAllowance`; the step re-check allows one base unit per step (B = 20, 19 scaled by 4/3 gives 26 and 25, and passes; a B′_{t+1} two above the floored limit reverts);
   - the minimum add (OQ-4): `addEscrow` of `minEscrowAdd` − 1 reverts `InvalidAmount`, and `minEscrowAdd` itself passes; each add makes its sender a sponsor and sets `hasStake`;
   - `sponsorsOf` (§4.10): it returns the slice [offset, offset + limit) of the sponsor list, and fewer at its end; `manipulationCost(...).sponsorCount` equals the list's length; after 1,000 adds of `minEscrowAdd`, `manipulationCost` costs the same gas as before;
   - bonds (OQ-14 (b), §4.6): a market with maxPayout 100 shares and the rain bounty's 570 bound shares has a base proposer bond, and a base challenge bond, of 5% × 670 = 33.50 shares, where today's formula gives 5.00; the creation bond stays 5.00; `bondFor`'s credit discount applies on top as before; after `closeWindow` lowers a due window's contribution, a later proposal's base bond is lower; after `finalize`, `boundSharesOf` returns 0;
@@ -1601,6 +1610,7 @@ Accepting a recommendation decides its option. Values it leaves to the simulatio
   - *Cost:* allows a nearly flat schedule. There, (B_t − B_{t+1})·d² is close to 0, so dragging costs little more than the fees, and makers cannot follow the baseline.
 - (b) A minimum relative step: B_{t+1} ≤ B_t · (1 − `minAllowanceStepBps` ÷ 10,000), and at most `maxWindows` windows.
   - *Cost:* one more parameter, and less freedom for sponsors.
+  - *Amendment of 2026-12-05:* the rule is exact at `openBounty`. After `addEscrow` scaling it allows one base unit of rounding per step (§4.2.3).
 - (c) Fixed shapes, for example linear down to zero.
   - *Cost:* the least freedom, and not every horizon fits.
 
