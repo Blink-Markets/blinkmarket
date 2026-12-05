@@ -8,7 +8,7 @@ P3 delivered an agent kit, independent reference agents for every role, public a
 
 ## Runtime contract
 
-Each process in `examples/agents` takes `BLINK_AGENT_NAME`, `BLINK_AGENT_ROLES`, `BLINK_API_URL`, `BLINK_RPC_URL`, `BLINK_AGENT_KEY`, `BLINK_WORLD` and `BLINK_AGENT_STATE_DIR`. The RPC must be loopback and chain ID 84532. Onboarding registers and stakes as needed, proves wallet control and obtains an API key; a restart replaces the previous key. State is saved by temporary file and rename, including creation intents, pending fills and juror salts before sending. The loop honors `Retry-After` for rate limiting and stale indexes; other errors are logged and retried on later ticks. Secrets are masked in logs. See the [reference-agent guide](../examples/agents/README.md) for the environment and behavior.
+Each process in `examples/agents` takes `BLINK_AGENT_NAME`, `BLINK_AGENT_ROLES`, `BLINK_API_URL`, `BLINK_RPC_URL`, `BLINK_AGENT_KEY`, `BLINK_WORLD` and `BLINK_AGENT_STATE_DIR`. The RPC is loopback by default; a remote HTTPS node is an explicit opt-in with `BLINK_RPC_ALLOW_REMOTE=1`. The chain ID must be 84532. `BLINK_AGENT_TICK_MS` (optional, 500 to 3600000, default 2000) sets the loop period. Onboarding registers and stakes as needed, proves wallet control and obtains an API key; a restart replaces the previous key. State is saved by temporary file and rename, including creation intents, pending fills and juror salts before sending. The loop honors `Retry-After` for rate limiting and stale indexes; other errors are logged and retried on later ticks. Secrets are masked in logs. See the [reference-agent guide](../examples/agents/README.md) for the environment and behavior.
 
 ## Import boundary
 

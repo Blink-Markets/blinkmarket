@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { BlinkApiError, GM_LT_V1 } from "../packages/client/src/index.ts";
-import { loadAgentEnv } from "../examples/agents/src/lib/env.ts";
-import type { AgentContext } from "../examples/agents/src/lib/env.ts";
+import { createContext, loadAgentEnv } from "../examples/agents/src/lib/env.ts";
+import type { AgentContext, AgentEnv } from "../examples/agents/src/lib/env.ts";
+import { tickMsOf } from "../examples/agents/src/main.ts";
 import { createLogger } from "../examples/agents/src/lib/log.ts";
 import { runAgent } from "../examples/agents/src/lib/loop.ts";
 import { fixtureModel, type MarketView } from "../examples/agents/src/lib/model.ts";
@@ -73,7 +74,7 @@ test("loadAgentEnv rejects a missing variable and a non-84532 chain", async () =
       await assert.rejects(loadAgentEnv(rest), new Error(`MISSING_ENV:${name}`));
     }
     await assert.rejects(loadAgentEnv(environment(wrong.url)), new Error("WRONG_CHAIN"));
-    // The key is only ever sent to a node on this machine, and a malformed value is refused by name.
+    // By default only a node on this machine is accepted, and a malformed value is refused by name.
     await assert.rejects(
       loadAgentEnv(environment("https://rpc.blink.invalid")),
       new Error("RPC_NOT_LOOPBACK"),
@@ -90,6 +91,119 @@ test("loadAgentEnv rejects a missing variable and a non-84532 chain", async () =
     await good.close();
     await wrong.close();
   }
+});
+
+/** A `fetch` that answers every JSON-RPC call with the given chain and records the URLs it was asked. */
+function stubFetch(chainId: number) {
+  const seen: string[] = [];
+  const fetchFn = (async (input: unknown, init?: { body?: unknown }) => {
+    seen.push(String(input instanceof Request ? input.url : input));
+    const { id } = JSON.parse(String(init?.body)) as { id: number };
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id, result: "0x" + chainId.toString(16) }), {
+      headers: { "content-type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+  return { fetchFn, seen };
+}
+
+const REMOTE_RPC = "https://rpc.example.invalid/v2/PATHKEY-0123456789?apikey=QUERYKEY-9876543210";
+
+test("a remote RPC is accepted only with BLINK_RPC_ALLOW_REMOTE=1 and only over https", async () => {
+  const remote = (flag?: string) => ({
+    ...environment(REMOTE_RPC),
+    ...(flag === undefined ? {} : { BLINK_RPC_ALLOW_REMOTE: flag }),
+  });
+  // Without the flag, or with it empty, the node must be on this machine.
+  for (const flag of [undefined, ""]) {
+    const { fetchFn, seen } = stubFetch(84532);
+    await assert.rejects(loadAgentEnv(remote(flag), { fetchFn }), new Error("RPC_NOT_LOOPBACK"));
+    assert.deepEqual(seen, []);
+  }
+  // Exactly "1" is the opt-in; anything else that is not empty is a malformed value.
+  for (const flag of ["0", "true", "yes", "11", " 2"]) {
+    const { fetchFn, seen } = stubFetch(84532);
+    await assert.rejects(
+      loadAgentEnv(remote(flag), { fetchFn }),
+      new Error("INVALID_ENV:BLINK_RPC_ALLOW_REMOTE"),
+    );
+    assert.deepEqual(seen, []);
+  }
+  // With the opt-in, an https node on chain 84532 is accepted and asked for its chain ID.
+  const accepted = stubFetch(84532);
+  const env = await loadAgentEnv(remote("1"), { fetchFn: accepted.fetchFn });
+  assert.equal(env.rpcUrl, REMOTE_RPC);
+  assert.equal(accepted.seen.length, 1);
+  assert.ok(accepted.seen[0]!.startsWith("https://rpc.example.invalid/"));
+  // The chain check stays: any other chain is refused, remote or not.
+  const wrong = stubFetch(8453);
+  await assert.rejects(loadAgentEnv(remote("1"), { fetchFn: wrong.fetchFn }), new Error("WRONG_CHAIN"));
+  // A remote http node is refused before anything is sent to it, and so is a remote ws one.
+  for (const url of ["http://rpc.example.invalid/v2/PATHKEY-0123456789", "ws://rpc.example.invalid/"]) {
+    const plain = stubFetch(84532);
+    await assert.rejects(
+      loadAgentEnv({ ...remote("1"), BLINK_RPC_URL: url }, { fetchFn: plain.fetchFn }),
+      new Error("RPC_NOT_HTTPS"),
+    );
+    assert.deepEqual(plain.seen, []);
+  }
+  // Loopback needs no opt-in, and http on loopback stays valid with it.
+  const local = stubFetch(84532);
+  await loadAgentEnv({ ...environment("http://127.0.0.1:8545"), BLINK_RPC_ALLOW_REMOTE: "1" }, { fetchFn: local.fetchFn });
+  assert.equal(local.seen.length, 1);
+});
+
+test("no error from loadAgentEnv names the RPC URL or the key in its path or query", async () => {
+  const secrets = ["PATHKEY-0123456789", "QUERYKEY-9876543210", "rpc.example.invalid"];
+  const env = { ...environment(REMOTE_RPC), BLINK_RPC_ALLOW_REMOTE: "1" };
+  // A transport failure whose message carries the whole URL, as a library's would.
+  const leaky = (async (input: unknown) => {
+    throw new Error("fetch failed for " + String(input));
+  }) as unknown as typeof fetch;
+  const failures: Array<() => Promise<unknown>> = [
+    () => loadAgentEnv(env, { fetchFn: leaky }),
+    () => loadAgentEnv(env, { fetchFn: stubFetch(1).fetchFn }),
+    () => loadAgentEnv({ ...env, BLINK_RPC_ALLOW_REMOTE: REMOTE_RPC }, { fetchFn: stubFetch(84532).fetchFn }),
+    () => loadAgentEnv({ ...env, BLINK_RPC_URL: REMOTE_RPC.replace("https", "http") }, { fetchFn: stubFetch(84532).fetchFn }),
+    () => loadAgentEnv({ ...env, BLINK_RPC_ALLOW_REMOTE: undefined }, { fetchFn: stubFetch(84532).fetchFn }),
+  ];
+  for (const run of failures) {
+    const error = await run().then(
+      () => assert.fail("expected a refusal"),
+      (e: unknown) => e as Error,
+    );
+    assert.match(error.message, /^[A-Z][A-Z0-9_]*(:[A-Z_]+)?$/);
+    for (const secret of secrets) assert.ok(!error.message.includes(secret), error.message);
+  }
+});
+
+test("createContext masks the RPC URL, its path and its query in every log line", async () => {
+  const lines: string[] = [];
+  const log = createLogger("alice", [KEY], (line) => lines.push(line));
+  const env = {
+    name: "alice",
+    roles: ["trader" as const],
+    apiUrl: "http://127.0.0.1:1",
+    rpcUrl: REMOTE_RPC,
+    key: KEY as `0x${string}`,
+    worldPath: "/tmp/world.json",
+    stateDir: "/tmp/state",
+  };
+  // The API is not there, so this stops after the secrets are registered; what matters is the log.
+  await assert.rejects(createContext(env, { model: {} as never, fetcher: {} as never, log }));
+  log("probe", {
+    url: REMOTE_RPC,
+    detail: `Request body failed. URL: ${REMOTE_RPC} Version: viem`,
+    path: "/v2/PATHKEY-0123456789",
+    key: "PATHKEY-0123456789",
+    query: "apikey=QUERYKEY-9876543210",
+    value: "QUERYKEY-9876543210",
+    hrefForm: new URL(REMOTE_RPC).href,
+    host: "rpc.example.invalid",
+  });
+  const line = lines.join("\n");
+  for (const secret of ["PATHKEY-0123456789", "QUERYKEY-9876543210"]) assert.ok(!line.includes(secret), line);
+  // The origin is not a secret and may be logged.
+  assert.ok(line.includes("rpc.example.invalid"));
 });
 
 const apiError = (code: string) => ({
@@ -498,6 +612,38 @@ test("BLINK_FORECAST_HEARTBEAT_HOURS defaults to 14 days and must be a finite po
   } finally {
     await node.close();
   }
+});
+
+test("BLINK_AGENT_TICK_MS is unset by default and must be a plain integer from 500 to 3600000", async () => {
+  const node = await stubNode(84532);
+  try {
+    const base = environment(node.url);
+    // Not set: main.ts keeps its own default of 2000.
+    assert.equal((await loadAgentEnv(base)).tickMs, undefined);
+    for (const unset of ["", "  "])
+      assert.equal((await loadAgentEnv({ ...base, BLINK_AGENT_TICK_MS: unset })).tickMs, undefined);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_AGENT_TICK_MS: "500" })).tickMs, 500);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_AGENT_TICK_MS: "10000" })).tickMs, 10_000);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_AGENT_TICK_MS: "3600000" })).tickMs, 3_600_000);
+    // Above 2147483647 Node's setTimeout fires after 1 ms; the range stops well short of it.
+    for (const bad of ["499", "3600001", "2147483648", "0", "-1000", "1.5", "2e3", "0x7d0", "abc", "10s", "Infinity", "NaN", "99999999999999999999"])
+      await assert.rejects(
+        loadAgentEnv({ ...base, BLINK_AGENT_TICK_MS: bad }),
+        new Error("INVALID_ENV:BLINK_AGENT_TICK_MS"),
+        bad,
+      );
+  } finally {
+    await node.close();
+  }
+});
+
+test("main.ts takes the loop period from env.tickMs and keeps 2000 by default", async () => {
+  assert.equal(tickMsOf({ tickMs: 7_000 } as AgentEnv), 7_000);
+  assert.equal(tickMsOf({} as AgentEnv), 2000);
+  // The wiring: the loop is started with tickMsOf(env), so ignoring env.tickMs fails here.
+  const main = await readFile(new URL("../examples/agents/src/main.ts", import.meta.url), "utf8");
+  assert.match(main, /runAgent\(ctx, ticks, \{ tickMs: tickMsOf\(env\)/);
+  assert.match(main, /^const TICK_MS = 2000;$/m);
 });
 
 test("a world file is validated strictly", () => {

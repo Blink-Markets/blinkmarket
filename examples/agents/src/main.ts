@@ -5,8 +5,15 @@
 //   BLINK_RPC_URL=http://127.0.0.1:8545 BLINK_AGENT_KEY=0x... BLINK_WORLD=world.json \
 //   BLINK_AGENT_STATE_DIR=./state node --import tsx examples/agents/src/main.ts
 //
+// The RPC is a node on this machine by default; BLINK_RPC_ALLOW_REMOTE=1 accepts a remote HTTPS node
+// (a deployed generation). Transactions are signed in this process: the node sees only signed
+// transactions and reads, and an RPC URL with a provider key is never logged.
+//
 // BLINK_FORECAST_HEARTBEAT_HOURS (optional, default 336, that is 14 days) is how long the forecaster
 // goes without a new analysis of a market when none of its sources changed.
+//
+// BLINK_AGENT_TICK_MS (optional, default 2000, from 500 to 3600000) is the pause between rounds of ticks;
+// raise it on a remote testnet to stay under the API and RPC rate limits.
 //
 // SIGTERM (or SIGINT) stops it after the tick that is running.
 import { pathToFileURL } from "node:url";
@@ -33,7 +40,13 @@ import { forecaster } from "./roles/forecaster.ts";
 import { maker, makerStop } from "./roles/maker.ts";
 import { trader } from "./roles/trader.ts";
 
+/** The pause between rounds of ticks unless BLINK_AGENT_TICK_MS sets another. */
 const TICK_MS = 2000;
+
+/** The loop period of this process: BLINK_AGENT_TICK_MS when it was set, `TICK_MS` otherwise. */
+export function tickMsOf(env: AgentEnv): number {
+  return env.tickMs ?? TICK_MS;
+}
 
 /** The tick of each role. A role without one here has no reference agent yet and is only onboarded. */
 export const ROLE_TICKS: Partial<Record<RoleName, RoleTick>> = {
@@ -73,7 +86,7 @@ async function main() {
   const stop = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => stop.abort());
   log("started", { roles: ctx.roles, ticks: ticks.length });
-  await runAgent(ctx, ticks, { tickMs: TICK_MS, signal: stop.signal });
+  await runAgent(ctx, ticks, { tickMs: tickMsOf(env), signal: stop.signal });
   for (const role of ctx.roles) await ROLE_STOPS[role]?.(ctx);
   log("stopped");
 }

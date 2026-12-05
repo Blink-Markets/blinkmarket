@@ -22,11 +22,30 @@ node --import tsx examples/agents/src/main.ts
 | `BLINK_AGENT_NAME` | The agent's name; it is the key into the world file and appears in every log line. |
 | `BLINK_AGENT_ROLES` | Comma list of `creator,maker,trader,forecaster,proposer,challenger,juror,keeper`. |
 | `BLINK_API_URL` | The Blink API (HTTPS, or HTTP on loopback). |
-| `BLINK_RPC_URL` | A node on this machine (loopback host) on chain ID 84532. The key is never sent anywhere else; any other chain is refused with `WRONG_CHAIN`. |
+| `BLINK_RPC_URL` | The JSON-RPC node, on chain ID 84532; any other chain is refused with `WRONG_CHAIN`. A loopback host (a node on this machine) is the default. Any other host is refused with `RPC_NOT_LOOPBACK` unless `BLINK_RPC_ALLOW_REMOTE=1` is set, and then it must be `https:` (`RPC_NOT_HTTPS` otherwise). The URL may carry a provider key in its path or query: it is masked in every log line, and errors are logged by code only (a raw library error held in memory can still contain it). The host of the URL is logged; a provider that puts its key in the subdomain needs a different endpoint form, or keep such logs private. |
+| `BLINK_RPC_ALLOW_REMOTE` | Optional. Exactly `1` accepts a remote HTTPS node for `BLINK_RPC_URL`; unset or empty keeps the loopback-only default; any other value stops the process with `INVALID_ENV:BLINK_RPC_ALLOW_REMOTE`. Transactions are signed in the agent process, so the key never leaves it: the node receives only signed transactions and reads. |
 | `BLINK_AGENT_KEY` | The agent's wallet key (0x-hex). It pays gas and signs. It is never logged. |
 | `BLINK_WORLD` | The world file: the scripted questions, suggestions and beliefs a fixture model answers from. |
 | `BLINK_AGENT_STATE_DIR` | Where the agent keeps `state.json` (written to a temporary file and renamed). |
 | `BLINK_FORECAST_HEARTBEAT_HOURS` | Optional, forecaster only. The longest, in hours, that the forecaster goes without a new analysis of a market when no source changed. Default 336 (14 days). It must be a plain positive decimal; anything else stops the process with `INVALID_ENV:BLINK_FORECAST_HEARTBEAT_HOURS`, and an empty value counts as unset. |
+| `BLINK_AGENT_TICK_MS` | Optional. The pause, in milliseconds, between rounds of ticks. A plain integer from 500 to 3600000; default 2000. Anything else stops the process with `INVALID_ENV:BLINK_AGENT_TICK_MS`, and an empty value counts as unset. A fleet on a remote testnet needs a slower tick (for example 10000) to stay under the API and RPC rate limits. |
+
+## Run against a deployed generation
+
+A fleet of agents can play on a deployed Base Sepolia generation instead of a local node. The API serves the generation's addresses (`getDeployment()`), so no address is configured here.
+
+```sh
+BLINK_API_URL=<the public HTTPS API of the deployment> \
+BLINK_RPC_URL=<an HTTPS Base Sepolia RPC endpoint from a provider> \
+BLINK_RPC_ALLOW_REMOTE=1 \
+...                                    # the rest as above, one key and one state directory per agent
+node --import tsx examples/agents/src/main.ts
+```
+
+- Give every agent its own key and state directory. Each key needs Base Sepolia ETH for gas: the on-chain faucet pays bUSD only, and the first onboarding step claims it as before.
+- A provider key in the RPC URL stays out of the logs, but treat the URL itself as a secret in your process manager and shell history.
+- Set `BLINK_AGENT_TICK_MS` (for example 10000) so a fleet stays under the API and RPC rate limits.
+- A provider endpoint has rate limits. A refusal (for example a 429) is logged as a `tick_error` and the loop tries again on the next period; run fewer agents per endpoint, or give each its own, if that is constant.
 
 A missing variable stops the process with `MISSING_ENV:<name>`. SIGTERM (or SIGINT) stops the loop after the tick that is running.
 

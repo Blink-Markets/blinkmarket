@@ -33,7 +33,13 @@ export type RoleName = (typeof ROLE_NAMES)[number];
 
 /** The longest the forecaster goes without an analysis when no source changed: 14 days. */
 export const DEFAULT_HEARTBEAT_HOURS = 336;
+/** The shortest BLINK_AGENT_TICK_MS accepted. */
+export const MIN_TICK_MS = 500;
+/** The longest BLINK_AGENT_TICK_MS accepted: one hour. Node's setTimeout fires after 1 ms above 2147483647. */
+export const MAX_TICK_MS = 3_600_000;
 const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
+/** A path segment or a query value shorter than this is not masked alone (`v2`, `1`): it would shred the log. The whole path and query are masked either way. */
+const MIN_SECRET_SEGMENT = 8;
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const KEY_PATTERN = /^0x[0-9a-fA-F]{64}$/;
 
@@ -52,6 +58,11 @@ export type AgentEnv = {
    * this, even if no source changed. Always set by `loadAgentEnv`; 14 days when absent.
    */
   heartbeatSeconds?: number;
+  /**
+   * BLINK_AGENT_TICK_MS: the pause between rounds of ticks. Set by `loadAgentEnv` only when the
+   * variable is; `main.ts` keeps the default (`TICK_MS`, 2 seconds). A fleet on a remote testnet sets it higher to stay under API and RPC rate limits.
+   */
+  tickMs?: number;
 };
 
 export type BlinkClient = ReturnType<typeof createBlinkClient>;
@@ -84,13 +95,48 @@ export type AgentContext = {
 };
 
 /**
+ * What in an RPC URL must never reach a log: a provider key can sit in the path, in the query or in
+ * the credentials. The whole URL, its normalized form and each part of them are returned; a path
+ * segment or a query value is a part only from `MIN_SECRET_SEGMENT` characters on. The origin (scheme and host) is
+ * not a secret and is not listed.
+ */
+export function rpcUrlSecrets(rpcUrl: string): string[] {
+  const secrets = new Set<string>([rpcUrl]);
+  let url: URL;
+  try {
+    url = new URL(rpcUrl);
+  } catch {
+    return [...secrets];
+  }
+  secrets.add(url.href);
+  if (url.username) secrets.add(url.username);
+  if (url.password) secrets.add(url.password);
+  if (url.pathname !== "/") secrets.add(url.pathname);
+  for (const segment of url.pathname.split("/")) if (segment.length >= MIN_SECRET_SEGMENT) secrets.add(segment);
+  if (url.search) secrets.add(url.search);
+  for (const value of url.searchParams.values()) if (value.length >= MIN_SECRET_SEGMENT) secrets.add(value);
+  if (url.hash) secrets.add(url.hash);
+  return [...secrets];
+}
+
+/**
  * Reads the agent's environment. Rejects with `MISSING_ENV:<name>` for a missing variable,
  * `INVALID_ENV:<name>` for a malformed one (the value is never part of the message; the optional
- * `BLINK_FORECAST_HEARTBEAT_HOURS` must be a finite number of hours above zero), and
- * `WRONG_CHAIN` unless the node's `eth_chainId` is 84532. As in every Blink example, the key is
- * only ever sent to a node on this machine.
+ * `BLINK_FORECAST_HEARTBEAT_HOURS` must be a finite number of hours above zero, and the optional
+ * `BLINK_RPC_ALLOW_REMOTE` is exactly `1` or unset, and the optional `BLINK_AGENT_TICK_MS` is a
+ * plain integer from 500 to 3600000), and `WRONG_CHAIN` unless the node's
+ * `eth_chainId` is 84532.
+ *
+ * Transactions are signed in this process, so the key never leaves it: the RPC node receives only
+ * signed transactions and read calls. A node on this machine (loopback) is the default. A remote
+ * node is an explicit opt-in, `BLINK_RPC_ALLOW_REMOTE=1`, and then only over `https:` (otherwise
+ * `RPC_NOT_LOOPBACK`, or `RPC_NOT_HTTPS` for a remote `http:` URL). The RPC URL may carry a provider
+ * key, so no error here names it. `options.fetchFn` replaces the `fetch` of the chain probe (tests).
  */
-export async function loadAgentEnv(env: Record<string, string | undefined>): Promise<AgentEnv> {
+export async function loadAgentEnv(
+  env: Record<string, string | undefined>,
+  options: { fetchFn?: typeof fetch } = {},
+): Promise<AgentEnv> {
   const need = (name: string) => {
     const value = env[name]?.trim();
     if (!value) throw new Error(`MISSING_ENV:${name}`);
@@ -116,17 +162,31 @@ export async function loadAgentEnv(env: Record<string, string | undefined>): Pro
     if (!Number.isFinite(heartbeatHours) || heartbeatHours <= 0)
       throw new Error("INVALID_ENV:BLINK_FORECAST_HEARTBEAT_HOURS");
   }
-  let rpcHost: string;
+  const tickRaw = env["BLINK_AGENT_TICK_MS"]?.trim();
+  let tickMs: number | undefined;
+  if (tickRaw) {
+    // Plain decimal digits only: no sign, fraction, exponent or hex.
+    tickMs = /^\d{1,15}$/.test(tickRaw) ? Number(tickRaw) : Number.NaN;
+    if (!Number.isSafeInteger(tickMs) || tickMs < MIN_TICK_MS || tickMs > MAX_TICK_MS) throw new Error("INVALID_ENV:BLINK_AGENT_TICK_MS");
+  }
+  const allowRemoteRaw = env["BLINK_RPC_ALLOW_REMOTE"]?.trim();
+  if (allowRemoteRaw && allowRemoteRaw !== "1") throw new Error("INVALID_ENV:BLINK_RPC_ALLOW_REMOTE");
+  let rpc: URL;
   try {
-    rpcHost = new URL(rpcUrl).hostname;
+    rpc = new URL(rpcUrl);
     createBlinkClient(apiUrl);
   } catch {
     throw new Error("INVALID_ENV:BLINK_RPC_URL or BLINK_API_URL");
   }
-  if (!LOOPBACK.includes(rpcHost)) throw new Error("RPC_NOT_LOOPBACK");
+  if (!LOOPBACK.includes(rpc.hostname)) {
+    if (allowRemoteRaw !== "1") throw new Error("RPC_NOT_LOOPBACK");
+    if (rpc.protocol !== "https:") throw new Error("RPC_NOT_HTTPS");
+  }
   let chainId: number;
   try {
-    chainId = await createPublicClient({ transport: http(rpcUrl, { retryCount: 0 }) }).getChainId();
+    chainId = await createPublicClient({
+      transport: http(rpcUrl, { retryCount: 0, ...(options.fetchFn ? { fetchFn: options.fetchFn } : {}) }),
+    }).getChainId();
   } catch {
     throw new Error("RPC_UNREACHABLE");
   }
@@ -140,12 +200,15 @@ export async function loadAgentEnv(env: Record<string, string | undefined>): Pro
     worldPath,
     stateDir,
     heartbeatSeconds: heartbeatHours * 3600,
+    ...(tickMs === undefined ? {} : { tickMs }),
   };
 }
 
 /**
  * The chain clients, the saved state and the generation the API serves. The API client is
- * anonymous until `onboard`. The process may only hold this key against chain 84532.
+ * anonymous until `onboard`. The process may only hold this key against chain 84532. It signs
+ * locally; the RPC node (loopback by default, see `loadAgentEnv`) sees only signed transactions
+ * and reads.
  */
 export async function createContext(
   env: AgentEnv,
@@ -153,6 +216,8 @@ export async function createContext(
 ): Promise<AgentContext> {
   const log = options.log ?? createLogger(env.name, [env.key]);
   log.redact(env.key);
+  // The RPC URL may carry a provider key (in the path or the query): masked like the wallet key.
+  for (const secret of rpcUrlSecrets(env.rpcUrl)) log.redact(secret);
   const chain = defineChain({
     id: CHAIN_ID,
     name: "Blink local",

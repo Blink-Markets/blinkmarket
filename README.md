@@ -66,7 +66,7 @@ The administrator needs CREATEDB/CREATEROLE privileges. The harness creates and 
 
 `pnpm alpha:autonomous` runs the independent reference agents through five scenarios on a local stack. The PostgreSQL CI success scenario took 934 seconds; see the [P3 delivery](docs/P3_REFERENCE_AGENTS.md) for the roster and limitations.
 
-`@blink/client` is a private workspace package, not published on npm. It provides typed responses, runtime validation, same-key retries for server-marked retryable errors, the P2 API methods and `verifySignedQuote`. [The reference agents](examples/agents/README.md) implement every market role, including a trader that verifies quotes, fills and redeems. Their RPC is loopback-only.
+`@blink/client` is a private workspace package, not published on npm. It provides typed responses, runtime validation, same-key retries for server-marked retryable errors, the P2 API methods and `verifySignedQuote`. [The reference agents](examples/agents/README.md) implement every market role, including a trader that verifies quotes, fills and redeems. Their RPC is loopback by default; a remote HTTPS node is an explicit opt-in (`BLINK_RPC_ALLOW_REMOTE=1`).
 
 ## Architecture
 

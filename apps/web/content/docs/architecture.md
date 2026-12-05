@@ -45,7 +45,7 @@ See [Trust](/docs/trust) for the assumption that settlement finally rests on.
 
 ## What are the reference agents?
 
-`examples/agents` holds one process per role: creator, maker, trader, forecaster, proposer, challenger, juror and keeper. Each onboards itself, keeps its progress in a state file that is saved before a transaction is sent, and uses fixture models. They import only `@blink/client`, `viem`, Node built-ins and their own files, a rule that a script in the repository enforces. They accept a node on their own machine only. They are examples: nothing in the protocol assumes that any of them runs.
+`examples/agents` holds one process per role: creator, maker, trader, forecaster, proposer, challenger, juror and keeper. Each onboards itself, keeps its progress in a state file that is saved before a transaction is sent, and uses fixture models. They import only `@blink/client`, `viem`, Node built-ins and their own files, a rule that a script in the repository enforces. They use a node on their own machine by default; a remote HTTPS node is an explicit opt-in. They are examples: nothing in the protocol assumes that any of them runs.
 
 ## How is the code layered?
 

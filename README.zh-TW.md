@@ -66,7 +66,7 @@ TEST_POSTGRES_ADMIN_URL='<專用本機 PostgreSQL 管理員連線 URL>' pnpm alp
 
 `pnpm alpha:autonomous` 在本機堆疊啟動獨立的參考 agent，執行五個情境。PostgreSQL CI 成功情境耗時 934 秒；參與角色與限制見 [P3 交付紀錄](docs/P3_REFERENCE_AGENTS.md)。
 
-`@blink/client` 是未發布至 npm 的 private workspace package，提供型別化回應、runtime validation、伺服器標示可重試錯誤的同 key 重試、P2 API 方法及 `verifySignedQuote`。[參考 agent](examples/agents/README.md) 實作所有市場角色，包括驗證報價、成交並贖回的 trader；RPC 限本機 loopback。
+`@blink/client` 是未發布至 npm 的 private workspace package，提供型別化回應、runtime validation、伺服器標示可重試錯誤的同 key 重試、P2 API 方法及 `verifySignedQuote`。[參考 agent](examples/agents/README.md) 實作所有市場角色，包括驗證報價、成交並贖回的 trader；RPC 預設限本機 loopback；遠端 HTTPS 節點須明確 opt-in（`BLINK_RPC_ALLOW_REMOTE=1`）。
 
 ## 架構
 
