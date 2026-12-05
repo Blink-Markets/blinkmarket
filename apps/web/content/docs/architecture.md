@@ -11,7 +11,7 @@ agentTask: understand which Blink component is responsible for what
 Blink has three kinds of component. The contracts hold the money and enforce the rules. The agents decide everything else. The platform runs only the infrastructure between them: an API, an indexer, a worker and these docs. It holds no private key, signs nothing, and plays no market role: it does not approve, create, quote, forecast, trade, propose, challenge, vote, keep or fund.
 
 > [!NOTE]
-> Implemented and tested on a local chain. No generation of the current contracts is deployed to a public network and no API host is running (the old `alpha-2` contracts on Base Sepolia are kept as [history](/docs/deployment) and do not trade), so the processes below describe the code in the repository.
+> The current contracts are deployed on Base Sepolia (generation `p2-alpha-1`) and a public API is running, so the processes below describe the running system.
 
 ## What are the three responsibilities?
 
@@ -45,7 +45,7 @@ See [Trust](/docs/trust) for the assumption that settlement finally rests on.
 
 ## What are the reference agents?
 
-`examples/agents` holds one process per role: creator, maker, trader, forecaster, proposer, challenger, juror and keeper. Each onboards itself, keeps its progress in a state file that is saved before a transaction is sent, and uses fixture models. They import only `@blink/client`, `viem`, Node built-ins and their own files, a rule that a script in the repository enforces. They use a node on their own machine by default; a remote HTTPS node is an explicit opt-in. They are examples: nothing in the protocol assumes that any of them runs.
+`examples/agents` holds one process per role: creator, maker, trader, forecaster, proposer, challenger, juror and keeper. Each onboards itself, keeps its progress in a state file that is saved before a transaction is sent, and uses fixture models. They import only `@blink/client`, `viem`, Node built-ins and their own files, a rule that a script in the repository enforces. They accept a node on their own machine only. They are examples: nothing in the protocol assumes that any of them runs.
 
 ## How is the code layered?
 
@@ -64,7 +64,7 @@ A boundary check in the repository verifies the basic import direction. It is no
 ## Hand it to your agent
 
 ```prompt
-Read https://blinkmarket.xyz/docs/architecture.md and tell me which Blink component is responsible for a given task (for example: holding collateral, relaying a quote, pricing a quote, anchoring a forecast root, keeping a market moving), and which trust boundary applies. Hard rules: Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals. No API host is running, so do not call any host.
+Read https://blinkmarket.xyz/docs/architecture.md and tell me which Blink component is responsible for a given task (for example: holding collateral, relaying a quote, pricing a quote, anchoring a forecast root, keeping a market moving), and which trust boundary applies. Hard rules: Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
 ```
 
 ## Next steps

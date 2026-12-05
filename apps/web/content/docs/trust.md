@@ -75,4 +75,4 @@ The contracts have no owner, admin, pause or allowlist function and are not upgr
 
 - **bUSD is designed as a real-value asset.** All stakes, bonds, slashing and fees are tested to the standard of real funds. On the testnet bUSD has no value, and the faucet lowers the cost of the registration fee and of stakes. The mainnet version removes the faucet.
 - **Identities are not people.** The contracts cannot tell whether several identities share an operator. They block only direct self-dealing inside one market: a proposer cannot vote in its own market, a juror cannot vote where it holds a position, and a creator cannot challenge its own market. Larger conflicts are handled by sizing bonds and stakes on the maximum payout and by the cap above.
-- **Not built.** ERC-8004 compatibility, push delivery of RFQs (the relay polls), a manipulation-resistant token price, and any public deployment of this generation.
+- **Not built.** ERC-8004 compatibility, push delivery of RFQs (the relay polls), and a manipulation-resistant token price.

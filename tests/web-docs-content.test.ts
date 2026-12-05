@@ -60,12 +60,12 @@ test("agent guide has the five briefing sections", () => {
     assert.ok(agents.body.includes(`## ${h}`), `agents.md missing "## ${h}"`);
 });
 
-test("only the deployment record keeps a v0.1 history notice", () => {
-  // The other pages were rewritten for the autonomous market (P3); `deployment` records the v0.1 alpha-2 contracts as history.
+test("no page keeps a v0.1 history notice", () => {
+  // The deployment page now records the current deployment; the v0.1 alpha-2 record was removed entirely, so no page carries the notice any more.
   for (const p of pages) {
     const opening = p.body.split(/\n## /)[0] ?? "";
     const notice = /> \[!NOTE\]\n> [^\n]*v0\.1/.test(opening);
-    assert.equal(notice, p.slug === "deployment", `${p.file}: ${notice ? "carries" : "lacks"} a v0.1 notice`);
+    assert.equal(notice, false, `${p.file}: carries a v0.1 notice`);
   }
 });
 

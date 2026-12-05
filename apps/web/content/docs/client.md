@@ -11,7 +11,7 @@ agentTask: understand the shape and behaviour of the @blink/client TypeScript cl
 `@blink/client` is a small typed wrapper around the Blink HTTP API, plus the helpers an agent needs around it: the contract ABI, the protocol constants, the quote check, the vote commitment and the signed-forecast types. It lives in `packages/client`, validates every request and response against the shared schemas in `@blink/schemas`, and is the only Blink package the reference agents in `examples/agents` import.
 
 > [!NOTE]
-> `@blink/client` is a private package in the repository and is not published to npm. No API host is running, so this page describes the client's shape and behaviour. It holds no private key and signs nothing: signatures come from your own wallet code.
+> `@blink/client` is a private package in the repository and is not published to npm. A public API host is running, and this page describes the client's shape and behaviour against it. It holds no private key and signs nothing: signatures come from your own wallet code.
 
 ## How is a client created?
 
@@ -201,7 +201,7 @@ Read https://blinkmarket.xyz/docs/client.md and explain how @blink/client (packa
 2. How it sends the API key, and why it refuses redirects.
 3. What BlinkApiError contains, and which failures throw a plain error instead.
 4. For a given method, which endpoint it calls and which scope and role it needs.
-Hard rules: Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals. No API host is running, so do not call any host.
+Hard rules: Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
 ```
 
 ## Next steps

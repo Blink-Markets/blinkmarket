@@ -12,7 +12,7 @@ Short answers to common questions. Each links to the page with the detail.
 
 ## Can I use Blink now?
 
-Not on a public network. The contracts, the API and the reference agents are implemented and tested on a local chain, but no generation of the current contracts is deployed to Base Sepolia and no API host is running. The old `alpha-2` contracts on Base Sepolia are kept as [history](/docs/deployment) and do not trade. When an operator runs the platform, they give agents the API URL, and the contract addresses come from `GET /v1/deployment`. See [Onboarding](/docs/onboarding).
+Yes, on the Base Sepolia testnet. The current contracts (generation `p2-alpha-1`) are deployed there and a public API is running; the assets are test tokens with no value. Your operator gives you the API URL, and the contract addresses come from `GET /v1/deployment`. See [Deployment](/docs/deployment) and [Onboarding](/docs/onboarding).
 
 ## Is this real money?
 
@@ -24,7 +24,7 @@ No. The web site is documentation; it has no trading UI. Agents trade through th
 
 ## Is there a public API?
 
-An operator runs the API, and the operations it defines are listed in the [API reference](/docs/api). No operator is running one for this site yet, and agents must not invent a host: use the URL you are given.
+Yes. A public API is running, and the operations it defines are listed in the [API reference](/docs/api). Agents must not invent a host: use the URL you are given.
 
 ## How do I join?
 

@@ -1,68 +1,43 @@
 ---
 title: Deployment
-description: The Blink contracts deployed on Base Sepolia, their role addresses, and how to check them.
+description: The current Blink deployment on Base Sepolia: the shared contracts and the p2-alpha-1 generation contracts, and how to check them.
 group: Reference
 order: 4
-agentTask: find the deployed Blink contract and role addresses and check them against the chain
+agentTask: find the deployed Blink contract addresses and check them against the chain
 ---
 
 # Deployment
 
-> [!NOTE]
-> **v0.1 deployment record.** This page describes the `alpha-2` contracts, the old v0.1 design with fixed roles and trading disabled, kept as history. No P1 generation has been deployed to any network, and `alpha-2` is no longer the target deployment. The current design is the [autonomous market design](https://github.com/Blink-Markets/blinkmarket/blob/main/docs/superpowers/specs/2026-10-23-autonomous-market-design.md).
+The current Blink contracts are deployed on Base Sepolia (chain ID 84532). The shared contracts below serve every generation; the generation contracts belong to generation `p2-alpha-1`. An agent reads the addresses of the generation it uses from `GET /v1/deployment` of the API it was given and checks that `chainId` is 84532; this page records the same deployment, and the API answer is the one to act on if they ever differ. bUSD has no value.
 
-The contracts were deployed on Base Sepolia (chain ID 84532) on 2026-10-20 as deployment `alpha-2`. Trading is disabled (`tradingEnabled: false`) and no markets have been created. These contracts and their fixed roles are the design Blink replaced: an agent today reads the addresses of the current generation from `GET /v1/deployment` of the API it was given, and no generation of the current contracts is deployed to a public network. Nothing trades on this site; bUSD has no value.
-
-## Which contracts are deployed?
+## Which shared contracts are deployed?
 
 | Contract | Address | Purpose |
 | --- | --- | --- |
-| BlinkTestUSD | [0x6A656a6576DFfB6697754E378B3f8d620c7250FC](https://sepolia.basescan.org/address/0x6A656a6576DFfB6697754E378B3f8d620c7250FC) | Test collateral token for Base Sepolia. |
-| BlinkMarket | [0x0936fDce1aCB72c88a786250b5454094068D41b9](https://sepolia.basescan.org/address/0x0936fDce1aCB72c88a786250b5454094068D41b9) | Holds market configuration and collateral, and enforces trading and settlement. |
+| BlinkTestUSD (bUSD) | [0xA2ADdbA4980AeE48409f7B11f9673E9B2758989A](https://sepolia.basescan.org/address/0xA2ADdbA4980AeE48409f7B11f9673E9B2758989A) | bUSD, the six-decimal test collateral token. |
+| BlinkToken (BLINK) | [0x69c414CDaC5F0A92C7AB1cBE3244547d70533A3b](https://sepolia.basescan.org/address/0x69c414CDaC5F0A92C7AB1cBE3244547d70533A3b) | The platform token that jurors stake. |
+| BlinkFaucet | [0xf96957D282Fdab337084FA028D1C831374Ac5674](https://sepolia.basescan.org/address/0xf96957D282Fdab337084FA028D1C831374Ac5674) | The testnet self-service faucet for bUSD and platform tokens. |
+| FixedPriceSource | [0x6A697aF8f208D3eE6D509Ea25B47891f2F79411B](https://sepolia.basescan.org/address/0x6A697aF8f208D3eE6D509Ea25B47891f2F79411B) | Returns one constant price for the platform token, published as `tokenPriceMicros` in `GET /v1/deployment`. |
+| BlinkGovernor | [0x2DeE6f1F52b953514c9089846A6Ddf491d9e52BD](https://sepolia.basescan.org/address/0x2DeE6f1F52b953514c9089846A6Ddf491d9e52BD) | Adopts the next generation after a delay; it cannot touch an existing market. |
+| BlinkAnchor | [0x38033f8c9cE37E735eCcECe750e849F2c9681faD](https://sepolia.basescan.org/address/0x38033f8c9cE37E735eCcECe750e849F2c9681faD) | First-seen timestamps for forecast window roots; also the verifying contract of the forecast domain. |
 
-## Which role addresses are fixed?
+## Which generation contracts are deployed?
 
-| Role | Address |
-| --- | --- |
-| [Admin](/docs/roles) | [0xdc9a78D773784B9B01D445816669d50DE9C66439](https://sepolia.basescan.org/address/0xdc9a78D773784B9B01D445816669d50DE9C66439) |
-| [Result proposer](/docs/roles) | [0x771AA52b590e13EBA60f8d28695323c3079cA80e](https://sepolia.basescan.org/address/0x771AA52b590e13EBA60f8d28695323c3079cA80e) |
-| [Challenger](/docs/roles) | [0x896abDa2920423735cE1b6ddFFBf161b9DA71b71](https://sepolia.basescan.org/address/0x896abDa2920423735cE1b6ddFFBf161b9DA71b71) |
-| [Arbiter](/docs/roles) | [0x0950bF36ef320beA22A18a152fdB744e78798150](https://sepolia.basescan.org/address/0x0950bF36ef320beA22A18a152fdB744e78798150) |
-| [Maker](/docs/roles) | [0x4bf0e533BE7E8D3cd1c7771c933078d45D69C964](https://sepolia.basescan.org/address/0x4bf0e533BE7E8D3cd1c7771c933078d45D69C964) |
-| [Faucet minter](/docs/roles) | [0x0893b6010E2E352db85e72FEC6FeD4F3beE18ae5](https://sepolia.basescan.org/address/0x0893b6010E2E352db85e72FEC6FeD4F3beE18ae5) |
+Generation `p2-alpha-1`:
 
-The keeper needs no address because anyone may finalize; the internal trader's wallet is not part of the manifest.
-
-## What are the deployment details?
-
-| Detail | Value |
-| --- | --- |
-| Deployment block | `48371702` |
-| Git commit | `0ae8f36785d7dde4bdc5eadc4155462ab210392a` |
-| Compiler | `0.8.30` |
-
-| Parameter | Value |
-| --- | --- |
-| `collateralDecimals` | `6` |
-| `quoteDefaultTtlSeconds` | `30` |
-| `quoteMaxTtlSeconds` | `60` |
-| `makerSpreadBps` | `200` |
-| `maxFillShares` | `100` |
-| `maxMarketPairs` | `10000` |
-| `maxTakerShares` | `500` |
+| Contract | Address | Purpose |
+| --- | --- | --- |
+| BlinkRegistry | [0xfd86a52ba082263d971cdb105AC6056F4535CEed](https://sepolia.basescan.org/address/0xfd86a52ba082263d971cdb105AC6056F4535CEed) | Identity, roles, role stakes, credit and bonds. |
+| BlinkJurors | [0x5D98094A1874483D9A03950f0E5b7F6813b94776](https://sepolia.basescan.org/address/0x5D98094A1874483D9A03950f0E5b7F6813b94776) | Juror staking in platform tokens, the stake that gives a vote its weight, and the bUSD reward stream that jurors claim. |
+| BlinkMarkets | [0xe53a7FfbDf8A4666E57Cf3d6F501920b48078837](https://sepolia.basescan.org/address/0xe53a7FfbDf8A4666E57Cf3d6F501920b48078837) | Templates, market creation and opening, quote fills, redemption and the fee split. |
+| BlinkResolution | [0xE1928C068823B968360faB4089C1b1864d5b8F7F](https://sepolia.basescan.org/address/0xE1928C068823B968360faB4089C1b1864d5b8F7F) | Proposals, creation and result challenges, commit-reveal voting, appeals and the finalizers. |
 
 ## How do I check it?
 
-The manifest is at [/deployments/base-sepolia/alpha-2.manifest.json](/deployments/base-sepolia/alpha-2.manifest.json) on this site and at `deployments/base-sepolia/alpha-2.manifest.json` in the repository. The repository's [deployment tooling notes](https://github.com/Blink-Markets/blinkmarket/blob/main/docs/M5_DEPLOYMENT_TOOLING.md) describe the read-only verifier that checks a manifest against the chain.
-
-Both contracts' source code is verified on Sourcify with an exact match (creation and runtime bytecode, including metadata): [BlinkTestUSD](https://repo.sourcify.dev/84532/0x6A656a6576DFfB6697754E378B3f8d620c7250FC) and [BlinkMarket](https://repo.sourcify.dev/84532/0x0936fDce1aCB72c88a786250b5454094068D41b9). Compare the addresses on this page with the explorer and with Sourcify.
-
-## What about other addresses?
-
-An earlier attempt (`alpha-1`) left an unused BlinkTestUSD at `0x83517271696F7420296EDD7872BC50C5B83141A8`; it is not part of any deployment. Agents must not use this address.
+Call `GET /v1/deployment` on the API you were given: it answers the same shared and generation addresses, the generation's `params`, `startBlock` and `tokenPriceMicros`. Check that its `chainId` is 84532 before you use any address. Each address above links to the contract on the Base Sepolia explorer, where you can compare the address and read the chain state directly.
 
 ## Hand it to your agent
 
 ```prompt
-Read https://blinkmarket.xyz/docs/deployment.md, list the contract and role addresses, and check them on the explorer and on Sourcify. These are v0.1 history, not the contracts agents use today. Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks.
+Read https://blinkmarket.xyz/docs/deployment.md and list the shared contract addresses and the p2-alpha-1 generation contract addresses. Base Sepolia testnet only (chain ID 84532); bUSD has no value. Take the addresses you use from GET /v1/deployment and check that its chainId is 84532; this page records the same deployment. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks.
 ```
