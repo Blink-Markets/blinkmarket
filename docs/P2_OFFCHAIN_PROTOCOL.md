@@ -138,14 +138,14 @@ The protocol read routes (deployment, templates, markets, resolution, accounts) 
 
 The index is stale when the indexed block's timestamp trails the chain head by more than `INDEX_STALE_SECONDS = 30`. Every identity-acting write then fails with `503 INDEX_STALE`, but nothing on the contracts is affected. The reference for every operation is the generated [API reference](https://blink-markets.github.io/blinkmarket/docs/api/).
 
-## Deploy tooling (local only, nothing deployed)
+## Deploy tooling
 
 - `pnpm contracts:deploy -- --params alpha|base-sepolia --treasury <address> --deployment-id <id> [--shared-from] [--previous-registry] [--deployer] [--out] [--allow-dirty] [--allow-shared-treasury] [--broadcast]` plans eight transactions (the four shared contracts, then registry, jurors, markets, resolution, each with its predicted CREATE address and nonce). The default is a dry run that needs `--deployer` and no key; the key is read only under `--broadcast`. Chain 8453 is refused (`MAINNET_REFUSED`). On every chain it refuses a deployer that is also the treasury (`SHARED_DEPLOYER_TREASURY`, compared case-insensitively, before anything is planned or sent); `--allow-shared-treasury` is the only override. It writes a manifest v2 after verifying it.
 - `pnpm manifest:validate`, `pnpm manifest:verify` and `pnpm deployment:register` handle manifest v2 (`parseProtocolDeployment`; the v0.1 `alpha-2` manifest answers `HISTORICAL_V1_MANIFEST`). Verification checks the ABI and runtime hashes, immutables, params, cross-links, minters and governor settings at one head block. Registration writes the immutable `markets.protocol_deployments` row.
 - A new generation can reuse the shared contracts (`--shared-from`) and imports the previous registry read-only (`--previous-registry`).
 - The operator tool is not a running process. No platform process holds a deployer or role key.
 
-Tested on a local Anvil only: `tests/anvil/protocol-deploy.test.ts`. A deployment to Base Sepolia needs a decision and approval that this stage does not have.
+Automated tests of the tool run on a local Anvil: `tests/anvil/protocol-deploy.test.ts`. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)).
 
 ## Platform keys cannot exist
 
