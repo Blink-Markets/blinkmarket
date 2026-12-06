@@ -2,24 +2,34 @@
 
 ## Stage checkpoints
 
-User preference recorded on 2026-10-03: after completing a coherent stage and
-running the relevant verification, commit and push that stage before proceeding.
-Do not wait for a separate commit/push request each time, unless the user overrides
-this instruction.
+`main` takes no direct pushes: every change goes through a pull request (see
+`CONTRIBUTING.md`). User preference recorded on 2026-10-03, adapted to that flow on
+2026-12-06: after completing a coherent stage and running the relevant verification,
+open and merge a pull request for that stage before proceeding. Do not wait for a
+separate request each time, unless the user overrides this instruction.
 
 - Review the diff and include only in-scope project changes; never include secrets,
   unrelated user edits, or generated artifacts that should remain ignored.
 - Update delivery/progress documentation with the completed scope, test results,
   and any remaining verification limitations. Do not label the whole milestone
   complete when only a slice is finished.
-- Use a descriptive commit message and push to the established project remote and
-  branch. Do not force-push or overwrite remote history. If a push is blocked or
-  rejected, report it and preserve the local changes.
+- Commit on a task branch named `<area>/<short-topic>` with a descriptive message,
+  push the branch, and open a pull request from the template with the verification
+  results filled in. Do not force-push `main` or overwrite remote history. If a push
+  is blocked or rejected, report it and preserve the local changes.
+- Wait for the CI check `ci-ok` to be green. Record the reviewer agent's approval in
+  the pull request, then squash-merge it; the pull request title becomes the commit
+  subject. Delete the branch after the merge.
+- When the pull request's author is the repository owner, who cannot approve their
+  own pull request, the controller merges with the admin bypass only after CI is
+  green and the reviewer has approved, and says so in the pull request.
+- Changes to contracts, database migrations or deployment also need the code owner's
+  approval (`.github/CODEOWNERS`).
 - When changing web-consumed shared packages (especially domain/schemas), run
   `pnpm build` as well as `pnpm check` and the service bundle checks. Their source
   exports must reference actual `.ts` files; passing tsx/esbuild tests does not
   prove Turbopack compatibility.
-- Confirm the commit hash and whether the push succeeded in the handoff.
+- Confirm the merge commit hash and the CI result in the handoff.
 - This authorization covers source-control checkpoints only; it does not authorize
   deployment, paid services, signing, or broadcasting blockchain transactions.
 
@@ -119,10 +129,11 @@ A task is done only when all of these hold:
    after it (TDD: red, green, refactor). Bug fixes address the root cause.
 2. The verification for the touched area passes, run with the pinned toolchain
    (Node from `.nvmrc`, pnpm from `packageManager`). Every change runs
-   `pnpm check`, except a change whose files all match the `paths-ignore`
-   patterns in `.github/workflows/ci.yml`: it may skip `pnpm check`, since CI
-   skips such a change too. Report the skip and that reason; the review in
-   item 3 still applies. Add the rows for the areas the change touches:
+   `pnpm check`, except a change whose files all match the ignored paths in
+   `.github/workflows/ci.yml` (the push `paths-ignore` and the `changes` job):
+   it may skip `pnpm check`, since CI skips its jobs for such a change too.
+   Report the skip and that reason; the review in item 3 still applies. Add the
+   rows for the areas the change touches:
 
    | Area touched | Commands | CI job |
    | --- | --- | --- |
@@ -138,8 +149,8 @@ A task is done only when all of these hold:
    Report the real output. When a command cannot run on your host (for example
    no Docker, PostgreSQL or Playwright browsers; see `docs/DEVELOPMENT.md` for
    what each command needs), report it as not run, with the reason, and rely
-   on its CI job after the push. The autonomous drill runs only nightly: until
-   a run after the push passes, report that row as pending. The images row has
+   on its CI job in the pull request. The autonomous drill runs only nightly: until
+   a run after the merge passes, report that row as pending. The images row has
    no CI job: run it on a host with Docker, or report the change as unverified.
 3. A reviewer has approved the diff with no unresolved Critical, High or Medium
    findings, within two review rounds. Fixes for those go back to an implementer
@@ -147,14 +158,15 @@ A task is done only when all of these hold:
    fixed. If Critical or High findings remain after the second round, stop and report them to the user instead of starting a third round.
 4. The controller has read the final diff itself and confirmed it matches the
    brief, with no secrets, debug output or unrelated edits.
-5. The stage checkpoint above is done: docs updated, committed, pushed.
-6. If the push triggers CI (it touches more than the paths `ci.yml` ignores),
-   the CI run for the pushed commit is green. If it fails, fix it in a new
-   commit; do not rewrite the pushed one.
+5. The stage checkpoint above is done: docs updated, pull request opened with the
+   verification results, and its reviewer approval recorded.
+6. CI (`ci-ok`) is green on the pull request before it merges, and the push run on
+   `main` for the merge commit is green too. If either fails, fix it in a new
+   commit or pull request; do not rewrite pushed history.
 
 ## Cleanup
 
-When a task is merged and pushed, remove what it left behind: merged worktrees
+When a task's pull request is merged, remove what it left behind: merged worktrees
 and their branches, per-task logs, backup copies, review packages, and any
 background wait loops or monitors started for it. Look at a target before
 deleting it, and never remove anything a running agent still uses.

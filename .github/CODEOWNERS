@@ -1,0 +1,39 @@
+# Code owners: a pull request that changes a path below needs an approval from its owner
+# (branch rules require code-owner review; see CONTRIBUTING.md).
+#
+# Every owner is a placeholder until area owners are named: the maintainer owns all areas
+# for now. When people join, replace the owner per area (a person or a team) and keep the
+# area boundaries. Paths without an entry here need one approval from anyone with write access.
+
+# Contracts and the mechanism model
+/contracts/                                  @BrianHuang813
+/packages/mechanism-model/                   @BrianHuang813
+
+# Continuous integration and the ownership rules themselves
+/.github/workflows/                          @BrianHuang813
+/.github/CODEOWNERS                          @BrianHuang813
+
+# Database migrations
+/packages/adapters/migrations/               @BrianHuang813
+
+# Deployment: tooling, records, container images and Compose files, runbooks
+/deployments/                                @BrianHuang813
+/infra/                                      @BrianHuang813
+/.dockerignore                               @BrianHuang813
+/scripts/deploy-contracts.ts                 @BrianHuang813
+/scripts/deploy-preflight.ts                 @BrianHuang813
+/scripts/register-deployment.ts              @BrianHuang813
+/scripts/verify-deployment.ts                @BrianHuang813
+/scripts/validate-manifest.ts                @BrianHuang813
+/scripts/images-smoke.ts                     @BrianHuang813
+/scripts/check-contracts.mjs                 @BrianHuang813
+/apps/web/scripts/copy-deployments.ts        @BrianHuang813
+/packages/schemas/src/deployment*.ts         @BrianHuang813
+/packages/adapters/src/protocol-deployer.ts  @BrianHuang813
+/packages/adapters/src/deployment-registry.ts @BrianHuang813
+/packages/adapters/src/deployment-verifier.ts @BrianHuang813
+/docs/DEPLOYMENT_RUNBOOK.md                  @BrianHuang813
+/docs/AWS_DEPLOYMENT_PLAN.md                 @BrianHuang813
+/docs/M5_DEPLOYMENT_TOOLING.md               @BrianHuang813
+/docs/M5_DEPLOYMENT_PREFLIGHT.md             @BrianHuang813
+/docs/M5_SERVICE_IMAGES.md                   @BrianHuang813
