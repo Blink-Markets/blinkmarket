@@ -27,6 +27,7 @@ export {
   deployProtocol,
   loadProtocolArtifacts,
   assertProtocolDeployChain,
+  assertDeployerTreasurySeparation,
   generationIndexOf,
   readReleaseCommit,
   ProtocolDeployError,
