@@ -1,0 +1,175 @@
+{
+  "schema": "blink.deployment/2",
+  "deploymentId": "p2-alpha-1",
+  "chainId": 84532,
+  "deployer": "0x60F04a27eC33913d04d5418e6FfCd38875ccf50A",
+  "treasury": "0x60F04a27eC33913d04d5418e6FfCd38875ccf50A",
+  "shared": {
+    "faucet": "0xf96957D282Fdab337084FA028D1C831374Ac5674",
+    "busd": "0xA2ADdbA4980AeE48409f7B11f9673E9B2758989A",
+    "token": "0x69c414CDaC5F0A92C7AB1cBE3244547d70533A3b",
+    "priceSource": "0x6A697aF8f208D3eE6D509Ea25B47891f2F79411B",
+    "governor": "0x2DeE6f1F52b953514c9089846A6Ddf491d9e52BD",
+    "anchor": "0x38033f8c9cE37E735eCcECe750e849F2c9681faD"
+  },
+  "generation": {
+    "index": 1,
+    "registry": "0xfd86a52ba082263d971cdb105AC6056F4535CEed",
+    "jurors": "0x5D98094A1874483D9A03950f0E5b7F6813b94776",
+    "markets": "0xe53a7FfbDf8A4666E57Cf3d6F501920b48078837",
+    "resolution": "0xE1928C068823B968360faB4089C1b1864d5b8F7F",
+    "previousRegistry": null
+  },
+  "params": {
+    "registrationFee": "10000000",
+    "minRoleStake": "100000000",
+    "roleExitCooldown": 86400,
+    "feeBps": 100,
+    "treasuryShareBps": 3000,
+    "creatorShareBps": 2500,
+    "resolutionShareBps": 1500,
+    "jurorShareBps": 1500,
+    "bountyShareBps": 1500,
+    "keeperTipBps": 500,
+    "creationBondBps": 500,
+    "proposerBondBps": 500,
+    "challengeBondBps": 500,
+    "jurorBondCutBps": 2000,
+    "maxCreditDiscountBps": 5000,
+    "creditDiscountStepBps": 100,
+    "creditMultiplierStepBps": 500,
+    "maxCreditMultiplierBps": 40000,
+    "creatorExposureMultiple": 50000,
+    "creationWindow": [
+      3600,
+      14400,
+      86400
+    ],
+    "firstUseExtraWindow": 3600,
+    "resultChallengeWindow": [
+      3600,
+      14400,
+      86400
+    ],
+    "minResultChallengeWindow": [
+      600,
+      1800,
+      3600
+    ],
+    "challengeWindowStepSeconds": 60,
+    "commitSeconds": 3600,
+    "revealSeconds": 3600,
+    "appealSeconds": 3600,
+    "maxRounds": 3,
+    "quorumBps": [
+      2000,
+      3000,
+      4000,
+      5000
+    ],
+    "nonRevealSlashBps": 1000,
+    "incoherentSlashBps": 500,
+    "roleSlashBps": 1000,
+    "jurorUnstakeCooldown": 172800,
+    "securityMultipleBps": 20000,
+    "maxMarketPairs": 10000,
+    "maxTakerShares": 500,
+    "maxFillShares": 100,
+    "creditHalfLife": 2592000,
+    "creditUnitMicros": "100000000",
+    "creditGainCap": 50,
+    "creditLossMultiplier": 3,
+    "classCCreditThreshold": 10,
+    "roundCreditThreshold": [
+      0,
+      5,
+      10,
+      20
+    ],
+    "phaseInFinalizedMarkets": 3,
+    "importDiscountBps": 5000,
+    "replayAllowed": false
+  },
+  "governor": {
+    "votingDelay": 86400,
+    "votingPeriod": 259200,
+    "proposalThreshold": "10000000000000000000",
+    "quorumFraction": 4,
+    "adoptionDelay": 172800
+  },
+  "tokenPriceMicros": 1000000,
+  "contracts": {
+    "BlinkFaucet": {
+      "address": "0xf96957D282Fdab337084FA028D1C831374Ac5674",
+      "abiHash": "0xc9ae63700eab1f4eaabf02e362204e3644894bc74379142faf4fe9a3964303eb",
+      "runtimeHash": "0x85f426cfb4840573d0cf6b7342530847da915c026b6d2a3211dc77ec6825dcab",
+      "deployTx": "0xe0fc980dc10741398cad03d2a0a890f8d867c09d202a9d9305dfd99234fe1a00",
+      "block": 67377024
+    },
+    "BlinkTestUSD": {
+      "address": "0xA2ADdbA4980AeE48409f7B11f9673E9B2758989A",
+      "abiHash": "0x7466eed0b98302f1fdc5e7c40a6c097cdb0b197eb64999b57f60504b2800e4aa",
+      "runtimeHash": "0xc6b06edd4ca9b00a9641d00ea1af50d59a9341eef59f8a563c7c73377e01e5fb",
+      "deployTx": "0xe0fc980dc10741398cad03d2a0a890f8d867c09d202a9d9305dfd99234fe1a00",
+      "block": 67377024
+    },
+    "BlinkToken": {
+      "address": "0x69c414CDaC5F0A92C7AB1cBE3244547d70533A3b",
+      "abiHash": "0x0a4caf56b350e1c1a8ba63beebf205c158881e5e76d11424f9866d29e9cd4a39",
+      "runtimeHash": "0xf5d9703d2ebf793d0653da365f60900c99ca6cf7be3caf282d2af11857572586",
+      "deployTx": "0xe0fc980dc10741398cad03d2a0a890f8d867c09d202a9d9305dfd99234fe1a00",
+      "block": 67377024
+    },
+    "FixedPriceSource": {
+      "address": "0x6A697aF8f208D3eE6D509Ea25B47891f2F79411B",
+      "abiHash": "0x939ab65f5143c7021acf51e20b42b43cbeec77172eafff0449cc4e0840403acf",
+      "runtimeHash": "0x34de87da6672b873272d0078453707b9d7588329d62e1a88f9d93cf8b1a7f72e",
+      "deployTx": "0x0a81eca4a42548c28a7db4ce96e9b22cb50e52e5091853412bf34e733426526c",
+      "block": 67377037
+    },
+    "BlinkGovernor": {
+      "address": "0x2DeE6f1F52b953514c9089846A6Ddf491d9e52BD",
+      "abiHash": "0x2470094d2cbb6d18440a2ee09f30b8cb0d9c7ea0a0053b140d3d9296c1321eb0",
+      "runtimeHash": "0x05e869a06131b27073719df85a86ba671a1d3d9fc339f0c1758ec840fedf7f9c",
+      "deployTx": "0xbacf7ab192334e1e2cb668919d199da91d77766affdb31d7c2136e4a83910f96",
+      "block": 67377044
+    },
+    "BlinkAnchor": {
+      "address": "0x38033f8c9cE37E735eCcECe750e849F2c9681faD",
+      "abiHash": "0x7a28fd296a32b64255797875b5f310ad3e07659e2ca989d81abd6c5e68061e8a",
+      "runtimeHash": "0x14cbdc706968d3972a0469d98dfcb7995ed30e504d38f995b3cb602f80e335f5",
+      "deployTx": "0x8986b865240550658b97deb7f690b1f20e20954a0db9d54ed6d95437b90d9d0b",
+      "block": 67377051
+    },
+    "BlinkRegistry": {
+      "address": "0xfd86a52ba082263d971cdb105AC6056F4535CEed",
+      "abiHash": "0xc09ad7060df3ddf6db89ca573dbe25735855f27e08f78f6a7df84523e297d92a",
+      "runtimeHash": "0xa3ddb805e72494524f2099a86df94df94cf1ab20bef285a5351d35736a1c8214",
+      "deployTx": "0x9020f71d643cc1f3a44ffb0247d76b858b49bc214c9b4ed08b8c9e5c897f1667",
+      "block": 67377060
+    },
+    "BlinkJurors": {
+      "address": "0x5D98094A1874483D9A03950f0E5b7F6813b94776",
+      "abiHash": "0xdc9fdabfdfee5f6c44e9b270659bde442ee19da2a92436a80ba8ca3892e39f25",
+      "runtimeHash": "0x88e296d1d611c4be76e5e468cdbaaf321b68604161c4ca8264026f979289e3ea",
+      "deployTx": "0xfcb004a4e56ef31e00e9279f57526c56c9d8a8593dcaaca8032957f40619e346",
+      "block": 67377070
+    },
+    "BlinkMarkets": {
+      "address": "0xe53a7FfbDf8A4666E57Cf3d6F501920b48078837",
+      "abiHash": "0x661dab7b2d16058241cd7ccdf911b69ac4524617b3e534b6ec3420640eea4f61",
+      "runtimeHash": "0x978cdfc787e278e9dcc370b6acb76e934899216000a4fc94889a7459f719a8bd",
+      "deployTx": "0x519f64dbb0a962212479d175d44ab59cf59718f69d061dae33c3e5edd5b058f3",
+      "block": 67377080
+    },
+    "BlinkResolution": {
+      "address": "0xE1928C068823B968360faB4089C1b1864d5b8F7F",
+      "abiHash": "0xababaf21042111812347a572e80b79f8ce8cce01f4905bc93291457382f57f7e",
+      "runtimeHash": "0x8eef566cb7d46856ca358f3475767aae8ba59dc78122a94f79cd83dc0272525d",
+      "deployTx": "0x379090a61b9124a5e73b38414c814a4d45bfeb55738ed11e3f41c5c4ef2807ad",
+      "block": 67377090
+    }
+  },
+  "startBlock": 67377024,
+  "releaseCommit": "f84761d02666d12e3bc26e7f469f16de58f8740f"
+}
