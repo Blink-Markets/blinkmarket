@@ -547,7 +547,11 @@ test(
     for (const j of jurors) {
       await run(j, juror);
       assert.deepEqual(j.ctx.state.data.acted["juror.settled"]!.sort(), [`${disputeId}:0`, `${disputeId}:1`]);
-      assert.equal(lines(j, "claimed_rewards").length, 1);
+      // The claim under test: this dispute's, not a count over everything the juror ever logged. A
+      // refusal is named in the message, so a failure shows the revert instead of a bare 0 !== 1.
+      const own = (event: string) => lines(j, event).filter((l) => l.disputeId === String(disputeId));
+      assert.deepEqual(own("claim_blocked"), [], j.name + " was refused its claim");
+      assert.equal(own("claimed_rewards").length, 1, j.name + " claimed once");
     }
     for (const agent of [...jurors, agents.proposer, agents.challenger, agents.keeper1])
       assert.equal(lines(agent, "tick_error").length, 0);
@@ -766,6 +770,8 @@ test("a claim receipt that says reverted is blocked, one with an unknown status 
   const id = a.ctx.state.data.acted["juror.claimed"]!.at(-1)!;
   const claimed = () => a.ctx.state.data.acted["juror.claimed"]!;
   const blocked = () => a.ctx.state.data.acted["juror.claimBlocked"] ?? [];
+  // Only this dispute's refusals: juror A's log also holds whatever earlier scenarios made it log.
+  const ownBlocked = () => lines(a, "claim_blocked").filter((l) => l.disputeId === id);
   a.ctx.state.data.acted["juror.claimed"] = claimed().filter((x) => x !== id);
   assert.ok(!blocked().includes(id));
 
@@ -784,7 +790,7 @@ test("a claim receipt that says reverted is blocked, one with an unknown status 
     await assert.rejects(juror(a.ctx), /CLAIM_REWARDS_RECEIPT_UNKNOWN/);
     assert.equal(sent, 2);
     assert.ok(!blocked().includes(id));
-    assert.equal(lines(a, "claim_blocked").length, 0);
+    assert.deepEqual(ownBlocked(), []);
 
     // A reverted receipt: blocked and logged once, never sent again.
     status = "reverted";
@@ -792,10 +798,10 @@ test("a claim receipt that says reverted is blocked, one with an unknown status 
     assert.equal(sent, 3);
     assert.ok(blocked().includes(id));
     assert.ok(!claimed().includes(id), "a refusal is not a claim");
-    assert.equal(lines(a, "claim_blocked").length, 1);
+    assert.equal(ownBlocked().length, 1);
     await juror(a.ctx);
     assert.equal(sent, 3);
-    assert.equal(lines(a, "claim_blocked").length, 1);
+    assert.equal(ownBlocked().length, 1);
   } finally {
     (a.ctx.walletClient as any).writeContract = real.write;
     (a.ctx.publicClient as any).waitForTransactionReceipt = real.wait;
