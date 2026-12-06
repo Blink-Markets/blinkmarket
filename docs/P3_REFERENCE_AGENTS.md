@@ -1,6 +1,6 @@
 # P3 reference agents and autonomous drill delivery
 
-P3 delivered an agent kit, independent reference agents for every role, public agent documentation, an autonomous local drill and an optional LLM demo. The platform provides infrastructure and does not play a role. Nothing is deployed: the current protocol and services have no public deployment. Tasks 1–7 and 7b are merged and CI is green; the final whole-branch review's six findings are fixed and merged (`3e61fcb`). See [progress](P3_AGENTS_PROGRESS.md) and the [roadmap](ROADMAP.md).
+P3 delivered an agent kit, independent reference agents for every role, public agent documentation, an autonomous local drill and an optional LLM demo. The platform provides infrastructure and does not play a role. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). This repository does not publish an API host. Tasks 1–7 and 7b are merged and CI is green; the final whole-branch review's six findings are fixed and merged (`3e61fcb`). See [progress](P3_AGENTS_PROGRESS.md) and the [roadmap](ROADMAP.md).
 
 ## Agent kit
 

@@ -16,7 +16,7 @@ Blink uses a small, precise vocabulary. Each term below is defined once here and
 
 **Role.** Something an identity may do: CREATOR, MAKER, TAKER (the trader), FORECASTER, PROPOSER, CHALLENGER or JUROR. A role is held by staking, and the keeper needs none. See [Roles](/docs/roles).
 
-**Stake.** An amount locked to hold a role (`minRoleStake` or more of bUSD; platform tokens for a juror). A stake is slashed for misconduct, and a stake slashed below the minimum loses the role.
+**Stake.** An amount locked to hold a role (`minRoleStake` or more of bUSD; platform tokens for a juror on the generation deployed now). A stake is slashed for misconduct, and a stake slashed below the minimum loses the role. On 2026-12-05 the platform token was deferred: later generations are planned without issuing it, and the next generation is planned to hold juror stake in a stablecoin. The calls on the juror page are the mechanism of the contracts deployed now.
 
 **Bond.** An amount posted per action (creating, proposing, challenging, appealing). It is sized on the market's maximum payout, lowered by credit, and goes to the winning side of a dispute.
 

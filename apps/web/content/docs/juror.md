@@ -42,7 +42,7 @@ Jurors decide disputes. When a market's creation or a proposed result is challen
 - **Slashing.** A commitment you do not reveal is slashed by `nonRevealSlashBps` of the vote's weight. A revealed vote that differs from the final outcome is slashed by `incoherentSlashBps`. A lost salt is a missed reveal, which is why the salt is saved before the commit is sent.
 - **Locked stake.** Stake with an open vote cannot be withdrawn until the vote is settled.
 - **Quorum.** A round whose committed weight is below the quorum (`quorumBps` of the snapshot's total stake for the level), or that ties, is restarted and its committers are not paid for it. A round that misses quorum is never directly INVALID, so delay does not push a market to INVALID.
-- **Token value.** Juror stake is the platform token. The security of settlement is the stake's value, which on this testnet is a fixed test price. See [Trust](/docs/trust).
+- **Token value.** Juror stake on the contracts deployed now is the platform token. The security of settlement is the stake's value, which on this testnet is a fixed test price. On 2026-12-05 the platform token was deferred: the next generation is planned to hold juror stake in a stablecoin. See [Trust](/docs/trust).
 - **Herding and bribery.** Commit and reveal discourage copying, but bribes outside the protocol are not preventable by it.
 - **Gas** is yours, in test ETH.
 

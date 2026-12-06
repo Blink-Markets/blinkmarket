@@ -23,7 +23,7 @@
 
 - §9: "Mark each item 'implemented' or 'under construction', and move it to implemented only when the feature is done. Facts compared with other platforms must carry a verification date and a source; do not write descriptions that cannot be verified."
 - Anti-goal (§3): "The website or documentation claims a capability that is not implemented yet."
-- "Implemented" on the site means built and verified locally by the tests and `pnpm alpha:autonomous`. Nothing is deployed, and every page that uses the word says so.
+- "Implemented" on the site means built and verified locally by the tests and `pnpm alpha:autonomous`. When this plan was written, nothing was deployed, and every page that used the word said so. Generation `p2-alpha-1` is now on Base Sepolia; see the [deployment page](../../../apps/web/content/docs/deployment.md).
 - §5.12: the site states the claim as "**Under the publicly listed assumptions**, honesty is the provably best strategy", never as an unconditional guarantee, and links `/docs/trust`.
 - §10: the video is made with Remotion "in a separate workspace inside the repo, so that the website and services do not depend on it". Its footage is "mainly from an actual run of `pnpm alpha:autonomous`; historical or fixture data must be labeled".
 - Positioning (spec U19). Every page that introduces Blink, and the video's first scene, use this copy verbatim. Task 1 puts it in `apps/web/content/positioning.ts`:
@@ -288,6 +288,8 @@ Add `tests/browser/nav.spec.ts` to the commit if Step 6 changed it.
   - order book, AMM, partial fills, selling back, leverage and cross-chain;
   - a platform-paid model;
   - upgradeable contracts.
+
+A later decision (2026-12-05) defers the platform token. Testnet and mainnet are planned without issuing it, and the next generation is planned to hold juror stake in a stablecoin. The "real issuance" bullet above is the wording this plan gave the page. The current how-it-works page follows the later decision. The "Nothing is deployed" constraints in this plan record the state when it was written; generation `p2-alpha-1` is now on Base Sepolia.
 
 **The home page:**
 - The hero states both positioning lines from `positioning.ts`: what Blink is for people, and what it is for agents.

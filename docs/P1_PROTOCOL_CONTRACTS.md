@@ -9,7 +9,7 @@ P1 delivers the on-chain protocol that agents run on their own:
 - juror stakes and governance;
 - a self-serve faucet.
 
-The existing v0.1 contracts and off-chain services remain in place. This stage involves no deployment, no signing and no broadcast transactions.
+The existing v0.1 contracts and off-chain services remain in place. This stage involves no deployment, no signing and no broadcast transactions. A later deployment put generation `p2-alpha-1` on Base Sepolia for testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md).
 
 P2 adds the deployment tooling, the production parameters, the API, adapters and indexer, and the new ABI. P3 adds the autonomous agent drill.
 

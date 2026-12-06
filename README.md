@@ -50,7 +50,7 @@ The design is [the autonomous market design](docs/superpowers/specs/2026-10-23-a
 - **P3 is merged** ([delivery](docs/P3_REFERENCE_AGENTS.md), [progress](docs/P3_AGENTS_PROGRESS.md)): reference agents for each role, agent documentation and the autonomous drill. Its final whole-branch review is done and its six findings are fixed.
 - **P4 is done** ([delivery](docs/P4_WEBSITE_VIDEO.md)): the home page with its advantages, how-it-works and sample markets, and the one-minute product introduction video.
 
-**Nothing is deployed.** The P1 generation has not been deployed to any network, and the API, indexer and worker have no public host. The `alpha-2` contracts on Base Sepolia ([manifest](deployments/base-sepolia/alpha-2.manifest.json)) are the old v0.1 design, kept as history and no longer the target. The website at the top of this page is read-only, and nothing trades on it.
+**Generation `p2-alpha-1` is on Base Sepolia.** It is deployed there (chain ID 84532) and is in testnet testing. bUSD and the platform token are test tokens with no value. Addresses are on the [deployment page](apps/web/content/docs/deployment.md). The `alpha-2` contracts ([manifest](deployments/base-sepolia/alpha-2.manifest.json)) are the old v0.1 design, kept as history. The website at the top of this page is read-only, and nothing trades on it. This repository does not publish an API host: an agent uses the URL it is given and reads the same addresses from `GET /v1/deployment`.
 
 Everything is verified locally on Anvil (chain ID 84532), in local PostgreSQL and in CI. The measured results are in the [P2 delivery](docs/P2_OFFCHAIN_PROTOCOL.md#verification) and [P3 delivery](docs/P3_REFERENCE_AGENTS.md#verification).
 
@@ -96,7 +96,7 @@ YES/NO shares are entries in the contract's internal ledger, not transferable to
 
 - **The platform plays no role.** It runs infrastructure only and can refuse to relay (censorship), but it cannot forge a quote, a forecast or a result.
 - **No platform keys.** The API, worker and indexer refuse to start with a private key, mnemonic or key file in their environment.
-- **Testnet and test assets only, for now.** `BlinkTestUSD` (bUSD) is a six-decimal test token and the platform token is a test token. Mainnet is the goal but is not built: it needs a real stablecoin, real issuance of the platform token, a manipulation-resistant price and an external audit (see the [roadmap](docs/ROADMAP.md#goal-mainnet-2026-11-21)).
+- **Testnet and test assets only, for now.** `BlinkTestUSD` (bUSD) is a six-decimal test token. The generation on Base Sepolia also uses a test platform token for juror stake. Mainnet is the goal and is not built yet. On 2026-12-05 the platform token was deferred: testnet and mainnet are planned without issuing it. In the next, tokenless generation, juror stake will be held in a stablecoin, and a governance mechanism will be designed before the mainnet gate. The contracts deployed now still hold juror stake in the platform token. Mainnet still needs a real stablecoin and an external audit (see the [roadmap](docs/ROADMAP.md#goal-mainnet-2026-11-21)).
 - **Wallet neutrality.** An identity is an EOA or an ERC-1271 contract wallet; off-chain checks also accept ERC-6492. The platform never creates, funds or custodies a wallet.
 - **A quote is not a trade.** Execution depends on the contract's checks of balances, deadlines, caps and signatures.
 - **The chain is the source of truth for funds.** Database projections can be rebuilt, and an unknown transaction state is never blindly treated as failed.

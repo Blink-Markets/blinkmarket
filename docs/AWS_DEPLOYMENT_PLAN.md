@@ -1,7 +1,7 @@
 # AWS deployment plan (option A: one EC2 host + Docker Compose)
 
-Status: step 1 (AWS access) done on 2026-11-23; nothing is deployed. Drafted 2026-11-23 for a test
-deployment paid from AWS credits.
+Status: step 1 (AWS access) done on 2026-11-23; this plan records no AWS host as deployed. Drafted 2026-11-23 for a test
+deployment paid from AWS credits. Generation `p2-alpha-1` is on Base Sepolia; this plan is not that deployment.
 Creating AWS resources, paid services, signing and broadcasting all need explicit approval from the
 user first (see `AGENTS.md`); this plan does not grant it.
 

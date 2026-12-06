@@ -53,7 +53,7 @@ SKIP LOCKED is used only for claiming jobs. A handler does not hold a long DB tr
 
 ## Recovery
 
-Daily backup plus the object store. Restore the dump into an empty database, then run `restore:prepare`, which releases the dumped cursor lease. The indexer replays from the deployment block. The local `pg_dump` and restore drill is `pnpm drill:restore` ([Restore drill](M5_RESTORE_DRILL.md)); a hosted rehearsal has not been done because nothing is deployed.
+Daily backup plus the object store. Restore the dump into an empty database, then run `restore:prepare`, which releases the dumped cursor lease. The indexer replays from the deployment block. The local `pg_dump` and restore drill is `pnpm drill:restore` ([Restore drill](M5_RESTORE_DRILL.md)). A hosted rehearsal is not recorded in this repository. Generation `p2-alpha-1` is on Base Sepolia ([deployment page](../apps/web/content/docs/deployment.md)); that record does not include a hosted backup drill.
 
 ## History: v0.1 tables dropped by P2
 
