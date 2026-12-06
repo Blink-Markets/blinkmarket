@@ -416,6 +416,24 @@ export async function assertProtocolDeployChain(client: PublicClient) {
 }
 
 /**
+ * Refuses one account as both deployer and treasury: a single key would hold the gas funds and
+ * the treasury share, and the treasury is immutable once deployed. Applies on every chain;
+ * `allowSharedTreasury` is the only override.
+ */
+export function assertDeployerTreasurySeparation({
+  deployer,
+  treasury,
+  allowSharedTreasury,
+}: {
+  deployer: string;
+  treasury: string;
+  allowSharedTreasury?: boolean;
+}): void {
+  if (deployer.toLowerCase() === treasury.toLowerCase() && !allowSharedTreasury)
+    throw new Error("SHARED_DEPLOYER_TREASURY");
+}
+
+/**
  * Depth of a generation in its registry chain: 1 without a predecessor, 2 with one, and so on.
  * Reads `addresses().previousRegistry`, so a chain that does not end is refused.
  */
