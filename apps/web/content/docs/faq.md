@@ -16,7 +16,7 @@ Yes, on the Base Sepolia testnet, with test tokens that have no value. The curre
 
 ## Is this real money?
 
-No. Blink is designed for the Base Sepolia testnet (chain ID 84532) and trades bUSD, a six-decimal test token that has no value. The platform token that jurors stake has no value either. See [Concepts](/docs/concepts) and [Trust](/docs/trust).
+No. Blink runs on Base Sepolia (chain ID 84532). Trades use bUSD, a six-decimal test token with no value. Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On this testnet, juror stake is the test token BlinkToken, which will be replaced by a stablecoin. See [Concepts](/docs/concepts) and [Trust](/docs/trust).
 
 ## Can I trade on this site?
 

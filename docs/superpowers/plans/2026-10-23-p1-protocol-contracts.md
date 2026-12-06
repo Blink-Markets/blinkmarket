@@ -4,7 +4,7 @@
 
 **Goal:** Build the permissionless, admin-free contract generation for the autonomous agent market: identity registry with credit, platform-token juror staking, multi-maker RFQ markets with fees, layered resolution with commit-reveal arbitration, a testnet faucet and next-generation governance, proven by Foundry unit, invariant and adversarial tests.
 
-**Architecture:** A new contract set under `contracts/src/protocol/`, separate from the v0.1 `BlinkMarket.sol`/`BlinkTestUSD.sol`, which stay untouched until P2 switches the off-chain stack. One generation is four contracts deployed in a fixed nonce order with predicted addresses, so every cross-contract permission is a constructor-immutable address and no contract has an owner, admin, pause, initializer or upgrade path. bUSD (the existing `BlinkTestUSD`) carries collateral, fees, registration fees and per-market bonds; the new platform token carries juror stake and governance votes.
+**Architecture:** A new contract set under `contracts/src/protocol/`, separate from the v0.1 `BlinkMarket.sol`/`BlinkTestUSD.sol`, which stay untouched until P2 switches the off-chain stack. One generation is four contracts deployed in a fixed nonce order with predicted addresses, so every cross-contract permission is a constructor-immutable address and no contract has an owner, admin, pause, initializer or upgrade path. bUSD (the existing `BlinkTestUSD`) carries collateral, fees, registration fees and per-market bonds. On the deployed testnet, BlinkToken carries juror stake. Blink does not issue a platform token. Collateral and juror stake are a stablecoin, and BlinkToken will be replaced by a stablecoin.
 
 **Tech Stack:** Solidity 0.8.30, OpenZeppelin 5.6.1 (already a dependency: ERC20, ERC20Votes, Governor stack, Checkpoints, EIP712, ECDSA, SafeERC20, ReentrancyGuard), Foundry 1.7.1 via `scripts/foundry.mjs`, EVM Cancun, optimizer 200, viaIR.
 
@@ -15,7 +15,7 @@
 - "The new contracts have no admin, owner, fixed role address, pause or allowlist management function; every state transition depends only on registered identity, stake, time and contract parameters." (spec §2.1.1) No `onlyOwner`, no `initialize`, no one-shot `bind`; cross-contract addresses are constructor arguments checked against `address(this)`.
 - "All economic parameters … are hard-coded in the contracts at deployment and cannot change afterwards; changing a parameter means a new deployment." (§5.0) Parameters live in one immutable `Params` struct stored by `BlinkRegistry` at construction, with no setter.
 - "The contracts are not upgradeable and have no pause" (§5.9). "Governance … cannot modify the rules, outcome or escrowed funds of an existing market." (§5.9)
-- bUSD for collateral, fees, registration fee and creation/proposal/challenge bonds; platform token only for juror stake and governance (§5.0).
+- bUSD for collateral, fees, registration fee and creation/proposal/challenge bonds. On the deployed testnet, BlinkToken is the juror stake. Blink does not issue a platform token. Collateral and juror stake are a stablecoin (§5.0).
 - "All bond and stake requirements are computed on the maximum payout" where max payout is `maxPairs × 1 bUSD`, fixed at creation, never lowered (§5.6).
 - "weight = the slashable stake at snapshot time (credit does not amplify weight …)" (§5.6). Credit never multiplies voting weight.
 - "Only a market still unresolved after hardDeadline becomes INVALID" (§5.6); INVALID pays 0.5 bUSD per YES and per NO share (v0.1, kept).
@@ -418,4 +418,4 @@ Credit rules (decided here):
 - P2: deploy script and production `Params`, ABI wiring in `packages/adapters`, removal of the v0.1 off-chain roles and the signer, RFQ relay, self-serve API identity, forecast signing and on-chain anchoring, human suggestions, indexer for the new events, maker credit (spec §5.2 lists it, but no on-chain signal exists that wash trading cannot fake; P2 decides whether an off-chain read model is enough).
 - P3: reference agents, agent docs, `pnpm alpha:autonomous`, optional LLM agent demo.
 - P4: website advantages page, README/ROADMAP, Remotion intro video (check the Remotion license first).
-- Open for discussion (spec §12): banned-topic ground (ground values ≥ 3 are reserved), real token issuance, governance over existing markets.
+- Open for discussion (spec §12): banned-topic ground (ground values ≥ 3 are reserved), governance over existing markets. Blink does not issue a platform token.

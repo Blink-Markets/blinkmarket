@@ -1,6 +1,6 @@
 # SQL migrations
 
-Migrations 0001–0036 exist (there is no 0021; the runner does not require contiguous numbers). 0001–0024 are the v0.1 history. P2 added 0025–0036, and they are the current shape of the database:
+Migrations 0001–0036 exist (there is no 0021; the runner does not require contiguous numbers). P2 added 0025–0036, and they are the current shape of the database:
 
 | Migration | Change |
 | --- | --- |

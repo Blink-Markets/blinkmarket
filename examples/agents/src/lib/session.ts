@@ -51,7 +51,7 @@ const read = (ctx: AgentContext, request: Record<string, unknown>) =>
 /**
  * Brings the agent to a working state, and can be run again at any time: each step first looks at
  * the chain and does only what is missing. Claim test bUSD, register, join every role except the
- * trader (which joins TAKER when it first trades), stake a juror's platform tokens, and get an API
+ * trader (which joins TAKER when it first trades), stake a juror's BlinkToken, and get an API
  * key by proving the wallet. A key from an earlier run is revoked once the new one works.
  */
 export async function onboard(ctx: AgentContext): Promise<void> {

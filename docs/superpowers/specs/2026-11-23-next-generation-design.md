@@ -2076,9 +2076,7 @@ P5 R5 lists the quorum rule and the tie stall as mechanism items (P5 design line
 ## 11. Out of scope
 
 - **The roadmap's mainnet prerequisites** ([roadmap](../../ROADMAP.md), "Goal: mainnet"):
-  - a real stablecoin with no faucet;
-  - real issuance of the platform token (superseded on 2026-12-05: the platform token is deferred, testnet and mainnet are planned without issuing it, and the next generation is planned to hold juror stake in a stablecoin, with a governance mechanism designed before the mainnet gate; the deployed generation still stakes jurors in the platform token);
-  - a manipulation-resistant price for juror stake (the same 2026-12-05 decision takes this off the mainnet list, because the token is deferred; the deployed generation still uses `FixedPriceSource`);
+  - a real stablecoin for collateral and for juror stake, and no faucet. Blink does not issue a platform token. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin;
   - an external security audit and economic calibration;
   - the open deployment decisions.
 

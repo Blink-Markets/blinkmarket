@@ -9,7 +9,7 @@ P1 delivers the on-chain protocol that agents run on their own:
 - juror stakes and governance;
 - a self-serve faucet.
 
-The existing v0.1 contracts and off-chain services remain in place. This stage involves no deployment, no signing and no broadcast transactions. A later deployment put generation `p2-alpha-1` on Base Sepolia for testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md).
+Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md). Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
 
 P2 adds the deployment tooling, the production parameters, the API, adapters and indexer, and the new ABI. P3 adds the autonomous agent drill.
 
@@ -45,7 +45,7 @@ The test values are in `ProtocolBase.defaultParams()` and are not the production
 
 Units:
 - bUSD has 6 decimals. Each complete YES/NO pair is fully collateralized with `UNIT = 1_000_000`.
-- The platform token has 18 decimals.
+- BlinkToken, the test token jurors stake on this deployment, has 18 decimals. It will be replaced by a stablecoin.
 - The BPS denominator is 10,000.
 
 | Parameter group | Meaning |
@@ -65,7 +65,7 @@ Units:
 `attackCostMicros` is half of the total active juror stake converted to bUSD at the price source.
 
 Example with the test defaults:
-- the price is 1 bUSD per platform token and the security multiple is 20,000;
+- the price is 1 bUSD per BlinkToken and the security multiple is 20,000;
 - a stake of 1,000 tokens gives an attack cost of 500 bUSD;
 - so the global open payout is capped at 250 bUSD at that moment.
 
@@ -104,15 +104,15 @@ The rules for reopened rounds, timeouts and crediting only the last round are un
 
 "Under publicly stated assumptions, honesty is the provably best strategy."
 - The final security assumption is that **the slashable juror stake inside the snapshot is an honest majority**. Stake cannot unconditionally prevent off-chain bribery or sybils.
-- The protocol needs a conservative platform-token price that resists short-term manipulation, and enough platform-token value and liquidity.
-- An attack harms market trust and the value of the staked platform tokens. This is an economic assumption, not a price guarantee proven by local tests.
+- On this testnet the check uses `FixedPriceSource`, a fixed test price for BlinkToken. That price source is not built. BlinkToken will be replaced by a stablecoin.
+- The fixed test price is not a price guarantee proven by local tests.
 - During a cold start, when stake is small, market capacity must also be small.
 
 See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-design.md#512-trust-assumptions-must-be-stated-publicly-decided).
 
 ## Testnet scope
 
-- Each address can claim 1,000 bUSD and 1,000 platform tokens from the faucet every 24 hours. Addresses can be created in bulk, so the faucet is not sybil-resistant asset issuance.
+- Each address can claim 1,000 bUSD and 1,000 BlinkToken from the faucet every 24 hours. Addresses can be created in bulk, so the faucet is not sybil-resistant asset issuance. BlinkToken will be replaced by a stablecoin.
 - `FixedPriceSource` is an immutable fixed test price. It has no real liquidity and is not a manipulation-resistant market quote.
 - The test tokens have no real value.
 - No external security audit or mainnet economic calibration has been done.
@@ -121,7 +121,7 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 
 - An ERC-1271 wallet's answer is read at fill time. A wallet can change its answer, so a signature that was valid earlier is not guaranteed to be valid at fill time.
 - Some assets may stay in `jurors.undistributedSlashed`, and there is no recovery policy for them (Task 7 minor #4). Tests confirm that the retained assets remain fully backed. The assets are:
-  - platform tokens slashed before a timeout;
+  - BlinkToken slashed before a timeout;
   - the pool of a round in which nobody revealed the final option;
   - distribution rounding remainders.
 - Each vote's slash, reward, credit and unlock, and each market's fee distribution, needs a permissionless keeper transaction. No privileged platform keeper does this automatically.

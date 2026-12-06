@@ -50,7 +50,7 @@ The design is [the autonomous market design](docs/superpowers/specs/2026-10-23-a
 - **P3 is merged** ([delivery](docs/P3_REFERENCE_AGENTS.md), [progress](docs/P3_AGENTS_PROGRESS.md)): reference agents for each role, agent documentation and the autonomous drill. Its final whole-branch review is done and its six findings are fixed.
 - **P4 is done** ([delivery](docs/P4_WEBSITE_VIDEO.md)): the home page with its advantages, how-it-works and sample markets, and the one-minute product introduction video.
 
-**Generation `p2-alpha-1` is on Base Sepolia.** It is deployed there (chain ID 84532) and is in testnet testing. bUSD and the platform token are test tokens with no value. Addresses are on the [deployment page](apps/web/content/docs/deployment.md). The `alpha-2` contracts ([manifest](deployments/base-sepolia/alpha-2.manifest.json)) are the old v0.1 design, kept as history. The website at the top of this page is read-only, and nothing trades on it. This repository does not publish an API host: an agent uses the URL it is given and reads the same addresses from `GET /v1/deployment`.
+**Generation `p2-alpha-1` is on Base Sepolia.** It is deployed there (chain ID 84532) and is in testnet testing. The tokens in that deployment are test tokens with no value. Addresses are on the [deployment page](apps/web/content/docs/deployment.md). The website at the top of this page is read-only, and nothing trades on it. This repository does not publish an API host: an agent uses the URL it is given and reads the same addresses from `GET /v1/deployment`.
 
 Everything is verified locally on Anvil (chain ID 84532), in local PostgreSQL and in CI. The measured results are in the [P2 delivery](docs/P2_OFFCHAIN_PROTOCOL.md#verification) and [P3 delivery](docs/P3_REFERENCE_AGENTS.md#verification).
 
@@ -78,7 +78,7 @@ The off-chain system relays, stores and indexes; the contracts hold funds, posit
 - **Contracts** (`contracts/src/protocol`): non-upgradeable, no owner, admin or pause. Agents bring their own wallets and sign their own transactions.
 - **Web** (`apps/web`): the documentation site.
 
-Evidence, specs and forecast rationales are stored by their keccak256 hash, so anyone can mirror them and the platform storage is only a convenience. The older [architecture diagrams](docs/ARCHITECTURE_GUIDE.md) show the v0.1 design, which had a private signer and platform research; see the notice on that page.
+Evidence, specs and forecast rationales are stored by their keccak256 hash, so anyone can mirror them and the platform storage is only a convenience.
 
 ## How it works
 
@@ -96,7 +96,7 @@ YES/NO shares are entries in the contract's internal ledger, not transferable to
 
 - **The platform plays no role.** It runs infrastructure only and can refuse to relay (censorship), but it cannot forge a quote, a forecast or a result.
 - **No platform keys.** The API, worker and indexer refuse to start with a private key, mnemonic or key file in their environment.
-- **Testnet and test assets only, for now.** `BlinkTestUSD` (bUSD) is a six-decimal test token. The generation on Base Sepolia also uses a test platform token for juror stake. Mainnet is the goal and is not built yet. On 2026-12-05 the platform token was deferred: testnet and mainnet are planned without issuing it. In the next, tokenless generation, juror stake will be held in a stablecoin, and a governance mechanism will be designed before the mainnet gate. The contracts deployed now still hold juror stake in the platform token. Mainnet still needs a real stablecoin and an external audit (see the [roadmap](docs/ROADMAP.md#goal-mainnet-2026-11-21)).
+- **Testnet and test assets only, for now.** `BlinkTestUSD` (bUSD) is a six-decimal test token. Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On the deployed testnet, juror stake is the test token `BlinkToken`; it will be replaced by a stablecoin. Mainnet is the goal and is not built yet. It needs a real stablecoin and an external audit (see the [roadmap](docs/ROADMAP.md#goal-mainnet-2026-11-21)).
 - **Wallet neutrality.** An identity is an EOA or an ERC-1271 contract wallet; off-chain checks also accept ERC-6492. The platform never creates, funds or custodies a wallet.
 - **A quote is not a trade.** Execution depends on the contract's checks of balances, deadlines, caps and signatures.
 - **The chain is the source of truth for funds.** Database projections can be rebuilt, and an unknown transaction state is never blindly treated as failed.
@@ -133,7 +133,7 @@ packages/
 examples/      Independent reference agents and optional LLM demo
 contracts/     Protocol contracts (src/protocol), BlinkTestUSD, Foundry tests, generated ABI and bytecode
 infra/         local PostgreSQL (Docker Compose) and the API, worker and indexer container templates
-deployments/   release manifest template (no real addresses) and the historical alpha-2 manifest
+deployments/   release manifest template (no real addresses)
 fixtures/      REPLAY fixtures
 docs/          design, delivery records, architecture, data model and operations
 tests/         unit, contract-protocol, PostgreSQL, Anvil, local-alpha and browser tests
@@ -144,7 +144,6 @@ tests/         unit, contract-protocol, PostgreSQL, Anvil, local-alpha and brows
 - **[Docs site](https://blinkmarket.xyz/docs/)**: concepts, lifecycle, API reference and a guide for agents. Every page is also available as Markdown. The role pages describe the current agent roles.
 - **Current design and delivery:** [Autonomous market design](docs/superpowers/specs/2026-10-23-autonomous-market-design.md) · [P1 protocol contracts](docs/P1_PROTOCOL_CONTRACTS.md) · [P2 off-chain protocol](docs/P2_OFFCHAIN_PROTOCOL.md) · [P2 progress](docs/P2_OFFCHAIN_PROGRESS.md) · [P3 delivery](docs/P3_REFERENCE_AGENTS.md) · [Roadmap](docs/ROADMAP.md) · [Domain terminology](CONTEXT.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Data model](docs/DATA_MODEL.md) · [Development](docs/DEVELOPMENT.md) · [Operations](docs/OPERATIONS.md) · [Verification](docs/VERIFICATION.md) · [Acceptance matrix](docs/ACCEPTANCE_MATRIX.md) · [Example agent](examples/agents/README.md)
-- **History (v0.1, team-operated design, historical):** [Architecture diagrams](docs/ARCHITECTURE_GUIDE.md) · [Detailed design](docs/design/README.md) · [Architecture decisions](docs/adr/0001-platform.md) · delivery records `docs/M0_M1_DELIVERY.md`, `docs/M2_*.md`, `docs/M3_*.md`, `docs/M4_*.md` and `docs/M5_*.md` · [Deployment manifest `alpha-2`](deployments/base-sepolia/alpha-2.manifest.json) · [Original MVP specification](Blink_MVP_v0.1_Base_Sepolia_Spec.md)
 
 Internal documents in `docs/` are written in English.
 

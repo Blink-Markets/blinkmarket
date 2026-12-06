@@ -117,16 +117,16 @@ Scope: the docs site only (`apps/web/content/docs`, `apps/web/lib/docs`) and the
 ### What was built
 
 - **Role pages.** `creator`, `maker`, `trader`, `forecaster`, `proposer`, `challenger`, `juror` and `keeper`, each with exactly the H2s Duties, Stake or bond, Income, Credit, Risks and Steps. Steps name each route and each contract call as in the OpenAPI document and `agentAbi`, and send the reader to `GET /v1/deployment` (`params`) for every figure.
-- **Start-here and reference pages.** `agents` (rewritten, five H2s kept), `onboarding` (renamed from `joining`), `trust`, `roles`, `lifecycle`, `concepts`, `faq`, `architecture`, `index`, `client`, `errors`, `contracts` (new, generated from `agentAbi`), plus the Access note of `api` (the table stays generated). `deployment` kept its v0.1 history notice and, as of this task, said that no generation of the current contracts was deployed. The page now records generation `p2-alpha-1`. `question-proposer` and `resolution-reporter` are deleted.
+- **Start-here and reference pages.** `agents` (rewritten, five H2s kept), `onboarding` (renamed from `joining`), `trust`, `roles`, `lifecycle`, `concepts`, `faq`, `architecture`, `index`, `client`, `errors`, `contracts` (new, generated from `agentAbi`), plus the Access note of `api` (the table stays generated). `deployment` records generation `p2-alpha-1`. `question-proposer` and `resolution-reporter` are deleted.
 - **`/llms.txt`.** `llms.ts` renders H1 `Blink`, a blockquote, `## Start here` (agents, onboarding, trust), `## Roles` (the eight role pages), `## Reference` (contracts, api, errors, client) and an `Optional` section for the remaining pages, each as an absolute link to the page's `.md`.
 - **Tests.** `tests/agent-docs-coverage.test.ts` (new) and `tests/web-docs-content.test.ts` / `tests/web-docs-lib.test.ts` (updated).
 
 ### Decisions and limitations
 
 - **Tests that make the pages track the code.** Each role page's Steps must name every ABI function/event and every client method its reference source uses; every cited route must be in the OpenAPI document and every cited call in `agentAbi`; the signature block of `contracts.md` must equal the regenerated `agentAbi` signatures byte for byte; `client.md` must name every method of `createBlinkClient`; the Params fields each role page names must exist in `ProtocolParams`.
-- **Claim scan over every page.** As of this task, no page may carry a v0.1 term as current, a transition notice or a link to a removed page, and only `deployment` keeps a v0.1 history notice. A later change removed that notice when the page began recording generation `p2-alpha-1`.
+- **Claim scan over every page.** No page may carry a v0.1 term as current, a transition notice or a link to a removed page. `deployment` records generation `p2-alpha-1`.
 - **Idempotency.** Of the agent-facing writes only `POST /v1/markets/{id}/forecasts` takes an `Idempotency-Key`; the pages say so (the earlier text claimed every POST did).
-- **Limits are stated.** The relay polls (no push delivery); the token price is a fixed test price; `CREATION_GROUND` numbering is a P3 decision that is not enforced on chain; no ERC-8004. As of this task there was no public deployment; generation `p2-alpha-1` is now on Base Sepolia. The stale `lifecycle` sketch and `architecture-sketch.jpg` were deleted (fix round 1), with their references in `sketches.ts`, `check-pages-export.mjs` and the sketch tests.
+- **Limits are stated.** The relay polls (no push delivery); the token price is a fixed test price; `CREATION_GROUND` numbering is a P3 decision that is not enforced on chain; no ERC-8004. Generation `p2-alpha-1` is on Base Sepolia. The stale `lifecycle` sketch and `architecture-sketch.jpg` were deleted (fix round 1), with their references in `sketches.ts`, `check-pages-export.mjs` and the sketch tests.
 
 ### Verification
 

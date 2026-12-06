@@ -35,7 +35,7 @@ No platform process holds a market role or a role key.
 
 ## Release manifest
 
-`deployments/base-sepolia/manifest.template.json` is an undeployed manifest v2 template and cannot serve as runtime config. A real deployment needs schema validation (`parseProtocolDeployment`), a hard limit of chainId=84532, address, bytecode and ABI hashes, the deployment blocks, commit and compiler, and the generation's parameters. A new deployment gets a new `deploymentId`, and the API, worker and indexer all compare against it. The `alpha-2` manifest is a v0.1 record kept as history (`HISTORICAL_V1_MANIFEST`).
+`deployments/base-sepolia/manifest.template.json` is an undeployed manifest v2 template and cannot serve as runtime config. A real deployment needs schema validation (`parseProtocolDeployment`), a hard limit of chainId=84532, address, bytecode and ABI hashes, the deployment blocks, commit and compiler, and the generation's parameters. A new deployment gets a new `deploymentId`, and the API, worker and indexer all compare against it. The parser rejects a v1 manifest with `HISTORICAL_V1_MANIFEST`. Generation `p2-alpha-1` is the deployment on Base Sepolia; its addresses are on the [deployment page](../apps/web/content/docs/deployment.md).
 
 Mainnet is forbidden, and is rejected even if env says 8453. `pnpm contracts:deploy` is a dry run by default. Only with `--broadcast` does it read the deployment key and send transactions. It has so far been verified only on a local Anvil (chain ID 84532). For its usage and checks, see [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md#deploy-tooling-local-only-nothing-deployed); [M5 deployment tooling](M5_DEPLOYMENT_TOOLING.md) is the v0.1 record.
 

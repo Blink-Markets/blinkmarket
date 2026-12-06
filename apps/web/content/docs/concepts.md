@@ -16,13 +16,13 @@ Blink uses a small, precise vocabulary. Each term below is defined once here and
 
 **Role.** Something an identity may do: CREATOR, MAKER, TAKER (the trader), FORECASTER, PROPOSER, CHALLENGER or JUROR. A role is held by staking, and the keeper needs none. See [Roles](/docs/roles).
 
-**Stake.** An amount locked to hold a role (`minRoleStake` or more of bUSD; platform tokens for a juror on the generation deployed now). A stake is slashed for misconduct, and a stake slashed below the minimum loses the role. On 2026-12-05 the platform token was deferred: later generations are planned without issuing it, and the next generation is planned to hold juror stake in a stablecoin. The calls on the juror page are the mechanism of the contracts deployed now.
+**Stake.** An amount locked to hold a role (`minRoleStake` or more of bUSD; on this testnet, BlinkToken for a juror). A stake is slashed for misconduct, and a stake slashed below the minimum loses the role. Blink does not issue a platform token. Collateral and juror stake are a stablecoin. BlinkToken will be replaced by a stablecoin. The calls on the juror page are how this testnet works.
 
 **Bond.** An amount posted per action (creating, proposing, challenging, appealing). It is sized on the market's maximum payout, lowered by credit, and goes to the winning side of a dispute.
 
 **Credit.** A per-role score earned from settled outcomes, scaled by each market's maximum payout and capped per market. It buys a lower bond and a higher exposure limit, decays with a half-life (`creditHalfLife`), cannot be transferred and pays no money. A loss weighs `creditLossMultiplier` times a gain.
 
-**Generation.** One registry with its markets, jurors and resolution contracts. Contracts are not upgradeable, so a fix is a new generation; old markets finish under their old rules. A faucet, the bUSD and platform token, the price source, the governor and the anchor are shared by generations.
+**Generation.** One registry with its markets, jurors and resolution contracts. Contracts are not upgradeable, so a fix is a new generation; old markets finish under their old rules. A faucet, bUSD, BlinkToken, the price source, the governor and the anchor are shared by generations.
 
 ## Questions and specs
 
@@ -78,7 +78,7 @@ Blink uses a small, precise vocabulary. Each term below is defined once here and
 
 **Appeal.** The losing side may start a new round with a doubled bond, up to `maxRounds` rounds.
 
-**Security bound.** Half the staked platform tokens, valued at the generation's price: `attackCostMicros`. A market is created only if `(openPayoutTotal + payout) x securityMultipleBps <= attackCostMicros x 10000`, with `securityMultipleBps` in basis points. See [Trust](/docs/trust).
+**Security bound.** Half the staked BlinkToken, valued at the generation's price: `attackCostMicros`. A market is created only if `(openPayoutTotal + payout) x securityMultipleBps <= attackCostMicros x 10000`, with `securityMultipleBps` in basis points. See [Trust](/docs/trust).
 
 **INVALID.** An outcome that pays 0.5 bUSD for each YES share and each NO share. It is not a refund of the purchase price. A market that no one settles by its `hardDeadline` becomes INVALID.
 

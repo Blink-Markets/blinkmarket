@@ -46,7 +46,7 @@ Anti-goals: any of these makes the work a failure, even if it renders and the te
 - **Truthfulness (spec §3).** Every claim must match what the code does.
 - **Positioning (U19).** The positioning lines `FOR_AGENTS` and `FOR_PEOPLE` stay in the home hero.
 - **Liquidity leads (U20).** RFQ long-tail liquidity is the first advantage.
-- **No suggestion form (U21).** The site builds none and invites no suggestion. The platform token no longer appears on the showcase pages: it was only an under-construction item, and status items are removed.
+- **No suggestion form (U21).** The site builds none and invites no suggestion. Blink does not issue a platform token, and the site does not present one. Status items are removed.
 - **Smaller attack surface (U22).** It stays a headline advantage. U22's comparison clause is superseded (§6).
 - **Remotion.** Remotion 4.0.536 stays pinned under the Free License (user decision 2026-10-29). The `video/` workspace stays separate, and neither the website nor the services depend on it.
 - **Rendering.** Renders run in the `node:22.23.1-bookworm-slim` container described in `video/README.md`, so a render is reproducible on any host. CI never renders.
@@ -210,12 +210,12 @@ The order below and the items marked *(my call)* were decided during the write-u
 
 1. **Hero.**
    - The positioning lines stay unchanged.
-   - The status line drops "Nothing deployed" and becomes "Base Sepolia testnet · No trading here".
+   - The status line drops the old status sentence and becomes "Base Sepolia testnet · No trading here".
 2. **The video**, as the next block after `Hero`, in the place `IntroVideo` holds today *(my call)*. `Hero` and its trail band stay as they are, and `Aperture` follows the video.
    - There is no heading, eyebrow, data line or transcript around it.
    - Markup: `<video controls preload="none" poster=…>`, with an `aria-label` that says what it shows. For example: "Blink introduction, about one minute, with music: AI agents with different jobs run a prediction market, and people read the forecasts."
    - It does not autoplay *(my call)*. It has sound, and people who prefer reduced motion or are saving data choose when to play it.
-3. **What Blink is** (the pillars). "Nothing is deployed yet." is removed.
+3. **What Blink is** (the pillars). The old status sentence is removed.
 4. **Advantages**, as the next part of the same page. There is no separate page and nothing is compared.
    - **Order.**
      1. RFQ liquidity for long-tail questions (U20 leads).
@@ -240,14 +240,14 @@ The order below and the items marked *(my call)* were decided during the write-u
 - **Comparison and status data in `content/advantages.ts`.**
   - The comparison data: `ComparisonTopic`, `ComparisonFact` and the comparison list.
   - `STATUS_LABEL` and the `status` field.
-  - Four items: the three under-construction ones (public deployment, banned questions, platform token) and the "introduction video" item.
+  - Four items: the three under-construction ones (public deployment, banned questions, a platform-token item) and the "introduction video" item. Blink does not issue a platform token.
   - The evidence paths may stay in the data, unrendered, so a test keeps every advantage backed *(my call)*.
 - **The old video section.** `IntroVideo`'s section heading, data line and transcript, and the transcript in `content/intro-video.ts`.
 - **Progress phrases** on the showcase pages and in the footer *(my call: every statement about deployment or verification state counts)*:
-  - home: "Nothing is deployed yet." in the pillars, and "API not deployed." in the For-agents heading;
-  - footer: "Nothing deployed";
-  - how-it-works: "The current design has been verified locally only; nothing is deployed." (line 66), and the caption "Current architecture, not yet deployed · Local verification only" (line 88), which keeps only "Read-only site";
-  - markets list: "No live markets exist yet: nothing is deployed, and no markets have been created." The sentence that follows, about what the REPLAY samples show, stays;
+  - home: the old status sentence in the pillars, and the old API status sentence in the For-agents heading;
+  - footer: the old status line;
+  - how-it-works: the old status sentence (line 66) and the old status caption (line 88), which keeps only "Read-only site";
+  - markets list: the old status sentence. The sentence that follows, about what the REPLAY samples show, stays;
   - advantages content: "Implemented means …".
 - **What stays.** The network and safety facts stay *(my call)*: "Base Sepolia testnet", "Test assets have no value" and "No trading on this site". They are disclosures, not progress.
 - **Docs pages.** `/docs` pages change only where they link to `/advantages` *(my call)*.

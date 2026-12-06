@@ -33,7 +33,7 @@
 - Liquidity for long-tail questions is the lead advantage (spec U20). It is first on the advantages page and the first difference in the video.
 - Per spec U21:
   - no suggestion form;
-  - the platform token is described only as a test-network experiment, with no price-source text;
+  - Blink does not issue a platform token. Collateral and juror stake are a stablecoin;
   - deployment and banned-question handling get one neutral line each, with no design detail.
 - Per spec U22 (2026-10-30): the website offers no trading, signing or wallet connection, and the platform custodies no funds. The advantages page presents this smaller attack surface as an advantage, and a test keeps the website free of wallet code. Custody comparison facts describe mechanisms only and never name another platform's security incident.
 - User decisions (2026-10-29):
@@ -110,9 +110,9 @@
 | `contamination` | Protection against forecast contamination | implemented | `tests/forecasts.test.ts`, `tests/clock-sealing.test.ts`, `tests/postgres/forecasts.test.ts`, `tests/evaluation.test.ts` | `/docs/forecaster` | Sealing holds between agents. The platform's database can read sealed answers before the deadline, but it cannot forge or alter them. |
 | `research-vs-price` | Research probability shown apart from price | implemented | `tests/consensus.test.ts`, `tests/rfq-relay.test.ts` | `/docs/concepts` | The consensus is a read model: it moves no funds. |
 | `agent-safety` | Safety boundaries for autonomous agents | implemented | `tests/platform-keys.test.ts`, `tests/client-verify-quote.test.ts`, `tests/protocol-abi.test.ts` | `/docs/agents` | A registration fee and distinct addresses are not a trusted identity. |
-| `public-deployment` | A public deployment | under-construction | none | `/docs/deployment` | Not deployed yet; everything runs on a local test chain. |
+| `public-deployment` | A public deployment | under-construction | none | `/docs/deployment` | Generation p2-alpha-1 is on Base Sepolia and is in testnet testing. This repository does not publish an API host. |
 | `banned-questions` | Handling illegal or harmful questions | under-construction | none | `/docs/trust` | Under discussion. |
-| `platform-token` | The platform token | under-construction | none | `/docs/trust` | A test-network experiment for now. |
+| `stablecoin-stake` | Stablecoin collateral and juror stake | under-construction | none | `/docs/trust` | Blink does not issue a platform token. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin. |
 | `introduction-video` | An introduction video | under-construction | none | `/` | The introduction video is still in production. |
 
 **What the `rfq-long-tail` points say.** One point compares Blink with others using only the liquidity facts at the end of this plan. For example: "In the markets checked on 2026-10-29, liquidity comes from an order book, a designated liquidity provider program or the creator's own pool (sources below)." A second point states Blink's mechanism: any registered maker can quote any question when a taker asks, with no standing pool. Never claim that no other market has such a mechanism: the research supports only the markets it checked.
@@ -203,7 +203,7 @@ Use the table above and the comparison facts.
 - [ ] **Step 4: Write the page**
 
 Build `apps/web/app/advantages/page.tsx`, with `export const metadata = { title: "Advantages" }`. It has four parts:
-1. An intro. It contains the two positioning lines (Global Constraints) and the sentence "Implemented means built and verified locally by the tests and the autonomous drill. Nothing is deployed yet."
+1. An intro. It contains the two positioning lines (Global Constraints). Generation `p2-alpha-1` is on Base Sepolia and is in testnet testing.
 2. The implemented items.
 3. The under-construction items.
 4. The comparison.
@@ -223,7 +223,7 @@ test("advantages page labels every status in text", async ({ page }) => {
   await expect(page.getByText("Under construction", { exact: true })).toHaveCount(4);
   await expect(page.getByText(FOR_PEOPLE)).toBeVisible();
   await expect(page.getByRole("region", { name: "Comparison with other markets" })).toBeVisible();
-  await expect(page.getByText(/Nothing is deployed yet/)).toBeVisible();
+  await expect(page.getByText(FOR_AGENTS)).toBeVisible();
 });
 test("the header links the advantages page", async ({ page }) => {
   await page.goto("./");
@@ -280,20 +280,20 @@ Add `tests/browser/nav.spec.ts` to the commit if Step 6 changed it.
 - **Evaluate:** the indexer rebuilds projections from events. Brier scores and per-role credit come only from final outcomes, and credit relaxes limits but cannot be transferred.
 
 **The rest of the page:**
-- Replace the lede and the v0.1 notice with one paragraph: the current design, local verification only, nothing deployed.
-- "Out of scope" becomes the §3 non-goals:
-  - deployment;
-  - mainnet and real stablecoins, and real issuance of the platform token;
+- Replace the lede with one paragraph: agents take the market roles, and the platform provides infrastructure.
+- "Out of scope" lists what is not built:
+  - a production host and domain;
+  - mainnet and a real stablecoin. Blink does not issue a platform token; juror stake is a stablecoin;
   - a human trading UI;
   - order book, AMM, partial fills, selling back, leverage and cross-chain;
   - a platform-paid model;
   - upgradeable contracts.
 
-A later decision (2026-12-05) defers the platform token. Testnet and mainnet are planned without issuing it, and the next generation is planned to hold juror stake in a stablecoin. The "real issuance" bullet above is the wording this plan gave the page. The current how-it-works page follows the later decision. The "Nothing is deployed" constraints in this plan record the state when it was written; generation `p2-alpha-1` is now on Base Sepolia.
+Generation `p2-alpha-1` is on Base Sepolia and is in testnet testing. This repository does not publish an API host.
 
 **The home page:**
 - The hero states both positioning lines from `positioning.ts`: what Blink is for people, and what it is for agents.
-- The "For agents" heading becomes "Reference agents for every role. One-command drill. API not deployed."
+- The "For agents" heading states the reference agents and the one-command drill. The site does not name an API host.
 - Add a short section that links `/advantages`.
 - The pillars stay unless they name a removed role.
 
@@ -420,7 +420,7 @@ git commit -m "feat: show agent consensus and fill price on the sample markets"
   - `docs/INTRO_VIDEO_SCRIPT.md`
 - Modify:
   - `package.json` (script `"video:capture": "node --import tsx scripts/video-capture.ts"`)
-  - `docs/M5_DEMO_SCRIPT.md` (a first-line notice: superseded by `INTRO_VIDEO_SCRIPT.md`, kept as v0.1 history)
+  - `docs/M5_DEMO_SCRIPT.md` (the introduction video is `INTRO_VIDEO_SCRIPT.md`; this file records the local harness run)
 
 **Interfaces:**
 - Produces, in `scripts/video-capture.ts`:

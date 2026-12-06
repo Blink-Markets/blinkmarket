@@ -26,7 +26,7 @@ This is the data model after P2, derived from migrations 0001–0034 (there is n
 | markets | protocol_deployments | the verified manifest v2 of a generation; immutable (trigger); `blink_deployment_admin` writes |
 | operations | jobs, outbox | dedupe_key, type, attempt, next_run_at, lease_until, lease_owner, last_error; the worker registry holds only `forecast.schedule`, `evaluation.score`, `alert.deliver`, `alert.evaluate` and `operations.prune` |
 | operations | idempotency_records, audit_log, alert_episodes | UNIQUE(operator, endpoint, key) with payload_hash; append-only audit; one alert episode per condition |
-| markets | deployments, deployment_checks | v0.1 deployment registry, retained because migrations are append-only (`alpha-2` is a v0.1 record). The v2 record is `protocol_deployments` |
+| markets | deployments, deployment_checks | Deployment registry retained because migrations are append-only. The current record is `protocol_deployments` |
 
 Runtime roles in the migrations: `blink_api`, `blink_worker`, `blink_indexer` and `blink_deployment_admin`, plus the group roles. The retired roles `blink_identity_admin`, `blink_evidence_admin` and `blink_forecast_admin` were dropped by 0028, 0030 and 0033.
 
