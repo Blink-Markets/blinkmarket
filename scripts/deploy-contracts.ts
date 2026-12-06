@@ -15,6 +15,7 @@ import {
   type ProtocolDeployment,
 } from "../packages/schemas/src/index.js";
 import {
+  assertDeployerTreasurySeparation,
   assertProtocolDeployChain,
   deployProtocol,
   planProtocolDeployment,
@@ -25,7 +26,7 @@ import { verifyProtocolDeployment } from "../packages/adapters/src/deployment-ve
 // Dry run by default. Only --broadcast reads DEPLOYER_PRIVATE_KEY and sends transactions, and
 // only on Anvil (31337) or Base Sepolia (84532): assertProtocolDeployChain refuses every other chain.
 const usage =
-  "Usage: DEPLOY_RPC_URL=<url> pnpm contracts:deploy -- --params alpha|base-sepolia --treasury <addr> --deployment-id <id> [--shared-from <manifest>] [--previous-registry <addr>] [--deployer <addr>] [--out <file>] [--allow-dirty] [--broadcast]";
+  "Usage: DEPLOY_RPC_URL=<url> pnpm contracts:deploy -- --params alpha|base-sepolia --treasury <addr> --deployment-id <id> [--shared-from <manifest>] [--previous-registry <addr>] [--deployer <addr>] [--out <file>] [--allow-dirty] [--allow-shared-treasury] [--broadcast]";
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const paramsByName = {
   alpha: presets.alpha,
@@ -63,6 +64,7 @@ try {
     options: {
       broadcast: { type: "boolean" },
       "allow-dirty": { type: "boolean" },
+      "allow-shared-treasury": { type: "boolean" },
       out: { type: "string" },
       deployer: { type: "string" },
       params: { type: "string" },
@@ -119,6 +121,12 @@ try {
   const deployer = (account?.address ?? values.deployer) as Address | undefined;
   if (!deployer)
     throw new Error("DEPLOYER_REQUIRED: dry run needs --deployer <addr>");
+  // Before the plan, so a refused run sends nothing: one key must not deploy and hold the treasury.
+  assertDeployerTreasurySeparation({
+    deployer,
+    treasury: values.treasury,
+    allowSharedTreasury: values["allow-shared-treasury"] === true,
+  });
   const plan = planProtocolDeployment({
     deployer,
     nonce: await client.getTransactionCount({

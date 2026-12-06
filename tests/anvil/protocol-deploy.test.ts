@@ -869,6 +869,46 @@ test("CLI reports an invalid key with a fixed message and a deployer that does n
   }
 });
 
+test("CLI refuses a shared deployer and treasury unless --allow-shared-treasury is passed", async () => {
+  const head = await client.getBlockNumber();
+  const treasuryNonce = await nonceOf(treasury);
+  // --deployer equal to --treasury, in another letter case: refused before the plan is printed.
+  const dry = cli({ DEPLOY_RPC_URL: anvil.url }, [
+    "--deployment-id",
+    "shared-dry",
+    "--deployer",
+    treasury.toLowerCase(),
+  ]);
+  assert.notEqual(dry.status, 0);
+  assert.match(dry.stderr, /SHARED_DEPLOYER_TREASURY/);
+  assert.equal(dry.stdout, "");
+
+  const allowed = cli({ DEPLOY_RPC_URL: anvil.url }, [
+    "--deployment-id",
+    "shared-dry",
+    "--deployer",
+    treasury,
+    "--allow-shared-treasury",
+  ]);
+  assert.equal(allowed.status, 0, allowed.output);
+  const printed = JSON.parse(allowed.stdout);
+  assert.equal(printed.mode, "DRY_RUN");
+  assert.equal(printed.plan.deployer, treasury);
+  assert.equal(printed.plan.transactions.length, 8);
+
+  // --broadcast with a key that derives to the treasury: refused before any transaction.
+  const treasuryKey = bytesToHex(anvil.accounts.maker.getHdKey().privateKey!);
+  const broadcast = cli(
+    { DEPLOY_RPC_URL: anvil.url, DEPLOYER_PRIVATE_KEY: treasuryKey },
+    ["--deployment-id", "shared-broadcast", "--broadcast"],
+  );
+  assert.notEqual(broadcast.status, 0);
+  assert.match(broadcast.stderr, /SHARED_DEPLOYER_TREASURY/);
+  assert.ok(!broadcast.output.includes(treasuryKey.slice(2)));
+  assert.equal(await nonceOf(treasury), treasuryNonce);
+  assert.equal(await client.getBlockNumber(), head);
+});
+
 function execGitHead() {
   return spawnSync("git", ["rev-parse", "HEAD"], {
     cwd: repoRoot,
