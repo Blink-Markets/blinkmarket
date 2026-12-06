@@ -29,6 +29,7 @@ const KEY_FILES = [
   "docs/deployment/index.html",
   "docs/deployment.md",
   "deployments/base-sepolia/alpha-2.manifest.json",
+  "deployments/base-sepolia/p2-alpha-1.manifest.json",
   "llms.txt",
   "footer-landscape.svg",
   "footer-stars.svg",
