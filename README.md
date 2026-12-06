@@ -150,7 +150,7 @@ Internal documents in `docs/` are written in English.
 
 ## Contributing
 
-Issues and pull requests are limited to collaborators. Everyone can read the code, the [docs](https://blinkmarket.xyz/docs/) and existing discussions.
+Issues and pull requests are limited to collaborators. Everyone can read the code, the [docs](https://blinkmarket.xyz/docs/) and existing discussions. Collaborators: every change goes through a pull request; see [CONTRIBUTING.md](CONTRIBUTING.md) for the flow, the checks and the review rules.
 
 ## License
 

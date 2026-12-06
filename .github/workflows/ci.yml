@@ -1,22 +1,74 @@
 name: Blink checks
-# Planning and progress notes and the agent instructions (AGENTS.md) do not trigger a run, so
-# they do not deploy Pages either: pages.yml deploys only after a green push run of this workflow
-# on main. Docs that tests or the web build read (INTRO_VIDEO_SCRIPT,
-# DEPLOYMENT_RUNBOOK, the READMEs, ...) still do. The autonomous drill runs nightly in
-# autonomous.yml, because it waits on real market and dispute windows (~18 minutes).
+# This workflow is the required status check for pull requests into main (see CONTRIBUTING.md).
+# A required check that never reports blocks a pull request forever, and a workflow skipped by
+# paths-ignore never reports. So pull requests always start this workflow, the first job
+# (changes) decides whether the pull request touches anything outside the documentation and
+# ownership paths listed in its script, every other job skips when it says no, and the last job
+# (ci-ok) always runs and is the one check to require: it passes when every job it needs
+# passed or was skipped, and fails when any failed or was cancelled.
+# Pushes run only on main, because every change arrives through a pull request: a topic branch
+# is checked once, by its pull request, not twice. Pushes to main keep their paths-ignore:
+# planning and progress notes, the agent instructions (AGENTS.md) and the contribution files
+# do not trigger a run, so they do not deploy Pages either: pages.yml deploys only after a
+# green push run of this workflow on main. Docs that tests or the web build read
+# (INTRO_VIDEO_SCRIPT, DEPLOYMENT_RUNBOOK, the READMEs, ...) still do. The autonomous drill runs
+# nightly in autonomous.yml, because it waits on real market and dispute windows (~18 minutes).
 on:
   push:
-    paths-ignore: ["docs/superpowers/**", "docs/*_PROGRESS.md", "docs/ROADMAP.md", "AGENTS.md"]
+    branches: [main]
+    paths-ignore:
+      - "docs/superpowers/**"
+      - "docs/*_PROGRESS.md"
+      - "docs/ROADMAP.md"
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"
+      - ".github/CODEOWNERS"
+      - ".github/pull_request_template.md"
   pull_request:
-    paths-ignore: ["docs/superpowers/**", "docs/*_PROGRESS.md", "docs/ROADMAP.md", "AGENTS.md"]
 permissions:
   contents: read
-# A newer push to the same branch cancels the older run there; other branches keep theirs.
+# A newer push to the same branch or pull request cancels the older run there; others keep theirs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge base of the pull request is needed for the three-dot diff.
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # code=false only when a pull request touches nothing but the paths below: the same
+        # paths the push trigger ignores, plus the contribution files. Any other event keeps the
+        # full run on, and a failed diff fails this job, so ci-ok fails too.
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ignored='^(docs/superpowers/.*|docs/[^/]*_PROGRESS\.md|docs/ROADMAP\.md|AGENTS\.md|CONTRIBUTING\.md|\.github/CODEOWNERS|\.github/pull_request_template\.md)$'
+          files=$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA")
+          echo "Changed paths:"
+          printf '%s\n' "$files"
+          outside=$(printf '%s\n' "$files" | grep -v -E "$ignored" | grep -v '^$' || true)
+          if [ -n "$outside" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
   check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # Typechecks, contract sizes, the unit tests (about 6 minutes), boundaries and the builds.
     timeout-minutes: 20
@@ -28,6 +80,8 @@ jobs:
       - run: pnpm build:services
       - run: pnpm test:service-build
   q13-invariants:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # The Q13 mechanism model's random scenarios: 10^4 seeded scenarios with every invariant checked
     # on the integer and the exact engine, about five minutes. The command exits 1 on an invariant
@@ -38,6 +92,8 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm q13:invariants -- --scenarios 10000 --seed 1
   postgres:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # The PostgreSQL suites and the restore drill, about two minutes.
     timeout-minutes: 15
@@ -64,6 +120,8 @@ jobs:
       - run: pnpm test:postgres
       - run: pnpm drill:restore:test
   alpha-local:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # The infrastructure-only local alpha: real API, indexer and worker against PostgreSQL and
     # Anvil, about five and a half minutes in real time.
@@ -89,6 +147,8 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm alpha:local
   contracts:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # Forge unit and invariant suites, the Anvil suites and the two invariant seeds. They need
     # neither PostgreSQL nor the web build. 20 minutes covers a loaded runner several times over.
@@ -102,6 +162,8 @@ jobs:
       - run: pnpm test:anvil
       - run: pnpm test:contracts:seeds
   browsers:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # Usually 3-4 minutes with the browser cache; one hung run took 51 minutes on GitHub's
     # 6-hour default. 20 minutes still covers a cold browser install.
@@ -139,3 +201,22 @@ jobs:
             tests/browser/playwright-report
             tests/browser/test-results
           retention-days: 7
+  ci-ok:
+    # The one check to require on main. It always runs, even when a job it needs failed or was
+    # skipped, and a skipped job counts as passed.
+    if: always()
+    needs: [changes, check, q13-invariants, postgres, alpha-local, contracts, browsers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: verdict
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $NEEDS_RESULTS"
+          for result in $NEEDS_RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "A needed job ended as $result."; exit 1 ;;
+            esac
+          done

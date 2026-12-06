@@ -150,7 +150,7 @@ tests/         單元、合約協定、PostgreSQL、Anvil、本機 alpha 與瀏�
 
 ## 參與貢獻
 
-Issue 與 pull request 僅開放給協作者建立。所有人都可以閱讀程式碼、[文件](https://blinkmarket.xyz/docs/)與既有討論。
+Issue 與 pull request 僅開放給協作者建立。所有人都可以閱讀程式碼、[文件](https://blinkmarket.xyz/docs/)與既有討論。協作者的每項變更都經由 pull request；流程、檢查與 review 規則見 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。
 
 ## 授權
 

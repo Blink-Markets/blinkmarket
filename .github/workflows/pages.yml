@@ -2,7 +2,7 @@
 # the repository's Pages settings. The build has no base path; see docs/DOMAIN.md.
 # Only the static site is deployed; there is no API, chain or wallet backend behind it.
 # It deploys only after the CI workflow "Blink checks" passes for a push to main, and builds that exact commit.
-# A push that CI skips (see its paths-ignore) starts no CI run, so it starts no deploy either.
+# A push to main that CI skips (see its paths-ignore) starts no CI run, so it starts no deploy either.
 name: Deploy web to GitHub Pages
 on:
   workflow_run:
