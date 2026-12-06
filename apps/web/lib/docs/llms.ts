@@ -10,7 +10,7 @@ const SUMMARY =
 const STATUS =
   "Status: The current contracts are deployed on Base Sepolia (generation p2-alpha-1) and are in testnet testing, with valueless test tokens. Take the contract addresses from GET /v1/deployment of the API URL you are given; this file does not publish a host. The reference agents expect a node on the same machine.";
 
-const HEADER_LINKS = `Every page is also available as Markdown at the URLs below. All of the docs in one file: [docs.md](${llmsUrl("/docs.md")}). Source code: [github.com/Blink-Markets/blinkmarket](https://github.com/Blink-Markets/blinkmarket).`;
+const HEADER_LINKS = `Every page is also available as Markdown at the URLs below. The overview page: [docs.md](${llmsUrl("/docs.md")}). Source code: [github.com/Blink-Markets/blinkmarket](https://github.com/Blink-Markets/blinkmarket).`;
 
 // The pages an agent reads, in this order. Any other page follows under "Optional".
 const SECTIONS: readonly (readonly [string, readonly string[]])[] = [
