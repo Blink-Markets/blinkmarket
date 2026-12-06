@@ -92,10 +92,11 @@ API / Worker / Indexer ──RPC──> Base Sepolia (84532)      Agent ──si
 
    Deployer and treasury are separate for every new generation. `pnpm contracts:deploy` refuses a shared
    deployer and treasury unless `--allow-shared-treasury` is passed. The deployer is a dedicated gas-only
-   EOA: it holds only the gas for the deployment, and its key is removed from the EC2 host after the
-   broadcast. The treasury is a multisig (for example a Safe). `p2-alpha-1` shares one EOA for both, and
-   its treasury is immutable in `BlinkRegistry` and `BlinkJurors`, so the separation starts with the next
-   generation (see [Operations](OPERATIONS.md)).
+   EOA: it holds only the gas for the deployment, is used only for the broadcast from an operator
+   machine, and is never mounted on any service host (including the EC2 host). The treasury is a
+   multisig (for example a Safe). `p2-alpha-1` shares one EOA for both, and its treasury is immutable
+   in `BlinkRegistry` and `BlinkJurors`, so the separation starts with the next generation (see
+   [Operations](OPERATIONS.md)).
 3. **RDS and DB logins.** `aws rds create-db-instance` with engine postgres 17, `db.t4g.micro`, 20 GB
    gp3, `--manage-master-user-password`, `--no-publicly-accessible`, 7-day backups, security group
    open only to the EC2 security group on 5432. From the EC2 host:
@@ -164,9 +165,10 @@ API / Worker / Indexer ──RPC──> Base Sepolia (84532)      Agent ──si
   backups 7 days; daily EBS snapshots of the content volume (Data Lifecycle Manager). Rehearse one
   restore from an RDS snapshot, then `pnpm chain:rebuild`.
 - Out of band, keep a copy of the canonical deployment manifest in private, versioned object storage
-  such as S3. Keep there too any offline, encrypted backup of an operator key, which is removed from
-  the EC2 host after the broadcast. This is an operator backup only: no runtime container reads from
-  S3, and the API still serves specs from the local content directory.
+  such as S3. Keep there too any offline, encrypted backup of an operator key, which is used only for
+  the broadcast from an operator machine, never mounted on any service host (including the EC2 host).
+  This is an operator backup only: no runtime container reads from S3, and the API still serves specs
+  from the local content directory.
 
 ## Known risks (not yet tested)
 
