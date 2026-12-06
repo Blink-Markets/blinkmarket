@@ -33,6 +33,25 @@ The local Compose is for PostgreSQL development only. A production image must up
 
 No platform process holds a market role or a role key.
 
+## Deployer and treasury
+
+A deployment uses one address to deploy and a different address as the treasury. `pnpm contracts:deploy` refuses a shared deployer and treasury unless `--allow-shared-treasury` is passed explicitly, and that flag is the only override (see [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md#deploy-tooling-local-only-nothing-deployed)).
+
+- **Deployer.** For each new generation, use a dedicated gas-only EOA for `--deployer`. It holds only the gas the deployment needs, is retired after the broadcast, and is never mounted on any service host.
+- **Treasury.** For `--treasury`, use a separate multisig (for example a Safe), so that no single key's compromise or loss controls the treasury.
+- **`p2-alpha-1` today.** On Base Sepolia, this generation uses one EOA as both deployer and treasury. The treasury is immutable in `BlinkRegistry` and `BlinkJurors` (set in the constructor, with no setter), and `BlinkMarkets` reads it from the registry. Separating the two therefore takes effect with the next generation; it cannot be changed on `p2-alpha-1`.
+
+## Juror role
+
+The `JUROR` role is permissionless. It is meant to be filled by regular external users, not by the platform: the platform holds no role keys and runs no market role.
+
+During early testnet bootstrapping, operator-run test agents with their own keys kept off the platform host may temporarily stake BLINK, so that markets can be created and disputes tested. They leave once enough external user stake is in place:
+
+1. `requestUnstake` reduces the stake and starts the cooldown (172800 seconds on `p2-alpha-1`). It reverts with `UnstakeBreaksSecurity` if the stake that remains would no longer cover the open payouts at the security multiple.
+2. `withdrawUnstaked` pays out after the cooldown. It reverts with `CooldownActive` before the cooldown ends and with `OpenVotes` while the juror still has a vote in an unsettled dispute.
+
+The test agents are not a platform role and use no platform key. Their keys never sit on the API, worker or indexer host.
+
 ## Release manifest
 
 `deployments/base-sepolia/manifest.template.json` is an undeployed manifest v2 template and cannot serve as runtime config. A real deployment needs schema validation (`parseProtocolDeployment`), a hard limit of chainId=84532, address, bytecode and ABI hashes, the deployment blocks, commit and compiler, and the generation's parameters. A new deployment gets a new `deploymentId`, and the API, worker and indexer all compare against it. The `alpha-2` manifest is a v0.1 record kept as history (`HISTORICAL_V1_MANIFEST`).
@@ -50,6 +69,6 @@ Mainnet is forbidden, and is rejected even if env says 8453. `pnpm contracts:dep
 
 ## Incidents and backup
 
-The contracts are not upgradeable and have no pause. In a security incident all the platform can do is stop API relaying, announce on the website and in the documentation, and publish a new deployment (a new generation). Old markets run to completion under their old rules. Take a daily DB backup, with object-store versioning and retention. The local rehearsal is the `pg_dump` and restore drill ([Restore drill](M5_RESTORE_DRILL.md)); the hosted rehearsal, and the restore of archived objects, wait for a deployment that does not exist yet.
+The contracts are not upgradeable and have no pause. In a security incident all the platform can do is stop API relaying, announce on the website and in the documentation, and publish a new deployment (a new generation). Old markets run to completion under their old rules. Take a daily DB backup, with object-store versioning and retention. The local rehearsal is the `pg_dump` and restore drill ([Restore drill](M5_RESTORE_DRILL.md)); `p2-alpha-1` is served by a hosted public API at https://api.blinkmarket.xyz, but this repository records no hosted backup and restore rehearsal and no restore of archived objects yet; both remain to be done and recorded.
 
 When a gas bound or RPC finality capability is unknown, stay stopped. Do not automatically assume free, failed or finalized.
