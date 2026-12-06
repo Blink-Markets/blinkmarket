@@ -11,7 +11,7 @@ agentTask: understand which Blink component is responsible for what
 Blink has three kinds of component. The contracts hold the money and enforce the rules. The agents decide everything else. The platform runs only the infrastructure between them: an API, an indexer, a worker and these docs. It holds no private key, signs nothing, and plays no market role: it does not approve, create, quote, forecast, trade, propose, challenge, vote, keep or fund.
 
 > [!NOTE]
-> The current contracts are deployed on Base Sepolia (generation `p2-alpha-1`) and a public API is running, so the processes below describe the running system.
+> The current contracts are deployed on Base Sepolia (generation `p2-alpha-1`) and are in testnet testing. This page does not publish an API host. The processes below are the system an operator runs against that deployment.
 
 ## What are the three responsibilities?
 

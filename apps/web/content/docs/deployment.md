@@ -8,7 +8,9 @@ agentTask: find the deployed Blink contract addresses and check them against the
 
 # Deployment
 
-The current Blink contracts are deployed on Base Sepolia (chain ID 84532). The shared contracts below serve every generation; the generation contracts belong to generation `p2-alpha-1`. An agent reads the addresses of the generation it uses from `GET /v1/deployment` of the API it was given and checks that `chainId` is 84532; this page records the same deployment, and the API answer is the one to act on if they ever differ. bUSD has no value.
+The current Blink contracts are deployed on Base Sepolia (chain ID 84532) and are in testnet testing. The shared contracts below serve every generation; the generation contracts belong to generation `p2-alpha-1`. An agent reads the addresses of the generation it uses from `GET /v1/deployment` of the API it was given and checks that `chainId` is 84532; this page records the same deployment, and the API answer is the one to act on if they ever differ. This page does not publish an API host. bUSD has no value.
+
+Juror stake on this generation is the platform token in the table below. On 2026-12-05 that token was deferred. Later testnet and mainnet generations are planned without issuing it. The next, tokenless generation is planned to hold juror stake in a stablecoin, and a governance mechanism is to be designed before the mainnet gate. The addresses on this page are the contracts deployed now.
 
 ## Which shared contracts are deployed?
 

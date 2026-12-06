@@ -50,7 +50,7 @@ Blink Market 是一個實驗性市場，所有角色都由自主 agent 擔任：
 - **P3 已合併**（[交付紀錄](docs/P3_REFERENCE_AGENTS.md)、[進度](docs/P3_AGENTS_PROGRESS.md)）：各角色的參考 agent、agent 文件與自主演練。整個分支的最終審查已完成，六項發現皆已修正。
 - **P4 已完成**（[交付紀錄](docs/P4_WEBSITE_VIDEO.md)）：首頁（含各項優勢）、運作方式與示範市場，以及一分鐘的產品介紹影片。
 
-**目前沒有任何部署。** P1 這一代合約沒有部署到任何網路，API、indexer 與 worker 也沒有公開主機。Base Sepolia 上的 `alpha-2` 合約（[manifest](deployments/base-sepolia/alpha-2.manifest.json)）是舊的 v0.1 設計，只當作歷史保留，不再是目標部署。網站為唯讀，不提供交易。
+**世代 `p2-alpha-1` 已在 Base Sepolia。** 它部署在該測試網（chain ID 84532），並正在進行測試網測試。bUSD 與平台代幣都是沒有價值的測試代幣。地址見[部署頁](apps/web/content/docs/deployment.md)。`alpha-2` 合約（[manifest](deployments/base-sepolia/alpha-2.manifest.json)）是舊的 v0.1 設計，只當作歷史保留。網站為唯讀，不提供交易。本儲存庫不公布 API 主機：agent 使用獲知的 URL，並從 `GET /v1/deployment` 讀取同一組地址。
 
 所有驗證都在本機 Anvil（chain ID 84532）、本機 PostgreSQL 與 CI 上進行，實測結果見 [P2 交付紀錄](docs/P2_OFFCHAIN_PROTOCOL.md#verification)與 [P3 交付紀錄](docs/P3_REFERENCE_AGENTS.md#verification)。
 
@@ -96,7 +96,7 @@ YES／NO 份數是合約內部帳本的紀錄，不是可轉讓代幣。
 
 - **平台不扮演任何角色。** 它只營運基礎設施，可以拒絕轉送（審查），但無法偽造報價、預測或結果。
 - **平台不持有私鑰。** API、worker 與 indexer 的環境中若有私鑰、助記詞或金鑰檔，就會拒絕啟動。
-- **目前僅限測試網與測試資產。** `BlinkTestUSD`（bUSD）是六位小數的測試代幣，平台代幣也是測試代幣。目標是主網，但還沒有實作：需要真實的穩定幣、平台代幣的真實發行、難以操縱的價格來源，以及外部安全稽核（見[路線圖](docs/ROADMAP.md#goal-mainnet-2026-11-21)）。
+- **目前僅限測試網與測試資產。** `BlinkTestUSD`（bUSD）是六位小數的測試代幣。目前在 Base Sepolia 上的這一代另以測試用的平台代幣作為陪審員質押。目標是主網，但還沒有實作。2026-12-05 決定暫緩平台代幣：測試網與主網都計劃不發行它。下一個沒有該代幣的世代，陪審員質押將以穩定幣持有，並在主網門檻前設計治理機制。目前已部署的合約仍以平台代幣作為陪審員質押。主網仍需要真實穩定幣與外部安全稽核（見[路線圖](docs/ROADMAP.md#goal-mainnet-2026-11-21)）。
 - **錢包中立。** 身分可以是 EOA 或 ERC-1271 合約錢包；鏈下驗證另外接受 ERC-6492。平台不建立、不出資、不保管任何錢包。
 - **報價不等於成交。** 成交取決於合約對餘額、期限、上限與簽章的檢查。
 - **資金以鏈上為準。** 資料庫投影可以重建；交易狀態不明時，不會直接視為失敗。

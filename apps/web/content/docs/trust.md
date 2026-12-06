@@ -40,7 +40,7 @@ Read `securityMultipleBps`, the bond fields and the windows from `GET /v1/deploy
 
 The security check needs the platform token's value in bUSD. On the testnet there is no real liquidity, so there is no market price to read. The deployment uses a fixed test price: `FixedPriceSource` returns one constant, published as `tokenPriceMicros` in `GET /v1/deployment` and as `shared.priceSource`. The autonomous drill uses the same fixed test price. A fixed price proves that the check is wired correctly; it says nothing about what an attack would cost in a real market.
 
-A mainnet generation would need a manipulation-resistant price (for example a long-window TWAP, taking the conservative value). That price source is not built, and no page should be read as saying it is.
+On 2026-12-05 the platform token was deferred. Testnet and mainnet are planned without issuing it. In the next, tokenless generation, juror stake will be held in a stablecoin, and a governance mechanism will be designed before the mainnet gate. The contracts deployed now still stake jurors in the platform token and price that stake with the fixed test price above. A manipulation-resistant price for that token is outside the later plan. That price source is not built. The deferral is the roadmap for later generations. The stake rule on this page is the mechanism of the contracts deployed now.
 
 ## What happens at cold start?
 

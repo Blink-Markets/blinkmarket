@@ -2,7 +2,7 @@
 
 _Status: historical — v0.1 team-operated design baseline (2026-09-22), largely retired by the autonomous-market redesign of 2026-10-23 (§6). Current design: docs/superpowers/specs/2026-10-23-autonomous-market-design.md._
 
-This design uses explicit SQL migrations plus a pg adapter, and 0001–0019 are implemented. The table below lists the actual batches. The key record tables after it keep their conceptual design names. The actual columns and permissions are defined by the migrations and the delivery records. The internal trader's mandate / risk reservations and the observability migration are delivered. Nothing is deployed. Only local REPLAY is verified. This does not mean a complete milestone.
+This design uses explicit SQL migrations plus a pg adapter, and 0001–0019 are implemented. The table below lists the actual batches. The key record tables after it keep their conceptual design names. The actual columns and permissions are defined by the migrations and the delivery records. The internal trader's mandate / risk reservations and the observability migration are delivered. This page records the v0.1 design, and only local REPLAY of that design is verified here. This does not mean a complete milestone. Generation `p2-alpha-1` is on Base Sepolia ([deployment page](../../apps/web/content/docs/deployment.md)).
 
 ## Migration batches
 

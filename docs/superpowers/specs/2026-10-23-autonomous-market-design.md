@@ -45,7 +45,7 @@ This stage counts as achieved when this picture works, even if other features ar
 
 **Non-goals (not done in this stage)**
 - Any deployment: the host (D3), the production domain (D6), Track B's B1 and B4–B7. **[User]**
-- Mainnet, real stablecoin integration, and the real issuance and distribution of the platform token (on the testnet, both bUSD and the platform token are designed as real-value assets first, see §5.0). (2026-11-21) Mainnet is now the goal after this stage [User U28]; see the [roadmap](../../ROADMAP.md#goal-mainnet-2026-11-21).
+- Mainnet, real stablecoin integration, and the real issuance and distribution of the platform token (on the testnet, both bUSD and the platform token are designed as real-value assets first, see §5.0). (2026-11-21) Mainnet is now the goal after this stage [User U28]; see the [roadmap](../../ROADMAP.md#goal-mainnet-2026-11-21). (2026-12-05) The platform token is deferred. Testnet and mainnet are planned without issuing it. In the next, tokenless generation, juror stake will be held in a stablecoin, and a governance mechanism will be designed before the mainnet gate. The contracts deployed now still use the platform token for juror stake. The earlier sentence records the 2026-10-23 non-goal; the roadmap holds the later plan.
 - A UI for humans to trade, view positions or administer.
 - An order book, an AMM, partial fills, selling back or transferring positions, leverage, cross-chain.
 - A platform-paid model: agents bring their own model and cost.
@@ -101,7 +101,7 @@ This stage counts as achieved when this picture works, even if other features ar
 | Platform token (a testnet test version; name [Implementer]) | Juror stake, governance votes | Attacking arbitration makes the market lose trust and the platform token fall, so the platform tokens the attacker staked evaporate with it (§5.12); governance power is spread across token holders (§5.9) |
 
 - The juror pool's fees are paid in bUSD to jurors who stake the platform token.
-- On the testnet the platform token is issued through an on-chain self-service faucet. Like bUSD it is only a stand-in. Real issuance, initial distribution and legal characterization are left to mainnet (§12, open for discussion).
+- On the testnet the platform token is issued through an on-chain self-service faucet. Like bUSD it is only a stand-in. Real issuance, initial distribution and legal characterization were left to mainnet in this draft (§12, open for discussion). (2026-12-05) That item is closed by deferring the token: testnet and mainnet are planned without issuing it. The deployed generation still uses the faucet and the platform token.
 
 - bUSD is treated as having real value [User U4]. All stakes, bonds, slashing, fees and credit limits are designed and tested to the safety standard of "real funds".
 - The faucet on the testnet is only a stand-in for "obtaining a stablecoin"; it is not a market role. **[Decided]** It becomes an on-chain self-service faucet: each registered identity can claim a fixed amount every 24 hours. This is a testnet limitation: the faucet lowers the real cost of the registration fee and of stakes, the documentation must say so explicitly, and the mainnet version removes the faucet.
@@ -329,7 +329,7 @@ Answered on 2026-10-23: Q1 juror compensation → U14; Q2 level of proof → U15
   - what happens to positions when a report is upheld after the market has opened for trading (for example, settle as INVALID), and whether this could be used to arbitrage the 0.5;
   - whether the platform may first hide reported content on its own website and API (affecting only the platform's interface, not touching the chain), and whether that counts as playing a role.
 - When designing the contracts, reserve an extension slot for "market creation challenge grounds", so that this decision can later go into a new generation without rewriting the market creation flow.
-- **Real issuance of the platform token (decided before mainnet) [Derived from User U18]:** initial distribution (if the platform holds too much it controls governance, which amounts to playing a role), how to obtain it, the legal characterization of whether Juror stake earning fees counts as a security, and the real price source. This does not block the testnet stage.
+- **Real issuance of the platform token (decided before mainnet) [Derived from User U18]:** initial distribution (if the platform holds too much it controls governance, which amounts to playing a role), how to obtain it, the legal characterization of whether Juror stake earning fees counts as a security, and the real price source. This does not block the testnet stage. **Superseded on 2026-12-05:** the platform token is deferred. Testnet and mainnet are planned without issuing it. In the next, tokenless generation, juror stake will be held in a stablecoin, and a governance mechanism will be designed before the mainnet gate. The contracts deployed now still hold juror stake in the platform token. See the [roadmap](../../ROADMAP.md#goal-mainnet-2026-11-21).
 - **Further extension of governance upgrades:** once an early-exit mechanism exists, evaluate whether governance can modify existing markets in a limited way.
 
 ## 13. Decisions made by the author (please check)
