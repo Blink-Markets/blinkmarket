@@ -3,6 +3,13 @@
 # Only the static site is deployed; there is no API, chain or wallet backend behind it.
 # It deploys only after the CI workflow "Blink checks" passes for a push to main, and builds that exact commit.
 # A push to main that CI skips (see its paths-ignore) starts no CI run, so it starts no deploy either.
+# It also deploys only when a site input changed since the last site release: scripts/site-inputs.mjs lists the inputs of
+# `pnpm build:pages`, and the baseline is the newest site-* tag reachable from the commit (no tag: deploy). A commit that
+# changes none of them (a roadmap or .gitattributes edit, an API change) deploys nothing. Manual dispatch always deploys.
+# After a successful deploy of a changed site, the tag job pushes the annotated tag site-YYYY-MM-DD-<7-char sha> (UTC date of
+# the commit), whose message lists the subjects of the commits since the previous tag that touched site inputs. One tag per
+# real site change, none for a failed deploy or for a dispatch that redeploys unchanged content. Runs are serialized by the
+# concurrency group, so the previous run's tag exists before the next run looks for its baseline.
 name: Deploy web to GitHub Pages
 on:
   workflow_run:
@@ -19,15 +26,51 @@ concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
-  build:
+  changes:
     # Only a green push run of CI deploys; a pull request from a branch named main must not.
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.diff.outputs.sha }}
+      baseline: ${{ steps.diff.outputs.baseline }}
+      changed: ${{ steps.diff.outputs.changed }}
+      deploy: ${{ steps.diff.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
         with:
           # The commit CI tested (workflow_run runs on the default branch's latest commit otherwise).
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # The site tags and the history since the last one are needed for the diff.
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          baseline=$(git describe --tags --abbrev=0 --match 'site-*' "$sha" 2>/dev/null || true)
+          if [ -z "$baseline" ]; then
+            changed=true
+          else
+            changed=$(git -c core.quotepath=off diff --name-only --no-renames "$baseline..$sha" | node scripts/site-inputs.mjs)
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$changed" = "true" ]; then deploy=true; else deploy=false; fi
+          echo "baseline=${baseline:-none} sha=$sha changed=$changed deploy=$deploy"
+          {
+            echo "sha=$sha"
+            echo "baseline=$baseline"
+            echo "changed=$changed"
+            echo "deploy=$deploy"
+          } >> "$GITHUB_OUTPUT"
+  build:
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.sha }}
       - uses: pnpm/action-setup@v4
         with:
           version: 11.20.0
@@ -51,3 +94,42 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+  tag:
+    needs: [changes, deploy]
+    # Only after a successful deploy (implicit success()), only for a changed site, and only for main: a dispatch from
+    # another ref may deploy but never tags.
+    if: needs.changes.outputs.changed == 'true' && (github.event_name == 'workflow_run' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.sha }}
+          fetch-depth: 0
+      - env:
+          SHA: ${{ needs.changes.outputs.sha }}
+          BASELINE: ${{ needs.changes.outputs.baseline }}
+        run: |
+          set -euo pipefail
+          tag="site-$(TZ=UTC git show -s --format=%cd --date=format-local:%F "$SHA")-$(git rev-parse --short=7 "$SHA")"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; nothing to tag"
+            exit 0
+          fi
+          {
+            echo "Site release $tag"
+            echo
+            if [ -z "$BASELINE" ]; then
+              echo "First site release."
+            else
+              for commit in $(git rev-list --no-merges --reverse "$BASELINE..$SHA"); do
+                touched=$(git -c core.quotepath=off diff-tree --root -r --no-commit-id --name-only --no-renames "$commit" | node scripts/site-inputs.mjs)
+                if [ "$touched" = "true" ]; then git log -1 --format='- %s' "$commit"; fi
+              done
+            fi
+          } > "$RUNNER_TEMP/tag-message.txt"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            tag -a "$tag" -F "$RUNNER_TEMP/tag-message.txt" "$SHA"
+          git push origin "refs/tags/$tag"
