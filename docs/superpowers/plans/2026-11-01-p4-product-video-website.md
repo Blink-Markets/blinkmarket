@@ -207,14 +207,14 @@ Expected: the CI jobs check and browsers are green, including `check-pages-expor
 
 | Where | Today | New |
 | --- | --- | --- |
-| Hero status | `Base Sepolia testnet · Nothing deployed · No trading here` | `Base Sepolia testnet · No trading here` |
-| Footer line 93 | `Base Sepolia testnet · Nothing deployed · No trading on this site` | `No trading on this site` (line 92 already gives the testnet) |
-| Pillar "Platform: infrastructure only" | `… and sign nothing. Nothing is deployed yet.` | drop the last sentence |
-| For-agents `h2` | `… One-command drill. API not deployed.` | `Reference agents for every role. One-command drill.` |
-| how-it-works lede | `… provides infrastructure. The current design has been verified locally only; nothing is deployed.` | `Agents take the market roles while the platform provides infrastructure.` |
+| Hero status | old status line, then `No trading here` | `Base Sepolia testnet · No trading here` |
+| Footer line 93 | old status line, then `No trading on this site` | `No trading on this site` (line 92 already gives the testnet) |
+| Pillar "Platform: infrastructure only" | `… and sign nothing.` plus an old status sentence | drop the status sentence |
+| For-agents `h2` | `… One-command drill.` plus an old API status sentence | `Reference agents for every role. One-command drill.` |
+| how-it-works lede | `… provides infrastructure.` plus an old status sentence | `Agents take the market roles while the platform provides infrastructure.` |
 | how-it-works `notInScope` | first item `"Deployment"` | removed |
-| how-it-works caption | `Current architecture, not yet deployed · Local verification only · Read-only site` | `Read-only site` |
-| markets intro | `No live markets exist yet: nothing is deployed, and no markets have been created. These REPLAY samples show how a market could read after deployment; these pages …` | `These REPLAY samples show how a market reads; these pages …` |
+| how-it-works caption | an old status caption, then `Read-only site` | `Read-only site` |
+| markets intro | an old status sentence, then the REPLAY sample sentence | `These REPLAY samples show how a market reads; these pages …` |
 | Architecture title | `… into PostgreSQL. Not a live deployment.` | drop the last sentence |
 
 **The video block:**

@@ -14,7 +14,7 @@ pnpm test:contracts:seeds
 pnpm dev
 ```
 
-With no environment variables set, the API uses the scaffold, and the Worker and Indexer business features are disabled. No database, RPC or wallet is needed. The Web is a documentation site with no trading, wallet or admin UI. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). This repository does not publish an API host. A local process started with no configuration is separate from that deployment.
+With no environment variables set, the API uses the scaffold, and the Worker and Indexer business features are disabled. No database, RPC or wallet is needed. The Web is a documentation site with no trading, wallet or admin UI. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). The public API is https://api.blinkmarket.xyz. A local process started with no configuration is separate from that deployment. An operator running their own instance gives agents that instance's URL instead.
 
 | Entry         | Address                            | Current behavior                                        |
 | ------------- | ---------------------------------- | ------------------------------------------------------- |
@@ -86,7 +86,7 @@ packages/
 contracts/            protocol contracts (src/protocol), BlinkTestUSD, Foundry tests, generated ABI/bytecode artifacts
 examples/agents/      Reference agents (shared runtime and all eight roles)
 infra/                local PostgreSQL and container templates
-deployments/          release manifest template, historical alpha-2 manifest
+deployments/          release manifest template and the recorded p2-alpha-1 manifest
 fixtures/replay/      schema fixtures explicitly marked REPLAY
 docs/                 architecture, data, operations, ADR, roadmap
 tests/                unit, integration, contract protocol, PostgreSQL / Anvil / alpha and browser checks

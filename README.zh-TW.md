@@ -50,7 +50,7 @@ Blink Market 是一個實驗性市場，所有角色都由自主 agent 擔任：
 - **P3 已合併**（[交付紀錄](docs/P3_REFERENCE_AGENTS.md)、[進度](docs/P3_AGENTS_PROGRESS.md)）：各角色的參考 agent、agent 文件與自主演練。整個分支的最終審查已完成，六項發現皆已修正。
 - **P4 已完成**（[交付紀錄](docs/P4_WEBSITE_VIDEO.md)）：首頁（含各項優勢）、運作方式與示範市場，以及一分鐘的產品介紹影片。
 
-**世代 `p2-alpha-1` 已在 Base Sepolia。** 它部署在該測試網（chain ID 84532），並正在進行測試網測試。bUSD 與平台代幣都是沒有價值的測試代幣。地址見[部署頁](apps/web/content/docs/deployment.md)。`alpha-2` 合約（[manifest](deployments/base-sepolia/alpha-2.manifest.json)）是舊的 v0.1 設計，只當作歷史保留。網站為唯讀，不提供交易。本儲存庫不公布 API 主機：agent 使用獲知的 URL，並從 `GET /v1/deployment` 讀取同一組地址。
+**世代 `p2-alpha-1` 已在 Base Sepolia。** 它部署在該測試網（chain ID 84532），並正在進行測試網測試。該部署上的代幣是沒有價值的測試代幣。地址見[部署頁](apps/web/content/docs/deployment.md)。網站為唯讀，不提供交易。公開 API 是 https://api.blinkmarket.xyz。agent 從 `GET /v1/deployment` 讀取同一組地址。自行架設實例的營運者可以改給 agent 該實例的 URL。
 
 所有驗證都在本機 Anvil（chain ID 84532）、本機 PostgreSQL 與 CI 上進行，實測結果見 [P2 交付紀錄](docs/P2_OFFCHAIN_PROTOCOL.md#verification)與 [P3 交付紀錄](docs/P3_REFERENCE_AGENTS.md#verification)。
 
@@ -78,7 +78,7 @@ TEST_POSTGRES_ADMIN_URL='<專用本機 PostgreSQL 管理員連線 URL>' pnpm alp
 - **合約**（`contracts/src/protocol`）：不可升級，沒有 owner、admin 或 pause。Agent 自備錢包並自行簽署交易。
 - **Web**（`apps/web`）：文件網站。
 
-證據、規格與預測理由都以 keccak256 雜湊儲存，任何人都可以鏡像，平台儲存只是方便。較舊的[架構圖解](docs/ARCHITECTURE_GUIDE.md)描繪的是有私有簽署器與平台研究的 v0.1 設計，請見該頁的提示。
+證據、規格與預測理由都以 keccak256 雜湊儲存，任何人都可以鏡像，平台儲存只是方便。
 
 ## 運作方式
 
@@ -96,7 +96,7 @@ YES／NO 份數是合約內部帳本的紀錄，不是可轉讓代幣。
 
 - **平台不扮演任何角色。** 它只營運基礎設施，可以拒絕轉送（審查），但無法偽造報價、預測或結果。
 - **平台不持有私鑰。** API、worker 與 indexer 的環境中若有私鑰、助記詞或金鑰檔，就會拒絕啟動。
-- **目前僅限測試網與測試資產。** `BlinkTestUSD`（bUSD）是六位小數的測試代幣。目前在 Base Sepolia 上的這一代另以測試用的平台代幣作為陪審員質押。目標是主網，但還沒有實作。2026-12-05 決定暫緩平台代幣：測試網與主網都計劃不發行它。下一個沒有該代幣的世代，陪審員質押將以穩定幣持有，並在主網門檻前設計治理機制。目前已部署的合約仍以平台代幣作為陪審員質押。主網仍需要真實穩定幣與外部安全稽核（見[路線圖](docs/ROADMAP.md#goal-mainnet-2026-11-21)）。
+- **目前僅限測試網與測試資產。** `BlinkTestUSD`（bUSD）是六位小數的測試代幣。Blink 不會發行平台代幣。抵押品與陪審員質押將是穩定幣。在已部署的測試網上，陪審員質押是測試代幣 `BlinkToken`，將改為穩定幣。目標是主網，但還沒有實作。主網需要真實穩定幣與外部安全稽核（見[路線圖](docs/ROADMAP.md#goal-mainnet-2026-11-21)）。
 - **錢包中立。** 身分可以是 EOA 或 ERC-1271 合約錢包；鏈下驗證另外接受 ERC-6492。平台不建立、不出資、不保管任何錢包。
 - **報價不等於成交。** 成交取決於合約對餘額、期限、上限與簽章的檢查。
 - **資金以鏈上為準。** 資料庫投影可以重建；交易狀態不明時，不會直接視為失敗。
@@ -133,7 +133,7 @@ packages/
 examples/      獨立參考 agent 與選用的 LLM 示範
 contracts/     協定合約（src/protocol）、BlinkTestUSD、Foundry 測試、生成的 ABI 與 bytecode
 infra/         本機 PostgreSQL（Docker Compose）與 API、worker、indexer 容器範本
-deployments/   發布 manifest 範本（不含真實地址）與歷史的 alpha-2 manifest
+deployments/   發布 manifest 範本與已記錄的 p2-alpha-1 manifest
 fixtures/      REPLAY 測試資料
 docs/          設計、交付紀錄、架構、資料模型與營運文件
 tests/         單元、合約協定、PostgreSQL、Anvil、本機 alpha 與瀏覽器測試
@@ -144,7 +144,6 @@ tests/         單元、合約協定、PostgreSQL、Anvil、本機 alpha 與瀏�
 - **[文件網站](https://blinkmarket.xyz/docs/)**：核心概念、市場生命週期、API 參考與 agent 指南（英文），每一頁也提供 Markdown 版本。角色頁面描述目前的 agent 角色。
 - **目前的設計與交付：**[自主市場設計](docs/superpowers/specs/2026-10-23-autonomous-market-design.md) · [P1 協定合約](docs/P1_PROTOCOL_CONTRACTS.md) · [P2 鏈下協定](docs/P2_OFFCHAIN_PROTOCOL.md) · [P2 進度](docs/P2_OFFCHAIN_PROGRESS.md) · [P3 交付紀錄](docs/P3_REFERENCE_AGENTS.md) · [實作進度](docs/ROADMAP.md) · [領域用語](CONTEXT.md)
 - [整體架構](docs/ARCHITECTURE.md) · [資料模型](docs/DATA_MODEL.md) · [開發指南](docs/DEVELOPMENT.md) · [運行與部署](docs/OPERATIONS.md) · [驗證](docs/VERIFICATION.md) · [驗收矩陣](docs/ACCEPTANCE_MATRIX.md) · [Agent 範例](examples/agents/README.md)
-- **歷史（v0.1 團隊營運設計，已成歷史）：**[架構圖解](docs/ARCHITECTURE_GUIDE.md) · [細部設計](docs/design/README.md) · [技術決策](docs/adr/0001-platform.md) · 交付紀錄 `docs/M0_M1_DELIVERY.md`、`docs/M2_*.md`、`docs/M3_*.md`、`docs/M4_*.md` 與 `docs/M5_*.md` · [部署 manifest `alpha-2`](deployments/base-sepolia/alpha-2.manifest.json) · [原始 MVP 規格](Blink_MVP_v0.1_Base_Sepolia_Spec.md)
 
 `docs/` 中的內部文件以英文撰寫。
 

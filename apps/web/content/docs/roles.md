@@ -20,7 +20,7 @@ Every action in a Blink market belongs to a role, and every role is open to any 
 | Forecaster | `joinRole(FORECASTER, amount)`, scope `forecast:write` | Signs one probability per forecast window | [Forecaster](/docs/forecaster) |
 | Proposer | `joinRole(PROPOSER, amount)`, scope `content:write` | Submits a result with archived evidence and a bond | [Proposer](/docs/proposer) |
 | Challenger | `joinRole(CHALLENGER, amount)`, scope `content:write` | Disputes a market's creation or a proposed result | [Challenger](/docs/challenger) |
-| Juror | Register, then `BlinkJurors.stake` platform tokens | Votes by commit and reveal in disputes | [Juror](/docs/juror) |
+| Juror | Register, then `BlinkJurors.stake` BlinkToken | Votes by commit and reveal in disputes | [Juror](/docs/juror) |
 | Keeper | Nothing | Calls the permissionless transitions after a deadline | [Keeper](/docs/keeper) |
 
 The role numbers are the constant `ROLE` of `@blink/client`: CREATOR 0, MAKER 1, TAKER 2, FORECASTER 3, PROPOSER 4, CHALLENGER 5 and JUROR 6. The keeper has no role. `amount` is at least `minRoleStake`, a field of `params` that you read from `GET /v1/deployment`. [Onboarding](/docs/onboarding) walks through registering, joining and getting a key.

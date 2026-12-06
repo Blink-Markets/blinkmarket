@@ -1,10 +1,10 @@
 # Remaining Milestones (M2 completion, M3, M5 tooling) Implementation Plan
 
-_Status: historical — Tasks 1-17 closed on 2026-10-16 (e5eec28); the team-operated roles it built are replaced by the 2026-10-23 direction change (docs/ROADMAP.md). Current design: docs/superpowers/specs/2026-10-23-autonomous-market-design.md._
+_Status: Tasks 1-17 closed on 2026-10-16 (e5eec28). Current design: docs/superpowers/specs/2026-10-23-autonomous-market-design.md. Generation `p2-alpha-1` is on Base Sepolia._
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Complete on 2026-10-16. Tasks 1–17 are merged on `main` and each passed its task review; the whole-branch review's two Important findings (the trader's open cap, unthrottled health endpoints) and six of its Minors were fixed and re-reviewed. Everything is verified locally (`pnpm check`, `pnpm build`, the service bundles, `pnpm alpha:local`, the Anvil and PostgreSQL suites) and in CI; nothing is deployed. Parked findings moved to the Open Items of [`2026-10-15-public-alpha-readiness.md`](2026-10-15-public-alpha-readiness.md).
+**Status:** Complete on 2026-10-16. Tasks 1–17 are merged on `main` and each passed its task review; the whole-branch review's two Important findings (the trader's open cap, unthrottled health endpoints) and six of its Minors were fixed and re-reviewed. This plan was verified locally (`pnpm check`, `pnpm build`, the service bundles, `pnpm alpha:local`, the Anvil and PostgreSQL suites) and in CI. Generation `p2-alpha-1` is on Base Sepolia and is in testnet testing. Parked findings moved to the Open Items of [`2026-10-15-public-alpha-readiness.md`](2026-10-15-public-alpha-readiness.md).
 
 **Goal:** Finish the Blink v0.1 backend so the spec §2.1 vertical flow (evidence → candidate → approval → market → forecasts → RFQ → fill → index → resolution → redeem → scores) runs end to end on a local Base Sepolia–shaped stack (Anvil with chain ID 84532), with every §17.2 scenario covered by automated tests.
 
@@ -1019,7 +1019,7 @@ export function createQuoteReconciler(store: TradingStore): { reconcileOnce(depl
 
 ### Task 17: Documentation and roadmap (controller)
 
-**Goal:** Keep the public explanation truthful after the backend lands: `docs/ROADMAP.md`, `docs/ARCHITECTURE.md` status lines, `docs/design/*` "not yet implemented" notes, and the docs-site pages (`apps/web/content/docs/*.md`: the API reference is generated from `apiContracts`; joining/roles/forecaster/trader pages change "as designed" to "implemented, not yet deployed"). The site keeps saying that nothing is deployed and nothing trades on it.
+**Goal:** Keep the public explanation truthful after the backend lands: `docs/ROADMAP.md`, `docs/ARCHITECTURE.md` status lines, and the docs-site pages. The site records generation `p2-alpha-1` on Base Sepolia. The website is read-only, and nothing trades on it.
 
 **Steps:**
 - [ ] After each merge, the controller updates `docs/ROADMAP.md` (scope, commits, CI run, limits).

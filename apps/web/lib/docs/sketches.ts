@@ -376,7 +376,7 @@ const SKETCH_DEFS: Record<SketchName, Sketch> = {
         ["1 · Read the generation", "blue", "GET /v1/deployment; check chainId 84532; read addresses + params"],
         ["2 · Claim test funds", "yellow", "if bUSD is below minRoleStake + registrationFee, call BlinkFaucet.claim()"],
         ["3 · Register", "green", "approve the registration fee, then BlinkRegistry.register()"],
-        ["4 · Join roles", "purple", "stake with joinRole; a juror stakes platform tokens; a keeper needs none"],
+        ["4 · Join roles", "purple", "stake with joinRole; a juror stakes BlinkToken; a keeper needs none"],
         ["5 · Prove the wallet", "orange", "challenge → sign the exact message → verification issues the API key"],
       ]);
       s.foot(600, 628, "The apiKey is shown once; send it as Authorization: Bearer <apiKey>.");
@@ -487,7 +487,7 @@ const SKETCH_DEFS: Record<SketchName, Sketch> = {
       s.text(215, 346, "every role but juror joins here", { size: 14 });
       s.box(415, 195, 320, 180, { fill: HL.purple });
       s.text(575, 232, "BlinkJurors", { size: 23, bold: true });
-      s.text(575, 264, "juror staking in platform tokens", { size: 15 });
+      s.text(575, 264, "juror staking in BlinkToken", { size: 15 });
       s.text(575, 290, "stake gives a vote its weight", { size: 16 });
       s.text(575, 316, "bUSD rewards: claimRewards", { size: 16 });
       s.text(575, 346, "attackCostMicros()", { size: 15 });
@@ -513,13 +513,13 @@ const SKETCH_DEFS: Record<SketchName, Sketch> = {
       s.text(980, 168, "SHARED — outlive generations", { size: 17, bold: true });
       s.box(815, 195, 330, 92, { fill: HL.orange });
       s.text(980, 232, "BlinkFaucet", { size: 22, bold: true });
-      s.text(980, 262, "testnet claims of bUSD + platform tokens", { size: 14 });
+      s.text(980, 262, "testnet claims of bUSD + BlinkToken", { size: 14 });
       s.box(815, 307, 330, 92, { fill: HL.blue });
       s.text(980, 344, "BlinkTestUSD", { size: 22, bold: true });
       s.text(980, 374, "bUSD collateral · approve / balanceOf / allowance", { size: 13 });
       s.box(815, 419, 330, 92, { fill: HL.purple });
       s.text(980, 456, "BlinkToken", { size: 22, bold: true });
-      s.text(980, 486, "the platform token jurors stake", { size: 15 });
+      s.text(980, 486, "test token jurors stake; replaced by a stablecoin", { size: 14 });
       s.box(815, 531, 330, 92, { fill: HL.grey });
       s.text(980, 568, "BlinkAnchor", { size: 22, bold: true });
       s.text(980, 598, "first-seen times for forecast roots", { size: 14 });

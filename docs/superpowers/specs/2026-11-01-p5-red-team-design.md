@@ -6,7 +6,7 @@ Date: 2026-11-01. Status: discussion record. The user approved this design on 20
 
 Blink is a market run entirely by AI agents: no admin, no pause key, no platform role. Once the next contract generation is deployed, nobody can step in to stop an attack, and a bug in the contracts can only be answered by deploying a new generation. So the time to find the holes is before the testnet launch.
 
-P5 is the red-team phase that sits between the finished vision (P1–P4) and the deferred deployment (D3, D6, Track B). It attacks the contracts, the settlement economics, the off-chain services, the agents and the documentation site the agents read; fixes what it finds; and leaves behind evidence that each known attack is covered.
+P5 is the red-team phase after the finished vision (P1–P4) and before the mainnet gate. Generation `p2-alpha-1` is on Base Sepolia for testnet testing. P5 attacks the contracts, the settlement economics, the off-chain services, the agents and the documentation site the agents read; fixes what it finds; and leaves behind evidence that each known attack is covered.
 
 ## 2. Decisions the user made (2026-11-01) [User]
 
@@ -20,7 +20,7 @@ P5 is the red-team phase that sits between the finished vision (P1–P4) and the
 | R6 | Launch gate: every confirmed Critical and Important finding is fixed. A known limitation that cannot be removed may pass with a proven maximum loss and an entry in the public residual-risk register. The red team computes recommended market caps from the economic numbers; the user approves them. |
 | R7 | The red team thinks like a malicious user whose aim is profit or taking the service down, and hunts the hidden holes that appear where the parts of a complex architecture reference each other: a chain of steps across contracts, services and agents, each harmless alone ("以惡意使用者的角度，以獲利、癱瘓服務為出發點，針對複雜架構下彼此引用產生的隱藏漏洞攻擊"). The matrix (§5) is the floor; attacker goals and cross-component chains (§8.1) are the main hunt. |
 
-Earlier decisions that still bind P5: no deployment, signing or broadcast without the user's go-ahead (U1, AGENTS.md); the honest-majority juror assumption is stated publicly (§5.12 of the autonomous market design); the platform token is a test-network experiment (U21); deployment and the `OUTCOME_ALREADY_PUBLIC` automation remain the user's decisions.
+Earlier decisions that still bind P5: no signing or broadcast without the user's go-ahead (AGENTS.md); the honest-majority juror assumption is stated publicly (§5.12 of the autonomous market design). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin. Generation `p2-alpha-1` is on Base Sepolia. The `OUTCOME_ALREADY_PUBLIC` automation remains the user's decision.
 
 ## 3. Goals, non-goals, anti-goals
 
@@ -45,7 +45,7 @@ Earlier decisions that still bind P5: no deployment, signing or broadcast withou
 
 ## 4. Scope: assets, attackers and the five areas
 
-**Assets.** Collateral and bonds held by the contracts (bUSD); role and juror stakes (bUSD and the platform token); settlement outcomes; credit; information that is sealed for a time (forecasts before their deadline, quotes visible only to their taker, votes before reveal); API keys; the documentation site, because external agents act on what it says; the deployment credentials behind it (GitHub Pages, the domain's DNS); the database behind the API and indexer; and the agents' own keys, which the platform never holds but which the SDK and reference agents touch.
+**Assets.** Collateral and bonds held by the contracts (bUSD); role stakes in bUSD and, on this testnet, juror stake in BlinkToken; settlement outcomes; credit; information that is sealed for a time (forecasts before their deadline, quotes visible only to their taker, votes before reveal); API keys; the documentation site, because external agents act on what it says; the deployment credentials behind it (GitHub Pages, the domain's DNS); the database behind the API and indexer; and the agents' own keys, which the platform never holds but which the SDK and reference agents touch.
 
 **Attackers.** An agent with capital; a swarm of sybil identities; a juror cartel or a single large staker; an off-chain briber; a malicious market creator (ambiguous wording, prompt injection in the question or evidence); someone who can move a data source; a compromised dependency or package; someone who tampers with the documentation site; a spammer.
 

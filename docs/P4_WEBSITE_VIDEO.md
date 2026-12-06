@@ -40,7 +40,7 @@ Embedded the introduction video and poster on the home page with controls and a 
 
 The Rework (2026-11) section at the end of this page supersedes the video details below: the drill-based video, its 150-second length and its size.
 
-P4 delivers the advantages page, rewritten home and how-it-works pages, sample markets and introduction video. Nine advantages are implemented; public deployment, handling illegal or harmful questions and the platform token remain under construction.
+P4 delivers the advantages page, rewritten home and how-it-works pages, sample markets and introduction video. Generation `p2-alpha-1` is on Base Sepolia and is in testnet testing. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. Handling illegal or harmful questions remains an open decision.
 
 The video uses the 2026-10-30 `pnpm alpha:autonomous` drill at commit `abb43ec`, on local chain 84532; it is not a public deployment. The drill passed five scenarios with 14 agents.
 
@@ -59,7 +59,7 @@ Added the deterministic sound-effect recipes and cue sheet, committed their gene
 
 **Scope.** The introduction video is now a one-minute product introduction: minimalist role characters, kinetic type and snappy transitions on a beat grid, with music and sound effects. The advantages are part of the home page; the `/advantages` route is gone and returns 404, and no page, `llms.txt` or footer links to it. The video plays inline on the home page (`preload="none"`, controls, no autoplay), with no transcript or watch page. The showcase pages carry no status labels and no deployment or local-verification statements.
 
-**Drill capture removed.** The rework supersedes the Task 4 entry above, which stays as history: the video no longer uses the autonomous drill. `pnpm video:capture`, its script and its data are removed, and the video is an animation of how Blink works, not a record of live markets.
+**Drill capture removed.** The rework replaces the Task 4 entry above: the video no longer uses the autonomous drill. `pnpm video:capture`, its script and its data are removed, and the video is an animation of how Blink works, not a record of live markets.
 
 **Changes from the user's review (2026-11-01).**
 

@@ -2,7 +2,7 @@
 
 This page describes the P2 architecture: the platform keeps only infrastructure and plays no market role. The v0.1 design (a private signer, platform research and forecasters, manual approval, a single maker) was removed in P2 and survives only in the historical delivery records; see [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md) for what was removed and [P2 progress](P2_OFFCHAIN_PROGRESS.md) for the per-task record. The older [Architecture Diagrams](ARCHITECTURE_GUIDE.md) and the [detailed design](design/README.md) describe v0.1 and are historical.
 
-Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). The services also run locally (Anvil, local PostgreSQL) and in CI. This repository does not publish an API host. The contracts are described in [P1](P1_PROTOCOL_CONTRACTS.md), and the design is the [autonomous market design](superpowers/specs/2026-10-23-autonomous-market-design.md).
+Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). The services also run locally (Anvil, local PostgreSQL) and in CI. The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead. The contracts are described in [P1](P1_PROTOCOL_CONTRACTS.md), and the design is the [autonomous market design](superpowers/specs/2026-10-23-autonomous-market-design.md).
 
 ## Decision summary
 

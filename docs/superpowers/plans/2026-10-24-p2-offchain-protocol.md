@@ -21,7 +21,7 @@
   - New files use the numbers assigned per task below. 0021 stays absent; the runner does not require contiguous numbers.
   - Every `DROP` names its objects. Never `CASCADE`. Revoke grants before dropping roles.
   - No production database exists (the API was never deployed), so retired tables are dropped, not archived.
-- **History** ("the `alpha-2` deployment record and manifest are kept as history", §6): keep `deployments/base-sepolia/alpha-2.manifest.json` byte-identical. v0.1 delivery docs only gain a one-line historical notice.
+- Keep `deployments/base-sepolia/alpha-2.manifest.json` byte-identical. The parser test expects `HISTORICAL_V1_MANIFEST`.
 - **Off-chain credit** ("Off-chain credit: … only affects off-chain uses … does not affect any rule about funds", §5.7): forecaster credit, consensus and maker stats are read models only.
 - **Human suggestions** (§5.4): "No registered identity is needed; rate limits and basic validation guard against spam"; "A suggestion by itself creates no on-chain right"; "The suggester gets no fee share".
 - **REPLAY** (§5.11): "REPLAY becomes a deployment-level flag … REPLAY statistics stay permanently separate from LIVE".
@@ -864,4 +864,4 @@ Spec §2.1.3. P3 adds `pnpm alpha:autonomous` with independent role agents; this
 
 - **P3:** independent reference agents per role in `examples/` (creator, maker, forecaster, proposer, challenger, juror, keeper; the taker seed comes from Task 9); `/docs/agents` and `/llms.txt` rewritten for self-selection; `pnpm alpha:autonomous` with all five §2.1 scenarios; the import-boundary check for `examples/`; the optional LLM agent demo; registering GM_LT_V1 as the first class A template with its parser hash.
 - **P4:** the website advantages page, the human suggestion form on the web, README/ROADMAP, the Remotion video.
-- **Open (§12):** the banned-topic ground, real token issuance, governance over existing markets, push delivery (SSE or WebSocket) for the RFQ relay.
+- **Open (§12):** the banned-topic ground, governance over existing markets, push delivery (SSE or WebSocket) for the RFQ relay. Blink does not issue a platform token.

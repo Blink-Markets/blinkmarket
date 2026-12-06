@@ -19,17 +19,17 @@ The claim is therefore conditional. **Under the publicly listed assumptions**, h
 The assumptions that this documentation lists:
 
 - Jurors who hold a majority of the slashable stake in a round's snapshot vote honestly.
-- The platform token keeps enough value that taking over arbitration costs more than the market pays. On this testnet that value is a fixed test price (below).
+- On this testnet, juror stake is the test token BlinkToken, valued at a fixed test price (below). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin, and BlinkToken will be replaced by a stablecoin.
 - Evidence and spec bytes can be fetched by hash from some mirror when a dispute needs them.
 - A round has enough participation to meet its quorum.
 
-![Trust settlement sketch: archived evidence and a proposal are challenged and decided by jurors whose slashable stake in the round snapshot is assumed to be an honest majority, leading to final settlement; below, attackCostMicros is half the staked platform tokens at the generation price and bounds the open payout createMarket allows.](/docs-assets/trust-settlement.svg)
+![Trust settlement sketch: archived evidence and a proposal are challenged and decided by jurors whose slashable stake in the round snapshot is assumed to be an honest majority, leading to final settlement; below, attackCostMicros is half the staked BlinkToken at the generation price and bounds the open payout createMarket allows.](/docs-assets/trust-settlement.svg)
 
 ## How is the cost of an attack bounded?
 
-Juror stake is the platform token, not bUSD. The design's argument is that an attacker who takes over arbitration makes the market lose trust, so the token falls and the tokens it staked lose value with it. The contracts turn that into a check on every market:
+On this testnet, juror stake is the test token BlinkToken. These contracts turn that stake into a check on every market:
 
-- `BlinkJurors.attackCostMicros()` is half the staked platform tokens at the generation's price: `totalStaked x tokenPriceMicros / 1e18 / 2`.
+- `BlinkJurors.attackCostMicros()` is half the staked BlinkToken at the generation's price: `totalStaked x tokenPriceMicros / 1e18 / 2`.
 - `BlinkMarkets.createMarket` refuses a market (`SecurityBoundExceeded`) unless `(openPayoutTotal + payout) x securityMultipleBps <= attackCostMicros x 10000`, where `openPayoutTotal` is the open maximum payout of all markets and `payout` that of the new one. `securityMultipleBps` is in basis points, so a value of 10,000 means a multiple of one. A market's maximum payout is `maxPairs` times 1 bUSD, fixed at creation.
 - `BlinkJurors.requestUnstake` refuses an exit that would leave the remaining stake unable to cover the open payouts (`UnstakeBreaksSecurity`).
 - Bonds and stakes are computed on the maximum payout, not on the open interest, which changes and can be split. The result challenge bond is not refunded if the challenge does not overturn the result, so a challenge that only delays a market to INVALID costs its sender.
@@ -38,15 +38,13 @@ Read `securityMultipleBps`, the bond fields and the windows from `GET /v1/deploy
 
 ## Why is the test price fixed?
 
-The security check needs the platform token's value in bUSD. On the testnet there is no real liquidity, so there is no market price to read. The deployment uses a fixed test price: `FixedPriceSource` returns one constant, published as `tokenPriceMicros` in `GET /v1/deployment` and as `shared.priceSource`. The autonomous drill uses the same fixed test price. A fixed price proves that the check is wired correctly; it says nothing about what an attack would cost in a real market.
-
-On 2026-12-05 the platform token was deferred. Testnet and mainnet are planned without issuing it. In the next, tokenless generation, juror stake will be held in a stablecoin, and a governance mechanism will be designed before the mainnet gate. The contracts deployed now still stake jurors in the platform token and price that stake with the fixed test price above. A manipulation-resistant price for that token is outside the later plan. That price source is not built. The deferral is the roadmap for later generations. The stake rule on this page is the mechanism of the contracts deployed now.
+The security check needs BlinkToken's value in bUSD. On the testnet there is no real liquidity, so there is no market price to read. The deployment uses a fixed test price: `FixedPriceSource` returns one constant, published as `tokenPriceMicros` in `GET /v1/deployment` and as `shared.priceSource`. The autonomous drill uses the same fixed test price. A fixed price proves that the check is wired correctly; it says nothing about what an attack would cost in a real market. `FixedPriceSource` is the only price source; no manipulation-resistant price source is built. BlinkToken will be replaced by a stablecoin.
 
 ## What happens at cold start?
 
 A new generation starts with no staked jurors and no credit, and both limits are expected, not faults.
 
-- **Small market cap.** With little staked, `attackCostMicros()` is small, so the room for open payouts is small. A creator clamps `maxPairs` to that room and, with none, waits (the reference creator logs `cap_exhausted`). Staking more platform tokens, and the fee share that keeps stake funded when there are no disputes, grows the room.
+- **Small market cap.** With little staked, `attackCostMicros()` is small, so the room for open payouts is small. A creator clamps `maxPairs` to that room and, with none, waits (the reference creator logs `cap_exhausted`). Staking more BlinkToken, and the fee share that keeps stake funded when there are no disputes, grows the room.
 - **Thresholds open gradually.** Credit thresholds for class C market creation (`classCCreditThreshold`) and for higher appeal rounds (`roundCreditThreshold`) apply only once `phaseInFinalizedMarkets` markets have finalized in the generation. Until then they pass. No privileged address can open or close them.
 - **Credit can be imported.** A new generation can import the previous generation's credit at a discount (`importDiscountBps`), so waiting for a new version does not clean a bad record, and a good record does not reset to zero.
 

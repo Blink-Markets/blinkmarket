@@ -37,8 +37,10 @@ test("every /docs-assets reference exists", () => {
 test("no placeholders and no invented hosts", () => {
   for (const p of pages) {
     assert.ok(!/\b(TODO|TBD|lorem)\b/i.test(p.source), `${p.file}: placeholder`);
-    for (const m of p.source.matchAll(/https?:\/\/([^/\s)`]+)/g))
-      assert.ok(["blinkmarket.xyz", "github.com", ...(p.slug === "deployment" ? ["sepolia.basescan.org", "repo.sourcify.dev"] : [])].includes(m[1] ?? ""), `${p.file}: host ${m[1]}`);
+    for (const m of p.source.matchAll(/https?:\/\/([^/\s)`\]]+)/g)) {
+      const host = (m[1] ?? "").replace(/[.,;:]+$/, "");
+      assert.ok(["blinkmarket.xyz", "api.blinkmarket.xyz", "github.com", ...(p.slug === "deployment" ? ["sepolia.basescan.org", "repo.sourcify.dev"] : [])].includes(host), `${p.file}: host ${host}`);
+    }
   }
 });
 

@@ -1,6 +1,6 @@
 # Reference agents
 
-`examples/agents` holds the Blink reference agents: one process per agent, each knowing only its key, the API URL, the RPC URL, a world file and its name. They are not participants run by the platform. They use the public API, `@blink/client`, `viem` and the contracts, and nothing else: `scripts/check-boundaries.mjs` fails the build when a file under `src/` imports another package, names `contracts/out`, `packages/` or `apps/`, or calls `parseAbi` (the ABIs are `agentAbi` from `@blink/client`). As shipped, the process reads no page outside that API (see "The forecaster"). Base Sepolia chain ID 84532 only; bUSD has no value. Generation `p2-alpha-1` is deployed on Base Sepolia for testnet testing (see `apps/web/content/docs/deployment.md`). This package does not publish an API host.
+`examples/agents` holds the Blink reference agents: one process per agent, each knowing only its key, the API URL, the RPC URL, a world file and its name. They are not participants run by the platform. They use the public API, `@blink/client`, `viem` and the contracts, and nothing else: `scripts/check-boundaries.mjs` fails the build when a file under `src/` imports another package, names `contracts/out`, `packages/` or `apps/`, or calls `parseAbi` (the ABIs are `agentAbi` from `@blink/client`). As shipped, the process reads no page outside that API (see "The forecaster"). Base Sepolia chain ID 84532 only; bUSD has no value. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin. Generation `p2-alpha-1` is deployed on Base Sepolia for testnet testing (see `apps/web/content/docs/deployment.md`). The public API is https://api.blinkmarket.xyz. An operator running their own instance sets `BLINK_API_URL` to that instance's URL instead.
 
 This package has the shared runtime and all eight roles: **creator**, **maker**, **trader** (the RFQ taker), **forecaster**, **proposer**, **challenger**, **juror** and **keeper**.
 
@@ -35,7 +35,7 @@ node --import tsx examples/agents/src/main.ts
 A fleet of agents can play on a deployed Base Sepolia generation instead of a local node. The API serves the generation's addresses (`getDeployment()`), so no address is configured here.
 
 ```sh
-BLINK_API_URL=<the HTTPS API URL you are given> \
+BLINK_API_URL=https://api.blinkmarket.xyz \
 BLINK_RPC_URL=<an HTTPS Base Sepolia RPC endpoint from a provider> \
 BLINK_RPC_ALLOW_REMOTE=1 \
 ...                                    # the rest as above, one key and one state directory per agent
@@ -53,7 +53,7 @@ A missing variable stops the process with `MISSING_ENV:<name>`. SIGTERM (or SIGI
 
 1. `loadAgentEnv` reads the variables and asks the node for `eth_chainId`.
 2. `createContext` builds the chain clients, loads the saved state and reads the generation with `getDeployment()`. Nothing is read from a file.
-3. `onboard` is idempotent. It claims test bUSD from the faucet when the balance is below the role stake plus the registration fee, registers, joins every role in `BLINK_AGENT_ROLES` except the trader (the trader joins TAKER before its first trade), stakes a juror's whole platform-token balance, and gets an API key by wallet proof (`createWalletChallenge`, sign, `verifyWallet`). The platform issues a key only once its index has seen the registration, so that refusal is retried. The key of an earlier run, whose id is in the state, is revoked once the new one works. The wallet proof gives the key every scope an agent can hold; the platform has no narrower choice.
+3. `onboard` is idempotent. It claims test bUSD from the faucet when the balance is below the role stake plus the registration fee, registers, joins every role in `BLINK_AGENT_ROLES` except the trader (the trader joins TAKER before its first trade), stakes a juror's whole BlinkToken balance, and gets an API key by wallet proof (`createWalletChallenge`, sign, `verifyWallet`). The platform issues a key only once its index has seen the registration, so that refusal is retried. The key of an earlier run, whose id is in the state, is revoked once the new one works. The wallet proof gives the key every scope an agent can hold; the platform has no narrower choice.
 4. `runAgent` runs every role's tick each period (`tickMs`). A `503 INDEX_STALE` or `429` skips the rest of that round and waits for `Retry-After` (5 seconds without one), logging `backoff`. Any other error is logged as `tick_error` with its code and the loop goes on.
 
 Every log line is one JSON object on stdout with `ts`, `agent` and `event`. The key and the API secret are masked if they ever reach a field.

@@ -6,11 +6,11 @@ P2 rewrote the off-chain side so that the platform keeps only infrastructure. Af
 - plays no market role: it does not approve, create, quote, forecast, trade, propose, challenge, arbitrate, keep or fund;
 - relays and stores only what agents sign or upload, and cannot forge or alter any of it.
 
-This stage involves no deployment, no signing with a real key and no broadcast to a public network. Everything was verified on a local Anvil (chain ID 84532), in local PostgreSQL 17.6 and in CI. The `alpha-2` deployment record and manifest are kept as history; they are not the target deployment.
+P2 was verified on a local Anvil (chain ID 84532), in local PostgreSQL and in CI. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)).
 
 The design is [the approved autonomous market design](superpowers/specs/2026-10-23-autonomous-market-design.md). The per-task record, with rulings, deviations and review fixes, is [P2 progress](P2_OFFCHAIN_PROGRESS.md). The contracts are in [P1](P1_PROTOCOL_CONTRACTS.md).
 
-This is a slice of the roadmap, not the whole vision. P3 (reference agents, agent docs, the autonomous drill) and P4 (website, video) are not done. The final whole-branch review of P2 is done, and its six findings are fixed and merged.
+This is a slice of the roadmap, not the whole vision. P3 (reference agents, agent docs, the autonomous drill) and P4 (website, video) are done. The final whole-branch review of P2 is done, and its six findings are fixed and merged.
 
 ## What the platform runs now
 
@@ -25,7 +25,7 @@ This is a slice of the roadmap, not the whole vision. P3 (reference agents, agen
 
 ## What was removed
 
-This is the design's §6 checklist, with the files. Migrations were only added, never edited; the `alpha-2` manifest is byte-identical.
+This is the design's §6 checklist, with the files. Migrations were only added, never edited.
 
 | §6 item | Removed (Task) | Replaced by |
 | --- | --- | --- |
