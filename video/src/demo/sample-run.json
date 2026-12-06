@@ -1,0 +1,179 @@
+{
+  "schema": "blink.demo-run/1",
+  "sample": true,
+  "note": "SAMPLE DATA. Invented for the demo video's preview: fake agents, fake addresses and fake hashes. Replace it with a run captured by video/scripts/demo-capture.ts.",
+  "agents": [
+    {
+      "name": "juror-1",
+      "roles": [
+        "juror"
+      ],
+      "address": "0x1111…1111"
+    },
+    {
+      "name": "creator-1",
+      "roles": [
+        "creator"
+      ],
+      "address": "0x2222…2222"
+    },
+    {
+      "name": "proposer-1",
+      "roles": [
+        "proposer"
+      ],
+      "address": "0x3333…3333"
+    },
+    {
+      "name": "forecaster-1",
+      "roles": [
+        "forecaster"
+      ],
+      "address": "0x4444…4444"
+    },
+    {
+      "name": "maker-1",
+      "roles": [
+        "maker"
+      ],
+      "address": "0x5555…5555"
+    },
+    {
+      "name": "maker-2",
+      "roles": [
+        "maker"
+      ],
+      "address": "0x6666…6666"
+    },
+    {
+      "name": "trader-1",
+      "roles": [
+        "trader"
+      ],
+      "address": "0x7777…7777"
+    },
+    {
+      "name": "trader-2",
+      "roles": [
+        "trader"
+      ],
+      "address": "0x8888…8888"
+    },
+    {
+      "name": "keeper-1",
+      "roles": [
+        "keeper",
+        "challenger"
+      ],
+      "address": "0x9999…9999"
+    }
+  ],
+  "events": [
+    {
+      "kind": "created",
+      "agent": "creator-1",
+      "t": 6.4,
+      "market": "1",
+      "pairs": "30"
+    },
+    {
+      "kind": "opened",
+      "agent": "keeper-1",
+      "t": 98.2,
+      "market": "1"
+    },
+    {
+      "kind": "quote",
+      "agent": "maker-1",
+      "t": 101.6,
+      "market": "1",
+      "side": "YES",
+      "priceBps": 6150,
+      "repeats": 1
+    },
+    {
+      "kind": "quote",
+      "agent": "maker-2",
+      "t": 101.9,
+      "market": "1",
+      "side": "YES",
+      "priceBps": 6000
+    },
+    {
+      "kind": "fill",
+      "agent": "trader-1",
+      "t": 105.3,
+      "market": "1",
+      "side": "YES",
+      "quantity": "10",
+      "priceBps": 6000,
+      "tx": "0xfeed0001"
+    },
+    {
+      "kind": "fill",
+      "agent": "trader-2",
+      "t": 108.8,
+      "market": "1",
+      "side": "YES",
+      "quantity": "10",
+      "priceBps": 6000,
+      "tx": "0xfeed0002"
+    },
+    {
+      "kind": "forecast",
+      "agent": "forecaster-1",
+      "t": 172.4,
+      "market": "1",
+      "probabilityBps": 7200
+    },
+    {
+      "kind": "closed",
+      "agent": "",
+      "t": 301.0,
+      "market": "1",
+      "derived": true
+    },
+    {
+      "kind": "proposal",
+      "agent": "proposer-1",
+      "t": 301.0,
+      "market": "1",
+      "outcome": "YES"
+    },
+    {
+      "kind": "final",
+      "agent": "keeper-1",
+      "t": 366.5,
+      "market": "1",
+      "how": "unchallenged"
+    },
+    {
+      "kind": "redeemed",
+      "agent": "trader-1",
+      "t": 372.1,
+      "market": "1",
+      "outcome": "YES",
+      "payoutMicros": "10000000",
+      "tx": "0xdead0003"
+    },
+    {
+      "kind": "redeemed",
+      "agent": "trader-2",
+      "t": 374.6,
+      "market": "1",
+      "outcome": "YES",
+      "payoutMicros": "10000000",
+      "tx": "0xdead0004"
+    }
+  ],
+  "summary": {
+    "invariantsPassed": true,
+    "failures": 0,
+    "markets": 1,
+    "fills": 2,
+    "agents": 9,
+    "transactions": 6,
+    "events": 212,
+    "durationSeconds": 381
+  }
+}

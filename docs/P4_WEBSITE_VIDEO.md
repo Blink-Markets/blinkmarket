@@ -83,3 +83,21 @@ Added the deterministic sound-effect recipes and cue sheet, committed their gene
 **Layout.** The advantages grid is asymmetric and numbered: a 7/5 pair, a row of four, then a 5/7 pair. It uses two columns at 1040px or less and one column at 760px or less.
 
 **Verification.** `pnpm check` ran 669 tests and passed (typecheck, contracts, tests and boundaries). The browser suite and `pnpm build` were not run locally, so they run in branch CI.
+
+## BlinkDemo competition video (in progress)
+
+**What it is.** `BlinkDemo` is a second composition in the `video/` workspace: the competition demo, 126 s at 1920x1080 and 30 fps with the committed sample run. It reuses the introduction's style and beat grid and leaves `BlinkIntro` untouched. Sections, in order: opening (the introduction's first four shots), roster (the run's agents, role characters and shortened wallets), live run (one beat-timed step per event, real elapsed time on a counter), proof (two slots for a terminal recording and a block-explorer clip), result (the run's checks from the fleet's summary) and the introduction's ending.
+
+**How a real run replaces the sample.** Run the agent fleet until it has written its `run/` directory, then convert it with `video/scripts/demo-capture.ts <fleet>/run` (see `video/README.md`, "Demo video"). The converter reads a whitelist of event names and fields, refuses logs that hold secrets or more than one run (`--since` picks one run, `--max-gap <minutes>` allows the long quiet stretches of a testnet run), and writes `video/public/demo/run.json`. Without that file the composition draws the committed sample and tags every data section `SAMPLE DATA`. The real `run.json` and the clips are git-ignored and stay out of git; only the invented sample run is committed.
+
+**Verification.** `node --import tsx --test tests/video-*.test.ts tests/web-intro-video.test.ts`, `pnpm typecheck` and `pnpm check` passed (the video and intro tests: 47; `pnpm check`: 1702 tests). A full container render of the sample run produced a 126 s, 1920x1080 file. The block-explorer and terminal clips, and a render from a real testnet run, are not done yet, so this milestone is not complete.
+
+**Known limits (recorded review findings, not fixed).**
+
+- The derived `closed` step shows no gap note.
+- The Proof section has no sample tag.
+- The converter has no input size cap.
+- The secret scan is a backstop only; the field whitelist and shortening keep secrets out.
+- The Result tiles count what the fleet logs: `totals.tx` is the number of logged transaction hashes, and agents are those with a known role.
+- A run with votes only counts 0 markets.
+- A partial redemption across several markets still says "payout".
