@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { keccak256, toBytes, type PublicClient, type Abi } from "viem";
-import { getContractAddress } from "viem";
+import { getAddress, getContractAddress } from "viem";
 import { readFileSync } from "node:fs";
 import { verifyDeploymentOnChain } from "../packages/adapters/src/deployment-verifier.js";
-import { planProtocolDeployment } from "../packages/adapters/src/protocol-deployer.js";
+import {
+  assertDeployerTreasurySeparation,
+  planProtocolDeployment,
+} from "../packages/adapters/src/protocol-deployer.js";
 import {
   parseProtocolDeployment,
   presets,
@@ -285,6 +288,61 @@ test("a plan refuses bad input before anything is listed", () => {
     planProtocolDeployment({
       ...planInput,
       params: { ...presets.alpha, feeBps: 1, treasuryShareBps: 1 },
+    }),
+  );
+});
+
+test("a shared deployer and treasury are refused unless explicitly allowed", () => {
+  // One key that both deploys and receives the treasury share is a single point of failure.
+  const shared = { name: "Error", message: "SHARED_DEPLOYER_TREASURY" };
+  assert.throws(
+    () =>
+      assertDeployerTreasurySeparation({
+        deployer: DEPLOYER,
+        treasury: DEPLOYER,
+      }),
+    shared,
+  );
+  assert.throws(
+    () =>
+      assertDeployerTreasurySeparation({
+        deployer: DEPLOYER,
+        treasury: DEPLOYER,
+        allowSharedTreasury: false,
+      }),
+    shared,
+  );
+  // The same address in checksum and lowercase form is still the same account.
+  const checksummed = getAddress("0x" + "ab12".repeat(10));
+  assert.notEqual(checksummed, checksummed.toLowerCase());
+  assert.throws(
+    () =>
+      assertDeployerTreasurySeparation({
+        deployer: checksummed,
+        treasury: checksummed.toLowerCase(),
+      }),
+    shared,
+  );
+  assert.throws(
+    () =>
+      assertDeployerTreasurySeparation({
+        deployer: checksummed.toLowerCase(),
+        treasury: checksummed,
+      }),
+    shared,
+  );
+
+  assert.doesNotThrow(() =>
+    assertDeployerTreasurySeparation({
+      deployer: DEPLOYER,
+      treasury: TREASURY,
+    }),
+  );
+  assert.doesNotThrow(() =>
+    assertDeployerTreasurySeparation({
+      deployer: checksummed,
+      treasury: checksummed.toLowerCase(),
+      allowSharedTreasury: true,
     }),
   );
 });
