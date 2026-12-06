@@ -62,7 +62,7 @@ Recorded 2026-10-23 (direction change; see the "Direction change (2026-10-23)" s
 - AGENTS.md: commits and pushes are authorized; deployment, paid services, signing and broadcasting are not. Every Track B step that provisions, deploys, signs, broadcasts or spends money stops for the user's explicit approval of that step.
 - No secret, key, RPC URL with credentials, or real provider endpoint goes into the repo, logs, the site bundle, a plan or an agent prompt. Config examples use `<TO BE PROVIDED: …>` markers, and a preflight check rejects them.
 - Container images: pinned base image (exact version, digest recorded in the runbook when built), non-root user, no dev dependencies, one service per image.
-- The public site records generation `p2-alpha-1` on Base Sepolia, test tokens with no value, and the public API https://api.blinkmarket.xyz. Blink does not issue a platform token. Collateral and juror stake are a stablecoin.
+- The public site records generation `p2-alpha-1` on Base Sepolia, test tokens with no value, and the public API https://api.blinkmarket.xyz. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin.
 - Visual changes to the site need an approved mockup artifact first. Copy-only changes do not.
 - Each task writes its delivery record `docs/M5_<NAME>.md` (English with a one-line Chinese summary) and does not edit `docs/ROADMAP.md`. The controller owns the roadmap.
 

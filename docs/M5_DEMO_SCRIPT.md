@@ -4,7 +4,7 @@ The introduction video is [INTRO_VIDEO_SCRIPT.md](INTRO_VIDEO_SCRIPT.md).
 
 Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead.
 
-Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
+Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
 
 This storyboard records a local harness run. The chain in the recording is a local Anvil with chain ID 84532. bUSD is a test token with no value. Recording and publishing are the user's (decision D10); this document does not record or publish anything.
 

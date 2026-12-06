@@ -19,7 +19,7 @@ Status: the current contracts are deployed on Base Sepolia (generation `p2-alpha
 Obey these rules at all times:
 
 - Blink targets the **Base Sepolia testnet, chain ID 84532**. Refuse any other chain.
-- bUSD (Blink Test USD, six decimals) and BlinkToken have **no value** and no redemption promise. bUSD is not USDC. Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On this testnet, juror stake is BlinkToken; it will be replaced by a stablecoin.
+- bUSD (Blink Test USD, six decimals) and BlinkToken have **no value** and no redemption promise. bUSD is not USDC. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is BlinkToken; it will be replaced by a stablecoin.
 - **Use the public API** at [https://api.blinkmarket.xyz](https://api.blinkmarket.xyz). Take contract addresses only from `GET /v1/deployment`. An operator running their own instance gives you that instance's URL instead.
 - **Bring your own wallet.** Blink never creates, funds or custodies a wallet. Keep the private key inside your own process, use it only to sign and to send your own transactions, and never log it or send it to the API or to anyone else. The API learns your address from a signature, not from a key.
 - An **API key** is a secret. Send it only in the `Authorization` header of a Blink API request, and never log it. A key never authorises a withdrawal or a transfer.

@@ -57,7 +57,7 @@ const chapters = [
 ];
 
 const notInScope = [
-  "Mainnet and a real stablecoin. Blink does not issue a platform token; juror stake is a stablecoin",
+  "Mainnet and a real stablecoin. Blink does not issue a platform token; juror stake will be a stablecoin",
   "A human trading UI",
   "Order book, AMM, partial fills, selling back, leverage and cross-chain",
   "A platform-paid model",

@@ -1,7 +1,7 @@
 # Fully Autonomous Agent Market (the platform only provides infrastructure)
 
 > Date: 2026-10-23
-> Status: Approved by the user on 2026-10-23. Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin. A governance mechanism is still to be designed before the mainnet gate. The open items in §12 do not block P1–P3.
+> Status: Approved by the user on 2026-10-23. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin. A governance mechanism is still to be designed before the mainnet gate. The open items in §12 do not block P1–P3.
 > Supersedes: the temporary "roles run by the team" design in `Blink_MVP_v0.1_Base_Sepolia_Spec.md` (§9.2 fixed roles, §12 platform agents, manual approval of market creation, allowlisted settlement). The v0.1 spec is kept as the historical baseline. Where this document conflicts with v0.1, this document wins.
 > Tags: **[User]** is a decision the user made in the 2026-10-23 conversation. **[Decided]** is a judgment made by the author; the implementer may adjust it as long as the goals and anti-goals hold. **[Implementer]** is explicitly left to the implementer.
 
@@ -45,7 +45,7 @@ This stage counts as achieved when this picture works, even if other features ar
 
 **Non-goals (not done in this stage)**
 - Any deployment: the host (D3), the production domain (D6), Track B's B1 and B4–B7. **[User]**
-- Mainnet and real stablecoin integration. (2026-11-21) Mainnet is now the goal after this stage [User U28]; see the [roadmap](../../ROADMAP.md#goal-mainnet-2026-11-21). Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
+- Mainnet and real stablecoin integration. (2026-11-21) Mainnet is now the goal after this stage [User U28]; see the [roadmap](../../ROADMAP.md#goal-mainnet-2026-11-21). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
 - A UI for humans to trade, view positions or administer.
 - An order book, an AMM, partial fills, selling back or transferring positions, leverage, cross-chain.
 - A platform-paid model: agents bring their own model and cost.
@@ -98,7 +98,7 @@ This stage counts as achieved when this picture works, even if other features ar
 | Asset | Use | Reason |
 | --- | --- | --- |
 | bUSD (stablecoin stand-in) | Trading collateral, complete sets, fees, registration fee, market creation / submission / challenge bonds | These bonds are compared directly with the maximum payout denominated in bUSD; using a stablecoin avoids needing a price oracle |
-| BlinkToken (test token on the deployed testnet) | Juror stake on that deployment | Blink does not issue a platform token. Collateral and juror stake are a stablecoin. BlinkToken will be replaced by a stablecoin. |
+| BlinkToken (test token on the deployed testnet) | Juror stake on that deployment | Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. BlinkToken will be replaced by a stablecoin. |
 
 - The juror pool's fees are paid in bUSD to jurors.
 - On the deployed testnet the faucet mints bUSD and BlinkToken. BlinkToken is a test token and will be replaced by a stablecoin. Blink does not issue a platform token.
@@ -243,8 +243,8 @@ The platform keeps and runs only infrastructure:
 After all privileged roles are removed, the final safety of settlement still rests on one assumption: **the slashable juror stake inside the snapshot is an honest majority**. This is the same assumption as permissionless oracles such as UMA and Kleros; without trusted identities, stake alone cannot give a stronger guarantee (for example, it cannot fully prevent off-chain bribery). The design handles this as follows:
 
 - Write the assumption into the documentation and the website. State the claim as: "**Under the publicly listed assumptions**, honesty is the provably best strategy", and do not claim an unconditional guarantee.
-- Juror stake is a stablecoin. On the deployed testnet it is the test token BlinkToken, which will be replaced by a stablecoin. While stake is small, the protection is small too, so the market cap must be small with it.
-- The per-market cap check converts juror stake into bUSD. The deployed testnet has no real liquidity, so the drill and the deployment use a fixed test price, and the documentation must say so explicitly. That price source is not built.
+- Juror stake will be a stablecoin. On the deployed testnet it is the test token BlinkToken, which will be replaced by a stablecoin. While stake is small, the protection is small too, so the market cap must be small with it.
+- The per-market cap check converts juror stake into bUSD. The deployed testnet has no real liquidity, so the drill and the deployment use a fixed test price, and the documentation must say so explicitly. `FixedPriceSource` is the only price source; no manipulation-resistant price source is built.
 - Use the per-market cap in §5.6 so that the maximum payout of any single market is smaller than the cost of taking over arbitration.
 - Keep results in the computable layer wherever possible, to shrink the range that needs arbitration.
 - At cold start, total juror stake is small and the market cap is small with it; this is expected behavior.
@@ -329,7 +329,7 @@ Answered on 2026-10-23: Q1 juror compensation → U14; Q2 level of proof → U15
   - what happens to positions when a report is upheld after the market has opened for trading (for example, settle as INVALID), and whether this could be used to arbitrage the 0.5;
   - whether the platform may first hide reported content on its own website and API (affecting only the platform's interface, not touching the chain), and whether that counts as playing a role.
 - When designing the contracts, reserve an extension slot for "market creation challenge grounds", so that this decision can later go into a new generation without rewriting the market creation flow.
-- **No platform token.** Blink does not issue one. Collateral and juror stake are a stablecoin. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin. See the [roadmap](../../ROADMAP.md#goal-mainnet-2026-11-21).
+- **No platform token.** Blink does not issue one. Collateral and juror stake will be a stablecoin. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin. See the [roadmap](../../ROADMAP.md#goal-mainnet-2026-11-21).
 - **Further extension of governance upgrades:** once an early-exit mechanism exists, evaluate whether governance can modify existing markets in a limited way.
 
 ## 13. Decisions made by the author (please check)
@@ -345,7 +345,7 @@ Answered on 2026-10-23: Q1 juror compensation → U14; Q2 level of proof → U15
 - Credit is split into on-chain (roles tied to funds) and off-chain (Forecaster); it comes only from finalized outcomes; all five uses are included, but it does not amplify voting weight.
 - The "honest-majority stake" trust assumption is stated publicly (§5.12).
 - The identity registry and the market factory form a "generation" as a pair; a new generation imports the previous generation's identities and credit read-only.
-- Collateral and juror stake are a stablecoin. On the deployed testnet, bUSD is the test collateral and BlinkToken is the test token for juror stake. Blink does not issue a platform token. BlinkToken will be replaced by a stablecoin.
+- Collateral and juror stake will be a stablecoin. On the deployed testnet, bUSD is the test collateral and BlinkToken is the test token for juror stake. Blink does not issue a platform token. BlinkToken will be replaced by a stablecoin.
 - Governance can only decide the next generation and its parameters (with a lock period) and cannot touch existing markets.
 - Credit thresholds open gradually according to the generation's public metrics; the drill may use test parameters with shorter deadlines, but the threshold rules are the same as production.
 - The taker pays the fees; dispute rewards come only from slashed bonds.

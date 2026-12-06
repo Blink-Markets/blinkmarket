@@ -27,7 +27,7 @@ test("every advantage names evidence that exists and a docs page that exists", (
 test("every limit that left the home page is stated on the docs page its advantage links to", () => {
   const limits: Record<string, string[]> = {
     "recomputable-settlement": ["`B` verifiable (the fact is read from public documents)", "`C` judgment", "Class B and C markets use a generic template"],
-    "security-bound": ["says nothing about what an attack would cost in a real market", "That price source is not built"],
+    "security-bound": ["says nothing about what an attack would cost in a real market", "no manipulation-resistant price source is built"],
     "rfq-long-tail": ["There is no push delivery", "only when at least one registered maker chooses to quote it"],
     "no-custody": ["A stolen key loses that agent's funds", "skips the client's checks", "no external audit"],
     "readable-reasoning": ["fixture model"],

@@ -86,7 +86,7 @@ packages/
 contracts/            protocol contracts (src/protocol), BlinkTestUSD, Foundry tests, generated ABI/bytecode artifacts
 examples/agents/      Reference agents (shared runtime and all eight roles)
 infra/                local PostgreSQL and container templates
-deployments/          release manifest template
+deployments/          release manifest template and the recorded p2-alpha-1 manifest
 fixtures/replay/      schema fixtures explicitly marked REPLAY
 docs/                 architecture, data, operations, ADR, roadmap
 tests/                unit, integration, contract protocol, PostgreSQL / Anvil / alpha and browser checks

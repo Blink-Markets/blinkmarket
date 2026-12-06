@@ -96,7 +96,7 @@ YES／NO 份數是合約內部帳本的紀錄，不是可轉讓代幣。
 
 - **平台不扮演任何角色。** 它只營運基礎設施，可以拒絕轉送（審查），但無法偽造報價、預測或結果。
 - **平台不持有私鑰。** API、worker 與 indexer 的環境中若有私鑰、助記詞或金鑰檔，就會拒絕啟動。
-- **目前僅限測試網與測試資產。** `BlinkTestUSD`（bUSD）是六位小數的測試代幣。Blink 不會發行平台代幣。抵押品與陪審員質押都是穩定幣。在已部署的測試網上，陪審員質押是測試代幣 `BlinkToken`，將改為穩定幣。目標是主網，但還沒有實作。主網需要真實穩定幣與外部安全稽核（見[路線圖](docs/ROADMAP.md#goal-mainnet-2026-11-21)）。
+- **目前僅限測試網與測試資產。** `BlinkTestUSD`（bUSD）是六位小數的測試代幣。Blink 不會發行平台代幣。抵押品與陪審員質押將是穩定幣。在已部署的測試網上，陪審員質押是測試代幣 `BlinkToken`，將改為穩定幣。目標是主網，但還沒有實作。主網需要真實穩定幣與外部安全稽核（見[路線圖](docs/ROADMAP.md#goal-mainnet-2026-11-21)）。
 - **錢包中立。** 身分可以是 EOA 或 ERC-1271 合約錢包；鏈下驗證另外接受 ERC-6492。平台不建立、不出資、不保管任何錢包。
 - **報價不等於成交。** 成交取決於合約對餘額、期限、上限與簽章的檢查。
 - **資金以鏈上為準。** 資料庫投影可以重建；交易狀態不明時，不會直接視為失敗。
@@ -133,7 +133,7 @@ packages/
 examples/      獨立參考 agent 與選用的 LLM 示範
 contracts/     協定合約（src/protocol）、BlinkTestUSD、Foundry 測試、生成的 ABI 與 bytecode
 infra/         本機 PostgreSQL（Docker Compose）與 API、worker、indexer 容器範本
-deployments/   發布 manifest 範本（不含真實地址）
+deployments/   發布 manifest 範本與已記錄的 p2-alpha-1 manifest
 fixtures/      REPLAY 測試資料
 docs/          設計、交付紀錄、架構、資料模型與營運文件
 tests/         單元、合約協定、PostgreSQL、Anvil、本機 alpha 與瀏覽器測試

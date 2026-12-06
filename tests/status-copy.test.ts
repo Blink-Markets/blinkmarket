@@ -7,6 +7,8 @@ const read = (path: string) => readFileSync(path, "utf8");
 
 const PLAN = /does not issue a platform token/;
 const REPLACED = /will be replaced by a stablecoin/;
+const STATED_AS_FACT = /juror stake (are|is) a stablecoin/i;
+const PLANNED = /(Collateral and juror stake|juror stake) will be a stablecoin/;
 
 test("README states the stablecoin plan and the current testnet", () => {
   const readme = read("README.md");
@@ -22,6 +24,10 @@ test("README states the stablecoin plan and the current testnet", () => {
   assert.match(readme, /stablecoin/);
   assert.match(readme, /BlinkToken/);
   assert.match(readme, REPLACED);
+  assert.match(readme, PLANNED);
+  assert.doesNotMatch(readme, /no real addresses/);
+  assert.match(readme, /deployments\/ +release manifest template and the recorded p2-alpha-1 manifest/);
+  assert.doesNotMatch(readme, STATED_AS_FACT);
   assert.match(readme, /https:\/\/api\.blinkmarket\.xyz/);
   assert.doesNotMatch(readme, /does not publish an API host/);
   const zh = read("README.zh-TW.md");
@@ -34,6 +40,10 @@ test("README states the stablecoin plan and the current testnet", () => {
   assert.doesNotMatch(zh, /不公布 API 主機/);
   assert.match(zh, /不會發行平台代幣/);
   assert.match(zh, /穩定幣/);
+  assert.doesNotMatch(zh, /質押都是穩定幣/);
+  assert.match(zh, /質押將是穩定幣/);
+  assert.doesNotMatch(zh, /不含真實地址/);
+  assert.match(zh, /範本與已記錄的 p2-alpha-1 manifest/);
 });
 
 test("roadmap states the current deployment and the stablecoin plan", () => {
@@ -66,6 +76,7 @@ test("website status copy names the public API", () => {
     assert.doesNotMatch(text, /does not publish an API host/, file);
     assert.doesNotMatch(text, /does not publish a host/, file);
     assert.doesNotMatch(text, /not recorded in this repository/, file);
+    assert.doesNotMatch(text, STATED_AS_FACT, file);
   }
   const faq = read("apps/web/content/docs/faq.md");
   assert.match(faq, /p2-alpha-1/);
@@ -78,11 +89,15 @@ test("website status copy names the public API", () => {
   assert.doesNotMatch(how, /\bdeployed\b/);
   assert.match(how, PLAN);
   assert.match(how, /stablecoin/);
+  assert.doesNotMatch(how, STATED_AS_FACT);
+  assert.match(how, PLANNED);
   const llms = read("apps/web/lib/docs/llms.ts");
   assert.doesNotMatch(llms, /a public API is running/);
   assert.match(llms, /p2-alpha-1/);
   assert.match(llms, /in testnet testing/);
   assert.match(llms, PLAN);
+  assert.match(llms, PLANNED);
+  assert.doesNotMatch(llms, STATED_AS_FACT);
   assert.match(llms, /https:\/\/api\.blinkmarket\.xyz/);
   assert.doesNotMatch(llms, /does not publish a host/);
   const trust = read("apps/web/content/docs/trust.md");
@@ -90,7 +105,9 @@ test("website status copy names the public API", () => {
   assert.match(trust, /stablecoin/);
   assert.match(trust, /BlinkToken/);
   assert.match(trust, /fixed test price/i);
-  assert.match(trust, /That price source is not built/);
+  assert.doesNotMatch(trust, /That price source is not built/);
+  assert.match(trust, /`FixedPriceSource` is the only price source/);
+  assert.match(trust, /no manipulation-resistant price source is built/);
   assert.match(trust, /says nothing about what an attack would cost in a real market/);
   const deployment = read("apps/web/content/docs/deployment.md");
   assert.match(deployment, PLAN);
@@ -130,4 +147,5 @@ test("living status docs name the deployed generation", () => {
     assert.match(text, /p2-alpha-1/, path);
   }
   assert.doesNotMatch(read("contracts/README.md"), /alpha-2/);
+  assert.match(read("docs/DEVELOPMENT.md"), /deployments\/ +release manifest template and the recorded p2-alpha-1 manifest/);
 });

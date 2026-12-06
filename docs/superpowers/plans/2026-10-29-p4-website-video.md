@@ -33,7 +33,7 @@
 - Liquidity for long-tail questions is the lead advantage (spec U20). It is first on the advantages page and the first difference in the video.
 - Per spec U21:
   - no suggestion form;
-  - Blink does not issue a platform token. Collateral and juror stake are a stablecoin;
+  - Blink does not issue a platform token. Collateral and juror stake will be a stablecoin;
   - deployment and banned-question handling get one neutral line each, with no design detail.
 - Per spec U22 (2026-10-30): the website offers no trading, signing or wallet connection, and the platform custodies no funds. The advantages page presents this smaller attack surface as an advantage, and a test keeps the website free of wallet code. Custody comparison facts describe mechanisms only and never name another platform's security incident.
 - User decisions (2026-10-29):
@@ -283,7 +283,7 @@ Add `tests/browser/nav.spec.ts` to the commit if Step 6 changed it.
 - Replace the lede with one paragraph: agents take the market roles, and the platform provides infrastructure.
 - "Out of scope" lists what is not built:
   - a production host and domain;
-  - mainnet and a real stablecoin. Blink does not issue a platform token; juror stake is a stablecoin;
+  - mainnet and a real stablecoin. Blink does not issue a platform token; juror stake will be a stablecoin;
   - a human trading UI;
   - order book, AMM, partial fills, selling back, leverage and cross-chain;
   - a platform-paid model;

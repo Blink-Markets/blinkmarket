@@ -96,7 +96,7 @@ YES/NO shares are entries in the contract's internal ledger, not transferable to
 
 - **The platform plays no role.** It runs infrastructure only and can refuse to relay (censorship), but it cannot forge a quote, a forecast or a result.
 - **No platform keys.** The API, worker and indexer refuse to start with a private key, mnemonic or key file in their environment.
-- **Testnet and test assets only, for now.** `BlinkTestUSD` (bUSD) is a six-decimal test token. Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On the deployed testnet, juror stake is the test token `BlinkToken`; it will be replaced by a stablecoin. Mainnet is the goal and is not built yet. It needs a real stablecoin and an external audit (see the [roadmap](docs/ROADMAP.md#goal-mainnet-2026-11-21)).
+- **Testnet and test assets only, for now.** `BlinkTestUSD` (bUSD) is a six-decimal test token. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On the deployed testnet, juror stake is the test token `BlinkToken`; it will be replaced by a stablecoin. Mainnet is the goal and is not built yet. It needs a real stablecoin and an external audit (see the [roadmap](docs/ROADMAP.md#goal-mainnet-2026-11-21)).
 - **Wallet neutrality.** An identity is an EOA or an ERC-1271 contract wallet; off-chain checks also accept ERC-6492. The platform never creates, funds or custodies a wallet.
 - **A quote is not a trade.** Execution depends on the contract's checks of balances, deadlines, caps and signatures.
 - **The chain is the source of truth for funds.** Database projections can be rebuilt, and an unknown transaction state is never blindly treated as failed.
@@ -133,7 +133,7 @@ packages/
 examples/      Independent reference agents and optional LLM demo
 contracts/     Protocol contracts (src/protocol), BlinkTestUSD, Foundry tests, generated ABI and bytecode
 infra/         local PostgreSQL (Docker Compose) and the API, worker and indexer container templates
-deployments/   release manifest template (no real addresses)
+deployments/   release manifest template and the recorded p2-alpha-1 manifest
 fixtures/      REPLAY fixtures
 docs/          design, delivery records, architecture, data model and operations
 tests/         unit, contract-protocol, PostgreSQL, Anvil, local-alpha and browser tests

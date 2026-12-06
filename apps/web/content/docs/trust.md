@@ -19,7 +19,7 @@ The claim is therefore conditional. **Under the publicly listed assumptions**, h
 The assumptions that this documentation lists:
 
 - Jurors who hold a majority of the slashable stake in a round's snapshot vote honestly.
-- On this testnet, juror stake is the test token BlinkToken, valued at a fixed test price (below). Blink does not issue a platform token. Collateral and juror stake are a stablecoin, and BlinkToken will be replaced by a stablecoin.
+- On this testnet, juror stake is the test token BlinkToken, valued at a fixed test price (below). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin, and BlinkToken will be replaced by a stablecoin.
 - Evidence and spec bytes can be fetched by hash from some mirror when a dispute needs them.
 - A round has enough participation to meet its quorum.
 
@@ -38,7 +38,7 @@ Read `securityMultipleBps`, the bond fields and the windows from `GET /v1/deploy
 
 ## Why is the test price fixed?
 
-The security check needs BlinkToken's value in bUSD. On the testnet there is no real liquidity, so there is no market price to read. The deployment uses a fixed test price: `FixedPriceSource` returns one constant, published as `tokenPriceMicros` in `GET /v1/deployment` and as `shared.priceSource`. The autonomous drill uses the same fixed test price. A fixed price proves that the check is wired correctly; it says nothing about what an attack would cost in a real market. That price source is not built. BlinkToken will be replaced by a stablecoin.
+The security check needs BlinkToken's value in bUSD. On the testnet there is no real liquidity, so there is no market price to read. The deployment uses a fixed test price: `FixedPriceSource` returns one constant, published as `tokenPriceMicros` in `GET /v1/deployment` and as `shared.priceSource`. The autonomous drill uses the same fixed test price. A fixed price proves that the check is wired correctly; it says nothing about what an attack would cost in a real market. `FixedPriceSource` is the only price source; no manipulation-resistant price source is built. BlinkToken will be replaced by a stablecoin.
 
 ## What happens at cold start?
 

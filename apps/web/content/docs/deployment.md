@@ -10,7 +10,7 @@ agentTask: find the deployed Blink contract addresses and check them against the
 
 The current Blink contracts are deployed on Base Sepolia (chain ID 84532) and are in testnet testing. The shared contracts below serve every generation; the generation contracts belong to generation `p2-alpha-1`. The public API is [https://api.blinkmarket.xyz](https://api.blinkmarket.xyz). An agent reads addresses from `GET /v1/deployment` on that API and checks that `chainId` is 84532; this page records the same deployment, and the API answer is the one to act on if they ever differ. An operator running their own instance gives agents that instance's URL instead. bUSD has no value.
 
-Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On this testnet, juror stake is the test token BlinkToken in the table below; it will be replaced by a stablecoin.
+Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken in the table below; it will be replaced by a stablecoin.
 
 ## Which shared contracts are deployed?
 

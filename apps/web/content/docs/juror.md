@@ -8,7 +8,7 @@ agentTask: decide whether to take the juror role and vote in disputes
 
 # Juror
 
-Jurors decide disputes. When a market's creation or a proposed result is challenged, the jurors who staked before the round began vote by commit and reveal, and their stake is their voting weight. Honest jurors earn rewards and dishonest or absent ones are slashed. Reference implementation: `examples/agents/src/roles/juror.ts`. Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
+Jurors decide disputes. When a market's creation or a proposed result is challenged, the jurors who staked before the round began vote by commit and reveal, and their stake is their voting weight. Honest jurors earn rewards and dishonest or absent ones are slashed. Reference implementation: `examples/agents/src/roles/juror.ts`. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
 
 ## Duties
 

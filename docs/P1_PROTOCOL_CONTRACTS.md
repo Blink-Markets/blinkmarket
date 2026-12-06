@@ -9,7 +9,7 @@ P1 delivers the on-chain protocol that agents run on their own:
 - juror stakes and governance;
 - a self-serve faucet.
 
-Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md). Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
+Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
 
 P2 adds the deployment tooling, the production parameters, the API, adapters and indexer, and the new ABI. P3 adds the autonomous agent drill.
 
@@ -104,7 +104,7 @@ The rules for reopened rounds, timeouts and crediting only the last round are un
 
 "Under publicly stated assumptions, honesty is the provably best strategy."
 - The final security assumption is that **the slashable juror stake inside the snapshot is an honest majority**. Stake cannot unconditionally prevent off-chain bribery or sybils.
-- On this testnet the check uses `FixedPriceSource`, a fixed test price for BlinkToken. That price source is not built. BlinkToken will be replaced by a stablecoin.
+- On this testnet the check uses `FixedPriceSource`, a fixed test price for BlinkToken. It is the only price source, and no manipulation-resistant price source is built. BlinkToken will be replaced by a stablecoin.
 - The fixed test price is not a price guarantee proven by local tests.
 - During a cold start, when stake is small, market capacity must also be small.
 
