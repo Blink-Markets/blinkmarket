@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
@@ -104,4 +105,18 @@ test("wrong chain, unknown fields and zero addresses fail", () => {
   assert.equal(parseProtocolDeployment(zero).ok, false);
   const result = parseProtocolDeployment({ nope: 1 });
   assert.equal(result.ok, false);
+});
+
+test("the committed p2-alpha-1 manifest parses as v2 and matches the verified hash", () => {
+  const bytes = readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json");
+  assert.equal(
+    createHash("sha256").update(bytes).digest("hex"),
+    "c69c8f91f5ac11b52438aa1a02016d2e294e04225eda2fcdd75167e78d1e31cc",
+  );
+  const result = parseProtocolDeployment(JSON.parse(bytes.toString("utf8")));
+  assert.ok(result.ok, result.ok ? "" : result.reason);
+  assert.equal(result.manifest.deploymentId, "p2-alpha-1");
+  assert.equal(result.manifest.chainId, 84532);
+  assert.equal(result.manifest.generation.index, 1);
+  assert.equal(result.manifest.params.jurorUnstakeCooldown, 172800);
 });
