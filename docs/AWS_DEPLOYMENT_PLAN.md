@@ -1,9 +1,11 @@
 # AWS deployment plan (option A: one EC2 host + Docker Compose)
 
-Status: step 1 (AWS access) done on 2026-11-23; this plan records no AWS host as deployed. Drafted 2026-11-23 for a test
-deployment paid from AWS credits. Generation `p2-alpha-1` is on Base Sepolia; this plan is not that deployment.
-Creating AWS resources, paid services, signing and broadcasting all need explicit approval from the
-user first (see `AGENTS.md`); this plan does not grant it.
+Status: step 1 (AWS access) done on 2026-11-23. Drafted 2026-11-23 for a test deployment paid from AWS
+credits. Generation `p2-alpha-1` is on Base Sepolia, and its public API is served at
+https://api.blinkmarket.xyz following this topology. Environment-specific AWS identifiers, IP addresses,
+bucket names and credentials stay outside this repository. Creating AWS resources, paid services,
+signing and broadcasting all need explicit approval from the user first (see `AGENTS.md`); this plan
+does not grant it.
 
 ## Decision
 
@@ -37,8 +39,8 @@ API / Worker / Indexer ──RPC──> Base Sepolia (84532)      Agent ──si
 | API subdomain on Cloudflare, e.g. `api.<domain>` | `WALLET_BINDING_ORIGIN`, `SPEC_PUBLIC_ORIGIN` (HTTPS required) | user |
 | Cloudflare access (dashboard, or an API token scoped to the zone) | DNS record, Origin CA certificate | user |
 | Base Sepolia RPC URLs, primary and backup | deploy, API signature checks, indexer, worker alerts | user |
-| Deployer wallet with Base Sepolia ETH | `pnpm contracts:deploy --broadcast` only | user |
-| Treasury address | `--treasury` of the contract deploy | user |
+| Dedicated gas-only deployer wallet with Base Sepolia ETH | `pnpm contracts:deploy --broadcast` only | user |
+| Treasury address (a multisig such as a Safe, not the deployer) | `--treasury` of the contract deploy | user |
 | Alert webhook (optional) | worker `alert.deliver` | user |
 | `BLINK_DEPLOYMENT_ID` | all three services | produced by deploy + register |
 | Per-service DB logins | API, worker, indexer, deployment registration | produced in step 3 |
@@ -87,6 +89,14 @@ API / Worker / Indexer ──RPC──> Base Sepolia (84532)      Agent ──si
    `DEPLOY_RPC_URL=<rpc> pnpm contracts:deploy -- --params base-sepolia --treasury <addr> --deployment-id <id> --deployer <addr> --out deployments/base-sepolia/<id>.manifest.json`.
    The user then adds `--broadcast` with `DEPLOYER_PRIVATE_KEY`. Check with `pnpm manifest:validate`
    and `pnpm manifest:verify`, then commit the manifest. The key never goes into a service env.
+
+   Deployer and treasury are separate for every new generation. `pnpm contracts:deploy` refuses a shared
+   deployer and treasury unless `--allow-shared-treasury` is passed. The deployer is a dedicated gas-only
+   EOA: it holds only the gas for the deployment, is used only for the broadcast from an operator
+   machine, and is never mounted on any service host (including the EC2 host). The treasury is a
+   multisig (for example a Safe). `p2-alpha-1` shares one EOA for both, and its treasury is immutable
+   in `BlinkRegistry` and `BlinkJurors`, so the separation starts with the next generation (see
+   [Operations](OPERATIONS.md)).
 3. **RDS and DB logins.** `aws rds create-db-instance` with engine postgres 17, `db.t4g.micro`, 20 GB
    gp3, `--manage-master-user-password`, `--no-publicly-accessible`, 7-day backups, security group
    open only to the EC2 security group on 5432. From the EC2 host:
@@ -99,8 +109,9 @@ API / Worker / Indexer ──RPC──> Base Sepolia (84532)      Agent ──si
    `blink-ec2-ssm` from step 1, no port 22 (use `aws ssm start-session`). Security group: 443 from
    Cloudflare IP ranges only. Install Docker with the Compose plugin, git, Node 22 and pnpm; clone the
    repo; `pnpm images:build`. Create a persistent content directory (for example `/srv/blink/specs`)
-   owned by the container's `node` user: the S3 adapter is not implemented, so content lives on EBS.
-   ECR is not needed until there is more than one host.
+   owned by the container's `node` user: the S3 adapter is not implemented, so the API reads and writes
+   market specs on this local host storage, protected by daily EBS snapshots (see Verification,
+   monitoring, backup). ECR is not needed until there is more than one host.
 5. **Services.** A new compose file based on `infra/compose.alpha.yaml` without postgres and anvil,
    plus Caddy. Secrets in mode-600 env files on the host or from Secrets Manager, never in the repo.
 
@@ -115,14 +126,33 @@ API / Worker / Indexer ──RPC──> Base Sepolia (84532)      Agent ──si
    `503 INDEX_STALE`), then the worker and API. Run exactly one indexer per deployment (lease owner).
    Use `restart: unless-stopped`.
 
+   The EC2 host and the three containers hold no market-role keys and no deployer key: the platform runs
+   no market role. Early-testnet test jurors, if any, are operator-run test agents with their own keys
+   kept off the platform host (see [Operations](OPERATIONS.md)).
+
    `API_TRUSTED_PROXIES`: the path is client → Cloudflare → Caddy → API, so list Caddy's Docker subnet
-   plus Cloudflare's published IP ranges (wildcards and whole-internet ranges are rejected). Verify
-   after launch that rate limits key on the real client IP.
+   plus Cloudflare's published IP ranges (wildcards and whole-internet ranges are rejected). The API takes
+   the client IP only from the `X-Forwarded-For` chain through these trusted proxies; it does not read
+   `CF-Connecting-IP`. Configure Caddy to trust Cloudflare's ranges, so that it passes on the
+   `X-Forwarded-For` that Cloudflare sets instead of replacing it. Verify after launch that rate limits
+   key on the real client IP.
 6. **Cloudflare DNS and HTTPS.** Elastic IP on the instance; Cloudflare `A` record `api` → Elastic IP,
-   proxied; SSL/TLS mode Full (strict) with a Cloudflare Origin CA certificate on Caddy. Caddy listens
-   on 443 and proxies to `api:3001`; 3002 and 3003 stay on the Docker network. No ALB or ACM.
-   `/v1/content/:hash` responses are immutable and may be cached at Cloudflare; add no cache rules for
-   other routes.
+   proxied. Use SSL/TLS mode Full (strict), with a Cloudflare Origin CA certificate on Caddy. Set the
+   mode zone-wide, or only for the API hostname with a Configuration Rule; the rule is the better choice
+   when the root site has no valid origin certificate. Caddy listens on 443 and proxies to `api:3001`;
+   3002 and 3003 stay on the Docker network. The security group admits 443 from Cloudflare IP ranges
+   only. No ALB or ACM.
+
+   Cache only `/v1/content/*`, with a Cache Rule that is eligible for cache and sets Edge TTL to "Use
+   cache-control header if present". Do not use a rule that ignores the origin `Cache-Control`. The API
+   sends `Cache-Control: public, max-age=31536000, immutable` on a `200` for stored content and
+   `Cache-Control: no-store` on every `4xx` response from `/v1/content/*` (an unknown hash is `404`, a
+   malformed one `400`). A rule that ignored the header could keep a `404` or an error at the edge.
+   A checked request on `p2-alpha-1` showed the `200` as `cf-cache-status: HIT` and the `404` as
+   `BYPASS`. Add no cache rule for any other `/v1/*` route, so that none is eligible for edge caching.
+   `/v1/health`, `/v1/markets` and `/v1/deployment` send `Cache-Control: no-store` and showed
+   `cf-cache-status: DYNAMIC`. A few read routes send their own `no-cache` or short `max-age` for
+   clients; with no rule, Cloudflare still does not cache them.
 
 ## Verification, monitoring, backup
 
@@ -134,6 +164,11 @@ API / Worker / Indexer ──RPC──> Base Sepolia (84532)      Agent ──si
 - Container logs via the Docker `awslogs` driver to CloudWatch Logs, 14-day retention. RDS automated
   backups 7 days; daily EBS snapshots of the content volume (Data Lifecycle Manager). Rehearse one
   restore from an RDS snapshot, then `pnpm chain:rebuild`.
+- Out of band, keep a copy of the canonical deployment manifest in private, versioned object storage
+  such as S3. Keep there too any offline, encrypted backup of an operator key, which is used only for
+  the broadcast from an operator machine, never mounted on any service host (including the EC2 host).
+  This is an operator backup only: no runtime container reads from S3, and the API still serves specs
+  from the local content directory.
 
 ## Known risks (not yet tested)
 
