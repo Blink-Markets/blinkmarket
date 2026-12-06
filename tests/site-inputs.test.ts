@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -123,4 +125,30 @@ test("only the tag job may write repository contents", () => {
   assert.deepEqual(pages.jobs.tag?.permissions, { contents: "write" });
   for (const [name, job] of Object.entries(pages.jobs))
     if (name !== "tag") assert.equal(job.permissions, undefined, name);
+});
+
+test("the workflow's git path listings are unquoted, so a non-ASCII site path is still detected", () => {
+  const workflow = readFileSync(".github/workflows/pages.yml", "utf8");
+  const listings = workflow.match(/git (?:-c \S+ )*(?:diff|diff-tree) [^|\n]*\| node scripts\/site-inputs\.mjs/g) ?? [];
+  assert.equal(listings.length, 2, "expected the two path listings that feed site-inputs.mjs");
+  for (const listing of listings)
+    assert.match(listing, /^git -c core\.quotepath=off /, listing);
+
+  // Run the same listing against a real repository: by default git prints "apps/web/public/\344..." for this path.
+  const repo = mkdtempSync(join(tmpdir(), "site-inputs-"));
+  try {
+    const git = (...args: string[]) =>
+      spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+    git("init", "-q");
+    mkdirSync(join(repo, "apps/web/public"), { recursive: true });
+    writeFileSync(join(repo, "apps/web/public/\u4ecb\u7d39.mp4"), "x");
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x");
+    const names = git("-c", "core.quotepath=off", "diff-tree", "--root", "-r", "--no-commit-id", "--name-only", "--no-renames", "HEAD");
+    assert.equal(names.status, 0, names.stderr);
+    const out = spawnSync(process.execPath, [script], { input: names.stdout, encoding: "utf8" });
+    assert.equal(out.stdout.trim(), "true");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });

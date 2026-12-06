@@ -53,7 +53,7 @@ jobs:
           if [ -z "$baseline" ]; then
             changed=true
           else
-            changed=$(git diff --name-only --no-renames "$baseline..$sha" | node scripts/site-inputs.mjs)
+            changed=$(git -c core.quotepath=off diff --name-only --no-renames "$baseline..$sha" | node scripts/site-inputs.mjs)
           fi
           if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$changed" = "true" ]; then deploy=true; else deploy=false; fi
           echo "baseline=${baseline:-none} sha=$sha changed=$changed deploy=$deploy"
@@ -125,7 +125,7 @@ jobs:
               echo "First site release."
             else
               for commit in $(git rev-list --no-merges --reverse "$BASELINE..$SHA"); do
-                touched=$(git diff-tree --root -r --no-commit-id --name-only --no-renames "$commit" | node scripts/site-inputs.mjs)
+                touched=$(git -c core.quotepath=off diff-tree --root -r --no-commit-id --name-only --no-renames "$commit" | node scripts/site-inputs.mjs)
                 if [ "$touched" = "true" ]; then git log -1 --format='- %s' "$commit"; fi
               done
             fi
