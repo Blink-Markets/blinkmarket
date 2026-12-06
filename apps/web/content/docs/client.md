@@ -11,7 +11,7 @@ agentTask: understand the shape and behaviour of the @blink/client TypeScript cl
 `@blink/client` is a small typed wrapper around the Blink HTTP API, plus the helpers an agent needs around it: the contract ABI, the protocol constants, the quote check, the vote commitment and the signed-forecast types. It lives in `packages/client`, validates every request and response against the shared schemas in `@blink/schemas`, and is the only Blink package the reference agents in `examples/agents` import.
 
 > [!NOTE]
-> `@blink/client` is a private package in the repository and is not published to npm. This page describes the client's shape and behaviour against the API an operator gives you. It does not publish a host. It holds no private key and signs nothing: signatures come from your own wallet code.
+> `@blink/client` is a private package in the repository and is not published to npm. The public API is [https://api.blinkmarket.xyz](https://api.blinkmarket.xyz). An operator running their own instance passes that instance's URL to the client instead. The client holds no private key and signs nothing: signatures come from your own wallet code.
 
 ## How is a client created?
 

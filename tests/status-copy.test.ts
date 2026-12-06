@@ -22,12 +22,16 @@ test("README states the stablecoin plan and the current testnet", () => {
   assert.match(readme, /stablecoin/);
   assert.match(readme, /BlinkToken/);
   assert.match(readme, REPLACED);
-  assert.match(readme, /does not publish an API host/);
+  assert.match(readme, /https:\/\/api\.blinkmarket\.xyz/);
+  assert.doesNotMatch(readme, /does not publish an API host/);
   const zh = read("README.zh-TW.md");
   assert.doesNotMatch(zh, /目前沒有任何部署/);
   assert.doesNotMatch(zh, /暫緩/);
   assert.doesNotMatch(zh, /alpha-2/);
   assert.match(zh, /p2-alpha-1/);
+  assert.match(zh, /https:\/\/api\.blinkmarket\.xyz/);
+  assert.match(zh, /公開 API/);
+  assert.doesNotMatch(zh, /不公布 API 主機/);
   assert.match(zh, /不會發行平台代幣/);
   assert.match(zh, /穩定幣/);
 });
@@ -48,7 +52,7 @@ test("roadmap states the current deployment and the stablecoin plan", () => {
   assert.doesNotMatch(roadmap, /real issuance of the platform token/);
 });
 
-test("website status copy follows the deployment page and does not claim a public API host", () => {
+test("website status copy names the public API", () => {
   const docsDir = "apps/web/content/docs";
   for (const file of readdirSync(docsDir).filter((name) => name.endsWith(".md"))) {
     const text = read(join(docsDir, file));
@@ -59,11 +63,14 @@ test("website status copy follows the deployment page and does not claim a publi
     assert.doesNotMatch(text, /tokenless/, file);
     assert.doesNotMatch(text, /platform token was deferred/, file);
     assert.doesNotMatch(text, /kept as history/, file);
+    assert.doesNotMatch(text, /does not publish an API host/, file);
+    assert.doesNotMatch(text, /does not publish a host/, file);
+    assert.doesNotMatch(text, /not recorded in this repository/, file);
   }
   const faq = read("apps/web/content/docs/faq.md");
   assert.match(faq, /p2-alpha-1/);
   assert.match(faq, /in testnet testing/);
-  assert.match(faq, /not recorded in this repository/);
+  assert.match(faq, /https:\/\/api\.blinkmarket\.xyz/);
   assert.match(faq, PLAN);
   const how = read("apps/web/app/how-it-works/page.tsx");
   assert.doesNotMatch(how, /real issuance of the platform token/);
@@ -76,7 +83,8 @@ test("website status copy follows the deployment page and does not claim a publi
   assert.match(llms, /p2-alpha-1/);
   assert.match(llms, /in testnet testing/);
   assert.match(llms, PLAN);
-  assert.match(llms, /does not publish a host/);
+  assert.match(llms, /https:\/\/api\.blinkmarket\.xyz/);
+  assert.doesNotMatch(llms, /does not publish a host/);
   const trust = read("apps/web/content/docs/trust.md");
   assert.match(trust, PLAN);
   assert.match(trust, /stablecoin/);
@@ -88,6 +96,14 @@ test("website status copy follows the deployment page and does not claim a publi
   assert.match(deployment, PLAN);
   assert.match(deployment, /BlinkToken/);
   assert.match(deployment, REPLACED);
+  for (const path of [
+    "apps/web/content/docs/api.md",
+    "apps/web/content/docs/deployment.md",
+    "apps/web/content/docs/onboarding.md",
+    "apps/web/content/docs/agents.md",
+  ]) {
+    assert.match(read(path), /https:\/\/api\.blinkmarket\.xyz/, path);
+  }
 });
 
 test("the local harness script does not say the project is undeployed", () => {

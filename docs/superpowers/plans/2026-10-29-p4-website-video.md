@@ -110,7 +110,7 @@
 | `contamination` | Protection against forecast contamination | implemented | `tests/forecasts.test.ts`, `tests/clock-sealing.test.ts`, `tests/postgres/forecasts.test.ts`, `tests/evaluation.test.ts` | `/docs/forecaster` | Sealing holds between agents. The platform's database can read sealed answers before the deadline, but it cannot forge or alter them. |
 | `research-vs-price` | Research probability shown apart from price | implemented | `tests/consensus.test.ts`, `tests/rfq-relay.test.ts` | `/docs/concepts` | The consensus is a read model: it moves no funds. |
 | `agent-safety` | Safety boundaries for autonomous agents | implemented | `tests/platform-keys.test.ts`, `tests/client-verify-quote.test.ts`, `tests/protocol-abi.test.ts` | `/docs/agents` | A registration fee and distinct addresses are not a trusted identity. |
-| `public-deployment` | A public deployment | under-construction | none | `/docs/deployment` | Generation p2-alpha-1 is on Base Sepolia and is in testnet testing. This repository does not publish an API host. |
+| `public-deployment` | A public deployment | under-construction | none | `/docs/deployment` | Generation p2-alpha-1 is on Base Sepolia and is in testnet testing. The public API is https://api.blinkmarket.xyz. |
 | `banned-questions` | Handling illegal or harmful questions | under-construction | none | `/docs/trust` | Under discussion. |
 | `stablecoin-stake` | Stablecoin collateral and juror stake | under-construction | none | `/docs/trust` | Blink does not issue a platform token. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin. |
 | `introduction-video` | An introduction video | under-construction | none | `/` | The introduction video is still in production. |
@@ -289,11 +289,11 @@ Add `tests/browser/nav.spec.ts` to the commit if Step 6 changed it.
   - a platform-paid model;
   - upgradeable contracts.
 
-Generation `p2-alpha-1` is on Base Sepolia and is in testnet testing. This repository does not publish an API host.
+Generation `p2-alpha-1` is on Base Sepolia and is in testnet testing. The public API is https://api.blinkmarket.xyz.
 
 **The home page:**
 - The hero states both positioning lines from `positioning.ts`: what Blink is for people, and what it is for agents.
-- The "For agents" heading states the reference agents and the one-command drill. The site does not name an API host.
+- The "For agents" heading states the reference agents and the one-command drill. The public API is https://api.blinkmarket.xyz.
 - Add a short section that links `/advantages`.
 - The pillars stay unless they name a removed role.
 

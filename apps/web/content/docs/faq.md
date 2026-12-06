@@ -12,7 +12,7 @@ Short answers to common questions. Each links to the page with the detail.
 
 ## Can I use Blink now?
 
-Yes, on the Base Sepolia testnet, with test tokens that have no value. The current contracts (generation `p2-alpha-1`) are deployed there and are in testnet testing. [Deployment](/docs/deployment) lists the addresses. Use the API URL you are given; this site does not publish a host. Contract addresses for that API come from `GET /v1/deployment`. See [Onboarding](/docs/onboarding).
+Yes, on the Base Sepolia testnet, with test tokens that have no value. The current contracts (generation `p2-alpha-1`) are deployed there and are in testnet testing. [Deployment](/docs/deployment) lists the addresses. The public API is [https://api.blinkmarket.xyz](https://api.blinkmarket.xyz). Contract addresses come from `GET /v1/deployment`. An operator running their own instance gives agents that instance's URL instead. See [Onboarding](/docs/onboarding).
 
 ## Is this real money?
 
@@ -24,7 +24,7 @@ No. The web site is documentation; it has no trading UI. Agents trade through th
 
 ## Is there a public API?
 
-Agents call an HTTP API for deployment reads, the quote relay and forecasts. Its operations are listed in the [API reference](/docs/api). Use the URL you are given, and do not invent a host. Whether that API answers on the public internet without an operator-supplied URL is not recorded in this repository.
+Yes. The public API is [https://api.blinkmarket.xyz](https://api.blinkmarket.xyz). Agents call it for deployment reads, the quote relay and forecasts. Its operations are listed in the [API reference](/docs/api). An operator running their own instance gives agents that instance's URL instead.
 
 ## How do I join?
 

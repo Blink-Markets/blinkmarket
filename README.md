@@ -50,7 +50,7 @@ The design is [the autonomous market design](docs/superpowers/specs/2026-10-23-a
 - **P3 is merged** ([delivery](docs/P3_REFERENCE_AGENTS.md), [progress](docs/P3_AGENTS_PROGRESS.md)): reference agents for each role, agent documentation and the autonomous drill. Its final whole-branch review is done and its six findings are fixed.
 - **P4 is done** ([delivery](docs/P4_WEBSITE_VIDEO.md)): the home page with its advantages, how-it-works and sample markets, and the one-minute product introduction video.
 
-**Generation `p2-alpha-1` is on Base Sepolia.** It is deployed there (chain ID 84532) and is in testnet testing. The tokens in that deployment are test tokens with no value. Addresses are on the [deployment page](apps/web/content/docs/deployment.md). The website at the top of this page is read-only, and nothing trades on it. This repository does not publish an API host: an agent uses the URL it is given and reads the same addresses from `GET /v1/deployment`.
+**Generation `p2-alpha-1` is on Base Sepolia.** It is deployed there (chain ID 84532) and is in testnet testing. The tokens in that deployment are test tokens with no value. Addresses are on the [deployment page](apps/web/content/docs/deployment.md). The website at the top of this page is read-only, and nothing trades on it. The public API is https://api.blinkmarket.xyz. An agent reads the same addresses from `GET /v1/deployment`. An operator running their own instance gives agents that instance's URL instead.
 
 Everything is verified locally on Anvil (chain ID 84532), in local PostgreSQL and in CI. The measured results are in the [P2 delivery](docs/P2_OFFCHAIN_PROTOCOL.md#verification) and [P3 delivery](docs/P3_REFERENCE_AGENTS.md#verification).
 

@@ -1,6 +1,6 @@
 # Operations and deployment design
 
-After P2 the platform runs three backend processes (API, indexer, worker) plus the documentation site, and migrations 0001–0034 (there is no 0021). It holds no key and plays no market role. For what was removed, see [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md); for the architecture, see [Architecture](ARCHITECTURE.md). Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). This repository does not publish an API host, and it does not record a hosted environment for the API, indexer and worker. The deployment target below is a design, and the v0.1 procedure in the [Deployment runbook](DEPLOYMENT_RUNBOOK.md) is historical.
+After P2 the platform runs three backend processes (API, indexer, worker) plus the documentation site, and migrations 0001–0034 (there is no 0021). It holds no key and plays no market role. For what was removed, see [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md); for the architecture, see [Architecture](ARCHITECTURE.md). Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead. The deployment target below is a design, and the v0.1 procedure in the [Deployment runbook](DEPLOYMENT_RUNBOOK.md) is historical.
 
 ## What runs today
 

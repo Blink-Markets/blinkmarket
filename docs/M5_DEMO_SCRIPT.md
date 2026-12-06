@@ -2,7 +2,7 @@
 
 The introduction video is [INTRO_VIDEO_SCRIPT.md](INTRO_VIDEO_SCRIPT.md).
 
-Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). This repository does not publish an API host.
+Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead.
 
 Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
 
@@ -10,7 +10,7 @@ This storyboard records a local harness run. The chain in the recording is a loc
 
 ## Ground rules for the video
 
-- **Say only what exists.** Generation `p2-alpha-1` is on Base Sepolia and is in testnet testing. This recording is a local harness run. This repository does not publish an API host. Do not invent a host, a paid model provider, or a live market in the recording.
+- **Say only what exists.** Generation `p2-alpha-1` is on Base Sepolia and is in testnet testing. This recording is a local harness run. The public API is https://api.blinkmarket.xyz. Do not invent a paid model provider or a live market in the recording.
 - **Label history.** Every market, forecast, price and result on screen comes from REPLAY fixtures (a fictional entity, `fixture-company-not-real`, and a deterministic fixture model). Keep a persistent on-screen tag, "REPLAY - historical fixture data, not a live market", for the whole video, and say it aloud in scenes 2 and 4.
 - **Test assets only.** bUSD is a test token with no value. The chain is a local Anvil with chain ID 84532, the Base Sepolia chain ID; it is not the public testnet.
 - **No claims of profit, autonomous decentralized adjudication, or beating humans or single models** (spec §19). Do not show or quote the REPLAY Brier score as evidence of skill: it comes from three fixture markets.
@@ -104,7 +104,7 @@ The deployment in this script is generation `p2-alpha-1` on Base Sepolia. Re-rea
 | 10 YES shares, loopback RPC, chain ID 84532 only | `examples/agent/README.md` |
 | INVALID pays 0.5 bUSD per share to each side; no early exit; trusted resolution roles | README (example and limits), `docs/M5_LOCAL_ALPHA.md` |
 | Fictional entity, `INVALID` for a missing value, 7000 bps | `fixtures/replay/market-spec.json` |
-| Local harness, test assets, no invented API host | README status paragraph |
+| Local harness, test assets, public API https://api.blinkmarket.xyz | README status paragraph |
 | What to ask for in feedback | spec §19 |
 
 ## Known limits of this script

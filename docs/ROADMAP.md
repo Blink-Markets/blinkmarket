@@ -2,7 +2,7 @@
 
 ## Goal: mainnet (2026-11-21)
 
-**The goal is mainnet** [User U28 in the [design](superpowers/specs/2026-10-23-autonomous-market-design.md)]. A testnet deployment is a short test before it. Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing, with valueless test tokens. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). This repository does not publish an API host.
+**The goal is mainnet** [User U28 in the [design](superpowers/specs/2026-10-23-autonomous-market-design.md)]. A testnet deployment is a short test before it. Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing, with valueless test tokens. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead.
 
 **There is no platform token.** Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On the deployed testnet, juror stake is the test token `BlinkToken`, and `FixedPriceSource` returns one constant price for that stake ([Trust](../apps/web/content/docs/trust.md)). `BlinkToken` will be replaced by a stablecoin.
 

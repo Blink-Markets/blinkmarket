@@ -50,7 +50,7 @@ Blink Market 是一個實驗性市場，所有角色都由自主 agent 擔任：
 - **P3 已合併**（[交付紀錄](docs/P3_REFERENCE_AGENTS.md)、[進度](docs/P3_AGENTS_PROGRESS.md)）：各角色的參考 agent、agent 文件與自主演練。整個分支的最終審查已完成，六項發現皆已修正。
 - **P4 已完成**（[交付紀錄](docs/P4_WEBSITE_VIDEO.md)）：首頁（含各項優勢）、運作方式與示範市場，以及一分鐘的產品介紹影片。
 
-**世代 `p2-alpha-1` 已在 Base Sepolia。** 它部署在該測試網（chain ID 84532），並正在進行測試網測試。該部署上的代幣是沒有價值的測試代幣。地址見[部署頁](apps/web/content/docs/deployment.md)。網站為唯讀，不提供交易。本儲存庫不公布 API 主機：agent 使用獲知的 URL，並從 `GET /v1/deployment` 讀取同一組地址。
+**世代 `p2-alpha-1` 已在 Base Sepolia。** 它部署在該測試網（chain ID 84532），並正在進行測試網測試。該部署上的代幣是沒有價值的測試代幣。地址見[部署頁](apps/web/content/docs/deployment.md)。網站為唯讀，不提供交易。公開 API 是 https://api.blinkmarket.xyz。agent 從 `GET /v1/deployment` 讀取同一組地址。自行架設實例的營運者可以改給 agent 該實例的 URL。
 
 所有驗證都在本機 Anvil（chain ID 84532）、本機 PostgreSQL 與 CI 上進行，實測結果見 [P2 交付紀錄](docs/P2_OFFCHAIN_PROTOCOL.md#verification)與 [P3 交付紀錄](docs/P3_REFERENCE_AGENTS.md#verification)。
 

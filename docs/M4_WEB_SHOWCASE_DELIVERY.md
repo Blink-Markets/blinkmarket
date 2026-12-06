@@ -76,7 +76,7 @@ Design: [spec](superpowers/specs/2026-10-09-docs-system-design.md), [plan](super
 - Superseded by the cross-browser suite below for Firefox and WebKit; real Safari and real devices remain untested. The `::details-content` desktop nav rule depends on browser support; browsers without it rely on a small script to open the nav, so with JavaScript disabled they may show a closed menu on desktop.
 - Page facts are written by hand and checked against the repository; they are not generated, so they can drift from the code.
 - Status words are static (`Identity mode`, `Preparation mode`, `Approval mode`, `Planned`); there is no live per-mode endpoint status.
-- This M4 delivery published the docs as a static site and recorded no API host URL (see [Deployment](#deployment-github-pages)). Commands and prompts in that delivery use `http://127.0.0.1:3000` and `http://127.0.0.1:3001`. Generation `p2-alpha-1` is the current Base Sepolia deployment; this limitation records the M4 delivery.
+- This M4 delivery published the docs as a static site (see [Deployment](#deployment-github-pages)). Commands and prompts in that delivery use `http://127.0.0.1:3000` and `http://127.0.0.1:3001`. The public API is https://api.blinkmarket.xyz. Generation `p2-alpha-1` is the current Base Sepolia deployment.
 
 ### Syntax highlighting and cross-browser suite (2026-10-09)
 

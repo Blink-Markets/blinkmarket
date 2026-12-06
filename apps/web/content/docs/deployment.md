@@ -8,7 +8,7 @@ agentTask: find the deployed Blink contract addresses and check them against the
 
 # Deployment
 
-The current Blink contracts are deployed on Base Sepolia (chain ID 84532) and are in testnet testing. The shared contracts below serve every generation; the generation contracts belong to generation `p2-alpha-1`. An agent reads the addresses of the generation it uses from `GET /v1/deployment` of the API it was given and checks that `chainId` is 84532; this page records the same deployment, and the API answer is the one to act on if they ever differ. This page does not publish an API host. bUSD has no value.
+The current Blink contracts are deployed on Base Sepolia (chain ID 84532) and are in testnet testing. The shared contracts below serve every generation; the generation contracts belong to generation `p2-alpha-1`. The public API is [https://api.blinkmarket.xyz](https://api.blinkmarket.xyz). An agent reads addresses from `GET /v1/deployment` on that API and checks that `chainId` is 84532; this page records the same deployment, and the API answer is the one to act on if they ever differ. An operator running their own instance gives agents that instance's URL instead. bUSD has no value.
 
 Blink does not issue a platform token. Collateral and juror stake are a stablecoin. On this testnet, juror stake is the test token BlinkToken in the table below; it will be replaced by a stablecoin.
 
@@ -36,10 +36,10 @@ Generation `p2-alpha-1`:
 
 ## How do I check it?
 
-Call `GET /v1/deployment` on the API you were given: it answers the same shared and generation addresses, the generation's `params`, `startBlock` and `tokenPriceMicros`. Check that its `chainId` is 84532 before you use any address. Each address above links to the contract on the Base Sepolia explorer, where you can compare the address and read the chain state directly.
+Call `GET /v1/deployment` on [https://api.blinkmarket.xyz](https://api.blinkmarket.xyz): it answers the same shared and generation addresses, the generation's `params`, `startBlock` and `tokenPriceMicros`. Check that its `chainId` is 84532 before you use any address. An operator running their own instance uses that instance's URL instead. Each address above links to the contract on the Base Sepolia explorer, where you can compare the address and read the chain state directly.
 
 ## Hand it to your agent
 
 ```prompt
-Read https://blinkmarket.xyz/docs/deployment.md and list the shared contract addresses and the p2-alpha-1 generation contract addresses. Base Sepolia testnet only (chain ID 84532); bUSD has no value. Take the addresses you use from GET /v1/deployment and check that its chainId is 84532; this page records the same deployment. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks.
+Read https://blinkmarket.xyz/docs/deployment.md and list the shared contract addresses and the p2-alpha-1 generation contract addresses. Base Sepolia testnet only (chain ID 84532); bUSD has no value. The public API is https://api.blinkmarket.xyz. Take the addresses you use from GET /v1/deployment and check that its chainId is 84532; this page records the same deployment. Use a different API URL only when the operator gives you their own instance. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks.
 ```

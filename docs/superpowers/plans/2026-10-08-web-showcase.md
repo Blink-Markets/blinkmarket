@@ -24,7 +24,7 @@ _Status: completed — the showcase site shipped on 2026-10-09 (f3ac5a5, 57e7a7e
 - English copy. Terse, factual, no hype.
 - Blink motif (spec §2.1): eye wordmark that blinks about every 6s; every reveal opens like an eyelid (`clip-path: inset(50% 0 50% 0)` → open), not fade/slide; the hero opens from a terracotta seam; an Aperture section opens from a seam on scroll.
 - Every page shows the testnet strip: `Base Sepolia testnet · Test assets have no value · No trading on this site`.
-- Never claim a Sepolia deployment, live markets, live API, or prior forecast record. Sample markets are `mode: "REPLAY"` with fictional companies. The API host is written as `<API_BASE_URL>`; no invented domains.
+- Sample markets are `mode: "REPLAY"` with fictional companies. The public API is https://api.blinkmarket.xyz.
 - Any hidden-before-animation style must live inside `@media (prefers-reduced-motion: no-preference)`. Without JS or without scroll-timeline support, all content must be visible.
 - No horizontal page scroll at 375px width; 16px minimum side gutter.
 - Before writing Next code, read the relevant guide in `apps/web/node_modules/next/dist/docs/01-app/` (Next 16 has breaking changes; see `apps/web/AGENTS.md`). Relevant: `01-getting-started/03-layouts-and-pages.md`, `05-server-and-client-components.md`, `11-css.md`, `13-fonts.md`, `14-metadata-and-og-images.md`.
@@ -1580,7 +1580,7 @@ export default function DocsPage() {
       <section className={styles.block}>
         <h2>Current limits</h2>
         <ul className={styles.steps}>
-          <li>No Base Sepolia deployment and no public API host yet.</li>
+          <li>The public API is https://api.blinkmarket.xyz.</li>
           <li>RFQ, the private signer and continuous indexing are not wired up; trading is disabled.</li>
           <li>Markets shown on this site are REPLAY samples with fictional companies.</li>
         </ul>
