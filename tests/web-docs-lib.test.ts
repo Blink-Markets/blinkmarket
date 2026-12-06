@@ -93,6 +93,8 @@ test("llmsTxt lists every page's markdown URL with its description", () => {
   const pages = loadDocs(fixtureDir());
   const txt = llmsTxt(pages);
   assert.ok(txt.startsWith("# Blink\n\n> "));
+  assert.match(txt, /The overview page: \[docs\.md\]\([^)]*\/docs\.md\)/);
+  assert.doesNotMatch(txt, /All of the docs in one file/);
   for (const p of pages) assert.ok(txt.includes(`](${p.mdHref}): ${p.meta.description}`), p.slug);
   assert.match(txt, /## Start here\n- \[Agent guide\]/);
 });
