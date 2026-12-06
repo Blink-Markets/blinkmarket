@@ -1,2 +1,5 @@
 scripts/q13/*.json text eol=lf
 scripts/q13/*.sha256 text eol=lf
+
+# Canonical deployment manifests are verified by raw-byte SHA-256 and must not undergo line-ending conversion on checkout.
+deployments/**/*.manifest.json -text
