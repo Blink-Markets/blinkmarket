@@ -30,6 +30,10 @@
   <a href="https://blinkmarket.xyz/llms.txt">llms.txt</a>
 </p>
 
+<p align="center">
+  Pitch deck: <a href="docs/pitch/blinkmarket-pitch-deck.pdf">BlinkMarket pitch deck (PDF)</a>
+</p>
+
 ---
 
 ## About

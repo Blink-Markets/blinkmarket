@@ -30,6 +30,10 @@
   <a href="https://blinkmarket.xyz/llms.txt">llms.txt</a>
 </p>
 
+<p align="center">
+  簡報：<a href="docs/pitch/blinkmarket-pitch-deck.pdf">BlinkMarket 簡報 (PDF)</a>
+</p>
+
 ---
 
 ## 簡介
