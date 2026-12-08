@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { Rational } from "../packages/mechanism-model/src/index.ts";
-import { loadRegistration } from "../scripts/q13/report.ts";
+import { loadRegistration, rowOf } from "../scripts/q13/report.ts";
 import { WAD, exactText, toUnits } from "../scripts/q13/strategies/g1-arena.ts";
 import * as t30 from "../scripts/q13/strategies/t-30.ts";
 import * as t46 from "../scripts/q13/strategies/t-46.ts";
@@ -404,6 +404,19 @@ test("OQ-29: T-29 under two cost bases side by side: on what each side loses for
   assert.equal(out.confirmsE, undefined, "the bases disagree: it depends on what 'cost to flip' means, and the user chooses");
   for (const basis of ["loss", "held"]) for (const r of out.t29.filter((r) => r.ruleSet === "today" && r.basis === basis)) assert.equal(r.verdict, "MEASURED-AND-REPORTED", "today's rules are measured and reported");
   assert.equal(out.registeredRule, "forcing INVALID under (e) costs at least as much as flipping an outcome");
+});
+
+test("OQ-29: every T-29 row carries the verdict judgeExact issued, so a run can make a gate row of it", () => {
+  const out = oq29(criteria, { cartelShares: ["50", "60"] });
+  assert.ok(out.t29.length > 0);
+  for (const r of out.t29) {
+    assert.equal(r.judged.verdict, r.verdict);
+    assert.equal(r.judged.strategyId, "T-29");
+    assert.equal(r.judged.reason, r.reason);
+    assert.equal(rowOf(r.judged).verdict, r.verdict, "rowOf accepts it: it is an issued verdict");
+  }
+  const marginal = out.t29.find((r) => r.ruleSet === "oq29e" && r.basis === "held" && r.shape === "equal" && r.path === "T-46 (50%)")!;
+  assert.equal(rowOf(marginal.judged).verdict, "FAIL");
 });
 
 test("OQ-29: T-13b is a source controller who sets the outcome at no cost: reported apart, not a juror flip and not compared with it; the T-28 bribe ceiling (a quarter of the stake) is a transfer by the briber, compared on the loss basis only", () => {
