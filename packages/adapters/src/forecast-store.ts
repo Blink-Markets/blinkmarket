@@ -39,9 +39,10 @@ const CREDIT_WINDOW = 50;
 
 /**
  * Credit stats from the latest 50 canonical scored LIVE AGENT submissions per forecaster: not
- * withdrawn, not contaminated, with a Brier score. Historical weights require the first score for
- * that window to have been recorded by the deadline; its later canonical correction replaces it.
- * Shared by the API (forecaster reads) and the worker (frozen consensus weights).
+ * missing, not contaminated, with a Brier score. A withdrawn answer is scored, so it counts.
+ * Historical weights require the first score for that window to have been recorded by the
+ * deadline; its later canonical correction replaces it. Shared by the API (forecaster reads) and
+ * the worker (frozen consensus weights).
  */
 export async function queryCreditStats(
   db: Pick<PoolClient, "query">,
