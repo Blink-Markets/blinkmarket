@@ -103,6 +103,7 @@ type PagesJob = {
   needs?: string | string[];
   if?: string;
   permissions?: Record<string, string>;
+  steps?: { env?: Record<string, string>; run?: string }[];
 };
 const pages = parse(readFileSync(".github/workflows/pages.yml", "utf8")) as {
   permissions: Record<string, string>;
@@ -118,6 +119,19 @@ test("the Pages workflow deploys only for a changed site and tags only after a s
     !/always\(\)|failure\(\)/.test(String(pages.jobs.tag?.if)),
     "the tag job must keep the implicit success() so a failed deploy never tags",
   );
+});
+
+test("the tag job publishes a GitHub Release with the tag message, idempotently", () => {
+  const step = pages.jobs.tag?.steps?.find((s) => s.run?.includes("git push origin"));
+  assert.ok(step?.run, "expected the tagging step");
+  assert.equal(step.env?.GH_TOKEN, "${{ github.token }}");
+  assert.ok(!step.run.includes("${{"), "no expression inside run:");
+  const create = 'gh release create "$tag" --verify-tag --title "Site release $tag" --notes-file "$RUNNER_TEMP/tag-message.txt"';
+  assert.ok(step.run.includes(create), "expected gh release create with --notes-file");
+  // One release step runs after the tag push and also when the tag already existed, so a re-run heals.
+  assert.ok(step.run.indexOf("git push origin") < step.run.indexOf(create));
+  assert.ok(step.run.includes('gh release view "$tag" >/dev/null 2>&1 || ' + create));
+  assert.ok(!/exit 0/.test(step.run), "an existing tag must not skip the release");
 });
 
 test("only the tag job may write repository contents", () => {
