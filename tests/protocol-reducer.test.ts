@@ -444,7 +444,7 @@ test("a vote has no choice before its reveal and a timeout settles the dispute",
   const timedOut = foldProtocolEvents(
     [
       ...events,
-      at(4000, res("TimeoutFinalized", { id: "1", returnedBond: "5000000", forfeitedBonds: "5000000" })),
+      at(4000, res("TimeoutFinalized", { id: "1", returnedBond: "10000000", forfeitedBonds: "0" })),
       at(4000, event("MarketFinalized", { marketId: "1", outcome: "2" })),
     ],
     alpha,
@@ -453,6 +453,8 @@ test("a vote has no choice before its reveal and a timeout settles the dispute",
   assert.equal(d.settled, true);
   assert.equal(d.timedOut, true);
   assert.equal(d.finalChoice, null);
+  // Every bond is returned at a timeout (forfeitedBonds is always 0), so no bond amount enters the folded state.
+  assert.equal(timedOut.markets.get("1")?.finalOutcome, "INVALID");
   assert.throws(() =>
     foldProtocolEvents([
       ...events,

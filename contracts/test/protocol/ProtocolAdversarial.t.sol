@@ -74,9 +74,9 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector); resolution.finalizeTimeout(id);
         vm.warp(deadline); resolution.finalizeTimeout(id);
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.INVALID));
-        eq(busd.balanceOf(challenger), challengerBefore);
+        eq(busd.balanceOf(challenger), challengerBefore + 5e6); // the challenger's bond is returned
         eq(busd.balanceOf(address(resolution)), 0);
-        eq(jurors.rewardsOwed(), 5e6); // challenger bond forfeits, proposal bond returns
+        eq(jurors.rewardsOwed(), 0); // a timeout sends nothing to the jurors
         eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
         vm.warp(token.clock() + 7 days);
         vm.prank(j1); jurors.claimRewards(); vm.prank(j2); jurors.claimRewards();

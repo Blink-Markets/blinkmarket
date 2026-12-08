@@ -17,10 +17,13 @@
 //                position, or has a bounty stake or escrow (`hasStake`, spec 4.6); conflicted jurors stay in the quorum's
 //                denominator, which is what makes T-45 possible.
 //   slash        a vote committed and never revealed loses nonRevealSlashBps (10%) of its weight, an incoherent reveal
-//                incoherentSlashBps (5%), both rounded down and capped at what the juror still has. Today a market that times
-//                out slashes nothing (T-46); with `slashOnTimeout` (OQ-29 (c)) the withheld votes are slashed.
-//   timeout      from the hard deadline an unfinished market ends INVALID; an open dispute's challenger-side bonds go to the
-//                jurors and the others are returned.
+//                incoherentSlashBps (5%), both rounded down and capped at what the juror still has. When the market times out
+//                no final choice exists: a vote withheld until then is slashed at nonRevealSlashBps and the stake goes to the
+//                treasury (`treasurySlashed`); a revealed vote is not slashed (OQ-29 (c), T-46). Generation p2-alpha-1 slashed
+//                nothing on a timeout (`slashOnTimeout` false).
+//   timeout      from the hard deadline an unfinished market ends INVALID; no side of an open dispute was judged, so every
+//                bond (both sides, every appellant) is returned and nothing goes to the jurors (T-47). Generation p2-alpha-1
+//                forfeited the challenger-side bonds to the jurors (`forfeitOnTimeout` true).
 //   fee shares   what an INVALID market hands to the jurors (the creator's, the unwon proposal's and the overturn share,
 //                `BlinkMarkets.sol:413`, `:417`, `:421`) goes to the treasury under OQ-29 (d).
 
@@ -66,11 +69,22 @@ export interface ResolutionParams {
   readonly incoherentSlashBps: bigint;
   /** What a bond is sized on: today's maxPayout, or the market's bound shares (OQ-14 (b)). */
   readonly bondBasis: "maxPayout" | "boundShares";
-  /** OQ-29 (c): slash votes withheld until the timeout. Today false. */
+  /** Slash the votes withheld until the timeout, to the treasury (OQ-29 (c)). The contract does; generation p2-alpha-1 did not. */
   readonly slashOnTimeout: boolean;
+  /**
+   * Forfeit the challenger-side bonds of an open dispute to the jurors at the timeout and return the others. Generation
+   * p2-alpha-1 did; the contract now returns every bond. Kept so that the Q13 rows of that generation stay reproducible.
+   */
+  readonly forfeitOnTimeout: boolean;
 }
 
-/** The parameters of the Base Sepolia generation (`packages/schemas/src/protocol-params.ts`), class 0, with today's rules. */
+/** The timeout rules of generation p2-alpha-1, which the Q13 rows were measured on. */
+export const P2_ALPHA_1_TIMEOUT_RULES: Pick<ResolutionParams, "slashOnTimeout" | "forfeitOnTimeout"> = Object.freeze({
+  slashOnTimeout: false,
+  forfeitOnTimeout: true,
+});
+
+/** The parameters of the Base Sepolia generation (`packages/schemas/src/protocol-params.ts`), class 0, with the contract's current rules. */
 export const TODAYS_RESOLUTION: ResolutionParams = Object.freeze({
   proposerBondBps: 500n,
   challengeBondBps: 500n,
@@ -84,7 +98,8 @@ export const TODAYS_RESOLUTION: ResolutionParams = Object.freeze({
   nonRevealSlashBps: 1_000n,
   incoherentSlashBps: 500n,
   bondBasis: "maxPayout",
-  slashOnTimeout: false,
+  slashOnTimeout: true,
+  forfeitOnTimeout: false,
 });
 
 /** The quorum of a level: floor(total stake at the snapshot x quorumBps[level] / 10,000) (`settleRound`). */
@@ -316,6 +331,8 @@ export class StylisedResolution {
   private clock = 0n;
   /** Everything slashed so far, in juror-token units. */
   slashedTotal = 0n;
+  /** The part of `slashedTotal` that went to the treasury: the votes withheld until a timeout. */
+  treasurySlashed = 0n;
 
   constructor(
     readonly params: ResolutionParams,
@@ -586,7 +603,10 @@ export class StylisedResolution {
     return { outcome, challengerWins, payouts, jurorCut: cut };
   }
 
-  /** From the hard deadline an unfinished market ends INVALID; an open dispute's challenger-side bonds go to the jurors. */
+  /**
+   * From the hard deadline an unfinished market ends INVALID. No round settled an open dispute, so no side was judged and every
+   * bond is returned; `forfeited` mirrors the `TimeoutFinalized` event's `forfeitedBonds` and is zero unless `forfeitOnTimeout`.
+   */
   finalizeTimeout(input: { marketId: bigint; now: bigint }): { returnedBond: bigint; forfeited: bigint } {
     const { marketId, now } = input;
     this.checkClock(now);
@@ -603,7 +623,7 @@ export class StylisedResolution {
       for (const b of d.bonds) {
         const amount = b.amount;
         b.amount = 0n;
-        if (b.challengerSide) forfeited += amount;
+        if (this.params.forfeitOnTimeout && b.challengerSide) forfeited += amount;
         else {
           returnedBond += amount;
           if (amount > 0n) this.ledger.transfer(this.accounts.resolutionAccount, b.poster, amount);
@@ -624,8 +644,8 @@ export class StylisedResolution {
 
   /**
    * Settles one vote's slash. A vote never revealed loses nonRevealSlashBps of its weight, a revealed one on the losing
-   * side incoherentSlashBps, once the dispute is final; on a timeout nothing is slashed today, and with `slashOnTimeout`
-   * only the votes never revealed are. Rounding is down, and the slash is capped at the juror's remaining stake.
+   * side incoherentSlashBps, once the dispute is final; on a timeout only the votes never revealed are slashed (with
+   * `slashOnTimeout`), and that stake goes to the treasury. Rounding is down, and the slash is capped at the juror's remaining stake.
    */
   settleVote(input: { disputeId: bigint; round: bigint; juror: Account; now?: bigint }): { slashed: bigint } {
     const { disputeId, round, juror } = input;
@@ -648,6 +668,7 @@ export class StylisedResolution {
     }
     const slashed = amount > 0n ? this.stakes.slash(juror, amount, now) : 0n;
     this.slashedTotal += slashed;
+    if (d.timedOut) this.treasurySlashed += slashed;
     v.settled = true;
     this.clock = now;
     return { slashed };

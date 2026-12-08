@@ -23,7 +23,7 @@ A challenger catches mistakes. It can object to a market while it is still `PEND
 
 - **Role stake.** `BlinkRegistry.joinRole(ROLE.CHALLENGER, amount)` with `amount` at least `minRoleStake` (bUSD).
 - **Challenge bond.** `challengeBondBps` of the market's maximum payout (`maxPairs` times 1 bUSD), lowered by your credit and rounded up. Read it with `BlinkRegistry.bondFor`; approve it to the resolution contract. It is locked until the dispute is final.
-- **Not refunded unless you win.** If the challenge does not overturn the original (a creation challenge is not upheld, or a result challenge fails), the bond goes to the other side. If the market times out into INVALID before the dispute ends, your bond is forfeited to the juror pool.
+- **Not refunded unless you win.** If the challenge does not overturn the original (a creation challenge is not upheld, or a result challenge fails), the bond goes to the other side. If the market times out into INVALID before the dispute ends, nobody was judged and every bond, yours included, is returned.
 
 ## Income
 

@@ -53,7 +53,7 @@ The windows (`creationWindow`, `resultChallengeWindow`, `commitSeconds`, `reveal
 4. The losing side may appeal with a doubled bond, up to `maxRounds` rounds. Higher rounds can require credit (`roundCreditThreshold`) once the generation has finalized enough markets.
 5. When the last round's appeal phase passes, `finalizeDispute` fixes the outcome. A challenge that does not overturn the original loses its bond.
 
-A dispute that is still unfinished at `hardDeadline` ends as INVALID through `finalizeTimeout`; the challenger's bond is forfeited in that case.
+A dispute that is still unfinished at `hardDeadline` ends as INVALID through `finalizeTimeout`. Nobody was judged, so every bond is returned to its poster and nothing goes to the jurors; a vote that was committed and never revealed is still slashed.
 
 ## What happens if nobody acts in time?
 

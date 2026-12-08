@@ -12,6 +12,7 @@ import {
   SimpleJurorStakes,
   SimpleResolutionHost,
   StylisedResolution,
+  P2_ALPHA_1_TIMEOUT_RULES,
   TODAYS_RESOLUTION,
   distributeFees,
   quorumWeight,
@@ -277,25 +278,54 @@ test("a juror's weight is the smaller of the stake at the snapshot and the stake
 
 // ------------------------------------------------------------------------------------------------ timeout to INVALID (OQ-15, OQ-29)
 
-test("today: at the hard deadline an open dispute ends INVALID, the challenger side's bonds go to the jurors, the proposer's come back, and withheld votes are not slashed", () => {
+test("at the hard deadline an open dispute ends INVALID and every bond is returned, none goes to the jurors", () => {
   const f = fixture();
   const { disputeId } = dispute(f);
   const round = f.res.roundOf(disputeId);
   f.res.commitVote({ disputeId, juror: juror(0), choice: "YES", now: round.commitEnd - 5n });
   expectRevert(() => f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE - 1n }), "DeadlineViolation");
   const proposerBefore = f.ledger.balanceOf(PROPOSER);
+  const challengerBefore = f.ledger.balanceOf(CHALLENGER);
   const result = f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
   assert.equal(f.host.finalOf(MARKET), "INVALID");
+  assert.equal(result.returnedBond, units("1000"));
+  assert.equal(result.forfeited, 0n);
+  assert.equal(f.ledger.balanceOf(PROPOSER), proposerBefore + units("500"));
+  assert.equal(f.ledger.balanceOf(CHALLENGER), challengerBefore + units("500"));
+  assert.equal(f.ledger.balanceOf(JURORS), 0n);
+});
+
+test("a timeout returns an appellant's bond too", () => {
+  const f = fixture();
+  const { disputeId } = dispute(f);
+  const end = vote(f, disputeId, [[0, "YES"], [1, "YES"]]);
+  f.res.settleRound({ disputeId, now: end });
+  const before = f.ledger.balanceOf(APPELLANT);
+  const appeal = f.res.appeal({ disputeId, appellant: APPELLANT, now: f.res.roundOf(disputeId, 0n).appealEnd - 5n });
+  assert.equal(f.ledger.balanceOf(APPELLANT), before - appeal.bond);
+  f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
+  assert.equal(f.ledger.balanceOf(APPELLANT), before);
+  assert.equal(f.ledger.balanceOf(RESOLUTION), 0n);
+  assert.equal(f.ledger.balanceOf(JURORS), 0n);
+});
+
+test("generation p2-alpha-1's timeout rules stay reproducible: the challenger side's bonds go to the jurors and withheld votes go unslashed", () => {
+  const f = fixture(P2_ALPHA_1_TIMEOUT_RULES);
+  const { disputeId } = dispute(f);
+  const round = f.res.roundOf(disputeId);
+  f.res.commitVote({ disputeId, juror: juror(0), choice: "YES", now: round.commitEnd - 5n });
+  const proposerBefore = f.ledger.balanceOf(PROPOSER);
+  const result = f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
   assert.equal(result.returnedBond, units("500"));
   assert.equal(result.forfeited, units("500"));
   assert.equal(f.ledger.balanceOf(PROPOSER), proposerBefore + units("500"));
   assert.equal(f.ledger.balanceOf(JURORS), units("500"));
   assert.equal(f.res.settleVote({ disputeId, round: 0n, juror: juror(0) }).slashed, 0n, "T-46: the withheld reveal goes unslashed");
-  assert.equal(f.stakes.stakeNow(juror(0)), 100n);
+  assert.equal(f.res.treasurySlashed, 0n);
 });
 
-test("OQ-29 (c): with the slash on timeout, a vote withheld until the timeout loses 10%, and a revealed vote still loses nothing", () => {
-  const f = fixture({ slashOnTimeout: true });
+test("on a timeout a vote withheld until then loses 10% to the treasury, and a revealed vote loses nothing", () => {
+  const f = fixture();
   const { disputeId } = dispute(f);
   const round = f.res.roundOf(disputeId);
   f.res.commitVote({ disputeId, juror: juror(0), choice: "YES", now: round.commitEnd - 5n });
@@ -304,6 +334,9 @@ test("OQ-29 (c): with the slash on timeout, a vote withheld until the timeout lo
   f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
   assert.equal(f.res.settleVote({ disputeId, round: 0n, juror: juror(0) }).slashed, 10n);
   assert.equal(f.res.settleVote({ disputeId, round: 0n, juror: juror(1) }).slashed, 0n);
+  assert.equal(f.res.treasurySlashed, 10n);
+  assert.equal(f.res.slashedTotal, 10n);
+  expectRevert(() => f.res.settleVote({ disputeId, round: 0n, juror: juror(0) }), "AlreadySettled");
 });
 
 test("a timeout with no dispute returns the proposal's bond, and with no proposal ends INVALID at once; nothing finalizes twice", () => {

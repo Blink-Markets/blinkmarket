@@ -29,6 +29,7 @@ import {
   SimpleJurorStakes,
   SimpleResolutionHost,
   StylisedResolution,
+  P2_ALPHA_1_TIMEOUT_RULES,
   TODAYS_RESOLUTION,
   attackCostOf,
   guardLedger,
@@ -135,7 +136,8 @@ export class SecurityWorld {
 
   constructor(readonly config: SecurityConfig) {
     this.params = config.params ?? Q13_PARAMS;
-    this.resolutionParams = { ...TODAYS_RESOLUTION, ...(config.resolution ?? {}) };
+    // The Q13 rows were measured on generation p2-alpha-1's timeout rules; they are re-judged on the new rules in a later pass.
+    this.resolutionParams = { ...TODAYS_RESOLUTION, ...P2_ALPHA_1_TIMEOUT_RULES, ...(config.resolution ?? {}) };
     for (const [i, stake] of config.stakes.entries()) this.stakes.setStake(jurorAccount(i), stake, 0n);
     if (config.fundedJurors === true)
       for (const i of config.stakes.keys()) {
@@ -283,7 +285,7 @@ export function jurorsForHalf(stakes: readonly bigint[]): number {
 // The resolution rounds (T-45, T-46, T-29)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The two rule sets of the resolution attacks (plan section 3): today's rules, and OQ-29 (e). */
+/** The two rule sets of the resolution attacks (plan section 3): the p2-alpha-1 timeout rules, and OQ-29 (e) on top of them. */
 export type RuleSet = "today" | "oq29e";
 export const RULE_SETS: readonly RuleSet[] = ["today", "oq29e"];
 

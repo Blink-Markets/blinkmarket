@@ -293,15 +293,107 @@ contract ResolutionDisputeTest is ProtocolBase {
         resolution.settleVote(id, 0, j1);
     }
 
-    function test_settleVoteAfterFinalizeTimeoutOnlyUnlocks() public {
-        uint256 id = _result(); _commit(id, 0, j1, 1); _commit(id, 0, j3, 0);
-        uint256 before = token.balanceOf(j1);
+    function test_timeoutSlashesWithheldRevealsToTreasury() public {
+        uint256 id = _result(); _commit(id, 0, j1, 1); _commit(id, 0, j2, 1); _commit(id, 0, j3, 0);
+        vm.warp(token.clock() + 1 hours); _reveal(id, j2, 1);
+        uint256 treasuryBefore = token.balanceOf(treasury);
+        uint256 jurorsBefore = token.balanceOf(address(jurors));
         vm.warp(markets.getMarket(marketId).hardDeadline); resolution.finalizeTimeout(marketId);
-        resolution.settleVote(id, 0, j1); resolution.settleVote(id, 0, j3);
-        eq(jurors.openVotes(j1), 0); eq(jurors.openVotes(j3), 0);
-        eq(jurors.stakeAt(j3, token.clock()), 10e18); eq(token.balanceOf(j1), before);
+        resolution.settleVote(id, 0, j1); resolution.settleVote(id, 0, j2); resolution.settleVote(id, 0, j3);
+        // j1 and j3 never revealed: 10% of their weight goes to the treasury. j2 revealed and keeps its stake.
+        eq(jurors.stakeAt(j1, token.clock()), 54e18);
+        eq(jurors.stakeAt(j2, token.clock()), 30e18);
+        eq(jurors.stakeAt(j3, token.clock()), 9e18);
+        eq(token.balanceOf(treasury), treasuryBefore + 7e18);
+        eq(token.balanceOf(address(jurors)), jurorsBefore - 7e18);
+        eq(jurors.undistributedSlashed(), 0);
+        eq(jurors.openVotes(j1), 0); eq(jurors.openVotes(j2), 0); eq(jurors.openVotes(j3), 0);
         eq(registry.creditOf(j1, Role.JUROR), 0);
         vm.expectRevert(BlinkResolution.AlreadySettled.selector); resolution.settleVote(id, 0, j1);
+        vm.expectRevert(BlinkResolution.AlreadySettled.selector); resolution.settleVote(id, 0, j2);
+        require(token.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed(), "funded");
+    }
+
+    function test_timeoutDoesNotSlashRevealedVotes() public {
+        uint256 id = _result(); _majority(id, 0);
+        address appellant = _role("appellant", Role.PROPOSER);
+        vm.prank(appellant); resolution.appeal(id);
+        uint256 treasuryBefore = token.balanceOf(treasury);
+        vm.warp(markets.getMarket(marketId).hardDeadline); resolution.finalizeTimeout(marketId);
+        resolution.settleVote(id, 0, j1); resolution.settleVote(id, 0, j2); resolution.settleVote(id, 0, j3);
+        eq(jurors.stakeAt(j1, token.clock()), 60e18);
+        eq(jurors.stakeAt(j2, token.clock()), 30e18);
+        eq(jurors.stakeAt(j3, token.clock()), 10e18);
+        eq(token.balanceOf(treasury), treasuryBefore);
+        eq(jurors.undistributedSlashed(), 0);
+        eq(jurors.openVotes(j1) + jurors.openVotes(j2) + jurors.openVotes(j3), 0);
+    }
+
+    function test_timeoutSlashesEachWithheldRevealOnceAcrossRestartedRounds() public {
+        uint256 id = _result();
+        _commit(id, 0, j1, 1); _commit(id, 0, j3, 0);
+        vm.warp(token.clock() + 2 hours); resolution.settleRound(id); // no reveals: restart
+        resolution.settleVote(id, 0, j1); // before the timeout: ordinary slash into the juror pool
+        eq(jurors.stakeAt(j1, token.clock()), 54e18);
+        eq(jurors.undistributedSlashed(), 6e18);
+        _commit(id, 1, j2, 1);
+        uint256 treasuryBefore = token.balanceOf(treasury);
+        vm.warp(markets.getMarket(marketId).hardDeadline); resolution.finalizeTimeout(marketId);
+        resolution.settleVote(id, 0, j3); // round 0 vote left open at the timeout
+        resolution.settleVote(id, 1, j2); // vote of the round that was open at the timeout
+        eq(jurors.stakeAt(j3, token.clock()), 9e18);
+        eq(jurors.stakeAt(j2, token.clock()), 27e18);
+        eq(jurors.stakeAt(j1, token.clock()), 54e18);
+        eq(token.balanceOf(treasury), treasuryBefore + 4e18);
+        eq(jurors.undistributedSlashed(), 6e18);
+        eq(jurors.openVotes(j1) + jurors.openVotes(j2) + jurors.openVotes(j3), 0);
+        vm.expectRevert(BlinkResolution.AlreadySettled.selector); resolution.settleVote(id, 0, j1);
+        vm.expectRevert(BlinkResolution.AlreadySettled.selector); resolution.settleVote(id, 0, j3);
+        vm.expectRevert(BlinkResolution.AlreadySettled.selector); resolution.settleVote(id, 1, j2);
+        require(token.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed(), "funded");
+    }
+
+    function test_timeoutReturnsBothBondsOfResultDispute() public {
+        uint256 proposerBefore = busd.balanceOf(proposer); uint256 challengerBefore = busd.balanceOf(challenger);
+        _result();
+        eq(busd.balanceOf(address(resolution)), 2 * BOND);
+        vm.warp(markets.getMarket(marketId).hardDeadline); resolution.finalizeTimeout(marketId);
+        eq(busd.balanceOf(proposer), proposerBefore); eq(busd.balanceOf(challenger), challengerBefore);
+        eq(busd.balanceOf(address(resolution)), 0); eq(jurors.rewardsOwed(), 0);
+        eq(uint256(markets.getMarket(marketId).finalOutcome), uint256(Outcome.INVALID));
+    }
+
+    function test_timeoutReturnsChallengerBondOfCreationDispute() public {
+        uint256 challengerBefore = busd.balanceOf(challenger);
+        _creation();
+        eq(busd.balanceOf(address(resolution)), BOND);
+        vm.warp(markets.getMarket(marketId).hardDeadline); resolution.finalizeTimeout(marketId);
+        eq(busd.balanceOf(challenger), challengerBefore);
+        eq(busd.balanceOf(address(resolution)), 0); eq(jurors.rewardsOwed(), 0);
+        eq(uint256(markets.getMarket(marketId).finalOutcome), uint256(Outcome.INVALID));
+    }
+
+    function test_timeoutReturnsEveryAppellantBondOnBothSides() public {
+        uint256 id = _result();
+        uint256 proposerBefore = busd.balanceOf(proposer); uint256 challengerBefore = busd.balanceOf(challenger);
+        _majority(id, 0); // challenger side wins round 0
+        address proposerAppellant = _role("proposer appellant", Role.PROPOSER);
+        uint256 pAppBefore = busd.balanceOf(proposerAppellant);
+        vm.prank(proposerAppellant); resolution.appeal(id);
+        _commit(id, 1, j1, 0); _commit(id, 1, j2, 0); _commit(id, 1, j3, 1);
+        vm.warp(token.clock() + 1 hours);
+        _reveal(id, j1, 0); _reveal(id, j2, 0); _reveal(id, j3, 1);
+        vm.warp(token.clock() + 1 hours); resolution.settleRound(id); // proposer side wins round 1
+        address challengerAppellant = _role("challenger appellant", Role.CHALLENGER);
+        uint256 cAppBefore = busd.balanceOf(challengerAppellant);
+        vm.prank(challengerAppellant); resolution.appeal(id);
+        eq(busd.balanceOf(address(resolution)), 2 * BOND + 2 * BOND + 4 * BOND);
+        vm.warp(markets.getMarket(marketId).hardDeadline); resolution.finalizeTimeout(marketId);
+        eq(busd.balanceOf(proposer), proposerBefore + BOND); // posted before `proposerBefore` was read
+        eq(busd.balanceOf(challenger), challengerBefore + BOND);
+        eq(busd.balanceOf(proposerAppellant), pAppBefore);
+        eq(busd.balanceOf(challengerAppellant), cAppBefore);
+        eq(busd.balanceOf(address(resolution)), 0); eq(jurors.rewardsOwed(), 0);
     }
 
     function test_restartedRoundSlashesOnlyNonRevealers() public {
@@ -457,17 +549,19 @@ contract ResolutionDisputeTest is ProtocolBase {
         require(resolution.bountyWinner(marketId) == proposer, "proposer bounty");
     }
 
-    function test_timeoutForfeitsChallengerSideAppeal() public {
+    function test_timeoutReturnsChallengerSideAppeal() public {
         uint256 id = _result();
         _commit(id, 0, j1, 0);
         vm.warp(token.clock() + 1 hours); _reveal(id, j1, 0);
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id);
         address appellant = _role("appellant", Role.CHALLENGER);
-        vm.prank(appellant); resolution.appeal(id);
         uint256 before = busd.balanceOf(appellant);
+        vm.prank(appellant); resolution.appeal(id);
+        eq(busd.balanceOf(appellant), before - 2 * BOND);
         vm.warp(markets.getMarket(marketId).hardDeadline); resolution.finalizeTimeout(marketId);
         eq(busd.balanceOf(appellant), before);
-        eq(jurors.rewardsOwed(), 3 * BOND);
+        eq(busd.balanceOf(address(resolution)), 0);
+        eq(jurors.rewardsOwed(), 0);
         vm.prank(appellant); registry.requestRoleExit(Role.CHALLENGER);
         vm.warp(token.clock() + 1 days);
         vm.prank(appellant); registry.withdrawRole(Role.CHALLENGER);

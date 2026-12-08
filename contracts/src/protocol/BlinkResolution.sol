@@ -217,7 +217,6 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (m.state == MarketState.FINAL || m.state == MarketState.CANCELLED) revert InvalidState();
         if (block.timestamp < m.hardDeadline) revert DeadlineViolation();
         uint256 returnedBond;
-        uint256 forfeited;
         uint256 disputeId = _marketDispute[id];
         if (disputeId != 0 && !_disputes[disputeId].settled) {
             Dispute storage d = _disputes[disputeId];
@@ -226,24 +225,22 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             d.bond = 0;
             _proposals[id].bond = 0;
             Bond[] storage bonds = _bonds[disputeId];
-            // At most two initial sides plus maxRounds - 1 appellants (maxRounds <= 4).
+            // No round settled the dispute, so no side was judged and every bond is returned. At most two initial
+            // sides plus maxRounds - 1 appellants (maxRounds <= 4).
             for (uint256 i; i < bonds.length; ++i) {
                 Bond storage b = bonds[i];
                 if (b.locked) registry.unlockRole(b.poster, b.role);
                 uint256 amount = b.amount;
                 b.amount = 0;
-                if (b.challengerSide) forfeited += amount;
-                else {
-                    returnedBond += amount;
-                    collateral.safeTransfer(b.poster, amount);
-                }
+                returnedBond += amount;
+                collateral.safeTransfer(b.poster, amount);
             }
-            _notifyJurors(forfeited);
         } else if (_proposals[id].proposer != address(0)) {
             returnedBond = _returnProposalBond(id);
         }
         markets.finalize(id, Outcome.INVALID);
-        emit TimeoutFinalized(id, returnedBond, forfeited);
+        // forfeitedBonds is kept for the event ABI and is always zero: a timeout forfeits nothing.
+        emit TimeoutFinalized(id, returnedBond, 0);
     }
 
     function _returnProposalBond(uint256 id) internal returns (uint256 bond) {
@@ -496,6 +493,12 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
                 reward = Math.mulDiv(pool.tokens, v.weight, r.revealedWeight[finalChoice]);
                 jurors.reward(juror, reward);
             }
+        } else if (!v.revealed) {
+            // No round settled the dispute, so a revealed vote has no final choice to be judged against. A vote that
+            // was committed and never revealed is slashed to the treasury: it is not part of a settled round's
+            // pool, which pays out only coherent winners.
+            Params memory p = registry.params();
+            jurors.slash(juror, v.weight * p.nonRevealSlashBps / BPS, registry.addresses().treasury);
         }
         v.settled = true;
         jurors.unlockVote(juror);

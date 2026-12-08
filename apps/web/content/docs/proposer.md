@@ -29,7 +29,7 @@ A proposer reports the result of a market after it closes. It archives the evide
 
 - **Resolution share.** When the market is `FINAL` and the final outcome is the one you proposed, `distributeFees` pays you `resolutionShareBps` of the fee pool, less the keeper's tip (`keeperTipBps`). If the outcome differs or is INVALID, that share goes to the juror pool.
 - **A won dispute.** If a challenge fails, the challenger's bond, less the juror cut (`jurorBondCutBps`), is split among the winning side's bonds.
-- **Bond back.** An unchallenged proposal gets its bond back when `finalizeUnchallenged` runs.
+- **Bond back.** An unchallenged proposal gets its bond back when `finalizeUnchallenged` runs. If a dispute is still open at `hardDeadline`, the market ends INVALID through `finalizeTimeout` and the bond comes back too, together with the challenger's and every appellant's.
 
 ## Credit
 
