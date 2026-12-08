@@ -402,7 +402,7 @@ const contracts = [
     access: "forecast:write",
     idempotencyKey: false,
     description:
-      "The forecaster withdraws its own answer by submission id, before the window's deadline. A withdrawn answer stays stored (an annotation, not a deletion) but leaves the Merkle root, the consensus and the scores. Withdrawing twice returns the first withdrawal.",
+      "The forecaster withdraws its own answer by submission id, before the window's deadline. A withdrawn answer stays stored (an annotation, not a deletion), stays out of the Merkle root and the consensus, and stays in the forecaster's scores and credit. Withdrawing twice returns the first withdrawal.",
   }),
   operation("GET", "/v1/forecast-windows/:id", ForecastWindowRecord, {
     description:
@@ -516,7 +516,7 @@ const contracts = [
     {
       query: z.strictObject({ mode: Mode }),
       description:
-        "Per mode, LIVE and REPLAY never mix. eventCount counts markets with an eligible answer; brier is the mean over those markets of the mean agent Brier, consensusBrier the same for the consensus of each window. Contaminated windows, withdrawn answers and INVALID outcomes are left out of both.",
+        "Per mode, LIVE and REPLAY never mix. eventCount counts markets with an eligible answer; brier is the mean over those markets of the mean agent Brier, consensusBrier the same for the consensus of each window. Contaminated windows and INVALID outcomes are left out of both. A withdrawn answer stays out of the Merkle root and the consensus and stays in the forecaster's scores and credit, so it counts in the agent mean.",
     },
   ),
 ] satisfies readonly HttpContract[];

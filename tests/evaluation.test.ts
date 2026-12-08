@@ -132,8 +132,9 @@ test("scoreWindow scores each answer and the consensus exactly", () => {
   );
   assert.equal(Number(by["0xa"]!.brier), 0.16);
   assert.equal(Number(by["0xb"]!.brier), 0.04);
-  // The withdrawn answer is missing: no score, and it is not in the consensus (70%).
-  assert.deepEqual([by["0xc"]!.missing, by["0xc"]!.brier], [true, null]);
+  // The withdrawn 1000 bps answer is scored, and it is not in the consensus (70%).
+  assert.equal(by["0xc"]!.missing, false);
+  assert.equal(Number(by["0xc"]!.brier), 0.81);
   assert.equal(Number(by.consensus!.brier), 0.09);
   assert.equal(by.consensus!.scorer, "CONSENSUS");
   // INVALID has no Brier at all.
@@ -183,7 +184,7 @@ test("final windows are scored once, per wallet and for the consensus", async ()
   }
 });
 
-test("a withdrawn answer is missing, and INVALID scores nothing", async () => {
+test("a withdrawn answer is scored and stays out of the consensus, and INVALID scores nothing", async () => {
   const f = await forecastFixture();
   try {
     const p = who(f);
@@ -207,13 +208,14 @@ test("a withdrawn answer is missing, and INVALID scores nothing", async () => {
     assert.deepEqual(
       of(w1.id).map((r) => [
         r.scorer,
+        r.forecaster,
         r.missing,
         r.brier === null ? null : Number(r.brier),
       ]),
       [
-        ["AGENT", true, null],
-        ["AGENT", false, 0.04],
-        ["CONSENSUS", false, 0.04],
+        ["AGENT", a.address.toLowerCase(), false, 0.16],
+        ["AGENT", b.address.toLowerCase(), false, 0.04],
+        ["CONSENSUS", null, false, 0.04],
       ],
     );
     assert.deepEqual(
@@ -226,8 +228,20 @@ test("a withdrawn answer is missing, and INVALID scores nothing", async () => {
     const credit = await f.store.creditStats([a.address], null);
     assert.equal(
       credit[0]!.n,
-      0,
-      "a withdrawn answer and an INVALID market earn no credit",
+      1,
+      "a withdrawn YES answer is scored; an INVALID answer earns no credit",
+    );
+    await f.asOwner(async () =>
+      assert.deepEqual(
+        await postgresEvaluationStore(f.t.pool, DEPLOYMENT).metrics("LIVE"),
+        {
+          eventCount: "1",
+          missingCount: "0",
+          invalidCount: "1",
+          brier: 0.1,
+          consensusBrier: 0.04,
+        },
+      ),
     );
   } finally {
     await f.close();

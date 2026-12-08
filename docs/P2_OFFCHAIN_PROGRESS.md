@@ -568,7 +568,8 @@ Scope: slice of P2, not the milestone.
   withdrawal after the deadline would let a forecaster drop answers after seeing later information
   or the outcome, which would game Brier scoring and Forecaster credit, and the window root commits
   to the deadline snapshot. The removed admin path was a platform action and no longer exists. A
-  withdrawn answer stays listed but leaves the root, the consensus and the scores (scored as missing).
+  withdrawn answer stays listed, stays out of the root and the consensus, and stays in the
+  forecaster's scores and credit.
 - **Contamination** is computed from `ProtocolReader.proposal(marketId).proposedAt <= deadline`;
   there is no annotation path left. `blink_forecast_admin`, `forecast-admin` (adapter, CLI, build
   entry, `forecast:admin` script) are deleted.
