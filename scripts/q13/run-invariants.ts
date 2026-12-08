@@ -4,6 +4,7 @@
 
 import { pathToFileURL } from "node:url";
 import { runInvariantScenarios, ScenarioFailure, unknownDivergenceClasses, type RunReport } from "./scenarios.ts";
+import type { BountyParams } from "../../packages/mechanism-model/src/index.ts";
 
 export interface Arguments {
   scenarios: number;
@@ -64,11 +65,14 @@ export function progressLine(done: number, total: number, elapsedSeconds: number
   return `progress ${done} of ${total} scenarios, ${elapsedSeconds.toFixed(1)} s elapsed, about ${Math.round(left)} s left`;
 }
 
-/** The exit code of a finished run and the messages that explain a 1: a coverage branch below the floor, or a divergence class that is not known. */
-export function exitVerdict(report: RunReport): { code: number; messages: string[] } {
+/**
+ * The exit code of a finished run and the messages that explain a 1: a coverage branch below the floor, or a divergence class that is not
+ * known. `params` are the params the run used (default `Q13_PARAMS`): a class that only a nonzero allowance step produces is known only then.
+ */
+export function exitVerdict(report: RunReport, params?: BountyParams): { code: number; messages: string[] } {
   const messages: string[] = [];
   if (report.belowFloor.length > 0) messages.push(`coverage branch below the floor of ${report.floor}: ${report.belowFloor.join(", ")}`);
-  const unknown = unknownDivergenceClasses(report.divergence.classes);
+  const unknown = unknownDivergenceClasses(report.divergence.classes, params);
   if (unknown.length > 0)
     messages.push(`divergence class not known: ${unknown.map((k) => `${k} (${report.divergence.classes[k]} times, first at scenario index ${report.divergence.first[k]})`).join("; ")}; replay it with --scenarios 1 --seed ${report.seed} --first <index>`);
   return { code: messages.length === 0 ? 0 : 1, messages };

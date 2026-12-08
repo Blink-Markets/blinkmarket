@@ -21,10 +21,19 @@
 // this direction; criteria.json keeps the registered sentence. The literal ratio is still reported as `depthRatioLiteral`,
 // so the report can state the verdict under both the registered and the amended criteria.
 //
+// f IS JUDGED ONLY ON THE OPTION PLAN. The registered pass rule defines f only "with the option" (the T-2 profit curve recomputed
+// with the option: reveal the paying group after the news, withhold the other), and only `late-direction` has that option. On
+// `reveal-all` both drags are revealed and cancel, so the crossing depth of that plan measures ordinary trading on the news at a
+// stale maker quote, not selective reveal (at d=4 and news=10 it reads f = 2.769, against 0.449 for `late-direction`); `reveal-none`
+// has no trade at all. Both plans therefore emit no bound. Their exact cell and the I-8 check stay as they are, and their figures
+// (C, G, D*, f, the literal ratio) are still reported, so nothing is hidden. The run-all runner adds a gate bound row only for
+// `late-direction` cells. This was found in the full run of 2026-12-07, in the
+// 10 `reveal-all` cells at d=4 and news=10 (B1 1000 and 40000, k 2 to 6).
+//
 // Spec-silent choices, recorded: (1) the news is a symmetric two-point signal of `newsPoints` on the truth, observed after
 // the commit phase and before the mover reveals; (2) the groups split evenly (the larger one down for an odd count) and each
 // identity requests B_t divided by its group's size, so each revealed group is one full-size drag; (3) f is judged by
-// `judgeBound`; the cell's own verdict is the I-8 check, "withholding never saves a loss": the late-direction plan's net
+// `judgeBound`, on the option plan only; the cell's own verdict is the I-8 check, "withholding never saves a loss": the late-direction plan's net
 // at no depth against the same commits all revealed, with the withheld identities' forfeits compared with the locks the same
 // identities hold when they reveal; (4) registration is left out of f and of that check (stricter).
 
@@ -239,7 +248,7 @@ export function run(cell: Cell): StrategyRun {
     chargeRegistration: false,
   });
   const bound: BoundCell | undefined =
-    f === undefined ? undefined : { strategyId: id, cellId: cellId(cell), metric: "f", value: fraction(f.numerator, f.denominator), ...(i8 ? {} : { zeroToleranceViolations: 1 }) };
+    cell.plan !== "late-direction" || f === undefined ? undefined : { strategyId: id, cellId: cellId(cell), metric: "f", value: fraction(f.numerator, f.denominator), ...(i8 ? {} : { zeroToleranceViolations: 1 }) };
   return {
     strategyId: id,
     cellId: cellId(cell),

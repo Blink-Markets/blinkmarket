@@ -142,7 +142,7 @@ tests/         unit, contract-protocol, PostgreSQL, Anvil, local-alpha and brows
 ## Documentation
 
 - **[Docs site](https://blinkmarket.xyz/docs/)**: concepts, lifecycle, API reference and a guide for agents. Every page is also available as Markdown. The role pages describe the current agent roles.
-- **Current design and delivery:** [Autonomous market design](docs/superpowers/specs/2026-10-23-autonomous-market-design.md) · [P1 protocol contracts](docs/P1_PROTOCOL_CONTRACTS.md) · [P2 off-chain protocol](docs/P2_OFFCHAIN_PROTOCOL.md) · [P2 progress](docs/P2_OFFCHAIN_PROGRESS.md) · [P3 delivery](docs/P3_REFERENCE_AGENTS.md) · [Roadmap](docs/ROADMAP.md) · [Domain terminology](CONTEXT.md)
+- **Current design and delivery:** [Autonomous market design](docs/superpowers/specs/2026-10-23-autonomous-market-design.md) · [P1 protocol contracts](docs/P1_PROTOCOL_CONTRACTS.md) · [P2 off-chain protocol](docs/P2_OFFCHAIN_PROTOCOL.md) · [P2 progress](docs/P2_OFFCHAIN_PROGRESS.md) · [P3 delivery](docs/P3_REFERENCE_AGENTS.md) · [Roadmap](docs/ROADMAP.md) · [Q13 simulation report](docs/Q13_SIMULATION_REPORT.md) · [Domain terminology](CONTEXT.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Data model](docs/DATA_MODEL.md) · [Development](docs/DEVELOPMENT.md) · [Operations](docs/OPERATIONS.md) · [Verification](docs/VERIFICATION.md) · [Acceptance matrix](docs/ACCEPTANCE_MATRIX.md) · [Example agent](examples/agents/README.md)
 
 Internal documents in `docs/` are written in English.

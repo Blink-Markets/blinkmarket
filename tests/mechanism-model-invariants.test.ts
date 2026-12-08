@@ -4,6 +4,7 @@ import {
   BountyRevert,
   CheckedModel,
   INVARIANT_IDS,
+  IncrementalInvariantChecker,
   IntegerBounty,
   InvariantChecker,
   InvariantViolation,
@@ -49,6 +50,10 @@ import {
 // Plan section 2.4: each of I-1 to I-25 is asserted after every step. Every test below runs one scripted bounty through the
 // checker, then replays the recorded observations with ONE of them tampered into a hand-built bad state, and requires that
 // exactly this invariant reports it. The untampered replay must pass, so a test cannot pass by a checker that always fails.
+//
+// The incremental checker is held to the reference here: every replay below is also made through `IncrementalInvariantChecker`, twice
+// (the observations as the reference reads them, and as the incremental model gives them, with only the accounts that moved in the
+// ledger's `before` and `balances`), and it must report the same violation: the same invariants, step, message and digest.
 
 // A little above X_min: adding escrow onto exactly X_min is the rounding edge where only the integer engine refuses (plan section 2.3).
 const OPEN_ESCROW = xMin(units("0.30"), RAIN_ALLOWANCES[0]!, 3n) + 1_000n;
@@ -138,23 +143,57 @@ function freshChecker(run: Recorded<bigint>): InvariantChecker<bigint> {
   return new InvariantChecker<bigint>(run.world.algebra, PARAMS, { commitmentOf: (m, t, f, r, s) => run.world.engine.commitmentOf(m, t, f, r, s) });
 }
 
+function incrementalChecker<N>(world: World<N>): IncrementalInvariantChecker<N> {
+  return new IncrementalInvariantChecker<N>(world.algebra, PARAMS, { commitmentOf: (m, t, f, r, s) => world.engine.commitmentOf(m, t, f, r, s) });
+}
+
+type View<N> = (o: Observation<N>) => Observation<N>;
+const asRecorded = <N>(o: Observation<N>): Observation<N> => o;
+
+/**
+ * A step as the incremental model gives it: the ledger's `before` and `balances` list only the accounts that moved, the three accounts of
+ * the bounty contract and the accounts the step's events name, in the ledger's order.
+ */
+function asGiven<N>(o: Observation<N>): Observation<N> {
+  const named = new Set<string>([PARAMS.selfAccount, PARAMS.treasuryAccount, PARAMS.burnAccount]);
+  if (o.result.ok) for (const ev of o.result.events) for (const key of ["forecaster", "sponsor"] as const) if (key in ev) named.add((ev as unknown as Record<string, string>)[key]!);
+  const keep = (account: string): boolean => named.has(account) || o.before.get(account) !== o.balances.get(account);
+  return {
+    ...o,
+    before: new Map([...o.before].filter(([account]) => keep(account))),
+    balances: new Map([...o.balances].filter(([account]) => keep(account))),
+  };
+}
+
+/** What a violation says, whole: two checkers agree only if every part of it is the same. */
+const described = (error: InvariantViolation): unknown => ({ name: error.name, invariant: error.invariant, step: error.step, digest: error.digest, message: error.message, violations: error.violations });
+
+/** Feeds the observations before `index` as recorded, then the tampered one, each through `view`; returns the violation, if any. */
+function replayWith(checker: InvariantChecker<bigint>, view: View<bigint>, run: Recorded<bigint>, index: number, tamper: Tamper): InvariantViolation | undefined {
+  for (let i = 0; i < index; i++) checker.check(view(run.observations[i]!));
+  try {
+    checker.check(view(tamper(run.observations[index]!)));
+  } catch (error) {
+    if (error instanceof InvariantViolation) return error;
+    throw error;
+  }
+  return undefined;
+}
+
 /** Feeds the observations before `index` as recorded, then the tampered one; returns the violation (or throws if there is none). */
 function replayTampered(run: Recorded<bigint>, label: string, tamper: Tamper): InvariantViolation {
   const index = run.steps.findIndex((s) => s.label === label);
   assert.ok(index >= 0, `no step ${label}`);
-  const checker = freshChecker(run);
-  for (let i = 0; i < index; i++) checker.check(run.observations[i]!);
-  try {
-    checker.check(tamper(run.observations[index]!));
-  } catch (error) {
-    if (error instanceof InvariantViolation) {
-      assert.equal(error.step, index, "the violation names the step");
-      assert.match(error.digest, /^0x[0-9a-f]{64}$/, "the violation carries a state digest");
-      return error;
-    }
-    throw error;
+  const violation = replayWith(freshChecker(run), asRecorded, run, index, tamper);
+  if (violation === undefined) assert.fail(`${label}: the tampered observation was not caught`);
+  assert.equal(violation.step, index, "the violation names the step");
+  assert.match(violation.digest, /^0x[0-9a-f]{64}$/, "the violation carries a state digest");
+  for (const view of [asRecorded, asGiven]) {
+    const other = replayWith(incrementalChecker(run.world), view, run, index, tamper);
+    assert.ok(other, `${label}: the incremental checker did not catch what the reference caught`);
+    assert.deepEqual(described(other), described(violation), `${label}: the incremental checker reports another violation`);
   }
-  assert.fail(`${label}: the tampered observation was not caught`);
+  return violation;
 }
 
 function caught(id: InvariantId, run: Recorded<bigint>, label: string, tamper: Tamper): void {
@@ -202,6 +241,13 @@ test("the scripted bounty passes every invariant on the integer engine, for YES,
     assert.ok(run.observations.some((o) => !o.result.ok), "the script includes refused steps");
     const checker = freshChecker(run);
     for (const o of run.observations) checker.check(o);
+    // The incremental checker passes the same steps, and evaluates every invariant exactly as often.
+    for (const view of [asRecorded, asGiven]) {
+      const other = incrementalChecker(run.world);
+      for (const o of run.observations) other.check(view(o));
+      assert.deepEqual([...other.counts].sort(), [...checker.counts].sort());
+      assert.equal(other.shadowRecords, checker.shadowRecords);
+    }
   }
 });
 
@@ -211,6 +257,11 @@ test("the scripted bounty passes every invariant on the exact engine", () => {
     const run = record(world, outcome);
     const checker = new InvariantChecker<Rational>(world.algebra, PARAMS, { commitmentOf: (m, t, f, r, s) => world.engine.commitmentOf(m, t, f, r, s) });
     for (const o of run.observations) checker.check(o);
+    for (const view of [asRecorded, asGiven] as View<Rational>[]) {
+      const other = incrementalChecker(world);
+      for (const o of run.observations) other.check(view(o));
+      assert.deepEqual([...other.counts].sort(), [...checker.counts].sort());
+    }
   }
 });
 
@@ -335,12 +386,19 @@ test("I-24: a sweep before every claim counted at settle was made is caught", ()
   const at = YES.steps.findIndex((s) => s.label === "sweep");
   const skip = YES.steps.findIndex((s) => s.label === "claimEscrow:S2");
   assert.ok(at > skip && skip > 0);
-  const checker = freshChecker(YES);
-  for (let i = 0; i < at; i++) if (i !== skip) checker.check(YES.observations[i]!);
-  assert.throws(
-    () => checker.check(YES.observations[at]!),
-    (error: unknown) => error instanceof InvariantViolation && error.violations.some((v) => v.invariant === "I-24"),
-  );
+  const messages: string[] = [];
+  for (const checker of [freshChecker(YES), incrementalChecker(YES.world)]) {
+    for (let i = 0; i < at; i++) if (i !== skip) checker.check(YES.observations[i]!);
+    assert.throws(
+      () => checker.check(YES.observations[at]!),
+      (error: unknown) => {
+        if (!(error instanceof InvariantViolation)) return false;
+        messages.push(error.message);
+        return error.violations.some((v) => v.invariant === "I-24");
+      },
+    );
+  }
+  assert.equal(messages[1], messages[0], "the incremental checker reports the same violation");
 });
 
 test("I-25: a call to the vault's redeem, deposit, mint, withdraw or a max* function is caught", () => {

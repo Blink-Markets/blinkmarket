@@ -142,7 +142,7 @@ tests/         單元、合約協定、PostgreSQL、Anvil、本機 alpha 與瀏�
 ## 文件
 
 - **[文件網站](https://blinkmarket.xyz/docs/)**：核心概念、市場生命週期、API 參考與 agent 指南（英文），每一頁也提供 Markdown 版本。角色頁面描述目前的 agent 角色。
-- **目前的設計與交付：**[自主市場設計](docs/superpowers/specs/2026-10-23-autonomous-market-design.md) · [P1 協定合約](docs/P1_PROTOCOL_CONTRACTS.md) · [P2 鏈下協定](docs/P2_OFFCHAIN_PROTOCOL.md) · [P2 進度](docs/P2_OFFCHAIN_PROGRESS.md) · [P3 交付紀錄](docs/P3_REFERENCE_AGENTS.md) · [實作進度](docs/ROADMAP.md) · [領域用語](CONTEXT.md)
+- **目前的設計與交付：**[自主市場設計](docs/superpowers/specs/2026-10-23-autonomous-market-design.md) · [P1 協定合約](docs/P1_PROTOCOL_CONTRACTS.md) · [P2 鏈下協定](docs/P2_OFFCHAIN_PROTOCOL.md) · [P2 進度](docs/P2_OFFCHAIN_PROGRESS.md) · [P3 交付紀錄](docs/P3_REFERENCE_AGENTS.md) · [實作進度](docs/ROADMAP.md) · [Q13 模擬報告](docs/Q13_SIMULATION_REPORT.zh-TW.md) · [領域用語](CONTEXT.md)
 - [整體架構](docs/ARCHITECTURE.md) · [資料模型](docs/DATA_MODEL.md) · [開發指南](docs/DEVELOPMENT.md) · [運行與部署](docs/OPERATIONS.md) · [驗證](docs/VERIFICATION.md) · [驗收矩陣](docs/ACCEPTANCE_MATRIX.md) · [Agent 範例](examples/agents/README.md)
 
 `docs/` 中的內部文件以英文撰寫。

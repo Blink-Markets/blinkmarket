@@ -67,7 +67,7 @@ import * as t42 from "./strategies/t-42.ts";
 import * as t45 from "./strategies/t-45.ts";
 import * as t46 from "./strategies/t-46.ts";
 import * as t49 from "./strategies/t-49.ts";
-import { fraction, formatFraction, judgeBound, judgeExact, passesGate, strategyOf, type Criteria, type Fraction, type Verdict } from "./verdict.ts";
+import { fraction, formatFraction, judgeBound, judgeExact, passesGate, strategyOf, type CellVerdict, type Criteria, type Fraction, type Verdict } from "./verdict.ts";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Shared
@@ -792,6 +792,8 @@ export interface T29Row {
   readonly saving: string;
   readonly verdict: Verdict;
   readonly reason: string;
+  /** The verdict `judgeExact` issued for this row, so that a run can make a gate row of it (`rowOf`). */
+  readonly judged: CellVerdict;
 }
 
 export interface BasisVerdict {
@@ -956,7 +958,7 @@ export function oq29(criteria: Criteria, options: Oq29Options = {}): Oq29 {
         // One row per route of T-45 and one for T-46's cheapest cartel share.
         for (const path of paths) {
           const judged = judgeForce(`${t29.cellId({ ...cell, ruleSet })}/basis=${basis}/shape=${shape}/path=${path.name}`, ruleSet, path.force, flipFigure);
-          t29Rows.push({ ruleSet, basis, shape, path: path.name, force: exactText(path.force), flip: exactText(flipFigure), saving: exactText(flipFigure - path.force), verdict: judged.verdict, reason: judged.reason });
+          t29Rows.push({ ruleSet, basis, shape, path: path.name, force: exactText(path.force), flip: exactText(flipFigure), saving: exactText(flipFigure - path.force), verdict: judged.verdict, reason: judged.reason, judged });
         }
       }
   const basisOf = (basis: Basis): BasisVerdict => {

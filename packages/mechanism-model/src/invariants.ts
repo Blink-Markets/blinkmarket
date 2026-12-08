@@ -15,6 +15,14 @@
 // are asserted whenever a harness supplies them.
 //
 // After a violation the checker is not reusable: its memory of the previous step is the state that failed.
+//
+// Two checkers share this file. `InvariantChecker` is the reference: it reads the whole bounty of every step and recomputes
+// whatever a step could have changed from it, so its cost grows with the number of commits. `IncrementalInvariantChecker`
+// asks the same questions of the same observations and reports a violation identically (same invariant, step, message and
+// digest), but keeps a copy of the commits as the previous step left them and running sums per window, and reads only the
+// commits a step touched; its steps cost the same however many commits there are. It relies on one fact the engine gives and the
+// reference does not take on trust: an action changes only the commits its events name. The reference is the judge of the
+// incremental checker (tests/mechanism-model-incremental.test.ts runs both on the same steps).
 
 import { WAD } from "./arith.ts";
 import { Rational } from "./rational.ts";
@@ -26,6 +34,7 @@ import {
   applyAction,
   type Account,
   type Algebra,
+  type CommitState,
   type BountyAction,
   type BountyEngine,
   type BountyParams,
@@ -213,8 +222,14 @@ function same(a: unknown, b: unknown): boolean {
   return ka.every((key) => same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }
 
+/** The view with its commits and stakes as a map and a set, whatever reads them (a head view reads them in place). */
+function plainView<N>(v: BountyView<N> | undefined): BountyView<N> | undefined {
+  if (v === undefined || (v.commits instanceof Map && v.hasStake instanceof Set)) return v;
+  return { ...v, commits: new Map(v.commits), hasStake: new Set(v.hasStake) };
+}
+
 function digestOf<N>(obs: Observation<N>): string {
-  return keccak256Text(canon({ step: obs.step, action: obs.action, bounty: obs.bounty, held: obs.held }));
+  return keccak256Text(canon({ step: obs.step, action: obs.action, bounty: plainView(obs.bounty), held: obs.held }));
 }
 
 /** The numerators of a report p against a baseline b (spec 4.2.5): both 0 when p = b. */
@@ -238,6 +253,18 @@ const ALLOWED_VAULT_CALLS: ReadonlySet<string> = new Set(["balanceOf", "transfer
 export interface CheckerOptions {
   /** The commitment function of the engine under check (`engine.commitmentOf`), for I-18. */
   readonly commitmentOf: (marketId: bigint, window: bigint, forecaster: Account, reportWad: bigint, salt: string) => string;
+}
+
+/** The sums of one window's commits that its bound is recomputed from. */
+interface WindowSums {
+  /** The unrevealed commits' ceil(2 x delta / W) added up. */
+  pre: Q;
+  /** The revealed commits' ceil(2 x |p - b| / W) added up. */
+  revealed: Q;
+  /** H: the revealed commits' x |p - b| added up. */
+  deviation: Q;
+  /** R: the revealed requests added up. */
+  revealedTotal: Q;
 }
 
 interface MarketMemory<N> {
@@ -277,13 +304,13 @@ export class InvariantChecker<N> {
   constructor(
     readonly algebra: Algebra<N>,
     readonly params: BountyParams,
-    private readonly options: CheckerOptions,
+    protected readonly options: CheckerOptions,
   ) {
     this.integer = algebra.kind === "integer";
   }
 
   /** Rounds an exact value the way the engine under check does: for the integer engine by `direction`, for the exact engine not at all. */
-  private rd(value: Q, direction: "Floor" | "Ceil"): Q {
+  protected rd(value: Q, direction: "Floor" | "Ceil"): Q {
     if (!this.integer) return value;
     return q(direction === "Floor" ? value.floor() : value.ceil());
   }
@@ -519,7 +546,7 @@ export class InvariantChecker<N> {
     if (!s.ok || action.type === "finalize" || action.type === "vote") {
       // A reverted action, and an environment action, change nothing in the bounty.
       s.hit("I-14");
-      if (mem && (!v || !same(v, mem.prev))) s.fail("I-14", "a step that moves nothing changed the bounty");
+      if (mem && (!v || !this.unchanged(v, mem.prev))) s.fail("I-14", "a step that moves nothing changed the bounty");
       if (!mem && v) s.fail("I-14", "a step that moves nothing created a bounty");
       if (!s.ok && action.type === "reveal" && obs.result.ok === false && obs.result.revert === "BadPreimage" && mem) {
         s.hit("I-18");
@@ -556,14 +583,66 @@ export class InvariantChecker<N> {
 
     this.staticChecks(s, v, prev);
     const closed: bigint[] = [];
-    this.eventChecks(s, m, v, prev, closed);
+    const touched = this.eventChecks(s, m, v, prev, closed);
     this.tallyChecks(s, m, v);
     const final = action.type === "settle" || action.type === "sweep" || action.type === "audit";
     if (final || closed.length > 0) this.fullChecks(s, m, v, final);
     this.contribution.set(marketId, sum(v.windows.map((w) => s.r(w.countedBound))));
     if (action.type === "audit") s.hit("I-14");
-    m.prev = v;
+    this.remember(m, v, touched);
     void r;
+  }
+
+  // ------------------------------------------------------------------------------------------ what reads every commit
+  //
+  // These five steps are the only ones whose cost grows with the number of commits. The reference does them as the checks are
+  // written; `IncrementalInvariantChecker` overrides them with ones that read only the commits a step touched.
+
+  /** Keeps the state the next step is compared with. */
+  protected remember(m: MarketMemory<N>, v: BountyView<N>, touched: readonly string[]): void {
+    void touched;
+    m.prev = v;
+  }
+
+  /** Whether the bounty is exactly as the previous step left it (a step that moves nothing must leave it so). */
+  protected unchanged(v: BountyView<N>, prev: BountyView<N>): boolean {
+    return same(v, prev);
+  }
+
+  /** A commit of the previous step is gone: the reference compares every key, so a commit cannot be replaced by another. */
+  protected commitDisappeared(prev: BountyView<N>, v: BountyView<N>, touched: readonly string[]): boolean {
+    void touched;
+    return prev.commits.size > v.commits.size || [...prev.commits.keys()].some((k) => !v.commits.has(k));
+  }
+
+  /** The step is about to read the commit stored under `key`, which an event of the step names. */
+  protected touched(s: Step<N>, v: BountyView<N>, key: string): void {
+    void s;
+    void v;
+    void key;
+  }
+
+  /**
+   * The sums of window t's commits that its bound is recomputed from (spec 4.3): the reference reads every commit of the bounty. `b` is
+   * the window's baseline.
+   */
+  protected windowSums(s: Step<N>, v: BountyView<N>, t: bigint, b: Q): WindowSums {
+    const { r } = s;
+    let pre = ZERO;
+    let revealed = ZERO;
+    let deviation = ZERO;
+    let revealedTotal = ZERO;
+    for (const c of v.commits.values()) {
+      if (c.window !== t) continue;
+      const x = r(c.request);
+      if (c.revealed) {
+        const distance = qabs(r(need(c.report, "report")).sub(b));
+        revealed = revealed.add(this.rd(TWO.mul(x).mul(distance).div(WQ), "Ceil"));
+        deviation = deviation.add(x.mul(distance));
+        revealedTotal = revealedTotal.add(x);
+      } else pre = pre.add(this.rd(TWO.mul(x).mul(q(c.bandWad)).div(WQ), "Ceil"));
+    }
+    return { pre, revealed, deviation, revealedTotal };
   }
 
   // ------------------------------------------------------------------------------------------ what every state must satisfy
@@ -632,7 +711,7 @@ export class InvariantChecker<N> {
 
   // ------------------------------------------------------------------------------------------ the events of a step
 
-  private baselineOf(s: Step<N>, v: BountyView<N>, t: bigint): Q {
+  protected baselineOf(s: Step<N>, v: BountyView<N>, t: bigint): Q {
     return s.r(need(v.baselines[Number(t) - 1], `b_${t}`));
   }
   private windowOf(v: BountyView<N>, t: bigint): Readonly<WindowState<N>> {
@@ -661,20 +740,7 @@ export class InvariantChecker<N> {
     const b = this.baselineOf(s, v, t);
     const B = r(need(v.allowances[Number(t) - 1], "B"));
     const cap = this.rd(TWO.mul(B).mul(qmax(b, WQ.sub(b))).div(WQ), "Ceil");
-    let pre = ZERO;
-    let revealed = ZERO;
-    let deviation = ZERO;
-    let revealedTotal = ZERO;
-    for (const c of v.commits.values()) {
-      if (c.window !== t) continue;
-      const x = r(c.request);
-      if (c.revealed) {
-        const distance = qabs(r(need(c.report, "report")).sub(b));
-        revealed = revealed.add(this.rd(TWO.mul(x).mul(distance).div(WQ), "Ceil"));
-        deviation = deviation.add(x.mul(distance));
-        revealedTotal = revealedTotal.add(x);
-      } else pre = pre.add(this.rd(TWO.mul(x).mul(q(c.bandWad)).div(WQ), "Ceil"));
-    }
+    const { pre, revealed, deviation, revealedTotal } = this.windowSums(s, v, t, b);
     if (!r(w.preRevealBound).equals(pre)) s.fail("I-13", `window ${t}: the unrevealed commits bound ${pre.toString()}, the window says ${r(w.preRevealBound).toString()}`);
     if (!r(w.revealedBound).equals(revealed)) s.fail("I-13", `window ${t}: the revealed commits bound ${revealed.toString()}, the window says ${r(w.revealedBound).toString()}`);
     if (!w.closed) {
@@ -690,7 +756,7 @@ export class InvariantChecker<N> {
     }
   }
 
-  private eventChecks(s: Step<N>, m: MarketMemory<N>, v: BountyView<N>, prev: BountyView<N> | undefined, closed: bigint[]): void {
+  private eventChecks(s: Step<N>, m: MarketMemory<N>, v: BountyView<N>, prev: BountyView<N> | undefined, closed: bigint[]): string[] {
     const { r, obs } = s;
     const action = obs.action;
     const A = this.algebra;
@@ -739,6 +805,7 @@ export class InvariantChecker<N> {
         case "ForecastCommitted": {
           const key = commitKey(ev.window, ev.forecaster);
           touchedCommits.push(key);
+          this.touched(s, v, key);
           m.inflow = m.inflow.add(r(ev.deposit)).add(r(ev.fee));
           expectedFees = expectedFees.add(r(ev.fee));
           const c = v.commits.get(key);
@@ -778,6 +845,7 @@ export class InvariantChecker<N> {
         case "ForecastRevealed": {
           const key = commitKey(ev.window, ev.forecaster);
           touchedCommits.push(key);
+          this.touched(s, v, key);
           m.outflow = m.outflow.add(r(ev.refund));
           m.received.set(key, (m.received.get(key) ?? ZERO).add(r(ev.refund)));
           const c = v.commits.get(key);
@@ -853,6 +921,7 @@ export class InvariantChecker<N> {
         case "UnfilledReleased": {
           const key = commitKey(ev.window, ev.forecaster);
           touchedCommits.push(key);
+          this.touched(s, v, key);
           m.outflow = m.outflow.add(r(ev.refund));
           m.received.set(key, (m.received.get(key) ?? ZERO).add(r(ev.refund)));
           if (m.settled) m.settled.owed = m.settled.owed.sub(r(ev.refund));
@@ -869,6 +938,7 @@ export class InvariantChecker<N> {
         case "ForecastClaimed": {
           const key = commitKey(ev.window, ev.forecaster);
           touchedCommits.push(key);
+          this.touched(s, v, key);
           m.outflow = m.outflow.add(r(ev.amount));
           m.received.set(key, (m.received.get(key) ?? ZERO).add(r(ev.amount)));
           m.claimEvents += 1n;
@@ -905,7 +975,7 @@ export class InvariantChecker<N> {
         if (was && now && (was.forecaster !== now.forecaster || was.window !== now.window || was.commitment !== now.commitment || was.bandWad !== now.bandWad || !r(was.request).equals(r(now.request)) || !r(was.deposit).equals(r(now.deposit)) || !r(was.fee).equals(r(now.fee))))
           s.fail("I-16", `the commit ${key} changed owner or terms`);
       }
-      if (prev.commits.size > v.commits.size || [...prev.commits.keys()].some((k) => !v.commits.has(k))) s.fail("I-16", "a commit disappeared");
+      if (this.commitDisappeared(prev, v, touchedCommits)) s.fail("I-16", "a commit disappeared");
     }
     // The totals follow the events.
     s.hit("I-14");
@@ -923,6 +993,7 @@ export class InvariantChecker<N> {
       if (v.baselines.length !== prev.baselines.length + Number(closes)) s.fail("I-11", `the baselines grew by ${v.baselines.length - prev.baselines.length}, ${closes} windows closed`);
     }
     if (closes === 0n && s.ok && prev && v.baselines.length !== prev.baselines.length) s.fail("I-11", "a baseline was added outside a window close");
+    return touchedCommits;
   }
 
   /** The close of window t (spec 4.2.6): the fill, the baseline, the bound and the event all follow from the commits. */
@@ -1294,6 +1365,128 @@ export class InvariantChecker<N> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// The incremental checker
+// ---------------------------------------------------------------------------------------------------------------
+
+/** What the incremental checker keeps of one market between steps. */
+interface Book<N> {
+  /** The commits as the previous step left them: the reference's `prev.commits`, kept up to date for the commits a step touches. */
+  readonly commits: Map<string, Readonly<CommitState<N>>>;
+  /** The accounts with a stake as the previous step left them. */
+  readonly stake: Set<Account>;
+  /** Per window, the sums of its commits and the baseline they were made against. A window with no entry is summed again when read. */
+  readonly sums: Map<bigint, WindowSums & { readonly b: Q }>;
+  /** The commits of the current step whose change the sums already have. */
+  readonly applied: Set<string>;
+  /** The windows whose sums were made from the bounty in this step, so that they already have every change of the step. */
+  readonly rebuilt: Set<bigint>;
+  /** The commits of the current step that the previous step did not have. */
+  created: number;
+  /** How many commits each window had as the previous step left it. */
+  readonly inWindow: Map<bigint, number>;
+}
+
+/**
+ * The reference checker with the five steps that read every commit replaced (`remember`, `unchanged`, `commitDisappeared`,
+ * `touched`, `windowSums`). It reads the commits through the view's `commits` and `hasStake`, which may be read in place
+ * (`BountyEngine.bountyHeadOf`), and the ledger through `before` and `balances`, which may list only the accounts that moved
+ * and the ones the step's events name. Every check, every message and the order they are reported in are the reference's.
+ *
+ * What it relies on, and the reference does not take on trust: the commits a step does not name in an event are as the previous
+ * step left them. The steps that recompute the whole bounty (a window close, the settle, the sweep, an audit) read every commit
+ * from the view, so a commit that changed without an event is caught there.
+ */
+export class IncrementalInvariantChecker<N> extends InvariantChecker<N> {
+  private readonly books = new Map<bigint, Book<N>>();
+
+  private bookOf(marketId: bigint): Book<N> {
+    let book = this.books.get(marketId);
+    if (!book) {
+      book = { commits: new Map(), stake: new Set(), sums: new Map(), applied: new Set(), rebuilt: new Set(), created: 0, inWindow: new Map() };
+      this.books.set(marketId, book);
+    }
+    return book;
+  }
+
+  /** What one commit adds to its window's sums, with the baseline `b` the window's revealed commits are measured from. */
+  private termsOf(s: Step<N>, c: Readonly<CommitState<N>> | undefined, b: Q): WindowSums {
+    if (c === undefined) return { pre: ZERO, revealed: ZERO, deviation: ZERO, revealedTotal: ZERO };
+    const x = s.r(c.request);
+    if (!c.revealed) return { pre: this.rd(TWO.mul(x).mul(q(c.bandWad)).div(WQ), "Ceil"), revealed: ZERO, deviation: ZERO, revealedTotal: ZERO };
+    const distance = qabs(s.r(need(c.report, "report")).sub(b));
+    return { pre: ZERO, revealed: this.rd(TWO.mul(x).mul(distance).div(WQ), "Ceil"), deviation: x.mul(distance), revealedTotal: x };
+  }
+
+  protected override touched(s: Step<N>, v: BountyView<N>, key: string): void {
+    const book = this.bookOf(s.obs.action.marketId);
+    if (book.applied.has(key)) return;
+    book.applied.add(key);
+    const now = v.commits.get(key);
+    const was = book.commits.get(key);
+    if (was === undefined) book.created++;
+    const t = (now ?? was)?.window;
+    if (t === undefined) return;
+    if (book.rebuilt.has(t)) return;
+    const base = v.baselines[Number(t) - 1];
+    const b = base === undefined ? undefined : s.r(base);
+    let sums = book.sums.get(t);
+    if (!sums) {
+      // The first commit of a window has the window to itself: its sums are its own. Any other window is summed from the commits when read.
+      if (b === undefined || was !== undefined || (book.inWindow.get(t) ?? 0) > 0) return;
+      sums = { pre: ZERO, revealed: ZERO, deviation: ZERO, revealedTotal: ZERO, b };
+      book.sums.set(t, sums);
+    }
+    // The sums were made against one baseline: if it is not the window's now, they are summed again from the commits when read.
+    if (b === undefined || !b.equals(sums.b)) {
+      book.sums.delete(t);
+      return;
+    }
+    const add = this.termsOf(s, now, b);
+    const sub = this.termsOf(s, was, b);
+    sums.pre = sums.pre.add(add.pre).sub(sub.pre);
+    sums.revealed = sums.revealed.add(add.revealed).sub(sub.revealed);
+    sums.deviation = sums.deviation.add(add.deviation).sub(sub.deviation);
+    sums.revealedTotal = sums.revealedTotal.add(add.revealedTotal).sub(sub.revealedTotal);
+  }
+
+  protected override windowSums(s: Step<N>, v: BountyView<N>, t: bigint, b: Q): WindowSums {
+    const book = this.bookOf(s.obs.action.marketId);
+    // The state holds commits that no event of this step or an earlier one named: the sums are not to be trusted, so they are made from every commit, as the reference does.
+    if (v.commits.size !== book.commits.size + book.created) return super.windowSums(s, v, t, b);
+    const known = book.sums.get(t);
+    if (known && known.b.equals(b)) return known;
+    const sums = { ...super.windowSums(s, v, t, b), b };
+    book.sums.set(t, sums);
+    book.rebuilt.add(t);
+    return sums;
+  }
+
+  protected override commitDisappeared(prev: BountyView<N>, v: BountyView<N>, touched: readonly string[]): boolean {
+    return prev.commits.size > v.commits.size || touched.some((key) => !v.commits.has(key));
+  }
+
+  protected override unchanged(v: BountyView<N>, prev: BountyView<N>): boolean {
+    return same({ ...v, commits: new Map(v.commits), hasStake: new Set(v.hasStake) }, prev);
+  }
+
+  protected override remember(m: MarketMemory<N>, v: BountyView<N>, touched: readonly string[]): void {
+    const book = this.bookOf(v.marketId);
+    for (const key of touched) {
+      const c = v.commits.get(key);
+      if (c === undefined) continue;
+      if (!book.commits.has(key)) book.inWindow.set(c.window, (book.inWindow.get(c.window) ?? 0) + 1);
+      book.commits.set(key, c);
+      book.stake.add(c.forecaster);
+    }
+    for (const sponsor of v.sponsors) book.stake.add(sponsor);
+    book.applied.clear();
+    book.rebuilt.clear();
+    book.created = 0;
+    m.prev = { ...v, commits: book.commits, hasStake: book.stake };
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Guarding the vault (I-25)
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1348,6 +1541,14 @@ export interface CheckedModelInit<N> {
   record?: boolean | undefined;
   /** Rewrites an observation before the checker reads it: a test seam for mutation tests. */
   transform?: ((observation: Observation<N>) => Observation<N>) | undefined;
+  /**
+   * "full" (the default) is the reference: every step copies the bounty and the balance of every account and the checker reads all of
+   * them. "incremental" gives each step what it touched: the bounty's commits and stakes are read in place (`bountyHeadOf`), and the
+   * ledger's `before` and `balances` list the accounts that moved and the ones the step's events name, in the ledger's order; it
+   * checks with `IncrementalInvariantChecker`. The two report the same steps the same way. An observation of an incremental model
+   * reads the bounty in place, so it is meant to be used inside the step: `record` is not available with it.
+   */
+  checker?: "full" | "incremental" | undefined;
 }
 
 /**
@@ -1363,13 +1564,61 @@ export class CheckedModel<N> {
   private readonly known = new Set<bigint>();
   private before: Map<Account, N>;
   private pendingShadow: ShadowRecord[] = [];
+  private readonly incremental: boolean;
+  /** Incremental only: every balance as the previous step left it, and the place of each account in the ledger's order. */
+  private mirror = new Map<Account, N>();
+  private order = new Map<Account, number>();
 
   constructor(private readonly init: CheckedModelInit<N>) {
-    this.checker = new InvariantChecker<N>(init.algebra, init.params, {
+    this.incremental = init.checker === "incremental";
+    if (this.incremental && init.record) throw new Error("a checked model that checks incrementally reads the bounty in place and cannot keep its observations");
+    const options: CheckerOptions = {
       commitmentOf: (marketId, window, forecaster, reportWad, salt) => init.engine.commitmentOf(marketId, window, forecaster, reportWad, salt),
-    });
+    };
+    this.checker = this.incremental ? new IncrementalInvariantChecker<N>(init.algebra, init.params, options) : new InvariantChecker<N>(init.algebra, init.params, options);
     if (init.shadow) init.shadow.onShadow = (record) => this.pendingShadow.push(record);
     this.before = this.snapshotBalances();
+    if (this.incremental) {
+      init.ledger.trackChanges();
+      this.resync();
+    }
+  }
+
+  /**
+   * Takes the ledger's balances as the starting point of the next step. A harness that funds accounts after it built the model calls
+   * this, so that the funding is not read as a transfer of the next step.
+   */
+  resync(): void {
+    this.before = this.snapshotBalances();
+    if (!this.incremental) return;
+    this.mirror = new Map(this.before);
+    this.order = new Map([...this.before.keys()].map((account, index) => [account, index] as const));
+    this.init.ledger.takeChanged();
+  }
+
+  /** The balances of the accounts that moved in the step or that its events name, before and after, in the ledger's order. */
+  private sparseBalances(result: StepResult<N>): { before: Map<Account, N>; after: Map<Account, N> } {
+    const { ledger, params } = this.init;
+    const changed = ledger.takeChanged();
+    const involved = new Set<Account>(changed);
+    involved.add(params.selfAccount).add(params.treasuryAccount).add(params.burnAccount);
+    if (result.ok)
+      for (const event of result.events) {
+        if ("forecaster" in event) involved.add(event.forecaster);
+        if ("sponsor" in event) involved.add(event.sponsor);
+      }
+    // An account the ledger has not had before takes its place after the ones it had, as it does in the ledger.
+    for (const account of changed) if (ledger.has(account) && !this.order.has(account)) this.order.set(account, this.order.size);
+    const listed = [...involved].filter((account) => this.order.has(account)).sort((a, b) => this.order.get(a)! - this.order.get(b)!);
+    const before = new Map<Account, N>();
+    const after = new Map<Account, N>();
+    for (const account of listed) {
+      const was = this.mirror.get(account);
+      if (was !== undefined) before.set(account, was);
+      if (ledger.has(account)) after.set(account, ledger.balanceOf(account));
+    }
+    for (const account of changed) if (ledger.has(account)) this.mirror.set(account, ledger.balanceOf(account));
+    return { before, after };
   }
 
   private snapshotBalances(): Map<Account, N> {
@@ -1413,16 +1662,17 @@ export class CheckedModel<N> {
     if (engine.hasBounty(marketId)) this.known.add(marketId);
     const held = new Map<bigint, N>();
     for (const market of this.known) held.set(market, engine.heldShares(market));
-    const after = this.snapshotBalances();
+    const sparse = this.incremental ? this.sparseBalances(result) : undefined;
+    const after = sparse ? sparse.after : this.snapshotBalances();
     const security = this.init.security?.();
     let observation: Observation<N> = {
       step: this.step++,
       action,
       result,
       clock: this.clock,
-      bounty: engine.hasBounty(marketId) ? engine.bountyOf(marketId) : undefined,
+      bounty: engine.hasBounty(marketId) ? (this.incremental ? engine.bountyHeadOf(marketId) : engine.bountyOf(marketId)) : undefined,
       held,
-      before: this.before,
+      before: sparse ? sparse.before : this.before,
       balances: after,
       closeAt: safeCloseAt(env, marketId),
       finalOutcome: env.finalOutcome(marketId),
@@ -1432,7 +1682,7 @@ export class CheckedModel<N> {
       vaultCalls: this.init.guard ? this.init.guard.drain() : [],
       voters,
     };
-    this.before = after;
+    if (!sparse) this.before = after;
     void ledger;
     if (this.init.record) this.observations.push(observation);
     if (this.init.transform) observation = this.init.transform(observation);

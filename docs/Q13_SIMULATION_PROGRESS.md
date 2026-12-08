@@ -785,16 +785,52 @@ To Task 10:
 
 ## Task 9 — The scripted run and the first report
 
-Not started.
+**Status.** The scope below has landed on the task branch and the full scripted run has finished. The first report is [the Q13 simulation report](Q13_SIMULATION_REPORT.md) ([zh-TW](Q13_SIMULATION_REPORT.zh-TW.md)), and the tables it reads are in [the results directory](superpowers/specs/2026-12-04-q13-simulation-results/README.md). This is the first moment gates G1 (scripted part), G3, G4 (scripted part, with the qualification below) and G5 can be reported. The commit and the CI run are added at the checkpoint.
+
+**Scope.**
+- Part A, `scripts/q13/run-all.ts` and `tests/q13-run-all.test.ts`: the five phases (`strategies`, `sweeps`, `sponsor`, `invariants`, `summary`). Every results file carries the criteria and amendments hashes, and the `summary` phase refuses a file whose hash is not the current one.
+- The invariants phase runs at the sweeps' picks (`--invariants-params picks`), because the earlier recorded 10^6 run used `Q13_PARAMS`, which differs from the picks in 8 of 10 fields.
+- Checkpoints and resume: one checkpoint per strategy (reused only when its inputs hash matches, including the strategy's imports), `--strategies` to run some strategies alone, and `--resume` for the invariants phase.
+- An incremental invariant checker in the model, so that T-48 can run its full grid.
+- The T-21 gate fix after the run (below).
+- Part B: the results directory with the seven output files and an index, the report and its zh-TW companion, and links from `README.md`, `README.zh-TW.md` and `ROADMAP.md`.
+
+**What was run.** Mode full, seed 1, under the registered criteria and the two amendments. Strategies 14,112.1 s, sweeps 500.7 s, sponsor 430.0 s, invariants 40,419.2 s, 55,462.0 s in all. Per-strategy times are in `verdicts.md`.
+
+**Results in brief.**
+- G1, scripted part: does not pass. 15 strategies PASS, 3 MATCHES-DISCLOSURE (T-2, T-31, T-42), 5 MEASURED-AND-REPORTED (T-9, T-10, T-44, T-45, T-48), 4 FAIL (T-13b, T-29, T-30, T-46). Each FAIL is kept by a user decision of 2026-12-03 or 2026-12-04. No cell is sampled: every cell is exact and the seed ladder is unused.
+- G3: 10^6 scenarios at the picks, 78,152,200 steps, digest `36e0a3f4954ce0be`, zero violations, every coverage branch reached. Four integer-against-exact divergence classes occurred; the 45,950 rounding-class occurrences were each verified by recomputation. The earlier recorded run (`12637a9fcc90e444`) was at `Q13_PARAMS`, so the two digests are not compared.
+- G4, scripted part: met only in the sense that no pick causes a FAIL. G4 requires G1 and G2 to hold at the picks, and G1's scripted part does not pass; none of its four kept FAILs is caused by a pick (T-30's concerns the OQ-14 (b) bond share, which no pick sets). The four proposals were approved on 2026-12-04. The credit values and the bucket boundary are curves only, as the plan says.
+- G5: the sponsor-cost report is delivered.
+- G2 (the LLM stage) is pending; so is the acceptance of Task 11.
+
+**Decisions recorded (user).**
+- 2026-12-03: Q1 amend T-21's direction of f; Q2 judge T-18 at phi = 0; Q3 T-30 keeps its FAIL; Q4 T-13b keeps its FAIL and is reported as an OQ-15 disclosure gap; Q5 T-46 keeps its FAIL and the report gives the true slash.
+- 2026-12-04: Q8 phi_max stays 0.0002; Q9 OQ-29 uses the held-stake basis (T-29 passes except the T-46 50% equal-stake cell, disclosed); Q10 the four proposals are approved.
+- 2026-12-05: Q11 rerun the 10^6 invariants at the picks. Q12 amend spec 4.2.3 so that the `addEscrow` re-check tolerates one base unit per step; the model's engines still follow the earlier wording, so the run counts the class as a verified rounding edge. Tasks 10 and 11 are deferred until the testnet is live, because the current contracts and backend go live on testnet first.
+- 2026-12-06: Q16 keep T-48's full grid and make the invariant checks incremental (the full grid then runs in 176 s alone, 357.4 s inside the full run).
+- 2026-12-08: Q20 judge T-21's f only on the `late-direction` plan.
+
+**The T-21 fix after the run (review finding M1).** The full run of 2026-12-07 listed T-21 as BORDERLINE and undecided in 10 `reveal-all` cells (drag 4 points, news 10 points; B_1 1,000 and 40,000; 2 to 6 identities), with f = 2.769 against the limit 1.2, while the `late-direction` cells with the same parameters gave f = 0.449. The registered rule defines f only with the option, which only `late-direction` has; on `reveal-all` both drags cancel and the computed depth measures ordinary trading on the news at a stale quote. Q20 decided to judge f only on `late-direction`. It is a code fix and not a registered amendment, because the registered rule already limits f to the option and a new amendment would change the amendments hash that every phase file carries. The `reveal-all` and `reveal-none` cells keep their exact cell, the I-8 check and their reported figures. The T-21 gate went from 960 rows to 640, T-21 ran again in 8.1 s, the other 23 strategies reused their checkpoints, and T-21's verdict is PASS. The verdict table before the fix was kept by the controller; it is not in the repository.
+
+**Verification.**
+- The controller's runs, not CI: the full strategies run, the sweeps, the sponsor phase and the 10^6 invariant run.
+- The criteria and amendments hashes in all seven results files equal the SHA-256 of `scripts/q13/criteria.json` and `scripts/q13/criteria-amendments.json`, checked when the files were copied.
+- Tests: the Q13 and mechanism-model test files passed at each review round (873 tests after the resume and incremental-checker work was merged); the files touched by the T-21 fix (`tests/q13-strategies-g1.test.ts` and `tests/q13-run-all.test.ts`) pass with a clean typecheck (219 tests).
+- `pnpm check`: run by the controller before the commit.
+- Not run: the LLM stage (Task 10); the CI run of the pushed commit is added at the checkpoint.
+- The sweeps, sponsor and measurements phases were run on 2026-12-04 and were not run again after the later changes to the scripts; see the report's known limits.
+
+**Known limits.** The review Lows (resume, the incremental checker, the T-21 test) are listed in the report, section 11.
 
 ## Task 10 — The LLM stages
 
-Not started.
+Not started. The user deferred it on 2026-12-05 until the testnet is live. It still needs `approval.json`, an API key and a spend limit.
 
 ## Task 11 — The final report and the gate
 
-Not started.
+Not started. The user deferred it on 2026-12-05 until the testnet is live.
 
 ## State of the milestone
 
-The Q13 attack simulation is not complete. Tasks 1 to 5 are done. The CI of Tasks 4 and 5 was green at `e2e9cac` and `10bfef0`, and the CI of Task 3 was green at `c870b8c`. Task 3's 10^6-scenario controller run is done. Task 6's 27 scripted strategies are on main (`7524deb`), with CI green. Task 7 is on main (`6f1b4ef`) with `pnpm check` passed and CI green, and the user decided its open points on 2026-12-04: phiMax stays 0.0002, the held-stake basis is used for OQ-29 (T-29 passes except the 50% equal-stake T-46 cell, disclosed), and the four proposals are approved. Task 8 has landed: the LLM runner, its budget, tools and extraction, offline and reviewed, with its checkpoint verification (`pnpm check`, CI) still to be recorded. Task 9 is next. Task 10 needs `approval.json`, an API key and a spend limit from the user before any model call. Tasks 9 to 11 have not started, so no gate part (G1 to G5) is met yet. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
+The Q13 attack simulation is not complete. Tasks 1 to 9 are done; Task 8 is on main (`fe15aa7`) with CI green. Task 9's full scripted run has finished and its first report is [the Q13 simulation report](Q13_SIMULATION_REPORT.md), with its tables in [the results directory](superpowers/specs/2026-12-04-q13-simulation-results/README.md). Gate state: G1's scripted part does not pass (T-13b, T-29, T-30 and T-46 end FAIL, each kept by a user decision), G3 is met (10^6 scenarios at the picks, zero violations), G5 is met, G4's scripted part is met only in the sense that no pick causes a FAIL (G1 does not pass, and none of its four FAILs is caused by a pick), and G2 is pending. Tasks 10 (the LLM stages, which need `approval.json`, an API key and a spend limit before any model call) and 11 (the final report and the gate) are deferred by the user until the testnet is live. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
