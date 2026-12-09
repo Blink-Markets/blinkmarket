@@ -20,6 +20,8 @@ Decided by the user on 2026-12-08 (issue #33, comment of the same date). They ar
 2. **OQ10 becomes (b)** (decided 2026-12-08). A read-only route `GET /v1/markets/:id/freshness` and a batched form for the list. The server computes it with the same `computeFreshness` and the same note parsing as `@blink/client`, and a parity test pins route and client to the same output on the same data. **OQ2 stays (a)**: the route parses notes only to report them, labelled as reported; submission never checks a note.
 3. **This session implements it** (decided 2026-12-08): implementer and reviewer agents, one pull request per task into `main`. A teammate deploys the operational part on the API host. Section 6 is their exact, secret-free checklist.
 
+Decided by the user on 2026-12-09: OQ16 to OQ19, all (a); OQ18 (b) is planned as a later stage (see section 3).
+
 The earlier plan's OQ9 and OQ10 get a dated "revised 2026-12-08" note in Task 10; their history is not rewritten.
 
 ## Scope
@@ -36,8 +38,8 @@ The earlier plan's OQ9 and OQ10 get a dated "revised 2026-12-08" note in Task 10
 - Any contract change, any change to the signed `Forecast` type, any migration.
 - Wallet code, signing, trading or any write in `apps/web` (`tests/web-no-wallet.test.ts` keeps forbidding it).
 - Checking notes when a forecast is submitted (OQ2 stays (a)).
-- Showing forecaster free text, snapshot hashes or per-forecaster moves on live pages (OQ18).
-- Reordering `/v1/markets` (OQ19), polling, a service worker, server-side rendering of live data.
+- Showing forecaster free text, snapshot hashes or per-forecaster moves on live pages (OQ18 (b)). The user asked for this as a later stage; it needs its own plan and is not part of this one.
+- Reordering `/v1/markets` (OQ19 (b)), polling, a service worker, server-side rendering of live data.
 - Deploying anything. The only deployment this plan starts is the Pages deploy that a green push to `main` already triggers; the API deploy is the teammate's step (section 6).
 
 ## Global constraints
@@ -244,7 +246,7 @@ New files under `apps/web/lib/api/` (not scanned by the copy tests, so it carrie
 
 ### 2.9 The live section on `/markets`
 
-`components/markets/LiveMarkets.tsx` (`"use client"`) renders above the samples. Source: `GET /v1/markets?limit=100` (the existing route, `http.ts:284`), shown newest first (the route is oldest first by id, so this is the reverse of one page; see OQ19 for more than 100 markets). Freshness: one `getFreshnessBatch` call for the open markets among the 20 newest (`state` OPEN), using the default 4 windows; markets beyond the first 20 show no freshness. A row shows the title, the mode tag (`replay` true is REPLAY, else LIVE), the state, the latest consensus and a small freshness word with "reported" where a note is the source, and links to `/markets/live/?id=N`. States: `loading`; `empty` ("No testnet markets yet."); `unreachable` and the other error kinds as in 2.8, with the samples below unaffected; a batch item with `error` shows the row without freshness. The page heading becomes "Markets", with two sections, "Testnet markets" and "Sample markets". The sample ledger keeps its notice and its copy, except line 25, which no longer claims that the whole page is static.
+`components/markets/LiveMarkets.tsx` (`"use client"`) renders above the samples. Source: `GET /v1/markets?limit=100` (the existing route, `http.ts:284`), shown newest first (the route is oldest first by id, so this is the reverse of one page; see OQ19 (a) for more than 100 markets). Freshness: one `getFreshnessBatch` call for the open markets among the 20 newest (`state` OPEN), using the default 4 windows; markets beyond the first 20 show no freshness. A row shows the title, the mode tag (`replay` true is REPLAY, else LIVE), the state, the latest consensus and a small freshness word with "reported" where a note is the source, and links to `/markets/live/?id=N`. States: `loading`; `empty` ("No testnet markets yet."); `unreachable` and the other error kinds as in 2.8, with the samples below unaffected; a batch item with `error` shows the row without freshness. The page heading becomes "Markets", with two sections, "Testnet markets" and "Sample markets". The sample ledger keeps its notice and its copy, except line 25, which no longer claims that the whole page is static.
 
 ### 2.10 One view type for samples and live data
 
@@ -279,26 +281,26 @@ New `apps/web/content/market-view.ts`, with no import of `@blink/schemas` or `zo
 
 ---
 
-## 3. Open questions
+## 3. Decided questions
 
-OQ16 is **decided**; OQ17 to OQ19 are **undecided**. The plan implements the recommendation unless the user answers otherwise.
+All four are decided, each as option (a): OQ16 on 2026-12-08 with the teammate who runs the API host, confirmed by the user on 2026-12-09, and OQ17 to OQ19 by the user on 2026-12-09. The options below stay as the record of what was weighed; the plan implements the decided option.
 
-**OQ16. Does Cloudflare cache the two freshness routes?** *Decided 2026-12-08: (a).* Agreed on pull request #36 by the teammate who runs the API host (gate G1), replacing the cache rule they had offered on #33.
+**OQ16. Does Cloudflare cache the two freshness routes?** *Decided 2026-12-08: (a).* Agreed on pull request #36 by the teammate who runs the API host (gate G1), replacing the cache rule they had offered on #33. The user confirmed it on 2026-12-09.
 - **(a) No cache rule. Chosen.** It matches `docs/AWS_DEPLOYMENT_PLAN.md:146-155` ("Add no cache rule for any other `/v1/*` route"). The API's own caches already bound the work, and the per-IP limit is applied at the origin whatever the edge does. A cache that ignores `Vary: Origin` could store a response that has no `Access-Control-Allow-Origin` (the first request came from a non-browser) and then serve it to the site, which the browser would refuse. Cost: every request reaches the API host; at 30 s server caching that is cheap.
 - **(b) A rule with Edge TTL "use cache-control header if present".** Saves origin traffic. Cost: the `Vary` risk above, a second place to purge, and the rate limit sees only edge misses.
 - **(c) (b), with the API always sending `Access-Control-Allow-Origin` for the single configured origin.** Makes a cached response origin independent, at the price of a CORS header on requests that did not ask for one. Not needed unless traffic proves (a) too costly.
 
-**OQ17. How big is the batch?** *Undecided.*
+**OQ17. How big is the batch?** *Decided on 2026-12-09: (a).*
 - **(a) At most 20 markets, `windows` 4 (default) or 10, 5 notes per deadline. Recommended.** One page of the list (the default page size is 20, `packages/schemas/src/read-api.ts:26-29`), worst case 1,000 note reads (about 2,461 operations), 400 by default (about 1,021). The default is 4 because STALE needs 3 windows behind an answered one, which 3 windows cannot show (section 2.3).
 - **(b) 50 markets.** One call for a larger page. Cost: worst case 2.5 times the work, and a longer cold response.
 - **(c) No batch cap but the existing 100-item list limit.** Not recommended: the work is then bounded only by the list size.
 
-**OQ18. What does a live page show from the notes?** *Undecided.*
+**OQ18. What does a live page show from the notes?** *Decided on 2026-12-09: (a). Option (b) is planned as a later stage at the user's request.*
 - **(a) Counts, window times, and the changed source's address as text. Recommended.** Everything comes from `WindowSummary`; no forecaster-written free text, snapshot hash or per-forecaster move reaches the site. Cost: the live "What changed" is plainer than the sample's (no summary line, no moves).
-- **(b) Also the note's `summary`, each forecaster's move and the snapshot hash.** Needs the response to carry them (a larger schema, up to 2,000 characters per summary per forecaster) and a rule for showing agent-written text on the public site. Cost: a content-moderation question and a bigger response; it is a separate later stage if the user wants it.
+- **(b) Also the note's `summary`, each forecaster's move and the snapshot hash.** Needs the response to carry them (a larger schema, up to 2,000 characters per summary per forecaster) and a rule for showing agent-written text on the public site. Cost: a content-moderation question and a bigger response; it is planned as a separate later stage, not part of this plan.
 
-**OQ19. How does the list show markets when there are more than 100?** *Undecided.* `/v1/markets` is ordered by id ascending (`http.ts:284-288`).
-- **(a) Read the first 100 and show them newest first; say so when `next` is not null. Recommended for now.** The testnet has few markets. Cost: with more than 100 markets the newest are missing from the list.
+**OQ19. How does the list show markets when there are more than 100?** *Decided on 2026-12-09: (a).* `/v1/markets` is ordered by id ascending (`http.ts:284-288`).
+- **(a) Read the first 100 and show them newest first; say so when `next` is not null. Decided for now.** The testnet has few markets. Cost: with more than 100 markets the newest are missing from the list.
 - **(b) Add a descending order option to `/v1/markets`.** A change to an existing public route and its pins (`tests/market-read.test.ts`); no contract change. Do it when the count approaches 100.
 
 ---
@@ -526,8 +528,8 @@ Nothing here needs a secret. `<market id>` is any id from `GET https://api.blink
 - **R1. A heavy first request.** About 724 operations on a cold single read of a 5-forecaster market (about 364 for 30 windows), about 2,524 at the adversarial worst case, and up to about 2,461 for a cold batch at 10 windows (section 2.4). Mitigated by the bounded caches (including the 60 s missing-note cache), single flight, the cache key space (3 entries per market), the bounds, and one limiter token per call; a cold, adversarial worst case would be about 75 MiB of note reads, but the note-byte budget cuts it to at most 16 MiB per single request and 8 MiB per batch call, and at most 2 cold computations run at once, so about 32 MiB of note reads are in flight at the most (the rest wait, bounded, or get 503 with Retry-After). If the first week of traffic shows load, lower the bounds before adding an edge cache.
 - **R2. In-process caches are per API instance.** One instance runs today (`docs/AWS_DEPLOYMENT_PLAN.md`); with several, each warms its own cache and the limiter is already per process.
 - **R3. Bundle size.** The reader brings `zod` and the schema module into the client bundle, and `@blink/schemas` has no `sideEffects: false`. Task 7 records the size; a package-level flag is a separate reviewed change.
-- **R4. Untrusted display text.** Source URLs from notes and spec text are shown as plain text only. A forecaster can put an offensive but valid https URL in a note; the site labels it "reported" and never links it. OQ18 is where more text would be decided.
-- **R5. The list shows the oldest 100 markets** until OQ19 is decided.
+- **R4. Untrusted display text.** Source URLs from notes and spec text are shown as plain text only. A forecaster can put an offensive but valid https URL in a note; the site labels it "reported" and never links it. Showing more text (OQ18 (b)) is a planned later stage, not part of this plan.
+- **R5. The list shows the oldest 100 markets** by decision (OQ19 (a)); a descending order option (OQ19 (b)) stays a later option for when the count approaches 100.
 - **R6. Time skew.** `asOf` is the database clock; the page prints it in UTC and does not compare it with the visitor's clock.
 - **R7. A site rebuild changes the API address.** `NEXT_PUBLIC_BLINK_API_URL` is inlined at build time; moving the API host means a site deploy.
 - **R8. `packages/schemas` is a site input** (`scripts/site-inputs.mjs:9-23`), so merging Task 1 starts a Pages deploy that changes nothing visible. It is harmless and expected.
