@@ -8,6 +8,7 @@ export * from "./read-api.ts";
 export * from "./market-spec.ts";
 export * from "./research.ts";
 export * from "./forecast-note.ts";
+export * from "./freshness.ts";
 export * from "./http.ts";
 export * from "./evidence.ts";
 
