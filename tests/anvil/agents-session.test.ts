@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { createWalletClient, custom, type Address } from "viem";
+import { createWalletClient, custom, erc20Abi, http, maxUint256, parseAbi, type Abi, type Address } from "viem";
 import { agentAbi } from "../../packages/client/src/index.ts";
 import { loadProtocolArtifacts } from "../../packages/adapters/src/protocol-deployer.ts";
 import type { AgentContext } from "../../examples/agents/src/lib/env.ts";
 import { send } from "../../examples/agents/src/lib/session.ts";
-import { startAnvil } from "../helpers/anvil.ts";
+import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
 
 test("send funds a faucet checkpoint append when estimation and mining cross a second", { timeout: 30_000 }, async () => {
   const anvil = await startAnvil();
@@ -41,6 +41,73 @@ test("send funds a faucet checkpoint append when estimation and mining cross a s
     const tx = await anvil.publicClient.getTransaction({ hash: receipt.transactionHash });
     assert.ok(tx.gas > estimate);
     console.log(`faucet boundary: estimate=${estimate} gasLimit=${tx.gas} gasUsed=${receipt.gasUsed} seedTime=${seedBlock.timestamp} claimTime=${claimBlock.timestamp}`);
+  } finally {
+    await anvil.stop();
+  }
+});
+
+test("send funds a juror claim that the reward clock makes more expensive after estimation", { timeout: 60_000 }, async () => {
+  const anvil = await startAnvil();
+  try {
+    const d = await deployAlphaProtocol(anvil);
+    const juror = anvil.accounts.arbiter;
+    const busd = d.shared.busd as Address, token = d.shared.token as Address, faucet = d.shared.faucet as Address;
+    const registry = d.generation.registry as Address, jurors = d.generation.jurors as Address, markets = d.generation.markets as Address;
+    const write = async (who: keyof typeof anvil.accounts, address: Address, abi: Abi, functionName: string, args: readonly unknown[] = []) => {
+      const receipt = await anvil.publicClient.waitForTransactionReceipt({
+        hash: await anvil.wallet(anvil.accounts[who]).writeContract({ address, abi, functionName, args, gas: 1_000_000n } as never),
+      });
+      assert.equal(receipt.status, "success", functionName);
+    };
+    // A registered juror with the whole faucet token grant staked.
+    await write("arbiter", faucet, agentAbi.faucet, "claim");
+    await write("arbiter", busd, agentAbi.usd, "approve", [registry, maxUint256]);
+    await write("arbiter", registry, agentAbi.registry, "register");
+    const stake = (await anvil.publicClient.readContract({ address: token, abi: agentAbi.platformToken, functionName: "balanceOf", args: [juror.address] })) as bigint;
+    await write("arbiter", token, agentAbi.platformToken, "approve", [jurors, stake]);
+    await write("arbiter", jurors, agentAbi.jurors, "stake", [stake]);
+    // A reward stream, notified the way the markets contract does: its bUSD arrives first, then the
+    // markets address itself calls notifyReward. The amount is so small that the stream pays the juror
+    // nothing for the first minutes and a few micro-bUSD after an hour.
+    const notified = 1000n;
+    await write("admin", faucet, agentAbi.faucet, "claim");
+    await write("admin", busd, erc20Abi, "transfer", [jurors, notified]);
+    await anvil.publicClient.request({ method: "anvil_setBalance" as never, params: [markets, "0x56bc75e2d63100000"] as never });
+    await anvil.publicClient.request({ method: "anvil_impersonateAccount" as never, params: [markets] as never });
+    const notifier = createWalletClient({ account: markets, chain: anvil.publicClient.chain, transport: http(anvil.url) });
+    const notifyHash = await notifier.writeContract({
+      address: jurors,
+      abi: parseAbi(["function notifyReward(uint256 busdAmount)"]),
+      functionName: "notifyReward",
+      args: [notified],
+      gas: 1_000_000n,
+    });
+    assert.equal((await anvil.publicClient.waitForTransactionReceipt({ hash: notifyHash })).status, "success");
+    const before = (await anvil.publicClient.readContract({ address: busd, abi: erc20Abi, functionName: "balanceOf", args: [juror.address] })) as bigint;
+
+    // The estimate sees the stream a moment after it started: nothing is owed yet. Right after it
+    // returns, the next block is moved an hour on, where the payout is above zero.
+    let estimate = 0n;
+    let jumpTo = 0n;
+    const publicClient = {
+      ...anvil.publicClient,
+      async estimateContractGas(args: never) {
+        estimate = await anvil.publicClient.estimateContractGas(args);
+        jumpTo = (await anvil.publicClient.getBlock()).timestamp + 3600n;
+        await anvil.setNextTimestamp(jumpTo);
+        return estimate;
+      },
+    };
+    const request = { address: jurors, abi: agentAbi.jurors, functionName: "claimRewards" } as const;
+    const receipt = await send({ account: juror, publicClient, walletClient: anvil.wallet(juror) } as unknown as AgentContext, "CLAIM_REWARDS", request);
+    const claimBlock = await anvil.publicClient.getBlock({ blockHash: receipt.blockHash });
+    assert.ok(claimBlock.timestamp >= jumpTo);
+    const paid = ((await anvil.publicClient.readContract({ address: busd, abi: erc20Abi, functionName: "balanceOf", args: [juror.address] })) as bigint) - before;
+    assert.ok(paid > 0n, "the claim must pay the streamed reward");
+    assert.ok(receipt.gasUsed > estimate * 125n / 100n, "the 25 percent headroom alone would not have covered this claim");
+    const tx = await anvil.publicClient.getTransaction({ hash: receipt.transactionHash });
+    assert.ok(tx.gas >= receipt.gasUsed);
+    console.log(`claimRewards boundary: estimate=${estimate} gasLimit=${tx.gas} gasUsed=${receipt.gasUsed} paid=${paid}`);
   } finally {
     await anvil.stop();
   }

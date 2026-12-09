@@ -25,7 +25,7 @@ const GAS_HEADROOM_PERCENT = 25n;
 // its cold writes. 25% of the cheaper estimate does not cover it. Measured on the anvil suite's stake,
 // a same-second estimate of 39_706 later costs 136_529, and one of 64_776 later costs 119_429. The
 // limit adds 120_000 on top of the percentage headroom, which covers both.
-const CLAIM_REWARDS_CLOCK_GAS = 120_000n;
+const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -41,10 +41,8 @@ export async function send(
 ) {
   const estimate = await ctx.publicClient.estimateContractGas({ ...request, account: ctx.account } as never);
   const withHeadroom = (estimate * (100n + GAS_HEADROOM_PERCENT) + 99n) / 100n;
-  const gas =
-    (request as { functionName?: string }).functionName === "claimRewards"
-      ? withHeadroom + CLAIM_REWARDS_CLOCK_GAS
-      : withHeadroom;
+  const extra = "functionName" in request ? (EXTRA_GAS[request.functionName] ?? 0n) : 0n;
+  const gas = withHeadroom + extra;
   const hash = await ctx.walletClient.writeContract({ ...request, gas });
   const receipt = await ctx.publicClient.waitForTransactionReceipt({
     hash,
