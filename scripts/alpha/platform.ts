@@ -650,6 +650,7 @@ async function startPglitePlatform(
           reader,
           verifier,
           deployment: { markets: deployment.generation.markets, anchor: deployment.shared.anchor },
+          content,
         }),
         createMarketReadService({
           store: postgresMarketReadStore(pool),
