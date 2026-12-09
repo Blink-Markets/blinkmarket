@@ -103,6 +103,7 @@ try {
     pool && identity
       ? {
           trustedProxies: config.trustedProxies,
+          corsOrigins: config.corsOrigins,
           ...(health ? { health } : {}),
           assertReady: () => assertProductionClock(pool, false),
           identity,
@@ -188,7 +189,10 @@ try {
               }
             : {}),
         }
-      : { trustedProxies: config.trustedProxies },
+      : {
+          trustedProxies: config.trustedProxies,
+          corsOrigins: config.corsOrigins,
+        },
   );
   if (pool)
     app.addHook("onClose", async () => {
