@@ -1,6 +1,9 @@
 // The juror. In every dispute round open for commitments where it is not conflicted it commits a
-// vote, reveals it when the reveal phase opens, and after the dispute is final settles the votes
-// and claims its rewards. The JUROR role and its stake are the runtime's (`onboard`).
+// vote, reveals it when the reveal phase opens, and after the dispute is final settles the votes. The JUROR role and its stake are the runtime's (`onboard`).
+//
+// Rewards are not tied to a dispute: BlinkJurors streams the bUSD it is notified of to every staker over seven days.
+// So the juror claims what has accrued whenever that is worth a transaction, whatever it voted in
+// (see `claimRewards`).
 //
 // A vote is a commitment to (choice, salt). The salt and the choice are written to the saved state
 // BEFORE the commit transaction is sent, so a restart still reveals what was committed. A commit
@@ -13,9 +16,9 @@
 // unsupported and is voted against (the archived-bytes rule). An agent outside this repository
 // imports the same names from "@blink/client".
 import { randomBytes } from "node:crypto";
-import { bytesToHex, type Hex } from "viem";
+import { bytesToHex, parseEventLogs, type Hex } from "viem";
 import { OUTCOME, agentAbi, voteCommitment } from "@blink/client";
-import type { AgentContext } from "../lib/env.ts";
+import { DEFAULT_JUROR_MIN_CLAIM_MICROS, type AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import {
   actedOn,
@@ -31,14 +34,21 @@ import {
 } from "../lib/resolution.ts";
 import { send } from "../lib/session.ts";
 
-// `state.acted` lists of "<disputeId>:<round>" keys, and of dispute ids once rewards are claimed.
+// `state.acted` lists of "<disputeId>:<round>" keys.
 const COMMITTED = "juror.committed";
 const REVEALED = "juror.revealed";
 const SETTLED = "juror.settled";
 const SKIPPED = "juror.skipped";
-const CLAIMED = "juror.claimed";
-/** Dispute ids whose claim the chain refused for certain; never tried again. */
-const CLAIM_BLOCKED = "juror.claimBlocked";
+/**
+ * Holds the name of the revert once the chain has refused a claim for certain: no claim is sent
+ * while it is there. The operator clears it by deleting the `juror.rewardsBlocked` entry from
+ * `acted` in the state file (and restarting the process). The lists `juror.claimed` and
+ * `juror.claimBlocked` of dispute ids, written by an earlier version, are no longer read.
+ */
+const REWARDS_BLOCKED = "juror.rewardsBlocked";
+/** `rewardRate` is scaled by this, and the per-token accumulator by `REWARD_PRECISION` (BlinkJurors). */
+const RATE_PRECISION = 10n ** 18n;
+const REWARD_PRECISION = 10n ** 36n;
 /** Reverts of `commitVote` that say this juror may not vote in this round. */
 const NOT_ELIGIBLE = ["ConflictedJuror", "InsufficientCredit", "NoWeight", "DeadlineViolation"];
 
@@ -214,7 +224,7 @@ async function settleVote(ctx: AgentContext, disputeId: bigint, round: bigint, j
 
 /**
  * Once a dispute is final: settle its votes, losers before winners (a winner's reward waits until
- * every loser is settled), then claim. Anyone may settle any vote, so a juror that never comes
+ * every loser is settled). Anyone may settle any vote, so a juror that never comes
  * back cannot block the others; the committers come from the chain's VoteCommitted events.
  */
 async function settleFinished(ctx: AgentContext) {
@@ -249,40 +259,72 @@ async function settleFinished(ctx: AgentContext) {
   }
 }
 
+const jurorsView = (ctx: AgentContext, functionName: string, args: readonly unknown[] = []) =>
+  ctx.publicClient.readContract({
+    address: ctx.deployment.generation.jurors as Hex,
+    abi: agentAbi.jurors,
+    functionName,
+    args,
+  } as never) as Promise<bigint>;
+
 /**
- * Claims the rewards of every dispute whose votes of this juror are all settled, until the claim
- * succeeds: it is selected from the saved state alone, so a claim that failed (or a crash after the
- * votes were recorded) is tried again on the next tick. A repeated claim is harmless on chain. A
- * claim the chain refuses (a revert) is recorded as blocked, logged once and not tried again.
+ * What `claimRewards` would pay at chain time `now`, worked out from the public state the way the
+ * contract accrues it (Synthetix style: a per-token accumulator and the juror's share of its growth).
+ * It can differ from the contract by a unit of rounding; it only decides whether to send.
  */
-async function claimSettled(ctx: AgentContext) {
-  const settled = actedOn(ctx, SETTLED);
-  const claimed = actedOn(ctx, CLAIMED);
-  const blocked = actedOn(ctx, CLAIM_BLOCKED);
-  const committed = actedOn(ctx, COMMITTED);
-  for (const disputeId of new Set(committed.map((k) => parseKey(k).disputeId))) {
-    const id = disputeId.toString();
-    const votes = committed.filter((k) => parseKey(k).disputeId === disputeId);
-    if (claimed.includes(id) || blocked.includes(id) || !votes.every((k) => settled.includes(k))) continue;
-    const request = {
-      address: ctx.deployment.generation.jurors as Hex,
-      abi: agentAbi.jurors,
-      functionName: "claimRewards",
-    } as const;
-    try {
-      await send(ctx, "CLAIM_REWARDS", request);
-    } catch (error) {
-      // Only a refusal by the chain is final; anything else (RPC, timeout, 429, a stale index) is tried again.
-      if (!isRevert(error)) throw error;
-      blocked.push(id);
-      await ctx.state.save();
-      ctx.log("claim_blocked", { disputeId: id, error: (await revertName(ctx, error, request)) ?? "REVERTED" });
-      continue;
-    }
-    claimed.push(id);
+export async function claimableRewards(ctx: AgentContext, now: number) {
+  const me = ctx.account.address;
+  const [owed, paid, stored, rate, updatedAt, finish, total, stake] = await Promise.all([
+    jurorsView(ctx, "rewards", [me]),
+    jurorsView(ctx, "userRewardPerTokenPaid", [me]),
+    jurorsView(ctx, "rewardPerTokenStored"),
+    jurorsView(ctx, "rewardRate"),
+    jurorsView(ctx, "lastUpdateTime"),
+    jurorsView(ctx, "periodFinish"),
+    jurorsView(ctx, "totalStaked"),
+    jurorsView(ctx, "stakeAt", [me, BigInt(now)]),
+  ]);
+  const to = BigInt(now) < finish ? BigInt(now) : finish;
+  const perToken = total > 0n && to > updatedAt ? stored + ((to - updatedAt) * rate * (REWARD_PRECISION / RATE_PRECISION)) / total : stored;
+  return { claimable: owed + (stake * (perToken - paid)) / REWARD_PRECISION, ended: BigInt(now) >= finish };
+}
+
+/**
+ * Claims what the reward stream has accrued for this juror, whatever it voted in: when it reaches
+ * the minimum (`ctx.jurorMinClaimMicros`, default 1 bUSD), or, once the stream has ended, whatever is left, so that
+ * nothing stays behind and a transaction is not sent every tick. A claim counts only when the
+ * receipt carries this juror's `RewardsClaimed`; a success without it is logged as `claim_empty`.
+ * A transient failure is tried again on the next tick. A claim the chain refuses (a revert) is
+ * logged once as `claim_blocked`, recorded in the state and not tried again until the operator
+ * clears it (see `REWARDS_BLOCKED`); it never throws, so it holds back no vote.
+ */
+async function claimRewards(ctx: AgentContext, now: number) {
+  const blocked = actedOn(ctx, REWARDS_BLOCKED);
+  if (blocked.length > 0) return;
+  const { claimable, ended } = await claimableRewards(ctx, now);
+  if (claimable <= 0n || (claimable < (ctx.jurorMinClaimMicros ?? DEFAULT_JUROR_MIN_CLAIM_MICROS) && !ended)) return;
+  const request = {
+    address: ctx.deployment.generation.jurors as Hex,
+    abi: agentAbi.jurors,
+    functionName: "claimRewards",
+  } as const;
+  let receipt: Awaited<ReturnType<typeof send>>;
+  try {
+    receipt = await send(ctx, "CLAIM_REWARDS", request);
+  } catch (error) {
+    // Only a refusal by the chain is final; anything else (RPC, timeout, 429, a stale index) is tried again.
+    if (!isRevert(error)) throw error;
+    const name = (await revertName(ctx, error, request)) ?? "REVERTED";
+    blocked.push(name);
     await ctx.state.save();
-    ctx.log("claimed_rewards", { disputeId: id });
+    ctx.log("claim_blocked", { error: name });
+    return;
   }
+  const paid = parseEventLogs({ abi: agentAbi.jurors, logs: receipt.logs, eventName: "RewardsClaimed" }).find((l) =>
+    sameAddress(l.args.juror, ctx.account.address),
+  );
+  if (paid) ctx.log("claimed_rewards", { amount: paid.args.amount.toString() });
+  else ctx.log("claim_empty", { estimate: claimable.toString() });
 }
 
 export const juror: RoleTick = async (ctx) => {
@@ -293,5 +335,5 @@ export const juror: RoleTick = async (ctx) => {
   await commitOpenRounds(ctx, now);
   // Settling and claiming have no deadline of their own, so they come after anything with one.
   await settleFinished(ctx);
-  await claimSettled(ctx);
+  await claimRewards(ctx, now);
 };

@@ -12,6 +12,9 @@
 // BLINK_FORECAST_HEARTBEAT_HOURS (optional, default 336, that is 14 days) is how long the forecaster
 // goes without a new analysis of a market when none of its sources changed.
 //
+// BLINK_JUROR_MIN_CLAIM_BUSD (optional, default 1) is the least, in bUSD, that the juror claims while the reward
+// stream runs; once the stream has ended it claims whatever is left.
+//
 // BLINK_AGENT_TICK_MS (optional, default 2000, from 500 to 3600000) is the pause between rounds of ticks;
 // raise it on a remote testnet to stay under the API and RPC rate limits.
 //
