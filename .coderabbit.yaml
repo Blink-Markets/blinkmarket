@@ -1,0 +1,60 @@
+# CodeRabbit review configuration for Blink Market.
+#
+# Auto-review is on: every pull request to `main` gets a first pass before a
+# human reviewer opens it. The review is advisory — the merge gate stays
+# `ci-ok` plus reviewer approval — but read requested changes and security
+# findings before merging.
+language: "en-US"
+early_access: false
+tone_instructions: >-
+  Review as a senior TypeScript and Solidity engineer. Be concrete and terse:
+  cite file and line, state the failure mode, skip praise. Treat anything that
+  changes money movement, market resolution or ledger invariants as high
+  severity.
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    base_branches:
+      # PR 47 showed the cost of limiting this to `main`: the repo stacks
+      # task branches, so a PR whose base is another task branch gets no
+      # automatic review.
+      # CONTRIBUTING.md branches on `<area>/<short-topic>` with no fixed
+      # area list, so match any base branch rather than guess areas.
+      - "^.*$"
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+  path_filters:
+    - "!**/node_modules/**"
+    - "!**/dist/**"
+    - "!pnpm-lock.yaml"
+    - "!deployments/**"
+    - "!video/**"
+    - "!**/*.snap"
+    - "!docs/**"
+  path_instructions:
+    - path: "contracts/**"
+      instructions: >-
+        Solidity: check access control on state-changing functions,
+        checks-effects-interactions ordering, rounding and fee math, and
+        whether collateral accounting can leave the ledger insolvent. Flag
+        unbounded loops over user-controlled arrays.
+    - path: "apps/**"
+      instructions: >-
+        Service code: check input validation at the HTTP boundary, error paths
+        that swallow failures, transaction boundaries, and any path where a
+        client-supplied value reaches the ledger unchecked.
+    - path: "packages/**"
+      instructions: >-
+        Shared packages are consumed by web and services. Flag exports that
+        break Turbopack resolution and schema changes that need a migration.
+chat:
+  auto_reply: true

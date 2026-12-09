@@ -168,6 +168,7 @@ try {
                           markets: generation.generation.markets,
                           anchor: generation.shared.anchor,
                         },
+                        content: contentStore!,
                       }),
                     ]
                   : []),
