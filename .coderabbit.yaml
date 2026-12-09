@@ -22,7 +22,13 @@ reviews:
     enabled: true
     auto_incremental_review: true
     drafts: false
-    base_branches: ["main"]
+    base_branches:
+      # PR 47 showed the cost of limiting this to `main`: the repo stacks
+      # task branches, so a PR whose base is another task branch gets no
+      # automatic review. Match the stacks too.
+      - "^main$"
+      - "^d1-live/.*$"
+      - "^agents/.*$"
     ignore_title_keywords:
       - "WIP"
       - "DO NOT MERGE"
