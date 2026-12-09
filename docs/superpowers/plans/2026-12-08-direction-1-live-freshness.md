@@ -199,7 +199,7 @@ The worst case needs 20 answers in every deadline, each with a note close to 64 
 
 ### 2.5 CORS
 
-**What and where.** New module `apps/api/src/cors.ts`, wired in `buildApi` (`apps/api/src/server.ts`) as an `onRequest` hook registered before the rate-limit hook, so a 429 still carries the headers. It applies only to the set the rate limiter already computes: GET contracts whose `access` starts with `public` (this includes `/v1/deployment`, `/v1/markets`, `/v1/markets/:id`, the forecast reads, `/v1/content/:hash` and the two new routes), plus HEAD for each. No other route gets a CORS header: not a POST, not an `admin`, `forecast:write` or other keyed route, not `/v1/health`.
+**What and where.** New module `apps/api/src/cors.ts`, wired in `buildApi` (`apps/api/src/server.ts`) as an `onRequest` hook registered before the rate-limit hook, so a 429 still carries the headers. It applies to its own route set, built in `cors.ts` with the same filter the rate limiter starts from: GET contracts whose `access` starts with `public` (this includes `/v1/deployment`, `/v1/markets`, `/v1/markets/:id`, the forecast reads, `/v1/content/:hash` and the two new routes), plus HEAD for each. It does not reuse the rate limiter's set, which also adds `/v1/health` and `/health/ready` (`server.ts:137-143`). No other route gets a CORS header: not a POST, not an `admin`, `forecast:write` or other keyed route, not `/v1/health` or `/health/ready`.
 
 **Headers.**
 - On a request from an allowed origin: `Access-Control-Allow-Origin` is that exact origin (never `*`), and `Access-Control-Expose-Headers: Retry-After` (so the page can read a 429's wait).
@@ -281,10 +281,10 @@ New `apps/web/content/market-view.ts`, with no import of `@blink/schemas` or `zo
 
 ## 3. Open questions
 
-All four are **undecided**. The plan implements the recommendation unless the user answers otherwise.
+OQ16 is **decided**; OQ17 to OQ19 are **undecided**. The plan implements the recommendation unless the user answers otherwise.
 
-**OQ16. Does Cloudflare cache the two freshness routes?** *Undecided.*
-- **(a) No cache rule. Recommended.** It matches `docs/AWS_DEPLOYMENT_PLAN.md:146-155` ("Add no cache rule for any other `/v1/*` route"). The API's own caches already bound the work, and the per-IP limit is applied at the origin whatever the edge does. A cache that ignores `Vary: Origin` could store a response that has no `Access-Control-Allow-Origin` (the first request came from a non-browser) and then serve it to the site, which the browser would refuse. Cost: every request reaches the API host; at 30 s server caching that is cheap.
+**OQ16. Does Cloudflare cache the two freshness routes?** *Decided 2026-12-08: (a).* Agreed on pull request #36 by the teammate who runs the API host (gate G1), replacing the cache rule they had offered on #33.
+- **(a) No cache rule. Chosen.** It matches `docs/AWS_DEPLOYMENT_PLAN.md:146-155` ("Add no cache rule for any other `/v1/*` route"). The API's own caches already bound the work, and the per-IP limit is applied at the origin whatever the edge does. A cache that ignores `Vary: Origin` could store a response that has no `Access-Control-Allow-Origin` (the first request came from a non-browser) and then serve it to the site, which the browser would refuse. Cost: every request reaches the API host; at 30 s server caching that is cheap.
 - **(b) A rule with Edge TTL "use cache-control header if present".** Saves origin traffic. Cost: the `Vary` risk above, a second place to purge, and the rate limit sees only edge misses.
 - **(c) (b), with the API always sending `Access-Control-Allow-Origin` for the single configured origin.** Makes a cached response origin independent, at the price of a CORS header on requests that did not ask for one. Not needed unless traffic proves (a) too costly.
 
@@ -402,7 +402,7 @@ Tasks 8 and 9 merge only after G1 passes: a merge to `main` starts the Pages dep
 
 ### Gate G1: the API operation (teammate)
 
-After Tasks 1 to 5 are merged, the teammate deploys the API image and runs section 6. The controller starts Tasks 8 and 9 only when the teammate reports the checklist green. This plan does not deploy anything.
+After Tasks 1 to 5 are merged, the teammate deploys the API image, sets `API_CORS_ORIGINS` and runs section 6. The teammate who runs the API host took this gate on pull request #36 and posts the results as text on #33. The controller starts Tasks 8 and 9 only when the teammate reports the checklist green. This plan does not deploy anything.
 
 ### Task 6: Web view type, no behaviour change
 
@@ -513,9 +513,9 @@ Nothing here needs a secret. `<market id>` is any id from `GET https://api.blink
 8. Limit with CORS: this step is optional and spends the burst. Over 60 quick requests to `/v1/markets`, the first 429 must carry `access-control-allow-origin`, `retry-after` and `cache-control: no-store`.
 9. Rate-limit client key: from two different networks, the 429 count must be per real client IP (`docs/AWS_DEPLOYMENT_PLAN.md:133-138`).
 
-**C. Report** back the status line and the headers listed above for steps 1 to 7, as text. Do not post cookies, tokens or env-file contents.
+**C. Report** back the status line and the headers listed above for steps 1 to 7, as text, on #33. Do not post cookies, tokens or env-file contents.
 
-**Cloudflare caching, recommendation: do not add a rule (OQ16 (a)).** The AWS plan says to add none for other `/v1/*` routes. The freshness routes already cache in the API for 30 seconds and tell browsers to keep them for 60, the per-IP limit is enforced at the origin, and a cache that ignores `Vary: Origin` can strip the CORS header from the answer the site needs. Revisit only if the origin shows load that the API caches do not absorb.
+**Cloudflare caching, decided: do not add a rule (OQ16 (a)).** The AWS plan says to add none for other `/v1/*` routes. The freshness routes already cache in the API for 30 seconds and tell browsers to keep them for 60, the per-IP limit is enforced at the origin, and a cache that ignores `Vary: Origin` can strip the CORS header from the answer the site needs. Revisit only if the origin shows load that the API caches do not absorb.
 
 **Rollout order.** Merge Tasks 1 to 5; the teammate deploys and runs this list; only then merge Tasks 8 and 9, whose merge starts the Pages deploy. If the checklist fails after the site is live, the live parts show their error state and the rest of the site works; fix the API and nothing in the site needs to change.
 
@@ -545,6 +545,6 @@ Notes for implementers from the first review. They are recorded, not fixed in th
 - `tests/agent-docs-coverage.test.ts` derives the method count from the source; Task 5 edits `client.md:59`, not the test.
 - `CONTENT_UNAVAILABLE` is `retryable: false` (`content.ts:107`).
 - The cold-cost arithmetic of the first draft (about 215 operations) was wrong; section 2.4 now carries the corrected figures (about 364 for a 30-window read, about 724 for the 60 deadlines the route computes).
-- The CORS route set is its own set, not the rate limiter's (which includes `/v1/health` and `/health/ready`).
+- The CORS route set is its own set, not the rate limiter's (which includes `/v1/health` and `/health/ready`). Fixed in section 2.5 after a teammate's comment on pull request #36.
 - `tests/web-no-wallet.test.ts` forbids viem-like dependency names only; the Task 7 reader-import test is the real guard.
 - `MarketDetail` and `MarketsPage` are strict objects: a new API field makes the deployed site show INVALID until the site is rebuilt (risk).
