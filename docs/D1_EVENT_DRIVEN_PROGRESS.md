@@ -365,3 +365,34 @@ Low findings, recorded and not fixed:
 - A cached batch entry keeps the capped evidence that the batch response never returns, so it uses more of the shared 16 MiB response cache than needed.
 - A call with 20 unknown ids makes 20 market lookups for one rate-limit token, outside the slot (cheap and bounded).
 - The slot tests wait with a fixed 25 ms sleep, as in Task 2, which a slow runner could make flaky.
+
+### Task 5: client methods and docs
+
+**Scope.** Two methods of `@blink/client` for the two freshness routes, and the docs that name them. No route, no migration, no contract change. This stage is stacked on Task 3 (the batch route), which is stacked on Task 2.
+- `getFreshness({ marketId }, { windows? })` calls `GET /v1/markets/{id}/freshness` and `getFreshnessBatch(marketIds, { windows? })` calls `GET /v1/markets/freshness`, both through the client's contract-checked `call("GET", ...)`: the path and query are checked against the shared schema before anything is sent, and the answer is parsed with the response schema, so a body that breaks the contract throws. The single call sends `windows` (default 30) and the batch sends `ids` as a comma list in the order given with `windows` 4 (default) or 10. A 21st id, an empty list, a duplicate and an id that is not a positive integer are refused before any request.
+- The method count goes from 36 to 38 in `apps/web/content/docs/client.md`; the table of signed-forecast methods gains both rows. `getMarketFreshness` stays a function, not a method, and the page says it is the reference that a reader can run without trusting the server's reducer.
+- `apps/web/content/docs/forecaster.md` names `GET /v1/markets/{id}/freshness` and `GET /v1/markets/freshness` in its existing "Read how fresh a market is" bullet. The page keeps its six sections and cites only operations that exist.
+- The browser does not use `@blink/client`; the web reader is Task 7.
+
+**Beyond the plan.**
+- `getFreshnessBatch` checks each id alone against the positive-integer schema before joining them, so an entry such as `"7,9"` cannot pass as a comma list through the joined string. It is an `async` method, so a refused id rejects the returned promise as every other method does, and does not throw synchronously.
+- The plan lists `tests/agent-docs-coverage.test.ts` as "count only", and its derived test needs no edit; the added tests there pin the literal count of 38, both table rows with their routes, the wording that keeps `getMarketFreshness` as the reference, and the forecaster page's two route citations with its six sections.
+- The batch row of `client.md` names the item shape and the `NOT_FOUND` and `UNAVAILABLE` errors, because a reader of the table cannot tell from the method name that one market never fails the call.
+
+**Red and green.** The tests were written first. Before the change, 8 of 86 tests in `tests/client.test.ts`, `tests/client-freshness.test.ts` and `tests/agent-docs-coverage.test.ts` failed for the right reason: `getFreshness is not a function` and `getFreshnessBatch is not a function` (the two contract cases, the three dedicated tests and the parity case), and the two docs tests on the count of 36 and on the missing route citation. The 78 others passed. After the methods, one test still failed because an id of `"7,9"` was not refused, then because the refusal was thrown instead of rejected; both are fixed above. After the docs, all 86 pass. The tests cover:
+- `getFreshness` calls `GET /v1/markets/7/freshness?windows=30` (the default and an explicit 30 and 60) with the bearer key and returns the parsed response; an id of `0`, `7/../8` or an empty string and `windows` 0 or 61 never leave the process;
+- `getFreshnessBatch` sends the ids in request order (20 are accepted, 21 are refused before any request) with `windows` 4 or 10, and refuses an empty list, a duplicate, `0`, `"7,9"` and `windows` 5;
+- a response that fails the schema throws, for both methods (an unknown level, a consensus of 10000, a missing `evidenceOmitted`, an extra key, an item with an unknown error, an item with `freshness` and no `consensusBps`);
+- one parity case in `tests/client-freshness.test.ts`: over the same stubbed data, `getFreshness` of a route that serves the reducer's output and `getMarketFreshness` agree field by field (the route's windows add only `consensusBps` and `evidenceOmitted`). The parity of the real route with the reader is pinned server side in `tests/market-freshness.test.ts`.
+
+**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+- `pnpm check`: 1894 tests pass, and the typechecks, the contract check and the package boundaries pass.
+- `pnpm build`, and `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files) pass.
+- `pnpm test:browsers`: the Chromium desktop and mobile projects ran, 89 passed and 5 skipped. Firefox and WebKit were not run locally; CI runs them.
+- `pnpm test:contracts`: 240 of 240 pass. `pnpm test:anvil`: 75 of 75 pass. `pnpm test:contracts:seeds`: both seeds pass (4 of 4 each).
+- `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass; the worker and the freshness reader bundle `@blink/client`, so the service bundle checks apply to this package.
+- Not run: `pnpm test:postgres`, `pnpm drill:restore:test` and `pnpm alpha:local` (no database, adapter or cross-service code changed; the new methods are not called by any service).
+
+**Review.** Review 1 asked for one fix: the docs overclaimed that the platform "computes the same summary". `client.md` and `forecaster.md` now say that the single route returns the same summary as `getMarketFreshness` unless the server's read bound is reached (at most 20 notes per deadline and a note-byte budget), that the batch route returns only the level and the consensus per market with no windows or evidence, and `client.md` points to the API reference for the evidence cap, caching and limits. Low findings, recorded and not fixed:
+- The client parity case in `tests/client-freshness.test.ts` serves the reducer's own output, so it shows that the contract accepts that output and that the client returns it. It does not show server parity, which `tests/market-freshness.test.ts` pins. Its title says "agree".
+- The literal 38 pins in `tests/agent-docs-coverage.test.ts` must be edited when a method is added.
