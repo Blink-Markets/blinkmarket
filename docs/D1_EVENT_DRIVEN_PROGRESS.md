@@ -278,7 +278,7 @@ This stage follows `docs/superpowers/plans/2026-12-08-direction-1-live-freshness
 
 **Red and green.** The three test files were written first and seen failing for the right reason: the schema test failed at load (`ERR_MODULE_NOT_FOUND` for `freshness.ts`), and the store and content tests failed with `store.latestClosedWindows is not a function`, `store.closedAnswerRows is not a function` and `content.getUpTo is not a function` (the existing tests in the same files still passed). After the change: `tests/freshness-schema.test.ts` 13 of 13, and the 6 tests of `tests/postgres/forecast-freshness.test.ts` plus the 2 added to `tests/postgres/content-suggestions.test.ts` all pass, against real PostgreSQL as the API runtime login. No index was needed.
 
-**Verification.** The commands ran with a Node patch version other than the pinned one; the pinned version was not installed on the working host. CI runs with the pinned toolchain.
+**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
 - `pnpm check`: 1836 tests pass, and the typechecks, the contract check and the package boundaries pass.
 - `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
 - `pnpm test:postgres`: 45 of 45 pass (PostgreSQL 17.6, the CI version). `pnpm drill:restore:test`: 1 of 1 passes.
@@ -288,3 +288,39 @@ This stage follows `docs/superpowers/plans/2026-12-08-direction-1-live-freshness
 **Review.** Approved by a separate reviewer, with no Critical, High or Medium finding. Two Low findings are recorded and not fixed:
 1. `z.coerce.number()` on `windows` also accepts forms such as `0x4`, ` 4`, `4.0` and `1e1`, which parse to a permitted number. The accepted values stay within the bounds, so no extra work or cache key is possible, but the accepted spellings are wider than the documented ones.
 2. There is no `closedAnswerRows` test for a legacy row whose `forecaster_address` is NULL, and the `latestClosedWindows` ordering test compares with the test process's `Date.now()` rather than the database clock.
+
+### Task 2: the freshness route and the parity test
+
+**Scope.** `GET /v1/markets/:id/freshness?windows=N` on the forecast service. Public, no key, limited by the public read bucket. No migration, no contract change. The batch route is Task 3.
+- `packages/application/src/freshness.ts` (`createFreshnessReader`) reads the latest 60 closed deadlines of a market with `latestClosedWindows` and `closedAnswerRows`, reads the notes through `ContentStore.getUpTo` (64 KiB at most per note), and reduces them with the same `noteBelongsTo`, `summarizeWindow`, `capWindowEvidence` and `computeFreshness` as `@blink/client`. `windows` (1 to 60, default 30) is a cut of those 60, so it adds no work and no cache key. Notes are read for the first 20 answers with content per deadline, pooled across a daily and a pre-close window that share the deadline; the rest count as `unfetched`.
+- Each window carries `consensusBps` from `windowConsensus` (`packages/application/src/window-consensus.ts`), the helper that the consensus route now uses too. For a deadline with two windows it is the pre-close window's when that window has answers, otherwise the daily window's.
+- Bounds, all in process and least recently used: response cache 30 s, 1,000 entries and 16 MiB, keyed by market only; deadline cache (answer rows and consensus) 5,000 entries; note cache 32 MiB; missing-note cache 60 s and 10,000 hashes. A computation counts the size of every note it uses and stops at 16 MiB, in a fixed order (newest deadline first), so the result is the same cold or warm. At most 2 cold computations run at once; 8 may wait up to 5 s; a request that finds the queue full or waits longer gets 503 `CONTENT_UNAVAILABLE` with `retryable: true` and `Retry-After: 1`. A content read that fails is 503 `CONTENT_UNAVAILABLE` with `retryable: false`, and nothing is cached. An unknown market is 404 and creates no cache entry.
+- A 200 has `Cache-Control: public, max-age=60`; every other status keeps `no-store`.
+- `createForecastService` takes a required `content` (`apps/api/src/main.ts`, `scripts/alpha/platform.ts` and the forecast test fixture pass it) and an optional `freshness` (clock, limits and a test-only notes-per-deadline option).
+
+**Beyond the plan.**
+- The consensus helper is its own small module, so the freshness reader and the forecast service do not import each other. It skips the credit lookup for a window without answers, which cannot change a consensus of `null`.
+- A deadline whose pre-close window has no answers but whose daily window has shows the daily window's consensus, so `consensusBps` is `null` only when the deadline has no answers.
+- The note-byte budget is exact: while a whole batch of 8 notes fits whatever it holds, notes are read 8 at a time; near the end they are read one at a time, each asked for at most what is left. The one object that does not fit what is left is looked up again in a warm computation (its record only, no bytes), because only found notes are cached.
+
+**Red and green.** `tests/market-freshness.test.ts` was written first. It failed at load, `ERR_MODULE_NOT_FOUND` for `packages/application/src/freshness.ts`. The rate-limit case failed with `UNKNOWN_ROUTE_SERVICE_PATH`, and the `tests/market-read.test.ts` pin failed with 11 read contracts where 10 were expected, until its filter also excluded `freshness`. After the change all 29 tests of `tests/market-freshness.test.ts` pass. They compare the route with `getMarketFreshness` through a client built over the existing routes (windows compared after `capWindowEvidence`), and count the stores: a cold read of 5 forecasters and 60 deadlines is 124 queries (123 store calls and the market lookup), 300 note lookups and 300 file reads; a repeat after the response cache expired is 3 queries and no note lookup.
+- The plan's worst-case response test (60 windows of 400 distinct 2,048-character sources) cannot be built from valid notes, because a note holds at most 64 KiB. The schema-level worst case stays pinned in `tests/freshness-schema.test.ts`. The route test builds the widest response that notes inside the budget allow (long urls of `"` and of 4-byte characters, 5 forecasters, 60 windows) and checks it is below 1 MiB and parses with the schema.
+- The batch route does not exist yet, so the pooled-deadline test runs through the reader's test-only notes-per-deadline option (5) on the single route.
+
+**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+- `pnpm check`: 1866 tests pass, and the typechecks, the contract check and the package boundaries pass.
+- `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
+- `pnpm test:postgres`: 45 of 45 pass. `pnpm drill:restore:test`: 1 of 1 passes.
+- `pnpm test:browsers`: the Chromium desktop and mobile projects ran, 89 passed and 5 skipped. Firefox and WebKit were not run locally; CI runs them.
+- `pnpm alpha:local`: 1 of 1 passes (about 5 minutes), with the forecast service built with the content store.
+- Not run: `pnpm test:contracts`, `pnpm test:anvil` and `pnpm test:contracts:seeds` (no contract or chain code changed).
+
+**Review.** Review 1 asked for three fixes, which are done:
+1. A clock that moves backwards: a response-cache entry is valid only when its age is at least 0 and below the TTL, and a missing-note entry only while it expires ahead by more than 0 and at most the missing-note TTL. A test moves the injected clock back and shows both caches recompute or look up again.
+2. The daily-first pool order is pinned: the test's daily notes are analyses and its pre-close notes carry forward, so only the daily-first pool gives the asserted counts and evidence (it fails when the sort is removed).
+3. The shared-deadline consensus fallback is kept and described: the pre-close window's when it has answers, otherwise the daily window's, `null` only when the deadline has no answers. The route description in `packages/schemas/src/http.ts` says so, and a test covers a deadline whose pre-close window has no answers.
+
+Low findings, recorded and not fixed:
+- The red run failed mostly at module load.
+- Any `getUpTo` error, including a hash mismatch, is 503 `retryable: false`, so one damaged object blocks that market's freshness until it is repaired.
+- One line is over 100 columns, at the window sort.

@@ -7,7 +7,6 @@ import {
 import {
   DEFAULT_WINDOW_SCHEDULE,
   JobError,
-  consensus,
   forecastLeaf,
   forecasterWeight,
   meanBrier,
@@ -21,6 +20,7 @@ import {
 } from "@blink/domain";
 import {
   SignatureCheckUnavailable,
+  type ContentStore,
   type ForecastStore,
   type ForecasterStats,
   type ForecastWindow,
@@ -31,8 +31,10 @@ import {
   type SignatureVerifier,
   type StoredForecast,
 } from "@blink/ports";
+import { createFreshnessReader, type FreshnessReaderOptions } from "./freshness.js";
 import { IdentityError, readFreshIndex } from "./identity.js";
 import type { RouteService, ServiceRequest } from "./route-service.js";
+import { windowConsensus } from "./window-consensus.js";
 
 export const forecastPaths = [
   "/v1/markets/:id/forecast-windows",
@@ -41,6 +43,7 @@ export const forecastPaths = [
   "/v1/forecast-windows/:id",
   "/v1/forecast-windows/:id/proof",
   "/v1/markets/:id/consensus",
+  "/v1/markets/:id/freshness",
   "/v1/forecasters",
   "/v1/forecasters/:address",
 ] as const;
@@ -89,8 +92,21 @@ export function createForecastService(deps: {
   verifier: SignatureVerifier;
   /** The generation's BlinkMarkets and the shared BlinkAnchor (the EIP-712 verifying contract). */
   deployment: { markets: string; anchor: string };
+  /** Where the freshness route reads the forecast notes that answers name. */
+  content: Pick<ContentStore, "getUpTo">;
+  /** Clock, bounds and a test-only notes-per-deadline option of the freshness reader. */
+  freshness?: FreshnessReaderOptions;
 }): RouteService {
   const { store, reader } = deps;
+  const freshness = createFreshnessReader(
+    {
+      store,
+      reader,
+      content: deps.content,
+      deployment: { markets: deps.deployment.markets },
+    },
+    deps.freshness,
+  );
 
   async function walletOf(req: ServiceRequest, scope?: KeyScope) {
     const principal = await deps.identity.authenticate(req.authorization, scope);
@@ -363,23 +379,16 @@ export function createForecastService(deps: {
     const proposal = items.length ? await reader.proposal(marketId) : null;
     const views = [];
     for (const window of items) {
-      const answers = await store.answers(window.id);
       // Credit as the platform knew it at the deadline, so a later score never moves the consensus.
-      const stats = await store.creditStats(
-        answers.map((a) => a.forecaster),
-        window.deadline,
-      );
-      const weights = Object.fromEntries(
-        stats.map((s) => [s.address, forecasterWeight(s)]),
-      );
+      const { probabilityBps, submissions } = await windowConsensus(store, window);
       views.push({
         windowId: window.id,
         horizon: (window.horizonType === "DAILY" ? 0 : 1) as 0 | 1,
         horizonType: window.horizonType,
         scheduledAt: sec(window.scheduledAt),
         deadline: sec(window.deadline),
-        probabilityBps: consensus(answers, weights),
-        submissions: answers.length,
+        probabilityBps,
+        submissions,
         contaminated: windowContaminated(proposal, sec(window.deadline)),
       });
     }
@@ -394,6 +403,14 @@ export function createForecastService(deps: {
             : null,
       },
     };
+  }
+
+  // ---- GET /v1/markets/:id/freshness -----------------------------------------------------------
+  async function getFreshness(req: ServiceRequest) {
+    const { windows } = req.query as { windows: number };
+    const body = await freshness.single(req.params.id!, windows);
+    // A 200 may be kept for a minute by a browser; any other status keeps the default no-store.
+    return { status: 200, headers: { "Cache-Control": "public, max-age=60" }, body };
   }
 
   const creditView = (s: ForecasterStats) => {
@@ -468,6 +485,8 @@ export function createForecastService(deps: {
           return getProof(req);
         case "/v1/markets/:id/consensus":
           return getConsensus(req);
+        case "/v1/markets/:id/freshness":
+          return getFreshness(req);
         case "/v1/forecasters":
           return listForecasters(req);
         default:
