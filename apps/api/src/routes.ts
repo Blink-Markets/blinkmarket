@@ -181,6 +181,13 @@ export const routes = [
   },
   {
     "method": "GET",
+    "path": "/v1/markets/freshness",
+    "module": "forecasts",
+    "access": "public",
+    "summary": "The freshness level of up to 20 markets at once"
+  },
+  {
+    "method": "GET",
     "path": "/v1/forecasters",
     "module": "forecasts",
     "access": "public",

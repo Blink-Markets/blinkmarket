@@ -19,7 +19,12 @@ import {
   TemplatesPage,
 } from "./read-api.ts";
 import { MarketStateName } from "./protocol.ts";
-import { FreshnessQuery, MarketFreshness } from "./freshness.ts";
+import {
+  FreshnessBatchQuery,
+  FreshnessQuery,
+  MarketFreshness,
+  MarketFreshnessBatch,
+} from "./freshness.ts";
 import {
   ConsensusItem,
   ForecastProof,
@@ -423,6 +428,11 @@ const contracts = [
     query: FreshnessQuery,
     description:
       "How fresh the market's forecasts are, over its latest closed windows, oldest first: for each window the answer counts, the credit-weighted consensus (consensusBps, null without answers) and the sources that forecasters reported as changed. A daily and a pre-close window that share a deadline count as one window; its consensus is the pre-close window's when that window has answers, otherwise the daily window's, and null only when the deadline has no answers. Notes are reported by forecasters: the platform never checks a note when an answer is submitted, and a note that is missing, over 64 KiB, invalid or about another answer counts as an answer without a note. The server reduces them with the same summarizeWindow and computeFreshness as @blink/client, reading at most 20 notes per deadline (the rest count as unfetched) and a bounded number of bytes, so the answer equals the client's for the same data unless that bound is reached. windows is 1 to 60 (default 30) and is the only query key; it cuts the latest 60 deadlines the server computes. Each window carries at most 5 changed sources and 8,192 bytes of their urls (evidenceOmitted counts the rest). asOf is the database clock. Public, no key, limited by the public read limit. A 200 is Cache-Control public, max-age=60 and is computed at most every 30 seconds per market; any other status is no-store. 404 NOT_FOUND for an unknown market; 503 CONTENT_UNAVAILABLE when a note cannot be read (retryable false) or the server is busy (retryable true, Retry-After 1).",
+  }),
+  operation("GET", "/v1/markets/freshness", MarketFreshnessBatch, {
+    query: FreshnessBatchQuery,
+    description:
+      "The freshness level of up to 20 markets in one call, for a list. ids is 1 to 20 distinct market ids separated by commas (a duplicate or a 21st id is 400 INVALID_REQUEST); windows is 4 or 10 (default 4; 4 is the least that can show every level) and is the number of latest closed windows read for each market. items come back in request order. An item is { marketId, freshness, consensusBps } or { marketId, error }. freshness is the FreshnessView that GET /v1/markets/:id/freshness computes over the same windows, reading at most 5 notes per deadline (the rest count as unfetched, see latestWindow.unfetched) and, across the whole call, a bounded number of bytes, so it equals getMarketFreshness from @blink/client with notesPerWindow 5 for the same data unless that bound is reached; its asOf is the database clock when the market was computed. A market with no answer in the windows read reports NONE with windowsBehind equal to the windows read, which the single route tells apart from a longer silence. consensusBps is the credit-weighted consensus of the latest closed window with an answer among the windows read, else null. An item has no windows and no evidence. One market that cannot be computed never fails the call: error is NOT_FOUND for an unknown market and UNAVAILABLE when a note could not be read. Notes are reported by forecasters: the platform never checks a note when an answer is submitted, and a note that is missing, over 64 KiB, invalid or about another answer counts as an answer without a note. Public, no key, limited by the public read limit. A 200 is Cache-Control public, max-age=60 and each market is computed at most every 30 seconds; a response with an UNAVAILABLE item and any other status is no-store. 503 CONTENT_UNAVAILABLE with retryable true and Retry-After 1 when the server is busy.",
   }),
   operation("GET", "/v1/forecasters", list(ForecasterView), {
     query: ListQuery.extend({ sort: z.literal("weight").default("weight") }),

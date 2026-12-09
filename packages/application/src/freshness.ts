@@ -1,12 +1,16 @@
 import {
   FORECAST_NOTE_MAX_BYTES,
+  FRESHNESS_BATCH_MAX_MARKETS,
+  FRESHNESS_BATCH_WINDOWS,
   FRESHNESS_WINDOWS_MAX,
   capWindowEvidence,
   computeFreshness,
   noteBelongsTo,
   parseForecastNote,
   summarizeWindow,
+  type FreshnessBatchItem,
   type MarketFreshness,
+  type MarketFreshnessBatch,
   type WindowAnswer,
   type WindowSummary,
 } from "@blink/schemas";
@@ -67,6 +71,8 @@ export const FRESHNESS_LIMITS: Readonly<FreshnessLimits> = {
 
 /** Notes per deadline that the single route reads: the client's default. */
 export const FRESHNESS_NOTES_PER_DEADLINE = 20;
+/** Notes per deadline that the batch route reads: the list needs the level, not every note. */
+export const FRESHNESS_BATCH_NOTES_PER_DEADLINE = 5;
 /** Notes fetched at the same time (the client's NOTE_CONCURRENCY). */
 const NOTE_CONCURRENCY = 8;
 /** What the note cache charges for the marker of an object that is over the note size limit. */
@@ -78,7 +84,7 @@ export interface FreshnessReaderOptions {
   limits?: Partial<FreshnessLimits>;
   /**
    * Test only: how many notes per deadline the single route reads, 0 to 20 (default 20). The
-   * batch route reads 5; a test uses this to run the same rule on the single route.
+   * batch route always reads 5; a test uses this to run the same rule on the single route.
    */
   notesPerDeadline?: number;
 }
@@ -150,6 +156,10 @@ type Computed = {
   /** Oldest first. */
   summaries: (WindowSummary & { evidenceOmitted: number })[];
   consensus: (number | null)[];
+  /** The bytes of notes this computation counted against its budget. */
+  used: number;
+  /** True when the budget cut the reading short: the result then depends on the budget it had. */
+  truncated: boolean;
 };
 
 const busy = () =>
@@ -179,6 +189,7 @@ export function createFreshnessReader(
   /** Hash -> the time its "not found" expires. */
   const missing = new Lru<number>(limits.missingMaxEntries, Infinity);
   const flights = new Map<string, Promise<Computed>>();
+  const batchFlights = new Map<string, Promise<MarketFreshnessBatch>>();
 
   // ---- cold computations: at most `coldConcurrency` at once, a bounded queue behind them ---------
   let running = 0;
@@ -256,17 +267,18 @@ export function createFreshnessReader(
    * Reads the notes in order, at most `budget` bytes of them. The count is of the notes' own sizes,
    * so it does not depend on what the caches hold: a note that would take the total over the budget
    * and every note after it are `unfetched`. While a whole batch fits whatever it holds, notes are
-   * read 8 at a time; near the end one at a time, each asked for at most what is left.
+   * read 8 at a time; near the end one at a time, each asked for at most what is left. `meter.used`
+   * grows with every note counted, so the caller knows what was spent even when a read fails.
    */
   async function readNotes(
     hashes: readonly string[],
     budget: number,
-  ): Promise<("unfetched" | { bytes: Uint8Array | null })[]> {
+    meter: { used: number },
+  ): Promise<{ notes: ("unfetched" | { bytes: Uint8Array | null })[]; truncated: boolean }> {
     const out: ("unfetched" | { bytes: Uint8Array | null })[] = hashes.map(() => "unfetched");
-    let used = 0;
     let at = 0;
     while (at < hashes.length) {
-      const left = budget - used;
+      const left = budget - meter.used;
       if (left <= 0) break;
       const width = left >= NOTE_CONCURRENCY * FORECAST_NOTE_MAX_BYTES ? NOTE_CONCURRENCY : 1;
       const batch = hashes.slice(at, at + width);
@@ -274,13 +286,13 @@ export function createFreshnessReader(
       if (results.some((r) => r.kind === "over")) break;
       results.forEach((r, j) => {
         if (r.kind === "found") {
-          used += r.bytes.length;
+          meter.used += r.bytes.length;
           out[at + j] = { bytes: r.bytes };
         } else out[at + j] = { bytes: null };
       });
       at += width;
     }
-    return out;
+    return { notes: out, truncated: at < hashes.length };
   }
 
   // ---- one computation --------------------------------------------------------------------------
@@ -294,8 +306,10 @@ export function createFreshnessReader(
     count: number,
     perDeadline: number,
     budget: number,
+    meter: { used: number } = { used: 0 },
+    knownAsOf?: number,
   ): Promise<Computed> {
-    const asOf = sec(await deps.store.now());
+    const asOf = knownAsOf ?? sec(await deps.store.now());
     // A deadline holds at most two windows, so 2 * count rows hold the latest `count` deadlines.
     const latest = await deps.store.latestClosedWindows(marketId, 2 * count);
     const byTime = new Map<number, ForecastWindow[]>();
@@ -349,9 +363,10 @@ export function createFreshnessReader(
     const planned = groups.map(({ windows }) =>
       entries.get(keyOf(windows))!.rows.notes.slice(0, perDeadline),
     );
-    const bytes = await readNotes(
+    const { notes: bytes, truncated } = await readNotes(
       planned.flatMap((list) => list.map((n) => n.contentHash)),
       budget,
+      meter,
     );
 
     const summaries: Computed["summaries"] = [];
@@ -401,8 +416,27 @@ export function createFreshnessReader(
       consensus.push(entry.consensus.reduce<number | null>((last, value) => value ?? last, null));
     }
     // Oldest first, as the response lists them.
-    return { asOf, summaries: summaries.reverse(), consensus: consensus.reverse() };
+    return {
+      asOf,
+      summaries: summaries.reverse(),
+      consensus: consensus.reverse(),
+      used: meter.used,
+      truncated,
+    };
   }
+
+  /** The response cached under `key` while it is young enough, else nothing (the entry is dropped). */
+  function cachedResponse(key: string): Computed | undefined {
+    const cached = responses.get(key);
+    if (!cached) return undefined;
+    // A negative age (the clock moved backwards) is expired: the entry cannot be trusted.
+    const age = clock() - cached.at;
+    if (age >= 0 && age < limits.responseTtlMs) return cached.computed;
+    responses.delete(key);
+    return undefined;
+  }
+  const remember = (key: string, computed: Computed) =>
+    responses.set(key, { at: clock(), computed }, Buffer.byteLength(JSON.stringify(computed)));
 
   async function run(marketId: string): Promise<Computed> {
     // An unknown market costs one lookup and nothing else: it neither waits nor is cached.
@@ -415,15 +449,76 @@ export function createFreshnessReader(
         notesPerDeadline,
         limits.singleNoteBudgetBytes,
       );
-      responses.set(
-        marketId,
-        { at: clock(), computed },
-        Buffer.byteLength(JSON.stringify(computed)),
-      );
+      remember(marketId, computed);
       return computed;
     } finally {
       release();
     }
+  }
+
+  /**
+   * The markets of one batch call, in request order, each over its latest `windows` deadlines with
+   * `FRESHNESS_BATCH_NOTES_PER_DEADLINE` notes per deadline. One market that cannot be computed is
+   * an error item and never fails the call. The note-byte budget belongs to the call: each market is
+   * read with what the markets before it left, so a call counts at most the budget in all. A
+   * market's response is cached only when the budget did not cut it (its result is then the same
+   * under any budget that holds it), and a cached one that is larger than what is left is computed
+   * again under what is left, so the result is the same cold or warm.
+   */
+  async function runBatch(ids: readonly string[], windows: number): Promise<MarketFreshnessBatch> {
+    let left = limits.batchNoteBudgetBytes;
+    // The one cold-computation slot of the call, taken when the first market needs the stores.
+    let held = false;
+    let asOf: number | undefined;
+    const items: FreshnessBatchItem[] = [];
+    try {
+      for (const marketId of ids) {
+        const key = `${marketId}:${windows}`;
+        let computed = cachedResponse(key);
+        if (computed && computed.used > left) computed = undefined;
+        if (!computed) {
+          if (!(await deps.reader.market(marketId))) {
+            items.push({ marketId, error: "NOT_FOUND" });
+            continue;
+          }
+          if (!held) {
+            await acquire();
+            held = true;
+          }
+          const meter = { used: 0 };
+          try {
+            // The database clock is read once for the call: every market it computes shares it.
+            asOf ??= sec(await deps.store.now());
+            computed = await compute(
+              marketId,
+              windows,
+              FRESHNESS_BATCH_NOTES_PER_DEADLINE,
+              left,
+              meter,
+              asOf,
+            );
+          } catch (error) {
+            left -= meter.used;
+            if (error instanceof IdentityError) {
+              items.push({ marketId, error: "UNAVAILABLE" });
+              continue;
+            }
+            throw error;
+          }
+          if (!computed.truncated) remember(key, computed);
+        }
+        left -= computed.used;
+        items.push({
+          marketId,
+          freshness: computeFreshness(computed.summaries, computed.asOf),
+          // The latest window with an answer among those read (a window without answers has none).
+          consensusBps: computed.consensus.reduce<number | null>((last, v) => v ?? last, null),
+        });
+      }
+    } finally {
+      if (held) release();
+    }
+    return { items };
   }
 
   return {
@@ -437,14 +532,7 @@ export function createFreshnessReader(
     async single(marketId: string, windows: number): Promise<MarketFreshness> {
       if (!Number.isSafeInteger(windows) || windows < 1 || windows > FRESHNESS_WINDOWS_MAX)
         throw new RangeError("INVALID_WINDOWS");
-      let computed: Computed | undefined;
-      const cached = responses.get(marketId);
-      if (cached) {
-        // A negative age (the clock moved backwards) is expired: the entry cannot be trusted.
-        const age = clock() - cached.at;
-        if (age >= 0 && age < limits.responseTtlMs) computed = cached.computed;
-        else responses.delete(marketId);
-      }
+      let computed = cachedResponse(marketId);
       if (!computed) {
         // Callers that ask while a computation runs share it and do not wait for a slot.
         let flight = flights.get(marketId);
@@ -462,6 +550,30 @@ export function createFreshnessReader(
         windows: cut.map((w, i) => ({ ...w, consensusBps: consensus[i]! })),
       };
     },
+    /**
+     * The level of up to 20 markets, each over its latest 4 or 10 closed deadlines with 5 notes per
+     * deadline, in the order asked. An item is the market's FreshnessView and consensus, or an
+     * error (NOT_FOUND, UNAVAILABLE). Throws IdentityError 503 CONTENT_UNAVAILABLE (retryable) when the
+     * server is busy. The window and note caches are those of the single route.
+     */
+    async batch(ids: readonly string[], windows: number): Promise<MarketFreshnessBatch> {
+      if (!(FRESHNESS_BATCH_WINDOWS as readonly number[]).includes(windows))
+        throw new RangeError("INVALID_WINDOWS");
+      if (
+        ids.length < 1 ||
+        ids.length > FRESHNESS_BATCH_MAX_MARKETS ||
+        new Set(ids).size !== ids.length
+      )
+        throw new RangeError("INVALID_IDS");
+      // Identical calls that overlap share one computation and do not wait for a slot.
+      const key = `${windows}:${ids.join(",")}`;
+      let flight = batchFlights.get(key);
+      if (!flight) {
+        flight = runBatch(ids, windows).finally(() => batchFlights.delete(key));
+        batchFlights.set(key, flight);
+      }
+      return flight;
+    },
     /** What the caches hold now, for tests and for an operator's view. */
     stats() {
       return {
@@ -469,7 +581,7 @@ export function createFreshnessReader(
         windows: { entries: deadlines.entries },
         notes: { entries: notes.entries, bytes: notes.bytes },
         missing: { entries: missing.entries },
-        flights: flights.size,
+        flights: flights.size + batchFlights.size,
       };
     },
   };

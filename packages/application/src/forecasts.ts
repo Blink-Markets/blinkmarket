@@ -44,6 +44,7 @@ export const forecastPaths = [
   "/v1/forecast-windows/:id/proof",
   "/v1/markets/:id/consensus",
   "/v1/markets/:id/freshness",
+  "/v1/markets/freshness",
   "/v1/forecasters",
   "/v1/forecasters/:address",
 ] as const;
@@ -413,6 +414,21 @@ export function createForecastService(deps: {
     return { status: 200, headers: { "Cache-Control": "public, max-age=60" }, body };
   }
 
+  // ---- GET /v1/markets/freshness ---------------------------------------------------------------
+  async function getFreshnessBatch(req: ServiceRequest) {
+    const { ids, windows } = req.query as { ids: string[]; windows: number };
+    const body = await freshness.batch(ids, windows);
+    // A response that holds a market that could not be computed is never kept by a browser.
+    const cacheable = body.items.every(
+      (item) => !("error" in item) || item.error !== "UNAVAILABLE",
+    );
+    return {
+      status: 200,
+      ...(cacheable ? { headers: { "Cache-Control": "public, max-age=60" } } : {}),
+      body,
+    };
+  }
+
   const creditView = (s: ForecasterStats) => {
     const w = forecasterWeight(s);
     return {
@@ -487,6 +503,8 @@ export function createForecastService(deps: {
           return getConsensus(req);
         case "/v1/markets/:id/freshness":
           return getFreshness(req);
+        case "/v1/markets/freshness":
+          return getFreshnessBatch(req);
         case "/v1/forecasters":
           return listForecasters(req);
         default:
