@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { chartAriaLabel, consensusForecast, yAxisBounds, type ForecastWindow } from "../../content/sample-markets";
+import { chartAriaLabel, consensusForecast, linePath, yAxisBounds, type WindowView } from "../../content/market-view";
 import styles from "./ForecastChart.module.css";
 
 const W = 1000;
@@ -11,7 +11,15 @@ const T = 16;
 const B = 300;
 const MONO = "var(--font-mono), ui-monospace, monospace";
 
-export function ForecastChart({ windows }: { windows: readonly ForecastWindow[] }) {
+const pctOrNone = (v: number | null) => (v === null ? "No answers" : `${v.toFixed(1)}%`);
+
+type Props = {
+  windows: readonly WindowView[];
+  /** True when the values are sample data: the lede says so. */
+  sample?: boolean;
+};
+
+export function ForecastChart({ windows, sample = false }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<{ i: number; left: number; top: number } | null>(null);
   // Visible in the server HTML so readers without JavaScript still get the data; hidden once mounted.
@@ -24,7 +32,7 @@ export function ForecastChart({ windows }: { windows: readonly ForecastWindow[] 
   if (!lastWindow) return null;
   const x = (i: number) => (last === 0 ? L : L + (i * (W - L - R)) / last);
   const y = (v: number) => T + ((hi - v) / (hi - lo)) * (B - T);
-  const path = (vals: (number | null)[]) => vals.map((v, i) => v === null ? "" : `${i === 0 || vals[i - 1] === null ? "M" : "L"}${x(i)} ${y(v)}`).join(" ");
+  const path = (vals: (number | null)[]) => linePath(vals, x, y);
   const consensus = windows.map(consensusForecast);
 
   function onMove(e: PointerEvent<SVGRectElement>) {
@@ -39,7 +47,7 @@ export function ForecastChart({ windows }: { windows: readonly ForecastWindow[] 
     if (!w) return;
     let left = x(i) * sx + 14;
     if (left + 200 > box.width) left = x(i) * sx - 214;
-    setHover({ i, left: Math.max(0, left), top: Math.max(0, y(consensusForecast(w)) * sx - 20) });
+    setHover({ i, left: Math.max(0, left), top: Math.max(0, y(consensusForecast(w) ?? w.lastFill ?? lo) * sx - 20) });
   }
 
   const hw = hover === null ? null : windows[hover.i];
@@ -49,7 +57,7 @@ export function ForecastChart({ windows }: { windows: readonly ForecastWindow[] 
       <div className={styles.head}>
         <div>
           <h2 id="fc-h" className={styles.title}>Forecast history</h2>
-          <p className={styles.lede}>Probability of YES at each daily forecast window (sample data). The axis shows {lo}–{hi}%.</p>
+          <p className={styles.lede}>Probability of YES at each daily forecast window{sample ? " (sample data)" : ""}. The axis shows {lo}–{hi}%.</p>
         </div>
         <button
           className={styles.toggle}
@@ -77,29 +85,34 @@ export function ForecastChart({ windows }: { windows: readonly ForecastWindow[] 
             </g>
           ))}
           {windows.map((w, i) => (
-            <text key={w.date} x={x(i)} y={B + 24} textAnchor="middle" fontSize={12} fill="#242321b3" fontFamily={MONO}>{w.date.slice(5)}</text>
+            <text key={w.key} x={x(i)} y={B + 24} textAnchor="middle" fontSize={12} fill="#242321b3" fontFamily={MONO}>{w.date.slice(5)}</text>
           ))}
           <path d={path(consensus)} fill="none" stroke="#2148B8" strokeWidth={2} strokeLinejoin="round" />
           <path d={path(windows.map((w) => w.lastFill))} fill="none" stroke="#242321" strokeWidth={2} strokeDasharray="6 5" strokeLinejoin="round" />
-          {windows.map((w, i) => (
-            <circle
-              key={w.date}
-              data-testid="chart-point"
-              data-window={w.date}
-              data-carried={w.analysed === 0 ? "true" : "false"}
-              cx={x(i)}
-              cy={y(consensus[i] ?? 0)}
-              r={4}
-              fill={w.analysed === 0 ? "#FFFFFF" : "#2148B8"}
-              stroke="#2148B8"
-              strokeWidth={2}
-              pointerEvents="none"
-            />
-          ))}
+          {windows.map((w, i) => {
+            const v = consensus[i];
+            // A window with no answers has no consensus: the line has a gap and there is no point.
+            if (v === null || v === undefined) return null;
+            return (
+              <circle
+                key={w.key}
+                data-testid="chart-point"
+                data-window={w.date}
+                data-carried={w.analysed === 0 ? "true" : "false"}
+                cx={x(i)}
+                cy={y(v)}
+                r={4}
+                fill={w.analysed === 0 ? "#FFFFFF" : "#2148B8"}
+                stroke="#2148B8"
+                strokeWidth={2}
+                pointerEvents="none"
+              />
+            );
+          })}
           {windows.map((w, i) =>
             w.changes.length === 0 ? null : (
               <polygon
-                key={w.date}
+                key={w.key}
                 data-testid="chart-change-marker"
                 data-window={w.date}
                 points={`${x(i)},${B - 12} ${x(i) - 6},${B} ${x(i) + 6},${B}`}
@@ -126,7 +139,7 @@ export function ForecastChart({ windows }: { windows: readonly ForecastWindow[] 
         {hw && hover && (
           <div className={styles.tip} style={{ left: hover.left, top: hover.top }} data-testid="chart-tip">
             <span className={`mono ${styles.when}`}>{hw.date}</span>
-            <div><span>Consensus</span><b>{consensusForecast(hw).toFixed(1)}%</b></div>
+            <div><span>Consensus</span><b>{pctOrNone(consensusForecast(hw))}</b></div>
             <div><span>Last fill</span><span>{hw.lastFill === null ? "No fill" : `${hw.lastFill.toFixed(1)}%`}</span></div>
             <div><span>Sources changed: {hw.changes.length} (reported)</span></div>
             <div><span>New analysis {hw.analysed}, carried {hw.carried}</span></div>
@@ -147,9 +160,9 @@ export function ForecastChart({ windows }: { windows: readonly ForecastWindow[] 
           </thead>
           <tbody>
             {windows.map((w) => (
-              <tr key={w.date}>
+              <tr key={w.key}>
                 <td>{w.date}</td>
-                <td className={styles.num}><b>{consensusForecast(w).toFixed(1)}%</b></td>
+                <td className={styles.num}><b>{pctOrNone(consensusForecast(w))}</b></td>
                 <td className={styles.num}>{w.lastFill === null ? "No fill" : `${w.lastFill.toFixed(1)}%`}</td>
                 <td className={styles.num}>{w.forecasters}</td>
                 <td className={styles.num}>{w.analysed} / {w.carried}</td>
