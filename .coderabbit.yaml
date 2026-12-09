@@ -25,10 +25,10 @@ reviews:
     base_branches:
       # PR 47 showed the cost of limiting this to `main`: the repo stacks
       # task branches, so a PR whose base is another task branch gets no
-      # automatic review. Match the stacks too.
-      - "^main$"
-      - "^d1-live/.*$"
-      - "^agents/.*$"
+      # automatic review.
+      # CONTRIBUTING.md branches on `<area>/<short-topic>` with no fixed
+      # area list, so match any base branch rather than guess areas.
+      - "^.*$"
     ignore_title_keywords:
       - "WIP"
       - "DO NOT MERGE"
