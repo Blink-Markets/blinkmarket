@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keccak256 } from "viem";
@@ -135,4 +135,79 @@ test("real PostgreSQL: one claim per creator under concurrency, and the API role
       0,
     );
   });
+});
+
+test("real PostgreSQL: getUpTo returns null for an unknown hash, bytes null for an object over the limit without reading it, and verified bytes otherwise", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "blink-getupto-"));
+  try {
+    await withDatabase(async ({ login }) => {
+      const api = await login({ memberOf: ["blink_api"] });
+      const objects = fileObjectStore(directory);
+      let reads = 0;
+      const content = postgresContentStore(api, {
+        putIfAbsent: (bytes, hash) => objects.putIfAbsent(bytes, hash),
+        read: (uri) => {
+          reads++;
+          return objects.read(uri);
+        },
+      });
+      const put = async (text: string) => {
+        const bytes = new TextEncoder().encode(text);
+        const hash = keccak256(bytes);
+        await content.put({ hash, bytes, mediaType: "text/plain", uploader, suggestionId: null });
+        return { bytes, hash };
+      };
+      assert.equal(await content.getUpTo("0x" + "ab".repeat(32), 1024), null);
+      assert.equal(reads, 0);
+
+      const small = await put("a small note");
+      const exact = await content.getUpTo(small.hash, small.bytes.length);
+      assert.deepEqual(exact!.object, { hash: small.hash, size: small.bytes.length, mediaType: "text/plain" });
+      assert.deepEqual(Buffer.from(exact!.bytes!), Buffer.from(small.bytes));
+      assert.equal(reads, 1);
+
+      // Over the limit: the record comes back, the bytes are not read (and so cannot be damaged or slow).
+      const large = await put("x".repeat(2000));
+      reads = 0;
+      const over = await content.getUpTo(large.hash, 1999);
+      assert.deepEqual(over, {
+        object: { hash: large.hash, size: 2000, mediaType: "text/plain" },
+        bytes: null,
+      });
+      assert.equal(reads, 0, "an object over the limit is never read");
+      // Even a missing file does not matter for it: only the record was looked at.
+      await unlink(join(directory, large.hash + ".bin"));
+      assert.equal((await content.getUpTo(large.hash, 1999))!.bytes, null);
+      // At the limit the bytes are wanted, and a missing file is a failure, not "no note".
+      await assert.rejects(content.getUpTo(large.hash, 2000));
+      // get is unchanged.
+      assert.deepEqual(Buffer.from((await content.get(small.hash))!.bytes), Buffer.from(small.bytes));
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("real PostgreSQL: getUpTo throws for damaged bytes", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "blink-getupto-damaged-"));
+  try {
+    await withDatabase(async ({ login }) => {
+      const api = await login({ memberOf: ["blink_api"] });
+      const content = postgresContentStore(api, fileObjectStore(directory));
+      const bytes = new TextEncoder().encode("a note that will be damaged");
+      const hash = keccak256(bytes);
+      await content.put({ hash, bytes, mediaType: "text/plain", uploader, suggestionId: null });
+      const file = join(directory, hash + ".bin");
+      await chmod(file, 0o644);
+      const damaged = new Uint8Array(await readFile(file));
+      damaged[0] = damaged[0]! ^ 0xff;
+      await writeFile(file, damaged);
+      await assert.rejects(content.getUpTo(hash, 1024), /OBJECT_HASH_MISMATCH/);
+      // get refuses the same bytes, and an object over the limit is still not read at all.
+      await assert.rejects(content.get(hash), /OBJECT_HASH_MISMATCH/);
+      assert.equal((await content.getUpTo(hash, 3))!.bytes, null);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

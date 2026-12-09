@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import { NO_CONTENT_HASH } from "@blink/schemas";
 import type {
+  ClosedAnswerRows,
   ForecastStore,
   ForecastWindow,
   ForecasterStats,
+  HorizonType,
   StoredForecast,
 } from "@blink/ports";
 import { createUnitOfWork } from "./database.js";
@@ -104,6 +107,92 @@ export function postgresForecastStore(
         [deploymentId, marketId, limit, after?.scheduledAt ?? null, after?.horizonType ?? null],
       );
       return rows.map(toWindow);
+    },
+    async latestClosedWindows(marketId, limit) {
+      // Closed is the deadline having passed by the database clock, as the window view says.
+      const { rows } = await pool.query<ForecastWindow>(
+        `SELECT ${windowColumns} FROM forecasts.windows
+         WHERE deployment_id=$1 AND market_id=$2 AND deadline<=blink.now()
+         ORDER BY scheduled_at DESC,horizon_type DESC LIMIT $3`,
+        [deploymentId, marketId, limit],
+      );
+      return rows.map(toWindow);
+    },
+    async closedAnswerRows(groups, notesPerDeadline) {
+      if (groups.length === 0) return [];
+      const windowIds: string[] = [];
+      const group: number[] = [];
+      const position: number[] = [];
+      groups.forEach((ids, g) =>
+        ids.forEach((id, p) => {
+          windowIds.push(id);
+          group.push(g);
+          position.push(p);
+        }),
+      );
+      // Only windows past their deadline are joined, so an open window's answers stay sealed
+      // whatever ids a caller passes. A deadline's windows are pooled: the answers of the group's
+      // first window in submission-id order, then the second's, and the first N with content of
+      // that pool are listed. The counts cover every standing answer.
+      const { rows } = await pool.query<{
+        kind: "C" | "N";
+        grp: number;
+        without_content: number | null;
+        with_content: number | null;
+        forecaster: string | null;
+        content_hash: string | null;
+        received_at: Date | null;
+        horizon_type: HorizonType | null;
+      }>(
+        `WITH g AS (
+           SELECT t.window_id,t.grp,t.pos FROM unnest($1::uuid[],$2::int[],$3::int[]) AS t(window_id,grp,pos)
+         ), a AS (
+           SELECT g.grp,g.pos,s.id,s.forecaster_address,s.content_hash,s.received_at,w.horizon_type,
+             s.content_hash=decode($5,'hex') AS no_content
+           FROM g JOIN forecasts.windows w ON w.id=g.window_id AND w.deployment_id=$4 AND w.deadline<=blink.now()
+           JOIN forecasts.submissions s ON s.window_id=w.id AND s.forecaster_address IS NOT NULL
+           WHERE NOT EXISTS(SELECT 1 FROM forecasts.annotations n WHERE n.submission_id=s.id AND n.kind='WITHDRAWN')
+         ), counts AS (
+           SELECT grp,count(*) FILTER (WHERE no_content)::int AS without_content,
+             count(*) FILTER (WHERE NOT no_content)::int AS with_content
+           FROM a GROUP BY grp
+         ), ranked AS (
+           SELECT a.*,row_number() OVER (PARTITION BY grp ORDER BY pos,id) AS rn FROM a WHERE NOT no_content
+         )
+         SELECT 'C' AS kind,grp,without_content,with_content,NULL::text AS forecaster,NULL::text AS content_hash,
+           NULL::timestamptz AS received_at,NULL::text AS horizon_type,0::bigint AS rn FROM counts
+         UNION ALL
+         SELECT 'N',grp,NULL,NULL,'0x'||encode(forecaster_address,'hex'),'0x'||encode(content_hash,'hex'),
+           received_at,horizon_type,rn FROM ranked WHERE rn<=$6
+         ORDER BY grp,kind,rn`,
+        [
+          windowIds,
+          group,
+          position,
+          deploymentId,
+          hex(NO_CONTENT_HASH),
+          notesPerDeadline,
+        ],
+      );
+      const out: ClosedAnswerRows[] = groups.map(() => ({
+        withoutContent: 0,
+        withContent: 0,
+        notes: [],
+      }));
+      for (const r of rows) {
+        const entry = out[r.grp]!;
+        if (r.kind === "C") {
+          entry.withoutContent = r.without_content!;
+          entry.withContent = r.with_content!;
+        } else
+          entry.notes.push({
+            forecaster: r.forecaster!,
+            contentHash: r.content_hash!,
+            receivedAt: new Date(r.received_at!),
+            horizon: r.horizon_type === "DAILY" ? 0 : 1,
+          });
+      }
+      return out;
     },
     windowById: (id) =>
       one(`SELECT ${windowColumns} FROM forecasts.windows WHERE id=$1 AND deployment_id=$2`, [

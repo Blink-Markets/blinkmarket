@@ -260,3 +260,31 @@ Tasks 1 to 6 are implemented. Direction 1 changes no contract and no signed type
 - **Not run locally:** `pnpm test:browsers`, `pnpm test:contracts`, `pnpm test:anvil`, `pnpm test:contracts:seeds`, `pnpm alpha:local` and `pnpm test:postgres`. CI runs them for the pushed commit. The new browser tests of Task 5 and the docs pages (`docs.spec.ts`, `routes.spec.ts`) first run in CI.
 - **Not built:** a live data path for the website, freshness on the market list, a platform check of notes, between-window polling, and the event-driven behaviour in the drill's scenarios.
 - **Follow-ups outside direction 1:** the platform fetcher's gaps, the content store's `suggestionId` link, and a separate list for intents kept for settlement.
+
+## Live freshness stage (plan 2026-12-08)
+
+This stage follows `docs/superpowers/plans/2026-12-08-direction-1-live-freshness.md`: a read-only freshness route and a batched form on the API, CORS for the public reads, and a live market page and list section on the website. It is filled task by task, in checkpoint order. The stage is not complete: only the tasks listed below have landed.
+
+### Task 1: schemas and the data layer
+
+**Scope.** The shared schemas and the three store methods that the freshness routes (Tasks 2 and 3) read through. No route, no migration, no contract change.
+- `packages/schemas/src/freshness.ts` (exported from the package index, so the web build can read it) adds `FreshnessWindow` (a `WindowSummary` plus `consensusBps` and `evidenceOmitted`), `MarketFreshness` (a `FreshnessView` plus `marketId` and up to 60 windows), `MarketFreshnessBatch` (up to 20 items, each a freshness or an error, never both), and the two query schemas: `windows` 1 to 60 (default 30) for the single route, and `ids` (1 to 20 distinct positive integers) with `windows` 4 or 10 (default 4) for the batch.
+- `capWindowEvidence` cuts one window's evidence for a response: it keeps the newest entries while there are at most 5 and their urls take at most 8,192 bytes on the wire (the UTF-8 length of each url's `JSON.stringify`), always keeps the first entry, and counts the rest in `evidenceOmitted`. It does not change `evidenceChangedAt`. Tests pin the worst-case sizes: 60 windows of the widest evidence serialise to about 760 KB, below 1 MiB, and a 20-item batch to below 16 KiB.
+- `ForecastStore.latestClosedWindows(marketId, limit)`: the newest closed windows of a market, newest first, in one query.
+- `ForecastStore.closedAnswerRows(groups, notesPerDeadline)`: for each deadline (a group of window ids), the counts of standing answers with and without content and the first N notes with content, pooled across the deadline's windows (the first window's answers in submission-id order, then the second's), in one query.
+- `ContentStore.getUpTo(hash, maxBytes)`: null for an unknown hash, the record with `bytes: null` for an object over the limit (its bytes are not read), otherwise the verified bytes; damaged bytes throw, as in `get`.
+
+**Beyond the plan.** `closedAnswerRows` joins only windows that are past their deadline and belong to the store's deployment, so the answers of an open window stay sealed whatever ids a caller passes, and another deployment's windows count as having no answers. The plan left this to the reader of Task 2. The port types the horizon of a note as the signed struct's number (0 for daily, 1 for pre-close).
+
+**Red and green.** The three test files were written first and seen failing for the right reason: the schema test failed at load (`ERR_MODULE_NOT_FOUND` for `freshness.ts`), and the store and content tests failed with `store.latestClosedWindows is not a function`, `store.closedAnswerRows is not a function` and `content.getUpTo is not a function` (the existing tests in the same files still passed). After the change: `tests/freshness-schema.test.ts` 13 of 13, and the 6 tests of `tests/postgres/forecast-freshness.test.ts` plus the 2 added to `tests/postgres/content-suggestions.test.ts` all pass, against real PostgreSQL as the API runtime login. No index was needed.
+
+**Verification.** The commands ran with a Node patch version other than the pinned one; the pinned version was not installed on the working host. CI runs with the pinned toolchain.
+- `pnpm check`: 1836 tests pass, and the typechecks, the contract check and the package boundaries pass.
+- `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
+- `pnpm test:postgres`: 45 of 45 pass (PostgreSQL 17.6, the CI version). `pnpm drill:restore:test`: 1 of 1 passes.
+- `pnpm test:browsers`: the Chromium desktop and mobile projects ran, 89 passed and 5 skipped. Firefox and WebKit were not run locally; CI runs them.
+- Not run: `pnpm test:contracts`, `pnpm test:anvil`, `pnpm test:contracts:seeds` and `pnpm alpha:local` (this task touches no contract, chain or cross-service code; the postgres and service rows above are the ones its area requires). CI covers them for the pushed commit.
+
+**Review.** Approved by a separate reviewer, with no Critical, High or Medium finding. Two Low findings are recorded and not fixed:
+1. `z.coerce.number()` on `windows` also accepts forms such as `0x4`, ` 4`, `4.0` and `1e1`, which parse to a permitted number. The accepted values stay within the bounds, so no extra work or cache key is possible, but the accepted spellings are wider than the documented ones.
+2. There is no `closedAnswerRows` test for a legacy row whose `forecaster_address` is NULL, and the `latestClosedWindows` ordering test compares with the test process's `Date.now()` rather than the database clock.
