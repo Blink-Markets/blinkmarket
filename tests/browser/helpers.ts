@@ -35,3 +35,50 @@ export function watchErrors(page: Page): string[] {
   });
   return errors;
 }
+
+/** The origin the site reads the public API from (the default of NEXT_PUBLIC_BLINK_API_URL). */
+export const API_ORIGIN = "https://api.blinkmarket.xyz";
+
+/** What a stubbed API route answers. `abort` is a network failure; `raw` is sent as is instead of `body`. */
+export type StubResponse = {
+  status?: number;
+  body?: unknown;
+  raw?: string;
+  headers?: Record<string, string>;
+  abort?: boolean;
+};
+type StubHandler = StubResponse | (() => StubResponse | Promise<StubResponse>);
+
+/** One request that reached the stubbed API. */
+export type ApiRequest = { method: string; path: string; search: string; headers: Record<string, string> };
+
+/**
+ * Answers every request to the API origin from `routes` (keyed by path, query ignored) and records it,
+ * so a test never reaches the network. A path with no entry is aborted and recorded in `unexpected`.
+ * Responses carry a permissive CORS header, as the real API does for the site's origin.
+ */
+export async function stubApi(
+  page: Page,
+  routes: Record<string, StubHandler>,
+): Promise<{ requests: ApiRequest[]; unexpected: string[] }> {
+  const requests: ApiRequest[] = [];
+  const unexpected: string[] = [];
+  await page.route(`${API_ORIGIN}/**`, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    requests.push({ method: request.method(), path: url.pathname, search: url.search, headers: request.headers() });
+    const handler = routes[url.pathname];
+    if (handler === undefined) {
+      unexpected.push(`${request.method()} ${url.pathname}${url.search}`);
+      return route.abort("failed");
+    }
+    const response = typeof handler === "function" ? await handler() : handler;
+    if (response.abort) return route.abort("failed");
+    return route.fulfill({
+      status: response.status ?? 200,
+      headers: { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-expose-headers": "Retry-After", ...response.headers },
+      body: response.raw ?? JSON.stringify(response.body ?? {}),
+    });
+  });
+  return { requests, unexpected };
+}
