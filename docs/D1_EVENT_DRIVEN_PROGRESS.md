@@ -384,3 +384,37 @@ Low findings, recorded and not fixed:
 - A dead `eslint-disable-line` comment in `tests/web-sample-markets.test.ts`; the repo has no ESLint config.
 - The all-null chart (the "no window has a consensus" label) is not tested.
 - `market-view.ts` could join the file list of the existing "chart graph free of schemas" pin, which the new import test duplicates.
+
+### Task 7: the browser reader
+
+**Scope.** The website's reader of the public API, stacked on Task 6. It adds no dependency and no page; Tasks 8 and 9 call it. It needs only the response schemas of Task 1, so it does not depend on the API routes being deployed.
+- `apps/web/lib/api/config.ts`: `API_BASE` from the build-time variable `NEXT_PUBLIC_BLINK_API_URL`, default `https://api.blinkmarket.xyz`. `resolveApiBase` accepts an origin only (https, or http on `localhost`, `127.0.0.1` or `[::1]`; no path, query, fragment or credentials; one trailing slash is dropped) and throws otherwise, so a mistyped value fails the build.
+- `apps/web/lib/api/reader.ts`: `readJson` and four reads (`listMarkets`, `getMarket`, `getFreshness`, `getFreshnessBatch`), each checked with the shared schema (`MarketsPage`, `MarketDetail`, `MarketFreshness`, `MarketFreshnessBatch`). A request is a GET with no custom header, `credentials: "omit"`, `redirect: "error"` and the default cache mode. A request is aborted after 10 s (the limit covers reading the body); a body over 1 MiB is refused before it is parsed, by `Content-Length` when declared and otherwise while streaming, and the stream is cancelled. Errors are one class, `ReaderError`, with a `kind`: `UNREACHABLE` (network failure, timeout, abort, a body that breaks off), `RATE_LIMITED` (429, with `retryAfterSeconds` from a `Retry-After` in whole seconds), `NOT_FOUND` (404), `SERVER` (5xx) and `INVALID` (too large, not JSON, or fails the schema). There is no retry. The reader carries no visible copy.
+- `apps/web/lib/api/to-view.ts`: `toWindowViews` maps `MarketFreshness` windows to `WindowView[]`: `consensusBps / 100`, `evidenceOmitted` as `changesOmitted`, unix times as ISO UTC (`2026-12-08T15:41:00Z`), the unix `scheduledAt` as the unique `key`, `lastFill: null`; a change has no `summary`, `moves` or `snapshot` property. Evidence urls are forecaster data, so a change is kept only when its url passes `isHttpsUrl` from `@blink/schemas`. A unix time that has no four-digit-year form (the schema has no maximum) never throws: a window with such a `scheduledAt` is dropped, and so is a change with such a `since` or `observedAt`. A dropped change is not counted in `changesOmitted`, which stays equal to the API's `evidenceOmitted`. The view type is unchanged.
+
+**Decisions beyond the plan.**
+- An id that is not a market id makes no request and rejects with `NOT_FOUND` (the page shows it as "not found"); a bad argument to the batch or to `windows` or `limit` (an empty or duplicate id list, more than 20 ids, `windows` outside 1 to 60 for one market or outside 4 and 10 for the batch, `limit` outside 1 to 100) rejects with a `RangeError`, because the caller's own code is at fault.
+- A status that is neither a success nor 404 or 429 (for example 400) is `SERVER`; the plan named only 5xx.
+- `readJson` takes any schema with a `safeParse` method instead of importing zod's types, because the website does not depend on zod itself.
+- `tests/web-no-wallet.test.ts` gained one case: no website source imports `@blink/client`, `viem`, `wagmi` or `ethers`. The reader's own file scan in `tests/web-api-reader.test.ts` also limits its imports to the schemas package and the view type.
+
+**Red and green.** `tests/web-api-reader.test.ts` (13 tests after review, with a stub `fetch`) and the new case in `tests/web-no-wallet.test.ts` were written first. Before the change the reader file failed at load with `ERR_MODULE_NOT_FOUND` for `apps/web/lib/api/config.ts`, and the new `web-no-wallet` case failed with `ENOENT` on `apps/web/lib/api/reader.ts`. After the change all the reader tests and the new case pass.
+
+**Bundle size.** A scratch page (not committed) that imported the four reads and `toWindowViews` was built with `pnpm build`. The only new client chunk was 430,124 bytes (102,178 bytes gzipped) on top of a build of 611,958 bytes of client JavaScript (183,995 gzipped, 18 chunks); no existing chunk changed in size. The reader enters the bundle through the `@blink/schemas` index, which has no `sideEffects: false`, so the chunk carries zod and the schema modules. This is risk R3 of the plan; the size of the `/markets/live/` chunk is recorded in Task 8, and a package-level `sideEffects` flag stays a separate, reviewed change.
+
+**Verification.** CI runs the suite with the pinned toolchain; Firefox and WebKit were not run locally.
+- `pnpm check`: 1860 tests pass; the typechecks, the contract check and the package boundaries pass.
+- `pnpm build` and `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files) pass. The reader is imported by no page yet, so the exported site is unchanged.
+- `pnpm test:browsers`: the Chromium desktop and mobile projects ran, 89 passed and 5 skipped. Firefox and WebKit were not run locally; CI runs them.
+- Not run: the contract, chain, PostgreSQL and service rows (this task touches only web files and a test); CI covers them.
+
+**Review.** Review 1 asked for two fixes, both made with a test written first: (1) `toWindowViews` keeps only evidence entries whose url is an https URL (a `javascript:` url, an `http:` url and a junk string are dropped), without counting them in `changesOmitted`; (2) the mapper no longer throws on an out-of-range unix time (a test with `1e12`, `1e16` and the largest safe integer). Lows recorded, not fixed:
+- `readJson` takes no caller signal, so Task 8's components must ignore stale responses themselves.
+- A 404 from an API without the freshness route reads as "market not found", so Task 8 should not treat a freshness `NOT_FOUND` as authoritative when the market exists.
+- The test that pins the `lib/api` file list breaks when Task 8 adds a file.
+- The timeout test does not check that a success clears the timer.
+- The final `web-no-wallet` assertion is weak.
+
+A later CodeRabbit review found that an id of 2^256 or more was sent, and that error bodies were not cancelled; both fixed.
+
+On the bundle size (risk R3), the review said the reader's chunk would shrink with `"sideEffects": false` in `packages/schemas/package.json`, or with subpath exports that point at real `.ts` files. That is a separate small change, to make before or in Task 8 and to verify with `pnpm build:services` and `pnpm test:service-build`, because the services bundle that package too.
