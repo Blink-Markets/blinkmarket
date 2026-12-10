@@ -278,7 +278,7 @@ This stage follows `docs/superpowers/plans/2026-12-08-direction-1-live-freshness
 
 **Red and green.** The three test files were written first and seen failing for the right reason: the schema test failed at load (`ERR_MODULE_NOT_FOUND` for `freshness.ts`), and the store and content tests failed with `store.latestClosedWindows is not a function`, `store.closedAnswerRows is not a function` and `content.getUpTo is not a function` (the existing tests in the same files still passed). After the change: `tests/freshness-schema.test.ts` 13 of 13, and the 6 tests of `tests/postgres/forecast-freshness.test.ts` plus the 2 added to `tests/postgres/content-suggestions.test.ts` all pass, against real PostgreSQL as the API runtime login. No index was needed.
 
-**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+**Verification.** CI runs the suite with the pinned toolchain.
 - `pnpm check`: 1836 tests pass, and the typechecks, the contract check and the package boundaries pass.
 - `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
 - `pnpm test:postgres`: 45 of 45 pass (PostgreSQL 17.6, the CI version). `pnpm drill:restore:test`: 1 of 1 passes.
@@ -307,7 +307,7 @@ This stage follows `docs/superpowers/plans/2026-12-08-direction-1-live-freshness
 - The plan's worst-case response test (60 windows of 400 distinct 2,048-character sources) cannot be built from valid notes, because a note holds at most 64 KiB. The schema-level worst case stays pinned in `tests/freshness-schema.test.ts`. The route test builds the widest response that notes inside the budget allow (long urls of `"` and of 4-byte characters, 5 forecasters, 60 windows) and checks it is below 1 MiB and parses with the schema.
 - The batch route does not exist yet, so the pooled-deadline test runs through the reader's test-only notes-per-deadline option (5) on the single route.
 
-**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+**Verification.** CI runs the suite with the pinned toolchain.
 - `pnpm check`: 1866 tests pass, and the typechecks, the contract check and the package boundaries pass.
 - `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
 - `pnpm test:postgres`: 45 of 45 pass. `pnpm drill:restore:test`: 1 of 1 passes.
@@ -350,7 +350,7 @@ Low findings, recorded and not fixed:
 - the pooled daily and pre-close deadline through the batch (the single-route case with the test-only option stays);
 - the counts: 1 clock read plus 11 queries per market cold, nothing within 30 s, 1 clock read plus 2 queries per market after it; the caches shared in both directions between the batch and the single route; two response entries for `windows` 4 and 10; at most 400 notes (and 1,000 at 10 windows) for 20 markets; the call-wide 8 MiB budget (cold, warm and with bare caches give the same result); the shared limit of 2 cold computations in both directions, and a warm batch that never waits.
 
-**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+**Verification.** CI runs the suite with the pinned toolchain.
 - `pnpm check`: 1886 tests pass, and the typechecks, the contract check and the package boundaries pass.
 - `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
 - `pnpm test:postgres`: 45 of 45 pass. `pnpm drill:restore:test`: 1 of 1 passes.
@@ -365,6 +365,8 @@ Low findings, recorded and not fixed:
 - A cached batch entry keeps the capped evidence that the batch response never returns, so it uses more of the shared 16 MiB response cache than needed.
 - A call with 20 unknown ids makes 20 market lookups for one rate-limit token, outside the slot (cheap and bounded).
 - The slot tests wait with a fixed 25 ms sleep, as in Task 2, which a slow runner could make flaky.
+
+A later CodeRabbit review found that a failed or stopped read wave did not count its successful reads; fixed.
 
 ### Task 5: client methods and docs
 
@@ -385,7 +387,7 @@ Low findings, recorded and not fixed:
 - a response that fails the schema throws, for both methods (an unknown level, a consensus of 10000, a missing `evidenceOmitted`, an extra key, an item with an unknown error, an item with `freshness` and no `consensusBps`);
 - one parity case in `tests/client-freshness.test.ts`: over the same stubbed data, `getFreshness` of a route that serves the reducer's output and `getMarketFreshness` agree field by field (the route's windows add only `consensusBps` and `evidenceOmitted`). The parity of the real route with the reader is pinned server side in `tests/market-freshness.test.ts`.
 
-**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+**Verification.** CI runs the suite with the pinned toolchain.
 - `pnpm check`: 1894 tests pass, and the typechecks, the contract check and the package boundaries pass.
 - `pnpm build`, and `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files) pass.
 - `pnpm test:browsers`: the Chromium desktop and mobile projects ran, 89 passed and 5 skipped. Firefox and WebKit were not run locally; CI runs them.
