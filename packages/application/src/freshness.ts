@@ -72,6 +72,17 @@ const NOTE_CONCURRENCY = 8;
 /** What the note cache charges for the marker of an object that is over the note size limit. */
 const MARKER_BYTES = 64;
 
+/**
+ * What the reader reports when the content store throws while reading a note. The cause is for
+ * the operator's log only: it never reaches a response, and it carries no note bytes.
+ */
+export interface ContentReadFailure {
+  marketId: string;
+  contentHash: string;
+  /** The error's name and message, as "Name: message". */
+  error: string;
+}
+
 export interface FreshnessReaderOptions {
   /** The clock of the caches, in milliseconds. Default: the local clock. */
   clock?: () => number;
@@ -81,6 +92,12 @@ export interface FreshnessReaderOptions {
    * batch route reads 5; a test uses this to run the same rule on the single route.
    */
   notesPerDeadline?: number;
+  /**
+   * Called once for each content read that throws, before the call fails with 503
+   * CONTENT_UNAVAILABLE, so a damaged object leaves a trace. Default: nothing. A throw from the
+   * hook is ignored.
+   */
+  onContentError?: (failure: ContentReadFailure) => void;
 }
 
 export interface FreshnessDeps {
@@ -162,6 +179,17 @@ export function createFreshnessReader(
 ) {
   const limits: FreshnessLimits = { ...FRESHNESS_LIMITS, ...options.limits };
   const clock = options.clock ?? Date.now;
+  const reportContentError = (marketId: string, contentHash: string, cause: unknown) => {
+    try {
+      const error =
+        cause instanceof Error
+          ? `${cause.name}: ${cause.message}`
+          : "NonError: a non-Error was thrown";
+      options.onContentError?.({ marketId, contentHash, error });
+    } catch {
+      // A broken logger must not change the response.
+    }
+  };
   const notesPerDeadline = options.notesPerDeadline ?? FRESHNESS_NOTES_PER_DEADLINE;
   if (
     !Number.isSafeInteger(notesPerDeadline) ||
@@ -212,7 +240,11 @@ export function createFreshnessReader(
   }
 
   // ---- notes ----------------------------------------------------------------------------------
-  async function readNote(contentHash: string, maxBytes: number): Promise<ReadResult> {
+  async function readNote(
+    marketId: string,
+    contentHash: string,
+    maxBytes: number,
+  ): Promise<ReadResult> {
     const key = contentHash.toLowerCase();
     const cached = notes.get(key);
     if (cached) {
@@ -232,8 +264,9 @@ export function createFreshnessReader(
     let found;
     try {
       found = await deps.content.getUpTo(key, Math.min(FORECAST_NOTE_MAX_BYTES, maxBytes));
-    } catch {
+    } catch (cause) {
       // Damaged or unreadable bytes say nothing about the note: the call fails and is retried later.
+      reportContentError(marketId, key, cause);
       throw unavailable();
     }
     if (found === null) {
@@ -259,6 +292,7 @@ export function createFreshnessReader(
    * read 8 at a time; near the end one at a time, each asked for at most what is left.
    */
   async function readNotes(
+    marketId: string,
     hashes: readonly string[],
     budget: number,
   ): Promise<("unfetched" | { bytes: Uint8Array | null })[]> {
@@ -270,7 +304,7 @@ export function createFreshnessReader(
       if (left <= 0) break;
       const width = left >= NOTE_CONCURRENCY * FORECAST_NOTE_MAX_BYTES ? NOTE_CONCURRENCY : 1;
       const batch = hashes.slice(at, at + width);
-      const results = await Promise.all(batch.map((hash) => readNote(hash, left)));
+      const results = await Promise.all(batch.map((hash) => readNote(marketId, hash, left)));
       if (results.some((r) => r.kind === "over")) break;
       results.forEach((r, j) => {
         if (r.kind === "found") {
@@ -350,6 +384,7 @@ export function createFreshnessReader(
       entries.get(keyOf(windows))!.rows.notes.slice(0, perDeadline),
     );
     const bytes = await readNotes(
+      marketId,
       planned.flatMap((list) => list.map((n) => n.contentHash)),
       budget,
     );
