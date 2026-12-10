@@ -441,6 +441,10 @@ On the bundle size (risk R3), the review said the reader's chunk would shrink wi
 - The guard against a stale response works.
 - The `footer.spec.ts` failure against the export already exists. `href()` in `tests/browser/helpers.ts` adds the trailing slash only when a base path is set, and this task does not touch it.
 
+A later CodeRabbit review found that the chart's change counts left out omitted sources and that a market past its close time still showed an active freshness level; both fixed. Each fix has a test that failed first: a chart render with a capped window (6 changed sources as 5 entries and `changesOmitted: 1`), and a Playwright case with an `OPEN` market whose `closeAt` is before the freshness `asOf`. The page now passes `open` to the freshness line only when the state is `OPEN` and `asOf` is before `closeAt`; the state label stays the API's.
+
+Follow-up, not fixed: when the latest answered deadline is older than the returned windows (30 by default), the page shows "No answers yet". A fix needs the freshness response to carry the latest answered consensus independent of the windows cut, which is an API contract change.
+
 Lows recorded, not fixed:
 - Two spec sources that differ only in query or fragment render with the same React key.
 - If the mapper drops every window the API returned (times a `Date` cannot represent), the page says that no window has closed.

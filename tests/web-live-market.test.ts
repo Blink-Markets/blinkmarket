@@ -112,6 +112,25 @@ test("the chart lede says closed windows for a live market and keeps the sample 
   assert.match(sample, /at each daily forecast window \(sample data\)\. The axis shows 40–70%\./);
 });
 
+test("the chart counts the changed sources the API left out, in the table and the change marker, and a sample is unchanged", async () => {
+  const render = renderer();
+  const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
+  // A capped window: five entries returned, one more omitted. Six sources changed in all.
+  const five = Array.from({ length: 5 }, () => liveChange);
+  const capped = render(ForecastChart, { windows: [liveWindow(0, { changes: five, changesOmitted: 1 }), liveWindow(1)] });
+  const cells = [...capped.matchAll(/<td class="num">(\d+)<\/td><\/tr>/g)].map((m) => m[1]);
+  assert.deepEqual(cells, ["6", "0"], "the table's Sources changed column adds the omitted count");
+  // The change marker still draws for a window with only omitted changes.
+  const onlyOmitted = render(ForecastChart, { windows: [liveWindow(0, { changes: [], changesOmitted: 3 })] });
+  assert.match(onlyOmitted, /data-testid="chart-change-marker"/);
+  assert.deepEqual([...onlyOmitted.matchAll(/<td class="num">(\d+)<\/td><\/tr>/g)].map((m) => m[1]), ["3"]);
+  // A sample window has no changesOmitted: its count is its list length.
+  const sample = findMarket("sample-01")!;
+  const html = render(ForecastChart, { windows: sample.windows, sample: true });
+  const counts = [...html.matchAll(/<td class="num">(\d+)<\/td><\/tr>/g)].map((m) => Number(m[1]));
+  assert.deepEqual(counts, sample.windows.map((w: Loose) => w.changes.length));
+});
+
 test("the last fill series, legend entry, column and note appear only when some window has a fill", async () => {
   const render = renderer();
   const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");

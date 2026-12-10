@@ -11,6 +11,9 @@ const T = 16;
 const B = 300;
 const MONO = "var(--font-mono), ui-monospace, monospace";
 
+// The API caps the changed sources it lists per window and counts the rest in changesOmitted; a sample has none.
+const changedCount = (w: WindowView) => w.changes.length + (w.changesOmitted ?? 0);
+
 const pctOrNone = (v: number | null) => (v === null ? "No answers" : `${v.toFixed(1)}%`);
 
 type Props = {
@@ -121,7 +124,7 @@ export function ForecastChart({ windows, sample = false }: Props) {
             );
           })}
           {windows.map((w, i) =>
-            w.changes.length === 0 ? null : (
+            changedCount(w) === 0 ? null : (
               <polygon
                 key={w.key}
                 data-testid="chart-change-marker"
@@ -152,7 +155,7 @@ export function ForecastChart({ windows, sample = false }: Props) {
             <span className={`mono ${styles.when}`}>{hw.date}</span>
             <div><span>Consensus</span><b>{pctOrNone(consensusForecast(hw))}</b></div>
             {hasFill && <div><span>Last fill</span><span>{hw.lastFill === null ? "No fill" : `${hw.lastFill.toFixed(1)}%`}</span></div>}
-            <div><span>Sources changed: {hw.changes.length} (reported)</span></div>
+            <div><span>Sources changed: {changedCount(hw)} (reported)</span></div>
             <div><span>New analysis {hw.analysed}, carried {hw.carried}</span></div>
           </div>
         )}
@@ -177,7 +180,7 @@ export function ForecastChart({ windows, sample = false }: Props) {
                 {hasFill && <td className={styles.num}>{w.lastFill === null ? "No fill" : `${w.lastFill.toFixed(1)}%`}</td>}
                 <td className={styles.num}>{w.forecasters}</td>
                 <td className={styles.num}>{w.analysed} / {w.carried}</td>
-                <td className={styles.num}>{w.changes.length}</td>
+                <td className={styles.num}>{changedCount(w)}</td>
               </tr>
             ))}
           </tbody>
