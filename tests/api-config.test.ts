@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apiConfig, parseTrustedProxies } from "../apps/api/src/config.js";
+import {
+  apiConfig,
+  parseCorsOrigins,
+  parseTrustedProxies,
+} from "../apps/api/src/config.js";
 
 const identity = {
   API_DATABASE_URL: "postgresql://blink_api@127.0.0.1/blink",
@@ -118,4 +122,79 @@ test("public read bucket defaults to production values and accepts the drill ove
   });
   for (const value of ["", "0,1", "1,0", "1.5,2", "1,2,3", "999999999999999999999999999,1", "1,999999999999999999999999999"])
     assert.throws(() => apiConfig({ API_PUBLIC_READ_LIMIT: value }), /INVALID_API_PUBLIC_READ_LIMIT/);
+});
+
+test("API_CORS_ORIGINS defaults to https://blinkmarket.xyz", () => {
+  assert.deepEqual(apiConfig({}).corsOrigins, ["https://blinkmarket.xyz"]);
+  assert.deepEqual(parseCorsOrigins(undefined), ["https://blinkmarket.xyz"]);
+  assert.deepEqual(
+    apiConfig({ BLINK_API_MODE: "markets", ...markets }).corsOrigins,
+    ["https://blinkmarket.xyz"],
+  );
+});
+
+test("an empty API_CORS_ORIGINS disables CORS", () => {
+  assert.deepEqual(apiConfig({ API_CORS_ORIGINS: "" }).corsOrigins, []);
+  assert.deepEqual(apiConfig({ API_CORS_ORIGINS: "  " }).corsOrigins, []);
+});
+
+test("API_CORS_ORIGINS takes exact origins, trimmed, and a loopback http origin", () => {
+  assert.deepEqual(
+    parseCorsOrigins(
+      " https://blinkmarket.xyz , https://preview.example.test:8443,http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000",
+    ),
+    [
+      "https://blinkmarket.xyz",
+      "https://preview.example.test:8443",
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+      "http://[::1]:3000",
+    ],
+  );
+  assert.deepEqual(
+    apiConfig({ API_CORS_ORIGINS: "http://localhost:3000" }).corsOrigins,
+    ["http://localhost:3000"],
+  );
+});
+
+test("a wildcard, a path, a trailing slash, an http non-loopback origin and a duplicate are refused with INVALID_API_CORS_ORIGINS", () => {
+  for (const raw of [
+    "*",
+    "https://*.blinkmarket.xyz",
+    "https://blinkmarket.xyz/",
+    "https://blinkmarket.xyz/app",
+    "https://blinkmarket.xyz?x=1",
+    "https://user@blinkmarket.xyz",
+    "http://blinkmarket.xyz",
+    "http://localhost.evil.example",
+    "https://BlinkMarket.xyz",
+    "blinkmarket.xyz",
+    "null",
+    "ftp://blinkmarket.xyz",
+    "https://blinkmarket.xyz,",
+    ",https://blinkmarket.xyz",
+    "https://blinkmarket.xyz,,https://preview.example.test",
+    "https://blinkmarket.xyz,https://blinkmarket.xyz",
+    "https://blinkmarket.xyz, https://blinkmarket.xyz",
+    "https://blinkmarket.xyz,*",
+  ]) {
+    assert.throws(
+      () => apiConfig({ API_CORS_ORIGINS: raw }),
+      /INVALID_API_CORS_ORIGINS/,
+      raw,
+    );
+    assert.throws(() => parseCorsOrigins(raw), /INVALID_API_CORS_ORIGINS/, raw);
+  }
+});
+
+test("the spec public origin keeps its own error code", () => {
+  assert.throws(
+    () =>
+      apiConfig({
+        BLINK_API_MODE: "markets",
+        ...markets,
+        SPEC_PUBLIC_ORIGIN: "https://blink.example/",
+      }),
+    /INVALID_SPEC_PUBLIC_ORIGIN/,
+  );
 });

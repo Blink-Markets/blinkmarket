@@ -339,6 +339,31 @@ Low findings, recorded and not fixed:
 - No test covers the `main.ts` wiring of the hook.
 - A persistent store fault logs up to 8 lines per retried computation, with no dedupe. The cold-computation limit and the public read limit bound this.
 
+### Task 4: CORS for the public reads
+
+**Scope.** The API lets the public website read its public routes from a browser. No route, contract or schema changes.
+- `apps/api/src/cors.ts` (new) builds the route set from the contracts: GET contracts whose `access` starts with `public`, plus HEAD and OPTIONS for each. It is its own set, not the rate limiter's, which also holds `/v1/health` and `/health/ready`; those, every POST (including `POST /v1/suggestions`, which shares its path with a public GET), and every `admin`, `forecast:write` and other keyed route get no CORS header. Routes added to the contracts later (the freshness reads) are covered without a code change.
+- On a request from an allowed origin, the response carries `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Access-Control-Expose-Headers: Retry-After`. Every response of an eligible route carries `Vary: Origin`, an allowed origin or not, and a `Vary` value that a handler sets is kept next to it. `Access-Control-Allow-Credentials` is never sent. A request with no `Origin`, or a disallowed one, is served as before.
+- The hook is registered before the public-read rate-limit hook, so a 429 carries the headers too, and so do a 404 and a 400 from a public route.
+- Each eligible path answers a preflight `OPTIONS` with 204, the allowed origin if any, `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, `Access-Control-Max-Age: 600` and no `Access-Control-Allow-Headers`, so a browser that asks for a custom header refuses to send the real request. The rate limiter looks at GET and HEAD only, so `OPTIONS` takes no token.
+- `API_CORS_ORIGINS` (optional, in `apps/api/src/config.ts` as `parseCorsOrigins`): comma-separated exact origins. Unset means `https://blinkmarket.xyz`; an empty value turns CORS off. An entry must equal `new URL(entry).origin` and be `https:`, or `http:` on a loopback host; a wildcard, a path, a trailing slash, a duplicate or an empty entry stops the API at start with `INVALID_API_CORS_ORIGINS`. `parseSpecPublicOrigin` and the new parser share one canonical-origin check; `SPEC_PUBLIC_ORIGIN` keeps its own error code.
+- `buildApi` enables CORS only when given a non-empty `corsOrigins`, so every existing test is unaffected. `main.ts` passes the parsed list in every mode.
+- `pnpm deploy:preflight` fails an invalid `API_CORS_ORIGINS` with `PREFLIGHT_API_CORS_ORIGINS` (an absent or empty one passes). `deployments/base-sepolia/env.example` lists the variable with its default value, and `docs/DEPLOYMENT_RUNBOOK.md` names it in the API row and in the API start step.
+
+**Red and green.** `tests/api-cors.test.ts` (14 tests), the five new cases in `tests/api-config.test.ts` and the one in `tests/deploy-preflight.test.ts` were written first and seen failing for the right reason: 10 of the 14 CORS tests failed because no header was sent (`Access-Control-Allow-Origin` was undefined, `Vary` was missing, `OPTIONS` answered 404); the other 4 (no credentials or wildcard, no CORS on keyed routes, and the like) already held; the config test file failed at load (`parseCorsOrigins` was not exported); the preflight case failed because an invalid `API_CORS_ORIGINS` was not refused with its own code. After the change: `tests/api-cors.test.ts` 14 of 14, `tests/api-config.test.ts` and `tests/deploy-preflight.test.ts` pass in full, and `tests/api-route-services.test.ts` and `tests/api-trusted-proxy.test.ts` pass unchanged.
+
+**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+- `pnpm check`: 1856 tests pass, and the typechecks, the contract check and the package boundaries pass.
+- `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
+- Not run: the web, postgres, contract and alpha rows (the task touches no web input, migration, contract or chain code; CI covers them for the pushed commit).
+- Not covered by any test: a real browser reading the API cross-origin. The tests check the headers a browser relies on; the browser reader that uses them is a later task.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. Lows recorded, not fixed:
+- `tests/api-cors.test.ts` has no explicit case for an upper-case or trailing-slash form of an allowed origin, a multi-valued `Origin` header, or a handler that throws. The review probed all three and found the right headers.
+- `GET /v1/markets/:id/forecasts` (access `public; own before deadline`) is CORS-eligible, as in the plan. Only its keyless read works cross-origin: there is no `Access-Control-Allow-Headers`, so a browser refuses to send `Authorization`.
+- Preflight responses also carry `Access-Control-Expose-Headers`, which browsers ignore there.
+- A path that matches no route (a 404 without a route) gets no CORS header, so a browser reports it as a CORS failure. A 404 from a public route carries the headers.
+
 ### Task 6: the web view type, no behaviour change
 
 **Scope.** A refactor of the website's sample market components over one view type, so that Tasks 7 to 9 can feed them market data read from the API. No API, application or schemas change; no sample value, test id, text or class changed.
