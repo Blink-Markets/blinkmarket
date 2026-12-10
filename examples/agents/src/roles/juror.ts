@@ -40,10 +40,12 @@ const REVEALED = "juror.revealed";
 const SETTLED = "juror.settled";
 const SKIPPED = "juror.skipped";
 /**
- * Holds the name of the revert once the chain has refused a claim for certain: no claim is sent
- * while it is there. The operator clears it by deleting the `juror.rewardsBlocked` entry from
- * `acted` in the state file (and restarting the process). The lists `juror.claimed` and
- * `juror.claimBlocked` of dispute ids, written by an earlier version, are no longer read.
+ * Holds the name of the revert once the chain has refused a claim for certain (a claim that was
+ * mined and reverted counts only when its replay reverts too): no claim is sent while it is there.
+ * The operator clears it by stopping the process, deleting the `juror.rewardsBlocked` entry from
+ * `acted` in the state file and starting it again (a running process saves its state, entry
+ * included, on its next write). The lists `juror.claimed` and `juror.claimBlocked` of dispute ids,
+ * written by an earlier version, are no longer read.
  */
 const REWARDS_BLOCKED = "juror.rewardsBlocked";
 /** `rewardRate` is scaled by this, and the per-token accumulator by `REWARD_PRECISION` (BlinkJurors). */
@@ -259,34 +261,51 @@ async function settleFinished(ctx: AgentContext) {
   }
 }
 
-const jurorsView = (ctx: AgentContext, functionName: string, args: readonly unknown[] = []) =>
-  ctx.publicClient.readContract({
-    address: ctx.deployment.generation.jurors as Hex,
-    abi: agentAbi.jurors,
-    functionName,
-    args,
-  } as never) as Promise<bigint>;
+/**
+ * What `claimRewards` would pay at the latest block, worked out from the public state the way the
+ * contract accrues it (Synthetix style: a per-token accumulator and the juror's share of its growth).
+ * Every view is read at that one block, whose timestamp is the estimate's `now`, so the numbers
+ * belong together. It can differ from the contract by a unit of rounding; it only decides whether to send.
+ */
+export async function claimableRewards(ctx: AgentContext) {
+  const me = ctx.account.address;
+  const { number: blockNumber, timestamp } = await ctx.publicClient.getBlock({ blockTag: "latest" });
+  const view = (functionName: string, args: readonly unknown[] = []) =>
+    ctx.publicClient.readContract({
+      address: ctx.deployment.generation.jurors as Hex,
+      abi: agentAbi.jurors,
+      functionName,
+      args,
+      blockNumber,
+    } as never) as Promise<bigint>;
+  const [owed, paid, stored, rate, updatedAt, finish, total, stake] = await Promise.all([
+    view("rewards", [me]),
+    view("userRewardPerTokenPaid", [me]),
+    view("rewardPerTokenStored"),
+    view("rewardRate"),
+    view("lastUpdateTime"),
+    view("periodFinish"),
+    view("totalStaked"),
+    view("stakeAt", [me, timestamp]),
+  ]);
+  const to = timestamp < finish ? timestamp : finish;
+  const perToken = total > 0n && to > updatedAt ? stored + ((to - updatedAt) * rate * (REWARD_PRECISION / RATE_PRECISION)) / total : stored;
+  return { claimable: owed + (stake * (perToken - paid)) / REWARD_PRECISION, ended: timestamp >= finish };
+}
 
 /**
- * What `claimRewards` would pay at chain time `now`, worked out from the public state the way the
- * contract accrues it (Synthetix style: a per-token accumulator and the juror's share of its growth).
- * It can differ from the contract by a unit of rounding; it only decides whether to send.
+ * The name of the revert when the chain refuses `request` now, `"REVERTED"` when it refuses without
+ * naming an error, and undefined when the call would go through. A failure of the replay that is not
+ * a revert (RPC, timeout) propagates: it says nothing about the chain's answer.
  */
-export async function claimableRewards(ctx: AgentContext, now: number) {
-  const me = ctx.account.address;
-  const [owed, paid, stored, rate, updatedAt, finish, total, stake] = await Promise.all([
-    jurorsView(ctx, "rewards", [me]),
-    jurorsView(ctx, "userRewardPerTokenPaid", [me]),
-    jurorsView(ctx, "rewardPerTokenStored"),
-    jurorsView(ctx, "rewardRate"),
-    jurorsView(ctx, "lastUpdateTime"),
-    jurorsView(ctx, "periodFinish"),
-    jurorsView(ctx, "totalStaked"),
-    jurorsView(ctx, "stakeAt", [me, BigInt(now)]),
-  ]);
-  const to = BigInt(now) < finish ? BigInt(now) : finish;
-  const perToken = total > 0n && to > updatedAt ? stored + ((to - updatedAt) * rate * (REWARD_PRECISION / RATE_PRECISION)) / total : stored;
-  return { claimable: owed + (stake * (perToken - paid)) / REWARD_PRECISION, ended: BigInt(now) >= finish };
+async function replayRefusal(ctx: AgentContext, request: Parameters<typeof send>[2]) {
+  try {
+    await ctx.publicClient.simulateContract({ ...request, account: ctx.account } as never);
+    return undefined;
+  } catch (replay) {
+    if (!isRevert(replay)) throw replay;
+    return (await revertName(ctx, replay, request)) ?? "REVERTED";
+  }
 }
 
 /**
@@ -294,14 +313,16 @@ export async function claimableRewards(ctx: AgentContext, now: number) {
  * the minimum (`ctx.jurorMinClaimMicros`, default 1 bUSD), or, once the stream has ended, whatever is left, so that
  * nothing stays behind and a transaction is not sent every tick. A claim counts only when the
  * receipt carries this juror's `RewardsClaimed`; a success without it is logged as `claim_empty`.
- * A transient failure is tried again on the next tick. A claim the chain refuses (a revert) is
- * logged once as `claim_blocked`, recorded in the state and not tried again until the operator
- * clears it (see `REWARDS_BLOCKED`); it never throws, so it holds back no vote.
+ * A transient failure is tried again on the next tick. A claim the chain refuses is logged once as
+ * `claim_blocked`, recorded in the state and not tried again until the operator clears it (see
+ * `REWARDS_BLOCKED`); it never throws, so it holds back no vote. A refusal is a revert of the
+ * estimate, or a mined revert whose replay reverts too. A mined revert that replays fine (out of gas,
+ * say) is no refusal: it is logged as `claim_failed` and the next tick claims again.
  */
-async function claimRewards(ctx: AgentContext, now: number) {
+async function claimRewards(ctx: AgentContext) {
   const blocked = actedOn(ctx, REWARDS_BLOCKED);
   if (blocked.length > 0) return;
-  const { claimable, ended } = await claimableRewards(ctx, now);
+  const { claimable, ended } = await claimableRewards(ctx);
   if (claimable <= 0n || (claimable < (ctx.jurorMinClaimMicros ?? DEFAULT_JUROR_MIN_CLAIM_MICROS) && !ended)) return;
   const request = {
     address: ctx.deployment.generation.jurors as Hex,
@@ -314,7 +335,14 @@ async function claimRewards(ctx: AgentContext, now: number) {
   } catch (error) {
     // Only a refusal by the chain is final; anything else (RPC, timeout, 429, a stale index) is tried again.
     if (!isRevert(error)) throw error;
-    const name = (await revertName(ctx, error, request)) ?? "REVERTED";
+    // The node refused the estimate: that is the chain's answer. A transaction that was mined and
+    // reverted may have failed for a reason of its own (the gas), so it is replayed.
+    const mined = error instanceof Error && error.message.endsWith("_REVERTED");
+    const name = mined ? await replayRefusal(ctx, request) : ((await revertName(ctx, error, request)) ?? "REVERTED");
+    if (name === undefined) {
+      ctx.log("claim_failed", { error: (error as Error).message });
+      return;
+    }
     blocked.push(name);
     await ctx.state.save();
     ctx.log("claim_blocked", { error: name });
@@ -335,5 +363,5 @@ export const juror: RoleTick = async (ctx) => {
   await commitOpenRounds(ctx, now);
   // Settling and claiming have no deadline of their own, so they come after anything with one.
   await settleFinished(ctx);
-  await claimRewards(ctx, now);
+  await claimRewards(ctx);
 };

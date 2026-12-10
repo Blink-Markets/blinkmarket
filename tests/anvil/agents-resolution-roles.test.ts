@@ -3,7 +3,20 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { bytesToHex, keccak256, maxUint256, parseEventLogs, toBytes, type Abi, type Hex, type LocalAccount } from "viem";
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  bytesToHex,
+  encodeErrorResult,
+  keccak256,
+  maxUint256,
+  parseAbi,
+  parseEventLogs,
+  toBytes,
+  type Abi,
+  type Hex,
+  type LocalAccount,
+} from "viem";
 import {
   BlinkApiError,
   GM_LT_V1,
@@ -50,6 +63,8 @@ const TITLES = {
   blocked: "Refused claim",
   blocked2: "Vote during a refused claim",
   rejected: "Rejected creation challenge",
+  stream: "Reward stream",
+  oldstate: "Old state file",
 } as const;
 type Key = keyof typeof TITLES;
 
@@ -97,6 +112,8 @@ const worldJson = () => ({
         rejected: { outcome: "YES" },
         blocked: { outcome: "YES" },
         blocked2: { outcome: "YES" },
+        stream: { outcome: "YES" },
+        oldstate: { outcome: "YES" },
       },
     },
     challenger: {
@@ -110,6 +127,8 @@ const worldJson = () => ({
         durable: { outcome: "NO" },
         blocked: { outcome: "NO" },
         blocked2: { outcome: "NO" },
+        stream: { outcome: "NO" },
+        oldstate: { outcome: "NO" },
         // Objects to the spec first and, once that fails, disputes the result.
         rejected: { objection: OBJECTION, outcome: "NO" },
         ambiguous: { objection: OBJECTION },
@@ -128,6 +147,8 @@ const worldJson = () => ({
             rejected: { outcome: "NO" },
             blocked: { outcome: "NO" },
             blocked2: { outcome: "NO" },
+            stream: { outcome: "NO" },
+            oldstate: { outcome: "NO" },
             // The model finds the proposal right; the missing bytes still make it unsupported.
             missing: { outcome: "YES" },
             ambiguous: { objection: OBJECTION },
@@ -429,6 +450,47 @@ async function claimTick(agent: Agent) {
 async function accrue() {
   await warpTo((await chainNow()) + 3600n);
   await indexed();
+}
+
+/**
+ * Makes the chain refuse `claimRewards` when it is replayed (`simulateContract`), with the named custom
+ * error or, without a name, a bare revert; returns the undo. A mined claim that reverted is blocked only
+ * when its replay reverts too (an out-of-gas claim replays fine).
+ */
+function replayReverts(agent: Agent, errorName?: "Boom") {
+  const abi = parseAbi(["error Boom()"]);
+  const client = agent.ctx.publicClient as any;
+  const real = client.simulateContract;
+  client.simulateContract = (request: { functionName: string }) =>
+    request.functionName !== "claimRewards"
+      ? real.call(client, request)
+      : Promise.reject(
+          new BaseError("claimRewards reverted", {
+            cause: new ContractFunctionRevertedError({
+              abi,
+              functionName: "claimRewards",
+              ...(errorName ? { data: encodeErrorResult({ abi, errorName }) } : {}),
+            }),
+          }),
+        );
+  return () => void (client.simulateContract = real);
+}
+
+/**
+ * Plays a dispute of market `key` to its end with jurors A and C, no juror having ticked since:
+ * the finalized dispute notifies the jurors of its reward, which starts a stream. Returns the dispute.
+ */
+async function startStream(key: Key) {
+  const m = await createMarket(key);
+  await openMarket(m);
+  await propose(m);
+  await run(agents.challenger, challenger);
+  const disputeId = await disputeOf(m.marketId);
+  await playRound(disputeId, [agents.jurorA, agents.jurorC]);
+  await finalizeDispute(disputeId);
+  await restoreRole(agents.proposer.account, ROLE.PROPOSER);
+  await indexed();
+  return disputeId;
 }
 
 /** Counts the `claimRewards` transactions an agent sends; returns the count and the undo. */
@@ -781,25 +843,43 @@ test(
     const second = await disputeOf(m2.marketId);
     await indexed();
 
-    // The chain refuses the claim every time (a mined revert).
     const claimedBefore = lines(b, "claimed_rewards").length;
     const blockedBefore = lines(b, "claim_blocked").length;
-    let claims = 0;
-    const accept = failing(b.ctx.walletClient, "writeContract", "CLAIM_REWARDS_REVERTED", 100, ([r]) => {
-      if (r.functionName !== "claimRewards") return false;
-      claims++;
-      return true;
-    });
     const blocked = () => b.ctx.state.data.acted["juror.rewardsBlocked"] ?? [];
+    let claims = 0;
+    const minedRevert = (times: number) =>
+      failing(b.ctx.walletClient, "writeContract", "CLAIM_REWARDS_REVERTED", times, ([r]) => {
+        if (r.functionName !== "claimRewards") return false;
+        claims++;
+        return true;
+      });
+
+    // A claim that was mined and reverted, but that the chain would accept now (it ran out of gas, say):
+    // the replay succeeds, so nothing is blocked, the failure is logged and the vote of the open round is
+    // cast all the same. (That a later tick then claims as normal is the next scenario's.)
+    const failOnce = minedRevert(1);
     await run(b, juror);
+    failOnce();
     assert.equal((await votesBy(b, "VoteCommitted", second)).length, 1, "the vote of the open round was cast");
     assert.equal(claims, 1);
+    assert.deepEqual(blocked(), [], "a claim whose replay succeeds blocks nothing");
+    assert.equal(lines(b, "claim_blocked").length, blockedBefore);
+    assert.equal(lines(b, "claim_failed").length, 1);
+    assert.equal(lines(b, "claim_failed")[0]!.error, "CLAIM_REWARDS_REVERTED");
+    assert.equal(lines(b, "claimed_rewards").length, claimedBefore);
+    assert.equal(lines(b, "tick_error").length, 0);
+
+    // The chain refuses the claim every time (a mined revert that replays as a revert): blocked once.
+    const accept = minedRevert(100);
+    const undoReplay = replayReverts(b);
+    await run(b, juror);
+    assert.equal(claims, 2);
     assert.deepEqual(blocked(), ["REVERTED"], "the refusal is recorded");
     assert.equal(lines(b, "claim_blocked").length, blockedBefore + 1);
     assert.equal(lines(b, "claimed_rewards").length, claimedBefore, "a refusal is not a claim");
     await run(b, juror);
     await run(b, juror);
-    assert.equal(claims, 1, "a refused claim is not sent again");
+    assert.equal(claims, 2, "a refused claim is not sent again");
     assert.equal(lines(b, "claim_blocked").length, blockedBefore + 1);
 
     // The second dispute runs on: the blocked claim holds back no reveal, settlement or vote.
@@ -807,11 +887,12 @@ test(
     assert.equal((await votesBy(b, "VoteRevealed", second)).length, 1, "the vote was revealed");
     await finalizeDispute(second);
     accept();
+    undoReplay();
     await restoreRole(agents.proposer.account, ROLE.PROPOSER);
     await accrue();
     await run(b, juror);
     assert.ok(b.ctx.state.data.acted["juror.settled"]!.includes(`${second}:0`), "the vote was settled");
-    assert.equal(claims, 1, "the chain would accept a claim now, but the juror stays blocked until it is cleared");
+    assert.equal(claims, 2, "the chain would accept a claim now, but the juror stays blocked until it is cleared");
     assert.equal(lines(b, "claimed_rewards").length, claimedBefore);
 
     // The operator clears the entry from the state file: the next tick claims.
@@ -822,7 +903,7 @@ test(
   },
 );
 
-test("a claim receipt that says reverted is blocked, one with an unknown status is retried, one without a claim is logged", { timeout: 300_000 }, async () => {
+test("a claim receipt that says reverted is blocked only when its replay reverts, one with an unknown status is retried, one without a claim is logged", { timeout: 300_000 }, async () => {
   // The claim goes through the real `send`; only the node's answers are replaced.
   const a = agents.jurorA;
   const blocked = () => a.ctx.state.data.acted["juror.rewardsBlocked"] ?? [];
@@ -854,20 +935,43 @@ test("a claim receipt that says reverted is blocked, one with an unknown status 
     assert.equal(lines(a, "claimed_rewards").length, claimedBefore, "no claim was counted");
     assert.deepEqual(blocked(), []);
 
-    // A reverted receipt: blocked and logged once, never sent again.
+    // A reverted receipt that the chain accepts when it is replayed (out of gas, say) is not a refusal:
+    // nothing is blocked, the failure is logged, and the claim is sent again on every tick.
     answer = { status: "reverted", logs: [] };
     await juror(a.ctx);
-    assert.equal(sent, 4);
-    assert.deepEqual(blocked(), ["REVERTED"]);
-    assert.equal(lines(a, "claim_blocked").length, blockedBefore + 1);
     await juror(a.ctx);
-    assert.equal(sent, 4);
-    assert.equal(lines(a, "claim_blocked").length, blockedBefore + 1);
+    assert.equal(sent, 5);
+    assert.deepEqual(blocked(), []);
+    assert.equal(lines(a, "claim_blocked").length, blockedBefore);
+    assert.equal(lines(a, "claim_failed").length, 2);
+
+    // A reverted receipt whose replay reverts too is a refusal: blocked and logged once, never sent again,
+    // under the name of the replay's revert, or REVERTED when the replay names none.
+    for (const [name, expected] of [[undefined, "REVERTED"], ["Boom", "Boom"]] as const) {
+      const undoReplay = replayReverts(a, name);
+      try {
+        const sentBefore: number = sent;
+        const logged = lines(a, "claim_blocked").length;
+        await juror(a.ctx);
+        assert.equal(sent, sentBefore + 1);
+        assert.deepEqual(blocked(), [expected]);
+        assert.equal(lines(a, "claim_blocked").length, logged + 1);
+        assert.equal(lines(a, "claim_blocked").at(-1)!.error, expected);
+        await juror(a.ctx);
+        assert.equal(sent, sentBefore + 1);
+        assert.equal(lines(a, "claim_blocked").length, logged + 1);
+      } finally {
+        undoReplay();
+        delete a.ctx.state.data.acted["juror.rewardsBlocked"];
+      }
+    }
   } finally {
     (a.ctx.walletClient as any).writeContract = real.write;
     (a.ctx.publicClient as any).waitForTransactionReceipt = real.wait;
     delete a.ctx.state.data.acted["juror.rewardsBlocked"];
   }
+  // The failures of the replayed kind blocked nothing: with the node's answers real again, the next tick claims.
+  assert.equal((await claimTick(a)).length, 1);
 });
 
 test("no proposer means finalizeTimeout and INVALID", { timeout: 600_000 }, async () => {
@@ -1163,23 +1267,29 @@ test("keeper keeps a closed window without a root pending until the root appears
 });
 
 test(
-  "a juror claims what its reward stream has accrued, whatever it voted in (#38)",
-  { timeout: 300_000 },
+  "a juror that has claimed an early part of the stream claims what accrues later, whatever it voted in (#38)",
+  { timeout: 600_000 },
   async () => {
-    // Every dispute this file played has been settled and claimed long ago. The stream goes on all the
-    // same, and the juror collects it again: a claim made when little had accrued is not the last.
+    // Self-contained: the scenario starts its own reward stream (a finalized dispute notifies the
+    // jurors of the losing bond's cut), the juror settles and claims while next to nothing has accrued,
+    // and then the stream runs on. The claim made early must not be the last.
     const a = agents.jurorA;
     a.ctx.jurorMinClaimMicros = 1n;
+    const disputeId = await startStream("stream");
+    const blockedBefore = lines(a, "claim_blocked").length;
+    await run(a, juror);
+    assert.ok(a.ctx.state.data.acted["juror.settled"]!.includes(`${disputeId}:0`), "the vote was settled");
+
+    // Three days into the stream (it runs seven): what accrued since is claimed.
     await warpTo((await chainNow()) + 3n * 86_400n);
     assert.ok((await streamEnd()) > (await chainNow()), "the stream is still running");
-    const blockedBefore = lines(a, "claim_blocked").length;
     const claimed = await claimTick(a);
-    assert.equal(claimed.length, 1);
+    assert.equal(claimed.length, 1, "the claim made early was not the last");
     assert.ok(claimed[0]! > 0n, "three days of the stream were paid");
     assert.equal(lines(a, "claim_blocked").length, blockedBefore);
     assert.equal(lines(a, "tick_error").length, 0);
 
-    // Only what accrues next is owed, and it is below a minimum of 1 bUSD: no transaction.
+    // Only what accrues next is owed, and it is below a minimum of 10,000 bUSD: no transaction.
     a.ctx.jurorMinClaimMicros = 1_000_000n * 10_000n;
     const sent = claimsSent(a);
     try {
@@ -1190,6 +1300,26 @@ test(
     }
   },
 );
+
+test("a state file written by the earlier version, with the per-dispute claim lists, is no obstacle", { timeout: 300_000 }, async () => {
+  // `juror.claimed` and `juror.claimBlocked` held dispute ids. A restarted agent does not read them: it
+  // is not blocked, and claims under the rules of the reward stream.
+  await startStream("oldstate");
+  const before = agents.jurorC;
+  before.ctx.state.data.acted["juror.claimed"] = ["1", "2"];
+  before.ctx.state.data.acted["juror.claimBlocked"] = ["3"];
+  await before.ctx.state.save();
+  const restarted = await startAgent("juror-c", ["juror"], before.account, { stateDir: before.env.stateDir, join: false });
+  agents.jurorC = restarted;
+  assert.deepEqual(restarted.ctx.state.data.acted["juror.claimed"], ["1", "2"], "the old lists were loaded");
+  assert.deepEqual(restarted.ctx.state.data.acted["juror.claimBlocked"], ["3"]);
+
+  await accrue();
+  assert.equal((await claimTick(restarted)).length, 1, "the old lists neither block nor stand in for a claim");
+  assert.deepEqual(restarted.ctx.state.data.acted["juror.rewardsBlocked"] ?? [], []);
+  assert.equal(lines(restarted, "claim_blocked").length, 0);
+  assert.equal(lines(restarted, "tick_error").length, 0);
+});
 
 test(
   "once the stream has ended the leftover below the minimum is claimed once, and nothing is sent when nothing is owed",
@@ -1206,8 +1336,7 @@ test(
 
       // The stream ends with something left, below the minimum: it is claimed, once.
       await warpTo((await streamEnd()) + 1n);
-      const now = Number(await chainNow());
-      const { claimable, ended } = await claimableRewards(b.ctx, now);
+      const { claimable, ended } = await claimableRewards(b.ctx);
       assert.equal(ended, true);
       assert.ok(claimable > 0n && claimable < minimum);
       const claimed = await claimTick(b);
@@ -1218,7 +1347,7 @@ test(
       assert.equal(sent.count(), 1);
 
       // Nothing is owed any more: no transaction, however often it ticks.
-      assert.equal((await claimableRewards(b.ctx, Number(await chainNow()))).claimable, 0n);
+      assert.equal((await claimableRewards(b.ctx)).claimable, 0n);
       await run(b, juror);
       await run(b, juror);
       assert.equal(sent.count(), 1);
