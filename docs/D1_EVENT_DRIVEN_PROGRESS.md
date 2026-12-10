@@ -363,3 +363,24 @@ Low findings, recorded and not fixed:
 - `GET /v1/markets/:id/forecasts` (access `public; own before deadline`) is CORS-eligible, as in the plan. Only its keyless read works cross-origin: there is no `Access-Control-Allow-Headers`, so a browser refuses to send `Authorization`.
 - Preflight responses also carry `Access-Control-Expose-Headers`, which browsers ignore there.
 - A path that matches no route (a 404 without a route) gets no CORS header, so a browser reports it as a CORS failure. A 404 from a public route carries the headers.
+
+### Task 6: the web view type, no behaviour change
+
+**Scope.** A refactor of the website's sample market components over one view type, so that Tasks 7 to 9 can feed them market data read from the API. No API, application or schemas change; no sample value, test id, text or class changed.
+- `apps/web/content/market-view.ts` (new, no import of the schemas package or the validation library) holds `ChangeView` (the summary, moves and snapshot are optional; an absent field gets no line, only a `null` snapshot says "Snapshot not available"), `WindowView` (a `key` unique per window, a `consensus` that may be `null`, optional `noNote`, `unfetched` and `changesOmitted`), `MarketRowView` for the ledger, and the chart helpers `consensusForecast`, `yAxisBounds` and `chartAriaLabel`, plus a new `linePath` extracted from the chart. `sample-markets.ts` re-exports the three helpers and keeps its own types as narrowings of the view types (`ForecastWindow` has a numeric consensus; `EvidenceChange` has every field). A sample window gets its date as its `key` when `sampleMarkets` is built, so the sample data literal is untouched.
+- `ForecastChart`, `EvidenceChanges` and `MarketLedger` take view types. `ForecastChart` has a `sample` prop (default false) for the "(sample data)" wording, which the sample page passes. A window with a `null` consensus leaves a gap in the consensus line and has no point; the table and the tooltip say "No answers" for it. `FreshnessLine` shows "N answers without a readable note" only when `noNote + unfetched` is above 0, which no sample reaches. `MarketLedger` keeps its prop and maps through `sampleRow`; its rows are `LedgerRows`, ready for a live list.
+- The "Reported by the forecasters; an archived snapshot can be checked against its hash." line of `EvidenceChanges` is unchanged and still shown whatever the changes carry; Task 8 decides where it applies to a live page. `WindowView.changesOmitted` and `ChangeView.witnesses` exist but nothing renders them yet.
+
+**Red and green.** The new tests in `tests/web-sample-markets.test.ts` were written first. Before the change, of the 10 new tests 9 failed: `market-view.ts imports neither ...` failed with `ENOENT` on the new file; the helper test and the null-consensus test could only fail on the missing module (`Cannot find module .../market-view.ts`); the window-key test failed on `1 !== 8` (no key); the `sample` lede test, the without-a-readable-note test, and the two change-list tests failed on behaviour (no `sample` prop, no span, `moves` undefined); the ledger-row test failed with `sampleRow is not a function`. The pin that no sample id is `live` passed before and after, as intended. After the change all 34 tests of the file pass. The components are rendered to static markup in these tests with a stand-in for CSS modules. As a stronger check, the markup of the ledger and, for every sample, the chart, the change list and the freshness line was rendered before and after the change and compared: byte for byte identical.
+
+**Verification.** The commands ran with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+- `pnpm check`: 1846 tests pass; the typechecks, the contract check and the package boundaries pass.
+- `pnpm build` and `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files) pass.
+- `pnpm test:browsers`: the Chromium desktop and mobile projects ran, 89 passed and 5 skipped, with the browser specs unchanged. Firefox and WebKit were not run locally; CI runs them.
+- Not run: the contract, chain, PostgreSQL and service rows (this task touches only web files); CI covers them.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. Lows recorded, not fixed:
+- The `linePath` test pins the double space that the old path builder left for a null value. A later whitespace fix would break the test; comparing with whitespace collapsed would not.
+- A dead `eslint-disable-line` comment in `tests/web-sample-markets.test.ts`; the repo has no ESLint config.
+- The all-null chart (the "no window has a consensus" label) is not tested.
+- `market-view.ts` could join the file list of the existing "chart graph free of schemas" pin, which the new import test duplicates.

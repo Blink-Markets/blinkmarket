@@ -132,7 +132,7 @@ export default async function MarketDetailPage({ params }: Props) {
       </section>
 
       <section className={styles.section} aria-labelledby="fc-h">
-        <ForecastChart windows={m.windows} />
+        <ForecastChart windows={m.windows} sample />
       </section>
 
       <section className={styles.section} aria-labelledby="changes-h">

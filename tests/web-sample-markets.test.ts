@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire, registerHooks } from "node:module";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { computeFreshness } from "../packages/schemas/src/index.ts";
 import { sampleFreshness, sampleWindowSummaries } from "../apps/web/content/sample-freshness.ts";
 import {
@@ -333,4 +336,177 @@ test("each changed source was checked for the first time in its window or an ear
       assert.ok(firstChecked >= changed.size, `${m.id} ${w.date}: ${changed.size} sources changed, ${firstChecked} first checked`);
     }
   }
+});
+
+// ---- The shared view type (Task 6) ----
+
+const VIEW_PATH = "apps/web/content/market-view.ts";
+type Loose = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+// The components are .tsx files with CSS modules: they load through a non-literal specifier so the
+// root type check does not follow them, and a hook stands in for the CSS modules (a class name is its key).
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith(".css")) return { format: "module", shortCircuit: true, source: "export default new Proxy({}, { get: (_t, k) => String(k) });" };
+    return nextLoad(url, context);
+  },
+});
+const load = (path: string): Promise<Loose> => import(pathToFileURL(resolve(path)).href);
+const webRequire = createRequire(pathToFileURL(resolve("apps/web/package.json")).href);
+
+function renderer(): (component: unknown, props: object) => string {
+  const React = webRequire("react");
+  // The root tsconfig has no JSX setting, so tsx compiles the web components with the classic runtime.
+  (globalThis as Loose).React = React;
+  const { renderToStaticMarkup } = webRequire("react-dom/server");
+  return (component, props) => renderToStaticMarkup(React.createElement(component, props));
+}
+
+test("market-view.ts imports neither @blink/schemas nor zod", () => {
+  const source = readFileSync(VIEW_PATH, "utf8");
+  assert.doesNotMatch(source, /@blink\/schemas|["']zod["']/);
+  assert.doesNotMatch(source, /^import .*from ["'][^"']*\/(sample-markets|sample-freshness)/m, "the view type does not depend on the samples");
+});
+
+// Values captured from the helpers before they moved: the samples must give the same results.
+const CAPTURED: Record<string, { lo: number; hi: number; ticks: number[]; label: string; consensus: string }> = {
+  "sample-01": { lo: 40, hi: 70, ticks: [40, 50, 60, 70], consensus: "55,55,55,58.8,58.8,58.8,58.8,62.4", label: "Line chart of the probability of YES from 2026-09-29 to 2026-10-06: consensus moves from 55.0% to 62.4%, with last fill shown. Sources changed (reported) in 2 of 8 windows." },
+  "sample-02": { lo: 30, hi: 50, ticks: [30, 40, 50], consensus: "45,45,43.2,43.2,43.2,41.2,41.2", label: "Line chart of the probability of YES from 2026-09-29 to 2026-10-05: consensus moves from 45.0% to 41.2%, with last fill shown. Sources changed (reported) in 2 of 7 windows." },
+  "sample-03": { lo: 50, hi: 90, ticks: [50, 60, 70, 80, 90], consensus: "69,70.8,70.8,70.8,70.8,70.8,78.1,78.1", label: "Line chart of the probability of YES from 2026-09-17 to 2026-09-24: consensus moves from 69.0% to 78.1%, with last fill shown. Sources changed (reported) in 2 of 8 windows." },
+  "sample-04": { lo: 20, hi: 60, ticks: [20, 30, 40, 50, 60], consensus: "43,43,37.2,37.2,37.2,37.2,37.2,33.5", label: "Line chart of the probability of YES from 2026-09-13 to 2026-09-20: consensus moves from 43.0% to 33.5%, with last fill shown. Sources changed (reported) in 2 of 8 windows." },
+  "sample-05": { lo: 10, hi: 40, ticks: [10, 20, 30, 40], consensus: "23,23,23,18.9,18.9,18.9,18.9,18.9", label: "Line chart of the probability of YES from 2026-09-01 to 2026-09-08: consensus moves from 23.0% to 18.9%, with last fill shown. Sources changed (reported) in 1 of 8 windows." },
+  "sample-06": { lo: 40, hi: 60, ticks: [40, 50, 60], consensus: "50,50,50,50,50,50,50,50", label: "Line chart of the probability of YES from 2026-08-29 to 2026-09-05: consensus moves from 50.0% to 50.0%, with last fill shown. Sources changed (reported) in 0 of 8 windows." },
+};
+
+test("the chart helpers live in market-view.ts, sample-markets.ts re-exports them, and every sample gives the values it gave before", async () => {
+  const view = await load(VIEW_PATH);
+  assert.equal(view.yAxisBounds, yAxisBounds);
+  assert.equal(view.chartAriaLabel, chartAriaLabel);
+  assert.equal(view.consensusForecast, consensusForecast);
+  assert.equal(sampleMarkets.length, Object.keys(CAPTURED).length);
+  for (const m of sampleMarkets) {
+    const expected = CAPTURED[m.id];
+    assert.ok(expected, m.id);
+    assert.deepEqual(view.yAxisBounds(m.windows), { lo: expected.lo, hi: expected.hi, ticks: expected.ticks }, m.id);
+    assert.equal(view.chartAriaLabel(m.windows), expected.label, m.id);
+    assert.equal(m.windows.map(view.consensusForecast).join(","), expected.consensus, m.id);
+  }
+  assert.equal(view.chartAriaLabel([]), "Line chart of consensus and last fill (no data).");
+});
+
+test("no sample id is \"live\": the static segment markets/live/ must not collide with a sample page", () => {
+  for (const m of sampleMarkets) assert.notEqual(m.id, "live");
+});
+
+test("every sample window is keyed by its date", () => {
+  for (const m of sampleMarkets) {
+    assert.equal(new Set(m.windows.map((w) => w.key)).size, m.windows.length, m.id);
+    for (const w of m.windows) assert.equal(w.key, w.date, m.id);
+  }
+});
+
+test("a window with a null consensus leaves a gap in the consensus path and has no point", async () => {
+  const view = await load(VIEW_PATH);
+  const x = (i: number) => i * 10;
+  const y = (v: number) => 100 - v;
+  assert.equal(view.linePath([10, 20, 30], x, y), "M0 90 L10 80 L20 70");
+  assert.equal(view.linePath([10, null, 30, 40], x, y), "M0 90  M20 70 L30 60");
+  assert.equal(view.linePath([null, null], x, y).trim(), "");
+  assert.equal(view.consensusForecast({ consensus: null }), null);
+  // No value at all: the axis does not become NaN.
+  assert.deepEqual(view.yAxisBounds([{ consensus: null, lastFill: null }]), { lo: 0, hi: 100, ticks: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100] });
+
+  const base = findMarket("sample-01")!.windows;
+  const gap = base.map((w, i) => (i === 3 ? { ...w, consensus: null } : w));
+  assert.doesNotMatch(view.chartAriaLabel(gap), /NaN|null/);
+  const render = renderer();
+  const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
+  const html = render(ForecastChart, { windows: gap });
+  const consensusPath = /<path d="([^"]*)"[^>]*stroke="#2148B8"/.exec(html);
+  assert.ok(consensusPath, "the consensus path");
+  assert.equal(consensusPath[1]!.match(/M/g)?.length, 2, "one gap splits the path in two");
+  assert.equal(html.match(/data-testid="chart-point"/g)?.length, base.length - 1, "no point for the empty window");
+  assert.doesNotMatch(html, /NaN/);
+  assert.match(html, /No answers/);
+});
+
+test("the chart lede says sample data only when it is told the data is a sample", async () => {
+  const render = renderer();
+  const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
+  const windows = findMarket("sample-01")!.windows;
+  assert.match(render(ForecastChart, { windows, sample: true }), /at each daily forecast window \(sample data\)\. The axis shows 40–70%\./);
+  assert.doesNotMatch(render(ForecastChart, { windows }), /sample data/);
+  assert.doesNotMatch(render(ForecastChart, { windows, sample: false }), /sample data/);
+});
+
+test("FreshnessLine shows the without-a-readable-note span only when noNote + unfetched > 0", async () => {
+  const render = renderer();
+  const { FreshnessLine } = await load("apps/web/components/markets/FreshnessLine.tsx");
+  const open = sampleMarkets.find((m) => m.state === "OPEN")!;
+  const fresh = sampleFreshness(open)!;
+  const props = (latest: Partial<typeof fresh.latestWindow>) => ({
+    freshness: { ...fresh, latestWindow: { ...fresh.latestWindow, ...latest } },
+    open: true,
+    lastWindow: "2026-10-06",
+    changedSources: 0,
+  });
+  assert.doesNotMatch(render(FreshnessLine, props({})), /without a readable note/);
+  assert.match(render(FreshnessLine, props({ noNote: 1 })), /<span>1 answer without a readable note<\/span>/);
+  assert.match(render(FreshnessLine, props({ unfetched: 1 })), /<span>1 answer without a readable note<\/span>/);
+  assert.match(render(FreshnessLine, props({ noNote: 2, unfetched: 1 })), /<span>3 answers without a readable note<\/span>/);
+  // Samples never show it: every sample answer has a readable note.
+  for (const m of sampleMarkets.filter((s) => s.state === "OPEN")) {
+    const f = sampleFreshness(m)!;
+    assert.equal(f.latestWindow.noNote + f.latestWindow.unfetched, 0, m.id);
+    assert.doesNotMatch(render(FreshnessLine, { freshness: f, open: true, lastWindow: m.windows.at(-1)!.date, changedSources: 0, sample: true }), /without a readable note/);
+  }
+});
+
+test("a change with no snapshot, summary or moves renders no line for them, and a null snapshot still says it is not available", async () => {
+  const render = renderer();
+  const { EvidenceChanges } = await load("apps/web/components/markets/EvidenceChanges.tsx");
+  const bare = {
+    key: "1791200000",
+    date: "2026-10-05",
+    consensus: 60,
+    lastFill: null,
+    forecasters: 2,
+    analysed: 1,
+    carried: 1,
+    firstChecked: 0,
+    changes: [{ source: "https://example.org/a/page", since: "2026-10-04T10:00:00Z", observedAt: "2026-10-05T10:00:00Z" }],
+  };
+  const html = render(EvidenceChanges, { windows: [bare] });
+  assert.match(html, /data-testid="change"/);
+  assert.match(html, /example\.org/);
+  assert.match(html, /changed between 2026-10-04 10:00 UTC and 2026-10-05 10:00 UTC \(reported\)/);
+  assert.doesNotMatch(html, /class="summary"|class="moves"|class="hash"/);
+  assert.doesNotMatch(html, /Snapshot/);
+
+  const withNull = render(EvidenceChanges, { windows: [{ ...bare, changes: [{ ...bare.changes[0], summary: "s", moves: [], snapshot: null }] }] });
+  assert.match(withNull, /Snapshot not available/);
+  const withHash = render(EvidenceChanges, { windows: [{ ...bare, changes: [{ ...bare.changes[0], snapshot: "0xabcd…ef01" }] }], sample: true });
+  assert.match(withHash, /Snapshot hash 0xabcd…ef01 \(sample\)/);
+});
+
+test("two windows on one date with different keys both list their changes", async () => {
+  const render = renderer();
+  const { EvidenceChanges } = await load("apps/web/components/markets/EvidenceChanges.tsx");
+  const change = { source: "https://example.org/a", since: "2026-10-04T10:00:00Z", observedAt: "2026-10-05T10:00:00Z" };
+  const mk = (key: string, observedAt: string) => ({ key, date: "2026-10-05", consensus: 60, lastFill: null, forecasters: 1, analysed: 1, carried: 0, firstChecked: 0, changes: [{ ...change, observedAt }] });
+  const html = render(EvidenceChanges, { windows: [mk("1", "2026-10-05T09:00:00Z"), mk("2", "2026-10-05T12:00:00Z")] });
+  assert.equal(html.match(/data-testid="change"/g)?.length, 2);
+});
+
+test("the ledger rows are built from the view type: a sample row keeps its link, question, mode, forecast and state", async () => {
+  const first = sampleMarkets[0]!;
+  const sm = await load("apps/web/content/sample-markets.ts");
+  assert.deepEqual(sm.sampleRow(first), {
+    id: "sample-01",
+    href: "/markets/sample-01",
+    question: marketQuestion(first),
+    mode: "REPLAY",
+    forecastBps: 6240,
+    state: "Open",
+    updatedAt: "2026-10-06",
+  });
 });
