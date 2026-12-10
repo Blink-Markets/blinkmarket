@@ -193,13 +193,18 @@ test("the four reads use their routes and query strings", async () => {
 test("an id that is not a positive integer makes no request", async () => {
   stubFetch(() => json(freshnessBody()));
   const huge = "9".repeat(79);
-  for (const id of ["", "0", "01", "-1", "1.5", "1e3", " 7", "7 ", "7/../8", "7?x=1", "7#", "abc", "٣", huge]) {
+  const limit = 2n ** 256n;
+  // 2^256 has 78 digits but is not below 2^256; the 78-digit 9s are larger still.
+  for (const id of ["", "0", "01", "-1", "1.5", "1e3", " 7", "7 ", "7/../8", "7?x=1", "7#", "abc", "٣", huge, "9".repeat(78), String(limit)]) {
     assert.equal(isMarketId(id), false, JSON.stringify(id));
     assert.equal((await rejection(getMarket(id))).kind, "NOT_FOUND", JSON.stringify(id));
     assert.equal((await rejection(getFreshness(id))).kind, "NOT_FOUND", JSON.stringify(id));
   }
   assert.equal(isMarketId("1"), true);
-  assert.equal(isMarketId("9".repeat(78)), true);
+  assert.equal(isMarketId(String(limit - 1n)), true, "2^256 - 1 is the largest market id");
+  assert.equal(isMarketId(String(limit)), false, "2^256 is not a market id");
+  await assert.rejects(getFreshnessBatch(["1", String(limit)]), RangeError);
+  await assert.rejects(getFreshnessBatch([String(limit)]), RangeError);
   // The batch refuses an empty list, more than 20 ids, a duplicate and a malformed id, and an unsupported window count.
   const ids = Array.from({ length: 21 }, (_, i) => String(i + 1));
   for (const bad of [[], ids, ["1", "1"], ["1", "x"], ["1", "0"]]) await assert.rejects(getFreshnessBatch(bad), RangeError);
@@ -212,6 +217,30 @@ test("an id that is not a positive integer makes no request", async () => {
   assert.equal(calls.length, 0, "no request was made");
   await getFreshnessBatch(ids.slice(0, 20)).catch(() => undefined);
   assert.equal(calls.length, 1, "20 ids are allowed");
+  await getMarket(String(limit - 1n)).catch(() => undefined);
+  assert.equal(calls.length, 2, "2^256 - 1 is sent");
+});
+
+test("the body of a 404, 429 or 5xx response is cancelled before the error is thrown", async () => {
+  for (const [status, kind] of [
+    [404, "NOT_FOUND"],
+    [429, "RATE_LIMITED"],
+    [500, "SERVER"],
+    [400, "SERVER"],
+  ] as const) {
+    let cancelled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array([1]));
+      },
+      cancel() {
+        cancelled += 1;
+      },
+    });
+    stubFetch(() => new Response(body, { status }));
+    assert.equal((await rejection(getMarket("7"))).kind, kind, String(status));
+    assert.equal(cancelled, 1, `the ${status} body was cancelled`);
+  }
 });
 
 // ---- responses ----
