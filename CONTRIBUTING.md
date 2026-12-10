@@ -24,6 +24,7 @@ Nothing is pushed to `main` directly. Every change, from a person or an agent se
 3. Open the pull request with the [template](.github/pull_request_template.md) filled in: what and why, the linked issue or plan, the areas touched, and the verification commands with their results.
 4. Merge when the `ci-ok` check is green and one reviewer has approved. The merge is a **squash**, and the pull request title becomes the commit subject: imperative, descriptive, with a scoped prefix when history uses one (`contracts:`, `docs:`, `feat(q13):`).
 5. Rebase on `main` to catch up; do not merge `main` into your branch. Force-pushing your own branch is fine; never force-push `main`.
+   Stacked pull requests are the exception. When a branch is based on another task branch, catch up by merging, bottom up: merge `main` into the lowest branch, then each branch into the one above it. Rebasing a stack would rewrite every branch above it. The squash merge keeps these merge commits out of `main`.
 6. Delete the branch after the merge.
 
 CI runs on every pull request, including documentation-only ones. A pull request that touches only planning notes, `AGENTS.md`, this file or the ownership files skips the heavy jobs, and `ci-ok` still reports. The gate is explained at the top of [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
