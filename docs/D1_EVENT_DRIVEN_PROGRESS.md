@@ -415,3 +415,52 @@ Lows recorded, not fixed:
 - The no-link node test only searches the source; the Playwright assertions are the real guard.
 
 The `LIVE`/`REPLAY` tag follows section 2.9. A reviewer may prefer `TESTNET`.
+
+### Task 9: the testnet markets section on `/markets`
+
+**Scope.** `/markets` gains a "Testnet markets" section above the sample ledger, read from the public API in the visitor's browser. It is stacked on Task 8 and, like Task 8, does not merge before gate G1 (the API deployed and checked from the site's origin), because the page calls routes the deployed API may not have yet. It is built against a stubbed API.
+- The page heading is "Markets", with two sections, "Testnet markets" and "Sample markets". The sample ledger keeps its notice ("Sample data · REPLAY only · Companies are fictional") and its rows; its intro no longer says that the page uses static samples, and says that the samples are fixed examples, not API data.
+- `components/markets/LiveMarkets.tsx` (`"use client"`) reads `GET /v1/markets?limit=100` and shows the rows newest first (the route is oldest first by id; OQ19 (a)). When the response has a `next`, a line says that the first 100 markets are shown. A row has the title (the spec's, else "Market N"), the mode tag (`replay` gives REPLAY, else LIVE), the state, the latest consensus, a freshness word and a link to `/markets/live/?id=N`, built only from an id that passes `isMarketId`. A row with an id that does not pass has no link. No address from the API is a link, and no forecaster or spec text is drawn as HTML.
+- Freshness comes from one `GET /v1/markets/freshness` call with `windows` 4, for the open markets among the 20 newest. No call is made when none is open, and no per-market freshness request is made. A batch item with an error, a market that is not open and a market beyond the 20 newest show the row without consensus or freshness. A row with freshness shows the level word, the windows behind, and "N of M answers analysed (reported)"; a market with no answers in the latest windows says so.
+- States: loading; empty ("No testnet markets yet."); an error line with its own message and "Try again" for the list (the messages are those of Task 8, now in `components/markets/read-failure.ts`, shared with the live market page); and a failed batch call, which keeps the rows and says that the forecast freshness could not be read, with "Try again". The sample ledger is unaffected in every state. "Try again" reads the list and the batch again.
+- A response that arrives after the visitor left the page, or after another attempt began, is ignored.
+- Lazy loading: the reader and the mapper (and so zod and the schemas) are loaded with `import()` inside the effect. Nothing on `/markets` imports them statically. The visitor of a sample page, or of `/markets` before the effect runs, does not download that chunk.
+- `lib/api/to-view.ts` gains `toLiveRows`, `idsToRead`, `withFreshness` and `stateNames` (the live market page now takes its state names from there); `content/market-view.ts` gains `LiveRowView` and `LiveRowRead`.
+
+**Decisions beyond the plan.**
+- A failed batch call does not hide the list: the rows are shown without freshness, with a line and "Try again" (the plan names only the item-level error).
+- A chunk that cannot be fetched is shown as `UNREACHABLE`: for the visitor it is the same as an API that cannot be reached.
+- The section has its own row layout and style rather than reusing the sample ledger rows: its columns differ (no Updated column, a freshness column, rows with no data), and the sample rows stay as they were.
+- A market that is not open, or beyond the 20 newest, shows "Not shown" (visually hidden, with a dash) in the consensus and freshness cells.
+- The section's own source line is "Read from the public API · Base Sepolia testnet · Test assets have no value", without a time: the list route carries no `asOf`.
+- Rows have no reveal animation, because they are added after load.
+- `watchErrors` in `tests/browser/helpers.ts` takes `expectedFailures` (URL prefixes): a failed load that a test caused on purpose is not an error; any other console error still is.
+- The existing "a response for an earlier id is ignored" test now waits for hydration before it changes the URL; it failed in two of three full runs without that wait (Next patches `history.pushState` only after the app has mounted).
+- The live market test links are checked with and without the trailing slash, as Next drops it outside the export.
+
+**Red and green.** The node tests (6 new in `tests/web-live-market.test.ts`, and the new files added to the copy test in `tests/web-claims.test.ts` and to the wording test of Task 8) and the browser specs (14 new tests per project in `tests/browser/live-market.spec.ts`, with `listItem`, `marketsPageBody`, `batchItem` and `batchBody` in `tests/browser/live-fixtures.ts`; `routes.spec.ts` stubs `/markets` with six live rows, and the sample click-through test of `market-detail.spec.ts` stubs the list) were written first. Before the change, 8 of the 23 tests in the two node files failed (`view.toLiveRows is not a function`, `ENOENT` on the new component and on `read-failure.ts`, and the old static claim still in the page); the others passed. The browser specs failed in 14 of the 57 tests of the three specs that were run on the Chromium desktop project (13 of the new `/markets` tests and the `/markets` route test: no `live-market-row`, no error line, no empty line); the sample click-through and sample link tests already passed. After the change all of them pass.
+
+**Bundle size.** A build with `pnpm build:pages`; sizes are the script tags in each page's HTML (bytes, raw and gzip level 9):
+
+| Page | Raw | Gzip |
+| --- | --- | --- |
+| `/markets/` before | 578,685 | 177,848 |
+| `/markets/` after | 585,754 | 180,141 |
+| `/markets/sample-01/` (unchanged) | 586,831 | 180,649 |
+| `/markets/live/` | 1,027,846 | 285,630 |
+
+`/markets/` grows by 7,069 bytes raw (2,293 gzipped): the section's own code. The only chunk that holds zod and the schemas (412,164 raw, 98,038 gzipped, with the reader) is in the script tags of `/markets/live/` and not in those of `/markets/`; it is fetched when the section's effect runs.
+
+**Verification.** CI runs the suite with the pinned toolchain; Firefox and WebKit were not run locally.
+- `pnpm check`: 1877 tests pass (6 new); the typechecks, the contract check and the package boundaries pass.
+- `pnpm build` and `pnpm build:pages && node scripts/check-pages-export.mjs` (26 key files and 62 internal URLs in 297 exported files; also with every URL fetched over HTTP) pass.
+- `pnpm test:browsers` on the Chromium desktop and mobile projects: 151 passed and 5 skipped.
+- The browser suite against the export (`scripts/serve-pages.mjs` and `PW_BASE_URL`): 147 passed, 5 skipped and 4 failed. The four are the `footer.spec.ts` cases on `/` and `/docs/concepts` (both projects) that already fail there (see Task 8: the export renders the link with a trailing slash). Nothing else fails; the live section's tests pass against the export, where the links carry the trailing slash.
+- Not run: the contract, chain, PostgreSQL and service rows (this task touches only web files and tests); CI covers them. A check against the deployed API is gate G1.
+
+**Review.** Review 1 asked for one fix, now made: in a live row, the head row is `aria-hidden` and hidden below 1024 px, so the consensus and freshness values had no column label for screen-reader users or on narrow screens. Each value now starts with a visually hidden label ("Consensus, YES: ", "Freshness: ", and the same for the mode tag and the state cell); the browser test of the `/markets` rows asserts the labels (it failed before the change). The review also confirmed that the zod chunk is not in the initial scripts of `/markets/`. The page's eyebrow changed from "Markets" to "Read-only". These Lows are recorded and not fixed:
+- The NOT_FOUND message on the list reads "did not return forecast windows for this market", which is odd on a list page and before the API gate.
+- A list of unusually large specs could exceed the reader's 1 MiB body cap and show INVALID.
+- The prerendered loading line is indexed text.
+- Focus is lost when the Try again button unmounts.
+- The live and sample ledgers' columns do not line up.

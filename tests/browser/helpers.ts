@@ -27,11 +27,20 @@ export async function scrollThrough(page: Page): Promise<void> {
   });
 }
 
-export function watchErrors(page: Page): string[] {
+/**
+ * Collects page errors and console errors. A request the test made fail on purpose (a stubbed network
+ * failure) makes the browser log "Failed to load resource"; `expectedFailures` lists URL prefixes whose
+ * failed load is expected and not an error. Any other console error is still reported.
+ */
+export function watchErrors(page: Page, options: { expectedFailures?: readonly string[] } = {}): string[] {
+  const expected = options.expectedFailures ?? [];
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(`console.error: ${m.text()}`);
+    if (m.type() !== "error") return;
+    const url = m.location().url;
+    if (/^Failed to load resource/.test(m.text()) && expected.some((prefix) => url.startsWith(prefix))) return;
+    errors.push(`console.error: ${m.text()}`);
   });
   return errors;
 }

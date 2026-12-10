@@ -4,11 +4,12 @@ import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { formatUnixUtc, type WindowView } from "../../content/market-view";
-import { ReaderError, getFreshness, getMarket, isMarketId, type ReaderErrorKind } from "../../lib/api/reader.ts";
-import { toWindowViews } from "../../lib/api/to-view.ts";
+import { ReaderError, getFreshness, getMarket, isMarketId } from "../../lib/api/reader.ts";
+import { stateNames, toWindowViews } from "../../lib/api/to-view.ts";
 import { EvidenceChanges } from "./EvidenceChanges";
 import { ForecastChart } from "./ForecastChart";
 import { FreshnessLine } from "./FreshnessLine";
+import { failureMessage, type Failure } from "./read-failure.ts";
 import styles from "./LiveMarket.module.css";
 
 // A market read from the public API in the visitor's browser: the market, its spec and its closed
@@ -19,7 +20,6 @@ import styles from "./LiveMarket.module.css";
 type Market = Awaited<ReturnType<typeof getMarket>>;
 type Freshness = Awaited<ReturnType<typeof getFreshness>>;
 
-type Failure = { kind: ReaderErrorKind; retryAfterSeconds?: number | undefined };
 type Loaded =
   | { phase: "notFound" }
   | ({ phase: "error" } & Failure)
@@ -42,32 +42,6 @@ async function load(id: string): Promise<Loaded> {
     ? { phase: "ready", market: market.value, freshness: freshness.value, freshnessFailure: null }
     : { phase: "ready", market: market.value, freshness: null, freshnessFailure: failure(freshness.reason) };
 }
-
-function message({ kind, retryAfterSeconds }: Failure): string {
-  switch (kind) {
-    case "UNREACHABLE":
-      return "The API could not be reached.";
-    case "RATE_LIMITED":
-      return retryAfterSeconds === undefined
-        ? "The API is busy; try again shortly."
-        : `The API is busy; try again in ${retryAfterSeconds} ${retryAfterSeconds === 1 ? "second" : "seconds"}.`;
-    case "NOT_FOUND":
-      return "The API did not return forecast windows for this market.";
-    case "SERVER":
-      return "The API returned an error.";
-    case "INVALID":
-      return "The API returned a response this page could not read.";
-  }
-}
-
-const stateNames: Record<Market["market"]["state"], string> = {
-  PENDING: "Pending",
-  OPEN: "Open",
-  PROPOSED: "Proposed",
-  DISPUTED: "Disputed",
-  FINAL: "Final",
-  CANCELLED: "Cancelled",
-};
 
 const time = (seconds: number) => formatUnixUtc(seconds) ?? "Not available";
 const pct = (v: number) => `${v.toFixed(1)}%`;
@@ -136,7 +110,7 @@ export function LiveMarket() {
         <Crumb id={id} />
         <h1 className={styles.title}>Testnet market {id}</h1>
         <div className={styles.error} data-testid="live-error" data-kind={loaded.kind}>
-          <p>{message(loaded)}</p>
+          <p>{failureMessage(loaded)}</p>
           <button className={styles.button} type="button" data-testid="live-retry" onClick={retry}>Try again</button>
         </div>
       </div>
@@ -246,7 +220,7 @@ function Ready({ id, market, freshness, freshnessFailure, retry }: {
         <section className={`${styles.section} ${styles.first}`} aria-labelledby="fc-h">
           <h2 id="fc-h" className={styles.h2}>Forecast history</h2>
           <div className={styles.error} data-testid="live-freshness-error" data-kind={freshnessFailure.kind}>
-            <p>This page could not read the forecast windows. {message(freshnessFailure)}</p>
+            <p>This page could not read the forecast windows. {failureMessage(freshnessFailure)}</p>
             <button className={styles.button} type="button" data-testid="live-retry" onClick={retry}>Try again</button>
           </div>
         </section>
