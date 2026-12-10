@@ -562,3 +562,25 @@ test("API_TRUSTED_PROXIES is required and must name private or loopback proxies"
     }
   }
 });
+
+test("an invalid API_CORS_ORIGINS fails preflight; an absent one passes", async () => {
+  for (const value of [
+    "*",
+    "https://blinkmarket.xyz/",
+    "http://blinkmarket.xyz",
+    "https://blinkmarket.xyz,https://blinkmarket.xyz",
+  ]) {
+    const { status, output } = await preflightWith({ API_CORS_ORIGINS: value });
+    assert.notEqual(status, 0, value);
+    assertCode(output, "PREFLIGHT_API_CORS_ORIGINS");
+  }
+  for (const overrides of [
+    {},
+    { API_CORS_ORIGINS: "" },
+    { API_CORS_ORIGINS: "https://blinkmarket.xyz" },
+    { API_CORS_ORIGINS: "https://blinkmarket.xyz,http://localhost:3000" },
+  ] as Record<string, string>[]) {
+    const { status, output } = await preflightWith(overrides);
+    assert.equal(status, 0, JSON.stringify(overrides) + output);
+  }
+});
