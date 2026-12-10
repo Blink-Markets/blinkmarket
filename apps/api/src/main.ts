@@ -168,6 +168,17 @@ try {
                           anchor: generation.shared.anchor,
                         },
                         content: contentStore!,
+                        freshness: {
+                          // One structured line per failed note read: the market, the hash and the
+                          // error's name and message. The response stays without detail.
+                          onContentError: (failure) =>
+                            console.error(
+                              JSON.stringify({
+                                event: "FRESHNESS_CONTENT_READ_FAILED",
+                                ...failure,
+                              }),
+                            ),
+                        },
                       }),
                     ]
                   : []),
