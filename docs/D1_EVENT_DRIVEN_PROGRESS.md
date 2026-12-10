@@ -370,12 +370,13 @@ Low findings, recorded and not fixed:
 - Not run: the contract, chain, PostgreSQL and service rows (this task touches only web files and a test); CI covers them.
 
 **Review.** Review 1 asked for two fixes, both made with a test written first: (1) `toWindowViews` keeps only evidence entries whose url is an https URL (a `javascript:` url, an `http:` url and a junk string are dropped), without counting them in `changesOmitted`; (2) the mapper no longer throws on an out-of-range unix time (a test with `1e12`, `1e16` and the largest safe integer). Lows recorded, not fixed:
-- The body of a 404, 429 or 5xx response is not cancelled.
 - `readJson` takes no caller signal, so Task 8's components must ignore stale responses themselves.
 - A 404 from an API without the freshness route reads as "market not found", so Task 8 should not treat a freshness `NOT_FOUND` as authoritative when the market exists.
 - The test that pins the `lib/api` file list breaks when Task 8 adds a file.
 - The timeout test does not check that a success clears the timer.
 - The final `web-no-wallet` assertion is weak.
+
+A later CodeRabbit review found that an id of 2^256 or more was sent, and that error bodies were not cancelled; both fixed.
 
 On the bundle size (risk R3), the review said the reader's chunk would shrink with `"sideEffects": false` in `packages/schemas/package.json`, or with subpath exports that point at real `.ts` files. That is a separate small change, to make before or in Task 8 and to verify with `pnpm build:services` and `pnpm test:service-build`, because the services bundle that package too.
 

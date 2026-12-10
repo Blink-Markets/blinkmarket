@@ -36,7 +36,7 @@ export class ReaderError extends Error {
 
 /** A market id as the contracts number them: a positive integer below 2^256 (at most 78 digits). */
 export function isMarketId(value: string): boolean {
-  return /^[1-9][0-9]{0,77}$/.test(value);
+  return /^[1-9][0-9]{0,77}$/.test(value) && BigInt(value) < 2n ** 256n;
 }
 
 function retryAfter(response: Response): number | undefined {
@@ -90,9 +90,17 @@ export async function readJson<T>(path: string, schema: Schema<T>): Promise<T> {
         redirect: "error",
         signal: controller.signal,
       });
-      if (response.status === 404) throw new ReaderError("NOT_FOUND");
-      if (response.status === 429) throw new ReaderError("RATE_LIMITED", { retryAfterSeconds: retryAfter(response) });
-      if (!response.ok) throw new ReaderError("SERVER");
+      if (response.status === 404 || response.status === 429 || !response.ok) {
+        // The body is never read, so release the connection before the error is thrown.
+        const error =
+          response.status === 404
+            ? new ReaderError("NOT_FOUND")
+            : response.status === 429
+              ? new ReaderError("RATE_LIMITED", { retryAfterSeconds: retryAfter(response) })
+              : new ReaderError("SERVER");
+        await response.body?.cancel().catch(() => undefined);
+        throw error;
+      }
       text = await readBody(response);
     } catch (error) {
       if (error instanceof ReaderError) throw error;
