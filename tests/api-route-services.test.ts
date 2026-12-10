@@ -523,6 +523,30 @@ test("public reads are rate limited per IP; other routes are not", async () => {
   }
 });
 
+test("the freshness route is limited by the public read bucket", async () => {
+  let clock = 0;
+  const { service } = fakeService(["/v1/markets/:id/freshness"]);
+  const app = buildApi({
+    services: [service],
+    publicReadLimit: { capacity: 3, refillPerSecond: 1, now: () => clock },
+  });
+  const get = (url: string, remoteAddress = "10.0.0.1") =>
+    app.inject({ method: "GET", url, remoteAddress });
+  try {
+    for (let i = 0; i < 3; ++i)
+      assert.equal((await get("/v1/markets/1/freshness")).statusCode, 200, "request " + i);
+    const limited = await get("/v1/markets/1/freshness?windows=5");
+    assert.equal(limited.statusCode, 429);
+    assert.equal(limited.json().code, "RATE_LIMITED");
+    assert.equal(limited.headers["retry-after"], "1");
+    assert.equal(limited.headers["cache-control"], "no-store");
+    // The bucket is the client's, not the market's: another client is unaffected.
+    assert.equal((await get("/v1/markets/1/freshness", "10.0.0.2")).statusCode, 200);
+  } finally {
+    await app.close();
+  }
+});
+
 test("token bucket: refill, Retry-After, burst cap and bounded memory", () => {
   let clock = 0;
   const bucket = createTokenBucket({

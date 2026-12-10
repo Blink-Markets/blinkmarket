@@ -14,7 +14,7 @@ const address = `0x${"ab".repeat(20)}`;
 const hash = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
 const index = { headBlock: 100, indexedBlock: 100, lagSeconds: 0, stale: false };
 
-export function marketBody(overrides: { spec?: unknown; state?: string; replay?: boolean; id?: string; title?: string } = {}) {
+export function marketBody(overrides: { spec?: unknown; state?: string; replay?: boolean; id?: string; title?: string; closeAt?: number } = {}) {
   return {
     market: {
       marketId: overrides.id ?? MARKET_ID,
@@ -26,7 +26,7 @@ export function marketBody(overrides: { spec?: unknown; state?: string; replay?:
       specUri: "ipfs://spec",
       replay: overrides.replay ?? false,
       openAt: FIRST_DEADLINE - 7 * DAY,
-      closeAt: FIRST_DEADLINE + 14 * DAY,
+      closeAt: overrides.closeAt ?? FIRST_DEADLINE + 14 * DAY,
       proposalDeadline: FIRST_DEADLINE + 21 * DAY,
       hardDeadline: FIRST_DEADLINE + 24 * DAY,
       maxPairs: "1000",

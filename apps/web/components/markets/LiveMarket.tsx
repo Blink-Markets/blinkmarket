@@ -145,7 +145,9 @@ function Ready({ id, market, freshness, freshnessFailure, retry }: {
   const latest = windows.at(-1);
   const answered = [...windows].reverse().find((w) => w.consensus !== null);
   const consensus = answered?.consensus ?? null;
-  const open = m.state === "OPEN";
+  // A market stays OPEN after closeAt until a proposal arrives, but forecasting ends at close: the
+  // freshness level shows only while the state is OPEN and the API's clock (unix seconds) is before closeAt.
+  const open = m.state === "OPEN" && freshness !== null && freshness.asOf < m.closeAt;
   const asOf = freshness === null ? null : formatUnixUtc(freshness.asOf);
   const code = spec.ok ? null : reasonCode(spec.error);
   const sources = spec.ok ? spec.spec.sources.map(addressText).filter((s) => s !== "") : [];

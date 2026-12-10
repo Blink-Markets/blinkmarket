@@ -219,6 +219,20 @@ test("a market that is not open shows that forecasting ended, with no level", as
   await expect(page.getByTestId("freshness-level")).toHaveCount(0);
 });
 
+test("a market still OPEN after its close time shows that forecasting ended, with no level, and keeps the API state", async ({ page }) => {
+  // The freshness response is read at asOf = last window + 300 s; the market closed before that.
+  const closeAt = FIRST_DEADLINE + 3 * DAY - 60;
+  await stubApi(page, {
+    "/v1/markets/7": { body: marketBody({ state: "OPEN", closeAt }) },
+    "/v1/markets/7/freshness": { body: freshnessBody() },
+  });
+  await page.goto(live("7"));
+  await expect(page.getByTestId("freshness-line")).toContainText("Forecasting ended at close; last window 2026-12-04");
+  await expect(page.getByTestId("freshness-level")).toHaveCount(0);
+  // The state label is the API's: the market is still OPEN until a proposal arrives.
+  await expect(page.locator("main")).toContainText("Open");
+});
+
 test.describe("without scripting", () => {
   test.use({ javaScriptEnabled: false });
   test("the pre-built page shows its heading and says the data needs scripting", async ({ page }) => {
