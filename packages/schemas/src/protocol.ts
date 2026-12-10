@@ -128,8 +128,9 @@ export const ProtocolDispute = z.object({
   currentRound: z.number(),
   appealRound: z.number(),
   settled: z.boolean(),
+  /** The hard deadline passed before any round decided the dispute. False when a decided round was finalized, even at the deadline. */
   timedOut: z.boolean(),
-  /** The final round's leading choice; null while open and after a timeout. */
+  /** The latest decided round's leading choice, once the dispute is settled; null while open and when `timedOut`. */
   finalChoice: Choice.nullable(),
 });
 export type ProtocolDispute = z.infer<typeof ProtocolDispute>;
@@ -164,7 +165,7 @@ export const ProtocolVote = z.object({
   /** null until the VoteRevealed event. */
   choice: Choice.nullable(),
   settled: z.boolean(),
-  /** Juror tokens slashed by VoteSettled events. */
+  /** Juror tokens slashed by VoteSettled events: into the juror pool, or to the treasury for a vote the hard deadline cut off. */
   slashed: Uint,
   /** Juror tokens rewarded by VoteSettled events. */
   reward: Uint,

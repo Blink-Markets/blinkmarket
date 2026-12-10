@@ -202,9 +202,16 @@ export function protocolLogReader(
           c.restarted !== r.restarted
         )
           return false;
-        // The final choice is the settled final round's leading choice.
-        if (d.settled && !d.timedOut && d.finalChoice !== r.leadingChoice)
-          return false;
+        // The final choice is the leading choice of the latest decided round. That is the current round, unless
+        // the hard deadline finalized the dispute while a later appeal round was still unsettled.
+        if (d.settled && !d.timedOut) {
+          let decided;
+          for (let i = d.currentRound; i >= 0 && !decided; i--) {
+            const round = p.rounds.get(`${d.disputeId}:${i}`);
+            if (round?.settled && !round.restarted) decided = round;
+          }
+          if (!decided || d.finalChoice !== decided.leadingChoice) return false;
+        }
         if (d.kind !== "RESULT" || !d.settled || d.timedOut) return true;
         const proposal = p.proposals.get(d.marketId);
         if (!proposal) return false;

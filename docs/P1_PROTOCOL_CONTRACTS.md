@@ -223,7 +223,7 @@ A solc comparison of the complete `BlinkMarkets` ABI and storage layout before a
 
 This round completes only P2 Task 13. It did not run the full `pnpm check`, off-chain integration or a deployment drill. The independent task review approved it, and it merged to main as `3010c40`, where all 255 contract tests pass.
 
-2026-12-08 dispute timeout addendum (issue 28, finding 1): `finalizeTimeout` no longer treats the challenger side as the loser. Scope done in this slice:
+2026-12-08 dispute timeout addendum (issue 28, finding 2): `finalizeTimeout` no longer treats the challenger side as the loser. Scope done in this slice:
 - `finalizeTimeout` returns every bond of an open dispute (proposer, challenger and every appellant, for result and creation disputes), unlocks the roles as before and sends nothing to the jurors. `TimeoutFinalized` keeps its signature, with `forfeitedBonds` always 0, so the ABI, the log reader and the domain reducer are unchanged.
 - `settleVote` on a timed-out dispute slashes a vote that was never revealed at `nonRevealSlashBps`, to the treasury (read through `registry.addresses().treasury`). A revealed vote is not slashed. The `Pool` accounting is untouched, and each vote is settled once (`AlreadySettled`).
 - The stylised resolution in `packages/mechanism-model` follows the contract by default and keeps the p2-alpha-1 timeout rules behind `P2_ALPHA_1_TIMEOUT_RULES`, which the Q13 harness still applies. The Q13 rows T-29, T-45, T-46 and T-47 are not yet re-run on the new rules (see `docs/Q13_SIMULATION_PROGRESS.md`).

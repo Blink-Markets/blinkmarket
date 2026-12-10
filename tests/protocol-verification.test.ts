@@ -291,3 +291,130 @@ test("slow verification cannot refresh the age of an old head observation and an
     }
   }
 });
+
+test("a dispute finalized at the hard deadline agrees with the chain while its appeal round is unsettled", async () => {
+  const manifest = protocolManifest();
+  const juror = address(7),
+    proposer = address(5),
+    challenger = address(6);
+  const hash = "0x" + "b".repeat(64);
+  let logIndex = 0;
+  const event = (
+    name: string,
+    args: Record<string, string | boolean>,
+    contract: "MARKETS" | "RESOLUTION" = "RESOLUTION",
+  ) => ({
+    contract,
+    emitter: address(99),
+    name,
+    args,
+    blockNumber: 100n,
+    blockHash: hash,
+    blockTimestamp: 1000n,
+    txHash: hash,
+    txIndex: 0,
+    logIndex: logIndex++,
+  });
+  // Round 0 decides NO, the proposer appeals, and the timeout finalizes round 0's choice.
+  const events = [
+    event(
+      "MarketCreated",
+      {
+        marketId: "1",
+        creator: address(1),
+        specHash: hash,
+        specURI: "ipfs://spec",
+        templateId: hash,
+        cls: "0",
+        replay: true,
+        openAt: "1000",
+        closeAt: "2000",
+        proposalDeadline: "3000",
+        hardDeadline: "4000",
+        maxPairs: "100",
+        creationBond: "1000000",
+      },
+      "MARKETS",
+    ),
+    event("Proposed", {
+      id: "1",
+      proposer,
+      outcome: "0",
+      bond: "5000000",
+      challengeEnd: "2160",
+      evidenceHash: hash,
+      evidenceURI: "ipfs://evidence",
+    }),
+    event("DisputeOpened", {
+      disputeId: "1",
+      marketId: "1",
+      challenger,
+      kind: "1",
+      bond: "5000000",
+      ground: "0",
+      evidenceHash: hash,
+    }),
+    event("VoteCommitted", { disputeId: "1", round: "0", juror, weight: "100" }),
+    event("VoteRevealed", { disputeId: "1", round: "0", juror, choice: "1" }),
+    event("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "1100" }),
+    event("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: proposer, bond: "10000000" }),
+    event("DisputeFinalized", { disputeId: "1", choice: "1" }),
+  ];
+  const p = foldProtocolEvents(events, presets.alpha);
+  assert.equal(p.disputes.get("1")?.finalChoice, 1);
+  const open = p.rounds.get("1:1")!;
+  assert.equal(open.settled, false);
+  const client = {
+    getBlock: async () => ({
+      number: 100n,
+      hash,
+      parentHash: hash,
+      timestamp: 5000n,
+    }),
+    request: async ({ params }: any) => {
+      const abi = protocolAbi.resolution as unknown as Abi;
+      const { functionName: fn } = decodeFunctionData({ abi, data: params[0].data });
+      const result =
+        fn === "proposerOf"
+          ? proposer
+          : fn === "proposedOutcome"
+            ? 0
+            : fn === "bountyWinner"
+              ? challenger
+              : [
+                  {
+                    marketId: 1n,
+                    challenger,
+                    bond: 0n,
+                    kind: 1,
+                    ground: 0,
+                    evidenceHash: hash,
+                    settled: true,
+                    timedOut: false,
+                    currentRound: 1n,
+                    appealRound: 1,
+                    lastBond: 10000000n,
+                  },
+                  {
+                    ...open,
+                    snapshotAt: BigInt(open.snapshotAt),
+                    commitEnd: BigInt(open.commitEnd),
+                    revealEnd: BigInt(open.revealEnd),
+                    appealEnd: BigInt(open.appealEnd),
+                    committedWeight: 0n,
+                    revealedWeight: [0n, 0n, 0n],
+                    committers: 0n,
+                    revealers: 0n,
+                    revealersByChoice: [0n, 0n, 0n],
+                  },
+                ];
+      return encodeFunctionResult({ abi, functionName: fn, result } as any);
+    },
+  } as unknown as PublicClient;
+  const reader = protocolLogReader(client, manifest);
+  const resolutionEvents = events.filter((e) => e.contract === "RESOLUTION");
+  assert.equal(await reader.agrees(hash, p, resolutionEvents), true);
+  // A final choice that no decided round led with is still rejected.
+  p.disputes.get("1")!.finalChoice = 0;
+  assert.equal(await reader.agrees(hash, p, resolutionEvents), false);
+});

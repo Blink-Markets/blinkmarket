@@ -463,6 +463,54 @@ test("a vote has no choice before its reveal and a timeout settles the dispute",
   );
 });
 
+test("a timeout after a decided round projects as a finalized dispute, and its abandoned votes settle", () => {
+  const p = foldProtocolEvents(
+    [
+      ...base(),
+      ...proposed("0").map((e) => at(2100, e)),
+      ...dispute().map((e) => at(2110, e)),
+      at(2120, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
+      at(2150, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "1" })),
+      at(2180, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "2205" })),
+      at(2190, res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000" })),
+      at(2195, res("VoteCommitted", { disputeId: "1", round: "1", juror: a(8), weight: "50" })),
+      at(4000, event("MarketFinalized", { marketId: "1", outcome: "1" })),
+      at(4000, res("DisputeFinalized", { disputeId: "1", choice: "1" })),
+      // The round the deadline cut off: its withheld reveal is slashed to the treasury.
+      at(4010, res("VoteSettled", { disputeId: "1", round: "1", juror: a(8), slash: "5", reward: "0" })),
+    ],
+    alpha,
+  );
+  const d = p.disputes.get("1")!;
+  assert.deepEqual([d.settled, d.timedOut, d.finalChoice, d.currentRound], [true, false, 1, 1]);
+  assert.equal(p.rounds.get("1:1")?.settled, false);
+  assert.equal(p.votes.get(`1:1:${a(8)}`)?.slashed, "5");
+  assert.equal(p.markets.get("1")?.finalOutcome, "NO");
+});
+
+test("a rejected creation challenge finalized at the timeout reopens the market and ends it INVALID", () => {
+  const p = foldProtocolEvents(
+    [
+      created(),
+      event("CreationChallenged", { marketId: "1" }),
+      at(1010, res("DisputeOpened", { disputeId: "1", marketId: "1", challenger: a(6), kind: "0", bond: "5000000", ground: "0", evidenceHash: h(12) })),
+      at(1040, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
+      at(1070, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "0" })),
+      at(1100, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "0", appealEnd: "1125" })),
+      at(4000, event("MarketOpened", { marketId: "1", openAt: "4000" })),
+      at(4000, event("CreationResolved", { marketId: "1", upheld: false, challenger: a(6), bond: "0", jurorCut: "0" })),
+      at(4000, res("DisputeFinalized", { disputeId: "1", choice: "0" })),
+      at(4000, event("MarketFinalized", { marketId: "1", outcome: "2" })),
+      at(4000, res("TimeoutFinalized", { id: "1", returnedBond: "0", forfeitedBonds: "0" })),
+    ],
+    alpha,
+  );
+  const d = p.disputes.get("1")!;
+  assert.deepEqual([d.settled, d.timedOut, d.finalChoice], [true, false, 0]);
+  const m = p.markets.get("1")!;
+  assert.deepEqual([m.state, m.finalOutcome, m.creationChallenged], ["FINAL", "INVALID", false]);
+});
+
 test("round credit threshold follows the finalized-market phase-in", () => {
   const opened = foldProtocolEvents(
     [...base(), ...proposed("0"), ...dispute()],

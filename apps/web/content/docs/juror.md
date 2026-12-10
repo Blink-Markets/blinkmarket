@@ -41,7 +41,7 @@ Jurors decide disputes. When a market's creation or a proposed result is challen
 
 - **Slashing.** A commitment you do not reveal is slashed by `nonRevealSlashBps` of the vote's weight. A revealed vote that differs from the final outcome is slashed by `incoherentSlashBps`. A lost salt is a missed reveal, which is why the salt is saved before the commit is sent.
 - **Locked stake.** Stake with an open vote cannot be withdrawn until the vote is settled.
-- **Quorum.** A round whose committed weight is below the quorum (`quorumBps` of the snapshot's total stake for the level), or that ties, is restarted and its committers are not paid for it. A round that misses quorum is never directly INVALID, but restarts can repeat until `hardDeadline`, and a dispute still open then ends INVALID through `finalizeTimeout`. Every bond is returned in that case, and nothing is paid to jurors. A commitment that is never revealed is slashed by `nonRevealSlashBps` even then, and the slashed stake goes to the treasury; a vote that was revealed is not slashed, because no final choice exists to judge it against.
+- **Quorum.** A round whose committed weight is below the quorum (`quorumBps` of the snapshot's total stake for the level), or that ties, is restarted and its committers are not paid for it. A round that misses quorum is never directly INVALID, so delay does not push a market to INVALID.
 - **Token value.** On this testnet the security check values BlinkToken at a fixed test price. See [Trust](/docs/trust).
 - **Herding and bribery.** Commit and reveal discourage copying, but bribes outside the protocol are not preventable by it.
 - **Gas** is yours, in test ETH.

@@ -133,8 +133,6 @@ error NoWeight()
 error InvalidVote()
 ```
 
-`TimeoutFinalized.returnedBond` is the total of every bond returned to its poster. `forfeitedBonds` is always `0`: a timeout judges nobody, so no bond is forfeited and none goes to the jurors. The field stays in the event so that the ABI does not change.
-
 ## BlinkFaucet
 
 Address: `shared.faucet` of `GET /v1/deployment`. The testnet self-service faucet for bUSD and BlinkToken.

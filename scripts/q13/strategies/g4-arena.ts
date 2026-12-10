@@ -386,7 +386,7 @@ export function concludeDispute(world: SecurityWorld, marketId: bigint, disputeI
   const at = world.termsOf(marketId).hardDeadline;
   world.at(at);
   const timedOut = world.resolution.finalizeTimeout({ marketId, now: at });
-  return { outcome: "INVALID", forfeited: timedOut.forfeited, at };
+  return { outcome: timedOut.outcome, forfeited: timedOut.forfeited, at };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
