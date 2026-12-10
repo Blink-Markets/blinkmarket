@@ -103,6 +103,7 @@ try {
     pool && identity
       ? {
           trustedProxies: config.trustedProxies,
+          corsOrigins: config.corsOrigins,
           ...(health ? { health } : {}),
           assertReady: () => assertProductionClock(pool, false),
           identity,
@@ -168,6 +169,17 @@ try {
                           anchor: generation.shared.anchor,
                         },
                         content: contentStore!,
+                        freshness: {
+                          // One structured line per failed note read: the market, the hash and the
+                          // error's name and message. The response stays without detail.
+                          onContentError: (failure) =>
+                            console.error(
+                              JSON.stringify({
+                                event: "FRESHNESS_CONTENT_READ_FAILED",
+                                ...failure,
+                              }),
+                            ),
+                        },
                       }),
                     ]
                   : []),
@@ -189,7 +201,10 @@ try {
               }
             : {}),
         }
-      : { trustedProxies: config.trustedProxies },
+      : {
+          trustedProxies: config.trustedProxies,
+          corsOrigins: config.corsOrigins,
+        },
   );
   if (pool)
     app.addHook("onClose", async () => {
