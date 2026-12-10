@@ -28,9 +28,22 @@ export async function scrollThrough(page: Page): Promise<void> {
 }
 
 /**
+ * Whether a console error is the browser's report of a request that failed on purpose, to a URL under one of
+ * the `expected` prefixes. Chromium and WebKit log "Failed to load resource" with the request URL as the
+ * message location. Firefox logs a CORS error that names the URL in its text and gives the reason "CORS request
+ * did not succeed" (the request never got a response); a CORS rejection of a real response has another reason.
+ */
+function isExpectedFailure(text: string, url: string, expected: readonly string[]): boolean {
+  if (/^Failed to load resource/.test(text) && expected.some((prefix) => url.startsWith(prefix))) return true;
+  const firefox = /^\[JavaScript Error: "Cross-Origin Request Blocked: .*? at (\S+?)\. \(Reason: CORS request did not succeed\)\./.exec(text);
+  return firefox !== null && expected.some((prefix) => firefox[1]!.startsWith(prefix));
+}
+
+/**
  * Collects page errors and console errors. A request the test made fail on purpose (a stubbed network
- * failure) makes the browser log "Failed to load resource"; `expectedFailures` lists URL prefixes whose
- * failed load is expected and not an error. Any other console error is still reported.
+ * failure) makes the browser log an error about the failed load; `expectedFailures` lists URL prefixes whose
+ * failed load is expected and not an error (see isExpectedFailure for each engine's wording). Any other console
+ * error is still reported.
  */
 export function watchErrors(page: Page, options: { expectedFailures?: readonly string[] } = {}): string[] {
   const expected = options.expectedFailures ?? [];
@@ -38,8 +51,7 @@ export function watchErrors(page: Page, options: { expectedFailures?: readonly s
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
     if (m.type() !== "error") return;
-    const url = m.location().url;
-    if (/^Failed to load resource/.test(m.text()) && expected.some((prefix) => url.startsWith(prefix))) return;
+    if (isExpectedFailure(m.text(), m.location().url, expected)) return;
     errors.push(`console.error: ${m.text()}`);
   });
   return errors;
