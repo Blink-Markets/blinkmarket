@@ -278,7 +278,7 @@ This stage follows `docs/superpowers/plans/2026-12-08-direction-1-live-freshness
 
 **Red and green.** The three test files were written first and seen failing for the right reason: the schema test failed at load (`ERR_MODULE_NOT_FOUND` for `freshness.ts`), and the store and content tests failed with `store.latestClosedWindows is not a function`, `store.closedAnswerRows is not a function` and `content.getUpTo is not a function` (the existing tests in the same files still passed). After the change: `tests/freshness-schema.test.ts` 13 of 13, and the 6 tests of `tests/postgres/forecast-freshness.test.ts` plus the 2 added to `tests/postgres/content-suggestions.test.ts` all pass, against real PostgreSQL as the API runtime login. No index was needed.
 
-**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+**Verification.** CI runs the suite with the pinned toolchain.
 - `pnpm check`: 1836 tests pass, and the typechecks, the contract check and the package boundaries pass.
 - `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
 - `pnpm test:postgres`: 45 of 45 pass (PostgreSQL 17.6, the CI version). `pnpm drill:restore:test`: 1 of 1 passes.
@@ -307,7 +307,7 @@ This stage follows `docs/superpowers/plans/2026-12-08-direction-1-live-freshness
 - The plan's worst-case response test (60 windows of 400 distinct 2,048-character sources) cannot be built from valid notes, because a note holds at most 64 KiB. The schema-level worst case stays pinned in `tests/freshness-schema.test.ts`. The route test builds the widest response that notes inside the budget allow (long urls of `"` and of 4-byte characters, 5 forecasters, 60 windows) and checks it is below 1 MiB and parses with the schema.
 - The batch route does not exist yet, so the pooled-deadline test runs through the reader's test-only notes-per-deadline option (5) on the single route.
 
-**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+**Verification.** CI runs the suite with the pinned toolchain.
 - `pnpm check`: 1866 tests pass, and the typechecks, the contract check and the package boundaries pass.
 - `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
 - `pnpm test:postgres`: 45 of 45 pass. `pnpm drill:restore:test`: 1 of 1 passes.
@@ -324,6 +324,20 @@ Low findings, recorded and not fixed:
 - The red run failed mostly at module load.
 - Any `getUpTo` error, including a hash mismatch, is 503 `retryable: false`, so one damaged object blocks that market's freshness until it is repaired.
 - One line is over 100 columns, at the window sort.
+
+### Review follow-ups (teammate reviews of Tasks 1 and 2)
+
+**Scope.** Three small changes; no route, schema, migration or contract change.
+1. A failed note read leaves a trace. `createFreshnessReader` takes an optional `onContentError` hook in its options (and so does `createForecastService`, through its `freshness` option). It is called once for each `ContentStore.getUpTo` that throws, with the market id, the content hash and the error's name and message, and never with note bytes. The default does nothing, so the tests and the other callers of `createForecastService` are unchanged. `apps/api/src/main.ts` writes it as one JSON line, `FRESHNESS_CONTENT_READ_FAILED`. The response is unchanged: 503 `CONTENT_UNAVAILABLE`, `retryable: false`, no detail. A hook that throws is ignored.
+2. `docs/DEPLOYMENT_RUNBOOK.md` step 8 named `BLINK_API_MODE=trading`, a retired mode. It now names `markets`, the mode the API accepts and preflight requires. No other `trading` mode reference was found in the runbook or in `deployments/`.
+3. The two live-freshness verification entries (Tasks 1 and 2) now read "CI runs the suite with the pinned toolchain." Their results and scope are unchanged.
+
+**Red and green.** The new test in `tests/market-freshness.test.ts` was written first and failed with 0 reports where 1 was expected. After the change all 31 tests of the file pass; the second new test pins that a hook that throws does not change the response.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. Lows recorded, not fixed:
+- A filesystem error message can include a storage path in the log line. It is not a secret, and a hash mismatch carries none.
+- No test covers the `main.ts` wiring of the hook.
+- A persistent store fault logs up to 8 lines per retried computation, with no dedupe. The cold-computation limit and the public read limit bound this.
 
 ### Task 4: CORS for the public reads
 

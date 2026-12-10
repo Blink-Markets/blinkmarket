@@ -637,6 +637,30 @@ test("BLINK_AGENT_TICK_MS is unset by default and must be a plain integer from 5
   }
 });
 
+test("BLINK_JUROR_MIN_CLAIM_BUSD is unset by default and must be a plain decimal above zero with at most six fraction digits", async () => {
+  const node = await stubNode(84532);
+  try {
+    const base = environment(node.url);
+    // Not set: createContext applies the default of 1 bUSD.
+    assert.equal((await loadAgentEnv(base)).jurorMinClaimMicros, undefined);
+    for (const unset of ["", "  "])
+      assert.equal((await loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: unset })).jurorMinClaimMicros, undefined);
+    const micros = async (value: string) => (await loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: value })).jurorMinClaimMicros;
+    assert.equal(await micros("1"), 1_000_000n);
+    assert.equal(await micros("0.5"), 500_000n);
+    assert.equal(await micros("25.000001"), 25_000_001n);
+    assert.equal(await micros("0.000001"), 1n);
+    for (const bad of ["0", "0.0", "-1", "abc", "1e3", "0x10", "1.0000001", "1.", ".5", "1 bUSD", "Infinity", "NaN"])
+      await assert.rejects(
+        loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: bad }),
+        new Error("INVALID_ENV:BLINK_JUROR_MIN_CLAIM_BUSD"),
+        bad,
+      );
+  } finally {
+    await node.close();
+  }
+});
+
 test("main.ts takes the loop period from env.tickMs and keeps 2000 by default", async () => {
   assert.equal(tickMsOf({ tickMs: 7_000 } as AgentEnv), 7_000);
   assert.equal(tickMsOf({} as AgentEnv), 2000);
