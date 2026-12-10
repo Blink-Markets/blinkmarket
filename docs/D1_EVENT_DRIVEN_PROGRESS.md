@@ -365,3 +365,5 @@ Low findings, recorded and not fixed:
 - A cached batch entry keeps the capped evidence that the batch response never returns, so it uses more of the shared 16 MiB response cache than needed.
 - A call with 20 unknown ids makes 20 market lookups for one rate-limit token, outside the slot (cheap and bounded).
 - The slot tests wait with a fixed 25 ms sleep, as in Task 2, which a slow runner could make flaky.
+
+A later CodeRabbit review found that a failed or stopped read wave did not count its successful reads; fixed.

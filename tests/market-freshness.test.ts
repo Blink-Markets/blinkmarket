@@ -1598,6 +1598,55 @@ test("a batch call reads at most 8 MiB of notes in all, reports the answers beyo
   });
 });
 
+test("a batch call counts the notes read by a failed wave: the failed market is UNAVAILABLE and the call still reads at most 8 MiB in all", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store, markets: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }, async (fx) => {
+    const fill = { items: 20, urlChars: 1300, noteChars: 500, summaryChars: 2000 };
+    const windows: SeedWindow[] = [];
+    let failing = "";
+    for (let marketId = 1; marketId <= 10; marketId++)
+      for (let k = 4; k >= 1; k--)
+        windows.push({
+          marketId,
+          deadlineIn: closed(k),
+          answers: [0, 1, 2, 3, 4].map((who) => {
+            const bytes = note(who, k, { marketId: String(marketId), fill });
+            assert.ok(bytes.length <= 65_536 && bytes.length > 60_000, "note size " + bytes.length);
+            const hash = content.put(bytes);
+            // Market 1's newest deadline holds the first 5 notes of its first wave of 8 reads.
+            if (marketId === 1 && k === 1 && who === 0) failing = hash;
+            return { who, hash };
+          }),
+        });
+    await seed(fx, windows);
+    assert.notEqual(failing, "");
+    content.control.failWith = new Error("the content store is unreachable");
+    content.control.failFor = new Set([failing]);
+    const reader = createFreshnessReader({
+      store: fx.store,
+      reader: fx.reader,
+      content: content.store,
+      deployment: { markets: MARKETS },
+    });
+    content.reset();
+    const { items } = await reader.batch(
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(String),
+      4,
+    );
+    assert.deepEqual(items[0], { marketId: "1", error: "UNAVAILABLE" });
+    // The 7 notes of the failed wave were read and counted, so the others get what is left of the budget.
+    assert.ok(content.counts.bytesRead <= 8 * MIB, "read " + content.counts.bytesRead);
+    assert.ok(
+      content.counts.bytesRead > 8 * MIB - 65_536,
+      "the budget is used up to one note: " + content.counts.bytesRead,
+    );
+    // The markets after the failed one are read in order and the later ones are cut by the budget.
+    const rest = items.slice(1).map(freshnessOf);
+    assert.equal(rest[0]!.freshness.latestWindow.unfetched, 0);
+    assert.ok(rest.at(-1)!.freshness.latestWindow.unfetched > 0);
+  });
+});
+
 test("the batch and the single route share the global limit of 2 cold computations, and a warm batch never waits", async () => {
   let release: () => void = () => undefined;
   await withFixture(

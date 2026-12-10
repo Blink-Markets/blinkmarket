@@ -268,7 +268,8 @@ export function createFreshnessReader(
    * so it does not depend on what the caches hold: a note that would take the total over the budget
    * and every note after it are `unfetched`. While a whole batch fits whatever it holds, notes are
    * read 8 at a time; near the end one at a time, each asked for at most what is left. `meter.used`
-   * grows with every note counted, so the caller knows what was spent even when a read fails.
+   * grows with every note counted, so the caller knows what was spent even when a read fails: a wave
+   * that fails or stops first waits for its other reads and counts those that succeeded.
    */
   async function readNotes(
     hashes: readonly string[],
@@ -282,11 +283,19 @@ export function createFreshnessReader(
       if (left <= 0) break;
       const width = left >= NOTE_CONCURRENCY * FORECAST_NOTE_MAX_BYTES ? NOTE_CONCURRENCY : 1;
       const batch = hashes.slice(at, at + width);
-      const results = await Promise.all(batch.map((hash) => readNote(hash, left)));
+      // Every started read settles before the wave goes on, stops or throws, and the bytes of each
+      // read that succeeded are counted first, so a failed or stopped wave counts what it read.
+      const settled = await Promise.allSettled(batch.map((hash) => readNote(hash, left)));
+      for (const s of settled) {
+        if (s.status === "fulfilled" && s.value.kind === "found")
+          meter.used += s.value.bytes.length;
+      }
+      const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+      if (failed) throw failed.reason;
+      const results = settled.map((s) => (s as PromiseFulfilledResult<ReadResult>).value);
       if (results.some((r) => r.kind === "over")) break;
       results.forEach((r, j) => {
         if (r.kind === "found") {
-          meter.used += r.bytes.length;
           out[at + j] = { bytes: r.bytes };
         } else out[at + j] = { bytes: null };
       });
