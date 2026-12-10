@@ -45,6 +45,10 @@ const MIN_SECRET_SEGMENT = 8;
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const KEY_PATTERN = /^0x[0-9a-fA-F]{64}$/;
 
+/** The values of BLINK_SOURCE_FETCHER: the world file's fixtures, or the real URLs. */
+export const SOURCE_FETCHERS = ["fixture", "https"] as const;
+export type SourceFetcherName = (typeof SOURCE_FETCHERS)[number];
+
 /** What an agent process is given: its name and roles, its key, two URLs, a world file and a state directory. */
 export type AgentEnv = {
   name: string;
@@ -65,6 +69,13 @@ export type AgentEnv = {
    * variable is; `main.ts` keeps the default (`TICK_MS`, 2 seconds). A fleet on a remote testnet sets it higher to stay under API and RPC rate limits.
    */
   tickMs?: number;
+  /**
+   * BLINK_SOURCE_FETCHER: how a role reads a source page. `fixture` (the default, also for an unset
+   * or empty variable) serves only the files the world file lists and never touches the network;
+   * `https` reads the real URLs with `httpsFetcher`. Always set by `loadAgentEnv`; `main.ts` treats
+   * an absent value as `fixture`.
+   */
+  sourceFetcher?: SourceFetcherName;
   /**
    * BLINK_JUROR_MIN_CLAIM_BUSD in micro-bUSD: the juror claims its streamed rewards once they reach
    * this (or once the stream has ended). Set by `loadAgentEnv` only when the variable is; `createContext` then uses `DEFAULT_JUROR_MIN_CLAIM_MICROS`.
@@ -134,7 +145,8 @@ export function rpcUrlSecrets(rpcUrl: string): string[] {
  * `BLINK_FORECAST_HEARTBEAT_HOURS` must be a finite number of hours above zero, and the optional
  * `BLINK_RPC_ALLOW_REMOTE` is exactly `1` or unset, and the optional `BLINK_AGENT_TICK_MS` is a
  * plain integer from 500 to 3600000, and the optional `BLINK_JUROR_MIN_CLAIM_BUSD` a plain decimal
- * above zero with at most six fraction digits), and `WRONG_CHAIN` unless the node's
+ * above zero with at most six fraction digits, and the optional `BLINK_SOURCE_FETCHER` exactly
+ * `fixture` (the default) or `https`), and `WRONG_CHAIN` unless the node's
  * `eth_chainId` is 84532.
  *
  * Transactions are signed in this process, so the key never leaves it: the RPC node receives only
@@ -187,6 +199,11 @@ export async function loadAgentEnv(
     jurorMinClaimMicros = match ? BigInt(match[1]! + (match[2] ?? "").padEnd(6, "0")) : 0n;
     if (jurorMinClaimMicros <= 0n) throw new Error("INVALID_ENV:BLINK_JUROR_MIN_CLAIM_BUSD");
   }
+  const sourceFetcherRaw = env["BLINK_SOURCE_FETCHER"]?.trim();
+  // Exactly `fixture` or `https`: any other spelling is refused, so a typo cannot silently pick the other one.
+  if (sourceFetcherRaw && !(SOURCE_FETCHERS as readonly string[]).includes(sourceFetcherRaw))
+    throw new Error("INVALID_ENV:BLINK_SOURCE_FETCHER");
+  const sourceFetcher: SourceFetcherName = sourceFetcherRaw === "https" ? "https" : "fixture";
   const allowRemoteRaw = env["BLINK_RPC_ALLOW_REMOTE"]?.trim();
   if (allowRemoteRaw && allowRemoteRaw !== "1") throw new Error("INVALID_ENV:BLINK_RPC_ALLOW_REMOTE");
   let rpc: URL;
@@ -218,6 +235,7 @@ export async function loadAgentEnv(
     worldPath,
     stateDir,
     heartbeatSeconds: heartbeatHours * 3600,
+    sourceFetcher,
     ...(tickMs === undefined ? {} : { tickMs }),
     ...(jurorMinClaimMicros === undefined ? {} : { jurorMinClaimMicros }),
   };

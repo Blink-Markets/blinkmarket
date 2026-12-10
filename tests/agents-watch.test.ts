@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import dns from "node:dns/promises";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type https from "node:https";
 import net from "node:net";
@@ -1989,7 +1989,7 @@ test("normalisation never throws on random bytes of any media type, with or with
   }
 });
 
-test("a URL never becomes a path in the fixture fetcher, and the reference process builds only the fixture fetcher", async () => {
+test("a URL never becomes a path in the fixture fetcher", async () => {
   const dir = await mkdtemp(join(tmpdir(), "blink-watch-url-"));
   try {
     await writeFile(join(dir, "normal.txt"), "x");
@@ -2000,9 +2000,6 @@ test("a URL never becomes a path in the fixture fetcher, and the reference proce
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-  const main = await readFile(new URL("../examples/agents/src/main.ts", import.meta.url), "utf8");
-  assert.match(main, /fetcher: fixtureFetcher\(world\)/);
-  assert.doesNotMatch(main, /httpsFetcher|httpsTransport/);
 });
 
 // -- The context ------------------------------------------------------------------------------

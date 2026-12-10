@@ -447,3 +447,30 @@ On the bundle size (risk R3), the review said the reader's chunk would shrink wi
 - That the saving comes from dropping `http.ts` and its OpenAPI generator is inferred, not measured.
 
 **For Task 9.** zod sets a floor of about 91 KB gzipped, so lazy loading is the remaining lever. The live section of `/markets` should load the reader with a dynamic `import()`, so the sample page does not pay that cost up front.
+
+## OQ12 (b): source fetcher switch (2026-12-10)
+
+**Decision.** On 2026-12-10 the user changed OQ12 from (a) to (b): real source watching is a goal, so the reference process may read real URLs when the operator opts in. The default and every test stay on the fixture fetcher.
+
+**Scope.**
+- `examples/agents/src/lib/env.ts`: `BLINK_SOURCE_FETCHER` is parsed like the other variables. Unset, empty or blank means `fixture`; `fixture` and `https` are accepted; any other value (including a different case) stops the process with `INVALID_ENV:BLINK_SOURCE_FETCHER`, and the value is never part of the message. `loadAgentEnv` always sets `AgentEnv.sourceFetcher`.
+- `examples/agents/src/main.ts`: `agentParts` builds `httpsFetcher()` for `https` and `fixtureFetcher(world)` otherwise. It passes no option, so the proxy refusal and the address checks stay on, and there is no `direct`, resolver or `extraBlockedRanges`. `httpsFetcher` throws `PROXY_CONFIGURED` when built with a proxy variable set; `main` builds the parts before `createContext`, so the process stops at start with that code. `main` logs `source_fetcher` once, with the name of the fetcher and no URL.
+- Docs: `examples/agents/README.md` (line 3, the variable table, "Where the pages come from" and the proxy note), `apps/web/content/docs/agents.md` and `apps/web/content/docs/forecaster.md` say the reference agents use "the public API and the sources the operator opts into". `docs/D1_EVENT_DRIVEN_FORECASTING.md` records the change of decision in the OQ12 row, the statement under "The forecaster tick" and "Operating `httpsFetcher`". The plan's OQ12 heading carries a one-line note of the change.
+
+**Tests.**
+- `tests/agents-runtime.test.ts`: the variable's default, accepted values and refused values; and a process-level test that starts `main.ts` as a child process against a stub node and a closed API address, checking that `https` with a proxy variable stops with `PROXY_CONFIGURED` and logs no `source_fetcher` line, and that `fixture` and `https` without a proxy log it once with no URL.
+- `tests/agents-forecaster-events.test.ts`: `agentParts` returns the fixture fetcher by default and for `fixture`; returns `httpsFetcher` for `https` (shown by `NOT_HTTPS`, `IP_LITERAL` and `PORT`, which `httpsFetcher` returns before any lookup, where the fixture fetcher would answer `NOT_IN_WORLD`); passes no option; and throws `PROXY_CONFIGURED` at build time for each of the four proxy variables with `https` only.
+- `tests/web-docs-content.test.ts`: the new wording of line 3 and `agents.md`, and the README variable row.
+- `tests/agents-watch.test.ts` and `tests/agents-forecaster-events.test.ts` lost their greps that said `main.ts` never names `httpsFetcher`; `tests/client.test.ts` expects `sourceFetcher: "fixture"` in the parsed environment.
+- Every test uses no network: the new tests use loopback stubs, a closed loopback port and URLs that `httpsFetcher` refuses before a lookup. Nothing sets `BLINK_SOURCE_FETCHER` by default, so the nightly drill is unchanged.
+
+**Verification** (local runs used a Node patch version other than the pinned one; CI runs the suite with the pinned toolchain):
+- Before the change, 6 of the new and changed tests failed for the right reasons: `sourceFetcher` was `undefined` (the env test and the default `agentParts` test), `agentParts` had no `sourceFetcher` and built the fixture fetcher for `https` (the `https` test), no `PROXY_CONFIGURED` was thrown (the build-time test), the parsed environment lacked the field (`client.test.ts`), and the README had no new wording or variable row (docs test). After the change they pass. The process-level test was written after the code and was not run red.
+- `node --import tsx --test tests/agents-runtime.test.ts tests/agents-forecaster-events.test.ts tests/web-docs-content.test.ts tests/client.test.ts tests/agents-watch.test.ts tests/agent-docs-coverage.test.ts`: 248 tests, 248 pass.
+- `pnpm check`: 1919 tests pass; the typechecks, the contract check and the package boundaries pass.
+- The reviewer ran `pnpm build` (exit 0) and `pnpm test:browsers --project=chromium-desktop tests/browser/docs.spec.ts tests/browser/routes.spec.ts` (17 passed). Not run locally: the other browser projects and `pnpm build:pages && node scripts/check-pages-export.mjs`; CI runs them for the pushed commit.
+
+**Review.** An agent reviewer approved with no Critical or High finding. Fixed: M1, two doc comments in `examples/agents/src/lib/fetcher.ts` that still said the reference process never builds `httpsFetcher`. Recorded, not fixed (Low): the wording of line 33 of the D1 doc reads as if `https` also stops the process; the guard on `main.ts` is a text match that would not catch an added limit option such as `timeoutMs`; the README row calls the proxy stop forecaster-only, while every role stops; with the shipped fixture model the watched URLs are the world file's `sources` keys, not the market spec's; the process-level test was written after the code and not run red.
+
+**Limits.**
+- With `https`, the process cannot say `direct: true` and cannot pass `extraBlockedRanges`, so in a container the host's subnets and a network-specific NAT64 prefix are not blocked. The README names both.

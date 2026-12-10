@@ -30,7 +30,7 @@ For each `OPEN` forecast window of an `OPEN` market where its model has a view, 
 5. after a successful submit, commits the fingerprints, `prior` and the window id in one state save, so the next window sees a carry forward or a heartbeat and not a second analysis of the same change;
 6. after the platform lists the window as `CLOSED`, uploads the snapshots (the raw bytes of each `CHANGED` source that the note names), and settles an intent whose window closed before it could be resubmitted. Snapshots wait for the deadline because anyone who reads the same page can compute their hashes: uploading them earlier would show that some agent ran an analysis.
 
-The agent process builds `fixtureFetcher(world)` and no other fetcher (OQ12), so it reads source pages only from the files its world file lists. `httpsFetcher` is exported for operators who embed the agent code with their own model.
+By default the agent process builds `fixtureFetcher(world)`, so it reads source pages only from the files its world file lists. On 2026-12-10 the decision on OQ12 changed from (a) to (b): an operator who sets `BLINK_SOURCE_FETCHER=https` makes the process build `httpsFetcher()` with its defaults instead (any other value except `fixture` stops it with `INVALID_ENV:BLINK_SOURCE_FETCHER`). Nothing in the repository sets it, so every test and the nightly drill stay on the fixture fetcher. `httpsFetcher` is also exported for operators who embed the agent code with their own model.
 
 The cheap check normalises a body before it fingerprints it: HTML loses `script`, `style`, `noscript`, comments, tags and attributes, entities are decoded and whitespace is collapsed; JSON is re-serialised with sorted keys and numbers as written (JSON nested deeper than 256 levels or with more than 100,000 structural tokens is compared as collapsed text); `text/plain` and `text/csv` are trimmed and collapsed; any other type is hashed as raw bytes. A text body is decoded with its declared charset, falling back to windows-1252. A source is `NEW`, `CHANGED`, `UNCHANGED` or `UNREACHABLE`. An unreachable source keeps its old fingerprint, so one failed read cannot fake a change later.
 
@@ -86,7 +86,7 @@ The user decided OQ1 to OQ15 on 2026-11-24, all as recommended: option (a) each.
 | OQ9 What does the market page read? | Sample data through an adapter that a live reader can replace. |
 | OQ10 Where is freshness computed? | In `@blink/client`, from the existing routes. No API route was added. |
 | OQ11 Where does the fetcher's address guard live? | In `examples/agents/src/lib/fetcher.ts`, with its own copy of the rules and a test that compares them with the platform's. |
-| OQ12 May the reference process fetch from the network? | No. `main.ts` builds `fixtureFetcher`; `httpsFetcher` is for operators who embed the code. |
+| OQ12 May the reference process fetch from the network? | Only when the operator opts in. Decided (a) on 2026-11-24 and changed to (b) on 2026-12-10: `BLINK_SOURCE_FETCHER` is `fixture` (the default) or `https`; `main.ts` builds `fixtureFetcher` for `fixture` and `httpsFetcher()` for `https`. |
 | OQ13 When are the note and snapshots uploaded? | The salted note before the submit; the snapshots after the deadline. |
 | OQ14 What does a carry forward sign? | The same number. |
 | OQ15 Per market only, or per forecaster? | Per market and per window. |
@@ -125,10 +125,10 @@ The reader's request count, worked from the design and not measured: for one mar
 
 ## Operating `httpsFetcher`
 
-The reference process never uses it. An operator who embeds the agent code and passes `httpsFetcher` should know:
+The reference process builds it only when the operator sets `BLINK_SOURCE_FETCHER=https`, and then with its defaults and no option (no `direct`, no `extraBlockedRanges`); an operator who embeds the agent code can pass options. An operator who uses `httpsFetcher` either way should know:
 
 - **Address checks.** It judges the URL before any lookup, judges every address the name resolves to before any connection, connects to the address it judged, checks that the socket ended there, and judges every redirect again (at most 3). It refuses a scheme other than https, userinfo, a port other than 443 and an IP literal. It sends no `User-Agent` and no cookie. Validators (`ETag`, `Last-Modified`) go only to the final URL they were saved for.
-- **Proxies.** It never uses a proxy. It throws `PROXY_CONFIGURED` when it is built while any of `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy` or `NODE_USE_ENV_PROXY` is set, because a proxy resolves the name itself and would defeat the address check. `direct: true` states that the direct connection is intended.
+- **Proxies.** It never uses a proxy. It throws `PROXY_CONFIGURED` when it is built while any of `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy` or `NODE_USE_ENV_PROXY` is set, because a proxy resolves the name itself and would defeat the address check. `direct: true` states that the direct connection is intended. The process under `BLINK_SOURCE_FETCHER=https` cannot state it: it stops at start with `PROXY_CONFIGURED`, and the operator unsets the variables for that process.
 - **Name resolution.** The default resolver is c-ares, which can be cancelled and cannot exhaust the thread pool. It reads no `/etc/hosts` and applies no search domains, so a name that only a hosts file or a search domain knows is not found.
 - **Containers.** An address inside a subnet of one of the machine's own interfaces is refused. Inside a container those are the container's interfaces, so the host's subnets, and any private network numbered from public space, go in `extraBlockedRanges`.
 - **NAT64.** On an IPv6-only network whose NAT64 uses a network-specific prefix, `<prefix>::<private IPv4>` passes the checks, so that prefix's forms of the private ranges go in `extraBlockedRanges` (for a /96 prefix, `<prefix>::10.0.0.0/104` covers 10.0.0.0/8).
