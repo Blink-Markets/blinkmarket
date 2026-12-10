@@ -418,3 +418,32 @@ Low findings, recorded and not fixed:
 A later CodeRabbit review found that an id of 2^256 or more was sent, and that error bodies were not cancelled; both fixed.
 
 On the bundle size (risk R3), the review said the reader's chunk would shrink with `"sideEffects": false` in `packages/schemas/package.json`, or with subpath exports that point at real `.ts` files. That is a separate small change, to make before or in Task 8 and to verify with `pnpm build:services` and `pnpm test:service-build`, because the services bundle that package too.
+
+### Schemas bundle (risk R3)
+
+**What changed.** `packages/schemas/package.json` declares `"sideEffects": false`. A test in `tests/web-api-reader.test.ts` pins the flag and checks that no schema module calls `.register(`, `.meta(` or `globalRegistry`, or touches `globalThis`, so the flag stays true. No schema module relied on a side effect.
+
+**Measurement.** The same method as Task 7: a scratch client page (not committed) imported the four reads and `toWindowViews`, then `pnpm build`, then the new chunk was measured. Sizes are bytes of the new client chunk, raw and gzipped (level 9). The build without the scratch page has 611,958 bytes of client JavaScript (188,918 gzipped at level 9).
+
+| Attempt | New chunk, raw | New chunk, gzipped |
+| --- | --- | --- |
+| Before (no `sideEffects` field) | 430,307 | 102,273 |
+| `"sideEffects": false` | 411,399 | 96,349 |
+| `"sideEffects": false` plus subpath exports (`./read-api`, `./freshness`, `./forecast-note`) and a reader that imports them | 411,391 | 96,359 |
+| Floor: a scratch page that imports only `Address` from the schemas `core` module (zod plus one small module) | 396,135 | 91,541 |
+
+**Result.** The flag removes 18,908 bytes raw (5,924 gzipped), about 4.4 percent, by dropping `http.ts` and its OpenAPI generator from the chunk. Subpath exports change the chunk by 8 bytes, so they were not kept: the bundler already drops the unused schema modules once the flag is set. The schemas the reader needs add about 15,000 bytes raw over the floor; the rest of the chunk (about 396,000 bytes) is zod itself. A materially smaller reader chunk needs a different zod entry point (`zod/mini`) or loading the reader lazily, which are separate, larger changes to the schemas or the pages, and are not part of this one.
+
+**Verification.** CI runs the suite with the pinned toolchain; Firefox and WebKit were not run locally.
+- `pnpm check`: 1861 tests pass (one new); the typechecks, the contract check and the package boundaries pass. The new test failed before the flag was added (`expected: false`) and passes after.
+- `pnpm build` and `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files) pass.
+- `pnpm test:browsers` on the Chromium desktop and mobile projects: 89 passed and 5 skipped.
+- `pnpm build:services` and `pnpm test:service-build`: pass (4 tests). The services bundle the package with the flag set and no import changed.
+- Not run: the PostgreSQL and restore-drill rows, because no service imports the schemas differently; CI covers them.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. It confirmed that no schema module is imported for a side effect, and that every consumer (web, API, worker, indexer, client, examples) imports named bindings only. Lows recorded, not fixed:
+- The guard's pattern list misses `.describe(`, which writes to zod's global registry, and `z.config(`, `.prototype` and `globalThis[`. It is a regex heuristic.
+- The "before" size here (430,307 bytes) differs from Task 7's (430,124) without an explanation; both come from separate scratch builds.
+- That the saving comes from dropping `http.ts` and its OpenAPI generator is inferred, not measured.
+
+**For Task 9.** zod sets a floor of about 91 KB gzipped, so lazy loading is the remaining lever. The live section of `/markets` should load the reader with a dynamic `import()`, so the sample page does not pay that cost up front.

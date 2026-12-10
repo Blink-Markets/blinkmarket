@@ -545,3 +545,15 @@ test("the reader files import nothing from @blink/client or viem", () => {
     }
   }
 });
+
+test("@blink/schemas declares sideEffects false and its modules run no registration at load", () => {
+  // The reader imports the package index; the flag lets the bundler drop the schema modules it does
+  // not use (http.ts and its OpenAPI generator, for one). That is safe only while no module registers
+  // anything or mutates shared state when it loads.
+  const manifest = JSON.parse(readFileSync("packages/schemas/package.json", "utf8")) as { sideEffects?: unknown };
+  assert.equal(manifest.sideEffects, false);
+  for (const file of readdirSync("packages/schemas/src").filter((f) => f.endsWith(".ts"))) {
+    const source = readFileSync(join("packages/schemas/src", file), "utf8");
+    assert.doesNotMatch(source, /\.register\(|globalRegistry|\.meta\(|globalThis\./, file);
+  }
+});
