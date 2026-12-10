@@ -1,0 +1,476 @@
+import {
+  FORECAST_NOTE_MAX_BYTES,
+  FRESHNESS_WINDOWS_MAX,
+  capWindowEvidence,
+  computeFreshness,
+  noteBelongsTo,
+  parseForecastNote,
+  summarizeWindow,
+  type MarketFreshness,
+  type WindowAnswer,
+  type WindowSummary,
+} from "@blink/schemas";
+import type {
+  ClosedAnswerRows,
+  ContentStore,
+  ForecastStore,
+  ForecastWindow,
+  ProtocolReader,
+} from "@blink/ports";
+import { IdentityError } from "./identity.js";
+import { windowConsensus } from "./window-consensus.js";
+
+// The freshness reader: one market's closed windows, the signed answers of each, and the forecast
+// note that each answer's contentHash names, reduced with the same summarizeWindow, computeFreshness
+// and noteBelongsTo as @blink/client. What a note says is the forecaster's claim; the reader only
+// checks that a note is about the answer it was found behind. Every cache is in process, bounded,
+// and nothing depends on it: a restart empties them.
+
+const MIB = 1024 * 1024;
+const sec = (date: Date) => Math.floor(date.getTime() / 1000);
+
+/** The bounds of one reader. Tests lower them; the defaults are the design's. */
+export interface FreshnessLimits {
+  /** How long a computed response is served again without reading anything. */
+  responseTtlMs: number;
+  responseMaxEntries: number;
+  responseMaxBytes: number;
+  /** Answer rows and consensus of closed deadlines, which never change. */
+  windowMaxEntries: number;
+  /** Note bytes by hash (a note never changes); a convenience, not the bound on work. */
+  noteMaxBytes: number;
+  /** How long a hash that no object was found for is not looked up again. */
+  missingTtlMs: number;
+  missingMaxEntries: number;
+  /** The most note bytes one computation counts, so the work of a request is bounded. */
+  singleNoteBudgetBytes: number;
+  batchNoteBudgetBytes: number;
+  /** Cold computations (a response-cache miss that reads the stores) running at once. */
+  coldConcurrency: number;
+  coldQueue: number;
+  coldWaitMs: number;
+}
+export const FRESHNESS_LIMITS: Readonly<FreshnessLimits> = {
+  responseTtlMs: 30_000,
+  responseMaxEntries: 1000,
+  responseMaxBytes: 16 * MIB,
+  windowMaxEntries: 5000,
+  noteMaxBytes: 32 * MIB,
+  missingTtlMs: 60_000,
+  missingMaxEntries: 10_000,
+  singleNoteBudgetBytes: 16 * MIB,
+  batchNoteBudgetBytes: 8 * MIB,
+  coldConcurrency: 2,
+  coldQueue: 8,
+  coldWaitMs: 5000,
+};
+
+/** Notes per deadline that the single route reads: the client's default. */
+export const FRESHNESS_NOTES_PER_DEADLINE = 20;
+/** Notes fetched at the same time (the client's NOTE_CONCURRENCY). */
+const NOTE_CONCURRENCY = 8;
+/** What the note cache charges for the marker of an object that is over the note size limit. */
+const MARKER_BYTES = 64;
+
+export interface FreshnessReaderOptions {
+  /** The clock of the caches, in milliseconds. Default: the local clock. */
+  clock?: () => number;
+  limits?: Partial<FreshnessLimits>;
+  /**
+   * Test only: how many notes per deadline the single route reads, 0 to 20 (default 20). The
+   * batch route reads 5; a test uses this to run the same rule on the single route.
+   */
+  notesPerDeadline?: number;
+}
+
+export interface FreshnessDeps {
+  store: Pick<
+    ForecastStore,
+    "now" | "latestClosedWindows" | "closedAnswerRows" | "answers" | "creditStats"
+  >;
+  reader: Pick<ProtocolReader, "market">;
+  content: Pick<ContentStore, "getUpTo">;
+  /** The deployment's BlinkMarkets address, which a note must name. */
+  deployment: { markets: string };
+}
+
+/** Insertion-ordered map that evicts the least recently used entry beyond its entry and byte bounds. */
+class Lru<V> {
+  private readonly map = new Map<string, { value: V; size: number }>();
+  bytes = 0;
+  constructor(
+    private readonly maxEntries: number,
+    private readonly maxBytes: number,
+  ) {}
+  get entries() {
+    return this.map.size;
+  }
+  get(key: string): V | undefined {
+    const found = this.map.get(key);
+    if (!found) return undefined;
+    this.map.delete(key);
+    this.map.set(key, found);
+    return found.value;
+  }
+  set(key: string, value: V, size = 0) {
+    this.delete(key);
+    // An entry that cannot fit by itself is not kept.
+    if (size > this.maxBytes || this.maxEntries < 1) return;
+    this.map.set(key, { value, size });
+    this.bytes += size;
+    while (this.map.size > this.maxEntries || this.bytes > this.maxBytes) {
+      const oldest = this.map.keys().next().value as string;
+      this.delete(oldest);
+    }
+  }
+  delete(key: string) {
+    const found = this.map.get(key);
+    if (!found) return;
+    this.bytes -= found.size;
+    this.map.delete(key);
+  }
+}
+
+type DeadlineRows = {
+  withoutContent: number;
+  withContent: number;
+  notes: { forecaster: string; contentHash: string; receivedAt: number; horizon: 0 | 1 }[];
+};
+/** Everything about a closed deadline that never changes: its answer rows and each window's consensus. */
+type DeadlineEntry = { rows: DeadlineRows; consensus: (number | null)[] };
+type NoteEntry = { bytes: Uint8Array } | { tooLarge: true };
+type ReadResult =
+  | { kind: "found"; bytes: Uint8Array }
+  | { kind: "none" }
+  /** The object fits the note size limit but not what is left of the budget. */
+  | { kind: "over" };
+
+type Computed = {
+  asOf: number;
+  /** Oldest first. */
+  summaries: (WindowSummary & { evidenceOmitted: number })[];
+  consensus: (number | null)[];
+};
+
+const busy = () =>
+  new IdentityError(503, "CONTENT_UNAVAILABLE", { retryable: true, retryAfterSeconds: 1 });
+const unavailable = () => new IdentityError(503, "CONTENT_UNAVAILABLE", { retryable: false });
+
+export function createFreshnessReader(
+  deps: FreshnessDeps,
+  options: FreshnessReaderOptions = {},
+) {
+  const limits: FreshnessLimits = { ...FRESHNESS_LIMITS, ...options.limits };
+  const clock = options.clock ?? Date.now;
+  const notesPerDeadline = options.notesPerDeadline ?? FRESHNESS_NOTES_PER_DEADLINE;
+  if (
+    !Number.isSafeInteger(notesPerDeadline) ||
+    notesPerDeadline < 0 ||
+    notesPerDeadline > FRESHNESS_NOTES_PER_DEADLINE
+  )
+    throw new RangeError("INVALID_NOTES_PER_DEADLINE");
+
+  const responses = new Lru<{ at: number; computed: Computed }>(
+    limits.responseMaxEntries,
+    limits.responseMaxBytes,
+  );
+  const deadlines = new Lru<DeadlineEntry>(limits.windowMaxEntries, Infinity);
+  const notes = new Lru<NoteEntry>(Infinity, limits.noteMaxBytes);
+  /** Hash -> the time its "not found" expires. */
+  const missing = new Lru<number>(limits.missingMaxEntries, Infinity);
+  const flights = new Map<string, Promise<Computed>>();
+
+  // ---- cold computations: at most `coldConcurrency` at once, a bounded queue behind them ---------
+  let running = 0;
+  const queue: { go: () => void; timer: ReturnType<typeof setTimeout> }[] = [];
+  const release = () => {
+    const next = queue.shift();
+    if (!next) {
+      running--;
+      return;
+    }
+    clearTimeout(next.timer);
+    next.go();
+  };
+  function acquire(): Promise<void> {
+    if (running < limits.coldConcurrency) {
+      running++;
+      return Promise.resolve();
+    }
+    if (queue.length >= limits.coldQueue) return Promise.reject(busy());
+    return new Promise<void>((resolve, reject) => {
+      const waiter = {
+        go: resolve,
+        timer: setTimeout(() => {
+          queue.splice(queue.indexOf(waiter), 1);
+          reject(busy());
+        }, limits.coldWaitMs),
+      };
+      waiter.timer.unref?.();
+      queue.push(waiter);
+    });
+  }
+
+  // ---- notes ----------------------------------------------------------------------------------
+  async function readNote(contentHash: string, maxBytes: number): Promise<ReadResult> {
+    const key = contentHash.toLowerCase();
+    const cached = notes.get(key);
+    if (cached) {
+      if ("tooLarge" in cached) return { kind: "none" };
+      return cached.bytes.length > maxBytes
+        ? { kind: "over" }
+        : { kind: "found", bytes: cached.bytes };
+    }
+    const until = missing.get(key);
+    if (until !== undefined) {
+      // Valid only while it expires ahead, within one lifetime: an entry further ahead means the
+      // clock moved backwards since it was made.
+      const left = until - clock();
+      if (left > 0 && left <= limits.missingTtlMs) return { kind: "none" };
+      missing.delete(key);
+    }
+    let found;
+    try {
+      found = await deps.content.getUpTo(key, Math.min(FORECAST_NOTE_MAX_BYTES, maxBytes));
+    } catch {
+      // Damaged or unreadable bytes say nothing about the note: the call fails and is retried later.
+      throw unavailable();
+    }
+    if (found === null) {
+      missing.set(key, clock() + limits.missingTtlMs);
+      return { kind: "none" };
+    }
+    if (found.bytes === null) {
+      // The size of a stored object never changes, so an object over the limit is remembered.
+      if (found.object.size > FORECAST_NOTE_MAX_BYTES) {
+        notes.set(key, { tooLarge: true }, MARKER_BYTES);
+        return { kind: "none" };
+      }
+      return { kind: "over" };
+    }
+    notes.set(key, { bytes: found.bytes }, found.bytes.length);
+    return { kind: "found", bytes: found.bytes };
+  }
+
+  /**
+   * Reads the notes in order, at most `budget` bytes of them. The count is of the notes' own sizes,
+   * so it does not depend on what the caches hold: a note that would take the total over the budget
+   * and every note after it are `unfetched`. While a whole batch fits whatever it holds, notes are
+   * read 8 at a time; near the end one at a time, each asked for at most what is left.
+   */
+  async function readNotes(
+    hashes: readonly string[],
+    budget: number,
+  ): Promise<("unfetched" | { bytes: Uint8Array | null })[]> {
+    const out: ("unfetched" | { bytes: Uint8Array | null })[] = hashes.map(() => "unfetched");
+    let used = 0;
+    let at = 0;
+    while (at < hashes.length) {
+      const left = budget - used;
+      if (left <= 0) break;
+      const width = left >= NOTE_CONCURRENCY * FORECAST_NOTE_MAX_BYTES ? NOTE_CONCURRENCY : 1;
+      const batch = hashes.slice(at, at + width);
+      const results = await Promise.all(batch.map((hash) => readNote(hash, left)));
+      if (results.some((r) => r.kind === "over")) break;
+      results.forEach((r, j) => {
+        if (r.kind === "found") {
+          used += r.bytes.length;
+          out[at + j] = { bytes: r.bytes };
+        } else out[at + j] = { bytes: null };
+      });
+      at += width;
+    }
+    return out;
+  }
+
+  // ---- one computation --------------------------------------------------------------------------
+  /**
+   * The latest `count` closed deadlines of a market, each reduced with the shared reducers. A
+   * deadline's windows (a daily and a pre-close window that share a scheduledAt) are one window:
+   * their answers are pooled, daily first, and the first `perDeadline` answers with content are read.
+   */
+  async function compute(
+    marketId: string,
+    count: number,
+    perDeadline: number,
+    budget: number,
+  ): Promise<Computed> {
+    const asOf = sec(await deps.store.now());
+    // A deadline holds at most two windows, so 2 * count rows hold the latest `count` deadlines.
+    const latest = await deps.store.latestClosedWindows(marketId, 2 * count);
+    const byTime = new Map<number, ForecastWindow[]>();
+    for (const window of latest) {
+      const time = sec(window.scheduledAt);
+      byTime.set(time, [...(byTime.get(time) ?? []), window]);
+    }
+    // Newest first, as the rows come; within a deadline the daily window first, as the client lists them.
+    const groups = [...byTime.entries()]
+      .slice(0, count)
+      .map(([scheduledAt, windows]) => ({
+        scheduledAt,
+        windows: windows.sort((a, b) => (a.horizonType === b.horizonType ? 0 : a.horizonType === "DAILY" ? -1 : 1)),
+      }));
+    const keyOf = (windows: ForecastWindow[]) => windows.map((w) => w.id).join(",");
+
+    const entries = new Map<string, DeadlineEntry>();
+    const missed = groups.filter(({ windows }) => {
+      const hit = deadlines.get(keyOf(windows));
+      if (hit) entries.set(keyOf(windows), hit);
+      return hit === undefined;
+    });
+    if (missed.length > 0) {
+      const rows = await deps.store.closedAnswerRows(
+        missed.map(({ windows }) => windows.map((w) => w.id)),
+        FRESHNESS_NOTES_PER_DEADLINE,
+      );
+      const fresh: [string, DeadlineEntry][] = [];
+      for (const [i, { windows }] of missed.entries()) {
+        const row: ClosedAnswerRows = rows[i]!;
+        const consensus: (number | null)[] = [];
+        for (const window of windows)
+          consensus.push((await windowConsensus(deps.store, window)).probabilityBps);
+        fresh.push([
+          keyOf(windows),
+          {
+            rows: {
+              withoutContent: row.withoutContent,
+              withContent: row.withContent,
+              notes: row.notes.map((n) => ({ ...n, receivedAt: sec(n.receivedAt) })),
+            },
+            consensus,
+          },
+        ]);
+      }
+      // Cached only once the whole computation's reads of the stores have succeeded.
+      for (const [key, entry] of fresh) entries.set(key, entry);
+      for (const [key, entry] of fresh) deadlines.set(key, entry);
+    }
+
+    const planned = groups.map(({ windows }) =>
+      entries.get(keyOf(windows))!.rows.notes.slice(0, perDeadline),
+    );
+    const bytes = await readNotes(
+      planned.flatMap((list) => list.map((n) => n.contentHash)),
+      budget,
+    );
+
+    const summaries: Computed["summaries"] = [];
+    const consensus: Computed["consensus"] = [];
+    let next = 0;
+    for (const [i, { scheduledAt, windows }] of groups.entries()) {
+      const entry = entries.get(keyOf(windows))!;
+      const answers: WindowAnswer[] = [];
+      for (const n of planned[i]!) {
+        const read = bytes[next++]!;
+        if (read === "unfetched") {
+          answers.push({ note: null, noteState: "unfetched", receivedAt: n.receivedAt });
+          continue;
+        }
+        const parsed = read.bytes === null ? null : parseForecastNote(read.bytes);
+        const note =
+          parsed?.ok &&
+          noteBelongsTo(parsed.note, {
+            marketId,
+            markets: deps.deployment.markets,
+            forecaster: n.forecaster,
+            horizon: n.horizon,
+            scheduledAt,
+          })
+            ? parsed.note
+            : null;
+        answers.push(
+          note === null
+            ? { note: null, noteState: "none", receivedAt: n.receivedAt }
+            : { note, noteState: "read", receivedAt: n.receivedAt },
+        );
+      }
+      // Answers without content have no note to read; those beyond the limit are not fetched.
+      for (let j = 0; j < entry.rows.withoutContent; j++)
+        answers.push({ note: null, noteState: "none", receivedAt: 0 });
+      for (let j = planned[i]!.length; j < entry.rows.withContent; j++)
+        answers.push({ note: null, noteState: "unfetched", receivedAt: 0 });
+      summaries.push(
+        capWindowEvidence(
+          summarizeWindow(answers, {
+            scheduledAt,
+            openAt: Math.min(...windows.map((w) => sec(w.openAt))),
+          }),
+        ),
+      );
+      // The pre-close window's consensus is the deadline's when it has answers, otherwise the daily window's; null only when neither has.
+      consensus.push(entry.consensus.reduce<number | null>((last, value) => value ?? last, null));
+    }
+    // Oldest first, as the response lists them.
+    return { asOf, summaries: summaries.reverse(), consensus: consensus.reverse() };
+  }
+
+  async function run(marketId: string): Promise<Computed> {
+    // An unknown market costs one lookup and nothing else: it neither waits nor is cached.
+    if (!(await deps.reader.market(marketId))) throw new IdentityError(404, "NOT_FOUND");
+    await acquire();
+    try {
+      const computed = await compute(
+        marketId,
+        FRESHNESS_WINDOWS_MAX,
+        notesPerDeadline,
+        limits.singleNoteBudgetBytes,
+      );
+      responses.set(
+        marketId,
+        { at: clock(), computed },
+        Buffer.byteLength(JSON.stringify(computed)),
+      );
+      return computed;
+    } finally {
+      release();
+    }
+  }
+
+  return {
+    limits,
+    /**
+     * The freshness of one market over its latest `windows` closed deadlines (1 to 60). The latest
+     * 60 are always computed and cached by market; `windows` is a cut of them, so it never makes
+     * new work or a new cache entry. Throws IdentityError: 404 for an unknown market, 503
+     * CONTENT_UNAVAILABLE when a note cannot be read or the server is busy.
+     */
+    async single(marketId: string, windows: number): Promise<MarketFreshness> {
+      if (!Number.isSafeInteger(windows) || windows < 1 || windows > FRESHNESS_WINDOWS_MAX)
+        throw new RangeError("INVALID_WINDOWS");
+      let computed: Computed | undefined;
+      const cached = responses.get(marketId);
+      if (cached) {
+        // A negative age (the clock moved backwards) is expired: the entry cannot be trusted.
+        const age = clock() - cached.at;
+        if (age >= 0 && age < limits.responseTtlMs) computed = cached.computed;
+        else responses.delete(marketId);
+      }
+      if (!computed) {
+        // Callers that ask while a computation runs share it and do not wait for a slot.
+        let flight = flights.get(marketId);
+        if (!flight) {
+          flight = run(marketId).finally(() => flights.delete(marketId));
+          flights.set(marketId, flight);
+        }
+        computed = await flight;
+      }
+      const cut = computed.summaries.slice(-windows);
+      const consensus = computed.consensus.slice(-windows);
+      return {
+        ...computeFreshness(cut, computed.asOf),
+        marketId,
+        windows: cut.map((w, i) => ({ ...w, consensusBps: consensus[i]! })),
+      };
+    },
+    /** What the caches hold now, for tests and for an operator's view. */
+    stats() {
+      return {
+        responses: { entries: responses.entries, bytes: responses.bytes },
+        windows: { entries: deadlines.entries },
+        notes: { entries: notes.entries, bytes: notes.bytes },
+        missing: { entries: missing.entries },
+        flights: flights.size,
+      };
+    },
+  };
+}

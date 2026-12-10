@@ -8,6 +8,8 @@ import {
   createForecastService,
   createWindowScheduler,
 } from "../../packages/application/src/forecasts.ts";
+import type { FreshnessReaderOptions } from "../../packages/application/src/freshness.ts";
+import type { ContentStore, ForecastStore } from "../../packages/ports/src/index.ts";
 import { createIdentityService } from "../../packages/application/src/identity.ts";
 import {
   NO_CONTENT_HASH,
@@ -107,7 +109,18 @@ type WindowRef = { marketId?: number; horizon?: 0 | 1; scheduledAt: number };
  * service behind buildApi, a fake index and a fake signature check. The session runs as blink_api;
  * `asWorker` switches to blink_worker and `asOwner` to the schema owner for fixtures.
  */
-export async function forecastFixture() {
+export async function forecastFixture(
+  options: {
+    /** What the freshness route reads notes from. Default: a store that holds nothing. */
+    content?: Pick<ContentStore, "getUpTo">;
+    /** The freshness reader's options (clock, limits, notes per deadline). */
+    freshness?: FreshnessReaderOptions;
+    /** Wraps the forecast store the service reads through (to count or hold queries). */
+    wrapStore?: (store: ForecastStore) => ForecastStore;
+    /** The market ids the index knows. Default: market 1. */
+    markets?: number[];
+  } = {},
+) {
   const t = await createTestDatabase();
   await t.db
     .exec(`CREATE OR REPLACE FUNCTION blink.now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$
@@ -142,7 +155,7 @@ export async function forecastFixture() {
       roleHolder(testAccounts.challenger.address, ["TAKER"]),
       roleHolder(testAccounts.keeper.address),
     ],
-    markets: [market(1)],
+    markets: (options.markets ?? [1]).map((id) => market(id)),
   });
   const verifier = fakeSignatureVerifier({
     contractWallets: { [WALLET]: testAccounts.trader.address },
@@ -159,7 +172,8 @@ export async function forecastFixture() {
       return result;
     },
   };
-  const store = postgresForecastStore(t.pool, DEPLOYMENT);
+  const rawStore = postgresForecastStore(t.pool, DEPLOYMENT);
+  const store = options.wrapStore ? options.wrapStore(rawStore) : rawStore;
   const app = buildApi({
     services: [
       createForecastService({
@@ -172,6 +186,8 @@ export async function forecastFixture() {
         reader,
         verifier: slowVerifier,
         deployment: { markets: MARKETS, anchor: ANCHOR },
+        content: options.content ?? { getUpTo: async () => null },
+        ...(options.freshness ? { freshness: options.freshness } : {}),
       }),
     ],
   });
