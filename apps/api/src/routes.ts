@@ -174,6 +174,13 @@ export const routes = [
   },
   {
     "method": "GET",
+    "path": "/v1/markets/:id/freshness",
+    "module": "forecasts",
+    "access": "public",
+    "summary": "How fresh a market's forecasts are, with what forecasters reported as changed"
+  },
+  {
+    "method": "GET",
     "path": "/v1/forecasters",
     "module": "forecasts",
     "access": "public",
