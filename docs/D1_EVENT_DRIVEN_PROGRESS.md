@@ -278,7 +278,7 @@ This stage follows `docs/superpowers/plans/2026-12-08-direction-1-live-freshness
 
 **Red and green.** The three test files were written first and seen failing for the right reason: the schema test failed at load (`ERR_MODULE_NOT_FOUND` for `freshness.ts`), and the store and content tests failed with `store.latestClosedWindows is not a function`, `store.closedAnswerRows is not a function` and `content.getUpTo is not a function` (the existing tests in the same files still passed). After the change: `tests/freshness-schema.test.ts` 13 of 13, and the 6 tests of `tests/postgres/forecast-freshness.test.ts` plus the 2 added to `tests/postgres/content-suggestions.test.ts` all pass, against real PostgreSQL as the API runtime login. No index was needed.
 
-**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+**Verification.** CI runs the suite with the pinned toolchain.
 - `pnpm check`: 1836 tests pass, and the typechecks, the contract check and the package boundaries pass.
 - `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
 - `pnpm test:postgres`: 45 of 45 pass (PostgreSQL 17.6, the CI version). `pnpm drill:restore:test`: 1 of 1 passes.
@@ -307,7 +307,7 @@ This stage follows `docs/superpowers/plans/2026-12-08-direction-1-live-freshness
 - The plan's worst-case response test (60 windows of 400 distinct 2,048-character sources) cannot be built from valid notes, because a note holds at most 64 KiB. The schema-level worst case stays pinned in `tests/freshness-schema.test.ts`. The route test builds the widest response that notes inside the budget allow (long urls of `"` and of 4-byte characters, 5 forecasters, 60 windows) and checks it is below 1 MiB and parses with the schema.
 - The batch route does not exist yet, so the pooled-deadline test runs through the reader's test-only notes-per-deadline option (5) on the single route.
 
-**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+**Verification.** CI runs the suite with the pinned toolchain.
 - `pnpm check`: 1866 tests pass, and the typechecks, the contract check and the package boundaries pass.
 - `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
 - `pnpm test:postgres`: 45 of 45 pass. `pnpm drill:restore:test`: 1 of 1 passes.
@@ -324,6 +324,45 @@ Low findings, recorded and not fixed:
 - The red run failed mostly at module load.
 - Any `getUpTo` error, including a hash mismatch, is 503 `retryable: false`, so one damaged object blocks that market's freshness until it is repaired.
 - One line is over 100 columns, at the window sort.
+
+### Review follow-ups (teammate reviews of Tasks 1 and 2)
+
+**Scope.** Three small changes; no route, schema, migration or contract change.
+1. A failed note read leaves a trace. `createFreshnessReader` takes an optional `onContentError` hook in its options (and so does `createForecastService`, through its `freshness` option). It is called once for each `ContentStore.getUpTo` that throws, with the market id, the content hash and the error's name and message, and never with note bytes. The default does nothing, so the tests and the other callers of `createForecastService` are unchanged. `apps/api/src/main.ts` writes it as one JSON line, `FRESHNESS_CONTENT_READ_FAILED`. The response is unchanged: 503 `CONTENT_UNAVAILABLE`, `retryable: false`, no detail. A hook that throws is ignored.
+2. `docs/DEPLOYMENT_RUNBOOK.md` step 8 named `BLINK_API_MODE=trading`, a retired mode. It now names `markets`, the mode the API accepts and preflight requires. No other `trading` mode reference was found in the runbook or in `deployments/`.
+3. The two live-freshness verification entries (Tasks 1 and 2) now read "CI runs the suite with the pinned toolchain." Their results and scope are unchanged.
+
+**Red and green.** The new test in `tests/market-freshness.test.ts` was written first and failed with 0 reports where 1 was expected. After the change all 31 tests of the file pass; the second new test pins that a hook that throws does not change the response.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. Lows recorded, not fixed:
+- A filesystem error message can include a storage path in the log line. It is not a secret, and a hash mismatch carries none.
+- No test covers the `main.ts` wiring of the hook.
+- A persistent store fault logs up to 8 lines per retried computation, with no dedupe. The cold-computation limit and the public read limit bound this.
+
+### Task 4: CORS for the public reads
+
+**Scope.** The API lets the public website read its public routes from a browser. No route, contract or schema changes.
+- `apps/api/src/cors.ts` (new) builds the route set from the contracts: GET contracts whose `access` starts with `public`, plus HEAD and OPTIONS for each. It is its own set, not the rate limiter's, which also holds `/v1/health` and `/health/ready`; those, every POST (including `POST /v1/suggestions`, which shares its path with a public GET), and every `admin`, `forecast:write` and other keyed route get no CORS header. Routes added to the contracts later (the freshness reads) are covered without a code change.
+- On a request from an allowed origin, the response carries `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Access-Control-Expose-Headers: Retry-After`. Every response of an eligible route carries `Vary: Origin`, an allowed origin or not, and a `Vary` value that a handler sets is kept next to it. `Access-Control-Allow-Credentials` is never sent. A request with no `Origin`, or a disallowed one, is served as before.
+- The hook is registered before the public-read rate-limit hook, so a 429 carries the headers too, and so do a 404 and a 400 from a public route.
+- Each eligible path answers a preflight `OPTIONS` with 204, the allowed origin if any, `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, `Access-Control-Max-Age: 600` and no `Access-Control-Allow-Headers`, so a browser that asks for a custom header refuses to send the real request. The rate limiter looks at GET and HEAD only, so `OPTIONS` takes no token.
+- `API_CORS_ORIGINS` (optional, in `apps/api/src/config.ts` as `parseCorsOrigins`): comma-separated exact origins. Unset means `https://blinkmarket.xyz`; an empty value turns CORS off. An entry must equal `new URL(entry).origin` and be `https:`, or `http:` on a loopback host; a wildcard, a path, a trailing slash, a duplicate or an empty entry stops the API at start with `INVALID_API_CORS_ORIGINS`. `parseSpecPublicOrigin` and the new parser share one canonical-origin check; `SPEC_PUBLIC_ORIGIN` keeps its own error code.
+- `buildApi` enables CORS only when given a non-empty `corsOrigins`, so every existing test is unaffected. `main.ts` passes the parsed list in every mode.
+- `pnpm deploy:preflight` fails an invalid `API_CORS_ORIGINS` with `PREFLIGHT_API_CORS_ORIGINS` (an absent or empty one passes). `deployments/base-sepolia/env.example` lists the variable with its default value, and `docs/DEPLOYMENT_RUNBOOK.md` names it in the API row and in the API start step.
+
+**Red and green.** `tests/api-cors.test.ts` (14 tests), the five new cases in `tests/api-config.test.ts` and the one in `tests/deploy-preflight.test.ts` were written first and seen failing for the right reason: 10 of the 14 CORS tests failed because no header was sent (`Access-Control-Allow-Origin` was undefined, `Vary` was missing, `OPTIONS` answered 404); the other 4 (no credentials or wildcard, no CORS on keyed routes, and the like) already held; the config test file failed at load (`parseCorsOrigins` was not exported); the preflight case failed because an invalid `API_CORS_ORIGINS` was not refused with its own code. After the change: `tests/api-cors.test.ts` 14 of 14, `tests/api-config.test.ts` and `tests/deploy-preflight.test.ts` pass in full, and `tests/api-route-services.test.ts` and `tests/api-trusted-proxy.test.ts` pass unchanged.
+
+**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+- `pnpm check`: 1856 tests pass, and the typechecks, the contract check and the package boundaries pass.
+- `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
+- Not run: the web, postgres, contract and alpha rows (the task touches no web input, migration, contract or chain code; CI covers them for the pushed commit).
+- Not covered by any test: a real browser reading the API cross-origin. The tests check the headers a browser relies on; the browser reader that uses them is a later task.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. Lows recorded, not fixed:
+- `tests/api-cors.test.ts` has no explicit case for an upper-case or trailing-slash form of an allowed origin, a multi-valued `Origin` header, or a handler that throws. The review probed all three and found the right headers.
+- `GET /v1/markets/:id/forecasts` (access `public; own before deadline`) is CORS-eligible, as in the plan. Only its keyless read works cross-origin: there is no `Access-Control-Allow-Headers`, so a browser refuses to send `Authorization`.
+- Preflight responses also carry `Access-Control-Expose-Headers`, which browsers ignore there.
+- A path that matches no route (a 404 without a route) gets no CORS header, so a browser reports it as a CORS failure. A 404 from a public route carries the headers.
 
 ### Task 6: the web view type, no behaviour change
 
