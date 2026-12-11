@@ -1267,6 +1267,8 @@ test("the example agent refuses a node that is not local or not chain 84532 befo
       stateDir: "state",
       // 336 hours: the forecaster's default staleness limit.
       heartbeatSeconds: 336 * 3600,
+      // Sources are read from the world file unless BLINK_SOURCE_FETCHER says https.
+      sourceFetcher: "fixture",
     });
     assert.equal(api.seen.length, 0);
   } finally {

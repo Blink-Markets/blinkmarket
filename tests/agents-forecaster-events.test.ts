@@ -1143,7 +1143,7 @@ test("the signed message equals the old shape except contentHash", async () => {
   assert.notEqual(answer.digest, forecastDigest({ anchor: ANCHOR, message: old }));
 });
 
-test("agentParts returns the fixture fetcher: a URL outside the world answers NOT_IN_WORLD, and main.ts never references httpsFetcher", async () => {
+test("agentParts returns the fixture fetcher by default: a URL outside the world answers NOT_IN_WORLD", async () => {
   const dir = await tempDir();
   await writeFile(join(dir, "page.txt"), "hello");
   const world = {
@@ -1161,9 +1161,68 @@ test("agentParts returns the fixture fetcher: a URL outside the world answers NO
   assert.equal(agentParts({ ...(env as object), heartbeatSeconds: 7200 } as never, world).heartbeatSeconds, 7200);
   assert.equal(typeof parts.model.watchList, "function");
   assert.equal(typeof fixtureFetcher, "function");
+  assert.equal(parts.sourceFetcher, "fixture");
+  // An explicit `fixture` is the same as no value.
+  const explicit = agentParts({ ...(env as object), sourceFetcher: "fixture" } as never, world);
+  assert.deepEqual(await explicit.fetcher("https://other.example/x", {}), { status: "error", code: "NOT_IN_WORLD" });
+  assert.equal(explicit.sourceFetcher, "fixture");
+});
+
+/** Runs `run` with every proxy variable cleared (then `set` applied), so that building `httpsFetcher` does not throw `PROXY_CONFIGURED` by accident. */
+async function withProxyEnv<T>(run: () => Promise<T> | T, set: Record<string, string> = {}): Promise<T> {
+  const names = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NODE_USE_ENV_PROXY"];
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  try {
+    for (const name of names) delete process.env[name];
+    Object.assign(process.env, set);
+    return await run();
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
+test("agentParts builds httpsFetcher only when the source fetcher is https, with its safe defaults and without the world file", async () => {
+  const dir = await tempDir();
+  await writeFile(join(dir, "page.txt"), "hello");
+  const world = {
+    dir,
+    questions: { q: { spec: {}, closeInSeconds: 1, maxPairs: 1, sources: { "https://example.com/page": "page.txt" } } },
+    suggestions: {},
+    agents: { alice: { roles: ["forecaster"], beliefs: {} } },
+  } as never;
+  const env = { name: "alice", roles: ["forecaster"], apiUrl: "", rpcUrl: "", key: "0x", worldPath: "", stateDir: "", sourceFetcher: "https" } as never;
+  await withProxyEnv(async () => {
+    const parts = agentParts(env, world);
+    assert.equal(parts.sourceFetcher, "https");
+    // httpsFetcher's own URL check refuses these before any lookup or connection, so the test stays off the
+    // network. The fixture fetcher would answer NOT_IN_WORLD for each of them.
+    assert.deepEqual(await parts.fetcher("http://example.com/page", {}), { status: "error", code: "NOT_HTTPS" });
+    assert.deepEqual(await parts.fetcher("https://93.184.216.34/page", {}), { status: "error", code: "IP_LITERAL" });
+    assert.deepEqual(await parts.fetcher("https://example.com:8443/page", {}), { status: "error", code: "PORT" });
+    assert.equal(typeof parts.model.watchList, "function", "the model is the fixture model either way");
+  });
+  // main.ts passes only httpsFetcher's safe defaults: no `direct`, transport, resolver or extra ranges.
   const main = await readFile(new URL("../examples/agents/src/main.ts", import.meta.url), "utf8");
-  assert.doesNotMatch(main, /httpsFetcher|httpsTransport|https\.request/);
-  assert.match(main, /fetcher: fixtureFetcher\(world\)/);
+  assert.match(main, /httpsFetcher\(\)/);
+  assert.doesNotMatch(main, /httpsTransport|https\.request|direct\s*:|extraBlockedRanges|resolve\s*:/);
+  assert.match(main, /fixtureFetcher\(world\)/);
+});
+
+test("agentParts stops at build time with PROXY_CONFIGURED when the source fetcher is https and a proxy is configured, and never for fixture", async () => {
+  const world = { dir: "/nonexistent", questions: {}, suggestions: {}, agents: { alice: { roles: [], beliefs: {} } } } as never;
+  const base = { name: "alice", roles: ["forecaster"], apiUrl: "", rpcUrl: "", key: "0x", worldPath: "", stateDir: "" };
+  for (const proxy of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"])
+    await withProxyEnv(
+      () => {
+        assert.throws(() => agentParts({ ...base, sourceFetcher: "https" } as never, world), new Error("PROXY_CONFIGURED"), proxy);
+        assert.doesNotThrow(() => agentParts({ ...base, sourceFetcher: "fixture" } as never, world), `${proxy} with fixture`);
+        assert.doesNotThrow(() => agentParts(base as never, world), `${proxy} with no value`);
+      },
+      { [proxy]: "http://proxy.invalid:3128" },
+    );
 });
 
 test("91 windows, 4 source changes, a 14-day heartbeat: 8 analyses and 91 signatures (every window gets one, as an analysis or a carry-forward); no heartbeat: 5 analyses; a 7-day heartbeat: 15", async () => {
