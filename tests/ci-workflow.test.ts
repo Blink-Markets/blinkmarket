@@ -137,8 +137,24 @@ function classify(
   options: {
     moves?: Record<string, string>;
     baseAdvance?: Record<string, string>;
+    headRef?: string;
   } = {},
 ): string {
+  const run = classifyResult(eventName, files, options);
+  assert.equal(run.status, 0, run.stderr);
+  return run.output;
+}
+
+// The same run, returning the exit status and stderr so a test can expect a failure.
+function classifyResult(
+  eventName: string,
+  files: Record<string, string | null>,
+  options: {
+    moves?: Record<string, string>;
+    baseAdvance?: Record<string, string>;
+    headRef?: string;
+  } = {},
+): { status: number | null; stderr: string; stdout: string; output: string } {
   const dir = mkdtempSync(join(tmpdir(), "ci-changes-"));
   try {
     const env = {
@@ -192,12 +208,17 @@ function classify(
         EVENT_NAME: eventName,
         BASE_SHA: base,
         HEAD_SHA: head,
+        HEAD_REF: options.headRef ?? "docs/example-topic",
         GITHUB_OUTPUT: output,
       },
       encoding: "utf8",
     });
-    assert.equal(result.status, 0, result.stderr);
-    return readFileSync(output, "utf8").trim();
+    return {
+      status: result.status,
+      stderr: result.stderr,
+      stdout: result.stdout,
+      output: readFileSync(output, "utf8").trim(),
+    };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -279,4 +300,47 @@ test("changes diffs against the merge base when the base branch has moved on", (
     ),
     "code=false",
   );
+});
+
+test("a pull request from a branch named <area>/<short-topic> passes", () => {
+  for (const headRef of [
+    "docs/enforce-agent-rules",
+    "feat/q13-attack.v2",
+    "fix/a",
+    "ci/0-start_1",
+  ]) {
+    const result = classifyResult("pull_request", { "AGENTS.md": "x\n" }, { headRef });
+    assert.equal(result.status, 0, `${headRef}: ${result.stderr}`);
+    assert.equal(result.output, "code=false", headRef);
+  }
+});
+
+test("a pull request from any other branch name fails the changes job", () => {
+  for (const headRef of [
+    "topic",
+    "Docs/topic",
+    "docs/Topic",
+    "docs/topic/more",
+    "docs/-topic",
+    "-docs/topic",
+    "docs/.topic",
+    "docs/top ic",
+    "docs/topic\nmore",
+    "",
+  ]) {
+    const result = classifyResult("pull_request", { "AGENTS.md": "x\n" }, { headRef });
+    assert.notEqual(result.status, 0, JSON.stringify(headRef));
+    assert.match(result.stdout + result.stderr, /<area>\/<short-topic>/, JSON.stringify(headRef));
+    assert.equal(result.output, "", `no output for ${JSON.stringify(headRef)}`);
+  }
+});
+
+test("the branch name is not checked outside pull requests, and reaches the script through env", () => {
+  for (const eventName of ["push", "workflow_dispatch"]) {
+    const result = classifyResult(eventName, { "AGENTS.md": "x\n" }, { headRef: "Not A Topic Name" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.output, "code=true");
+  }
+  const env = workflow.jobs.changes!.steps!.find((step) => step.id === "diff")!.env!;
+  assert.equal(env.HEAD_REF, "${{ github.head_ref }}");
 });

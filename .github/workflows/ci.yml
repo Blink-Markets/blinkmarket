@@ -47,14 +47,21 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        # code=false only when a pull request touches nothing but the paths below: the same
-        # paths the push trigger ignores, plus the contribution files. Any other event keeps the
-        # full run on, and a failed diff fails this job, so ci-ok fails too.
+          HEAD_REF: ${{ github.head_ref }}
+        # A pull request's branch must be named <area>/<short-topic>; any other name fails this
+        # job, so ci-ok fails too. code=false only when a pull request touches nothing but the
+        # paths below: the same paths the push trigger ignores, plus the contribution files. Any
+        # other event keeps the full run on, and a failed diff fails this job, so ci-ok fails too.
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          branch_pattern='^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*$'
+          if [[ ! "$HEAD_REF" =~ $branch_pattern ]]; then
+            echo "Branch name '$HEAD_REF' must be <area>/<short-topic> (lowercase letters, digits and hyphens in the area; also dots and underscores in the topic)."
+            exit 1
           fi
           ignored='^(docs/superpowers/.*|docs/[^/]*_PROGRESS\.md|docs/ROADMAP\.md|AGENTS\.md|CONTRIBUTING\.md|\.github/CODEOWNERS|\.github/pull_request_template\.md)$'
           files=$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA")
