@@ -5,6 +5,7 @@ import {
   ApiError,
   ConfigResponse,
   IdempotencyHeaders,
+  PositiveUint256,
   apiContracts,
   forecastTypedData,
   parseMarketSpec,
@@ -286,6 +287,30 @@ export function createBlinkClient(
         params: { id: ref.marketId },
         query: page,
       }),
+    /**
+     * How fresh the market's forecasts are, as the server reduces them (public, no key): the answer
+     * counts of its latest `windows` closed windows (1 to 60, default 30), their credit-weighted
+     * consensus and the sources forecasters reported as changed. Notes are the forecasters' own
+     * claims. `getMarketFreshness` is the reference that does not trust the server's reducer.
+     */
+    getFreshness: (ref: { marketId: string }, query: { windows?: number } = {}) =>
+      call("GET", "/v1/markets/:id/freshness", {
+        params: { id: ref.marketId },
+        query,
+      }),
+    /**
+     * The freshness level of 1 to 20 distinct markets in one call (public, no key), in request order,
+     * over the latest `windows` closed windows (4 or 10, default 4). An item is the market's freshness
+     * and consensus, or `{ marketId, error }` for a market that is unknown or could not be read.
+     */
+    async getFreshnessBatch(
+      marketIds: readonly string[],
+      query: { windows?: 4 | 10 } = {},
+    ) {
+      // Each id is checked alone, so one entry cannot smuggle a comma list past the contract.
+      const ids = marketIds.map((id) => PositiveUint256.parse(id)).join(",");
+      return call("GET", "/v1/markets/freshness", { query: { ...query, ids } });
+    },
     listForecasters: (page: Page = {}) =>
       call("GET", "/v1/forecasters", { query: { sort: "weight", ...page } }),
     getForecaster: (ref: { address: string }) =>

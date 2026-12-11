@@ -325,6 +325,49 @@ Low findings, recorded and not fixed:
 - Any `getUpTo` error, including a hash mismatch, is 503 `retryable: false`, so one damaged object blocks that market's freshness until it is repaired.
 - One line is over 100 columns, at the window sort.
 
+### Task 3: the batch route
+
+**Scope.** `GET /v1/markets/freshness?ids=1,2,3&windows=N` on the forecast service: the freshness level of up to 20 markets in one call, for a list. Public, no key, limited by the public read bucket. No migration, no contract change, no new store method. This stage is stacked on Task 2 and reuses its reader.
+- `ids` is 1 to 20 distinct market ids; `windows` is 4 or 10 (default 4). Anything else is 400 `INVALID_REQUEST` (the Task 1 query schema). The static path wins over `/v1/markets/:id` in the router, and the contract has no default deployment query.
+- `{ items }` in request order. An item is `{ marketId, freshness, consensusBps }` or `{ marketId, error }` with `NOT_FOUND` (an unknown market) or `UNAVAILABLE` (a note could not be read). One market that cannot be computed never fails the call or hides the others. `freshness` is the `FreshnessView` of the market over its latest 4 or 10 closed deadlines, reading at most 5 notes per deadline, pooled across a daily and a pre-close window that share the deadline. `consensusBps` is the consensus of the latest window with an answer among the windows read, else `null`. An item has no `windows` array, so no evidence.
+- `createFreshnessReader` gains `batch(ids, windows)`. It reuses the Task 2 computation (`compute`) and its caches: a deadline's answer rows and consensus (the answer rows are always read for 20 notes, the batch uses the first 5), note bytes by hash, and missing notes. Nothing of the reduction is duplicated. The response cache holds one entry per market and `windows` value (4 or 10), next to the single route's entry keyed by the market alone, so a caller cannot make more than 3 entries per market. An unknown market creates no entry.
+- A 200 is `Cache-Control: public, max-age=60`; a response that holds an `UNAVAILABLE` item, and every other status, is `no-store`.
+- `packages/schemas/src/http.ts` has the operation and its description; `apps/api/src/routes.ts` has the entry; `createForecastService` owns the new path.
+
+**Beyond the plan.**
+- The 8 MiB note-byte budget belongs to the whole call: markets are computed in request order and each one is read with what the markets before it left. A market's response is cached only when the budget did not cut it, because then its result is the same under any budget that holds what it used. A cached market that used more than what is left is computed again under what is left. So a call reads at most 8 MiB in all and gives the same result cold, warm and with bare caches. The bytes a failed market had already counted are taken off the budget too, except for the at most 8 notes of the group in flight when the read failed.
+- The call takes one cold-computation slot, when its first market needs the stores, and keeps it until the last market is done. A call whose markets are all cached takes none and never waits. A call that finds the queue full, or waits more than 5 s, is 503 `CONTENT_UNAVAILABLE` with `retryable: true` and `Retry-After: 1` as a whole. The single route and the batch share the 2 slots.
+- The database clock is read once per call, and the markets that call computes share that `asOf`. This makes the cold cost the plan's 1 clock read plus 11 queries per market at 4 windows (221 for 20 markets), not 12 per market. A market served from the cache keeps the `asOf` it was computed with, so the items of one response may differ in `asOf` by up to the 30 s of the response cache.
+- Identical overlapping batch calls (same `windows` and the same ids in the same order) share one computation. Two different calls that include the same market may each compute it once.
+- Only an `IdentityError` raised while computing a market (a content read that failed) becomes an `UNAVAILABLE` item. Any other error, such as an unreachable database, fails the call as it does for the single route.
+- The `tests/market-read.test.ts` filter needed no change: it already excludes every path that includes `freshness`, so the batch path is excluded too (the pin stays at 10 read contracts). No docs index test lists the operation.
+
+**Red and green.** The 19 tests added to `tests/market-freshness.test.ts` and the rate-limit case in `tests/api-route-services.test.ts` were written first, and all 20 failed for the right reason: `/v1/markets/freshness` was read as market "freshness" by the `:id` route (400 `INVALID_REQUEST` where 200 was expected), `reader.batch is not a function`, the contract lookup returned nothing, and the rate-limit case failed with `UNKNOWN_ROUTE_SERVICE_PATH`. The 48 tests of the file and the 21 of `tests/api-route-services.test.ts` all pass after the change. They cover:
+- the parity of each item with `getMarketFreshness` (notes per window 5, the item's own `asOf`) at `windows` 4 and 10, and `consensusBps` against the consensus route;
+- request order, `NOT_FOUND`, `UNAVAILABLE` with `no-store` and nothing cached for the failed market, and the 400 cases (duplicate id, 21 ids, no ids, an empty or non-numeric id, `windows` 3, 11, 0 or repeated, an unknown key);
+- the static route not being captured by `:id`;
+- a market answered once and then silent for three deadlines reading `STALE` at 4 windows (and `NONE` at 3);
+- the pooled daily and pre-close deadline through the batch (the single-route case with the test-only option stays);
+- the counts: 1 clock read plus 11 queries per market cold, nothing within 30 s, 1 clock read plus 2 queries per market after it; the caches shared in both directions between the batch and the single route; two response entries for `windows` 4 and 10; at most 400 notes (and 1,000 at 10 windows) for 20 markets; the call-wide 8 MiB budget (cold, warm and with bare caches give the same result); the shared limit of 2 cold computations in both directions, and a warm batch that never waits.
+
+**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+- `pnpm check`: 1886 tests pass, and the typechecks, the contract check and the package boundaries pass.
+- `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
+- `pnpm test:postgres`: 45 of 45 pass. `pnpm drill:restore:test`: 1 of 1 passes.
+- `pnpm test:browsers`: the Chromium desktop and mobile projects ran, 89 passed and 5 skipped. Firefox and WebKit were not run locally; CI runs them.
+- `pnpm alpha:local`: 1 of 1 passes (about 5 minutes), with the forecast service built with the content store.
+- Not run: `pnpm test:contracts`, `pnpm test:anvil` and `pnpm test:contracts:seeds` (no contract or chain code changed).
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. Lows recorded, not fixed:
+- The batch operation's description does not say that items in one response may carry `asOf` values up to 30 seconds apart (a cached market keeps the time it was computed).
+- Three comment lines in `packages/application/src/freshness.ts` run over 100 columns.
+- A cold 20-market batch holds one of the two cold-computation slots for up to 20 sequential computations, so single-route calls can queue and reach the 5-second 503. The rate limit and the 30-second response cache bound this; operations should know it.
+- A cached batch entry keeps the capped evidence that the batch response never returns, so it uses more of the shared 16 MiB response cache than needed.
+- A call with 20 unknown ids makes 20 market lookups for one rate-limit token, outside the slot (cheap and bounded).
+- The slot tests wait with a fixed 25 ms sleep, as in Task 2, which a slow runner could make flaky.
+
+A later CodeRabbit review found that a failed or stopped read wave did not count its successful reads; fixed.
+
 ### Review follow-ups (teammate reviews of Tasks 1 and 2)
 
 **Scope.** Three small changes; no route, schema, migration or contract change.
@@ -447,6 +490,37 @@ On the bundle size (risk R3), the review said the reader's chunk would shrink wi
 - That the saving comes from dropping `http.ts` and its OpenAPI generator is inferred, not measured.
 
 **For Task 9.** zod sets a floor of about 91 KB gzipped, so lazy loading is the remaining lever. The live section of `/markets` should load the reader with a dynamic `import()`, so the sample page does not pay that cost up front.
+
+### Task 5: client methods and docs
+
+**Scope.** Two methods of `@blink/client` for the two freshness routes, and the docs that name them. No route, no migration, no contract change. This stage is stacked on Task 3 (the batch route), which is stacked on Task 2.
+- `getFreshness({ marketId }, { windows? })` calls `GET /v1/markets/{id}/freshness` and `getFreshnessBatch(marketIds, { windows? })` calls `GET /v1/markets/freshness`, both through the client's contract-checked `call("GET", ...)`: the path and query are checked against the shared schema before anything is sent, and the answer is parsed with the response schema, so a body that breaks the contract throws. The single call sends `windows` (default 30) and the batch sends `ids` as a comma list in the order given with `windows` 4 (default) or 10. A 21st id, an empty list, a duplicate and an id that is not a positive integer are refused before any request.
+- The method count goes from 36 to 38 in `apps/web/content/docs/client.md`; the table of signed-forecast methods gains both rows. `getMarketFreshness` stays a function, not a method, and the page says it is the reference that a reader can run without trusting the server's reducer.
+- `apps/web/content/docs/forecaster.md` names `GET /v1/markets/{id}/freshness` and `GET /v1/markets/freshness` in its existing "Read how fresh a market is" bullet. The page keeps its six sections and cites only operations that exist.
+- The browser does not use `@blink/client`; the web reader is Task 7.
+
+**Beyond the plan.**
+- `getFreshnessBatch` checks each id alone against the positive-integer schema before joining them, so an entry such as `"7,9"` cannot pass as a comma list through the joined string. It is an `async` method, so a refused id rejects the returned promise as every other method does, and does not throw synchronously.
+- The plan lists `tests/agent-docs-coverage.test.ts` as "count only", and its derived test needs no edit; the added tests there pin the literal count of 38, both table rows with their routes, the wording that keeps `getMarketFreshness` as the reference, and the forecaster page's two route citations with its six sections.
+- The batch row of `client.md` names the item shape and the `NOT_FOUND` and `UNAVAILABLE` errors, because a reader of the table cannot tell from the method name that one market never fails the call.
+
+**Red and green.** The tests were written first. Before the change, 8 of 86 tests in `tests/client.test.ts`, `tests/client-freshness.test.ts` and `tests/agent-docs-coverage.test.ts` failed for the right reason: `getFreshness is not a function` and `getFreshnessBatch is not a function` (the two contract cases, the three dedicated tests and the parity case), and the two docs tests on the count of 36 and on the missing route citation. The 78 others passed. After the methods, one test still failed because an id of `"7,9"` was not refused, then because the refusal was thrown instead of rejected; both are fixed above. After the docs, all 86 pass. The tests cover:
+- `getFreshness` calls `GET /v1/markets/7/freshness?windows=30` (the default and an explicit 30 and 60) with the bearer key and returns the parsed response; an id of `0`, `7/../8` or an empty string and `windows` 0 or 61 never leave the process;
+- `getFreshnessBatch` sends the ids in request order (20 are accepted, 21 are refused before any request) with `windows` 4 or 10, and refuses an empty list, a duplicate, `0`, `"7,9"` and `windows` 5;
+- a response that fails the schema throws, for both methods (an unknown level, a consensus of 10000, a missing `evidenceOmitted`, an extra key, an item with an unknown error, an item with `freshness` and no `consensusBps`);
+- one parity case in `tests/client-freshness.test.ts`: over the same stubbed data, `getFreshness` of a route that serves the reducer's output and `getMarketFreshness` agree field by field (the route's windows add only `consensusBps` and `evidenceOmitted`). The parity of the real route with the reader is pinned server side in `tests/market-freshness.test.ts`.
+
+**Verification.** CI runs the suite with the pinned toolchain.
+- `pnpm check`: 1894 tests pass, and the typechecks, the contract check and the package boundaries pass.
+- `pnpm build`, and `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files) pass.
+- `pnpm test:browsers`: the Chromium desktop and mobile projects ran, 89 passed and 5 skipped. Firefox and WebKit were not run locally; CI runs them.
+- `pnpm test:contracts`: 240 of 240 pass. `pnpm test:anvil`: 75 of 75 pass. `pnpm test:contracts:seeds`: both seeds pass (4 of 4 each).
+- `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass; the worker and the freshness reader bundle `@blink/client`, so the service bundle checks apply to this package.
+- Not run: `pnpm test:postgres`, `pnpm drill:restore:test` and `pnpm alpha:local` (no database, adapter or cross-service code changed; the new methods are not called by any service).
+
+**Review.** Review 1 asked for one fix: the docs overclaimed that the platform "computes the same summary". `client.md` and `forecaster.md` now say that the single route returns the same summary as `getMarketFreshness` unless the server's read bound is reached (at most 20 notes per deadline and a note-byte budget), that the batch route returns only the level and the consensus per market with no windows or evidence, and `client.md` points to the API reference for the evidence cap, caching and limits. Low findings, recorded and not fixed:
+- The client parity case in `tests/client-freshness.test.ts` serves the reducer's own output, so it shows that the contract accepts that output and that the client returns it. It does not show server parity, which `tests/market-freshness.test.ts` pins. Its title says "agree".
+- The literal 38 pins in `tests/agent-docs-coverage.test.ts` must be edited when a method is added.
 
 ## OQ12 (b): source fetcher switch (2026-12-10)
 

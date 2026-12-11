@@ -213,6 +213,47 @@ const windowView = {
 };
 const page = (item: unknown) => ({ items: [item], nextCursor: null });
 const marketRef = { deploymentId: DEPLOYMENT, marketId: MARKET };
+const freshnessView = {
+  asOf: 1793100000,
+  lastAnsweredWindow: 1793016600,
+  ageSeconds: 83400,
+  windowsBehind: 0,
+  level: "CURRENT",
+  analysedAt: 1793016600,
+  evidenceChangedAt: 1793014820,
+  latestWindow: { answers: 2, analysed: 1, carried: 1, noNote: 0, unfetched: 0 },
+};
+const marketFreshness = {
+  marketId: MARKET,
+  ...freshnessView,
+  windows: [
+    {
+      scheduledAt: 1793016600,
+      answers: 2,
+      analysed: 1,
+      carried: 1,
+      noNote: 0,
+      unfetched: 0,
+      evidence: [
+        {
+          url: "https://a.example/investors/q2-release",
+          since: 1792930200,
+          observedAt: 1793014820,
+          witnesses: 1,
+        },
+      ],
+      firstChecked: 0,
+      consensusBps: 6200,
+      evidenceOmitted: 0,
+    },
+  ],
+};
+const marketFreshnessBatch = {
+  items: [
+    { marketId: MARKET, freshness: freshnessView, consensusBps: 6200 },
+    { marketId: "9", error: "NOT_FOUND" },
+  ],
+};
 
 type Case = {
   name: string;
@@ -399,6 +440,22 @@ const cases: Case[] = [
       submissions: 2,
       contaminated: false,
     }),
+  },
+  {
+    name: "getFreshness",
+    call: (c) => c.getFreshness({ marketId: MARKET }, { windows: 30 }),
+    method: "GET",
+    path: `/v1/markets/${MARKET}/freshness`,
+    query: { windows: "30" },
+    answer: marketFreshness,
+  },
+  {
+    name: "getFreshnessBatch",
+    call: (c) => c.getFreshnessBatch([MARKET, "9"], { windows: 4 }),
+    method: "GET",
+    path: "/v1/markets/freshness",
+    query: { ids: `${MARKET},9`, windows: "4" },
+    answer: marketFreshnessBatch,
   },
   {
     name: "listForecasters",
@@ -877,6 +934,98 @@ test("getMarketSpec returns the spec only when the bytes hash to the expected sp
       client.getMarketSpec(marketRef, "0x" + "00".repeat(32)),
       /SPEC_HASH_MISMATCH/,
     );
+  } finally {
+    await server.close();
+  }
+});
+
+test("getFreshness defaults windows to 30, sends the market id as one path segment and parses the contract response", async () => {
+  const server = await scripted(() => ({ body: marketFreshness }));
+  try {
+    const client = createBlinkClient(server.origin);
+    assert.deepEqual(await client.getFreshness({ marketId: MARKET }), marketFreshness);
+    assert.deepEqual(await client.getFreshness({ marketId: MARKET }, { windows: 60 }), marketFreshness);
+    assert.deepEqual(
+      server.seen.map((s) => [s.method, s.path, s.query]),
+      [
+        ["GET", "/v1/markets/7/freshness", { windows: "30" }],
+        ["GET", "/v1/markets/7/freshness", { windows: "60" }],
+      ],
+    );
+    // An id or a window count the contract refuses never leaves the process.
+    for (const bad of [
+      () => client.getFreshness({ marketId: "0" }),
+      () => client.getFreshness({ marketId: "7/../8" }),
+      () => client.getFreshness({ marketId: "" }),
+      () => client.getFreshness({ marketId: MARKET }, { windows: 0 }),
+      () => client.getFreshness({ marketId: MARKET }, { windows: 61 }),
+    ])
+      await assert.rejects(bad());
+    assert.equal(server.seen.length, 2);
+  } finally {
+    await server.close();
+  }
+});
+
+test("getFreshnessBatch sends the ids as a comma list in request order and refuses 21 ids before any request", async () => {
+  const server = await scripted(() => ({ body: marketFreshnessBatch }));
+  try {
+    const client = createBlinkClient(server.origin);
+    assert.deepEqual(await client.getFreshnessBatch([MARKET, "9"]), marketFreshnessBatch);
+    assert.deepEqual(await client.getFreshnessBatch(["9", MARKET], { windows: 10 }), marketFreshnessBatch);
+    const twenty = Array.from({ length: 20 }, (_, i) => String(i + 1));
+    await client.getFreshnessBatch(twenty);
+    assert.deepEqual(
+      server.seen.map((s) => [s.method, s.path, s.query]),
+      [
+        ["GET", "/v1/markets/freshness", { ids: "7,9", windows: "4" }],
+        ["GET", "/v1/markets/freshness", { ids: "9,7", windows: "10" }],
+        ["GET", "/v1/markets/freshness", { ids: twenty.join(","), windows: "4" }],
+      ],
+    );
+    const before = server.seen.length;
+    for (const bad of [
+      () => client.getFreshnessBatch([...twenty, "21"]),
+      () => client.getFreshnessBatch([]),
+      () => client.getFreshnessBatch([MARKET, MARKET]),
+      () => client.getFreshnessBatch(["0"]),
+      () => client.getFreshnessBatch(["7,9"]),
+      () => client.getFreshnessBatch([MARKET], { windows: 5 as 4 }),
+    ])
+      await assert.rejects(bad());
+    assert.equal(server.seen.length, before);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a freshness response that fails the schema throws, for both methods", async () => {
+  let served: unknown = marketFreshness;
+  const server = await scripted(() => ({ body: served }));
+  try {
+    const client = createBlinkClient(server.origin);
+    assert.equal((await client.getFreshness({ marketId: MARKET })).level, "CURRENT");
+    for (const broken of [
+      { ...marketFreshness, level: "FRESH" },
+      { ...marketFreshness, windows: [{ ...marketFreshness.windows[0], consensusBps: 10000 }] },
+      { ...marketFreshness, windows: [{ ...marketFreshness.windows[0], evidenceOmitted: undefined }] },
+      { ...marketFreshness, forecaster: WALLET },
+      { level: "CURRENT" },
+    ]) {
+      served = broken;
+      await assert.rejects(client.getFreshness({ marketId: MARKET }));
+    }
+    served = marketFreshnessBatch;
+    assert.equal((await client.getFreshnessBatch([MARKET, "9"])).items.length, 2);
+    for (const broken of [
+      { items: [{ marketId: MARKET, error: "BUSY" }] },
+      { items: [{ marketId: MARKET, freshness: freshnessView }] },
+      { items: [{ marketId: MARKET, freshness: { ...freshnessView, level: "FRESH" }, consensusBps: null }] },
+      { ...marketFreshnessBatch, extra: true },
+    ]) {
+      served = broken;
+      await assert.rejects(client.getFreshnessBatch([MARKET, "9"]));
+    }
   } finally {
     await server.close();
   }
