@@ -170,6 +170,7 @@ contract ProtocolHandler is ProtocolScenario {
         } else if (token.clock() < r.commitEnd) {
             address who = action % 2 == 0 ? j1 : j2;
             if (!committed[dispute][d.currentRound][who]
+                && r.revealEnd <= markets.getMarket(id).hardDeadline
                 && jurors.stakeAt(who, r.snapshotAt) != 0 && jurors.slashableStake(who) != 0
                 && registry.creditOf(who, Role.JUROR) >= r.creditThreshold) {
                 uint8 choice = (action / 2) % 2;

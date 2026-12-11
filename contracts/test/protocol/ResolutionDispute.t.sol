@@ -544,9 +544,10 @@ contract ResolutionDisputeTest is ProtocolBase {
         eq(busd.balanceOf(address(resolution)), 0);
         (IBlinkResolution.Dispute memory d,) = resolution.getDispute(id);
         eq(d.currentRound, 3);
-        // Restarted round: the ordinary slash, into the juror pool.
+        // A restarted round of the appeal level, which never decided: its withheld reveal is slashed to the treasury.
         resolution.settleVote(id, 2, j3);
-        eq(jurors.undistributedSlashed(), 1e18);
+        eq(token.balanceOf(treasury), treasuryBefore + 1e18);
+        eq(jurors.undistributedSlashed(), 0);
         // The round that was never settled: only the withheld reveal is slashed, to the treasury.
         vm.expectEmit(true, true, true, true);
         emit VoteSettled(id, 3, j2, 3e18, 0);
@@ -554,7 +555,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         resolution.settleVote(id, 3, j1);
         eq(jurors.stakeAt(j1, token.clock()), 60e18);
         eq(jurors.stakeAt(j2, token.clock()), 27e18);
-        eq(token.balanceOf(treasury), treasuryBefore + 3e18);
+        eq(token.balanceOf(treasury), treasuryBefore + 4e18);
         resolution.settleVote(id, 0, j3); resolution.settleVote(id, 0, j1); resolution.settleVote(id, 0, j2);
         eq(jurors.stakeAt(j3, token.clock()), 85e17);
         eq(registry.creditOf(j1, Role.JUROR), 20);
@@ -583,6 +584,166 @@ contract ResolutionDisputeTest is ProtocolBase {
         _noOpenVotes();
     }
 
+    function test_appealLevelSlashWaitsForADecisionAndGoesToTheTreasuryWithoutOne() public {
+        uint256 id = _result(); _majority(id, 0);
+        vm.prank(proposer); resolution.appeal(id);
+        _commit(id, 1, j1, 0);
+        vm.warp(token.clock() + 2 hours); resolution.settleRound(id); // never revealed: restart
+        vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.settleVote(id, 1, j1);
+        uint256 treasuryBefore = token.balanceOf(treasury);
+        _timeout();
+        vm.expectEmit(true, true, true, true);
+        emit VoteSettled(id, 1, j1, 6e18, 0);
+        resolution.settleVote(id, 1, j1);
+        eq(token.balanceOf(treasury), treasuryBefore + 6e18);
+        eq(jurors.undistributedSlashed(), 0);
+        eq(jurors.openVotes(j1), 1); // the round 0 vote is still to be settled
+        _assertJurorsFunded();
+    }
+
+    function test_appealLevelSlashGoesIntoItsPoolOnceThatLevelDecides() public {
+        uint256 id = _result(); _majority(id, 0);
+        vm.prank(proposer); resolution.appeal(id);
+        _commit(id, 1, j1, 0);
+        vm.warp(token.clock() + 2 hours); resolution.settleRound(id); // never revealed: restart
+        _majority(id, 2);
+        resolution.settleVote(id, 1, j1);
+        eq(jurors.stakeAt(j1, token.clock()), 54e18);
+        eq(jurors.undistributedSlashed(), 6e18);
+    }
+
+    function test_commitIsRefusedWhenALateRestartLeavesNoTimeToReveal() public {
+        uint256 id = _result();
+        uint256 deadline = markets.getMarket(marketId).hardDeadline;
+        Params memory p = registry.params();
+        vm.warp(deadline - p.commitSeconds - p.revealSeconds + 1);
+        resolution.settleRound(id); // a late restart: the new reveal window ends after the hard deadline
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(id);
+        eq(r.revealEnd, deadline + 1);
+        vm.expectRevert(BlinkResolution.DeadlineViolation.selector); _commit(id, 1, j1, 1);
+        eq(jurors.openVotes(j1), 0);
+    }
+
+    function test_commitIsAcceptedWhenTheRevealWindowEndsAtTheHardDeadline() public {
+        uint256 id = _result();
+        uint256 deadline = markets.getMarket(marketId).hardDeadline;
+        Params memory p = registry.params();
+        vm.warp(deadline - p.commitSeconds - p.revealSeconds);
+        resolution.settleRound(id);
+        _commit(id, 1, j1, 1);
+        vm.warp(deadline - 1);
+        _reveal(id, j1, 1);
+    }
+
+    /// Appeals the decided round, and lets the appeal round restart because nobody votes in it.
+    function _stalledAppeal(uint256 id, address appellant) internal {
+        vm.prank(appellant); resolution.appeal(id);
+        vm.warp(token.clock() + 2 hours); resolution.settleRound(id);
+    }
+
+    function _exitRole(address who, Role role) internal {
+        vm.prank(who); registry.requestRoleExit(role);
+        vm.warp(token.clock() + 1 days);
+        vm.prank(who); registry.withdrawRole(role);
+    }
+
+    function test_timeoutReturnsTheBondOfAnAppealWhoseRoundsOnlyRestarted() public {
+        uint256 id = _result();
+        uint256 challengerBefore = busd.balanceOf(challenger);
+        _majority(id, 0); // NO: the challenger side wins round 0
+        address appellant = _role("appellant", Role.PROPOSER);
+        vm.prank(address(markets)); registry.reportGain(appellant, Role.PROPOSER, 20e6);
+        uint256 credit = registry.creditOf(appellant, Role.PROPOSER);
+        require(credit != 0, "credit to lose");
+        uint256 appellantBefore = busd.balanceOf(appellant);
+        _stalledAppeal(id, appellant);
+        _timeout();
+        _assertFinal(Outcome.NO);
+        eq(busd.balanceOf(appellant), appellantBefore);
+        eq(registry.roleStake(appellant, Role.PROPOSER), 100e6);
+        eq(registry.creditOf(appellant, Role.PROPOSER), credit);
+        // Round 0's result stands: its losing bond is still forfeited.
+        eq(busd.balanceOf(challenger), challengerBefore + BOND + BOND * 8000 / 10000);
+        eq(registry.roleStake(proposer, Role.PROPOSER), 90e6);
+        eq(jurors.rewardsOwed(), BOND * 2000 / 10000);
+        eq(busd.balanceOf(address(resolution)), 0);
+        _exitRole(appellant, Role.PROPOSER); // the appeal's role lock is released
+    }
+
+    function test_stalledAppealByTheProposerForfeitsOnlyTheProposalBond() public {
+        uint256 id = _result();
+        uint256 proposerBefore = busd.balanceOf(proposer); // already posted the proposal bond
+        uint256 challengerBefore = busd.balanceOf(challenger);
+        _majority(id, 0);
+        _stalledAppeal(id, proposer);
+        _timeout();
+        _assertFinal(Outcome.NO);
+        eq(busd.balanceOf(proposer), proposerBefore);
+        eq(busd.balanceOf(challenger), challengerBefore + BOND + BOND * 8000 / 10000);
+        eq(registry.roleStake(proposer, Role.PROPOSER), 90e6);
+        eq(busd.balanceOf(address(resolution)), 0);
+        _exitRole(proposer, Role.PROPOSER);
+    }
+
+    function test_timeoutReturnsOnlyTheLatestBondWhenTheSecondAppealStalls() public {
+        uint256 id = _result();
+        _majority(id, 0); // NO
+        _stalledAppeal(id, proposer);
+        _commit(id, 2, j1, 0);
+        vm.warp(token.clock() + 1 hours); _reveal(id, j1, 0);
+        vm.warp(token.clock() + 1 hours); resolution.settleRound(id); // level 1 decides YES
+        address appellant = _role("appellant", Role.CHALLENGER);
+        uint256 appellantBefore = busd.balanceOf(appellant);
+        uint256 proposerBefore = busd.balanceOf(proposer);
+        _stalledAppeal(id, appellant);
+        _timeout();
+        _assertFinal(Outcome.YES);
+        eq(busd.balanceOf(appellant), appellantBefore);
+        // The proposer's two bonds win the challenge bond; its earlier stalled round changes nothing.
+        eq(busd.balanceOf(proposer), proposerBefore + 3 * BOND + BOND * 8000 / 10000);
+        eq(registry.roleStake(challenger, Role.CHALLENGER), 90e6);
+        eq(busd.balanceOf(address(resolution)), 0);
+    }
+
+    function test_timeoutReturnsAStalledAppealBondOfAnUpheldCreationChallenge() public {
+        uint256 id = _creation(); uint256 challengerBefore = busd.balanceOf(challenger);
+        _majority(id, 0); // upheld
+        address appellant = _role("appellant", Role.CREATOR);
+        uint256 appellantBefore = busd.balanceOf(appellant);
+        _stalledAppeal(id, appellant);
+        _timeout();
+        eq(uint256(markets.getMarket(marketId).state), uint256(MarketState.CANCELLED));
+        eq(busd.balanceOf(appellant), appellantBefore);
+        eq(registry.roleStake(appellant, Role.CREATOR), 100e6);
+        // The challenge bond back and the creation bond less the jurors' cut.
+        eq(busd.balanceOf(challenger), challengerBefore + BOND + BOND * 8000 / 10000);
+        eq(registry.roleStake(creator, Role.CREATOR), 90e6);
+        eq(busd.balanceOf(address(resolution)), 0);
+        _exitRole(appellant, Role.CREATOR);
+    }
+
+    function test_timeoutReturnsAStalledAppealBondOfARejectedCreationChallenge() public {
+        uint256 creatorBefore = busd.balanceOf(creator); // already holds the creation bond in markets
+        uint256 id = _creation();
+        _commit(id, 0, j1, 0);
+        vm.warp(token.clock() + 1 hours); _reveal(id, j1, 0);
+        vm.warp(token.clock() + 1 hours); resolution.settleRound(id); // rejected
+        address appellant = _role("appellant", Role.CHALLENGER);
+        uint256 appellantBefore = busd.balanceOf(appellant);
+        _stalledAppeal(id, appellant);
+        vm.warp(markets.getMarket(marketId).hardDeadline);
+        vm.expectEmit(true, false, false, true);
+        emit TimeoutFinalized(marketId, 2 * BOND, 0);
+        resolution.finalizeTimeout(marketId);
+        _assertFinal(Outcome.INVALID);
+        eq(busd.balanceOf(appellant), appellantBefore);
+        eq(registry.roleStake(appellant, Role.CHALLENGER), 100e6);
+        eq(registry.roleStake(challenger, Role.CHALLENGER), 90e6);
+        eq(busd.balanceOf(creator), creatorBefore + BOND * 8000 / 10000 + BOND);
+        eq(busd.balanceOf(address(resolution)), 0);
+        _exitRole(appellant, Role.CHALLENGER);
+    }
+
     /// Restarted and decided rounds before the appeal, a restarted and an open round after it.
     function testFuzz_everyVoteSettlesInAnyOrderAfterADecidedTimeout(uint256 seed) public {
         uint256 id = _result();
@@ -601,10 +762,13 @@ contract ResolutionDisputeTest is ProtocolBase {
         address[7] memory voters = [j3, j1, j2, j3, j1, j2, j3];
         uint256 treasuryBefore = token.balanceOf(treasury);
         uint256 j1Before = token.balanceOf(j1);
-        // Some of the withheld reveals of settled rounds are slashed before the deadline.
+        // Some of the withheld reveals of level 0 are slashed before the deadline.
         if (seed & 1 != 0) resolution.settleVote(id, 0, j3);
         if (seed & 2 != 0) resolution.settleVote(id, 1, j3);
-        if (seed & 4 != 0) resolution.settleVote(id, 2, j1);
+        // The restarted round of level 1 cannot be settled while that level has no decided round.
+        if (seed & 4 != 0) {
+            vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.settleVote(id, 2, j1);
+        }
         _timeout();
         _assertFinal(Outcome.NO);
 
@@ -630,8 +794,8 @@ contract ResolutionDisputeTest is ProtocolBase {
         eq(jurors.stakeAt(j2, token.clock()), 285e17);
         eq(jurors.stakeAt(j3, token.clock()), 7e18);
         eq(token.balanceOf(j1), j1Before + 35e17); // the whole level-0 pool: j1 is its only coherent voter
-        eq(token.balanceOf(treasury), treasuryBefore + 1e18); // round 3 only
-        eq(jurors.undistributedSlashed(), 6e18); // level 1 never got a deciding round
+        eq(token.balanceOf(treasury), treasuryBefore + 7e18); // rounds 2 and 3: level 1 never got a deciding round
+        eq(jurors.undistributedSlashed(), 0);
         eq(registry.creditOf(j1, Role.JUROR), 20);
     }
 

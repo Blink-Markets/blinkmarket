@@ -364,6 +364,7 @@ test("a dispute finalized at the hard deadline agrees with the chain while its a
   assert.equal(p.disputes.get("1")?.finalChoice, 1);
   const open = p.rounds.get("1:1")!;
   assert.equal(open.settled, false);
+  let winner = challenger;
   const client = {
     getBlock: async () => ({
       number: 100n,
@@ -380,7 +381,7 @@ test("a dispute finalized at the hard deadline agrees with the chain while its a
           : fn === "proposedOutcome"
             ? 0
             : fn === "bountyWinner"
-              ? challenger
+              ? winner
               : [
                   {
                     marketId: 1n,
@@ -414,7 +415,9 @@ test("a dispute finalized at the hard deadline agrees with the chain while its a
   const reader = protocolLogReader(client, manifest);
   const resolutionEvents = events.filter((e) => e.contract === "RESOLUTION");
   assert.equal(await reader.agrees(hash, p, resolutionEvents), true);
-  // A final choice that no decided round led with is still rejected.
+  // A final choice that no decided round led with is still rejected. The bounty winner matches that choice (the
+  // proposal stands), so nothing but the decided round can reject it.
   p.disputes.get("1")!.finalChoice = 0;
+  winner = proposer;
   assert.equal(await reader.agrees(hash, p, resolutionEvents), false);
 });
