@@ -562,6 +562,53 @@ test("a content store that throws makes the call 503 CONTENT_UNAVAILABLE and cac
   );
 });
 
+test("a failed note read reports the market id, the content hash and the cause to onContentError, and the response gains no detail", async () => {
+  const content = memoryContent();
+  const reports: { marketId: string; contentHash: string; error: string }[] = [];
+  await withFixture(
+    {
+      content: content.store,
+      freshness: { onContentError: (report) => void reports.push(report) },
+    },
+    async (fx) => {
+      const hash = content.put(note(0, 1));
+      await seed(fx, [{ deadlineIn: closed(1), answers: [{ who: 0, hash }] }]);
+      content.control.failWith = new Error("the object store is unreachable");
+      const failed = await fx.get(ROUTE(1));
+      assert.equal(failed.statusCode, 503);
+      assert.equal(failed.json().code, "CONTENT_UNAVAILABLE");
+      assert.equal(JSON.stringify(failed.json()).includes("unreachable"), false, "no detail leaks");
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0]!.marketId, "1");
+      assert.equal(reports[0]!.contentHash, hash.toLowerCase());
+      assert.match(reports[0]!.error, /Error: the object store is unreachable/);
+    },
+  );
+});
+
+test("a throwing onContentError does not change the response", async () => {
+  const content = memoryContent();
+  await withFixture(
+    {
+      content: content.store,
+      freshness: {
+        onContentError: () => {
+          throw new Error("the log sink is down");
+        },
+      },
+    },
+    async (fx) => {
+      await seed(fx, [
+        { deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(note(0, 1)) }] },
+      ]);
+      content.control.failWith = new Error("the object store is unreachable");
+      const failed = await fx.get(ROUTE(1));
+      assert.equal(failed.statusCode, 503);
+      assert.equal(failed.json().code, "CONTENT_UNAVAILABLE");
+    },
+  );
+});
+
 test("the contract is a public GET with its own query, and its description says the notes are reported", () => {
   const contract = apiContracts.find((c) => c.path === "/v1/markets/:id/freshness")!;
   assert.ok(contract);
@@ -1173,6 +1220,36 @@ test("a content failure for one market is an item with UNAVAILABLE, the others a
     assert.equal(ok.headers["cache-control"], "public, max-age=60");
     assert.equal(freshnessOf(MarketFreshnessBatch.parse(ok.json()).items[1]!).freshness.latestWindow.analysed, 1);
   });
+});
+
+test("a failed note read in a batch calls onContentError once, with the id of the market being read", async () => {
+  const content = memoryContent();
+  const reports: { marketId: string; contentHash: string; error: string }[] = [];
+  await withFixture(
+    {
+      content: content.store,
+      markets: [1, 2],
+      freshness: { onContentError: (report) => void reports.push(report) },
+    },
+    async (fx) => {
+      const bad = content.put(note(0, 1, { marketId: "2" }));
+      await seed(fx, [
+        { marketId: 1, deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(note(0, 1)) }] },
+        { marketId: 2, deadlineIn: closed(1), answers: [{ who: 0, hash: bad }] },
+      ]);
+      content.control.failWith = new Error("the object store is unreachable");
+      content.control.failFor = new Set([bad]);
+      const res = await fx.get(BATCH([1, 2]));
+      assert.deepEqual(MarketFreshnessBatch.parse(res.json()).items[1], {
+        marketId: "2",
+        error: "UNAVAILABLE",
+      });
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0]!.marketId, "2");
+      assert.equal(reports[0]!.contentHash, bad.toLowerCase());
+      assert.match(reports[0]!.error, /Error: the object store is unreachable/);
+    },
+  );
 });
 
 test("a duplicate id, 21 ids, no ids, a non-numeric id, windows 3 or 11, a repeated or unknown key is 400 INVALID_REQUEST with no-store", async () => {

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { assertNoRoleKeys } from "../packages/runtime/src/index.js";
-import { apiConfig } from "../apps/api/src/config.js";
+import { apiConfig, parseCorsOrigins } from "../apps/api/src/config.js";
 import {
   alertConfig,
   alertEvaluateConfig,
@@ -173,6 +173,12 @@ async function main() {
 
   // Reuse the production parsers; they are pure config checks and perform no I/O.
   const values = Object.fromEntries(env) as NodeJS.ProcessEnv;
+  // Optional: absent means the default site origin, empty means CORS off.
+  try {
+    parseCorsOrigins(values.API_CORS_ORIGINS);
+  } catch {
+    fail("PREFLIGHT_API_CORS_ORIGINS", "API_CORS_ORIGINS");
+  }
   if (
     values.BLINK_API_MODE !== "markets" ||
     values.WORKER_ENABLED !== "true" ||

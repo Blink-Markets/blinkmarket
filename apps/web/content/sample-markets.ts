@@ -1,37 +1,26 @@
 // Sample REPLAY markets for the read-only showcase. Companies are fictional and
 // follow the GM_LT_V1 template; these are not live markets or forecast records.
+import {
+  chartAriaLabel,
+  consensusForecast,
+  yAxisBounds,
+  type ChangeView,
+  type MarketRowView,
+  type WindowView,
+} from "./market-view.ts";
+
 export type MarketState = "OPEN" | "CLOSED" | "PROPOSED" | "DISPUTED" | "FINAL";
 export type Outcome = "YES" | "NO" | "INVALID";
 export type EvidenceVisibility = "PUBLIC" | "EXCERPT";
 
-/** A source that forecasters reported as changed in a window (status CHANGED; a first check is counted apart). */
-export type EvidenceChange = {
-  /** The https URL of the source. */
-  source: string;
-  /** The earlier moment the source was last seen unchanged (ISO UTC). */
-  since: string;
-  /** The moment the change was seen (ISO UTC). */
-  observedAt: string;
-  summary: string;
-  /** Each analysing forecaster's signed probability of YES (percent) before and after this window. */
-  moves: readonly { agent: string; from: number; to: number }[];
-  /** The hash of the archived bytes, or null when no snapshot was archived. */
-  snapshot: string | null;
-};
+// The chart helpers live in market-view.ts (which has no sample data) and are re-exported here.
+export { chartAriaLabel, consensusForecast, yAxisBounds };
 
-export type ForecastWindow = {
-  date: string;
-  consensus: number;
-  lastFill: number | null;
-  forecasters: number;
-  /** Answers whose note says the model ran in the window. */
-  analysed: number;
-  /** Answers that signed the earlier probability again. */
-  carried: number;
-  changes: readonly EvidenceChange[];
-  /** Sources checked for the first time in the window: never a change. */
-  firstChecked: number;
-};
+/** A sample change: every field is present. */
+export type EvidenceChange = ChangeView & Required<Pick<ChangeView, "summary" | "moves" | "snapshot">>;
+
+/** A sample window: a window view whose consensus is always a value. */
+export type ForecastWindow = WindowView<EvidenceChange> & { consensus: number };
 
 export type EvidenceEntry = {
   title: string;
@@ -63,7 +52,9 @@ export type SampleMarket = {
 
 const src = "example.com/fixture-only" as const;
 
-export const sampleMarkets: readonly SampleMarket[] = [
+type SampleData = Omit<SampleMarket, "windows"> & { windows: readonly Omit<ForecastWindow, "key">[] };
+
+const sampleData: readonly SampleData[] = [
   {
     id: "sample-01", mode: "REPLAY", entity: "Ostrander Kiln Works", fiscalPeriod: "FY2025Q3", thresholdBps: 7000, forecastBps: 6240, updatedAt: "2026-10-06", state: "OPEN", outcome: null,
     periodStart: "2025-07-01", periodEnd: "2025-09-30", closeAt: "2026-10-31T16:00:00Z", proposalDeadline: "2026-11-07T16:00:00Z", hardDeadline: "2026-11-10T16:00:00Z",
@@ -195,6 +186,9 @@ export const sampleMarkets: readonly SampleMarket[] = [
   },
 ];
 
+// The samples carry no window key in their data: a sample window is keyed by its date.
+export const sampleMarkets: readonly SampleMarket[] = sampleData.map((m) => ({ ...m, windows: m.windows.map((w) => ({ ...w, key: w.date })) }));
+
 export function formatBpsPercent(bps: number, digits = 1): string {
   return `${(bps / 100).toFixed(digits)}%`;
 }
@@ -223,8 +217,9 @@ export function findMarket(id: string): SampleMarket | undefined {
   return sampleMarkets.find((m) => m.id === id);
 }
 
-export function consensusForecast(w: Pick<ForecastWindow, "consensus">): number {
-  return w.consensus;
+/** A sample market as a ledger row. */
+export function sampleRow(m: SampleMarket): MarketRowView {
+  return { id: m.id, href: `/markets/${m.id}`, question: marketQuestion(m), mode: m.mode, forecastBps: m.forecastBps, state: stateLabel(m), updatedAt: m.updatedAt };
 }
 
 export function entitySlug(entity: string): string {
@@ -240,24 +235,6 @@ export function formatUtc(iso: string): string {
 
 export function formatUtcDate(iso: string): string {
   return iso.slice(0, 10);
-}
-
-/** Y-axis band: floor(min-5) to ceil(max+5), rounded outward to 10s and clamped to 0-100. */
-export function yAxisBounds(windows: readonly ForecastWindow[]): { lo: number; hi: number; ticks: number[] } {
-  const all = windows.flatMap((w) => w.lastFill === null ? [w.consensus] : [w.consensus, w.lastFill]);
-  const lo = Math.max(0, Math.floor((Math.min(...all) - 5) / 10) * 10);
-  const hi = Math.min(100, Math.ceil((Math.max(...all) + 5) / 10) * 10);
-  const ticks: number[] = [];
-  for (let v = lo; v <= hi; v += 10) ticks.push(v);
-  return { lo, hi, ticks };
-}
-
-export function chartAriaLabel(windows: readonly ForecastWindow[]): string {
-  const first = windows[0];
-  const last = windows[windows.length - 1];
-  if (!first || !last) return "Line chart of consensus and last fill (no data).";
-  const changed = windows.filter((w) => w.changes.length > 0).length;
-  return `Line chart of the probability of YES from ${first.date} to ${last.date}: consensus moves from ${first.consensus.toFixed(1)}% to ${last.consensus.toFixed(1)}%, with last fill shown. Sources changed (reported) in ${changed} of ${windows.length} windows.`;
 }
 
 /** Daily forecast windows close at 16:00 UTC; this is a window's deadline (unix seconds). */

@@ -350,7 +350,7 @@ Low findings, recorded and not fixed:
 - the pooled daily and pre-close deadline through the batch (the single-route case with the test-only option stays);
 - the counts: 1 clock read plus 11 queries per market cold, nothing within 30 s, 1 clock read plus 2 queries per market after it; the caches shared in both directions between the batch and the single route; two response entries for `windows` 4 and 10; at most 400 notes (and 1,000 at 10 windows) for 20 markets; the call-wide 8 MiB budget (cold, warm and with bare caches give the same result); the shared limit of 2 cold computations in both directions, and a warm batch that never waits.
 
-**Verification.** CI runs the suite with the pinned toolchain.
+**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
 - `pnpm check`: 1886 tests pass, and the typechecks, the contract check and the package boundaries pass.
 - `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files), `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
 - `pnpm test:postgres`: 45 of 45 pass. `pnpm drill:restore:test`: 1 of 1 passes.
@@ -367,6 +367,129 @@ Low findings, recorded and not fixed:
 - The slot tests wait with a fixed 25 ms sleep, as in Task 2, which a slow runner could make flaky.
 
 A later CodeRabbit review found that a failed or stopped read wave did not count its successful reads; fixed.
+
+### Review follow-ups (teammate reviews of Tasks 1 and 2)
+
+**Scope.** Three small changes; no route, schema, migration or contract change.
+1. A failed note read leaves a trace. `createFreshnessReader` takes an optional `onContentError` hook in its options (and so does `createForecastService`, through its `freshness` option). It is called once for each `ContentStore.getUpTo` that throws, with the market id, the content hash and the error's name and message, and never with note bytes. The default does nothing, so the tests and the other callers of `createForecastService` are unchanged. `apps/api/src/main.ts` writes it as one JSON line, `FRESHNESS_CONTENT_READ_FAILED`. The response is unchanged: 503 `CONTENT_UNAVAILABLE`, `retryable: false`, no detail. A hook that throws is ignored.
+2. `docs/DEPLOYMENT_RUNBOOK.md` step 8 named `BLINK_API_MODE=trading`, a retired mode. It now names `markets`, the mode the API accepts and preflight requires. No other `trading` mode reference was found in the runbook or in `deployments/`.
+3. The two live-freshness verification entries (Tasks 1 and 2) now read "CI runs the suite with the pinned toolchain." Their results and scope are unchanged.
+
+**Red and green.** The new test in `tests/market-freshness.test.ts` was written first and failed with 0 reports where 1 was expected. After the change all 31 tests of the file pass; the second new test pins that a hook that throws does not change the response.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. Lows recorded, not fixed:
+- A filesystem error message can include a storage path in the log line. It is not a secret, and a hash mismatch carries none.
+- No test covers the `main.ts` wiring of the hook.
+- A persistent store fault logs up to 8 lines per retried computation, with no dedupe. The cold-computation limit and the public read limit bound this.
+
+### Task 4: CORS for the public reads
+
+**Scope.** The API lets the public website read its public routes from a browser. No route, contract or schema changes.
+- `apps/api/src/cors.ts` (new) builds the route set from the contracts: GET contracts whose `access` starts with `public`, plus HEAD and OPTIONS for each. It is its own set, not the rate limiter's, which also holds `/v1/health` and `/health/ready`; those, every POST (including `POST /v1/suggestions`, which shares its path with a public GET), and every `admin`, `forecast:write` and other keyed route get no CORS header. Routes added to the contracts later (the freshness reads) are covered without a code change.
+- On a request from an allowed origin, the response carries `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Access-Control-Expose-Headers: Retry-After`. Every response of an eligible route carries `Vary: Origin`, an allowed origin or not, and a `Vary` value that a handler sets is kept next to it. `Access-Control-Allow-Credentials` is never sent. A request with no `Origin`, or a disallowed one, is served as before.
+- The hook is registered before the public-read rate-limit hook, so a 429 carries the headers too, and so do a 404 and a 400 from a public route.
+- Each eligible path answers a preflight `OPTIONS` with 204, the allowed origin if any, `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, `Access-Control-Max-Age: 600` and no `Access-Control-Allow-Headers`, so a browser that asks for a custom header refuses to send the real request. The rate limiter looks at GET and HEAD only, so `OPTIONS` takes no token.
+- `API_CORS_ORIGINS` (optional, in `apps/api/src/config.ts` as `parseCorsOrigins`): comma-separated exact origins. Unset means `https://blinkmarket.xyz`; an empty value turns CORS off. An entry must equal `new URL(entry).origin` and be `https:`, or `http:` on a loopback host; a wildcard, a path, a trailing slash, a duplicate or an empty entry stops the API at start with `INVALID_API_CORS_ORIGINS`. `parseSpecPublicOrigin` and the new parser share one canonical-origin check; `SPEC_PUBLIC_ORIGIN` keeps its own error code.
+- `buildApi` enables CORS only when given a non-empty `corsOrigins`, so every existing test is unaffected. `main.ts` passes the parsed list in every mode.
+- `pnpm deploy:preflight` fails an invalid `API_CORS_ORIGINS` with `PREFLIGHT_API_CORS_ORIGINS` (an absent or empty one passes). `deployments/base-sepolia/env.example` lists the variable with its default value, and `docs/DEPLOYMENT_RUNBOOK.md` names it in the API row and in the API start step.
+
+**Red and green.** `tests/api-cors.test.ts` (14 tests), the five new cases in `tests/api-config.test.ts` and the one in `tests/deploy-preflight.test.ts` were written first and seen failing for the right reason: 10 of the 14 CORS tests failed because no header was sent (`Access-Control-Allow-Origin` was undefined, `Vary` was missing, `OPTIONS` answered 404); the other 4 (no credentials or wildcard, no CORS on keyed routes, and the like) already held; the config test file failed at load (`parseCorsOrigins` was not exported); the preflight case failed because an invalid `API_CORS_ORIGINS` was not refused with its own code. After the change: `tests/api-cors.test.ts` 14 of 14, `tests/api-config.test.ts` and `tests/deploy-preflight.test.ts` pass in full, and `tests/api-route-services.test.ts` and `tests/api-trusted-proxy.test.ts` pass unchanged.
+
+**Verification.** The commands ran locally with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+- `pnpm check`: 1856 tests pass, and the typechecks, the contract check and the package boundaries pass.
+- `pnpm build:services` and `pnpm test:service-build` (4 of 4) pass.
+- Not run: the web, postgres, contract and alpha rows (the task touches no web input, migration, contract or chain code; CI covers them for the pushed commit).
+- Not covered by any test: a real browser reading the API cross-origin. The tests check the headers a browser relies on; the browser reader that uses them is a later task.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. Lows recorded, not fixed:
+- `tests/api-cors.test.ts` has no explicit case for an upper-case or trailing-slash form of an allowed origin, a multi-valued `Origin` header, or a handler that throws. The review probed all three and found the right headers.
+- `GET /v1/markets/:id/forecasts` (access `public; own before deadline`) is CORS-eligible, as in the plan. Only its keyless read works cross-origin: there is no `Access-Control-Allow-Headers`, so a browser refuses to send `Authorization`.
+- Preflight responses also carry `Access-Control-Expose-Headers`, which browsers ignore there.
+- A path that matches no route (a 404 without a route) gets no CORS header, so a browser reports it as a CORS failure. A 404 from a public route carries the headers.
+
+### Task 6: the web view type, no behaviour change
+
+**Scope.** A refactor of the website's sample market components over one view type, so that Tasks 7 to 9 can feed them market data read from the API. No API, application or schemas change; no sample value, test id, text or class changed.
+- `apps/web/content/market-view.ts` (new, no import of the schemas package or the validation library) holds `ChangeView` (the summary, moves and snapshot are optional; an absent field gets no line, only a `null` snapshot says "Snapshot not available"), `WindowView` (a `key` unique per window, a `consensus` that may be `null`, optional `noNote`, `unfetched` and `changesOmitted`), `MarketRowView` for the ledger, and the chart helpers `consensusForecast`, `yAxisBounds` and `chartAriaLabel`, plus a new `linePath` extracted from the chart. `sample-markets.ts` re-exports the three helpers and keeps its own types as narrowings of the view types (`ForecastWindow` has a numeric consensus; `EvidenceChange` has every field). A sample window gets its date as its `key` when `sampleMarkets` is built, so the sample data literal is untouched.
+- `ForecastChart`, `EvidenceChanges` and `MarketLedger` take view types. `ForecastChart` has a `sample` prop (default false) for the "(sample data)" wording, which the sample page passes. A window with a `null` consensus leaves a gap in the consensus line and has no point; the table and the tooltip say "No answers" for it. `FreshnessLine` shows "N answers without a readable note" only when `noNote + unfetched` is above 0, which no sample reaches. `MarketLedger` keeps its prop and maps through `sampleRow`; its rows are `LedgerRows`, ready for a live list.
+- The "Reported by the forecasters; an archived snapshot can be checked against its hash." line of `EvidenceChanges` is unchanged and still shown whatever the changes carry; Task 8 decides where it applies to a live page. `WindowView.changesOmitted` and `ChangeView.witnesses` exist but nothing renders them yet.
+
+**Red and green.** The new tests in `tests/web-sample-markets.test.ts` were written first. Before the change, of the 10 new tests 9 failed: `market-view.ts imports neither ...` failed with `ENOENT` on the new file; the helper test and the null-consensus test could only fail on the missing module (`Cannot find module .../market-view.ts`); the window-key test failed on `1 !== 8` (no key); the `sample` lede test, the without-a-readable-note test, and the two change-list tests failed on behaviour (no `sample` prop, no span, `moves` undefined); the ledger-row test failed with `sampleRow is not a function`. The pin that no sample id is `live` passed before and after, as intended. After the change all 34 tests of the file pass. The components are rendered to static markup in these tests with a stand-in for CSS modules. As a stronger check, the markup of the ledger and, for every sample, the chart, the change list and the freshness line was rendered before and after the change and compared: byte for byte identical.
+
+**Verification.** The commands ran with a Node patch version other than the pinned one; CI runs them with the pinned toolchain.
+- `pnpm check`: 1846 tests pass; the typechecks, the contract check and the package boundaries pass.
+- `pnpm build` and `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files) pass.
+- `pnpm test:browsers`: the Chromium desktop and mobile projects ran, 89 passed and 5 skipped, with the browser specs unchanged. Firefox and WebKit were not run locally; CI runs them.
+- Not run: the contract, chain, PostgreSQL and service rows (this task touches only web files); CI covers them.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. Lows recorded, not fixed:
+- The `linePath` test pins the double space that the old path builder left for a null value. A later whitespace fix would break the test; comparing with whitespace collapsed would not.
+- A dead `eslint-disable-line` comment in `tests/web-sample-markets.test.ts`; the repo has no ESLint config.
+- The all-null chart (the "no window has a consensus" label) is not tested.
+- `market-view.ts` could join the file list of the existing "chart graph free of schemas" pin, which the new import test duplicates.
+
+### Task 7: the browser reader
+
+**Scope.** The website's reader of the public API, stacked on Task 6. It adds no dependency and no page; Tasks 8 and 9 call it. It needs only the response schemas of Task 1, so it does not depend on the API routes being deployed.
+- `apps/web/lib/api/config.ts`: `API_BASE` from the build-time variable `NEXT_PUBLIC_BLINK_API_URL`, default `https://api.blinkmarket.xyz`. `resolveApiBase` accepts an origin only (https, or http on `localhost`, `127.0.0.1` or `[::1]`; no path, query, fragment or credentials; one trailing slash is dropped) and throws otherwise, so a mistyped value fails the build.
+- `apps/web/lib/api/reader.ts`: `readJson` and four reads (`listMarkets`, `getMarket`, `getFreshness`, `getFreshnessBatch`), each checked with the shared schema (`MarketsPage`, `MarketDetail`, `MarketFreshness`, `MarketFreshnessBatch`). A request is a GET with no custom header, `credentials: "omit"`, `redirect: "error"` and the default cache mode. A request is aborted after 10 s (the limit covers reading the body); a body over 1 MiB is refused before it is parsed, by `Content-Length` when declared and otherwise while streaming, and the stream is cancelled. Errors are one class, `ReaderError`, with a `kind`: `UNREACHABLE` (network failure, timeout, abort, a body that breaks off), `RATE_LIMITED` (429, with `retryAfterSeconds` from a `Retry-After` in whole seconds), `NOT_FOUND` (404), `SERVER` (5xx) and `INVALID` (too large, not JSON, or fails the schema). There is no retry. The reader carries no visible copy.
+- `apps/web/lib/api/to-view.ts`: `toWindowViews` maps `MarketFreshness` windows to `WindowView[]`: `consensusBps / 100`, `evidenceOmitted` as `changesOmitted`, unix times as ISO UTC (`2026-12-08T15:41:00Z`), the unix `scheduledAt` as the unique `key`, `lastFill: null`; a change has no `summary`, `moves` or `snapshot` property. Evidence urls are forecaster data, so a change is kept only when its url passes `isHttpsUrl` from `@blink/schemas`. A unix time that has no four-digit-year form (the schema has no maximum) never throws: a window with such a `scheduledAt` is dropped, and so is a change with such a `since` or `observedAt`. A dropped change is not counted in `changesOmitted`, which stays equal to the API's `evidenceOmitted`. The view type is unchanged.
+
+**Decisions beyond the plan.**
+- An id that is not a market id makes no request and rejects with `NOT_FOUND` (the page shows it as "not found"); a bad argument to the batch or to `windows` or `limit` (an empty or duplicate id list, more than 20 ids, `windows` outside 1 to 60 for one market or outside 4 and 10 for the batch, `limit` outside 1 to 100) rejects with a `RangeError`, because the caller's own code is at fault.
+- A status that is neither a success nor 404 or 429 (for example 400) is `SERVER`; the plan named only 5xx.
+- `readJson` takes any schema with a `safeParse` method instead of importing zod's types, because the website does not depend on zod itself.
+- `tests/web-no-wallet.test.ts` gained one case: no website source imports `@blink/client`, `viem`, `wagmi` or `ethers`. The reader's own file scan in `tests/web-api-reader.test.ts` also limits its imports to the schemas package and the view type.
+
+**Red and green.** `tests/web-api-reader.test.ts` (13 tests after review, with a stub `fetch`) and the new case in `tests/web-no-wallet.test.ts` were written first. Before the change the reader file failed at load with `ERR_MODULE_NOT_FOUND` for `apps/web/lib/api/config.ts`, and the new `web-no-wallet` case failed with `ENOENT` on `apps/web/lib/api/reader.ts`. After the change all the reader tests and the new case pass.
+
+**Bundle size.** A scratch page (not committed) that imported the four reads and `toWindowViews` was built with `pnpm build`. The only new client chunk was 430,124 bytes (102,178 bytes gzipped) on top of a build of 611,958 bytes of client JavaScript (183,995 gzipped, 18 chunks); no existing chunk changed in size. The reader enters the bundle through the `@blink/schemas` index, which has no `sideEffects: false`, so the chunk carries zod and the schema modules. This is risk R3 of the plan; the size of the `/markets/live/` chunk is recorded in Task 8, and a package-level `sideEffects` flag stays a separate, reviewed change.
+
+**Verification.** CI runs the suite with the pinned toolchain; Firefox and WebKit were not run locally.
+- `pnpm check`: 1860 tests pass; the typechecks, the contract check and the package boundaries pass.
+- `pnpm build` and `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files) pass. The reader is imported by no page yet, so the exported site is unchanged.
+- `pnpm test:browsers`: the Chromium desktop and mobile projects ran, 89 passed and 5 skipped. Firefox and WebKit were not run locally; CI runs them.
+- Not run: the contract, chain, PostgreSQL and service rows (this task touches only web files and a test); CI covers them.
+
+**Review.** Review 1 asked for two fixes, both made with a test written first: (1) `toWindowViews` keeps only evidence entries whose url is an https URL (a `javascript:` url, an `http:` url and a junk string are dropped), without counting them in `changesOmitted`; (2) the mapper no longer throws on an out-of-range unix time (a test with `1e12`, `1e16` and the largest safe integer). Lows recorded, not fixed:
+- `readJson` takes no caller signal, so Task 8's components must ignore stale responses themselves.
+- A 404 from an API without the freshness route reads as "market not found", so Task 8 should not treat a freshness `NOT_FOUND` as authoritative when the market exists.
+- The test that pins the `lib/api` file list breaks when Task 8 adds a file.
+- The timeout test does not check that a success clears the timer.
+- The final `web-no-wallet` assertion is weak.
+
+A later CodeRabbit review found that an id of 2^256 or more was sent, and that error bodies were not cancelled; both fixed.
+
+On the bundle size (risk R3), the review said the reader's chunk would shrink with `"sideEffects": false` in `packages/schemas/package.json`, or with subpath exports that point at real `.ts` files. That is a separate small change, to make before or in Task 8 and to verify with `pnpm build:services` and `pnpm test:service-build`, because the services bundle that package too.
+
+### Schemas bundle (risk R3)
+
+**What changed.** `packages/schemas/package.json` declares `"sideEffects": false`. A test in `tests/web-api-reader.test.ts` pins the flag and checks that no schema module calls `.register(`, `.meta(` or `globalRegistry`, or touches `globalThis`, so the flag stays true. No schema module relied on a side effect.
+
+**Measurement.** The same method as Task 7: a scratch client page (not committed) imported the four reads and `toWindowViews`, then `pnpm build`, then the new chunk was measured. Sizes are bytes of the new client chunk, raw and gzipped (level 9). The build without the scratch page has 611,958 bytes of client JavaScript (188,918 gzipped at level 9).
+
+| Attempt | New chunk, raw | New chunk, gzipped |
+| --- | --- | --- |
+| Before (no `sideEffects` field) | 430,307 | 102,273 |
+| `"sideEffects": false` | 411,399 | 96,349 |
+| `"sideEffects": false` plus subpath exports (`./read-api`, `./freshness`, `./forecast-note`) and a reader that imports them | 411,391 | 96,359 |
+| Floor: a scratch page that imports only `Address` from the schemas `core` module (zod plus one small module) | 396,135 | 91,541 |
+
+**Result.** The flag removes 18,908 bytes raw (5,924 gzipped), about 4.4 percent, by dropping `http.ts` and its OpenAPI generator from the chunk. Subpath exports change the chunk by 8 bytes, so they were not kept: the bundler already drops the unused schema modules once the flag is set. The schemas the reader needs add about 15,000 bytes raw over the floor; the rest of the chunk (about 396,000 bytes) is zod itself. A materially smaller reader chunk needs a different zod entry point (`zod/mini`) or loading the reader lazily, which are separate, larger changes to the schemas or the pages, and are not part of this one.
+
+**Verification.** CI runs the suite with the pinned toolchain; Firefox and WebKit were not run locally.
+- `pnpm check`: 1861 tests pass (one new); the typechecks, the contract check and the package boundaries pass. The new test failed before the flag was added (`expected: false`) and passes after.
+- `pnpm build` and `pnpm build:pages && node scripts/check-pages-export.mjs` (25 key files and 58 internal URLs in 286 exported files) pass.
+- `pnpm test:browsers` on the Chromium desktop and mobile projects: 89 passed and 5 skipped.
+- `pnpm build:services` and `pnpm test:service-build`: pass (4 tests). The services bundle the package with the flag set and no import changed.
+- Not run: the PostgreSQL and restore-drill rows, because no service imports the schemas differently; CI covers them.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. It confirmed that no schema module is imported for a side effect, and that every consumer (web, API, worker, indexer, client, examples) imports named bindings only. Lows recorded, not fixed:
+- The guard's pattern list misses `.describe(`, which writes to zod's global registry, and `z.config(`, `.prototype` and `globalThis[`. It is a regex heuristic.
+- The "before" size here (430,307 bytes) differs from Task 7's (430,124) without an explanation; both come from separate scratch builds.
+- That the saving comes from dropping `http.ts` and its OpenAPI generator is inferred, not measured.
+
+**For Task 9.** zod sets a floor of about 91 KB gzipped, so lazy loading is the remaining lever. The live section of `/markets` should load the reader with a dynamic `import()`, so the sample page does not pay that cost up front.
 
 ### Task 5: client methods and docs
 
