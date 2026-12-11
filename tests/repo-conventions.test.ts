@@ -44,12 +44,20 @@ function withoutAllowedChinese(line: string): string {
 
 function chineseLines(text: string): { line: number; text: string }[] {
   const found: { line: number; text: string }[] = [];
-  let fence: string | undefined;
+  let fence: { char: string; length: number } | undefined;
   text.split("\n").forEach((raw, index) => {
-    const marker = /^\s*(```+|~~~+)/.exec(raw)?.[1];
-    if (marker !== undefined) {
-      if (fence === undefined) fence = marker[0]!;
-      else if (marker[0] === fence) fence = undefined;
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(raw);
+    if (marker !== null) {
+      const run = marker[1]!;
+      if (fence === undefined) {
+        fence = { char: run[0]!, length: run.length };
+        return;
+      }
+      // A closing fence uses the same character, is at least as long as the opening one and
+      // carries no text after it; any other fence-looking line is content of the open block.
+      if (run[0] === fence.char && run.length >= fence.length && marker[2]!.trim() === "") {
+        fence = undefined;
+      }
       return;
     }
     if (fence !== undefined || /^\s*>/.test(raw)) return;
@@ -99,14 +107,19 @@ test("the Chinese-text scanner skips code, quotes, blockquotes and zh-TW links b
   assert.deepEqual(scan("> \u4e2d\u6587 blockquote"), []);
   assert.deepEqual(scan("```\n\u4e2d\u6587\n```\n\u4e2d\u6587"), [4]);
   assert.deepEqual(scan("it's \u4e2d\u6587 and it's"), [1]);
+  // A longer fence stays open across shorter fence lines inside it.
+  assert.deepEqual(scan("````md\n```\n\u4e2d\u6587\n```\n\u4e2d\u6587\n````\n\u4e2d\u6587"), [7]);
+  // A fence of the other character, or one with text after it, does not close the block.
+  assert.deepEqual(scan("```\n~~~\n\u4e2d\u6587\n```js\n\u4e2d\u6587\n```\n\u4e2d\u6587"), [7]);
 });
 
 // --- No machine-specific paths --------------------------------------------------------------
 
-// A home directory path starting at a word boundary. `apps/web/components/home/` must not match:
-// the path has to begin the line or follow whitespace, a quote, a backtick, "(" or "=".
+// A home directory path. It must follow the start of the line or a character that cannot be part
+// of a path segment, so `apps/web/components/home/` and `./home/x` do not match, while `=`, `:`,
+// `[`, `<`, `,` and `/` (as in `file:///`) in front of it do. The trailing slash is optional.
 const homePath =
-  /(?:^|[\s"'`(=])(?:\/home\/[A-Za-z0-9._-]+\/|\/Users\/[A-Za-z0-9._-]+\/|[A-Za-z]:\\Users\\)/i;
+  /(?:^|[^A-Za-z0-9_.-])(?:\/home\/[A-Za-z0-9._-]+|\/Users\/[A-Za-z0-9._-]+)|[A-Za-z]:\\Users\\/i;
 
 test("tracked text files hold no absolute home paths", () => {
   const offences: string[] = [];
@@ -130,12 +143,34 @@ test("tracked text files hold no absolute home paths", () => {
 });
 
 test("the home-path pattern matches host paths but not repository paths", () => {
-  assert.ok(homePath.test("cd /home/someone/project"));
-  assert.ok(homePath.test("path=/Users/someone/work"));
-  assert.ok(homePath.test('"C:\\Users\\Someone\\x"'));
-  assert.ok(homePath.test("(/home/someone/x)"));
-  assert.ok(!homePath.test("apps/web/components/home/Hero.tsx"));
-  assert.ok(!homePath.test("see ./home/x/y"));
+  // Samples are assembled at run time so that this file holds no literal home path itself.
+  const home = "/ho" + "me/someone";
+  const users = "/Us" + "ers/someone";
+  const windows = "C:" + "\\Us" + "ers\\Someone";
+  for (const sample of [
+    `cd ${home}/project`,
+    `path=${users}/work`,
+    `"${windows}\\x"`,
+    `(${home}/x)`,
+    `PATH=a:${home}/bin`,
+    `file://${users}/x`,
+    `[${home}]`,
+    `<${home}/x>`,
+    `a,${home}/x`,
+    `HOME=${home}`,
+    `${home}/x`,
+  ]) {
+    assert.ok(homePath.test(sample), sample);
+  }
+  for (const sample of [
+    "apps/web/components/home/Hero.tsx",
+    "see ./home/x/y",
+    "src/Users/x/y",
+    "a.b/home/c",
+    "home/x",
+  ]) {
+    assert.ok(!homePath.test(sample), sample);
+  }
 });
 
 // --- Shipped migrations are forward-only ----------------------------------------------------
@@ -173,6 +208,29 @@ test("every migration matches its pinned checksum; shipped migrations are forwar
     assert.equal(locked[name], checksum, `${name} changed after it was pinned. ${advice}`);
   }
   assert.deepEqual(Object.keys(locked), Object.keys(locked).sort(), "checksums.json is sorted");
+});
+
+// The migrations README states that every DROP names its objects, so no migration uses CASCADE.
+function withoutSqlComments(sql: string): string {
+  return sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\n]*/g, "");
+}
+
+test("the CASCADE finder ignores SQL comments", () => {
+  assert.match(withoutSqlComments("DROP TABLE a cascade;"), /\bcascade\b/i);
+  assert.doesNotMatch(withoutSqlComments("-- never CASCADE\n/* CASCADE */ DROP TABLE a;"), /\bcascade\b/i);
+});
+
+test("no migration uses CASCADE", () => {
+  const offences = readdirSync(migrationDirectory)
+    .filter((file) => file.endsWith(".sql"))
+    .filter((file) =>
+      /\bcascade\b/i.test(withoutSqlComments(readText(join(migrationDirectory, file)))),
+    );
+  assert.deepEqual(
+    offences,
+    [],
+    "Every DROP in a migration names its objects (packages/adapters/migrations/README.md): list the dependent objects instead of CASCADE.",
+  );
 });
 
 // --- Source-exported packages ---------------------------------------------------------------

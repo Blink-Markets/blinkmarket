@@ -57,10 +57,11 @@ if (paths.length === 0) {
 } else if (plan.skipCheck) {
   console.log(
     "Every changed path is on the docs-only list of the changes job in .github/workflows/ci.yml,\n" +
-      "so CI skips its jobs for this change and `pnpm check` may be skipped.\n" +
-      "Report the skip and that reason.",
+      "so CI skips its gated jobs for this change and `pnpm check` may be skipped.\n" +
+      "Report the skip and that reason. The lints below still run, in CI and here.",
   );
-} else {
+}
+if (paths.length > 0) {
   console.log("Commands to run, in order:");
   for (const step of plan.steps) {
     const note = step.note === "" ? "" : `; ${step.note}`;

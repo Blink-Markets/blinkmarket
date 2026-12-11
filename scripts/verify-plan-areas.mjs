@@ -13,16 +13,35 @@ const everyChange = {
   ciJob: "check",
   perPush: true,
   note: "",
+  always: true,
+  skippableForDocsOnly: true,
+};
+
+/**
+ * The repository-rule lints. They police the documentation files themselves, so they run for
+ * every change, docs-only ones included, in the `conventions` job that CI never skips.
+ */
+const conventions = {
+  id: "conventions",
+  name: "Every change (repository-rule lints)",
+  paths: [/^/],
+  commands: ["node --import tsx --test tests/repo-conventions.test.ts"],
+  ciJob: "conventions",
+  perPush: true,
+  note: "also part of pnpm check; CI runs it even when pnpm check is skipped",
+  always: true,
+  skippableForDocsOnly: false,
 };
 
 // Workflow, manifest and lockfile edits can change what every per-push job does.
 const everyJob = [
   /^\.github\/(workflows|actions)\//,
-  /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json)$/,
+  /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|\.nvmrc|\.npmrc)$/,
 ];
 
 export const areas = [
   everyChange,
+  conventions,
   {
     id: "web",
     name: "Web app, or a shared package the web consumes",
@@ -73,11 +92,12 @@ export const areas = [
       /^contracts\//,
       /^deployments\//,
       /^apps\/indexer\//,
-      /^packages\/client\//,
-      /^packages\/adapters\/src\/(protocol-|rfq-|signature-|deployment-|tx-|stale-protocol)/,
-      /^packages\/application\/src\/(chain-indexer|rfq-relay|tx-tracking)/,
+      /^packages\/(client|domain|schemas|ports)\//,
+      /^packages\/adapters\/src\/(protocol-|rfq-|signature-|deployment-|tx-|stale-protocol|identity-|rpc-)/,
+      /^packages\/application\/src\/(chain-indexer|rfq-relay|tx-tracking|identity)/,
+      /^apps\/api\//,
       /^examples\//,
-      /^tests\/anvil\//,
+      /^tests\/(anvil|helpers)\//,
       /^scripts\/(deploy-|check-contracts|foundry|register-deployment|verify-deployment|rebuild-chain-index)/,
       ...everyJob,
     ],
@@ -94,12 +114,13 @@ export const areas = [
     id: "postgres",
     name: "Migrations, or code that runs against PostgreSQL, and backup and restore",
     paths: [
-      /^packages\/(adapters|runtime)\//,
-      /^packages\/application\/src\/(alert|worker-runtime)/,
-      /^apps\/worker\//,
-      /^tests\/postgres\//,
+      // The suites import the application, domain and port code and the API server directly.
+      /^packages\/(adapters|application|domain|ports|runtime)\//,
+      /^apps\/(api|worker|indexer)\//,
+      /^tests\/(postgres|helpers)\//,
       /^tests\/alpha\/restore-drill\.test\.ts$/,
       /^scripts\/(migrate|restore-prepare|restore-drill)\.ts$/,
+      /^scripts\/check-contracts\.mjs$/,
       ...everyJob,
     ],
     commands: ["pnpm test:postgres", "pnpm drill:restore:test"],
@@ -112,7 +133,9 @@ export const areas = [
     name: "Flows across the API, worker and indexer",
     paths: [
       /^apps\/(api|worker|indexer)\//,
-      /^packages\/(application|runtime|adapters)\//,
+      /^packages\/(adapters|application|client|domain|ports|runtime|schemas)\//,
+      /^tests\/helpers\//,
+      /^scripts\/check-contracts\.mjs$/,
       /^tests\/alpha\/local-alpha\.test\.ts$/,
       /^scripts\/(local-alpha|alpha-serve)\.ts$/,
       /^scripts\/alpha\//,
@@ -132,6 +155,7 @@ export const areas = [
       /^apps\/worker\//,
       /^tests\/alpha\/autonomous\.test\.ts$/,
       /^scripts\/(alpha-autonomous\.ts|alpha\/)/,
+      /^\.github\/workflows\/autonomous\.yml$/,
     ],
     commands: ["node --import tsx --test tests/alpha/autonomous.test.ts"],
     ciJob: "autonomous (nightly, not per push)",
@@ -141,7 +165,7 @@ export const areas = [
   {
     id: "images",
     name: "Container images or Compose files",
-    paths: [/^infra\//, /^tests\/images\.test\.mjs$/, /^scripts\/images-smoke\.ts$/],
+    paths: [/^infra\//, /^\.dockerignore$/, /^tests\/images\.test\.mjs$/, /^scripts\/images-smoke\.ts$/],
     commands: ["pnpm test:images", "pnpm images:smoke"],
     ciJob: "none",
     perPush: false,
@@ -166,14 +190,13 @@ export function readDocsOnlyPattern(ciYaml) {
 
 /**
  * Commands to run for `paths`: deduplicated, in table order. When every path is on the CI
- * docs-only list, `skipCheck` is true and there are no steps.
+ * docs-only list, `skipCheck` is true and the steps are only the rows that CI never skips.
  */
 export function planFor(paths, docsOnly) {
-  if (paths.length > 0 && paths.every((path) => docsOnly.test(path))) {
-    return { skipCheck: true, steps: [] };
-  }
+  const skipCheck = paths.length > 0 && paths.every((path) => docsOnly.test(path));
   const steps = [];
   for (const area of areas) {
+    if (skipCheck && !(area.always && !area.skippableForDocsOnly)) continue;
     if (!paths.some((path) => area.paths.some((pattern) => pattern.test(path)))) continue;
     for (const command of area.commands) {
       const existing = steps.find((step) => step.command === command);
@@ -184,5 +207,5 @@ export function planFor(paths, docsOnly) {
       }
     }
   }
-  return { skipCheck: false, steps };
+  return { skipCheck, steps };
 }

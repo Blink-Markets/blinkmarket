@@ -10,7 +10,7 @@ import { parse } from "yaml";
 // (CONTRIBUTING.md). A required check that never reports blocks a pull request, so the
 // workflow must always run on pull requests and finish in one always-running job, ci-ok.
 
-type Step = { id?: string; run?: string; env?: Record<string, string> };
+type Step = { id?: string; uses?: string; run?: string; env?: Record<string, string> };
 type Job = {
   needs?: string | string[];
   if?: string;
@@ -36,8 +36,10 @@ const needsOf = (job: Job): string[] =>
       ? job.needs
       : [job.needs];
 
+// `conventions` is the one job that always runs; every other job is gated on the changes job.
+const alwaysRun = "conventions";
 const gated = Object.keys(workflow.jobs).filter(
-  (name) => name !== "changes" && name !== "ci-ok",
+  (name) => name !== "changes" && name !== "ci-ok" && name !== alwaysRun,
 );
 
 function stepRun(jobName: string, stepId: string): string {
@@ -107,8 +109,28 @@ test("ci-ok always runs and needs every other job", () => {
   assert.match(String(ciOk.if), /always\(\)/);
   assert.deepEqual(
     [...needsOf(ciOk)].sort(),
-    ["changes", ...gated].sort(),
+    ["changes", alwaysRun, ...gated].sort(),
   );
+});
+
+// The lints police the documentation files that a docs-only pull request changes, and `pnpm check`
+// is skipped for those, so they run in a job of their own on every pull request.
+test("the conventions job lints every pull request, whatever the changes job says", () => {
+  const job = workflow.jobs[alwaysRun];
+  assert.ok(job, "a conventions job exists");
+  assert.equal(job.if, undefined, "no condition, so docs-only pull requests are linted too");
+  assert.ok(!needsOf(job).includes("changes"), "it does not wait for the changes job");
+  assert.ok(
+    (job.steps ?? []).some(
+      (step) => step.run?.trim() === "node --import tsx --test tests/repo-conventions.test.ts",
+    ),
+    "it runs the conventions test",
+  );
+  assert.ok(
+    (job.steps ?? []).some((step) => step.uses === "./.github/actions/setup"),
+    "it uses the shared setup action",
+  );
+  assert.ok(needsOf(workflow.jobs["ci-ok"]!).includes(alwaysRun), "ci-ok needs it");
 });
 
 function runCiOk(results: string[]) {

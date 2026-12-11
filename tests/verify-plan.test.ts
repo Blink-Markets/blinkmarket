@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 import {
@@ -18,15 +18,18 @@ const docsOnly = readDocsOnlyPattern(ciText);
 const commandsFor = (paths: string[]): string[] =>
   planFor(paths, docsOnly).steps.map((step) => step.command);
 
-test("every change runs pnpm check first", () => {
+const conventionsCommand = "node --import tsx --test tests/repo-conventions.test.ts";
+
+test("every change runs pnpm check first, then the conventions lints", () => {
   assert.equal(commandsFor(["tests/brier.test.ts"])[0], "pnpm check");
-  assert.deepEqual(commandsFor(["tests/brier.test.ts"]), ["pnpm check"]);
+  assert.deepEqual(commandsFor(["tests/brier.test.ts"]), ["pnpm check", conventionsCommand]);
 });
 
 test("web paths map to the web commands", () => {
   const commands = commandsFor(["apps/web/app/page.tsx"]);
   assert.deepEqual(commands, [
     "pnpm check",
+    conventionsCommand,
     "pnpm build",
     "pnpm test:browsers",
     "pnpm build:pages && node scripts/check-pages-export.mjs",
@@ -92,10 +95,13 @@ test("commands are deduplicated and keep table order", () => {
   assert.ok(commands.indexOf("pnpm build") < commands.indexOf("pnpm build:services"));
 });
 
-test("a change that touches only docs-only paths may skip pnpm check", () => {
+test("a change that touches only docs-only paths may skip pnpm check but still runs the lints", () => {
   const plan = planFor(["docs/ROADMAP.md", "AGENTS.md", "docs/superpowers/plans/x.md"], docsOnly);
   assert.equal(plan.skipCheck, true);
-  assert.deepEqual(plan.steps, []);
+  assert.deepEqual(
+    plan.steps.map((step) => step.command),
+    [conventionsCommand],
+  );
   const mixed = planFor(["docs/ROADMAP.md", "README.md"], docsOnly);
   assert.equal(mixed.skipCheck, false);
   assert.equal(mixed.steps[0]?.command, "pnpm check");
@@ -117,6 +123,105 @@ test("a change to the workflows or the root manifests runs every per-push area",
   }
 });
 
+// Routing follows what the suites import, over-approximating: a path missing here sends a
+// contributor past a suite that would have caught the change.
+function assertRoutes(paths: string[], commands: string[]): void {
+  for (const path of paths) {
+    const planned = commandsFor([path]);
+    for (const command of commands) {
+      assert.ok(planned.includes(command), `${path} should run ${command}`);
+    }
+  }
+}
+
+test("code that the PostgreSQL suites import maps to them", () => {
+  assertRoutes(
+    [
+      "packages/application/src/identity.ts",
+      "packages/application/src/forecasts.ts",
+      "packages/application/src/content.ts",
+      "packages/application/src/suggestions.ts",
+      "packages/application/src/chain-indexer.ts",
+      "packages/application/src/health.ts",
+      "packages/application/src/operator-status.ts",
+      "packages/domain/src/protocol-reducer.ts",
+      "packages/ports/src/index.ts",
+      "apps/api/src/database-errors.ts",
+      "apps/api/src/server.ts",
+      "apps/indexer/src/main.ts",
+      "tests/helpers/postgres.ts",
+      "scripts/check-contracts.mjs",
+    ],
+    ["pnpm test:postgres", "pnpm drill:restore:test"],
+  );
+});
+
+test("code that the local alpha imports maps to it", () => {
+  assertRoutes(
+    [
+      "packages/domain/src/protocol-reducer.ts",
+      "packages/domain/src/forecast-merkle.ts",
+      "packages/schemas/src/index.ts",
+      "packages/client/src/index.ts",
+      "packages/ports/src/index.ts",
+      "tests/helpers/postgres.ts",
+      "scripts/check-contracts.mjs",
+    ],
+    ["pnpm alpha:local"],
+  );
+});
+
+test("code that the Anvil suites import maps to the contract suites", () => {
+  assertRoutes(
+    [
+      "packages/domain/src/protocol-reducer.ts",
+      "packages/application/src/identity.ts",
+      "packages/application/src/chain-indexer.ts",
+      "packages/adapters/src/identity-crypto.ts",
+      "packages/adapters/src/identity-store.ts",
+      "packages/adapters/src/rpc-probe.ts",
+      "packages/schemas/src/index.ts",
+      "packages/ports/src/index.ts",
+      "apps/api/src/server.ts",
+      "tests/helpers/postgres.ts",
+    ],
+    ["pnpm test:contracts", "pnpm test:anvil", "pnpm test:contracts:seeds"],
+  );
+});
+
+test("the runner pins and ignore files route to the jobs they affect", () => {
+  assertRoutes([".dockerignore"], ["pnpm test:images", "pnpm images:smoke"]);
+  assertRoutes(
+    [".nvmrc", ".npmrc"],
+    ["pnpm test:browsers", "pnpm test:postgres", "pnpm test:anvil", "pnpm alpha:local"],
+  );
+  assertRoutes(
+    [".github/workflows/autonomous.yml"],
+    ["node --import tsx --test tests/alpha/autonomous.test.ts"],
+  );
+});
+
+// The web area follows the dependency graph: each @blink package the web depends on must route to
+// the web commands, so a new dependency cannot go unverified.
+test("the web area routes every @blink package that the web depends on", () => {
+  const manifest = JSON.parse(readFileSync("apps/web/package.json", "utf8")) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  const dependencies = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }).filter(
+    (name) => name.startsWith("@blink/"),
+  );
+  assert.ok(dependencies.length > 0, "the web depends on at least @blink/schemas");
+  for (const name of dependencies) {
+    const directory = readdirSync("packages").find((entry) => {
+      const file = `packages/${entry}/package.json`;
+      return existsSync(file) && (JSON.parse(readFileSync(file, "utf8")) as { name?: string }).name === name;
+    });
+    assert.ok(directory, `${name} has no directory under packages/`);
+    assertRoutes([`packages/${directory}/src/index.ts`], ["pnpm build", "pnpm test:browsers"]);
+  }
+});
+
 function run(...args: string[]): string {
   return execFileSync("node", ["scripts/verify-plan.mjs", ...args], { encoding: "utf8" });
 }
@@ -128,13 +233,14 @@ test("the command prints each command with its area, and the skip reason for doc
   const skip = run("--files", "docs/ROADMAP.md");
   assert.match(skip, /pnpm check.*may be skipped/s);
   assert.match(skip, /ci\.yml/);
+  assert.match(skip, /node --import tsx --test tests\/repo-conventions\.test\.ts/);
   assert.doesNotMatch(skip, /pnpm test:/);
 });
 
 // The table must list what CI runs: a command added to a CI job but not to the table (or the
 // reverse) would send a contributor to the wrong verification.
 test("the table's commands equal the run commands of the CI jobs", () => {
-  type Step = { run?: string };
+  type Step = { id?: string; run?: string };
   type Workflow = { jobs: Record<string, { steps?: Step[] }> };
   const workflow = parse(ciText) as Workflow;
   const ciCommands = new Set<string>();
@@ -144,7 +250,7 @@ test("the table's commands equal the run commands of the CI jobs", () => {
       const command = step.run?.trim();
       if (command === undefined) continue;
       // Browser installation and the OS-release lookup prepare the runner; they verify nothing.
-      if (command.startsWith("pnpm exec playwright install") || command.startsWith("echo ")) continue;
+      if (command.startsWith("pnpm exec playwright install") || step.id === "os") continue;
       ciCommands.add(command);
     }
   }
