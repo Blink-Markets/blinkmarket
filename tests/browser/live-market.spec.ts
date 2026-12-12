@@ -182,7 +182,11 @@ test("a response for an earlier id is ignored when the id changes", async ({ pag
     "/v1/markets/8/freshness": { body: { ...freshnessBody(), marketId: "8" } },
   });
   await page.goto(live("7"));
-  // The page is waiting for market 7. Move to market 8 as a client navigation.
+  // The page is waiting for market 7. The loading heading names the id only after the client has hydrated.
+  // Next's router listens for history.pushState only once its effect has run, which happens before that
+  // render; a pushState made earlier changes the address but never reaches useSearchParams.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Testnet market 7");
+  // Move to market 8 as a client navigation.
   await page.evaluate(() => window.history.pushState(null, "", `${window.location.pathname}?id=8`));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Market 8");
   release();
