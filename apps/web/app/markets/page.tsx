@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 export default function MarketsPage() {
   return (
     <section className="container section">
-      <span className="eyebrow">Read-only</span>
+      <span className="eyebrow">Markets</span>
       <h1 className={styles.title}>Markets</h1>
       <div className={styles.live}>
         <LiveMarkets />
