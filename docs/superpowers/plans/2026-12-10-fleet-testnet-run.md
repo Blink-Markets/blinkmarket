@@ -1,6 +1,6 @@
 # Fleet testnet run on p2-alpha-1: Plan
 
-**Goal.** Run the agent fleet (`ivcained/blink-agent-fleet`, testnet mode) against the deployed Base Sepolia generation `p2-alpha-1` for one full market lifecycle: two class B markets, created, opened, traded, forecast twice, proposed, one of them disputed, both finalized and redeemed. The run puts real markets, quotes, fills and forecaster notes on the testnet. Gate G1 (the API gate of the live freshness plan) and the live pages (#52, #53) need that data. This document plans the run. It sends nothing on chain and changes no code.
+**Goal.** Run the agent fleet (the fleet repository, separate and private; testnet mode) against the deployed Base Sepolia generation `p2-alpha-1` for one full market lifecycle: two class B markets, created, opened, traded, forecast twice, proposed, one of them disputed, both finalized and redeemed. The run puts real markets, quotes, fills and forecaster notes on the testnet. Gate G1 (the API gate of the live freshness plan) and the live pages (#52, #53) need that data. The run uses `main` at commit `ef72ddf` (the bounded event reads of PR #73 for issue #57, plus #59); the confirmation-depth change (PR #76) is not part of it, and statements below about `STATE_NEW_WALLET_USED` and scan waiting are as of `ef72ddf`. This document plans the run. It sends nothing on chain and changes no code.
 
 **Tracking.** Issue #33 (the read-limit request and the G1 window), plan `docs/superpowers/plans/2026-12-08-direction-1-live-freshness.md` (gate G1, section 6), issue #28 (protocol findings that this run meets: items 2, 7 and 8).
 
@@ -9,7 +9,7 @@
 - **World file.** The scripted questions, and what each agent believes about them (a probability, an outcome, an appeal choice). A fixture model answers from it. It also lists, per question, the source URLs the forecaster watches (section 4.3).
 - **Generation.** One deployed set of protocol contracts. `p2-alpha-1` is the current one.
 - **Class B.** A question that a person can check from a named source. It has no parser: a proposer says YES or NO and anyone may challenge.
-- **T0.** The wall-clock time at which the creator sends `createMarket`. Every other time in this plan is T0 plus an offset.
+- **T0.** The wall-clock time at which the creator sends `createMarket`. Every other time in this plan is T0 plus an offset. Phase 2 starts at 17:30 UTC, but `createMarket` lands a few minutes later (section 3.6), so T0 is read from the actual `openAt` and `closeAt`.
 - **openAt, closeAt, proposalDeadline, hardDeadline.** The market's own schedule: trading opens, trading ends, the last moment for a first proposal, and the last moment for any resolution step (after it the only exit is `finalizeTimeout`, which ends the market INVALID).
 - **Forecast window.** A time slot, owned by the API, in which forecasters may submit a signed probability. DAILY windows end at each UTC midnight; one PRE_CLOSE window ends before the market closes.
 - **Tick.** The pause between two rounds of an agent's work. Here 10 seconds.
@@ -22,7 +22,7 @@
 
 **In scope.** Eleven agents, two markets, five phases (dry run, fund, create, trade, settle), the read-back of the result, and what to record.
 
-**Out of scope.** Any change to Blink or to the fleet code. Measuring throughput or capacity. A dispute with an appeal (section 5 shows why it cannot work with the fleet's jurors). Deploying anything: the API deploy is the teammate's step of gate G1.
+**Out of scope.** Any change to Blink or to the fleet code. Measuring throughput or capacity. A dispute with an appeal (section 5 shows why it cannot work with the fleet's jurors). Deploying anything (the API freshness routes are already deployed: they answered 200 on 2026-12-12).
 
 **Decided by the user (2026-12-10 and 2026-12-12).**
 
@@ -140,7 +140,9 @@ hardDeadline     = proposalDeadline + resultChallengeWindow 14400
 
 The proposal window is only 120 s. A proposer that is rate-limited for two minutes at `closeAt` loses the market to `finalizeTimeout` (INVALID). Section 6 therefore asks for a high read limit around `closeAt`.
 
-### 3.6 The worked timeline (T0 = 17:30 UTC on 2026-12-13)
+### 3.6 The worked timeline (`createMarket` at 17:30 UTC on 2026-12-13)
+
+The table assumes `createMarket` lands at 17:30. Phase 2 only starts the supervisor at 17:30: it starts juror-1 and then creator-1, each after its onboarding (faucet, register, join role), so `createMarket` lands some minutes later. Phase 2 records the actual `openAt` and `closeAt`. **Every later clock time in this plan (the gates and windows of phase 3, the checks, the proposal check and the outcome check of phase 4, the restart deadlines, the read-limit window) is to be recomputed from those recorded values**, each as an offset from `openAt` or `closeAt` as the tables show. The bound stays: `createMarket` must land by 18:30 UTC (section 3.4). The DAILY window at UTC midnight does not move.
 
 ```
 12-13 17:30  T0         createMarket q1, q2                  state PENDING
@@ -191,13 +193,13 @@ Both are class B, `maxPairs` 30, `closeInSeconds` 46800. Resolution text is chec
 | Title | Will the Node.js main branch get at least 3 new commits before this market closes? | Will Next.js publish a new canary release before this market closes? |
 | Source | `https://github.com/nodejs/node/commits/main.atom` | `https://github.com/vercel/next.js/commits/canary.atom` |
 | YES means | At least 3 commits on main with a commit time after the market's `openAt` and at or before its `closeAt` | A commit on canary whose title is a version ending in `-canary.N`, with a commit time in the same period |
-| Why resolvable | The feed lists the 20 newest commits with their times. Over 13 h the expected count is 4 to 7 (section 3.3), so 3 is reachable and fewer than 20, which the feed can show. The text also allows the branch history on github.com when the feed no longer reaches back. | Release commits are titled with the version (for example `v16.6.0-canary.11`). The same fallback applies. |
+| Why resolvable | The feed lists the 20 newest commits with their times. Over 13 h the expected count is about 5 to 12, bursty (0.77 commits an hour, section 3.3), so 3 is reachable and fewer than 20, which the feed can show. The text also allows the branch history on github.com when the feed no longer reaches back. | Release commits are titled with the version (for example `v16.6.0-canary.11`). The same fallback applies. |
 | Makers' belief (YES) | 7500, 7350 | 5500, 5350 |
 | Traders' belief (YES) | 9000, 8800 | 7800, 7500 |
 | forecaster-1 | 8000 | 5500 |
 | proposer-1 | outcome YES | outcome YES, no `appeal` |
-| challenger-1 | outcome YES (agrees, so does not challenge) | outcome NO (always disputes) |
-| juror-1, juror-2 | outcome YES | outcome YES, to be checked before settle (section 7, phase 4) |
+| challenger-1 | outcome YES (same as proposer-1, so does not challenge) | outcome NO (opposite of proposer-1, always disputes) |
+| juror-1, juror-2 | outcome YES | outcome YES; all outcomes are set from the real feeds before settle (section 7, phase 4) |
 
 The trader fills when its belief beats the cheapest quote by at least 500 bps. A maker quotes its belief plus 300 bps. So on q1 the cheapest quote is 7350 + 300 = 7650 and trader-1 has 9000 - 7650 = 1350 bps of edge, trader-2 8800 - 7650 = 1150; on q2 the cheapest is 5650, edges 2150 and 1850. Both traders pass the gate. A fill costs 10 shares x price (about 7.65 and 5.65 bUSD) plus a 1 percent fee; each wallet holds 1000 bUSD from the faucet.
 
@@ -276,19 +278,19 @@ Cost of the second juror: one more wallet, 0.003 ETH, 100 bUSD role stake, and a
 
 | # | Need | Check (no secret printed) |
 | --- | --- | --- |
-| 1 | Funder wallet with at least 0.034 ETH on Base Sepolia (11 x 0.003 = 0.033 plus gas for 11 sends). 0.05 is comfortable. | `npm run fund -- --dry-run` prints the plan; the real run refuses with `FUNDER_INSUFFICIENT` otherwise. |
-| 2 | `BLINK_FLEET_RPC_URL`: an HTTPS endpoint for chain 84532. The primary is the public Base Sepolia endpoint, which allows an `eth_getLogs` over at most 200 blocks (`eth_getLogs is limited to a 200 range`); the private env file sets `BLINK_LOG_BLOCK_RANGE=200` to match. The provider needs no wide log range: the bounded event reads change (#57) makes every agent read events in chunks of `BLINK_LOG_BLOCK_RANGE` blocks, forward from the head at which that agent's state was created, so nothing reads back to the deployment's start block. The fallback is a keyed provider (name and key stay in the private env file). Its free tier allows 10 blocks per `eth_getLogs`, so switching to it also needs `BLINK_LOG_BLOCK_RANGE=10`. The catch-up after a stop is `BLINK_LOG_BLOCK_RANGE` blocks per chunk and `BLINK_LOG_CHUNKS_PER_TICK` (default 20) chunks per tick: the 9.5 hour idle gap is about 17,000 blocks, which is 86 chunks (about 5 ticks) at 200 and 1,700 chunks (about 14 minutes of ticks) at 10. While a scan lags, only creations, deposits and appeals wait (`chain_scan_behind`), and phase 4 uses none of them; if the catch-up is slow, raise `BLINK_LOG_CHUNKS_PER_TICK`. | The log-range check in phase 0: one `eth_getLogs` over exactly 200 blocks must return a result. |
+| 1 | Funder wallet with at least 0.034 ETH on Base Sepolia (11 x 0.003 = 0.033 plus gas for 11 sends). 0.05 is comfortable. | `npm run fund -- --dry-run` prints the plan and the funder address; a read-only `eth_getBalance` of that address (phase 0, step 2) must show at least 0.034 ETH. The real run refuses with `FUNDER_INSUFFICIENT` otherwise. |
+| 2 | `BLINK_FLEET_RPC_URL`: an HTTPS endpoint for chain 84532. The primary is the public Base Sepolia endpoint, which allows an `eth_getLogs` over at most 200 blocks (`eth_getLogs is limited to a 200 range`); the private env file sets `BLINK_LOG_BLOCK_RANGE=200` to match. The provider needs no wide log range: the bounded event reads change (PR #73, issue #57) makes every agent read events in chunks of `BLINK_LOG_BLOCK_RANGE` blocks, forward from the head at which that agent's state was created, so nothing reads back to the deployment's start block. The fallback is a keyed provider (name and key stay in the private env file). Its free tier allows 10 blocks per `eth_getLogs`, so switching to it also needs `BLINK_LOG_BLOCK_RANGE=10`. The catch-up after a stop is `BLINK_LOG_BLOCK_RANGE` blocks per chunk and `BLINK_LOG_CHUNKS_PER_TICK` (default 20) chunks per tick: the 9.5 hour idle gap is about 17,000 blocks, which is 86 chunks (about 5 ticks) at 200 and 1,700 chunks (about 14 minutes of ticks) at 10. A juror runs two scans that share the budget, so for it the same gap is about 172 chunks at 200 (about 9 ticks) and about 3,400 chunks at 10 (about 171 ticks). While a scan lags, creations, deposits and appeals wait (`chain_scan_behind`), and so do a juror's settlement of a finished dispute and its recovery of a re-sent vote (commit and reveal do not wait). Phase 4 uses no creation, deposit or appeal, and the settlement of the dispute comes hours after its start, so a lag there only delays `settled_vote`, never the dispute itself (in phase 3 a lag after the 5 hour idle gap delays the makers' deposits by a few ticks); if the catch-up is slow, raise `BLINK_LOG_CHUNKS_PER_TICK`. | The log-range check in phase 0: one `eth_getLogs` over exactly 200 blocks must return a result. |
 | 3 | Read limit. The default is `60,1` per client IP; all agents share one. The operator raises `API_PUBLIC_READ_LIMIT` to `600,20` from 2026-12-13 22:00 UTC to 2026-12-14 16:00 UTC. That covers phase 3 (22:15 to 00:15), the idle hours, and all of phase 4 (09:45 to about 15:45), including the 120 s proposal window at `closeAt`. Phase 2 (two agents, 17:30) runs at the default. If settlement runs past 16:00 (for example after a restarted round), ask the operator to extend the window. Phase 5 posts on #33 that the run has ended. | `backoff` and `tick_error` counts after each phase. |
-| 4 | Runtime version. A Blink checkout at a commit of `main` that includes both #59 (`BLINK_SOURCE_FETCHER`) and the bounded event reads change (#57), and whose `examples/agents` also accepts `BLINK_RPC_ALLOW_REMOTE=1`, reads `BLINK_AGENT_TICK_MS` and has the event-driven forecaster (note, watch list, snapshots). Do not start from a commit that lacks either: without #57 the agents read from the deployment's start block and fail on the 200-block limit; without #59 they cannot read the real feeds. Record the commit. Install with `pnpm install`. | `grep -l BLINK_LOG_BLOCK_RANGE examples/agents/src/lib/env.ts` and `grep -l BLINK_SOURCE_FETCHER examples/agents/src/main.ts` both print a file; `node --import tsx examples/agents/src/main.ts` stops with `MISSING_ENV`, not an import error. |
+| 4 | Runtime version. A Blink checkout of `main` at commit `ef72ddf`, which includes both #59 (`BLINK_SOURCE_FETCHER`) and the bounded event reads change (PR #73, issue #57); the confirmation-depth change (PR #76) is not part of this run, and the statements of this plan about `STATE_NEW_WALLET_USED` and scan waiting are as of `ef72ddf`. `examples/agents` also accepts `BLINK_RPC_ALLOW_REMOTE=1`, reads `BLINK_AGENT_TICK_MS` and has the event-driven forecaster (note, watch list, snapshots). Do not start from a commit that lacks either: without #73 the agents read from the deployment's start block and fail on the 200-block limit; without #59 they cannot read the real feeds. Record the commit. Install with `pnpm install`. | `grep -l BLINK_LOG_BLOCK_RANGE examples/agents/src/lib/env.ts` and `grep -l BLINK_SOURCE_FETCHER examples/agents/src/main.ts` both print a file; `node --import tsx examples/agents/src/main.ts` stops with `MISSING_ENV`, not an import error. |
 | 5 | Fleet checkout, `npm ci`, Node 22 (the fleet's `engines`). | `npm run check` in the fleet repository. |
 | 6 | A freshly generated mnemonic (already in the private env file). Not reused. | The fleet refuses a public or invalid mnemonic. |
-| 7 | The API is deployed with the freshness routes for the reading steps of section 8 (#44 and #47). The run itself does not need them. | `GET /v1/markets/<id>/freshness` answers 200. |
+| 7 | The API serves the freshness routes for the reading steps of section 8 (#44 and #47). They are deployed: the freshness route answered 200 on 2026-12-12. The run itself does not need them. | `GET /v1/markets/<id>/freshness` answers 200. |
 
 ---
 
 ## 7. Phases
 
-**Conventions.** Replace the placeholders in angle brackets. All commands run from the fleet checkout, so `run/state`, `run/logs` and `run/summary.json` land in its git-ignored `run/` directory. **Never delete `run/state`** (an agent's state directory, `run/state/<agent>`) at any time during the run: it holds each agent's resume record, its event-read cursors and the forecaster's source fingerprints. A new state starts its event reads at the head of that moment, so after a deletion the agent would no longer look for what its wallet did earlier. A restart with a deleted state for a wallet that has already sent a transaction therefore stops with `STATE_NEW_WALLET_USED` (a `fatal`, not restarted by the supervisor), unless `BLINK_LOG_FROM_BLOCK` is set; the deployment's start block (`startBlock` of `GET /v1/deployment`) is always a safe value, and the catch-up then takes several ticks. Never run two supervisors for the same agent at once (two processes on one wallet clash on nonces).
+**Conventions.** Replace the placeholders in angle brackets. All commands run from the fleet checkout, so `run/state`, `run/logs` and `run/summary.json` land in its git-ignored `run/` directory. **Never delete `run/state`** (an agent's state directory, `run/state/<agent>`) at any time during the run: it holds each agent's resume record, its event-read cursors and the forecaster's source fingerprints. A new state starts its event reads at the head of that moment, so after a deletion the agent would no longer look for what its wallet did earlier. A restart with a deleted state for a wallet that has already sent a transaction therefore stops with `STATE_NEW_WALLET_USED` (as of `ef72ddf`; a `fatal`, not restarted by the supervisor), unless `BLINK_LOG_FROM_BLOCK` is set; the deployment's start block (`startBlock` of `GET /v1/deployment`) is always a safe value, and the catch-up then takes several ticks. Never run two supervisors for the same agent at once (two processes on one wallet clash on nonces).
 
 ```bash
 FLEET=<fleet checkout>            RUNTIME=<Blink checkout>
@@ -304,7 +306,7 @@ cd "$FLEET"
 cp run/summary.json run/summary.<phase>.json
 jq -Rr 'fromjson? | select(.event=="tick_error" or .event=="backoff") | [.agent,.event,(.code // "")] | @tsv' \
   run/logs/*.jsonl | sort | uniq -c | sort -rn           # error and rate-limit counts
-jq -Rr 'fromjson? | select(.event=="fatal") | [.agent,.code] | @tsv' run/logs/*.jsonl   # must be empty
+jq -Rr 'fromjson? | select(.event=="fatal") | [input_filename, .code] | @tsv' run/logs/*.jsonl   # must be empty
 jq -Rr 'fromjson? | select(.event=="chain_scan_behind" or .event=="chain_scan_caught_up" or .event=="log_range_refused") | [.agent,.event] | @tsv' \
   run/logs/*.jsonl | sort | uniq -c       # a scan that lagged and caught up is fine; log_range_refused must be absent
 ```
@@ -322,6 +324,11 @@ const r = validateWorld(JSON.parse(readFileSync(process.argv[1], 'utf8'))); cons
 # 2. Preflight and roster (reads only). Expect AGENTS_UNFUNDED until phase 1 has run.
 withenv node src/run.mjs --config "$CONFIG" --dry-run
 withenv npm run fund -- --config "$CONFIG" --dry-run
+#    Funder balance (read-only): the dry run prints the funder address. Prints the balance in ETH.
+withenv bash -c '
+rpc() { curl -s -X POST "$BLINK_FLEET_RPC_URL" -H "content-type: application/json" -d "$1"; }
+raw=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBalance\",\"params\":[\"<funder address printed by the fund dry run>\",\"latest\"]}" | jq -r .result)
+node -e "console.log(Number(BigInt(process.argv[1])) / 1e18)" "$raw"'
 
 # 3. The endpoint must serve one eth_getLogs over exactly 200 blocks, the most an agent asks for
 #    (prints a count or an error message, never the URL). The window is the 200 blocks ending at the
@@ -345,12 +352,18 @@ done' _ <address 0> <address 1> ... <address 10>      # every line must be 0x0
 # 5. No proxy variable may be set for the agents (it stops them with PROXY_CONFIGURED); prints names only
 withenv bash -c 'for v in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NODE_USE_ENV_PROXY; do [ -z "${!v}" ] || echo "$v is set"; done'
 
-# 6. Quorum precondition (read-only): totalStaked() of the generation's BlinkJurors
+# 6. Quorum precondition (read-only): totalStaked() of the generation's BlinkJurors (selector 0x817b1cd2),
+#    printed in tokens. The address comes from GET /v1/deployment.
+withenv bash -c '
+rpc() { curl -s -X POST "$BLINK_FLEET_RPC_URL" -H "content-type: application/json" -d "$1"; }
+jurors=$(curl -s "<api url>/v1/deployment" | jq -r .deployment.generation.jurors)
+raw=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_call\",\"params\":[{\"to\":\"$jurors\",\"data\":\"0x817b1cd2\"},\"latest\"]}" | jq -r .result)
+node -e "console.log(String(BigInt(process.argv[1]) / 10n ** 18n))" "$raw"'
 ```
 
 Pass: the world is `{"ok":true,"errors":[]}`; the roster prints 11 agents with distinct addresses; the fund dry run shows 11 top-ups of 0.003 ETH, total 0.033 ETH, under the 0.04 cap; the 200-block `eth_getLogs` returns a result (a count, often 0, since a window of 200 blocks seldom holds a log of the generation), not an error message such as `eth_getLogs is limited to a 200 range`; all 11 wallet nonces are `0x0`; no proxy variable is set; `totalStaked()` is 4000 tokens (record the value; above 4000 means other stake has entered, see section 5).
 
-Local rehearsal of this phase (2026-12-10, with the 10-agent roster of that date) with a throwaway mnemonic and the public RPC, which needs no secret: the roster printed, the preflight passed against `p2-alpha-1` (chain 84532), and the dry run ended with `AGENTS_UNFUNDED` and exit 1, as expected for empty wallets; the fund dry run planned 10 top-ups, 0.03 ETH in all. The real dry run, which needs the private env file, was not run for this document.
+Local rehearsal of this phase (2026-12-10, with the 10-agent roster of that date) with a throwaway mnemonic and the public RPC, which needs no secret: the roster printed, the preflight passed against `p2-alpha-1` (chain 84532), and the dry run ended with `AGENTS_UNFUNDED` and exit 1, as expected for empty wallets; the fund dry run planned 10 top-ups, 0.03 ETH in all. **Status (2026-12-12): phase 0 was run on the real roster with the private env file and passed.** The roster printed 11 distinct agents, the 200-block `eth_getLogs` was answered, all 11 nonces were 0, no proxy variable was set, and `totalStaked()` read 4000 tokens.
 
 ### Phase 1. Fund (sends transactions; approved 2026-12-12)
 
@@ -363,9 +376,11 @@ withenv node src/run.mjs --config "$CONFIG" --dry-run     # now exits 0
 
 Pass: 11 `funded` lines, no `FUND_*` code, the second command exits 0 listing every agent with at least 0.003 ETH. Re-running only tops up wallets below the minimum.
 
+**Status (2026-12-12): phase 1 was run.** It funded 11 wallets with 0.003 ETH each, and the dry run then exited 0. One earlier dry run printed `FLEET_START_FAILED` once and passed on the next try (the preflight alone was fine); it is recorded as a transient start failure.
+
 ### Phase 2. Create (sends transactions; approved 2026-12-12)
 
-T0 = 17:30 UTC on 2026-12-13 (section 3.4). About 25 minutes of run time, two agents.
+Start at 17:30 UTC on 2026-12-13 (section 3.4); `createMarket` lands a few minutes later, and its time is T0 (section 3.6). About 25 minutes of run time, two agents.
 
 ```bash
 withenv node src/run.mjs --config "$CONFIG" --agents juror-1,creator-1 --seconds 1500
@@ -377,13 +392,14 @@ Pass:
 - `juror_staked` with amount `1000000000000000000000`; `market_created` for q1 and q2, no `cap_exhausted`.
 - `GET /v1/markets?limit=100` lists two class B markets in state PENDING. Their `openAt` is T0 + 18000 (±1 min), `closeAt` is T0 + 64800 (±1 min), `maxPairs` 30, `hardDeadline` = `closeAt` + 46980. These match the arithmetic of section 3.
 - Both markets' `specUri` resolve; the exit code is 0.
-- Record the market ids, `openAt`, `closeAt`, `hardDeadline`, and re-read `totalStaked()` (should now read 5000; juror-2 stakes in phase 3).
+- Each of the two processes logs exactly one `source_fetcher` line with `fetcher` `https`.
+- Record the market ids, the actual `openAt`, `closeAt` and `hardDeadline`, and re-read `totalStaked()` (should now read 5000; juror-2 stakes in phase 3). Then recompute every later clock time of phases 3 and 4 from them (section 3.6); `createMarket` must have landed by 18:30 UTC.
 
 Stop here. Nothing runs until `openAt` (5 h).
 
 ### Phase 3. Trade (sends transactions; approved 2026-12-12)
 
-Start 22:15 UTC on 2026-12-13 (15 minutes before `openAt`), stop 00:15 UTC (2 h, so the first window closes at 00:00 inside it). Read limit raised from 22:00 (section 6, prerequisite 3). Ten agents (not the creator); juror-2 joins here and stakes while it onboards.
+Times in this phase and in phase 4 assume `createMarket` at 17:30 (section 3.6); recompute them from the recorded `openAt` and `closeAt`. Start 22:15 UTC on 2026-12-13 (15 minutes before `openAt`), stop 00:15 UTC (2 h, so the first window closes at 00:00 inside it). Read limit raised from 22:00 (section 6, prerequisite 3). Ten agents (not the creator); juror-2 joins here and stakes while it onboards.
 
 ```bash
 withenv node src/run.mjs --config "$CONFIG" \
@@ -396,7 +412,8 @@ Gates and pass criteria:
 
 | When | Check | Pass |
 | --- | --- | --- |
-| 22:20 | every agent's log has one `source_fetcher` line with `fetcher` `https`, and no `fatal` (`PROXY_CONFIGURED`, `INVALID_ENV`, `STATE_NEW_WALLET_USED`) | yes |
+| 22:20 | each agent that has started has exactly one `source_fetcher` line with `fetcher` `https` for this start (juror-1 also has one from phase 2), and no `fatal` (`PROXY_CONFIGURED`, `INVALID_ENV`, `STATE_NEW_WALLET_USED`). Agents start one by one, so a line is still missing for an agent that has not started | yes |
+| about 22:30 | the full set: all 10 agents of this phase have their line, and with the creator's line from phase 2 all 11 agents have logged `https` | yes |
 | 22:35 | `open` logged by keeper-1 for both markets; `GET /v1/markets` shows OPEN | yes |
 | 22:40 | `GET /v1/markets/<id>/forecast-windows` for each market | 2 windows each: a DAILY with deadline 00:00 UTC next day (opens 23:30) and a PRE_CLOSE with deadline `closeAt - 3600` (opens `closeAt - 5400`). If the PRE_CLOSE times differ, the operator's schedule is not the default: recompute section 3.4 now and tell the user before 23:30. |
 | 22:45 | `deposited` (2), `quote_posted`, `filled` | 4 `filled` (two traders x two markets), distinct digests, each with a `txHash`; no `fill_missed`. Re-read `totalStaked()`: 6000 tokens (juror-2 has staked) |
@@ -414,7 +431,7 @@ Nothing runs. Do not delete `run/`.
 
 ### Phase 4. Settle (sends transactions; approved 2026-12-12)
 
-Start 09:45 UTC on 2026-12-14 (D+1), stop about 15:45 UTC. Eight agents. The read limit is raised until 16:00 (section 6, prerequisite 3).
+Start 09:45 UTC on 2026-12-14 (D+1), stop about 15:45 UTC (recompute from the recorded `closeAt`, section 3.6). Eight agents. The read limit is raised until 16:00 (section 6, prerequisite 3); ask the operator to extend it if the recomputed settlement runs near 16:00.
 
 ```bash
 withenv node src/run.mjs --config "$CONFIG" \
@@ -425,7 +442,7 @@ withenv node src/run.mjs --config "$CONFIG" \
 | --- | --- | --- |
 | 10:05 | forecaster-1 second check | `forecast_decision` with `reason` `change` for at least one market (a source CHANGED), `forecast_submitted` for both |
 | 10:35 | window 2 closed; changed sources are not archived (section 4.4) | `GET /v1/markets/<id>/forecast-windows` shows two CLOSED windows with roots; keeper-1 `anchor` events; for each CHANGED feed one `snapshot_skipped` with reason `MEDIA_TYPE` and `mediaType` `application/atom+xml` (the feeds are served as `application/atom+xml`, which `/v1/content` does not accept, so no snapshot is uploaded: a known limitation of this run, not a failure); no `snapshot_upload_failed` |
-| 11:15 | **Outcome check** (below) | beliefs match the feeds, or the world was edited and the supervisor restarted before 11:25 |
+| 11:15 (`closeAt` - 15 min), re-check at 11:25 | **Outcome check** (below) | beliefs match the feeds as counted at the check, or the world was edited and the supervisor restarted before `closeAt` |
 | 11:20 | re-read `totalStaked()` | 6000 tokens (if above, see section 5) |
 | 11:30 to 11:32 | `proposed` for both markets (proposer-1) | before `proposalDeadline`; `GET /v1/markets` shows PROPOSED |
 | 11:31 | `challenged` for q2 only (challenger-1); `committed` (juror-1 and juror-2) | q2 DISPUTED; q1 stays PROPOSED |
@@ -435,7 +452,7 @@ withenv node src/run.mjs --config "$CONFIG" \
 | 15:31 | keeper-1 `finalize_unchallenged`; q1 FINAL YES; `redeemed` | yes |
 | after | `distribute_fees`, `settled_vote`; `claimed_rewards` may stay absent (a juror claims at 1 bUSD or when the 7-day stream ends) | |
 
-**Outcome check (11:15).** The proposer, challenger and jurors answer from the world, not from the feed, so the world must say what the feed says, or the market settles to something the sources contradict. Count the real result from a fresh download of each feed made at check time (the feeds' own `updated` times are ISO strings, which sort as text):
+**Outcome check (at `closeAt` - 15 min, repeated at about `closeAt` - 5 min).** The proposer, challenger and jurors answer from the world, not from the feed, so the world must say what the feed says, or the market settles to something the sources contradict. The challenger disputes whenever its outcome differs from the proposal, so it needs its own rule. Count the real result from a fresh download of each feed made at check time (the feeds' own `updated` times are ISO strings, which sort as text):
 
 ```bash
 OPEN_AT=<openAt of the markets, unix seconds>
@@ -456,13 +473,13 @@ PY
 rm -r "$TMP"
 ```
 
-q1 is YES if at least 3 lines print for the Node feed; q2 is YES if any line for the Next.js feed has a title like `v16.6.0-canary.N`. If the result differs from the world (proposer-1 YES on both, juror-1 and juror-2 YES on both): edit `outcome` of proposer-1, juror-1 and juror-2 in the world to what the feeds show, then stop and restart phase 4 with the same command before 11:25. challenger-1 keeps `NO` on q2 so that q2 is always disputed. The feed holds the 20 newest commits; if the Node feed no longer reaches back to `openAt`, the first line printed is the oldest it has and the count is a lower bound, which still decides YES.
+q1 is YES if at least 3 lines print for the Node feed; q2 is YES if any line for the Next.js feed has a title like `v16.6.0-canary.N`. After counting the real outcome of each question, set the `outcome` beliefs in the world like this: proposer-1, juror-1 and juror-2 get the real outcome; challenger-1 gets, on q1, the same outcome as proposer-1 (so q1 is not disputed) and, on q2, the opposite of proposer-1's (so q2 is always disputed). If the world already says this (as written: proposer-1, juror-1 and juror-2 YES on both, challenger-1 YES on q1 and NO on q2), change nothing. Otherwise edit the world, then stop and restart phase 4 with the same command; the restart must be done before `closeAt`, so that proposer-1 is running at the proposal. Count again at about `closeAt` - 5 min and edit and restart only if the count changed. The world records what the feed showed at the last check; any later difference (a commit landing after it) is recorded as a deviation, not acted on. The feed holds the 20 newest commits; if the Node feed no longer reaches back to `openAt`, the first line printed is the oldest it has and the count is a lower bound, which still decides YES.
 
 Stop when both markets are FINAL and the traders have `redeemed` (about 15:45), or at `hardDeadline` - 1 h at the latest.
 
 ### Phase 5. Read back and record (no transaction)
 
-About 30 minutes. Read each market (`GET /v1/markets/<id>`, `/v1/markets/<id>/forecast-windows`, `/v1/markets/<id>/freshness` when deployed), each agent's positions and logs, and the funder's remaining balance, then write the record of section 10. Post on #33 that the run has ended, so the operator can end the raised read limit (it is due to end at 16:00 on its own).
+About 30 minutes. Read each market (`GET /v1/markets/<id>`, `/v1/markets/<id>/forecast-windows`, `/v1/markets/<id>/freshness`), each agent's positions and logs, and the funder's remaining balance, then write the record of section 10. Post on #33 that the run has ended, so the operator can end the raised read limit (it is due to end at 16:00 on its own).
 
 ### Overall timeline
 
@@ -485,7 +502,7 @@ q2 (B)                                                              DISPUTED 11:
 
 ## 8. How the run feeds gate G1 and the live pages
 
-- **G1 (the API gate).** The teammate runs section 6 of the live freshness plan with a real `<market id>`. The run provides two real ids from the first minute after phase 2 (any id works for the CORS and header checks), and from 10:35 on 2026-12-14 (D+1) markets with two closed windows each, which is what the freshness route computes over. If the API deploy lands during the run, the checks can use these markets.
+- **G1 (the API gate).** The teammate runs section 6 of the live freshness plan with a real `<market id>`. The run provides two real ids from the first minute after phase 2 (any id works for the CORS and header checks), and from 10:35 on 2026-12-14 (D+1) markets with two closed windows each, which is what the freshness route computes over. The freshness routes are already deployed, so the checks can use these markets as soon as they exist.
 - **#52 (market page, `/markets/live/?id=N`).** Needs a market with answers, a consensus, a freshness line and changed sources. After 10:35 each run market has two answered windows from forecaster-1, and, if a source changed, a reported change with `witnesses` 1. The page shows host and path as text and no summary (the fixture model writes none), and no changed source has an archived copy (section 4.4). The consensus is one fixed number per market (8000 and 5500 bps), so the chart is flat.
 - **#53 (list on `/markets`).** Shows live markets with mode and state, and one batch freshness request for the open ones among the 20 newest. The run gives 9 listed markets (7 old, 2 new), 2 of them open from 22:30 to 11:30, then PROPOSED, DISPUTED and FINAL rows.
 - **What it cannot show.** A moving consensus, several forecasters (one agent), or a stale level (no window is left unanswered).
@@ -498,14 +515,14 @@ q2 (B)                                                              DISPUTED 11:
 | --- | --- |
 | RPC limits: the public endpoint refuses an `eth_getLogs` over 200 blocks and may rate-limit or return 429s | The agents read in chunks of `BLINK_LOG_BLOCK_RANGE` (200 in the private env file); phase 0 log-range check; tick 10 s. `RPC_UNREACHABLE` or repeated `tick_error` means slow the tick (edit `fleet.tickMs` and restart) or switch to the keyed fallback provider, which needs `BLINK_LOG_BLOCK_RANGE=10` (section 6, prerequisite 2). |
 | `LOG_RANGE_REFUSED` in a log (also logged as `log_range_refused`) | The node refused the chunk size. Lower `BLINK_LOG_BLOCK_RANGE` (200 to 10 on the fallback provider) in the private env file and restart the phase. Nothing was skipped: the cursor did not move. |
-| `chain_scan_behind` in a log | An event read has not reached the head yet (after a stop, a slow node, or a low chunk budget). Creations, deposits and appeals wait until the scan catches up (`chain_scan_caught_up`); this is correct, not a fault. Count both lines per phase. If it does not catch up, raise `BLINK_LOG_CHUNKS_PER_TICK`. |
+| `chain_scan_behind` in a log | An event read has not reached the head yet (after a stop, a slow node, or a low chunk budget). Creations, deposits and appeals wait until the scan catches up (`chain_scan_caught_up`), and so do a juror's settlement of a finished dispute and its recovery of a re-sent vote (commit and reveal do not wait); this is correct, not a fault. Count both lines per phase. If it does not catch up, raise `BLINK_LOG_CHUNKS_PER_TICK`. |
 | An agent's state is deleted, or a wallet was used before | Never delete `run/state`. A new state starts its event reads at the current head, so for a wallet that already sent a transaction the process stops with `STATE_NEW_WALLET_USED` (a `fatal`, not restarted) unless `BLINK_LOG_FROM_BLOCK` is set; the deployment's start block is always safe, and the catch-up then takes several ticks. Phase 0 checks that every nonce is 0, so a fresh run never meets this. |
 | API 429 (read limit 60,1 per IP) | The raise in section 6; agents back off by `Retry-After`. During onboarding a 429 on the wallet challenge is not retried by the runtime and stops that agent with a `fatal` code, which the supervisor does not restart: the cure is to run the phase again (idempotent). Phase 2 has two agents and a low rate on purpose. |
 | Proposal window 120 s | Phase 4 starts with the raise; the proposer's tick is 10 s. If `proposed` is missing at 11:33, the market will end INVALID at the timeout: record it. |
 | Quorum: both jurors must commit | Section 5: total 6000, quorum 1200, each juror 1000, so the round passes only with both. Re-read `totalStaked()` at 22:45 (6000) and at 11:20; a juror `fatal` before 11:31 must be fixed and the phase run again, or the round restarts. |
 | Trader keeps retrying a full market | `maxPairs` 30 vs 20 filled. If `fill_missed` repeats, count it and stop the trader; follow-up issue. |
 | The report is blind to `tick_error` and `backoff` | The log counts after each phase. A phase passes only if those counts are low and no `fatal` appears. |
-| A feed read fails (GitHub unavailable, rate limit, a network guard) | The feed shows as UNREACHABLE with a code in `forecast_decision` and in the note, keeps its old record and fakes no change. Check the unreachable count at 23:35 and 10:05; if a check had both feeds unreachable, record it, since "What changed" then has nothing to show. A missing `source_fetcher` line with `https` at the 22:20 gate means the setting did not reach the agents: stop and fix the private env file. |
+| A feed read fails (GitHub unavailable, rate limit, a network guard) | The feed shows as UNREACHABLE with a code in `forecast_decision` and in the note, keeps its old record and fakes no change. Check the unreachable count at 23:35 and 10:05; if a check had both feeds unreachable, record it, since "What changed" then has nothing to show. A missing `source_fetcher` line for an agent that has not started yet at the 22:20 gate is not an alarm (agents start one by one). A line with another fetcher, or no line for an agent that is running at the full-set check at about 22:30, means the setting did not reach the agents: stop and fix the private env file. |
 | Changed feeds are not archived (known limitation) | GitHub serves the feeds as `application/atom+xml`; `/v1/content` accepts only `application/json`, `text/plain`, `text/csv`, `text/html` and `application/pdf`. So each CHANGED feed logs `snapshot_skipped` (`MEDIA_TYPE`) and its note item has `snapshot: null` (section 4.4). The change is still detected and named; only the archived copy is missing. Record it. No code changes for it in this plan. |
 | A feed changes on every read | The `atom+xml` fingerprint is the hash of the raw bytes, so a feed with a per-request element would read as CHANGED every window. Two downloads of the Node feed a few seconds apart were byte-identical on 2026-12-12; if both windows report CHANGED for a quiet feed, record it as a possible false change. |
 | A source does not change between the two checks | Not a failure of the fleet. Record it; the second answer is then a carry-forward. The 10 h 30 min gap makes it unlikely. |
@@ -513,7 +530,7 @@ q2 (B)                                                              DISPUTED 11:
 | An agent crashes | The supervisor restarts it up to 3 times (5 s backoff x attempt). A `fatal` code is not restarted: read the code, fix the cause, run the phase again. Codes to expect after the changes of this plan: `PROXY_CONFIGURED` (unset the proxy variable), `INVALID_ENV:BLINK_SOURCE_FETCHER` or `INVALID_ENV:BLINK_LOG_BLOCK_RANGE` (fix the private env file), `STATE_NEW_WALLET_USED` (see above). |
 | Another party acts on the markets (a proposer, a challenger, a keeper) | Benign `raced` logs. A foreign creation challenge before `openAt` would stall the market in PENDING; record it. |
 | keeper-1 sends transactions on the 7 old FINAL markets | Expected: up to 7 `distributeFees` with zero pool. The keeper handles FINAL markets last in each tick, so a failure there cannot block the live markets; it would only show as `tick_error`. |
-| A real feed disagrees with the scripted outcome | The outcome check at 11:15. |
+| A real feed disagrees with the scripted outcome | The outcome check at `closeAt` - 15 min and its re-check at `closeAt` - 5 min (section 7, phase 4); a later difference is recorded, not acted on. |
 | The class B template turns out reviewed | `openAt` is T0 + 4 h; the market is open one hour longer; the plan holds (section 3.1). |
 | Secrets | The env file is sourced in a subshell; the funder key is removed for every phase but fund; the fleet scrubs secrets from logs and prints only the RPC origin. Do not paste the commands' environment anywhere. |
 
@@ -531,7 +548,7 @@ In the delivery record (English; no host, path, account or tool detail):
 - Redemptions: each trader's payout against its fills.
 - Rates: `tick_error` and `backoff` counts per agent and phase, the read limit in force and when it was raised and restored, any `fatal`, any restart, any `chain_scan_behind` or `log_range_refused`, and which RPC (the public endpoint or the fallback) and `BLINK_LOG_BLOCK_RANGE` were in force.
 - Cost: the funder's ETH before and after (amount only).
-- Deviations from this plan and what limited verification (stated as facts, for example "the API freshness route was not deployed during the run").
+- Deviations from this plan and what limited verification (stated as facts, for example "phase 4 started 20 minutes late").
 - Exit codes and invariant results of each phase's summary.
 - Transaction hashes of one fill, one proposal, one dispute step and one redemption, for the explorer links on the demo.
 
