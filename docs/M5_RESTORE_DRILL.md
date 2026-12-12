@@ -3,8 +3,9 @@
 > Partly historical: the drill was reduced in P2 Task 1 to infrastructure rows, schema, grants and cursor lease recovery of a real `pg_dump` and restore. The quote reservation and the v0.1 harness steps described here no longer exist. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
 This is the §17.3 "backup restore succeeds" evidence, runnable locally and in CI. It builds
-on the local Alpha harness (`docs/M5_LOCAL_ALPHA.md`) and on `chain:rebuild --verify`. It
-deploys nothing, signs nothing and contacts no provider: the source is the harness's own
+on a quiescent local database. `pnpm drill:restore <deploymentId>` compares table fingerprints,
+schema and the cursor, then clears the lease. It does not run `pnpm chain:rebuild` and it accepts
+no `--verify` flag. It deploys nothing, signs nothing and contacts no provider: the source is the harness's own
 random database on a local Anvil (chain ID 84532).
 
 ## What changed in the application
@@ -47,8 +48,8 @@ them again. `scripts/restore-drill.ts` runs from that hook, several times:
    function. Gate reasons are then judged like the RFQ does: the pool gate, settled reservations
    whose block is not canonical (`RECONCILE_REQUIRED`), and the lag rule against the live head
    (`INDEXER_LAG`).
-6. **Replay.** `pnpm chain:rebuild <deployment> --verify` folds the stored canonical events and
-   must find no difference with the restored projections.
+6. **Replay.** Retired with the v0.1 harness. `scripts/restore-drill.ts` does not call
+   `pnpm chain:rebuild` and has no `--verify` flag.
 7. **Compare.** The restored projection, cursor, table digests, privileges and schema must equal
    the pre-dump ones, and the projection must equal the contract's views (maker balance, epoch,
    pause, each market's escrow, pairs, pause and state, positions, takers, consumed digests)

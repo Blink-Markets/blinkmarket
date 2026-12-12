@@ -93,7 +93,6 @@ export default function HowItWorksPage() {
         <span className="eyebrow">Architecture</span>
         <h2>Who holds what</h2>
         <div className={styles.archScroll} role="region" aria-label="Architecture diagram" tabIndex={0}><Architecture className={styles.architecture} /></div>
-        <p className={`mono ${styles.caption}`}>Read-only site</p>
         <p className="prose">Under the publicly listed assumptions, honesty is the provably best strategy. See <Link href="/docs/trust">Trust</Link>.</p>
       </section>
 

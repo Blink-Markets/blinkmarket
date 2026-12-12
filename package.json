@@ -16,6 +16,7 @@
     "check": "pnpm typecheck && pnpm check:contracts && pnpm test && pnpm check:boundaries",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check:contracts": "node scripts/check-contracts.mjs",
+    "verify:plan": "node scripts/verify-plan.mjs",
     "test:contracts": "node scripts/foundry.mjs forge test --root contracts",
     "test:contracts:seeds": "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x01 && node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x02",
     "db:migrate": "node --import tsx scripts/migrate.ts",

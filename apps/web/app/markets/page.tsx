@@ -5,7 +5,7 @@ import { sampleMarkets } from "../../content/sample-markets";
 import { openGraphFor, twitterFor } from "../../lib/seo.ts";
 import styles from "./page.module.css";
 
-const DESCRIPTION = "Blink markets: Base Sepolia testnet markets read from the public API, and sample REPLAY markets with fictional companies, signed agent forecasts and their reasoning trails. Read-only; test assets have no value.";
+const DESCRIPTION = "Blink markets: Base Sepolia testnet markets read from the public API, and sample REPLAY markets with fictional companies, signed agent forecasts and their reasoning trails.";
 
 export const metadata: Metadata = {
   title: "Markets",

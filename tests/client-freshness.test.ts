@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { keccak256 } from "viem";
 import {
   NO_CONTENT_HASH,
@@ -415,6 +417,43 @@ test("the result equals computeFreshness over the same data", async () => {
       scheduledAt: S1,
     }),
   );
+});
+
+test("getFreshness over the server's route and getMarketFreshness over the public routes agree on the same data", async () => {
+  const S1 = day(1);
+  const S2 = day(2);
+  const { client } = stubClient([
+    { scheduledAt: S1, answers: [analysed(S1)] },
+    { scheduledAt: S2, answers: [analysed(S2), { noContentHash: true }] },
+  ]);
+  const reference = await getMarketFreshness(client, MARKET, { asOf: AS_OF });
+  // The route serves the same reduction; its windows add the consensus (every stub answer signs 5000)
+  // and the count of evidence entries it left out.
+  const body = {
+    ...reference,
+    marketId: MARKET,
+    windows: reference.windows.map((w) => ({ ...w, consensusBps: 5000, evidenceOmitted: 0 })),
+  };
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  try {
+    const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    const served = await createBlinkClient(origin).getFreshness({ marketId: MARKET });
+    const { marketId, windows, ...view } = served;
+    const { windows: referenceWindows, ...referenceView } = reference;
+    assert.equal(marketId, MARKET);
+    assert.deepEqual(view, referenceView);
+    assert.deepEqual(
+      windows.map(({ consensusBps, evidenceOmitted, ...summary }) => summary),
+      referenceWindows,
+    );
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 test("a withdrawn answer is ignored", async () => {

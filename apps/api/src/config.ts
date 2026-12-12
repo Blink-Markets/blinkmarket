@@ -29,22 +29,49 @@ export function parseTrustedProxies(raw: string | undefined): string[] {
 // The public origin written into content URIs: canonical (no path or trailing slash), https, or
 // http only for a loopback host. Anything else would put an unusable or spoofable link in a URI.
 export function parseSpecPublicOrigin(raw: string): string {
+  const origin = canonicalOrigin(raw);
+  if (origin === null) throw new Error("INVALID_SPEC_PUBLIC_ORIGIN");
+  return origin;
+}
+
+// The origin itself, spelled exactly as a browser sends it, or null: https, or http on a loopback
+// host; no path, query, credentials, trailing slash or wildcard.
+function canonicalOrigin(raw: string): string | null {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    throw new Error("INVALID_SPEC_PUBLIC_ORIGIN");
+    return null;
   }
   if (
     raw !== url.origin ||
+    raw.includes("*") ||
     !(
       url.protocol === "https:" ||
       (url.protocol === "http:" &&
         ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
     )
   )
-    throw new Error("INVALID_SPEC_PUBLIC_ORIGIN");
+    return null;
   return url.origin;
+}
+
+export const DEFAULT_CORS_ORIGINS: readonly string[] = ["https://blinkmarket.xyz"];
+
+// The browser origins allowed to read the public routes (API_CORS_ORIGINS, comma-separated): unset
+// means the production site, an empty value turns CORS off. Each entry is one exact origin; an
+// empty entry or a duplicate is refused, as is anything that is not a canonical origin.
+export function parseCorsOrigins(raw: string | undefined): string[] {
+  if (raw === undefined) return [...DEFAULT_CORS_ORIGINS];
+  if (raw.trim() === "") return [];
+  const origins: string[] = [];
+  for (const part of raw.split(",")) {
+    const origin = canonicalOrigin(part.trim());
+    if (origin === null || origins.includes(origin))
+      throw new Error("INVALID_API_CORS_ORIGINS");
+    origins.push(origin);
+  }
+  return origins;
 }
 
 function parsePublicReadLimit(raw: string | undefined) {
@@ -98,5 +125,6 @@ export function apiConfig(env: NodeJS.ProcessEnv) {
     rpcUrl: env.BASE_SEPOLIA_RPC_URL,
     trustedProxies: parseTrustedProxies(env.API_TRUSTED_PROXIES),
     publicReadLimit: parsePublicReadLimit(env.API_PUBLIC_READ_LIMIT),
+    corsOrigins: parseCorsOrigins(env.API_CORS_ORIGINS),
   };
 }

@@ -3,8 +3,10 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { keccak256 } from "viem";
 import {
+  FreshnessBatchQuery,
   FreshnessQuery,
   MarketFreshness,
+  MarketFreshnessBatch,
   apiContracts,
   capWindowEvidence,
   type FreshnessView,
@@ -560,6 +562,53 @@ test("a content store that throws makes the call 503 CONTENT_UNAVAILABLE and cac
   );
 });
 
+test("a failed note read reports the market id, the content hash and the cause to onContentError, and the response gains no detail", async () => {
+  const content = memoryContent();
+  const reports: { marketId: string; contentHash: string; error: string }[] = [];
+  await withFixture(
+    {
+      content: content.store,
+      freshness: { onContentError: (report) => void reports.push(report) },
+    },
+    async (fx) => {
+      const hash = content.put(note(0, 1));
+      await seed(fx, [{ deadlineIn: closed(1), answers: [{ who: 0, hash }] }]);
+      content.control.failWith = new Error("the object store is unreachable");
+      const failed = await fx.get(ROUTE(1));
+      assert.equal(failed.statusCode, 503);
+      assert.equal(failed.json().code, "CONTENT_UNAVAILABLE");
+      assert.equal(JSON.stringify(failed.json()).includes("unreachable"), false, "no detail leaks");
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0]!.marketId, "1");
+      assert.equal(reports[0]!.contentHash, hash.toLowerCase());
+      assert.match(reports[0]!.error, /Error: the object store is unreachable/);
+    },
+  );
+});
+
+test("a throwing onContentError does not change the response", async () => {
+  const content = memoryContent();
+  await withFixture(
+    {
+      content: content.store,
+      freshness: {
+        onContentError: () => {
+          throw new Error("the log sink is down");
+        },
+      },
+    },
+    async (fx) => {
+      await seed(fx, [
+        { deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(note(0, 1)) }] },
+      ]);
+      content.control.failWith = new Error("the object store is unreachable");
+      const failed = await fx.get(ROUTE(1));
+      assert.equal(failed.statusCode, 503);
+      assert.equal(failed.json().code, "CONTENT_UNAVAILABLE");
+    },
+  );
+});
+
 test("the contract is a public GET with its own query, and its description says the notes are reported", () => {
   const contract = apiContracts.find((c) => c.path === "/v1/markets/:id/freshness")!;
   assert.ok(contract);
@@ -1023,5 +1072,722 @@ test("the note-byte budget: a computation whose notes total more than 16 MiB rea
     const bare = await small.single("1", 60);
     assert.ok(content.counts.bytesRead <= 16 * MIB);
     assert.deepEqual(bare, cold);
+  });
+});
+
+// ---- the batch route (GET /v1/markets/freshness) ------------------------------------------------
+
+const BATCH = (ids: (number | string)[] | string, query = "") =>
+  `/v1/markets/freshness?ids=${Array.isArray(ids) ? ids.join(",") : ids}${query}`;
+type BatchItem = MarketFreshnessBatch["items"][number];
+/** The item as a freshness item; fails the test when it is an error item. */
+function freshnessOf(item: BatchItem) {
+  if (!("freshness" in item)) throw new Error("expected a freshness item: " + JSON.stringify(item));
+  return item;
+}
+async function readBatch(fx: ForecastFixture, ids: (number | string)[], query = "") {
+  const res = await fx.get(BATCH(ids, query));
+  assert.equal(res.statusCode, 200, res.body);
+  return { res, body: MarketFreshnessBatch.parse(res.json()) };
+}
+const ids20 = Array.from({ length: 20 }, (_, i) => i + 1);
+
+/**
+ * The parity check of the batch: each item equals getMarketFreshness with notesPerWindow 5 for the
+ * same market, windows and asOf (the item's own), without its windows array; and consensusBps is the
+ * consensus route's value for the latest window with an answer among the windows read.
+ */
+async function assertBatchParity(
+  fx: ForecastFixture,
+  content: MemoryContent,
+  ids: number[],
+  windows: 4 | 10 = 4,
+) {
+  const { body } = await readBatch(fx, ids, `&windows=${windows}`);
+  assert.deepEqual(body.items.map((i) => i.marketId), ids.map(String));
+  for (const item of body.items) {
+    const { freshness, consensusBps } = freshnessOf(item);
+    const client = await getMarketFreshness(injectClient(fx, content), item.marketId, {
+      asOf: freshness.asOf,
+      windows,
+      notesPerWindow: 5,
+    });
+    const { windows: read, ...view } = client;
+    assert.deepEqual(freshness, view as FreshnessView, "market " + item.marketId);
+    const latestAnswered = read.filter((w) => w.answers > 0).at(-1);
+    const consensus = (await fx.get(`/v1/markets/${item.marketId}/consensus?limit=100`)).json()
+      .items as { scheduledAt: number; horizon: 0 | 1; probabilityBps: number | null }[];
+    const expected = latestAnswered
+      ? consensus
+          .filter((c) => c.scheduledAt === latestAnswered.scheduledAt)
+          .sort((a, b) => a.horizon - b.horizon)
+          .reduce<number | null>((last, c) => c.probabilityBps ?? last, null)
+      : null;
+    assert.equal(consensusBps, expected, "consensusBps of market " + item.marketId);
+  }
+  return body;
+}
+
+test("a batch item equals getMarketFreshness with notesPerWindow 5 for the same market and windows, without its windows array", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store, markets: [1, 2, 3] }, async (fx) => {
+    const a = "https://example.com/a";
+    const answers = (marketId: number, k: number, forecasters: number[], changed: string[] = []) =>
+      forecasters.map((who) => ({
+        who,
+        hash: content.put(note(who, k, { marketId: String(marketId), changed })),
+      }));
+    await seed(fx, [
+      // Market 1: six forecasters in the latest window, so one answer is beyond the 5 notes read.
+      { marketId: 1, deadlineIn: closed(3), answers: answers(1, 3, [0, 1], [a]) },
+      { marketId: 1, deadlineIn: closed(2), answers: answers(1, 2, [0]) },
+      { marketId: 1, deadlineIn: closed(1), answers: answers(1, 1, [0, 1, 2, 3, 4, 5], [a]) },
+      // Market 2: answered once, then silent for two windows.
+      { marketId: 2, deadlineIn: closed(3), answers: answers(2, 3, [1]) },
+      { marketId: 2, deadlineIn: closed(2) },
+      { marketId: 2, deadlineIn: closed(1) },
+      // Market 3: no closed window at all.
+    ]);
+    const body = await assertBatchParity(fx, content, [1, 2, 3], 4);
+    const [one, two, three] = body.items.map(freshnessOf);
+    assert.deepEqual(one!.freshness.latestWindow, { answers: 6, analysed: 5, carried: 0, noNote: 0, unfetched: 1 });
+    assert.equal(two!.freshness.windowsBehind, 2);
+    assert.equal(two!.freshness.level, "AGING");
+    assert.equal(three!.freshness.level, "NONE");
+    assert.equal(three!.consensusBps, null);
+    for (const item of body.items)
+      assert.deepEqual(Object.keys(item).sort(), ["consensusBps", "freshness", "marketId"]);
+    // The same at windows=10.
+    await assertBatchParity(fx, content, [1, 2, 3], 10);
+    // The default is 4 windows.
+    const defaulted = (await readBatch(fx, [1, 2, 3])).body;
+    assert.deepEqual(defaulted, await assertBatchParity(fx, content, [1, 2, 3], 4));
+  });
+});
+
+test("items come back in request order, whatever the order of the ids", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store, markets: [1, 2, 3] }, async (fx) => {
+    await seed(fx, [
+      { marketId: 3, deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(note(0, 1, { marketId: "3" })) }] },
+      { marketId: 1, deadlineIn: closed(1) },
+    ]);
+    const { body } = await readBatch(fx, [3, 1, 2]);
+    assert.deepEqual(body.items.map((i) => i.marketId), ["3", "1", "2"]);
+    assert.equal(freshnessOf(body.items[0]!).freshness.latestWindow.answers, 1);
+    assert.equal(freshnessOf(body.items[1]!).freshness.latestWindow.answers, 0);
+  });
+});
+
+test("an unknown id is an item with error NOT_FOUND and the other items are present", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store, markets: [1, 2] }, async (fx) => {
+    await seed(fx, [
+      { marketId: 1, deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(note(0, 1)) }] },
+      { marketId: 2, deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(note(0, 1, { marketId: "2" })) }] },
+    ]);
+    const res = await fx.get(BATCH([1, 77, 2]));
+    assert.equal(res.statusCode, 200);
+    const body = MarketFreshnessBatch.parse(res.json());
+    assert.deepEqual(body.items[1], { marketId: "77", error: "NOT_FOUND" });
+    assert.equal(freshnessOf(body.items[0]!).freshness.latestWindow.analysed, 1);
+    assert.equal(freshnessOf(body.items[2]!).freshness.latestWindow.analysed, 1);
+    // A missing market is not a failure of the call.
+    assert.equal(res.headers["cache-control"], "public, max-age=60");
+  });
+});
+
+test("a content failure for one market is an item with UNAVAILABLE, the others are present, the response is no-store and nothing is cached for the failed market", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store, markets: [1, 2] }, async (fx) => {
+    const bad = content.put(note(0, 1, { marketId: "2" }));
+    await seed(fx, [
+      { marketId: 1, deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(note(0, 1)) }] },
+      { marketId: 2, deadlineIn: closed(1), answers: [{ who: 0, hash: bad }] },
+    ]);
+    content.control.failWith = new Error("the object store is unreachable");
+    content.control.failFor = new Set([bad]);
+    const failed = await fx.get(BATCH([1, 2]));
+    assert.equal(failed.statusCode, 200);
+    assert.equal(failed.headers["cache-control"], "no-store");
+    const body = MarketFreshnessBatch.parse(failed.json());
+    assert.deepEqual(body.items[1], { marketId: "2", error: "UNAVAILABLE" });
+    assert.equal(freshnessOf(body.items[0]!).freshness.latestWindow.analysed, 1);
+    assert.equal(JSON.stringify(failed.json()).includes("unreachable"), false, "no detail leaks");
+    // The failure left nothing behind: once the store works again the market is computed.
+    content.control.failWith = null;
+    const ok = await fx.get(BATCH([1, 2]));
+    assert.equal(ok.headers["cache-control"], "public, max-age=60");
+    assert.equal(freshnessOf(MarketFreshnessBatch.parse(ok.json()).items[1]!).freshness.latestWindow.analysed, 1);
+  });
+});
+
+test("a failed note read in a batch calls onContentError once, with the id of the market being read", async () => {
+  const content = memoryContent();
+  const reports: { marketId: string; contentHash: string; error: string }[] = [];
+  await withFixture(
+    {
+      content: content.store,
+      markets: [1, 2],
+      freshness: { onContentError: (report) => void reports.push(report) },
+    },
+    async (fx) => {
+      const bad = content.put(note(0, 1, { marketId: "2" }));
+      await seed(fx, [
+        { marketId: 1, deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(note(0, 1)) }] },
+        { marketId: 2, deadlineIn: closed(1), answers: [{ who: 0, hash: bad }] },
+      ]);
+      content.control.failWith = new Error("the object store is unreachable");
+      content.control.failFor = new Set([bad]);
+      const res = await fx.get(BATCH([1, 2]));
+      assert.deepEqual(MarketFreshnessBatch.parse(res.json()).items[1], {
+        marketId: "2",
+        error: "UNAVAILABLE",
+      });
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0]!.marketId, "2");
+      assert.equal(reports[0]!.contentHash, bad.toLowerCase());
+      assert.match(reports[0]!.error, /Error: the object store is unreachable/);
+    },
+  );
+});
+
+test("a duplicate id, 21 ids, no ids, a non-numeric id, windows 3 or 11, a repeated or unknown key is 400 INVALID_REQUEST with no-store", async () => {
+  await withFixture({}, async (fx) => {
+    const bad = [
+      BATCH([1, 1]),
+      BATCH(Array.from({ length: 21 }, (_, i) => i + 1)),
+      "/v1/markets/freshness",
+      "/v1/markets/freshness?ids=",
+      BATCH("1,,2"),
+      BATCH("abc"),
+      BATCH("1,x"),
+      BATCH("0"),
+      BATCH("-1"),
+      BATCH("1", "&windows=3"),
+      BATCH("1", "&windows=11"),
+      BATCH("1", "&windows=0"),
+      BATCH("1", "&windows=abc"),
+      BATCH("1", "&windows=4&windows=10"),
+      BATCH("1", "&ids=2"),
+      BATCH("1", "&notesPerWindow=5"),
+      BATCH("1", "&deploymentId=" + "0x" + "00".repeat(32)),
+    ];
+    for (const url of bad) {
+      const res = await fx.get(url);
+      assert.equal(res.statusCode, 400, url);
+      assert.equal(res.json().code, "INVALID_REQUEST", url);
+      assert.equal(res.headers["cache-control"], "no-store", url);
+    }
+    // The limits themselves are fine: 20 ids, windows 4 and 10.
+    for (const url of [BATCH(ids20), BATCH("1", "&windows=4"), BATCH("1", "&windows=10")])
+      assert.equal((await fx.get(url)).statusCode, 200, url);
+  });
+});
+
+test("the batch route is not captured by the :id route, and /v1/markets/freshness is not read as market 'freshness'", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store }, async (fx) => {
+    await seed(fx, [{ deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(note(0, 1)) }] }]);
+    const batch = await fx.get(BATCH([1]));
+    assert.equal(batch.statusCode, 200);
+    assert.ok("items" in batch.json() && !("windows" in batch.json()));
+    // Without ids it is still the batch route (400 for its query), not a market route.
+    assert.equal((await fx.get("/v1/markets/freshness")).json().code, "INVALID_REQUEST");
+    // The single route keeps working next to it.
+    const single = await fx.get(ROUTE(1));
+    assert.equal(single.statusCode, 200);
+    assert.ok(Array.isArray(single.json().windows));
+    // Neither route owns the other's path.
+    assert.equal((await fx.get("/v1/markets/freshness/freshness")).statusCode, 400);
+  });
+});
+
+test("the batch contract is a public GET with its own query, with no deployment query and the limits in its description", () => {
+  const contract = apiContracts.find((c) => c.path === "/v1/markets/freshness")!;
+  assert.ok(contract);
+  assert.equal(contract.method, "GET");
+  assert.match(contract.access, /^public/);
+  assert.deepEqual(Object.keys(contract.query.shape).sort(), ["ids", "windows"]);
+  assert.deepEqual(Object.keys(contract.params.shape), []);
+  for (const pattern of [/reported by forecasters/i, /20/, /4 or 10/, /5 notes/, /UNAVAILABLE/, /NOT_FOUND/, /no-store/])
+    assert.match(contract.description ?? "", pattern);
+  assert.deepEqual(FreshnessBatchQuery.parse({ ids: "1,2" }), { ids: ["1", "2"], windows: 4 });
+});
+
+test("a batch response is a public, cacheable 200, and any other status is no-store", async () => {
+  await withFixture({}, async (fx) => {
+    const ok = await fx.get(BATCH([1]));
+    assert.equal(ok.statusCode, 200);
+    assert.equal(ok.headers["cache-control"], "public, max-age=60");
+    assert.equal((await fx.get(BATCH("x"))).headers["cache-control"], "no-store");
+  });
+});
+
+test("the batch asks for the latest windows it reads: 2 rows per deadline, 4 by default and 10 on request", async () => {
+  const counted: { store?: ReturnType<typeof countingStore> } = {};
+  await withFixture({ wrapStore: (s) => (counted.store = countingStore(s)).store }, async (fx) => {
+    await seed(fx, [{ deadlineIn: closed(1) }]);
+    const store = counted.store!;
+    await readBatch(fx, [1]);
+    assert.deepEqual(store.lastArgs.latestClosedWindows, ["1", 8]);
+    await readBatch(fx, [1], "&windows=10");
+    assert.deepEqual(store.lastArgs.latestClosedWindows, ["1", 20]);
+  });
+});
+
+test("a market answered once, then unanswered for three closed deadlines, reads STALE with windows 4 (3 windows could only show NONE)", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store }, async (fx) => {
+    await seed(fx, [
+      { deadlineIn: closed(4), answers: [{ who: 0, hash: content.put(note(0, 4, { changed: ["https://example.com/a"] })) }] },
+      { deadlineIn: closed(3) },
+      { deadlineIn: closed(2) },
+      { deadlineIn: closed(1) },
+    ]);
+    const body = await assertBatchParity(fx, content, [1], 4);
+    const { freshness, consensusBps } = freshnessOf(body.items[0]!);
+    assert.equal(freshness.windowsBehind, 3);
+    assert.equal(freshness.level, "STALE");
+    assert.equal(freshness.lastAnsweredWindow, at(4));
+    // The latest closed window that has an answer is the oldest of the four.
+    assert.ok(consensusBps !== null);
+    // Three windows could not show it: the answered window is out of reach.
+    const three = await getMarketFreshness(injectClient(fx, content), "1", {
+      asOf: freshness.asOf,
+      windows: 3,
+      notesPerWindow: 5,
+    });
+    assert.equal(three.level, "NONE");
+  });
+});
+
+test("a deadline with a daily and a pre-close window pools its 5 notes as the client does, through the batch route", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store }, async (fx) => {
+    const forecasters = [0, 1, 2, 3];
+    const daily = "https://example.com/daily";
+    await seed(fx, [
+      {
+        deadlineIn: closed(1),
+        horizon: 0,
+        answers: forecasters.map((who) => ({
+          who,
+          hash: content.put(note(who, 1, { horizon: 0, changed: [daily] })),
+        })),
+      },
+      {
+        deadlineIn: closed(1),
+        horizon: 1,
+        answers: forecasters.map((who) => ({
+          who,
+          hash: content.put(note(who, 1, { horizon: 1, kind: "carry_forward" })),
+        })),
+      },
+    ]);
+    const body = await assertBatchParity(fx, content, [1], 4);
+    // Daily notes are analyses and pre-close notes carry forward, so only a daily-first pool gives 4 and 1.
+    assert.deepEqual(freshnessOf(body.items[0]!).freshness.latestWindow, {
+      answers: 8,
+      analysed: 4,
+      carried: 1,
+      noNote: 0,
+      unfetched: 3,
+    });
+    // The first 4 of the daily window and the first of the pre-close window: a per-window limit would read 8.
+    assert.equal(content.counts.reads, 5);
+  });
+});
+
+test("consensusBps is the latest answered window's: older than a silent window, the pre-close window's on a shared deadline, null with no answer", async () => {
+  await withFixture({ markets: [1, 2, 3] }, async (fx) => {
+    await seed(fx, [
+      // Market 1: answered at k=3 (daily and pre-close, different answers), silent at k=2 and k=1.
+      { marketId: 1, deadlineIn: closed(3), horizon: 0, answers: [{ who: 0 }, { who: 1 }] },
+      { marketId: 1, deadlineIn: closed(3), horizon: 1, answers: [{ who: 2 }, { who: 3 }] },
+      { marketId: 1, deadlineIn: closed(2) },
+      { marketId: 1, deadlineIn: closed(1) },
+      // Market 2: answered at k=2 and k=1; the later one counts.
+      { marketId: 2, deadlineIn: closed(2), answers: [{ who: 0 }] },
+      { marketId: 2, deadlineIn: closed(1), answers: [{ who: 4 }] },
+      // Market 3: silent.
+      { marketId: 3, deadlineIn: closed(1) },
+    ]);
+    const { body } = await readBatch(fx, [1, 2, 3]);
+    const consensus = async (id: number) =>
+      (await fx.get(`/v1/markets/${id}/consensus?limit=100`)).json().items as {
+        scheduledAt: number;
+        horizon: 0 | 1;
+        probabilityBps: number | null;
+      }[];
+    const one = (await consensus(1)).find((c) => c.scheduledAt === at(3) && c.horizon === 1)!;
+    const oneDaily = (await consensus(1)).find((c) => c.scheduledAt === at(3) && c.horizon === 0)!;
+    assert.notEqual(one.probabilityBps, oneDaily.probabilityBps);
+    assert.equal(freshnessOf(body.items[0]!).consensusBps, one.probabilityBps);
+    assert.equal(
+      freshnessOf(body.items[1]!).consensusBps,
+      (await consensus(2)).find((c) => c.scheduledAt === at(1))!.probabilityBps,
+    );
+    assert.equal(freshnessOf(body.items[2]!).consensusBps, null);
+  });
+});
+
+test("a batch costs 1 clock read and 11 queries per market at 4 windows, a repeat inside 30 s costs nothing, and after it 1 clock read and 2 queries per market", async () => {
+  const content = memoryContent();
+  const counted: { store?: ReturnType<typeof countingStore> } = {};
+  const clock = { ms: 0 };
+  await withFixture(
+    {
+      content: content.store,
+      wrapStore: (s) => (counted.store = countingStore(s)).store,
+      freshness: { clock: () => clock.ms },
+      markets: [1, 2],
+    },
+    async (fx) => {
+      const windows: SeedWindow[] = [];
+      for (const marketId of [1, 2])
+        for (let k = 6; k >= 1; k--)
+          windows.push({
+            marketId,
+            deadlineIn: closed(k),
+            answers: [0, 1, 2, 3, 4, 5].map((who) => ({
+              who,
+              hash: content.put(note(who, k, { marketId: String(marketId) })),
+            })),
+          });
+      await seed(fx, windows);
+      let marketLookups = 0;
+      const market = fx.reader.market.bind(fx.reader);
+      fx.reader.market = async (id: string) => (marketLookups++, market(id));
+      const store = counted.store!;
+      store.reset();
+      content.reset();
+      const cold = (await readBatch(fx, [1, 2])).body;
+      // One clock read for the call; per market 1 (market) + 1 (latest windows) + 1 (answer rows) + 2 per window.
+      assert.deepEqual(store.calls, {
+        now: 1,
+        latestClosedWindows: 2,
+        closedAnswerRows: 2,
+        answers: 8,
+        creditStats: 8,
+      });
+      assert.equal(store.total() + marketLookups, 1 + 2 * 11);
+      // 4 deadlines per market, the first 5 of the 6 answers each.
+      assert.equal(content.counts.lookups, 40);
+      assert.equal(content.counts.reads, 40);
+
+      store.reset();
+      content.reset();
+      marketLookups = 0;
+      clock.ms = 29_000;
+      assert.deepEqual((await readBatch(fx, [1, 2])).body, cold);
+      assert.equal(store.total() + marketLookups, 0);
+      assert.equal(content.counts.lookups, 0);
+
+      clock.ms = 31_000;
+      assert.deepEqual((await readBatch(fx, [1, 2])).body, cold);
+      assert.deepEqual(store.calls, { now: 1, latestClosedWindows: 2 });
+      assert.equal(store.total() + marketLookups, 1 + 2 * 2);
+      assert.equal(content.counts.lookups, 0);
+    },
+  );
+});
+
+test("the batch and the single route share the window and note caches", async () => {
+  const content = memoryContent();
+  const counted: { store?: ReturnType<typeof countingStore> } = {};
+  const clock = { ms: 0 };
+  await withFixture(
+    {
+      content: content.store,
+      wrapStore: (s) => (counted.store = countingStore(s)).store,
+      freshness: { clock: () => clock.ms },
+      markets: [1, 2],
+    },
+    async (fx) => {
+      for (const marketId of [1, 2]) {
+        const windows: SeedWindow[] = [];
+        for (let k = 8; k >= 1; k--)
+          windows.push({
+            marketId,
+            deadlineIn: closed(k),
+            answers: [0, 1, 2, 3, 4, 5, 6].map((who) => ({
+              who,
+              hash: content.put(note(who, k, { marketId: String(marketId) })),
+            })),
+          });
+        await seed(fx, windows);
+      }
+      const store = counted.store!;
+
+      // Market 1: the single route first (8 deadlines, the 7 answers of each read).
+      store.reset();
+      content.reset();
+      await readRoute(fx, "?windows=8", 1);
+      assert.equal(store.calls.answers, 8);
+      assert.equal(content.counts.lookups, 56);
+      // Then the batch: its 4 deadlines are among the 8, so it reads no answer rows, no consensus and no note.
+      store.reset();
+      content.reset();
+      clock.ms = 31_000;
+      await readBatch(fx, [1]);
+      assert.equal(store.calls.closedAnswerRows, undefined, "the answer rows are already known");
+      assert.equal(store.calls.answers, undefined, "the consensus is already known");
+      assert.equal(store.calls.creditStats, undefined);
+      assert.equal(content.counts.lookups, 0, "the note bytes are already known");
+
+      // Market 2: the batch first (4 deadlines), then the single route reads only the other 4 deadlines' rows.
+      store.reset();
+      content.reset();
+      await readBatch(fx, [2]);
+      assert.equal(store.calls.answers, 4);
+      assert.equal(content.counts.lookups, 20, "5 notes of the 7 in each of 4 deadlines");
+      store.reset();
+      content.reset();
+      await readRoute(fx, "?windows=8", 2);
+      assert.equal(store.calls.answers, 4, "only the deadlines the batch did not read");
+      assert.equal((store.lastArgs.closedAnswerRows![0] as unknown[]).length, 4);
+      // The single route reads 7 notes per deadline: 2 more for each of the 4 deadlines the batch
+      // read, and all 7 for each of the other 4.
+      assert.equal(content.counts.lookups, 4 * 2 + 4 * 7);
+    },
+  );
+});
+
+test("windows 4 and 10 on one market create two response cache entries and no more", async () => {
+  await withFixture({}, async (fx) => {
+    await seed(fx, [{ deadlineIn: closed(1), answers: [{ who: 0 }] }]);
+    const reader = createFreshnessReader({
+      store: fx.store,
+      reader: fx.reader,
+      content: { getUpTo: async () => null },
+      deployment: { markets: MARKETS },
+    });
+    for (const windows of [4, 10, 4, 10] as const) await reader.batch(["1"], windows);
+    assert.equal(reader.stats().responses.entries, 2);
+    // An unknown market, as an item, creates no entry.
+    assert.deepEqual((await reader.batch(["77"], 4)).items, [{ marketId: "77", error: "NOT_FOUND" }]);
+    assert.equal(reader.stats().responses.entries, 2);
+    // The single route's entry is a third, keyed by the market alone, whatever its windows.
+    for (const windows of [1, 30, 60]) await reader.single("1", windows);
+    assert.equal(reader.stats().responses.entries, 3);
+  });
+});
+
+test("two simultaneous identical batch calls share one computation", async () => {
+  const counted: { store?: ReturnType<typeof countingStore> } = {};
+  await withFixture({ wrapStore: (s) => (counted.store = countingStore(s)).store, markets: [1, 2] }, async (fx) => {
+    await seed(fx, [{ marketId: 1, deadlineIn: closed(1), answers: [{ who: 0 }] }]);
+    counted.store!.reset();
+    const [a, b] = await Promise.all([fx.get(BATCH([1, 2])), fx.get(BATCH([1, 2]))]);
+    assert.equal(a.statusCode, 200);
+    assert.deepEqual(a.json(), b.json());
+    assert.equal(counted.store!.calls.now, 1, "one clock read for the shared computation");
+    assert.equal(counted.store!.calls.latestClosedWindows, 2, "one read per market, not two");
+  });
+});
+
+test("a batch of 20 markets at the default reads at most 400 notes, and at 10 windows at most 1,000 (counting the content store)", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store, markets: ids20 }, async (fx) => {
+    const windows: SeedWindow[] = [];
+    for (const marketId of ids20)
+      for (let k = 10; k >= 1; k--)
+        windows.push({
+          marketId,
+          deadlineIn: closed(k),
+          answers: [0, 1, 2, 3, 4].map((who) => ({
+            who,
+            hash: content.put(note(who, k, { marketId: String(marketId) })),
+          })),
+        });
+    await seed(fx, windows);
+    const fresh = () =>
+      createFreshnessReader({
+        store: fx.store,
+        reader: fx.reader,
+        content: content.store,
+        deployment: { markets: MARKETS },
+      });
+    const ids = ids20.map(String);
+    content.reset();
+    const four = await fresh().batch(ids, 4);
+    assert.equal(four.items.length, 20);
+    assert.equal(content.counts.reads, 400);
+    assert.equal(content.counts.lookups, 400);
+    content.reset();
+    const ten = await fresh().batch(ids, 10);
+    assert.equal(content.counts.reads, 1000);
+    assert.equal(content.counts.lookups, 1000);
+    assert.ok(ten.items.every((i) => "freshness" in i && i.freshness.latestWindow.unfetched === 0));
+  });
+});
+
+test("a batch call reads at most 8 MiB of notes in all, reports the answers beyond the budget as unfetched, and gives the same result cold, warm and with bare caches", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store, markets: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }, async (fx) => {
+    // 4 deadlines x 5 forecasters x about 63 KB is about 1.2 MiB per market, 12 MiB for the ten.
+    const fill = { items: 20, urlChars: 1300, noteChars: 500, summaryChars: 2000 };
+    const windows: SeedWindow[] = [];
+    for (let marketId = 1; marketId <= 10; marketId++)
+      for (let k = 4; k >= 1; k--)
+        windows.push({
+          marketId,
+          deadlineIn: closed(k),
+          answers: [0, 1, 2, 3, 4].map((who) => {
+            const bytes = note(who, k, { marketId: String(marketId), fill });
+            assert.ok(bytes.length <= 65_536 && bytes.length > 60_000, "note size " + bytes.length);
+            return { who, hash: content.put(bytes) };
+          }),
+        });
+    await seed(fx, windows);
+    const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    content.reset();
+    const cold = (await readBatch(fx, ids)).body;
+    assert.ok(content.counts.bytesRead <= 8 * MIB, "read " + content.counts.bytesRead);
+    assert.ok(content.counts.bytesRead > 8 * MIB - 65_536, "the budget is used up to one note: " + content.counts.bytesRead);
+    const items = cold.items.map(freshnessOf);
+    const unfetched = items.reduce((sum, i) => sum + i.freshness.latestWindow.unfetched, 0);
+    assert.ok(unfetched > 0, "later markets are cut");
+    // Markets are read in request order: the first is whole, the last is cut.
+    assert.equal(items[0]!.freshness.latestWindow.unfetched, 0);
+    assert.ok(items.at(-1)!.freshness.latestWindow.unfetched > 0);
+
+    // Warm, inside the response cache: the cached markets count their notes against the budget, so the result is the same.
+    content.reset();
+    const warm = (await readBatch(fx, ids)).body;
+    assert.deepEqual(warm, cold);
+    assert.ok(content.counts.bytesRead <= 8 * MIB);
+
+    // A note cache that holds almost nothing and no response cache: the same result again.
+    const bare = createFreshnessReader(
+      { store: fx.store, reader: fx.reader, content: content.store, deployment: { markets: MARKETS } },
+      { limits: { noteMaxBytes: 1, responseMaxEntries: 0 } },
+    );
+    content.reset();
+    assert.deepEqual(await bare.batch(ids.map(String), 4), cold);
+    assert.ok(content.counts.bytesRead <= 8 * MIB);
+
+    // The same markets in another order: the budget belongs to the call, in order, so the cut moves.
+    const reversed = (await readBatch(fx, [...ids].reverse())).body.items.map(freshnessOf);
+    assert.equal(reversed[0]!.freshness.latestWindow.unfetched, 0);
+    assert.ok(reversed.at(-1)!.freshness.latestWindow.unfetched > 0);
+  });
+});
+
+test("a batch call counts the notes read by a failed wave: the failed market is UNAVAILABLE and the call still reads at most 8 MiB in all", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store, markets: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }, async (fx) => {
+    const fill = { items: 20, urlChars: 1300, noteChars: 500, summaryChars: 2000 };
+    const windows: SeedWindow[] = [];
+    let failing = "";
+    for (let marketId = 1; marketId <= 10; marketId++)
+      for (let k = 4; k >= 1; k--)
+        windows.push({
+          marketId,
+          deadlineIn: closed(k),
+          answers: [0, 1, 2, 3, 4].map((who) => {
+            const bytes = note(who, k, { marketId: String(marketId), fill });
+            assert.ok(bytes.length <= 65_536 && bytes.length > 60_000, "note size " + bytes.length);
+            const hash = content.put(bytes);
+            // Market 1's newest deadline holds the first 5 notes of its first wave of 8 reads.
+            if (marketId === 1 && k === 1 && who === 0) failing = hash;
+            return { who, hash };
+          }),
+        });
+    await seed(fx, windows);
+    assert.notEqual(failing, "");
+    content.control.failWith = new Error("the content store is unreachable");
+    content.control.failFor = new Set([failing]);
+    const reader = createFreshnessReader({
+      store: fx.store,
+      reader: fx.reader,
+      content: content.store,
+      deployment: { markets: MARKETS },
+    });
+    content.reset();
+    const { items } = await reader.batch(
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(String),
+      4,
+    );
+    assert.deepEqual(items[0], { marketId: "1", error: "UNAVAILABLE" });
+    // The 7 notes of the failed wave were read and counted, so the others get what is left of the budget.
+    assert.ok(content.counts.bytesRead <= 8 * MIB, "read " + content.counts.bytesRead);
+    assert.ok(
+      content.counts.bytesRead > 8 * MIB - 65_536,
+      "the budget is used up to one note: " + content.counts.bytesRead,
+    );
+    // The markets after the failed one are read in order and the later ones are cut by the budget.
+    const rest = items.slice(1).map(freshnessOf);
+    assert.equal(rest[0]!.freshness.latestWindow.unfetched, 0);
+    assert.ok(rest.at(-1)!.freshness.latestWindow.unfetched > 0);
+  });
+});
+
+test("the batch and the single route share the global limit of 2 cold computations, and a warm batch never waits", async () => {
+  let release: () => void = () => undefined;
+  await withFixture(
+    {
+      markets: [1, 2],
+      freshness: { limits: { coldConcurrency: 1, coldQueue: 0 } },
+      wrapStore: (s) => {
+        const gate = gated(s);
+        release = gate.release;
+        return gate.store;
+      },
+    },
+    async (fx) => {
+      // The single route holds the only slot, so a cold batch call is refused at once, as a whole.
+      const first = fx.get(ROUTE(1));
+      await settle();
+      const refused = await fx.get(BATCH([2]));
+      assert.equal(refused.statusCode, 503);
+      assert.equal(refused.json().code, "CONTENT_UNAVAILABLE");
+      assert.equal(refused.json().retryable, true);
+      assert.equal(refused.headers["retry-after"], "1");
+      assert.equal(refused.headers["cache-control"], "no-store");
+      release();
+      assert.equal((await first).statusCode, 200);
+      // Nothing was cached for the refused call.
+      assert.equal((await fx.get(BATCH([2]))).statusCode, 200);
+    },
+  );
+  // The other way round: a batch call holds the slot and the single route is refused.
+  await withFixture(
+    {
+      markets: [1, 2],
+      freshness: { limits: { coldConcurrency: 1, coldQueue: 0 } },
+      wrapStore: (s) => {
+        const gate = gated(s);
+        release = gate.release;
+        return gate.store;
+      },
+    },
+    async (fx) => {
+      const first = fx.get(BATCH([1]));
+      await settle();
+      const refused = await fx.get(ROUTE(2));
+      assert.equal(refused.statusCode, 503);
+      assert.equal(refused.json().retryable, true);
+      release();
+      assert.equal((await first).statusCode, 200);
+    },
+  );
+  // A batch call whose markets are all cached needs no slot.
+  await withFixture({ markets: [1, 2] }, async (fx) => {
+    const reader = createFreshnessReader({
+      store: fx.store,
+      reader: fx.reader,
+      content: { getUpTo: async () => null },
+      deployment: { markets: MARKETS },
+    });
+    await reader.batch(["1", "2"], 4);
+    reader.limits.coldConcurrency = 0;
+    reader.limits.coldQueue = 0;
+    assert.equal((await reader.batch(["1", "2"], 4)).items.length, 2);
+    await assert.rejects(
+      reader.batch(["1", "2"], 10),
+      (e: unknown) => e instanceof IdentityError && e.status === 503 && e.retryable === true,
+    );
   });
 });
