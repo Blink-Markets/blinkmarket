@@ -522,7 +522,8 @@ export class StylisedResolution {
     if (!r.settled || r.restarted) throw new ResolutionRevert("InvalidState");
     if (now >= r.appealEnd) throw new ResolutionRevert("DeadlineViolation");
     if (d.appealRound + 1n >= this.params.maxRounds) throw new ResolutionRevert("NoMoreAppeals");
-    if (now + this.params.commitSeconds + this.params.revealSeconds >= this.host.market(d.marketId).hardDeadline) throw new ResolutionRevert("DeadlineViolation");
+    // The new round needs its commit, reveal and appeal phases to end before the hard deadline, or it could never be finalized.
+    if (now + this.params.commitSeconds + this.params.revealSeconds + this.params.appealSeconds >= this.host.market(d.marketId).hardDeadline) throw new ResolutionRevert("DeadlineViolation");
     const challengerSide = !this.challengerWins(d, r.leading);
     for (const b of d.bonds) if (b.poster === appellant && b.challengerSide !== challengerSide) throw new ResolutionRevert("SelfChallenge");
     if (r.votes.has(appellant)) throw new ResolutionRevert("ConflictedJuror", "a voter cannot appeal in the round it voted in");

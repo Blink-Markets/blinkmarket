@@ -98,8 +98,8 @@ async function appealLost(ctx: AgentContext, now: number) {
       // Lost: the settled round did not lead with the proposed outcome. Restarted rounds are not settled results.
       if (!round.settled || round.restarted || round.leadingChoice === OUTCOME[proposal.outcome]) continue;
       if (now >= Number(round.appealEnd) || d.appealRound + 1 >= params.maxRounds) continue;
-      // An appeal starts a round that must still end before the market's hard deadline.
-      if (now + params.commitSeconds + params.revealSeconds >= market.hardDeadline) continue;
+      // An appeal starts a round whose commit, reveal and appeal phases must all end before the market's hard deadline.
+      if (now + params.commitSeconds + params.revealSeconds + params.appealSeconds >= market.hardDeadline) continue;
       if (!view || !(await ctx.model.appeal(view))) continue;
       await approveBond(ctx, d.lastBond * 2n);
       const fields = { marketId: market.marketId, disputeId: dispute.disputeId };

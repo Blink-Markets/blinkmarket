@@ -351,7 +351,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (block.timestamp >= r.appealEnd) revert DeadlineViolation();
         Params memory p = registry.params();
         if (d.appealRound + 1 >= p.maxRounds) revert NoMoreAppeals();
-        if (block.timestamp + p.commitSeconds + p.revealSeconds >= markets.getMarket(d.marketId).hardDeadline) {
+        // The new round needs its commit, reveal and appeal phases to end before the hard deadline, or it could not be finalized.
+        if (block.timestamp + p.commitSeconds + p.revealSeconds + p.appealSeconds
+            >= markets.getMarket(d.marketId).hardDeadline) {
             revert DeadlineViolation();
         }
         bool challengerSide = !_challengerWins(d, r.leadingChoice);

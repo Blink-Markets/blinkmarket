@@ -467,12 +467,12 @@ test("a juror's weight is the smaller of its stake at the snapshot and what it s
   assert.equal(f.res.commitVote({ disputeId, juror: juror(0), choice: "YES", now: f.res.roundOf(disputeId).commitEnd - 5n }).weight, 40n);
 });
 
-test("an appeal needs now + commit + reveal to end before the hard deadline: one second before the boundary it passes, at the boundary it reverts", () => {
+test("an appeal needs now + commit + reveal + appeal to end before the hard deadline: one second before the boundary it passes and its round can be finalized, at the boundary it reverts", () => {
   const probe = fixture();
   const at = dispute(probe).at;
   const reveal = at + 7_200n;
-  const boundary = reveal + 500n; // appeal time at which now + 7,200 equals the hard deadline
-  const hard = boundary + 7_200n;
+  const boundary = reveal + 500n; // appeal time at which now + 10,800 equals the hard deadline
+  const hard = boundary + 10_800n;
   const f = fixture({}, 10, { hardDeadline: hard });
   const { disputeId } = dispute(f);
   vote(f, disputeId, [[0, "YES"], [1, "YES"]]);
@@ -480,6 +480,32 @@ test("an appeal needs now + commit + reveal to end before the hard deadline: one
   assert.ok(f.res.roundOf(disputeId).appealEnd > boundary);
   expectRevert(() => f.res.appeal({ disputeId, appellant: APPELLANT, now: boundary }), "DeadlineViolation");
   assert.equal(f.res.appeal({ disputeId, appellant: APPELLANT, now: boundary - 1n }).level, 1n);
+  // The accepted appeal's round has its whole appeal window before the hard deadline, so it can be finalized.
+  const end = vote(f, disputeId, [[2, "NO"], [3, "NO"], [4, "NO"]]);
+  f.res.settleRound({ disputeId, now: end });
+  const round = f.res.roundOf(disputeId);
+  assert.ok(round.appealEnd < hard);
+  assert.equal(f.res.finalizeDispute({ disputeId, now: round.appealEnd }).outcome, "NO");
+  assert.equal(f.host.finalOf(MARKET), "NO");
+});
+
+test("an appeal inside the last commit + reveal + appeal span before the hard deadline reverts, and the previous round's result stands", () => {
+  const probe = fixture();
+  const at = dispute(probe).at;
+  const reveal = at + 7_200n;
+  const hard = reveal + 7_400n; // an appeal shortly after the settlement leaves a commit and reveal phase but no appeal window
+  const f = fixture({}, 10, { hardDeadline: hard });
+  const { disputeId } = dispute(f);
+  vote(f, disputeId, [[0, "YES"], [1, "YES"]]);
+  f.res.settleRound({ disputeId, now: reveal });
+  const round = f.res.roundOf(disputeId);
+  // now + 10,800 >= hard for every time in the window; the old rule (now + 7,200) would have accepted this appeal.
+  const late = reveal + 100n;
+  assert.ok(late + 7_200n < hard && late + 10_800n >= hard);
+  expectRevert(() => f.res.appeal({ disputeId, appellant: APPELLANT, now: late }), "DeadlineViolation");
+  assert.equal(f.res.roundOf(disputeId).appealEnd, round.appealEnd);
+  assert.equal(f.res.finalizeDispute({ disputeId, now: round.appealEnd }).outcome, "YES");
+  assert.equal(f.host.finalOf(MARKET), "YES");
 });
 
 // ------------------------------------------------------------------------------------------------ fix round 1: bonds and levels

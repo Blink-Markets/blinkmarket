@@ -97,6 +97,50 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.YES));
     }
 
+    function test_appealInsideLastRoundSpanRevertsAndPriorResultStands() public {
+        uint256 id = _create(100); uint256 dispute = _resultDispute(id);
+        uint256 deadline = markets.getMarket(id).hardDeadline;
+        // A delayed restart leaves room for one more commit and reveal phase but not for its appeal window.
+        vm.warp(deadline - (p.commitSeconds + p.revealSeconds + p.appealSeconds) - 2 * p.revealSeconds);
+        resolution.settleRound(dispute);
+        _round(dispute, 0, 0);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        uint256 span = p.commitSeconds + p.revealSeconds;
+        // Inside the window: the old rule (now + commit + reveal < deadline) accepted this appeal, whose round
+        // could never be finalized because its appeal window would end after the deadline.
+        vm.warp(deadline - span - p.appealSeconds);
+        require(r.appealEnd > token.clock(), "appeal window already over");
+        vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
+        vm.prank(challenger); resolution.appeal(dispute);
+        vm.warp(deadline - span - 1);
+        require(r.appealEnd > token.clock(), "appeal window already over");
+        vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
+        vm.prank(challenger); resolution.appeal(dispute);
+        (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
+        eq(d.appealRound, 0);
+        _finalize(dispute);
+        eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.YES));
+    }
+
+    function test_appealJustBeforeLastRoundSpanSucceedsAndItsRoundFinalizes() public {
+        uint256 id = _create(100); uint256 dispute = _resultDispute(id);
+        uint256 deadline = markets.getMarket(id).hardDeadline;
+        vm.warp(deadline - (p.commitSeconds + p.revealSeconds + p.appealSeconds) - 2 * p.revealSeconds);
+        resolution.settleRound(dispute);
+        _round(dispute, 0, 0);
+        uint256 span = p.commitSeconds + p.revealSeconds + p.appealSeconds;
+        vm.warp(deadline - span - 1);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        require(r.appealEnd > token.clock(), "appeal window already over");
+        vm.prank(challenger); resolution.appeal(dispute);
+        _round(dispute, 1, 1);
+        (, IBlinkResolution.Round memory r2) = resolution.getDispute(dispute);
+        require(r2.appealEnd < deadline, "appeal window ends after the hard deadline");
+        _finalize(dispute);
+        eq(uint256(markets.getMarket(id).state), uint256(MarketState.FINAL));
+        eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.NO));
+    }
+
     function test_overturnedRoundSettlesTokensAgainstFinalChoice() public {
         uint256 id = _create(100); uint256 dispute = _resultDispute(id);
         uint256 before1 = token.balanceOf(j1);

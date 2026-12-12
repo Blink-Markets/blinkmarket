@@ -152,7 +152,8 @@ contract ProtocolHandler is ProtocolScenario {
         (IBlinkResolution.Dispute memory d, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         if (r.settled) {
             if (token.clock() < r.appealEnd && action % 3 == 0 && d.appealRound + 1 < p.maxRounds
-                && uint256(token.clock()) + p.commitSeconds + p.revealSeconds < markets.getMarket(id).hardDeadline) {
+                && uint256(token.clock()) + p.commitSeconds + p.revealSeconds + p.appealSeconds
+                    < markets.getMarket(id).hardDeadline) {
                 bool challengerWon = r.leadingChoice == 1;
                 address appellant = challengerWon ? (creationDispute[id] ? creator : proposer) : challenger;
                 vm.prank(appellant); resolution.appeal(dispute); ++appeals;
