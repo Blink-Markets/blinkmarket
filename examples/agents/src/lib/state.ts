@@ -6,6 +6,21 @@ import { isCanonicalHttpsUrl, isEtag, isLastModified, isMediaType } from "./fetc
 /** A fill that was sent and whose outcome this agent has not learned yet (see roles/trader.ts). */
 export type PendingFill = { digest: Hex; expiresAt: string; txHash?: Hex };
 
+/**
+ * The creation transaction of an intent: its nonce, and the numbers (as decimal strings) that were computed once and sent.
+ * `txHash` is saved when the node accepts the transaction (absent: it may never have been sent); `unsentTicks` counts the
+ * ticks on which the attempt had no hash, its nonce was not taken and a send of it could not even be estimated.
+ */
+export type CreateAttempt = {
+  nonce: number;
+  closeAt: string;
+  proposalDeadline: string;
+  hardDeadline: string;
+  maxPairs: string;
+  txHash?: Hex;
+  unsentTicks?: number;
+};
+
 /** A market a creator has chosen to create: the exact spec bytes and their hash, saved before anything is sent. */
 export type CreateIntent = {
   key: string;
@@ -15,6 +30,12 @@ export type CreateIntent = {
   closeInSeconds: number;
   maxPairs: number;
   suggestionId?: string;
+  /**
+   * The creation that was sent for this item, saved before it is sent: the nonce it was given and the
+   * exact windows and size it carries, so that an unresolved send is repeated with the same nonce and
+   * can land at most once (see roles/creator.ts).
+   */
+  attempt?: CreateAttempt;
 };
 
 /**
@@ -58,6 +79,12 @@ export type ChainState = {
   origin: number;
   /** One cursor per query kind. */
   scans: Record<string, EventScan>;
+  /**
+   * Set when the state was created by a process whose roles do not scan: the wallet's earlier
+   * transactions were not checked against `origin`. The check is made when a scanning role first
+   * runs with this state, and this flag is then removed.
+   */
+  unchecked?: true;
 };
 
 /**
@@ -151,7 +178,7 @@ function validWatchRecord(v: unknown): boolean {
 const isBlock = (v: unknown): boolean => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 function validChain(v: unknown): boolean {
-  if (!isRecord(v) || !isBlock(v.origin) || !isRecord(v.scans)) return false;
+  if (!isRecord(v) || !isBlock(v.origin) || !isRecord(v.scans) || !(v.unchecked === undefined || v.unchecked === true)) return false;
   return Object.values(v.scans).every(
     (scan) => isRecord(scan) && isBlock(scan.next) && Array.isArray(scan.found) && scan.found.every(isString),
   );

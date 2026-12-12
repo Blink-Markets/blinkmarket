@@ -7,7 +7,7 @@
 // imports the same names from "@blink/client".
 import { OUTCOME, ROLE, agentAbi } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
-import { scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
+import { confirmedHead, scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import {
   actedOn,
@@ -69,7 +69,7 @@ const appealsSpec = (ctx: AgentContext) => ({
   args: { appellant: ctx.account.address },
   fact: (args: Record<string, unknown>) => String(args.disputeId),
 });
-const scanAppeals = (ctx: AgentContext) => scanEvents(ctx, appealsSpec(ctx));
+const scanAppeals = (ctx: AgentContext, upTo: number) => scanEvents(ctx, appealsSpec(ctx), { upTo });
 
 /** Appeals a settled round that went against this agent's proposal, once per dispute, while the appeal window is open. */
 async function appealLost(ctx: AgentContext, now: number) {
@@ -87,16 +87,18 @@ async function appealLost(ctx: AgentContext, now: number) {
       if (dispute.kind !== "RESULT" || dispute.settled || appealed.includes(dispute.disputeId)) continue;
       const intents = actedOn(ctx, APPEAL_INTENT);
       const existing = intents.map((value) => JSON.parse(value) as { disputeId: string; nonce: number }).find((value) => value.disputeId === dispute.disputeId);
-      const nonce = existing && await ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockTag: "latest" });
-      // The nonce is read before the events, so an appeal that mines in between is seen as an event.
-      const appeals = await scanAppeals(ctx);
+      // The nonce and the events are read as of the same confirmed block: an appeal that is mined above
+      // it is in neither, so it is never taken for an intent whose slot went to another transaction.
+      const upTo = await confirmedHead(ctx);
+      const nonce = existing && await ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockNumber: BigInt(Math.max(0, upTo)) });
+      const appeals = await scanAppeals(ctx, upTo);
       if (appeals.found.has(dispute.disputeId)) {
         appealed.push(dispute.disputeId);
         ctx.state.data.acted[APPEAL_INTENT] = intents.filter((value) => JSON.parse(value).disputeId !== dispute.disputeId);
         await ctx.state.save();
         continue;
       }
-      // Whether an appeal of this dispute is on the chain is not known until the scan has reached the head.
+      // Whether an appeal of this dispute is on the chain is not known until the scan has reached the confirmed block.
       if (!appeals.complete) continue;
       if (existing && nonce! <= existing.nonce) {
         try {
@@ -150,4 +152,4 @@ export const proposer: RoleTick = (ctx) =>
     const now = await chainSeconds(ctx);
     await appealLost(ctx, now);
     await proposeDue(ctx, now);
-  });
+  }, "proposer");

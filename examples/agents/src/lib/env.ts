@@ -19,9 +19,12 @@ import type { Model } from "./model.ts";
 import {
   DEFAULT_LOG_BLOCK_RANGE,
   DEFAULT_LOG_CHUNKS_PER_TICK,
+  DEFAULT_LOG_CONFIRMATIONS,
   MAX_LOG_BLOCK_RANGE,
   MAX_LOG_CHUNKS_PER_TICK,
+  MAX_LOG_CONFIRMATIONS,
   initChainState,
+  rolesScan,
 } from "./events.ts";
 import { loadStateFile, saveState, type AgentState } from "./state.ts";
 
@@ -100,6 +103,12 @@ export type AgentEnv = {
    */
   logChunksPerTick?: number;
   /**
+   * BLINK_LOG_CONFIRMATIONS: how many of the newest blocks an event read leaves unread, a plain
+   * integer from 0 to 1000. Set only when the variable is; `createContext` then uses
+   * `DEFAULT_LOG_CONFIRMATIONS` (3).
+   */
+  logConfirmations?: number;
+  /**
    * BLINK_LOG_FROM_BLOCK: the block the event reads of a state that has none yet start at, a plain
    * integer. Only a state with no origin (a new one, or one written by an earlier version) reads it.
    * Set only when the variable is.
@@ -136,6 +145,8 @@ export type AgentContext = {
   logBlockRange?: number;
   /** The most chunks one role tick reads (see `AgentEnv.logChunksPerTick`); `DEFAULT_LOG_CHUNKS_PER_TICK` when absent. */
   logChunksPerTick?: number;
+  /** How many of the newest blocks an event read leaves unread (see `AgentEnv.logConfirmations`); `DEFAULT_LOG_CONFIRMATIONS` when absent. */
+  logConfirmations?: number;
   /** Where the state file lives; the forecaster keeps its archived source bytes beside it. */
   stateDir: string;
   state: StateHandle;
@@ -175,7 +186,8 @@ export function rpcUrlSecrets(rpcUrl: string): string[] {
  * plain integer from 500 to 3600000, and the optional `BLINK_JUROR_MIN_CLAIM_BUSD` a plain decimal
  * above zero with at most six fraction digits, and the optional `BLINK_SOURCE_FETCHER` exactly
  * `fixture` (the default) or `https`, and the optional `BLINK_LOG_BLOCK_RANGE` a plain integer from 1
- * to 100000, `BLINK_LOG_CHUNKS_PER_TICK` one from 1 to 1000 and `BLINK_LOG_FROM_BLOCK` a plain
+ * to 100000, `BLINK_LOG_CHUNKS_PER_TICK` one from 1 to 1000, `BLINK_LOG_CONFIRMATIONS` one from 0 to
+ * 1000 and `BLINK_LOG_FROM_BLOCK` a plain
  * integer of at most 15 digits), and `WRONG_CHAIN` unless the node's
  * `eth_chainId` is 84532.
  *
@@ -223,6 +235,7 @@ export async function loadAgentEnv(
   }
   const logBlockRange = plainInteger(env, "BLINK_LOG_BLOCK_RANGE", 1, MAX_LOG_BLOCK_RANGE);
   const logChunksPerTick = plainInteger(env, "BLINK_LOG_CHUNKS_PER_TICK", 1, MAX_LOG_CHUNKS_PER_TICK);
+  const logConfirmations = plainInteger(env, "BLINK_LOG_CONFIRMATIONS", 0, MAX_LOG_CONFIRMATIONS);
   const logFromBlock = plainInteger(env, "BLINK_LOG_FROM_BLOCK", 0, Number.MAX_SAFE_INTEGER);
   const minClaimRaw = env["BLINK_JUROR_MIN_CLAIM_BUSD"]?.trim();
   let jurorMinClaimMicros: bigint | undefined;
@@ -273,6 +286,7 @@ export async function loadAgentEnv(
     ...(jurorMinClaimMicros === undefined ? {} : { jurorMinClaimMicros }),
     ...(logBlockRange === undefined ? {} : { logBlockRange }),
     ...(logChunksPerTick === undefined ? {} : { logChunksPerTick }),
+    ...(logConfirmations === undefined ? {} : { logConfirmations }),
     ...(logFromBlock === undefined ? {} : { logFromBlock }),
   };
 }
@@ -301,6 +315,7 @@ export async function createContext(
     jurorMinClaimMicros?: bigint;
     logBlockRange?: number;
     logChunksPerTick?: number;
+    logConfirmations?: number;
     log?: Log;
     pollingIntervalMs?: number;
   },
@@ -334,6 +349,7 @@ export async function createContext(
     address: account.address,
     startBlock: Number(deployment.startBlock),
     fromBlock: env.logFromBlock,
+    scansEvents: rolesScan(env.roles),
     save: () => saveState(env.stateDir, data),
   });
   return {
@@ -355,6 +371,7 @@ export async function createContext(
     jurorMinClaimMicros: options.jurorMinClaimMicros ?? env.jurorMinClaimMicros ?? DEFAULT_JUROR_MIN_CLAIM_MICROS,
     logBlockRange: options.logBlockRange ?? env.logBlockRange ?? DEFAULT_LOG_BLOCK_RANGE,
     logChunksPerTick: options.logChunksPerTick ?? env.logChunksPerTick ?? DEFAULT_LOG_CHUNKS_PER_TICK,
+    logConfirmations: options.logConfirmations ?? env.logConfirmations ?? DEFAULT_LOG_CONFIRMATIONS,
     stateDir: env.stateDir,
     state: { data, save: () => saveState(env.stateDir, data) },
     log,

@@ -96,6 +96,8 @@ async function startActors(world: World, worldPath: string, apiUrl: string, rpcU
       BLINK_AGENT_KEY: key,
       BLINK_WORLD: worldPath,
       BLINK_AGENT_STATE_DIR: join(stateDir, name),
+      // The local chain mines one block a second: the agents read events to the head, as the drill's timings assume.
+      BLINK_LOG_CONFIRMATIONS: "0",
     };
     const child = spawn(process.execPath, ["--import", "tsx", "examples/agents/src/main.ts"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     const tail: string[] = [];

@@ -25,7 +25,8 @@
 //
 // BLINK_LOG_BLOCK_RANGE (optional, 1 to 100000, default 200) is the most blocks one event read asks the node for (the
 // public Base Sepolia endpoint refuses more than 200, a free provider tier may allow 10), BLINK_LOG_CHUNKS_PER_TICK
-// (optional, 1 to 1000, default 20) the most chunks one role tick reads, and BLINK_LOG_FROM_BLOCK (optional) the block
+// (optional, 1 to 1000, default 20) the most chunks one role tick reads, BLINK_LOG_CONFIRMATIONS (optional, 0 to 1000,
+// default 3) how many of the newest blocks an event read leaves unread, and BLINK_LOG_FROM_BLOCK (optional) the block
 // the event reads of a state with no recorded start begin at. See "Reading events" in examples/agents/README.md.
 //
 // SIGTERM (or SIGINT) stops it after the tick that is running.

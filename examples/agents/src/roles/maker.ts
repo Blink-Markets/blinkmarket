@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { type Hex } from "viem";
 import { BlinkApiError, agentAbi, quoteTypedData } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
-import { scanEvents, withScanBudget } from "../lib/events.ts";
+import { confirmedHead, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import { send } from "../lib/session.ts";
 import { redeemFinal } from "./trader.ts";
@@ -28,19 +28,23 @@ const DEPOSIT_SCAN = "maker.deposits";
 const FILL_SCAN = "maker.fills";
 
 /**
- * Whether the chain holds a deposit of this maker (the one working balance is deposited once, ever):
- * true once one is found, false once the scan has reached the head without one, and undefined while
- * the scan still lags the head, when nothing can be said.
+ * Whether the chain holds a deposit of this maker (the one working balance is deposited once, ever)
+ * up to the confirmed block `upTo`: true once one is found, false once the scan has read up to
+ * `upTo` without one, and undefined while the scan still lags it, when nothing can be said.
  */
-async function depositOnChain(ctx: AgentContext): Promise<boolean | undefined> {
-  const scan = await scanEvents(ctx, {
-    key: DEPOSIT_SCAN,
-    address: markets(ctx),
-    abi: agentAbi.markets,
-    eventName: "MakerDeposited",
-    args: { maker: ctx.account.address },
-    fact: () => "deposited",
-  });
+async function depositOnChain(ctx: AgentContext, upTo: number): Promise<boolean | undefined> {
+  const scan = await scanEvents(
+    ctx,
+    {
+      key: DEPOSIT_SCAN,
+      address: markets(ctx),
+      abi: agentAbi.markets,
+      eventName: "MakerDeposited",
+      args: { maker: ctx.account.address },
+      fact: () => "deposited",
+    },
+    { upTo },
+  );
   return scan.found.size > 0 ? true : scan.complete ? false : undefined;
 }
 
@@ -76,6 +80,9 @@ async function saveAttempt(ctx: AgentContext, attempt: Attempt | undefined) {
 }
 const nonceAt = (ctx: AgentContext, blockTag: "latest" | "pending") =>
   ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockTag });
+/** The wallet's transaction count as of the confirmed block `upTo`: the transactions that are in the blocks the events are read from. */
+const confirmedNonce = (ctx: AgentContext, upTo: number) =>
+  ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockNumber: BigInt(Math.max(0, upTo)) });
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -83,16 +90,19 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * first, so an unresolved send (a lost answer, a receipt that never came) is repeated with that same
  * nonce and can land at most once; a fresh nonce is used only after the saved one is mined by
  * something that was not the deposit. Every tick asks the chain for the `MakerDeposited` event first;
- * while that scan still lags the head the answer is unknown, and nothing is sent. Returns whether the
+ * while that scan still lags the confirmed block the answer is unknown, and nothing is sent. The
+ * nonce and the events are both read as of that confirmed block (the head less
+ * `BLINK_LOG_CONFIRMATIONS`): a deposit that is mined above it is in neither, so it is never taken
+ * for an attempt that was dropped, and no second deposit is sent for it. Returns whether the
  * deposit is done (false: try again on a later tick).
  */
 async function ensureDeposit(ctx: AgentContext): Promise<boolean> {
   const deposited = actedOn(ctx, DEPOSITED);
   if (deposited.length > 0) return true;
   let attempt = readAttempt(ctx);
-  // The nonce is read before the event, so a deposit that mines in between is seen as an event.
-  const mined = attempt === undefined ? false : (await nonceAt(ctx, "latest")) > attempt.nonce;
-  const onChain = await depositOnChain(ctx);
+  const upTo = await confirmedHead(ctx);
+  const mined = attempt === undefined ? false : (await confirmedNonce(ctx, upTo)) > attempt.nonce;
+  const onChain = await depositOnChain(ctx, upTo);
   if (onChain === undefined) return false;
   if (onChain) {
     deposited.push(WORKING_BALANCE_MICROS.toString());
@@ -139,9 +149,12 @@ async function ensureDeposit(ctx: AgentContext): Promise<boolean> {
     if (Date.now() >= deadline) throw new Error("DEPOSIT_PENDING");
     await sleep(NONCE_POLL_MS);
   }
-  const landed = await depositOnChain(ctx);
-  // The scan has not reached the block of the deposit yet: the next tick reconciles it from the saved attempt.
-  if (landed === undefined) return false;
+  const upToNow = await confirmedHead(ctx);
+  const confirmed = (await confirmedNonce(ctx, upToNow)) > attempt.nonce;
+  const landed = await depositOnChain(ctx, upToNow);
+  // The scan has not reached the block of the deposit yet, or the transaction is above the confirmed
+  // block: the next tick reconciles it from the saved attempt.
+  if (landed === undefined || (!landed && !confirmed)) return false;
   if (!landed) {
     await saveAttempt(ctx, undefined);
     throw new Error("DEPOSIT_FAILED");
@@ -218,7 +231,7 @@ export const maker: RoleTick = (ctx) =>
       seen.add(rfq.rfqId);
       if (skipped) ctx.log("quote_skipped", { rfqId: rfq.rfqId, marketId: rfq.marketId, reason: skipped });
     }
-  });
+  }, "maker");
 
 /** Raises the maker epoch so that every quote still out is void; `main` calls it after SIGTERM. */
 export async function makerStop(ctx: AgentContext) {

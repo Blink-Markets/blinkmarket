@@ -158,6 +158,20 @@ async function tick(role: RoleTick, ctx: AgentContext) {
     }
 }
 
+/**
+ * Ticks until `done()`: an event is read once it is `BLINK_LOG_CONFIRMATIONS` blocks (3) deep, and the
+ * platform's heartbeat mines one block a second, so what a role waits for shows up a few seconds later.
+ */
+async function tickUntil(role: RoleTick, ctx: AgentContext, done: () => boolean, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    await tick(role, ctx);
+    if (done()) return;
+    if (Date.now() > deadline) throw new Error("TICK_UNTIL_TIMEOUT");
+    await sleep(300);
+  }
+}
+
 /** A transaction sent by a test account itself (the arbiter's stake, a keeper's call), waited for. */
 async function write(who: LocalAccount, address: string, abi: Abi, functionName: string, args: unknown[] = []) {
   const receipt = await platform.anvil.publicClient.waitForTransactionReceipt({
@@ -382,7 +396,8 @@ test("a create that landed unacknowledged is found again after a restart, even i
   await restart(clamper);
   clamper.ctx.model = fixtureModel(changedWorld, "crasher");
   const writes = clamper.writes.length;
-  await tick(creator, clamper.ctx);
+  // The market may be in the newest blocks, which are not read yet: the creator waits, creates nothing, and finds it a few blocks later.
+  await tickUntil(creator, clamper.ctx, () => eventsOf(clamper, "market_exists").length > 0);
   assert.equal(clamper.writes.slice(writes).filter((w) => w === "createMarket").length, 0);
   assert.deepEqual(eventsOf(clamper, "market_exists").map((l) => l.specHash), [intent.specHash]);
   assert.equal((await createdBy(minter)).length, before + 1, "exactly one market for the draft");
@@ -446,7 +461,8 @@ test("a maker whose deposit is still unmined sends it again with the same nonce,
   assert.deepEqual(nonces, [nonces[0], nonces[0]], "the second send reuses the nonce");
   assert.equal(await depositsOf(accounts.maker.address), 1, "exactly one deposit");
   assert.equal(await chainRead<bigint>(markets(), agentAbi.markets as Abi, "makerFree", [accounts.maker.address]), 100_000_000n);
-  await tick(maker, makerA.ctx);
+  // The deposit is confirmed a few blocks after it is mined; the saved attempt waits until then.
+  await tickUntil(maker, makerA.ctx, () => (makerA.ctx.state.data.acted["maker.deposited"] ?? []).length > 0);
   assert.equal(await depositsOf(accounts.maker.address), 1);
   const done = await loadState(makerA.stateDir);
   assert.deepEqual(done.acted["maker.deposited"], ["100000000"]);
