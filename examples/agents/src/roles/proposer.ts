@@ -7,6 +7,7 @@
 // imports the same names from "@blink/client".
 import { OUTCOME, ROLE, agentAbi } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
+import { scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import {
   actedOn,
@@ -25,6 +26,8 @@ import {
 const PROPOSED = "proposer.proposed";
 const APPEALED = "proposer.appealed";
 const APPEAL_INTENT = "proposer.appeal-intent";
+/** The cursor of this proposer's own `Appealed` events (`state.chain.scans`); its facts are dispute ids. */
+const APPEAL_SCAN = "proposer.appeals";
 
 async function proposeDue(ctx: AgentContext, now: number) {
   const proposed = actedOn(ctx, PROPOSED);
@@ -57,10 +60,24 @@ async function proposeDue(ctx: AgentContext, now: number) {
   }
 }
 
+/** The disputes this proposer has appealed on the chain, as far as the scan has read. */
+const appealsSpec = (ctx: AgentContext) => ({
+  key: APPEAL_SCAN,
+  address: resolutionAddress(ctx),
+  abi: agentAbi.resolution,
+  eventName: "Appealed",
+  args: { appellant: ctx.account.address },
+  fact: (args: Record<string, unknown>) => String(args.disputeId),
+});
+const scanAppeals = (ctx: AgentContext) => scanEvents(ctx, appealsSpec(ctx));
+
 /** Appeals a settled round that went against this agent's proposal, once per dispute, while the appeal window is open. */
 async function appealLost(ctx: AgentContext, now: number) {
   const appealed = actedOn(ctx, APPEALED);
   const { params } = ctx.deployment;
+  // Read every tick, so that the cursor stays at the head and an appeal window is never spent catching
+  // up. Best effort: a failed read must not stop the proposals. The scan that gates an appeal (below) still throws.
+  await scanBestEffort(ctx, appealsSpec(ctx));
   for (const item of await listAll(ctx, "DISPUTED")) {
     const { market } = item;
     const { proposal } = await ctx.client.getMarket({ marketId: market.marketId });
@@ -71,16 +88,16 @@ async function appealLost(ctx: AgentContext, now: number) {
       const intents = actedOn(ctx, APPEAL_INTENT);
       const existing = intents.map((value) => JSON.parse(value) as { disputeId: string; nonce: number }).find((value) => value.disputeId === dispute.disputeId);
       const nonce = existing && await ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockTag: "latest" });
-      const events = await ctx.publicClient.getContractEvents({
-        address: resolutionAddress(ctx), abi: agentAbi.resolution, eventName: "Appealed",
-        args: { disputeId: BigInt(dispute.disputeId), appellant: ctx.account.address }, fromBlock: BigInt(ctx.deployment.startBlock),
-      });
-      if (events.length) {
+      // The nonce is read before the events, so an appeal that mines in between is seen as an event.
+      const appeals = await scanAppeals(ctx);
+      if (appeals.found.has(dispute.disputeId)) {
         appealed.push(dispute.disputeId);
         ctx.state.data.acted[APPEAL_INTENT] = intents.filter((value) => JSON.parse(value).disputeId !== dispute.disputeId);
         await ctx.state.save();
         continue;
       }
+      // Whether an appeal of this dispute is on the chain is not known until the scan has reached the head.
+      if (!appeals.complete) continue;
       if (existing && nonce! <= existing.nonce) {
         try {
           await ctx.walletClient.writeContract({ address: resolutionAddress(ctx), abi: agentAbi.resolution,
@@ -128,8 +145,9 @@ async function appealLost(ctx: AgentContext, now: number) {
   }
 }
 
-export const proposer: RoleTick = async (ctx) => {
-  const now = await chainSeconds(ctx);
-  await appealLost(ctx, now);
-  await proposeDue(ctx, now);
-};
+export const proposer: RoleTick = (ctx) =>
+  withScanBudget(ctx, async () => {
+    const now = await chainSeconds(ctx);
+    await appealLost(ctx, now);
+    await proposeDue(ctx, now);
+  });

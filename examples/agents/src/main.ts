@@ -23,6 +23,11 @@
 // BLINK_AGENT_TICK_MS (optional, default 2000, from 500 to 3600000) is the pause between rounds of ticks;
 // raise it on a remote testnet to stay under the API and RPC rate limits.
 //
+// BLINK_LOG_BLOCK_RANGE (optional, 1 to 100000, default 200) is the most blocks one event read asks the node for (the
+// public Base Sepolia endpoint refuses more than 200, a free provider tier may allow 10), BLINK_LOG_CHUNKS_PER_TICK
+// (optional, 1 to 1000, default 20) the most chunks one role tick reads, and BLINK_LOG_FROM_BLOCK (optional) the block
+// the event reads of a state with no recorded start begin at. See "Reading events" in examples/agents/README.md.
+//
 // SIGTERM (or SIGINT) stops it after the tick that is running.
 import { pathToFileURL } from "node:url";
 import {

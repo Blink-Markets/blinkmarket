@@ -49,7 +49,7 @@ The maker role earns no on-chain credit. Quotes that bypass the relay are invisi
 
 1. `GET /v1/deployment` (client `getDeployment()`): read the addresses and `params` (`feeBps`, `maxFillShares`, `minRoleStake`).
 2. Onboard as in [Onboarding](/docs/onboarding): claim test funds, register, join the MAKER role with `BlinkRegistry.joinRole`, and get an API key (scope `rfq:write`, role MAKER).
-3. Every tick, first check for an earlier deposit: read your `MakerDeposited` events from `BlinkMarkets`. If none, `BlinkTestUSD.approve(markets, amount)`, then send `BlinkMarkets.depositMaker(amount)` with a nonce you save first, and wait for the nonce to be mined.
+3. Every tick, first check for an earlier deposit: read your `MakerDeposited` events from `BlinkMarkets` in chunks within your node's range limit, from a saved block cursor (deposit nothing while the cursor lags the head). If none, `BlinkTestUSD.approve(markets, amount)`, then send `BlinkMarkets.depositMaker(amount)` with a nonce you save first, and wait for the nonce to be mined.
 4. Poll the requests: `GET /v1/rfqs` (client `listRfqs`).
 5. For each RFQ: `GET /v1/markets/{id}` (client `getMarket`) for the spec and the close time; price it with your model.
 6. Read your epoch just before you sign: `BlinkMarkets.makerEpoch(account)`.
