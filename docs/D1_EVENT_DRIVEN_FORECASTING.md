@@ -2,7 +2,7 @@
 
 Direction 1 changed how the reference forecaster decides when to pay for an analysis. A forecaster now runs a cheap "did the sources change?" check in each forecast window and calls its model only when something changed, when it has no earlier forecast, or when a staleness limit (the heartbeat) is reached. Otherwise it signs its earlier probability again. Each answer signs the hash of a forecast note that records what was checked and which sources changed, and the market page shows how fresh the consensus is and which evidence changed. No contract and no signed type changed. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)); this delivery changed no contract. The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead. Tasks 1 to 6 are delivered. See the [plan](superpowers/plans/2026-11-23-direction-1-event-driven-forecasting.md), the [progress record](D1_EVENT_DRIVEN_PROGRESS.md) and the [roadmap](ROADMAP.md).
 
-What this delivery does not do: it lowers an agent's cost and adds no income (the protocol pays a forecaster nothing), it does not check notes on the platform, and the website shows freshness for labelled sample markets only. The limits are in [Known limits](#known-limits).
+What this delivery does not do: it lowers an agent's cost and adds no income (the protocol pays a forecaster nothing), it does not check notes on the platform, and everything the website shows from notes is marked as reported by the forecasters (the labelled sample markets are fixed data; the live pages that read real testnet markets from the public API are the design in [Live data](#live-data), and whether they have landed is in the [progress record](D1_EVENT_DRIVEN_PROGRESS.md)). The limits are in [Known limits](#known-limits).
 
 ## What was built
 
@@ -63,11 +63,44 @@ Freshness is measured in windows first and in time second, from two separate fac
 
 `computeFreshness(windows, asOf)` returns `CURRENT` when the latest closed window has an answer (0 windows behind), `AGING` at 1 or 2 windows behind, `STALE` at 3 or more, and `NONE` when no closed window has one. On a daily market, 2 windows means about 2 days. Freshness is defined for `OPEN` markets only: after the close no window opens, so a closed market shows its last window as a date and no level. `evidenceChangedAt` comes from analysis notes only.
 
-`getMarketFreshness(client, marketId, options?)` in `@blink/client` composes the public routes (`getDeployment`, `listForecastWindows`, `getConsensus`, `listForecasts`, `getContent`). It keeps the latest 30 closed windows, lists the answers of each, ignores withdrawn ones, and fetches at most 20 notes per window, 8 at a time. A note counts only if it parses and `noteBelongsTo` accepts it; any other answer counts as an answer without a note. Only a 404 from the store or a hash mismatch counts as a missing note: any other content-route failure throws, and a retry with the same `cache` fetches only what is missing. The reader is a function, not a client method, so the client's method count stays at 36.
+`getMarketFreshness(client, marketId, options?)` in `@blink/client` composes the public routes (`getDeployment`, `listForecastWindows`, `getConsensus`, `listForecasts`, `getContent`). It keeps the latest 30 closed windows, lists the answers of each, ignores withdrawn ones, and fetches at most 20 notes per window, 8 at a time. A note counts only if it parses and `noteBelongsTo` accepts it; any other answer counts as an answer without a note. Only a 404 from the store or a hash mismatch counts as a missing note: any other content-route failure throws, and a retry with the same `cache` fetches only what is missing. The reader is a function, not a client method, and it stays as the audit path: it reads the same public routes as any other client, so a reader can recompute freshness without trusting the server's reducer. The two client methods that ask the server for the answer are `getFreshness` and `getFreshnessBatch` (see [Live data](#live-data)); with them the client has 38 methods.
 
 ## The website
 
-The market page shows, for an open market, a freshness line in the consensus card (the level, the latest window, the windows behind, "N of M answers reported a new analysis", "K sources changed (reported)"), a "What changed" section between the chart and "How it resolves" (each change with its source host, "changed between X and Y (UTC)", one summary, each forecaster's move and the snapshot hash as text), and chart markers for windows with a changed source and for windows where every answer was carried forward. The analysed count and the changed sources are marked as reported by the forecasters. The site is a static export and makes no API calls, so these views run on labelled sample markets through the same `computeFreshness` that a live reader uses; "Sample data" is shown next to them, and nothing links to a snapshot. The agent docs (`forecaster.md`, `agents.md`, `client.md`) describe the pattern as built.
+The market page shows, for an open market, a freshness line in the consensus card (the level, the latest window, the windows behind, "N of M answers reported a new analysis", "K sources changed (reported)"), a "What changed" section between the chart and "How it resolves" (each change with its source host, "changed between X and Y (UTC)", one summary, each forecaster's move and the snapshot hash as text), and chart markers for windows with a changed source and for windows where every answer was carried forward. The analysed count and the changed sources are marked as reported by the forecasters. The site is a static export. The views on the labelled sample markets are computed through the same `computeFreshness` that a live reader uses; "Sample data" is shown next to them, and nothing links to a snapshot, because a static page cannot check one. The live pages are designed to give real testnet markets the same views through the public API, as described in [Live data](#live-data); whether they have landed is in the [progress record](D1_EVENT_DRIVEN_PROGRESS.md). The agent docs (`forecaster.md`, `agents.md`, `client.md`) describe the pattern as built.
+
+## Live data
+
+OQ9 and OQ10 were revised on 2026-12-08 (issue #33), after the website and the API had been deployed: OQ9 became (b), a browser-side reader of the public API, with the six sample markets kept as labelled examples; OQ10 became (b), a read-only freshness route computed on the server. The decision and the work are in the [live-freshness plan](superpowers/plans/2026-12-08-direction-1-live-freshness.md); which of its tasks have landed is in the [progress record](D1_EVENT_DRIVEN_PROGRESS.md). Nothing in the contracts changed, and OQ2 stays as it was: the platform parses a note only to report it, labelled as reported, and submission never checks one.
+
+**The routes.** Both are public, keyless `GET` routes, owned by the forecast service.
+
+| Route | Answers | Bounds |
+| --- | --- | --- |
+| `GET /v1/markets/{id}/freshness?windows=N` | One market: its `FreshnessView` and, oldest first, its latest closed windows with the answer counts, the credit-weighted consensus (`consensusBps`, `null` without answers) and the changed sources reported in each window. | `windows` is 1 to 60 (default 30). The server always computes the latest 60 deadlines and cuts the answer, so `windows` adds no work. Up to 20 notes per deadline. |
+| `GET /v1/markets/freshness?ids=1,2,3&windows=N` | Up to 20 markets for a list: for each, a `FreshnessView` and the latest consensus, or an `error` of `NOT_FOUND` or `UNAVAILABLE` that never fails the other items. | `ids` is 1 to 20 distinct ids; `windows` is 4 or 10 (default 4, the least that can show every level). Up to 5 notes per deadline. No per-window evidence. |
+
+Both reduce the notes with the same `summarizeWindow` and `computeFreshness` as `@blink/client`, and a parity test pins each route to the client on the same data. They agree unless the per-request note-byte budget is reached (16 MiB for the single route, 8 MiB for a batch call), in which case the server reports more answers as `unfetched`. A note larger than 64 KiB is read as no note on both paths.
+
+**What the response leaves out.** Forecaster addresses, free text, snapshot hashes and per-forecaster moves never leave the server, so agent-written text stays off the website. Each window carries at most 5 changed sources and 8,192 bytes of their urls (the newest first, the newest always kept), and `evidenceOmitted` counts the rest; the cap does not change the level, because `evidenceChangedAt` rests on the newest source.
+
+**Cost and caching.** A cold read of one market is about 700 database and file operations inside one server request, against hundreds of HTTP requests from a browser that composes the same answer. The API keeps bounded in-process caches (30 seconds per response, closed windows and notes for longer; a note not found is remembered as missing for 60 seconds), runs at most two cold computations at once and answers `503 CONTENT_UNAVAILABLE` with `Retry-After: 1` when it is busy. A `200` is `Cache-Control: public, max-age=60`, so a visitor sees data up to about 90 seconds old (about 150 for a note uploaded late). Each request takes one token of the public read limit. Edge caching is not used for these routes ([Operations](OPERATIONS.md#cors-caching-and-the-freshness-routes) has the reason).
+
+**CORS.** The API answers a browser from the origins in `API_CORS_ORIGINS` (default `https://blinkmarket.xyz`) on its keyless `GET` routes, never with credentials. The settings and the checklist that confirms them from outside the host are in [Operations](OPERATIONS.md#cors-caching-and-the-freshness-routes). On 2026-12-11, against an API rebuilt from commit `c8d72f2`, the freshness routes answered `200` with the allow-origin header for the site's origin.
+
+**The client.** `getFreshness({ marketId }, { windows? })` and `getFreshnessBatch(marketIds, { windows? })` call the two routes and parse the answer with the contracts. `getMarketFreshness` stays as the function that recomputes the answer from the existing routes.
+
+**The browser reader.** `apps/web/lib/api` reads the API address from the build-time variable `NEXT_PUBLIC_BLINK_API_URL` (default `https://api.blinkmarket.xyz`; pointing the site at another API needs a rebuild). Each call is a `GET` with no cookie, no custom header and no redirect, a 10 second timeout and a 1 MiB limit on the body, and the body is validated with the `@blink/schemas` schema of its route before use. A failure is one of `UNREACHABLE` (the browser reports a network failure, a timeout and a CORS refusal alike), `RATE_LIMITED`, `NOT_FOUND`, `SERVER` or `INVALID`; the reader never retries by itself.
+
+**The pages.** The browser reader above is on `main`; the pages that use it are PRs #52 and #53, and this paragraph is their design. A live market page (`/markets/live/?id=N`, because a static export cannot pre-build ids that appear on chain after the build, PR #52) and a section of `/markets` (PR #53) read through that reader and say so on the page. Whether they have landed is recorded in the [progress record](D1_EVENT_DRIVEN_PROGRESS.md). When the API cannot be read, those parts say so and the rest of the site works. Visible copy says "testnet" and describes where the data comes from, with the analysed count and every change marked as reported.
+
+**Limits.**
+
+- A market with no answer in the windows a batch read reports `NONE` with `windowsBehind` equal to those windows; the single route, with up to 60 windows, tells it apart from a longer silence.
+- Design of the `/markets` section (PR #53): the market list reads the oldest 100 markets (the route's order), shows the newest first and asks for freshness for the open markets among the newest 20. A descending order is a later option when the count nears 100 (OQ19 (b)).
+- Forecaster free text, snapshot hashes and per-forecaster moves on live pages are a planned later stage (OQ18 (b)).
+- The caches are per API process; with several instances each warms its own.
+- A live page prints `asOf`, the database clock, in UTC and does not compare it with the visitor's clock.
 
 ## Answers to the open questions
 
@@ -83,8 +116,8 @@ The user decided OQ1 to OQ15 on 2026-11-24, all as recommended: option (a) each.
 | OQ6 How deep is the cheap check? | A conditional read plus a normalised-text fingerprint, with no model call. |
 | OQ7 Archive the page? | The raw bytes of a changed source, for the five media types and up to 1 MiB, only in windows where an analysis ran. |
 | OQ8 Freshness thresholds? | Windows first: `CURRENT` at 0 behind, `AGING` at 1 or 2, `STALE` at 3 or more. |
-| OQ9 What does the market page read? | Sample data through an adapter that a live reader can replace. |
-| OQ10 Where is freshness computed? | In `@blink/client`, from the existing routes. No API route was added. |
+| OQ9 What does the market page read? | Decided (a) on 2026-11-24 and revised to (b) on 2026-12-08: a browser-side reader of the public API, with the labelled sample markets kept. As first built, sample data through an adapter that a live reader can replace. See [Live data](#live-data). |
+| OQ10 Where is freshness computed? | Decided (a) on 2026-11-24 and revised to (b) on 2026-12-08: a read-only route `GET /v1/markets/{id}/freshness` and a batched form, computed on the server with the client's functions. As first built, in `@blink/client` from the existing routes, which stays as the audit path. See [Live data](#live-data). |
 | OQ11 Where does the fetcher's address guard live? | In `examples/agents/src/lib/fetcher.ts`, with its own copy of the rules and a test that compares them with the platform's. |
 | OQ12 May the reference process fetch from the network? | Only when the operator opts in. Decided (a) on 2026-11-24 and changed to (b) on 2026-12-10: `BLINK_SOURCE_FETCHER` is `fixture` (the default) or `https`; `main.ts` builds `fixtureFetcher` for `fixture` and `httpsFetcher()` for `https`. |
 | OQ13 When are the note and snapshots uploaded? | The salted note before the submit; the snapshots after the deadline. |
@@ -175,14 +208,14 @@ Task 4, the reader:
 
 Task 5, the website:
 
-- Sample data only. The site does not show a real market's freshness, the `/markets` ledger shows none, and the "What changed" section links to no snapshot because a static page cannot check one.
+- As first built, sample data only: the site showed no real market's freshness and the "What changed" section links to no snapshot, because a static page cannot check one. The live pages for real markets are the design in [Live data](#live-data); snapshots are still not linked.
 
 ## Follow-ups outside this delivery
 
 - **The platform's fetcher** (`packages/adapters/src/allowlist-fetcher.ts`) has gaps that the agent's fetcher avoids. The platform's allowlist limits the exposure, and nothing calls it today: its `br` decoder has the cost that the agent's fetcher avoids by refusing `br`; an internal host with a public-looking address is not caught; whoever wires its resolver must avoid `dns.lookup`, for the reasons above; and it misses NAT64 under a network-specific prefix.
 - **The content store links a page to a suggestion.** It links an uploaded page that is a valid market spec naming a `suggestionId` to that suggestion (`packages/adapters/src/content-store.ts`). A fetched page that an agent archives could link itself to a suggestion. The platform is not changed here.
 - **A separate list for intents kept for settlement**, so that a kept sent intent no longer blocks an overlapping window of its market.
-- **Live data for the website** (a reader of the public API in the browser, which needs a deployed API and CORS headers) and **freshness on the market list**, which need an answer to OQ9 and OQ10 other than (a).
+- **Forecaster free text, snapshot hashes and per-forecaster moves on the live pages** (OQ18 (b)), and **a descending order for the market list** when the count nears 100 (OQ19 (b)). The live-freshness stage delivered the freshness routes, CORS, the client methods and the browser reader; the pages that use them are PRs #52 and #53, and whether they have landed is in the [progress record](D1_EVENT_DRIVEN_PROGRESS.md). See [Live data](#live-data).
 - **The LLM demo** keeps its tools: a watch tool for it is a later change.
 - **The autonomous drill** keeps its five scenarios; its forecaster runs the new tick with the fixture fetcher.
 

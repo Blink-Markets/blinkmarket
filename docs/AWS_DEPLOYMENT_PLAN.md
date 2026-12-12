@@ -152,7 +152,14 @@ API / Worker / Indexer ──RPC──> Base Sepolia (84532)      Agent ──si
    `BYPASS`. Add no cache rule for any other `/v1/*` route, so that none is eligible for edge caching.
    `/v1/health`, `/v1/markets` and `/v1/deployment` send `Cache-Control: no-store` and showed
    `cf-cache-status: DYNAMIC`. A few read routes send their own `no-cache` or short `max-age` for
-   clients; with no rule, Cloudflare still does not cache them.
+   clients; with no rule, Cloudflare still does not cache them. The two freshness routes
+   (`/v1/markets/:id/freshness` and `/v1/markets/freshness`) also get no cache rule: they send
+   `Cache-Control: public, max-age=60` and the API caches each market for 30 seconds itself, the
+   per-IP read limit is enforced at the origin, and an edge cache that ignores `Vary: Origin` can
+   hand the website an answer without its CORS header. Check `cf-cache-status: DYNAMIC` on them
+   (see the checklist in [Operations](OPERATIONS.md#cors-caching-and-the-freshness-routes)). The API
+   sets the CORS headers itself (`API_CORS_ORIGINS`), so Caddy must add none: two sets of
+   `Access-Control-*` headers make a browser refuse the response.
 
 ## Verification, monitoring, backup
 

@@ -6,6 +6,8 @@
 
 This slice adds a **read-only, illustrated showcase site** in `apps/web` (Next.js 16 App Router, statically prerendered). It explains Blink and shows sample markets. It has no wallet, no trading, no positions and no live API calls. It is a slice of M4, not the whole milestone.
 
+Updated 2026-12-12: "no live API calls" describes this slice as first built. Since then a browser reader of the public API has been added to `apps/web` (still no wallet, no key and no trading), under the [live-freshness plan](superpowers/plans/2026-12-08-direction-1-live-freshness.md); the [progress record](D1_EVENT_DRIVEN_PROGRESS.md) says which of its pages have landed. The sentences below stay as the record of the first slice.
+
 Design references: [spec](superpowers/specs/2026-10-08-web-showcase-design.md), [plan](superpowers/plans/2026-10-08-web-showcase.md), [approved mockup](superpowers/specs/assets/2026-10-08-web-showcase-mockup.html).
 
 ## Scope
@@ -17,7 +19,7 @@ Design references: [spec](superpowers/specs/2026-10-08-web-showcase-design.md), 
 | `/how-it-works` | Five chapters, architecture plate, worked example, out-of-scope list |
 | `/docs/*` | Documentation system; see [Docs system](#docs-system) |
 
-Out of scope: trading, wallets, approvals, positions, live API data. Read-only market detail pages are covered in [Market detail pages](#market-detail-pages). Sample markets use fictional companies and are labelled "Sample data · REPLAY only". Site banner: Base Sepolia testnet, test assets have no value, no trading.
+Out of scope for this slice: trading, wallets, approvals, positions, live API data (live API data is covered by the update above). Read-only market detail pages are covered in [Market detail pages](#market-detail-pages). Sample markets use fictional companies and are labelled "Sample data · REPLAY only". Site banner: Base Sepolia testnet, test assets have no value, no trading.
 
 ## Visual system
 
@@ -128,6 +130,8 @@ Resolved by the docs-system plan: the SiteHeader eye's hard-coded hex (now `curr
 ## Deployment (GitHub Pages)
 
 Only the static web showcase is deployed. The API, worker, indexer, contracts and chain remain undeployed, and the site makes no live calls.
+
+Updated 2026-12-12: this section is history. The site is now served at `https://blinkmarket.xyz/` and the API at `https://api.blinkmarket.xyz/`; see [Domain](DOMAIN.md) for the current addresses. The base path and the `github.io` target below describe the first deploy only.
 
 - **Target:** `https://blink-markets.github.io/blinkmarket/` (GitHub's default URL for the public repository), so the site lives under the base path `/blinkmarket`. Pages must be enabled with "GitHub Actions" as the source; that step and the first deploy are not done by this change.
 - **Build:** `pnpm build:pages` runs `next build` with `BLINK_PAGES=1`, `NEXT_PUBLIC_BASE_PATH=/blinkmarket` and `NEXT_PUBLIC_SITE_URL=https://blink-markets.github.io/blinkmarket`. `next.config.ts` then sets `output: "export"`, `basePath` and `trailingSlash: true`, and the export lands in `apps/web/out` with an empty `.nojekyll`. Without those variables `pnpm dev`, `pnpm build` and `next start` behave as before (no base path, server mode).
