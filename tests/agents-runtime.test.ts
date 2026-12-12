@@ -637,6 +637,43 @@ test("BLINK_AGENT_TICK_MS is unset by default and must be a plain integer from 5
   }
 });
 
+test("BLINK_LOG_BLOCK_RANGE, BLINK_LOG_CHUNKS_PER_TICK and BLINK_LOG_FROM_BLOCK are unset by default and must be plain integers in their ranges", async () => {
+  const node = await stubNode(84532);
+  try {
+    const base = environment(node.url);
+    // Not set: createContext applies the defaults (200 blocks, 20 chunks, and the state's own origin).
+    const unset = await loadAgentEnv(base);
+    assert.equal(unset.logBlockRange, undefined);
+    assert.equal(unset.logChunksPerTick, undefined);
+    assert.equal(unset.logFromBlock, undefined);
+    for (const name of ["BLINK_LOG_BLOCK_RANGE", "BLINK_LOG_CHUNKS_PER_TICK", "BLINK_LOG_FROM_BLOCK"])
+      for (const blank of ["", "  "]) {
+        const env = await loadAgentEnv({ ...base, [name]: blank });
+        assert.equal(env.logBlockRange, undefined);
+        assert.equal(env.logChunksPerTick, undefined);
+        assert.equal(env.logFromBlock, undefined);
+      }
+    assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_BLOCK_RANGE: "1" })).logBlockRange, 1);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_BLOCK_RANGE: "200" })).logBlockRange, 200);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_BLOCK_RANGE: "100000" })).logBlockRange, 100_000);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_CHUNKS_PER_TICK: "1" })).logChunksPerTick, 1);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_CHUNKS_PER_TICK: "1000" })).logChunksPerTick, 1000);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_FROM_BLOCK: "0" })).logFromBlock, 0);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_FROM_BLOCK: "67377024" })).logFromBlock, 67_377_024);
+    const common = ["-1", "1.5", "2e3", "0x10", "abc", "10 blocks", "Infinity", "NaN", "99999999999999999999"];
+    const bad: Record<string, string[]> = {
+      BLINK_LOG_BLOCK_RANGE: [...common, "0", "100001"],
+      BLINK_LOG_CHUNKS_PER_TICK: [...common, "0", "1001"],
+      BLINK_LOG_FROM_BLOCK: common,
+    };
+    for (const [name, values] of Object.entries(bad))
+      for (const value of values)
+        await assert.rejects(loadAgentEnv({ ...base, [name]: value }), new Error(`INVALID_ENV:${name}`), `${name}=${value}`);
+  } finally {
+    await node.close();
+  }
+});
+
 test("BLINK_SOURCE_FETCHER is fixture by default, accepts fixture and https, and stops on any other value", async () => {
   const node = await stubNode(84532);
   try {

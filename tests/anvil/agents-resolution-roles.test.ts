@@ -184,7 +184,7 @@ async function startAgent(
   name: string,
   roles: RoleName[],
   account: LocalAccount,
-  options: { stateDir?: string; join?: boolean; model?: Model; minClaim?: bigint } = {},
+  options: { stateDir?: string; join?: boolean; model?: Model; minClaim?: bigint; logFromBlock?: number } = {},
 ): Promise<Agent> {
   const key = bytesToHex((account as unknown as { getHdKey(): { privateKey: Uint8Array } }).getHdKey().privateKey);
   const stateDir = options.stateDir ?? join(directory, name);
@@ -197,6 +197,8 @@ async function startAgent(
     key,
     worldPath: "",
     stateDir,
+    // A new state for a wallet that has sent transactions already (a second process of the same identity) must say where to read from.
+    ...(options.logFromBlock === undefined ? {} : { logFromBlock: options.logFromBlock }),
   };
   const lines: Line[] = [];
   const log = createLogger(name, [key], (line) => lines.push(JSON.parse(line) as Line));
@@ -1219,7 +1221,7 @@ test("keeper anchors a closed window root once and leaves a root that is anchore
       nextCursor: null,
     }),
   };
-  const watcher = await startAgent("keeper-anchor", ["keeper"], platform.accounts.taker2, { join: false });
+  const watcher = await startAgent("keeper-anchor", ["keeper"], platform.accounts.taker2, { join: false, logFromBlock: platform.deployment.startBlock });
   watcher.ctx.client = standIn as never;
   await keeper(watcher.ctx);
 
@@ -1250,7 +1252,7 @@ test("keeper keeps a closed window without a root pending until the root appears
       nextCursor: null,
     }),
   };
-  const watcher = await startAgent("keeper-late", ["keeper"], platform.accounts.taker2, { join: false });
+  const watcher = await startAgent("keeper-late", ["keeper"], platform.accounts.taker2, { join: false, logFromBlock: platform.deployment.startBlock });
   watcher.ctx.client = standIn as never;
   const anchors = async () =>
     (await eventsOf(anchor, agentAbi.anchor as Abi, "Anchored")).filter((e) => e.args.root === late).length;

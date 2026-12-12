@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import { bytesToHex, parseEventLogs, type Hex } from "viem";
 import { OUTCOME, agentAbi, voteCommitment } from "@blink/client";
 import { DEFAULT_JUROR_MIN_CLAIM_MICROS, type AgentContext } from "../lib/env.ts";
+import { blockAtOrAfter, chainOrigin, scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import {
   actedOn,
@@ -40,6 +41,16 @@ const REVEALED = "juror.revealed";
 const SETTLED = "juror.settled";
 const SKIPPED = "juror.skipped";
 /**
+ * Entries "<disputeId>:<seconds>": the chain time at which the earliest round of that dispute this
+ * juror voted in began. Every vote of such a round was committed after it, so the votes of a
+ * dispute are read from the block of that time, not from the start of the deployment.
+ */
+const ROUND_START = "juror.round-start";
+/** The cursors (`state.chain.scans`) of this juror's own commits and reveals, and of every commit of one dispute. */
+const COMMIT_SCAN = "juror.commits";
+const REVEAL_SCAN = "juror.reveals";
+const votesScanKey = (disputeId: bigint | string) => `juror.votes:${disputeId}`;
+/**
  * Holds the name of the revert once the chain has refused a claim for certain (a claim that was
  * mined and reverted counts only when its replay reverts too): no claim is sent while it is there.
  * The operator clears it by stopping the process, deleting the `juror.rewardsBlocked` entry from
@@ -56,7 +67,7 @@ const NOT_ELIGIBLE = ["ConflictedJuror", "InsufficientCredit", "NoWeight", "Dead
 
 type Dispute = Awaited<ReturnType<AgentContext["client"]["listDisputes"]>>["items"][number];
 
-const key = (disputeId: bigint | string, round: bigint | number) => `${disputeId}:${round}`;
+const key = (disputeId: bigint | string, round: bigint | number | string) => `${disputeId}:${round}`;
 /** `state.salts[...]` holds "<choice>:<salt>" under this key. */
 const saltKey = (voteKey: string) => `juror:${voteKey}`;
 const parseKey = (voteKey: string) => {
@@ -68,22 +79,44 @@ const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase(
 const resolutionCall = (ctx: AgentContext, functionName: string, args: readonly unknown[]) =>
   ({ address: resolutionAddress(ctx), abi: agentAbi.resolution, functionName, args }) as never;
 
-/** True when the chain holds an event of this juror: its commitment or its reveal. */
+/** The commitments or reveals of this juror found on the chain so far, as "<disputeId>:<round>" keys. */
+const ownVotesSpec = (ctx: AgentContext, eventName: "VoteCommitted" | "VoteRevealed") => ({
+  key: eventName === "VoteCommitted" ? COMMIT_SCAN : REVEAL_SCAN,
+  address: resolutionAddress(ctx),
+  abi: agentAbi.resolution,
+  eventName,
+  args: { juror: ctx.account.address },
+  fact: (args: Record<string, unknown>) => key(String(args.disputeId), String(args.round)),
+});
+const ownVotes = (ctx: AgentContext, eventName: "VoteCommitted" | "VoteRevealed") => scanEvents(ctx, ownVotesSpec(ctx, eventName));
+
+/**
+ * True when the chain holds an event of this juror: its commitment or its reveal. False also while
+ * the scan still lags the head: every caller then waits for a later tick, and the contract takes
+ * one vote per juror and round, so nothing can be committed twice meanwhile.
+ */
 async function eventSeen(
   ctx: AgentContext,
   eventName: "VoteCommitted" | "VoteRevealed",
   disputeId: bigint,
   round: bigint,
 ) {
-  const logs = await ctx.publicClient.getContractEvents({
-    address: resolutionAddress(ctx),
-    abi: agentAbi.resolution,
-    eventName,
-    args: { disputeId, round, juror: ctx.account.address },
-    fromBlock: BigInt(ctx.deployment.startBlock),
-    toBlock: "latest",
-  });
-  return logs.length > 0;
+  return (await ownVotes(ctx, eventName)).found.has(key(disputeId, round));
+}
+
+/** Remembers when the earliest round of `disputeId` that this juror votes in began (`snapshotAt`, chain seconds). */
+function noteRoundStart(ctx: AgentContext, disputeId: string, snapshotAt: bigint | number) {
+  const entries = actedOn(ctx, ROUND_START);
+  const seconds = Number(snapshotAt);
+  const at = entries.findIndex((entry) => entry.startsWith(`${disputeId}:`));
+  if (at === -1) entries.push(`${disputeId}:${seconds}`);
+  else if (Number(entries[at]!.split(":")[1]) > seconds) entries[at] = `${disputeId}:${seconds}`;
+}
+
+/** The block the votes of a dispute are read from: that of its earliest round this juror voted in, else the state's origin. */
+async function votesStart(ctx: AgentContext, disputeId: bigint) {
+  const entry = actedOn(ctx, ROUND_START).find((e) => e.startsWith(`${disputeId}:`));
+  return entry === undefined ? chainOrigin(ctx) : blockAtOrAfter(ctx, Number(entry.split(":")[1]));
 }
 
 /** The vote for this round, or why there is none. Conflicts are checked first: a conflicted juror creates no salt. */
@@ -147,12 +180,13 @@ async function sendCommit(ctx: AgentContext, voteKey: string) {
  * process died): the chain says whether it landed. Whatever the commit window, the vote is then
  * known and can still be revealed.
  */
-async function reconcileCommits(ctx: AgentContext) {
+async function reconcileCommits(ctx: AgentContext, commits: ReadonlySet<string>) {
   const known = [...actedOn(ctx, COMMITTED), ...actedOn(ctx, SKIPPED)];
   for (const saltAt of Object.keys(ctx.state.data.salts).filter((k) => k.startsWith("juror:"))) {
     const voteKey = saltAt.slice("juror:".length);
     const { disputeId, round } = parseKey(voteKey);
-    if (known.includes(voteKey) || !(await eventSeen(ctx, "VoteCommitted", disputeId, round))) continue;
+    // A fact that was found is final, so a scan that failed or lags only delays the recovery.
+    if (known.includes(voteKey) || !commits.has(key(disputeId, round))) continue;
     actedOn(ctx, COMMITTED).push(voteKey);
     await ctx.state.save();
     ctx.log("commit_recovered", { vote: voteKey });
@@ -184,6 +218,7 @@ async function commitOpenRounds(ctx: AgentContext, now: number) {
       }
       // Saved before the transaction is sent, on every try: a save that failed on an earlier tick
       // left the salt in memory only, and no commitment is sent until the file holds it.
+      noteRoundStart(ctx, dispute.disputeId, round.snapshotAt);
       await ctx.state.save();
       await sendCommit(ctx, voteKey);
     }
@@ -234,29 +269,42 @@ async function settleFinished(ctx: AgentContext) {
   const open = actedOn(ctx, COMMITTED).filter((k) => !settled.includes(k));
   for (const disputeId of new Set(open.map((k) => parseKey(k).disputeId))) {
     if (!(await readDispute(ctx, disputeId)).dispute.settled) continue;
-    const votes = await ctx.publicClient.getContractEvents({
+    // The committers are read from the block where the earliest round of this juror began. Until the
+    // scan has reached the head the list may be short, and a winner would wait for losers it has not seen.
+    const scan = await scanEvents(ctx, {
+      key: votesScanKey(disputeId),
       address: resolutionAddress(ctx),
       abi: agentAbi.resolution,
       eventName: "VoteCommitted",
       args: { disputeId },
-      fromBlock: BigInt(ctx.deployment.startBlock),
-      toBlock: "latest",
+      startAt: () => votesStart(ctx, disputeId),
+      fact: (args) => key(String(args.juror).toLowerCase(), String(args.round)),
+    });
+    if (!scan.complete) continue;
+    const votes = [...scan.found].map((fact) => {
+      const [juror, round] = fact.split(":") as [Hex, string];
+      return { juror, round: BigInt(round) };
     });
     const mine = (juror: string) => sameAddress(juror, ctx.account.address);
-    const ordered = [...votes.filter((v) => !mine(v.args.juror!)), ...votes.filter((v) => mine(v.args.juror!))];
+    const ordered = [...votes.filter((v) => !mine(v.juror)), ...votes.filter((v) => mine(v.juror))];
     // Two passes: the first settles the losers, the second the winners that were waiting for them.
     const done = new Set<string>();
     for (let pass = 0; pass < 2; pass++)
-      for (const { args } of ordered) {
-        const id = key(args.juror!, args.round!);
+      for (const { juror, round } of ordered) {
+        const id = key(juror, round);
         if (done.has(id)) continue;
-        if ((await settleVote(ctx, disputeId, args.round!, args.juror!)) === "waiting") continue;
+        if ((await settleVote(ctx, disputeId, round, juror)) === "waiting") continue;
         done.add(id);
-        if (mine(args.juror!)) {
-          settled.push(key(disputeId, args.round!));
-          ctx.log("settled_vote", { vote: key(disputeId, args.round!) });
+        if (mine(juror)) {
+          settled.push(key(disputeId, round));
+          ctx.log("settled_vote", { vote: key(disputeId, round) });
         }
       }
+    // Nothing more to read for this dispute once every vote of this juror in it is settled.
+    if (open.filter((k) => parseKey(k).disputeId === disputeId).every((k) => settled.includes(k))) {
+      delete ctx.state.data.chain?.scans[votesScanKey(disputeId)];
+      ctx.state.data.acted[ROUND_START] = actedOn(ctx, ROUND_START).filter((e) => !e.startsWith(`${disputeId}:`));
+    }
     await ctx.state.save();
   }
 }
@@ -355,13 +403,18 @@ async function claimRewards(ctx: AgentContext) {
   else ctx.log("claim_empty", { estimate: claimable.toString() });
 }
 
-export const juror: RoleTick = async (ctx) => {
-  const now = await chainSeconds(ctx);
-  // The time-critical steps first: a reveal has a window of its own.
-  await reconcileCommits(ctx);
-  await revealCommitted(ctx, now);
-  await commitOpenRounds(ctx, now);
-  // Settling and claiming have no deadline of their own, so they come after anything with one.
-  await settleFinished(ctx);
-  await claimRewards(ctx);
-};
+export const juror: RoleTick = (ctx) =>
+  withScanBudget(ctx, async () => {
+    const now = await chainSeconds(ctx);
+    // Read every tick, so that the cursors stay at the head and a reveal window is never spent catching
+    // up. Best effort: a failed read (429, network, a refused range) must not cost this tick's reveal.
+    const commits = await scanBestEffort(ctx, ownVotesSpec(ctx, "VoteCommitted"));
+    await scanBestEffort(ctx, ownVotesSpec(ctx, "VoteRevealed"));
+    // The time-critical steps first: a reveal has a window of its own.
+    await reconcileCommits(ctx, commits.found);
+    await revealCommitted(ctx, now);
+    await commitOpenRounds(ctx, now);
+    // Settling and claiming have no deadline of their own, so they come after anything with one.
+    await settleFinished(ctx);
+    await claimRewards(ctx);
+  });

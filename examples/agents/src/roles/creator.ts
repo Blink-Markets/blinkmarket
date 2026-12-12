@@ -7,7 +7,10 @@
 // What is to be created is written to the saved state, with its exact spec bytes and hash, before
 // anything is sent. A later tick (or a restarted process) reuses those bytes, looks for a market of
 // this creator with that hash on the chain, and only then marks the item done: the model is not asked
-// again for an item that is pending, so a changed answer cannot make a second market.
+// again for an item that is pending, so a changed answer cannot make a second market. The creator's
+// own `MarketCreated` events are read forward from a saved cursor in bounded chunks (lib/events.ts);
+// while the cursor lags the head, an item with no market found yet waits: nothing is created on an
+// answer that is not complete.
 //
 // A suggestion is claimed through the API first. Claims are not exclusive (each creator claims once),
 // so a 409 only means "this identity already claimed it", for example from a duplicated process.
@@ -24,6 +27,7 @@ import {
   type MarketSpecV02,
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
+import { scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import type { QuestionDraft } from "../lib/model.ts";
 import { send } from "../lib/session.ts";
@@ -44,12 +48,14 @@ const CLAIMED = "creator.claimed";
 const DONE = "creator.suggestions";
 const SKIPPED = "creator.skipped";
 const TEMPLATES = "creator.templates";
+/** The cursor of the creator's own `MarketCreated` events (`state.chain.scans`); its facts are the spec hashes. */
+const CREATED_SCAN = "creator.created";
 
 /** The room last reported as exhausted, by intent: `cap_exhausted` is said again only when it changes. */
 const reportedRoom = new WeakMap<AgentContext, Map<string, bigint>>();
 
 type Template = { cls: number; parserHash: Hex; uri: string; templateId: Hex };
-type Outcome = "created" | "exists" | "exhausted";
+type Outcome = "created" | "exists" | "exhausted" | "waiting";
 
 const intentsOf = (ctx: AgentContext) => (ctx.state.data.intents ??= {});
 const actedOn = (ctx: AgentContext, action: string) => (ctx.state.data.acted[action] ??= []);
@@ -135,17 +141,20 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
   if (keccak256(bytes) !== specHash) throw new Error("STATE_CORRUPT");
   const spec = JSON.parse(intent.spec) as MarketSpecV02;
   // A creation that landed but was never recorded (a crash, a lost answer) must not be paid for twice.
-  const earlier = await ctx.publicClient.getContractEvents({
+  // The chain's answer is known once a market with this hash was found, or the scan has reached the head.
+  const created = await scanEvents(ctx, {
+    key: CREATED_SCAN,
     address: markets,
     abi: agentAbi.markets,
     eventName: "MarketCreated",
-    args: { creator: ctx.account.address, specHash },
-    fromBlock: BigInt(ctx.deployment.startBlock),
-  } as never);
-  if (earlier.length > 0) {
+    args: { creator: ctx.account.address },
+    fact: (args) => lower(String(args.specHash)),
+  });
+  if (created.found.has(lower(specHash))) {
     ctx.log("market_exists", { key: intent.key, specHash });
     return "exists";
   }
+  if (!created.complete) return "waiting";
   const { pairs, roomMicros } = await pairsAvailable(ctx, intent.maxPairs);
   if (pairs < 1n) {
     const reported = reportedRoom.get(ctx) ?? new Map<string, bigint>();
@@ -253,7 +262,8 @@ const intentOf = (draft: QuestionDraft, spec: MarketSpecV02, suggestionId?: stri
 
 /** Creates the item and, only after the chain says the market exists, marks it done and drops its intent. */
 async function finish(ctx: AgentContext, id: string, intent: CreateIntent, done: string[], mark: string) {
-  if ((await createFor(ctx, intent)) === "exhausted") return;
+  const outcome = await createFor(ctx, intent);
+  if (outcome === "exhausted" || outcome === "waiting") return;
   done.push(mark);
   delete intentsOf(ctx)[id];
   await ctx.state.save();
@@ -316,8 +326,9 @@ async function createClaimed(ctx: AgentContext) {
   }
 }
 
-export const creator: RoleTick = async (ctx) => {
-  await createDrafts(ctx);
-  await claimSuggestions(ctx);
-  await createClaimed(ctx);
-};
+export const creator: RoleTick = (ctx) =>
+  withScanBudget(ctx, async () => {
+    await createDrafts(ctx);
+    await claimSuggestions(ctx);
+    await createClaimed(ctx);
+  });
