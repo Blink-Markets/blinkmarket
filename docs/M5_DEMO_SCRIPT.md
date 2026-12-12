@@ -6,7 +6,7 @@ Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in t
 
 Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
 
-This storyboard records a local harness run. The chain in the recording is a local Anvil with chain ID 84532. bUSD is a test token with no value. Recording and publishing are the user's (decision D10); this document does not record or publish anything.
+This storyboard records a local harness run. The chain in the recording is a local Anvil with chain ID 84532. bUSD is a test token with no value. Recording and publishing (decision D10) were dropped on 2026-12-08; this document does not record or publish anything.
 
 ## Ground rules for the video
 
@@ -112,7 +112,7 @@ The deployment in this script is generation `p2-alpha-1` on Base Sepolia. Re-rea
 - It is a storyboard, not a recording. Timings are targets; the harness log is the source for exact stage names, which may be edited for the video only by cutting, never by altering output.
 - The narration has not been timed aloud (about 400 words): time it before recording.
 - The harness does not start a web UI. The website is read-only and shows fictional REPLAY samples, so trades and positions appear only in the terminal and API output.
-- Real LIVE sources, a deployed API, external operators and recorded feedback are not covered here (plan items B1-B7 and D10).
+- Real LIVE sources, a deployed API, external operators and recorded feedback are not covered here (plan items B1-B7; the recording and publishing, D10, were dropped on 2026-12-08).
 
 ## Verification
 

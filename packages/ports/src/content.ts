@@ -23,6 +23,15 @@ export interface ContentStore {
   get(
     hash: string,
   ): Promise<{ object: ContentObject; bytes: Uint8Array } | null>;
+  /**
+   * Like `get`, but an object larger than `maxBytes` comes back with `bytes: null` and its bytes
+   * are not read. Null for an unknown hash. Otherwise the bytes are verified against the hash, and
+   * damaged bytes throw, as in `get`.
+   */
+  getUpTo(
+    hash: string,
+    maxBytes: number,
+  ): Promise<{ object: ContentObject; bytes: Uint8Array | null } | null>;
 }
 
 export type SuggestionRecord = {

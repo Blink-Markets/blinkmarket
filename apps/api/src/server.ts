@@ -11,6 +11,7 @@ import {
 import { modules } from "@blink/domain";
 import { routes } from "./routes.js";
 import { createTokenBucket, createWindowLimiter } from "./rate-limit.js";
+import { corsPaths, installCors } from "./cors.js";
 import { isDatabaseUnavailable } from "./database-errors.js";
 import {
   IdentityError,
@@ -95,6 +96,8 @@ export function buildApi(
     };
     walletVerificationLimit?: WindowOptions;
     suggestionLimits?: { perIp: WindowOptions; global: WindowOptions };
+    // Browser origins allowed to read the public routes; none (the default) means no CORS at all.
+    corsOrigins?: readonly string[];
   } = {},
 ) {
   // A contract path has exactly one owner: a built-in option or one route service.
@@ -134,6 +137,12 @@ export function buildApi(
   const publicReads = options.publicReadLimit
     ? createTokenBucket(options.publicReadLimit)
     : undefined;
+  // Registered before the rate-limit hook, so that a 429 carries the CORS headers too.
+  if (options.corsOrigins?.length)
+    installCors(app, {
+      origins: options.corsOrigins,
+      paths: corsPaths(apiContracts),
+    });
   const limitedUrls = new Set(
     apiContracts
       .filter((c) => c.method === "GET" && c.access.startsWith("public"))

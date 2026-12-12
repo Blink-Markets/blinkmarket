@@ -37,6 +37,13 @@ export function postgresContentStore(
       size: r.size,
       mediaType: r.media_type as ContentMediaType,
     }) satisfies ContentObject;
+  const record = async (hash: string) => {
+    const { rows } = await pool.query<{ size: number; media_type: string }>(
+      "SELECT size,media_type FROM content.objects WHERE hash=decode($1,'hex')",
+      [bytea(hash)],
+    );
+    return rows[0] ? row(rows[0], hash) : null;
+  };
   return {
     async put(input) {
       // The bytes land first: a record never points at missing bytes. An orphaned object after a
@@ -69,15 +76,16 @@ export function postgresContentStore(
       });
     },
     async get(hash) {
-      const { rows } = await pool.query<{ size: number; media_type: string }>(
-        "SELECT size,media_type FROM content.objects WHERE hash=decode($1,'hex')",
-        [bytea(hash)],
-      );
-      if (!rows[0]) return null;
-      return {
-        object: row(rows[0], hash),
-        bytes: await archive.read(objectUri(hash), hash),
-      };
+      const object = await record(hash);
+      if (!object) return null;
+      return { object, bytes: await archive.read(objectUri(hash), hash) };
+    },
+    async getUpTo(hash, maxBytes) {
+      const object = await record(hash);
+      if (!object) return null;
+      // An object over the limit is never read: only its record was looked at.
+      if (object.size > maxBytes) return { object, bytes: null };
+      return { object, bytes: await archive.read(objectUri(hash), hash) };
     },
   };
 }

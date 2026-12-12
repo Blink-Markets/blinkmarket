@@ -18,8 +18,14 @@ const KEY_ATTEMPTS = 7;
 const KEY_PAUSE_MS = 1000;
 const KEY_PAUSE_MAX_MS = 30_000;
 const RECEIPT_TIMEOUT_MS = 180_000;
-// An estimate in one second may mine in the next, appending a token supply checkpoint during claim.
+// An estimate in one second may mine in the next, appending a token supply checkpoint during a faucet claim.
 const GAS_HEADROOM_PERCENT = 25n;
+// claimRewards spends much more gas once block.timestamp moves far enough past lastUpdateTime for the
+// juror's streamed payout to round above zero: that is the second the call adds the reward transfer and
+// its cold writes. 25% of the cheaper estimate does not cover it. Measured on the anvil suite's stake,
+// a same-second estimate of 39_706 later costs 136_529, and one of 64_776 later costs 119_429. The
+// limit adds 120_000 on top of the percentage headroom, which covers both.
+const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -34,7 +40,9 @@ export async function send(
   request: Parameters<AgentContext["walletClient"]["writeContract"]>[0],
 ) {
   const estimate = await ctx.publicClient.estimateContractGas({ ...request, account: ctx.account } as never);
-  const gas = (estimate * (100n + GAS_HEADROOM_PERCENT) + 99n) / 100n;
+  const withHeadroom = (estimate * (100n + GAS_HEADROOM_PERCENT) + 99n) / 100n;
+  const extra = "functionName" in request ? (EXTRA_GAS[request.functionName] ?? 0n) : 0n;
+  const gas = withHeadroom + extra;
   const hash = await ctx.walletClient.writeContract({ ...request, gas });
   const receipt = await ctx.publicClient.waitForTransactionReceipt({
     hash,

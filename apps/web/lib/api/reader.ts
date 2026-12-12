@@ -1,0 +1,166 @@
+import { MarketDetail, MarketFreshness, MarketFreshnessBatch, MarketsPage } from "@blink/schemas";
+import { API_BASE } from "./config.ts";
+
+// The browser's reader of the public API: GET requests only, no key, no cookie, no custom header (so
+// a request is "simple" for CORS and is never preflighted), and every body is checked with the shared
+// schema before a component sees it. There is no retry: a page offers "Try again". It carries no
+// visible copy; the components turn an error kind into words. It must not import @blink/client or a
+// chain library (tests/web-api-reader.test.ts and tests/web-no-wallet.test.ts pin it).
+
+/** A request that takes longer than this is aborted (the limit covers reading the body). */
+export const FETCH_TIMEOUT_MS = 10_000;
+/** A body larger than this is refused before it is parsed. */
+export const MAX_BODY_BYTES = 1024 * 1024;
+
+export type ReaderErrorKind =
+  /** A network failure, a timeout or a CORS refusal: the browser reports all three alike. */
+  | "UNREACHABLE"
+  | "RATE_LIMITED"
+  | "NOT_FOUND"
+  /** A 5xx, or any other status that is not a success. */
+  | "SERVER"
+  /** A body that is too large, is not JSON or fails the schema. */
+  | "INVALID";
+
+export class ReaderError extends Error {
+  readonly kind: ReaderErrorKind;
+  /** Only for RATE_LIMITED, and only when the response carried a Retry-After in whole seconds. */
+  readonly retryAfterSeconds?: number | undefined;
+  constructor(kind: ReaderErrorKind, options: { retryAfterSeconds?: number | undefined; cause?: unknown } = {}) {
+    super(kind, options.cause === undefined ? undefined : { cause: options.cause });
+    this.name = "ReaderError";
+    this.kind = kind;
+    if (options.retryAfterSeconds !== undefined) this.retryAfterSeconds = options.retryAfterSeconds;
+  }
+}
+
+/** A market id as the contracts number them: a positive integer below 2^256 (at most 78 digits). */
+export function isMarketId(value: string): boolean {
+  return /^[1-9][0-9]{0,77}$/.test(value) && BigInt(value) < 2n ** 256n;
+}
+
+function retryAfter(response: Response): number | undefined {
+  const value = response.headers.get("retry-after");
+  return value !== null && /^[0-9]{1,6}$/.test(value) ? Number(value) : undefined;
+}
+
+/** Reads the body as text, refusing more than MAX_BODY_BYTES without reading the rest. */
+async function readBody(response: Response): Promise<string> {
+  const declared = response.headers.get("content-length");
+  if (declared !== null && /^[0-9]+$/.test(declared) && Number(declared) > MAX_BODY_BYTES) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new ReaderError("INVALID");
+  }
+  if (response.body === null) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      void reader.cancel().catch(() => undefined);
+      throw new ReaderError("INVALID");
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/** What readJson needs of a schema (every zod schema fits; the website does not depend on zod itself). */
+type Schema<T> = { safeParse(value: unknown): { success: true; data: T } | { success: false; error: unknown } };
+
+/** GET `path` on the API and return the body parsed with `schema`, or throw a ReaderError. */
+export async function readJson<T>(path: string, schema: Schema<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    let text: string;
+    try {
+      const response = await fetch(`${API_BASE}${path}`, {
+        method: "GET",
+        credentials: "omit",
+        redirect: "error",
+        signal: controller.signal,
+      });
+      if (response.status === 404 || response.status === 429 || !response.ok) {
+        // The body is never read, so release the connection before the error is thrown.
+        const error =
+          response.status === 404
+            ? new ReaderError("NOT_FOUND")
+            : response.status === 429
+              ? new ReaderError("RATE_LIMITED", { retryAfterSeconds: retryAfter(response) })
+              : new ReaderError("SERVER");
+        await response.body?.cancel().catch(() => undefined);
+        throw error;
+      }
+      text = await readBody(response);
+    } catch (error) {
+      if (error instanceof ReaderError) throw error;
+      throw new ReaderError("UNREACHABLE", { cause: error });
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch (error) {
+      throw new ReaderError("INVALID", { cause: error });
+    }
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) throw new ReaderError("INVALID", { cause: parsed.error });
+    return parsed.data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function query(params: Record<string, string | number | undefined>): string {
+  const parts = Object.entries(params).flatMap(([key, value]) =>
+    value === undefined ? [] : [`${key}=${encodeURIComponent(String(value))}`],
+  );
+  return parts.length === 0 ? "" : `?${parts.join("&")}`;
+}
+
+/** An id that cannot be a market id names no market: the page shows it as not found, with no request. */
+function marketPath(id: string, suffix = ""): string {
+  if (!isMarketId(id)) throw new ReaderError("NOT_FOUND");
+  return `/v1/markets/${encodeURIComponent(id)}${suffix}`;
+}
+
+// The functions are async so that a refused argument rejects the returned promise, as a failed read does.
+
+/** One page of GET /v1/markets (oldest first by id; `after` is the previous page's `next`). */
+export async function listMarkets(options: { limit?: number; after?: string } = {}) {
+  const { limit, after } = options;
+  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100))
+    throw new RangeError("limit must be an integer from 1 to 100");
+  return readJson(`/v1/markets${query({ limit, after })}`, MarketsPage);
+}
+
+/** GET /v1/markets/:id. */
+export async function getMarket(id: string) {
+  return readJson(marketPath(id), MarketDetail);
+}
+
+/** GET /v1/markets/:id/freshness; `windows` is 1 to 60 (the server's default is 30). */
+export async function getFreshness(id: string, options: { windows?: number } = {}) {
+  const { windows } = options;
+  if (windows !== undefined && (!Number.isInteger(windows) || windows < 1 || windows > 60))
+    throw new RangeError("windows must be an integer from 1 to 60");
+  return readJson(`${marketPath(id, "/freshness")}${query({ windows })}`, MarketFreshness);
+}
+
+/** GET /v1/markets/freshness for 1 to 20 distinct ids; `windows` is 4 or 10 (the server's default is 4). */
+export async function getFreshnessBatch(ids: readonly string[], options: { windows?: 4 | 10 } = {}) {
+  const { windows } = options;
+  if (ids.length < 1 || ids.length > 20 || new Set(ids).size !== ids.length || !ids.every(isMarketId))
+    throw new RangeError("ids must be 1 to 20 distinct positive integers");
+  if (windows !== undefined && windows !== 4 && windows !== 10) throw new RangeError("windows must be 4 or 10");
+  return readJson(`/v1/markets/freshness${query({ ids: ids.join(","), windows })}`, MarketFreshnessBatch);
+}

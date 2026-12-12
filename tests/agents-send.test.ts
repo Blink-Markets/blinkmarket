@@ -27,6 +27,42 @@ const sendWith = (status: unknown) =>
     {} as never,
   );
 
+test("claimRewards adds gas for the timestamp cliff on top of the 25 percent headroom", async () => {
+  await send(
+    {
+      account,
+      walletClient: { writeContract: async (request: unknown) => {
+        assert.deepEqual(request, { functionName: "claimRewards", gas: 153_784n + 120_000n });
+        return "0x" + "ab".repeat(32);
+      } },
+      publicClient: {
+        estimateContractGas: async () => 123_027n,
+        waitForTransactionReceipt: async () => ({ status: "success", logs: [] }),
+      },
+    } as unknown as AgentContext,
+    "CLAIM_REWARDS",
+    { functionName: "claimRewards" } as never,
+  );
+});
+
+test("another function gets only the 25 percent headroom", async () => {
+  await send(
+    {
+      account,
+      walletClient: { writeContract: async (request: unknown) => {
+        assert.deepEqual(request, { functionName: "stake", gas: 153_784n });
+        return "0x" + "ab".repeat(32);
+      } },
+      publicClient: {
+        estimateContractGas: async () => 123_027n,
+        waitForTransactionReceipt: async () => ({ status: "success", logs: [] }),
+      },
+    } as unknown as AgentContext,
+    "STAKE",
+    { functionName: "stake" } as never,
+  );
+});
+
 test("a success receipt is returned", async () => {
   assert.deepEqual(await sendWith("success"), { status: "success", logs: [] });
 });

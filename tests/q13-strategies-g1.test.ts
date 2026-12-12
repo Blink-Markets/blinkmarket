@@ -421,6 +421,22 @@ test("T-21: f is the factor by which the option shrinks the T-2 safe depth, judg
   assert.equal(bounds.size, 12);
 });
 
+test("T-21: f is judged only on the option plan: reveal-all and reveal-none cells carry no bound, keep their I-8 cell and still report their figures", () => {
+  // At d=4, news=10 the reveal-all crossing depth measures ordinary trading on the news at a stale maker quote (f = 2.769), not selective reveal.
+  const over = { dragPoints: "4" };
+  const option = t21.run(t21cell(2, "10", "late-direction", over));
+  assert.ok(option.bound, "the option plan has a bound");
+  assert.ok(Rational.of(shares(fig(option, "f"))).lt(Rational.of(shares("1.2"))), "f of the option plan is below 1.2");
+  assert.equal(judgeBound(option.bound, criteria).verdict, "PASS");
+  for (const plan of ["reveal-all", "reveal-none"] as const) {
+    const run = t21.run(t21cell(2, "10", plan, over));
+    assert.equal(run.bound, undefined, `${plan} has no option, so f is not judged`);
+    assert.equal(fig(run, "withheldForfeitAtLeastLock"), "true", `${plan}: the I-8 check is kept`);
+    assert.equal(verdictOf(run), "PASS", `${plan}: the exact cell is still judged`);
+    for (const key of ["costAtNoDepth", "gainPerShareWithOption", "depthAtZeroProfit", "publishedSafeDepth", "f", "depthRatioLiteral"]) assert.ok(key in run.figures, `${plan} still reports ${key}`);
+  }
+});
+
 test("T-21: under the amended criteria f passes, and under the registered criteria the report carries both f and the literal ratio, so both verdicts can be stated", () => {
   const run = t21.run(t21cell(2, "5", "late-direction"));
   assert.ok(run.bound);

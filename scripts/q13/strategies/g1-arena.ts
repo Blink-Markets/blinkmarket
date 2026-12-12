@@ -17,6 +17,7 @@ import {
   takerNet,
   type BountyEvent,
   type BountyView,
+  type Observation,
   type Outcome,
   type ShadowRecord,
   type Side,
@@ -131,6 +132,13 @@ export interface ArenaConfig {
   readonly onShadow?: (record: ShadowRecord) => void;
   /** The generation parameters of the engines and the checker (default `Q13_PARAMS`): group 4 sweeps `minCommitDeposit`, `minAllowance` and `maxFundingLead`. */
   readonly params?: BountyParams;
+  /**
+   * How the invariants are checked (default "full", the reference). "incremental" checks the same properties with a cost per step that does not
+   * grow with the number of commits and the identities, which a cell of 10^4 identities needs; the answers and the violations are the same.
+   */
+  readonly checker?: "full" | "incremental";
+  /** A test seam: rewrites each observation of the integer model before its checker reads it (see `PairOptions.mutate`; the scenario index is 0). */
+  readonly mutate?: (observation: Observation<bigint>) => Observation<bigint>;
 }
 
 /** One commit of a window: who, how much, what report, and whether it is revealed. */
@@ -203,7 +211,7 @@ export class Arena {
     this.entryFeeWad = config.entryFeeWad;
     const count = config.identities ?? 7;
     const params = opened(config.params ?? Q13_PARAMS, config.entryFeeWad);
-    this.world = new PairWorld({ exact: config.exact === true, ...(params === Q13_PARAMS ? {} : { params }) });
+    this.world = new PairWorld({ exact: config.exact === true, ...(params === Q13_PARAMS ? {} : { params }), ...(config.checker === undefined ? {} : { checker: config.checker }), ...(config.mutate === undefined ? {} : { mutate: config.mutate }) });
     if (config.onShadow !== undefined) {
       const hook = config.onShadow;
       const algebra = this.world.integer.integerAlgebra;
@@ -227,11 +235,10 @@ export class Arena {
       }
     }
     // The harness funds a fixed set of accounts before its checker takes its first balance snapshot. Accounts minted after
-    // that would read as unexplained transfers (I-14, I-22), so the snapshot is taken again once they exist. The checker keeps
-    // it in a field it does not expose, hence `Reflect.set`; nothing else of the checker is touched.
+    // that would read as unexplained transfers (I-14, I-22), so the snapshot is taken again once they exist.
     if (count > Q13_ACCOUNTS.forecasters.length) {
-      Reflect.set(this.world.integer.model, "before", this.world.integer.model.balances());
-      if (this.world.exact) Reflect.set(this.world.exact.model, "before", this.world.exact.model.balances());
+      this.world.integer.model.resync();
+      this.world.exact?.model.resync();
     }
     const starts = this.allowances.map((_, i) => FIRST_START + BigInt(i) * STRIDE);
     this.closeAt = starts[starts.length - 1]! + STRIDE + DAY;

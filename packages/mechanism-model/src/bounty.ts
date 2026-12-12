@@ -254,30 +254,53 @@ export interface BoundSink<N> {
   snapshot(): () => void;
 }
 
+/**
+ * What `Ledger.snapshot` returns: calling it puts the ledger back as it was. A caller that does not restore may call `release`, which
+ * tells a ledger that keeps an undo log that the log up to this snapshot is no longer needed (a plain function is a valid restorer too).
+ */
+export interface Restorer {
+  (): void;
+  release?: () => void;
+}
+
 /** The bounty's share balances: who holds what. `snapshot` lets a reverted action restore it. */
 export interface Ledger<N> {
   balanceOf(account: Account): N;
   /** Moves shares, or throws `InsufficientShares` and changes nothing. */
   transfer(from: Account, to: Account, amount: N): void;
-  snapshot(): () => void;
+  snapshot(): Restorer;
 }
 
 /** A simple balance ledger over an algebra, with a `mint` for test set-up. */
 export class ShareLedger<N> implements Ledger<N> {
   protected readonly balances = new Map<Account, N>();
+  /** The accounts a `mint` or a `transfer` has set since the last `takeChanged`, in the order they were first set (only when tracking). */
+  private changed: Set<Account> | undefined;
+  /** The undo log of the open snapshots: an account and its balance before the write (`undefined`: it had none). */
+  private readonly undo: [Account, N | undefined][] = [];
+  private open = 0;
   constructor(protected readonly algebra: Algebra<N>) {}
 
   balanceOf(account: Account): N {
     return this.balances.get(account) ?? this.algebra.int(0n);
   }
+  /** Whether the ledger has an entry for the account (a balance of 0 that was written counts). */
+  has(account: Account): boolean {
+    return this.balances.has(account);
+  }
   mint(account: Account, amount: N): void {
-    this.balances.set(account, this.algebra.add(this.balanceOf(account), amount));
+    this.put(account, this.algebra.add(this.balanceOf(account), amount));
   }
   transfer(from: Account, to: Account, amount: N): void {
     const A = this.algebra;
     if (A.cmp(this.balanceOf(from), amount) < 0) throw new InsufficientShares(`${from} holds less than ${A.rational(amount).toString()}`);
-    this.balances.set(from, A.sub(this.balanceOf(from), amount));
-    this.balances.set(to, A.add(this.balanceOf(to), amount));
+    this.put(from, A.sub(this.balanceOf(from), amount));
+    this.put(to, A.add(this.balanceOf(to), amount));
+  }
+  private put(account: Account, balance: N): void {
+    if (this.open > 0) this.undo.push([account, this.balances.get(account)]);
+    this.balances.set(account, balance);
+    this.changed?.add(account);
   }
   /** The sum of every balance. */
   total(): N {
@@ -288,12 +311,43 @@ export class ShareLedger<N> implements Ledger<N> {
   accounts(): Account[] {
     return [...this.balances.keys()];
   }
-  snapshot(): () => void {
-    const saved = new Map(this.balances);
-    return () => {
-      this.balances.clear();
-      for (const [account, balance] of saved) this.balances.set(account, balance);
+  /** Starts recording which accounts are written, for a reader that wants the accounts that moved without reading every one. */
+  trackChanges(): void {
+    this.changed ??= new Set();
+  }
+  /** The accounts written since the last call, in the order they were first written; the record starts again. */
+  takeChanged(): Account[] {
+    if (this.changed === undefined) return [];
+    const accounts = [...this.changed];
+    this.changed.clear();
+    return accounts;
+  }
+  /**
+   * A restorer that puts every balance (and the order of the accounts) back as it was now. It costs what the writes after it cost, not
+   * the number of accounts: the ledger logs the balance each write replaces. A restorer works once; `release` drops it unused.
+   */
+  snapshot(): Restorer {
+    const mark = this.undo.length;
+    this.open++;
+    let live = true;
+    const close = (): void => {
+      live = false;
+      if (--this.open === 0) this.undo.length = 0;
     };
+    const restore: Restorer = () => {
+      if (!live) return;
+      for (let i = this.undo.length - 1; i >= mark; i--) {
+        const [account, before] = this.undo[i]!;
+        if (before === undefined) this.balances.delete(account);
+        else this.balances.set(account, before);
+      }
+      this.undo.length = mark;
+      close();
+    };
+    restore.release = () => {
+      if (live) close();
+    };
+    return restore;
   }
 }
 
@@ -567,7 +621,70 @@ export type BountyView<N> = Readonly<Omit<BountyState<N>, "allowances" | "escrow
   readonly settlement: Readonly<Settlement<N>> | undefined;
 };
 
-function viewOf<N>(b: BountyState<N>): BountyView<N> {
+/**
+ * The commits of a bounty read in place, as the `commits` of a `BountyView`: `get` and `has` cost one lookup, and a commit comes back
+ * as a frozen copy, as it does in a full view. It is a window onto the bounty's own map, so it shows the state of the moment it is read
+ * and is meant to be used before the next action.
+ */
+class CommitIndex<N> implements ReadonlyMap<string, Readonly<CommitState<N>>> {
+  constructor(private readonly live: ReadonlyMap<string, CommitState<N>>) {}
+  get size(): number {
+    return this.live.size;
+  }
+  get(key: string): Readonly<CommitState<N>> | undefined {
+    const c = this.live.get(key);
+    return c && Object.freeze({ ...c });
+  }
+  has(key: string): boolean {
+    return this.live.has(key);
+  }
+  *entries(): Generator<[string, Readonly<CommitState<N>>], undefined, unknown> {
+    for (const [key, c] of this.live) yield [key, Object.freeze({ ...c })];
+    return undefined;
+  }
+  keys(): MapIterator<string> {
+    return this.live.keys();
+  }
+  *values(): Generator<Readonly<CommitState<N>>, undefined, unknown> {
+    for (const c of this.live.values()) yield Object.freeze({ ...c });
+    return undefined;
+  }
+  [Symbol.iterator](): Generator<[string, Readonly<CommitState<N>>], undefined, unknown> {
+    return this.entries();
+  }
+  forEach(callback: (value: Readonly<CommitState<N>>, key: string, map: ReadonlyMap<string, Readonly<CommitState<N>>>) => void, thisArg?: unknown): void {
+    for (const [key, c] of this.entries()) callback.call(thisArg, c, key, this);
+  }
+}
+
+/** The accounts with a stake in a bounty, read in place (see `CommitIndex`). */
+class StakeIndex implements ReadonlySet<Account> {
+  constructor(private readonly live: ReadonlySet<Account>) {}
+  get size(): number {
+    return this.live.size;
+  }
+  has(account: Account): boolean {
+    return this.live.has(account);
+  }
+  entries(): SetIterator<[Account, Account]> {
+    return this.live.entries();
+  }
+  keys(): SetIterator<Account> {
+    return this.live.keys();
+  }
+  values(): SetIterator<Account> {
+    return this.live.values();
+  }
+  [Symbol.iterator](): SetIterator<Account> {
+    return this.live.values();
+  }
+  forEach(callback: (value: Account, key: Account, set: ReadonlySet<Account>) => void, thisArg?: unknown): void {
+    for (const account of this.live) callback.call(thisArg, account, account, this);
+  }
+}
+
+/** `head`: the two collections that grow with the number of commits are read in place instead of being copied. */
+function viewOf<N>(b: BountyState<N>, head = false): BountyView<N> {
   return Object.freeze({
     ...b,
     allowances: Object.freeze(b.allowances.slice()),
@@ -576,14 +693,18 @@ function viewOf<N>(b: BountyState<N>): BountyView<N> {
     sponsors: Object.freeze(b.sponsors.slice()),
     baselines: Object.freeze(b.baselines.slice()),
     windows: Object.freeze(b.windows.map((w) => Object.freeze({ ...w }))),
-    commits: new Map([...b.commits].map(([key, c]) => [key, Object.freeze({ ...c })] as const)),
-    hasStake: new Set(b.hasStake),
+    commits: head ? new CommitIndex(b.commits) : new Map([...b.commits].map(([key, c]) => [key, Object.freeze({ ...c })] as const)),
+    hasStake: head ? new StakeIndex(b.hasStake) : new Set(b.hasStake),
     claimedSponsors: new Set(b.claimedSponsors),
     settlement: b.settlement && Object.freeze({ ...b.settlement, guard: b.settlement.guard && Object.freeze({ ...b.settlement.guard }) }),
   });
 }
 
-function cloneBounty<N>(b: BountyState<N>): BountyState<N> {
+/**
+ * A copy of a bounty to change. `shared`: the commits and the stakes are not copied but shared with the original, for an action that
+ * changes them only through the engine's undo log (`atomic`), so that its cost does not grow with the number of commits.
+ */
+function cloneBounty<N>(b: BountyState<N>, shared = false): BountyState<N> {
   return {
     ...b,
     // `commitStarts` and `allowances` are frozen and replaced, never changed in place, so a draft shares them.
@@ -591,8 +712,8 @@ function cloneBounty<N>(b: BountyState<N>): BountyState<N> {
     sponsors: b.sponsors.slice(),
     baselines: b.baselines.slice(),
     windows: b.windows.slice(),
-    commits: new Map(b.commits),
-    hasStake: new Set(b.hasStake),
+    commits: shared ? b.commits : new Map(b.commits),
+    hasStake: shared ? b.hasStake : new Set(b.hasStake),
     claimedSponsors: new Set(b.claimedSponsors),
   };
 }
@@ -642,6 +763,9 @@ export class BountyEngine<N> {
   protected readonly commitmentFn: (fields: CommitmentFields) => string;
   /** The latest time an accepted action carried; the contracts' clock never goes backwards (H1 of the adversarial review). */
   protected lastNow = 0n;
+  /** What an action in flight changed in the shared commits and stakes, so that a failure can put it back (see `atomic`). */
+  private readonly commitUndo: [string, CommitState<N> | undefined][] = [];
+  private readonly stakeUndo: Account[] = [];
   private readonly sharedClock: { tentative(time: bigint): () => void } | undefined;
 
   constructor(
@@ -668,6 +792,14 @@ export class BountyEngine<N> {
   /** The bounty's state (spec 4.2.10 `bountyOf`), as a frozen copy. */
   bountyOf(marketId: bigint): BountyView<N> {
     return viewOf(this.stateOf(marketId));
+  }
+  /**
+   * The same view without the copies that grow with the number of commits: its `commits` and `hasStake` read the bounty's own state in
+   * place, so they show the state of the moment they are read (use them before the next action) and cost one lookup, not a copy.
+   * Everything else is copied and frozen as `bountyOf` does. The invariant checker's incremental path reads a step through it.
+   */
+  bountyHeadOf(marketId: bigint): BountyView<N> {
+    return viewOf(this.stateOf(marketId), true);
   }
   windowOf(marketId: bigint, window: bigint): Readonly<WindowState<N>> {
     return Object.freeze({ ...need(this.stateOf(marketId).windows[Number(window) - 1], `window ${window}`) });
@@ -760,7 +892,11 @@ export class BountyEngine<N> {
    */
   private atomic<T>(marketId: bigint, now: bigint | undefined, body: (draft: BountyState<N>, events: BountyEvent<N>[]) => T, fresh?: () => BountyState<N>): { result: T; events: BountyEvent<N>[] } {
     const current = this.bounties.get(marketId);
-    const draft = current ? cloneBounty(current) : fresh ? fresh() : this.stateOf(marketId);
+    // The draft shares the commits and the stakes with the bounty: the body changes them through `putCommit` and `addStake`, which log what
+    // a failure has to put back, so that an action costs what it touches and not the number of commits.
+    const draft = current ? cloneBounty(current, true) : fresh ? fresh() : this.stateOf(marketId);
+    this.commitUndo.length = 0;
+    this.stakeUndo.length = 0;
     const restoreLedger = this.ledger.snapshot();
     const restoreBound = this.bound.snapshot();
     const events: BountyEvent<N>[] = [];
@@ -773,14 +909,41 @@ export class BountyEngine<N> {
       this.algebra.endScope?.(true); // the observer may throw here, before anything is committed
       this.bounties.set(marketId, draft);
       if (now !== undefined) this.lastNow = now;
+      this.commitUndo.length = 0;
+      this.stakeUndo.length = 0;
+      restoreLedger.release?.();
       return { result, events };
     } catch (error) {
       if (open) this.algebra.endScope?.(false);
+      this.rollBack(draft);
       restoreLedger();
       restoreBound();
       restoreClock?.();
       throw error;
     }
+  }
+
+  /** Puts the shared commits and stakes back as the failed action found them. */
+  private rollBack(draft: BountyState<N>): void {
+    for (let i = this.commitUndo.length - 1; i >= 0; i--) {
+      const [key, before] = this.commitUndo[i]!;
+      if (before === undefined) draft.commits.delete(key);
+      else draft.commits.set(key, before);
+    }
+    for (let i = this.stakeUndo.length - 1; i >= 0; i--) draft.hasStake.delete(this.stakeUndo[i]!);
+    this.commitUndo.length = 0;
+    this.stakeUndo.length = 0;
+  }
+
+  private putCommit(d: BountyState<N>, key: string, commit: CommitState<N>): void {
+    this.commitUndo.push([key, d.commits.get(key)]);
+    d.commits.set(key, commit);
+  }
+
+  private addStake(d: BountyState<N>, account: Account): void {
+    if (d.hasStake.has(account)) return;
+    d.hasStake.add(account);
+    this.stakeUndo.push(account);
   }
 
   private pull(d: BountyState<N>, from: Account, amount: N): void {
@@ -947,7 +1110,7 @@ export class BountyEngine<N> {
       d.escrow = newEscrow;
       d.escrowOf.set(sender, A.add(d.escrowOf.get(sender) ?? this.formulas.zero, amount));
       if (!d.sponsors.includes(sender)) d.sponsors.push(sender);
-      d.hasStake.add(sender);
+      this.addStake(d, sender);
       events.push({ name: "EscrowAdded", marketId, sponsor: sender, amount, escrow: newEscrow, allowances: scaled.slice() });
     }).events;
   }
@@ -985,10 +1148,10 @@ export class BountyEngine<N> {
       this.bound.increase(marketId, A.sub(counted, w.countedBound));
       this.pull(d, sender, A.add(deposit, fee));
       d.fees = A.add(d.fees, fee);
-      d.commits.set(commitKey(t, sender), { forecaster: sender, window: t, request: x, bandWad, commitment: stored, deposit, fee, revealed: false, report: undefined, lockFull: undefined, released: false, kept: undefined, claimed: false });
+      this.putCommit(d, commitKey(t, sender), { forecaster: sender, window: t, request: x, bandWad, commitment: stored, deposit, fee, revealed: false, report: undefined, lockFull: undefined, released: false, kept: undefined, claimed: false });
       this.setWindow(d, t, { ...w, requested: A.add(w.requested, x), preRevealBound: pre, countedBound: counted, commits: w.commits + 1n });
       d.unreleased += 1n;
-      d.hasStake.add(sender);
+      this.addStake(d, sender);
       events.push({ name: "ForecastCommitted", marketId, window: t, forecaster: sender, request: x, bandWad, commitment: stored, deposit, fee });
     }).events;
   }
@@ -1041,7 +1204,7 @@ export class BountyEngine<N> {
       next.countedBound = f.min(f.windowCap(need(d.allowances[Number(t) - 1], "B_t"), baseline), A.add(next.preRevealBound, next.revealedBound));
       this.bound.decrease(marketId, A.sub(w.countedBound, next.countedBound));
       this.setWindow(d, t, next);
-      d.commits.set(commitKey(t, forecaster), { ...c, revealed: true, report: p, lockFull });
+      this.putCommit(d, commitKey(t, forecaster), { ...c, revealed: true, report: p, lockFull });
       this.push(d, forecaster, refund);
       events.push({ name: "ForecastRevealed", marketId, window: t, forecaster, reportWad, effectiveReportWad: p, lockFull, refund });
     }).events;
@@ -1137,7 +1300,7 @@ export class BountyEngine<N> {
         d.forfeits = A.add(d.forfeits, kept);
         d.missedPending -= 1n;
       }
-      d.commits.set(commitKey(t, forecaster), { ...c, released: true, kept });
+      this.putCommit(d, commitKey(t, forecaster), { ...c, released: true, kept });
       d.unreleased -= 1n;
       this.push(d, forecaster, refund);
       events.push({ name: "UnfilledReleased", marketId, window: t, forecaster, revealed: c.revealed, refund, kept });
@@ -1234,7 +1397,7 @@ export class BountyEngine<N> {
     };
     return this.atomic(marketId, undefined, (d, events) => {
       const amount = amountOf();
-      d.commits.set(commitKey(t, forecaster), { ...c, claimed: true });
+      this.putCommit(d, commitKey(t, forecaster), { ...c, claimed: true });
       d.claimsMade += 1n;
       this.push(d, forecaster, amount);
       events.push({ name: "ForecastClaimed", marketId, window: t, forecaster, amount });

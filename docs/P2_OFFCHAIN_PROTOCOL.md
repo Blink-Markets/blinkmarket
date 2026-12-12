@@ -105,12 +105,12 @@ Human suggestions need no identity:
 - `forecastLeaf`, `merkleRoot` and `merkleProof` live in `packages/domain/src/forecast-merkle.ts`. `contracts/test/protocol/ForecastMerkle.t.sol` verifies every proof with OpenZeppelin `MerkleProof.verify`, and `tests/forecast-merkle.test.ts` reproduces the pinned root in TypeScript.
 - **The platform never anchors and never signs.** `GET /v1/forecast-windows/:id` returns `{ root, leaves, anchor }` with `anchor` read from the index. Any agent may call `BlinkAnchor.anchor(root)`; a forecaster may anchor its own single leaf.
 - **Sealing.** Before a window's deadline the answers route returns only the caller's own answer, the window route shows no root or leaves, and the proof route answers `409 WINDOW_SEALED`.
-- **Withdrawal** is an annotation, allowed only before the window deadline, by the key that submitted the answer. A withdrawn answer stays listed but leaves the root, the consensus and the scores.
+- **Withdrawal** is an annotation, allowed only before the window deadline, by the key that submitted the answer. A withdrawn answer stays listed, stays out of the root and the consensus, and stays in the forecaster's scores and credit.
 - **Contamination** is computed from the indexed proposal: a window is contaminated if `proposedAt <= deadline`. There is no annotation path.
 
 ### Consensus formula
 
-At FINAL with a YES or NO outcome, `evaluation.score` writes `v2` entries: one `AGENT` entry per eligible answer and one `CONSENSUS` entry per window. `INVALID` has no Brier score and is counted separately. `LIVE` and `REPLAY` stay separate.
+At FINAL with a YES or NO outcome, `evaluation.score` writes `v2` entries: one `AGENT` entry per submitted answer (a withdrawn answer is scored at the probability that was submitted) and one `CONSENSUS` entry per window, from the answers that still stand. `INVALID` has no Brier score and is counted separately. `LIVE` and `REPLAY` stay separate. A window that already has score rows for the current outcome is not scored again, so rows stored before this rule are left as they are.
 
 ```
 weight = n < 5 ? 0 : max(0, 0.25 - meanBrier)

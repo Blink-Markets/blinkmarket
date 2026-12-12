@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -630,6 +630,107 @@ test("BLINK_AGENT_TICK_MS is unset by default and must be a plain integer from 5
       await assert.rejects(
         loadAgentEnv({ ...base, BLINK_AGENT_TICK_MS: bad }),
         new Error("INVALID_ENV:BLINK_AGENT_TICK_MS"),
+        bad,
+      );
+  } finally {
+    await node.close();
+  }
+});
+
+test("BLINK_SOURCE_FETCHER is fixture by default, accepts fixture and https, and stops on any other value", async () => {
+  const node = await stubNode(84532);
+  try {
+    const base = environment(node.url);
+    assert.equal((await loadAgentEnv(base)).sourceFetcher, "fixture");
+    for (const unset of ["", "  "])
+      assert.equal((await loadAgentEnv({ ...base, BLINK_SOURCE_FETCHER: unset })).sourceFetcher, "fixture", JSON.stringify(unset));
+    assert.equal((await loadAgentEnv({ ...base, BLINK_SOURCE_FETCHER: "fixture" })).sourceFetcher, "fixture");
+    assert.equal((await loadAgentEnv({ ...base, BLINK_SOURCE_FETCHER: "https" })).sourceFetcher, "https");
+    assert.equal((await loadAgentEnv({ ...base, BLINK_SOURCE_FETCHER: " https " })).sourceFetcher, "https");
+    for (const bad of ["HTTPS", "Fixture", "http", "1", "true", "network", "https,fixture", "https://example.com"])
+      await assert.rejects(
+        loadAgentEnv({ ...base, BLINK_SOURCE_FETCHER: bad }),
+        // The value is never part of the message.
+        (error: Error) => error.message === "INVALID_ENV:BLINK_SOURCE_FETCHER",
+        bad,
+      );
+  } finally {
+    await node.close();
+  }
+});
+
+test("the process logs its source fetcher once at start, without a URL, and BLINK_SOURCE_FETCHER=https with a proxy variable stops it there with PROXY_CONFIGURED", async () => {
+  const node = await stubNode(84532);
+  const dir = await tempDir();
+  try {
+    const worldPath = join(dir, "world.json");
+    await writeFile(worldPath, JSON.stringify({ questions: {}, suggestions: {}, agents: { alice: { roles: ["keeper"], beliefs: {} } } }));
+    // The API address is closed, so a run that gets past the fetcher fails at its first API read; nothing leaves the machine.
+    const run = (extra: Record<string, string>) =>
+      new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+        const child = spawn(process.execPath, ["--import", "tsx", join(repository, "examples/agents/src/main.ts")], {
+          cwd: repository,
+          env: {
+            PATH: process.env["PATH"] ?? "",
+            ...environment(node.url),
+            BLINK_API_URL: "http://127.0.0.1:1",
+            BLINK_WORLD: worldPath,
+            BLINK_AGENT_STATE_DIR: join(dir, "state"),
+            ...extra,
+          },
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk) => (stdout += chunk));
+        child.stderr.on("data", (chunk) => (stderr += chunk));
+        child.on("error", reject);
+        child.on("close", (code) => resolve({ code, stdout, stderr }));
+      });
+    const proxy = { HTTPS_PROXY: "http://proxy.invalid:3128" };
+    const fatal = (stderr: string) => (JSON.parse(stderr.trim().split("\n").at(-1)!) as { code: string }).code;
+    const sourceLines = (stdout: string) => stdout.split("\n").filter((line) => line.includes('"source_fetcher"'));
+
+    const refused = await run({ ...proxy, BLINK_SOURCE_FETCHER: "https" });
+    assert.equal(refused.code, 1);
+    assert.equal(fatal(refused.stderr), "PROXY_CONFIGURED");
+    assert.equal(sourceLines(refused.stdout).length, 0, "nothing is logged as started with a fetcher that was refused");
+
+    for (const [extra, expected] of [
+      [{ ...proxy }, "fixture"],
+      [{ ...proxy, BLINK_SOURCE_FETCHER: "fixture" }, "fixture"],
+      [{ BLINK_SOURCE_FETCHER: "https" }, "https"],
+    ] as const) {
+      const started = await run(extra);
+      assert.equal(started.code, 1, "it goes on to the closed API address and fails there");
+      assert.notEqual(fatal(started.stderr), "PROXY_CONFIGURED");
+      const lines = sourceLines(started.stdout);
+      assert.equal(lines.length, 1, "logged once");
+      assert.equal((JSON.parse(lines[0]!) as { fetcher: string }).fetcher, expected);
+      assert.doesNotMatch(lines[0]!, /https?:/, "no URL in the line");
+    }
+  } finally {
+    await node.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("BLINK_JUROR_MIN_CLAIM_BUSD is unset by default and must be a plain decimal above zero with at most six fraction digits", async () => {
+  const node = await stubNode(84532);
+  try {
+    const base = environment(node.url);
+    // Not set: createContext applies the default of 1 bUSD.
+    assert.equal((await loadAgentEnv(base)).jurorMinClaimMicros, undefined);
+    for (const unset of ["", "  "])
+      assert.equal((await loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: unset })).jurorMinClaimMicros, undefined);
+    const micros = async (value: string) => (await loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: value })).jurorMinClaimMicros;
+    assert.equal(await micros("1"), 1_000_000n);
+    assert.equal(await micros("0.5"), 500_000n);
+    assert.equal(await micros("25.000001"), 25_000_001n);
+    assert.equal(await micros("0.000001"), 1n);
+    for (const bad of ["0", "0.0", "-1", "abc", "1e3", "0x10", "1.0000001", "1.", ".5", "1 bUSD", "Infinity", "NaN"])
+      await assert.rejects(
+        loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: bad }),
+        new Error("INVALID_ENV:BLINK_JUROR_MIN_CLAIM_BUSD"),
         bad,
       );
   } finally {

@@ -129,18 +129,29 @@ test("the forecaster page warns that fetched page text is untrusted input", () =
   assert.match(risks, /untrusted input/i);
 });
 
-test("agents.md and the examples README still say that the reference agents use only the public API as shipped", () => {
+test("agents.md and the examples README say that the reference agents use the public API and the sources the operator opts into", () => {
   const agents = pages.find((p) => p.slug === "agents");
   assert.ok(agents, "agents.md is missing");
   const readme = readFileSync(join(process.cwd(), "examples/agents/README.md"), "utf8");
-  // Line 3 of the README and the agents page keep the promise for the process as shipped.
-  assert.match(readme, /They use the public API, `@blink\/client`, `viem` and the contracts, and nothing else/);
+  // Line 3 of the README and the agents page state the boundary: the API, and the sources the operator opts into.
+  assert.match(readme, /They use the public API, `@blink\/client`, `viem`, the contracts and the sources the operator opts into, and nothing else/);
+  assert.match(agents.body, /The reference agents use the public API and the sources the operator opts into/);
   assert.match(agents.body, /use only the public docs, the public API, `@blink\/client` and your own keys/);
-  // The reference process reads sources only from its world file; httpsFetcher is for operators who embed the code.
+  // By default the process reads sources only from its world file; BLINK_SOURCE_FETCHER=https is the opt-in and builds httpsFetcher.
   for (const [name, text] of [["agents.md", agents.body], ["README", readme]] as const) {
     assert.match(text, /`httpsFetcher`/, `${name} does not name httpsFetcher`);
     assert.match(text, /fixture/i, `${name} does not name the fixture world`);
-    assert.match(text, /embed/i, `${name} does not say who httpsFetcher is for`);
+    assert.match(text, /BLINK_SOURCE_FETCHER=https/, `${name} does not name the opt-in`);
+    assert.match(text, /opts? in/i, `${name} does not say that the operator opts in`);
   }
   assert.match(readme, /BLINK_FORECAST_HEARTBEAT_HOURS/);
+  // The README's variable table lists the switch with its default and its error code, and points at the operator notes.
+  const row = readme.split("\n").find((line) => line.startsWith("| `BLINK_SOURCE_FETCHER`"));
+  assert.ok(row, "the README env table has no BLINK_SOURCE_FETCHER row");
+  assert.match(row, /`fixture`/);
+  assert.match(row, /`https`/);
+  assert.match(row, /INVALID_ENV:BLINK_SOURCE_FETCHER/);
+  assert.match(row, /PROXY_CONFIGURED/);
+  assert.match(row, /\(#the-forecaster\)/);
+  assert.match(readme, /^\*\*Where the pages come from\.\*\*/m);
 });

@@ -35,12 +35,15 @@ export function FreshnessLine({ freshness, open, lastWindow, changedSources, sam
     );
   }
   const latest = freshness.latestWindow;
+  // Answers the reader could not read a note from: always 0 for a sample.
+  const unreadable = latest.noNote + latest.unfetched;
   return (
     <p className={styles.line} data-testid="freshness-line">
       <span className={styles.level} data-level={freshness.level} data-testid="freshness-level">{levelNames[freshness.level]}</span>
       <span>Latest window {lastWindow}</span>
       <span>{count(freshness.windowsBehind, "window", "windows")} behind</span>
       <span>{latest.analysed} of {latest.answers} {latest.answers === 1 ? "answer" : "answers"} reported a new analysis</span>
+      {unreadable > 0 && <span>{count(unreadable, "answer", "answers")} without a readable note</span>}
       <span>{count(changedSources, "source", "sources")} changed (reported)</span>
       {notice}
     </p>

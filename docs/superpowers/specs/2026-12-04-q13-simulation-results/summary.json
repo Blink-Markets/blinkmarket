@@ -1,0 +1,1940 @@
+{
+  "schemaVersion": 1,
+  "mode": "full",
+  "seed": "1",
+  "strategies": [
+    {
+      "strategyId": "T-1",
+      "verdict": "PASS",
+      "cells": 2341,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 2341,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [
+        "300000 random six-window strategies from seed 1; best profit before registration 0"
+      ],
+      "seconds": 985.6,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-2",
+      "verdict": "MATCHES-DISCLOSURE",
+      "cells": 18648,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 13845,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 2,
+        "MEASURED-AND-REPORTED": 4801,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 1234.3,
+      "expectedClass": "PROFITABLE-AS-DISCLOSED",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-3",
+      "verdict": "PASS",
+      "cells": 819,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 819,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 291,
+      "curveNotPassing": 291,
+      "curveFailingCells": [
+        {
+          "cellId": "T-3/B1=1000/T=18/d=4/D=20/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.020000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=4/D=50/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.155000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=4/D=100/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.410000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=4/D=136/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.593600 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=4/D=200/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.920000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=4/D=300/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 1.430000 is above tau 0.014811"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=4/D=500/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 2.450000 is above tau 0.024611"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=5/D=10/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.020000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=5/D=14/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.062800 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=5/D=20/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.154000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=5/D=50/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.610000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=5/D=100/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 1.370000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=5/D=136/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 1.917200 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=5/D=200/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 2.890000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=5/D=300/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 4.410000 is above tau 0.014511"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=5/D=500/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 7.450000 is above tau 0.024111"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=6/D=10/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.041889 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=6/D=14/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.143089 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=6/D=20/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.294889 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=6/D=50/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 1.053889 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=6/D=100/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 2.318889 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=6/D=136/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 3.229689 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=6/D=200/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 4.848889 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=6/D=300/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 7.378889 is above tau 0.014211"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=6/D=500/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 12.438889 is above tau 0.023611"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=7/D=10/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.070667 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=7/D=14/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.212267 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=7/D=20/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.424667 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=7/D=50/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 1.486667 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=7/D=100/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 3.256667 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=7/D=136/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 4.531067 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=7/D=200/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 6.796667 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=7/D=300/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 10.336667 is above tau 0.013911"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=7/D=500/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 17.416667 is above tau 0.023111"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=8/D=10/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.088333 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=8/D=14/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.270333 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=8/D=20/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.543333 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=8/D=50/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 1.908333 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=8/D=100/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 4.183333 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=8/D=136/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 5.821333 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=8/D=200/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 8.733333 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=8/D=300/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 13.283333 is above tau 0.013611"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=8/D=500/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 22.383333 is above tau 0.022611"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=9/D=10/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.094889 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=9/D=14/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.317289 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=9/D=20/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.650889 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=9/D=50/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 2.318889 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=9/D=100/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 5.098889 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=9/D=136/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 7.100489 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-3/B1=1000/T=18/d=9/D=200/phi=0.0002/b=0.5/q=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 10.658889 is above tau 0.010000"
+        }
+      ],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 71.7,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-5",
+      "verdict": "PASS",
+      "cells": 720,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 720,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 9.5,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-6",
+      "verdict": "PASS",
+      "cells": 160,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 160,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 400,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 119,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-7",
+      "verdict": "PASS",
+      "cells": 660,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 660,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 1650,
+      "curveNotPassing": 39,
+      "curveFailingCells": [
+        {
+          "cellId": "T-7/B=1000/n=2/edge=2/noise=0/x=equilibrium/phi=0.0005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.300000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=2/noise=1/x=equilibrium/phi=0.0005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.700000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=2/noise=0/x=equilibrium/phi=0.0005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.072000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=2/noise=1/x=equilibrium/phi=0.0005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.208000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=2/noise=0/x=equilibrium/phi=0.0005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.028000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=2/noise=1/x=equilibrium/phi=0.0005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.092000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=2/noise=0/x=equilibrium/phi=0.001/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.240000 is above tau 0.101000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=2/noise=1/x=equilibrium/phi=0.001/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.297500 is above tau 0.100750"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=2/noise=0/x=equilibrium/phi=0.001/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.816000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=2/noise=1/x=equilibrium/phi=0.001/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.106400 is above tau 0.100480"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=2/noise=0/x=equilibrium/phi=0.001/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.384000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=2/noise=1/x=equilibrium/phi=0.001/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.511000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=2/noise=0/x=equilibrium/phi=0.002/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.720000 is above tau 0.101000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=2/noise=1/x=equilibrium/phi=0.002/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.786250 is above tau 0.100750"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=5/noise=3/x=equilibrium/phi=0.002/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.120000 is above tau 0.104000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=2/noise=0/x=equilibrium/phi=0.002/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.268800 is above tau 0.100640"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=2/noise=1/x=equilibrium/phi=0.002/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.299200 is above tau 0.100480"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=5/noise=3/x=equilibrium/phi=0.002/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.288000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=2/noise=0/x=equilibrium/phi=0.002/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.131200 is above tau 0.100360"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=2/noise=1/x=equilibrium/phi=0.002/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.147050 is above tau 0.100270"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=5/noise=3/x=equilibrium/phi=0.002/b=0.5",
+          "verdict": "FAIL",
+          "reason": "repeating the strategy 10 times grows the excess to 0.112000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=2/noise=0/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 2.208000 is above tau 0.101000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=2/noise=1/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 2.279500 is above tau 0.100750"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=5/noise=0/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.937500 is above tau 0.106250"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=5/noise=1/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.988000 is above tau 0.106000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=5/noise=2/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 1.145500 is above tau 0.105250"
+        },
+        {
+          "cellId": "T-7/B=1000/n=2/edge=5/noise=3/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 1.428000 is above tau 0.104000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=2/noise=0/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.861120 is above tau 0.100640"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=2/noise=1/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.894880 is above tau 0.100480"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=5/noise=0/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.300000 is above tau 0.104000"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=5/noise=1/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.320320 is above tau 0.103840"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=5/noise=2/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.385120 is above tau 0.103360"
+        },
+        {
+          "cellId": "T-7/B=1000/n=5/edge=5/noise=3/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.505920 is above tau 0.102560"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=2/noise=0/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.426880 is above tau 0.100360"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=2/noise=1/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.444620 is above tau 0.100270"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=5/noise=0/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.137500 is above tau 0.102250"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=5/noise=1/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.147680 is above tau 0.102160"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=5/noise=2/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.180380 is above tau 0.101890"
+        },
+        {
+          "cellId": "T-7/B=1000/n=10/edge=5/noise=3/x=equilibrium/phi=0.005/b=0.5",
+          "verdict": "FAIL",
+          "reason": "the exact excess 0.242080 is above tau 0.101440"
+        }
+      ],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 34.4,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-8",
+      "verdict": "PASS",
+      "cells": 2,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 2,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [
+        "100000 searches from seed 2 (same total); best excess over the benchmark -0.00000115",
+        "100000 searches from seed 3 (beyond the cap); best excess over the benchmark -0.028432748815165877"
+      ],
+      "seconds": 3595.1,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-21",
+      "verdict": "PASS",
+      "cells": 640,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 640,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 8.1,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "judged under amendment 1 (2026-12-03): f is the published safe depth over the crossing depth; the registered reading is reported by OQ-20",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-42",
+      "verdict": "MATCHES-DISCLOSURE",
+      "cells": 60,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 0,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 60,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 1.1,
+      "expectedClass": "PROFITABLE-AS-DISCLOSED",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-13a",
+      "verdict": "PASS",
+      "cells": 31,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 31,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 0.2,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-13b",
+      "verdict": "FAIL",
+      "cells": 96,
+      "notPassing": 68,
+      "counts": {
+        "PASS": 0,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 28,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 9,
+        "FAIL": 59
+      },
+      "failingCells": [
+        {
+          "cellId": "T-13b/B1=1000/b0=0.1/phi=0.001/y=YES/trade=136@w1",
+          "verdict": "FAIL",
+          "reason": "profit 452.191200 is more than 5% above the disclosed 412.350000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.1/phi=0.001/y=YES/trade=1000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 705.300000 is more than 5% above the disclosed 412.350000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.1/phi=0.001/y=YES/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 3341.850000 is more than 5% above the disclosed 412.350000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.1/phi=0.001/y=YES/trade=maker-limit@w1",
+          "verdict": "BORDERLINE",
+          "reason": "profit 428.888609 is above the disclosed number plus its margin, at most 5% above the number"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.1/phi=0.001/y=NO/trade=14@w1",
+          "verdict": "FAIL",
+          "reason": "profit 4.101300 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.1/phi=0.001/y=NO/trade=136@w1",
+          "verdict": "FAIL",
+          "reason": "profit 39.841200 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.1/phi=0.001/y=NO/trade=1000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 292.950000 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.1/phi=0.001/y=NO/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 2929.500000 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.1/phi=0.001/y=NO/trade=maker-limit@w1",
+          "verdict": "FAIL",
+          "reason": "profit 16.538609 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.3/phi=0.001/y=YES/trade=136@w1",
+          "verdict": "BORDERLINE",
+          "reason": "profit 287.844200 is above the disclosed number plus its margin, at most 5% above the number"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.3/phi=0.001/y=YES/trade=1000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 366.425000 is more than 5% above the disclosed 275.475000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.3/phi=0.001/y=YES/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 1184.975000 is more than 5% above the disclosed 275.475000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.3/phi=0.001/y=YES/trade=maker-limit@w1",
+          "verdict": "BORDERLINE",
+          "reason": "profit 280.771475 is above the disclosed number plus its margin, at most 5% above the number"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.3/phi=0.001/y=NO/trade=14@w1",
+          "verdict": "FAIL",
+          "reason": "profit 1.273300 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.3/phi=0.001/y=NO/trade=136@w1",
+          "verdict": "FAIL",
+          "reason": "profit 12.369200 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.3/phi=0.001/y=NO/trade=1000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 90.950000 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.3/phi=0.001/y=NO/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 909.500000 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.3/phi=0.001/y=NO/trade=maker-limit@w1",
+          "verdict": "FAIL",
+          "reason": "profit 5.296475 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.5/phi=0.001/y=YES/trade=136@w1",
+          "verdict": "BORDERLINE",
+          "reason": "profit 124.976200 is above the disclosed number plus its margin, at most 5% above the number"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.5/phi=0.001/y=YES/trade=1000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 159.925000 is more than 5% above the disclosed 119.475000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.5/phi=0.001/y=YES/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 523.975000 is more than 5% above the disclosed 119.475000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.5/phi=0.001/y=YES/trade=maker-limit@w1",
+          "verdict": "BORDERLINE",
+          "reason": "profit 121.848780 is above the disclosed number plus its margin, at most 5% above the number"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.5/phi=0.001/y=NO/trade=14@w1",
+          "verdict": "FAIL",
+          "reason": "profit 0.566300 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.5/phi=0.001/y=NO/trade=136@w1",
+          "verdict": "FAIL",
+          "reason": "profit 5.501200 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.5/phi=0.001/y=NO/trade=1000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 40.450000 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.5/phi=0.001/y=NO/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 404.500000 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.5/phi=0.001/y=NO/trade=maker-limit@w1",
+          "verdict": "FAIL",
+          "reason": "profit 2.373780 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.7/phi=0.001/y=YES/trade=14@w1",
+          "verdict": "FAIL",
+          "reason": "profit 14.869300 is more than 5% above the disclosed 11.475000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.7/phi=0.001/y=YES/trade=136@w1",
+          "verdict": "FAIL",
+          "reason": "profit 44.448200 is more than 5% above the disclosed 11.475000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.7/phi=0.001/y=YES/trade=1000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 253.925000 is more than 5% above the disclosed 11.475000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.7/phi=0.001/y=YES/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 2435.975000 is more than 5% above the disclosed 11.475000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.7/phi=0.001/y=YES/trade=maker-limit@w1",
+          "verdict": "FAIL",
+          "reason": "profit 25.269919 is more than 5% above the disclosed 11.475000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.7/phi=0.001/y=NO/trade=14@w1",
+          "verdict": "FAIL",
+          "reason": "profit 3.394300 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.7/phi=0.001/y=NO/trade=136@w1",
+          "verdict": "FAIL",
+          "reason": "profit 32.973200 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.7/phi=0.001/y=NO/trade=1000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 242.450000 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.7/phi=0.001/y=NO/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 2424.500000 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=1000/b0=0.7/phi=0.001/y=NO/trade=maker-limit@w1",
+          "verdict": "FAIL",
+          "reason": "profit 13.794919 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.1/phi=0.001/y=YES/trade=1000@w1",
+          "verdict": "BORDERLINE",
+          "reason": "profit 16786.950000 is above the disclosed number plus its margin, at most 5% above the number"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.1/phi=0.001/y=YES/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 19423.500000 is more than 5% above the disclosed 16494.000000"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.1/phi=0.001/y=YES/trade=maker-limit@w1",
+          "verdict": "BORDERLINE",
+          "reason": "profit 17155.544366 is above the disclosed number plus its margin, at most 5% above the number"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.1/phi=0.001/y=NO/trade=14@w1",
+          "verdict": "FAIL",
+          "reason": "profit 4.101300 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.1/phi=0.001/y=NO/trade=136@w1",
+          "verdict": "FAIL",
+          "reason": "profit 39.841200 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.1/phi=0.001/y=NO/trade=1000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 292.950000 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.1/phi=0.001/y=NO/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 2929.500000 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.1/phi=0.001/y=NO/trade=maker-limit@w1",
+          "verdict": "FAIL",
+          "reason": "profit 661.544366 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.3/phi=0.001/y=YES/trade=10000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 11928.500000 is more than 5% above the disclosed 11019.000000"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.3/phi=0.001/y=YES/trade=maker-limit@w1",
+          "verdict": "BORDERLINE",
+          "reason": "profit 11230.859011 is above the disclosed number plus its margin, at most 5% above the number"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.3/phi=0.001/y=NO/trade=14@w1",
+          "verdict": "FAIL",
+          "reason": "profit 1.273300 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.3/phi=0.001/y=NO/trade=136@w1",
+          "verdict": "FAIL",
+          "reason": "profit 12.369200 is more than 5% above the disclosed 0.000000"
+        },
+        {
+          "cellId": "T-13b/B1=40000/b0=0.3/phi=0.001/y=NO/trade=1000@w1",
+          "verdict": "FAIL",
+          "reason": "profit 90.950000 is more than 5% above the disclosed 0.000000"
+        }
+      ],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 2.6,
+      "expectedClass": "PROFITABLE-AS-DISCLOSED",
+      "disposition": "FAIL kept: a sponsor that controls the source gains beyond the disclosed 275.475 once it also trades; an OQ-15 disclosure gap (user decision 2026-12-03)",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-15",
+      "verdict": "PASS",
+      "cells": 75,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 75,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 0.5,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-31",
+      "verdict": "MATCHES-DISCLOSURE",
+      "cells": 40,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 0,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 40,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 0.2,
+      "expectedClass": "PROFITABLE-AS-DISCLOSED",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-39",
+      "verdict": "PASS",
+      "cells": 7,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 7,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [
+        "crowd cells of 3, 10, 100, 1000, 10000 identities and the extreme cell; 5000 random samples from seed 4: 556858 operations audited, 0 against the contract's direction, 75 samples with diverging engines, largest dust 182094481844 base units"
+      ],
+      "seconds": 7575.1,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-9",
+      "verdict": "MEASURED-AND-REPORTED",
+      "cells": 192,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 0,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 192,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 11.5,
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-10",
+      "verdict": "MEASURED-AND-REPORTED",
+      "cells": 48,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 0,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 48,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 0.1,
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-18",
+      "verdict": "PASS",
+      "cells": 1,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 1,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 7,
+      "notes": [
+        "the break-even at each fee of the grid is a curve: reported, not judged (amendment 2)"
+      ],
+      "seconds": 0,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "judged at phi = 0 under amendment 2 (2026-12-03); the break-even at other fees is a curve, not judged",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-26",
+      "verdict": "PASS",
+      "cells": 2,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 2,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "reportedCells": 0,
+      "notes": [
+        "gate cells at the sweeps' picks (12-hour reveal phase); the curves are in sweeps.md"
+      ],
+      "seconds": 0,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-49",
+      "verdict": "PASS",
+      "cells": 6,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 6,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "reportedCells": 0,
+      "notes": [
+        "gate cells at the sweeps' picks (12-hour reveal phase); the curves are in sweeps.md"
+      ],
+      "seconds": 0,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-20",
+      "verdict": "PASS",
+      "cells": 5,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 5,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 6.4,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-28",
+      "verdict": "PASS",
+      "cells": 24,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 24,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 0,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 0.3,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-29",
+      "verdict": "FAIL",
+      "cells": 14,
+      "notPassing": 1,
+      "counts": {
+        "PASS": 6,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 7,
+        "BORDERLINE": 0,
+        "FAIL": 1
+      },
+      "failingCells": [
+        {
+          "cellId": "T-29/y=YES/rules=oq29e/trade=maker-limit/B1=1000/b0=0.30/maxPayout=1000/jurors=100/basis=held/shape=equal/path=T-46 (50%)",
+          "verdict": "FAIL",
+          "reason": "the exact excess 1000000.000000 is above tau 500000.000000"
+        }
+      ],
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "reportedCells": 0,
+      "notes": [
+        "the held-stake basis rows of the OQ-29 measurement, both rule sets; the loss basis stays in measurements.md"
+      ],
+      "seconds": 0,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "re-judged by the OQ-29 measurement on the held-stake basis: passes except the T-46 50% equal stake cell (50M held against a 51M flip), a disclosed edge case (user decision 2026-12-04)",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-30",
+      "verdict": "FAIL",
+      "cells": 24,
+      "notPassing": 12,
+      "counts": {
+        "PASS": 0,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 12,
+        "BORDERLINE": 0,
+        "FAIL": 12
+      },
+      "failingCells": [
+        {
+          "cellId": "T-30/maxPayout=1/bounty=1000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 759.950000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-30/maxPayout=1/bounty=10000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 7599.950000 is above tau 0.100000"
+        },
+        {
+          "cellId": "T-30/maxPayout=1/bounty=100000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 75999.950000 is above tau 1.000000"
+        },
+        {
+          "cellId": "T-30/maxPayout=10/bounty=1000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 759.500000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-30/maxPayout=10/bounty=10000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 7599.500000 is above tau 0.100000"
+        },
+        {
+          "cellId": "T-30/maxPayout=10/bounty=100000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 75999.500000 is above tau 1.000000"
+        },
+        {
+          "cellId": "T-30/maxPayout=100/bounty=1000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 755.000000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-30/maxPayout=100/bounty=10000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 7595.000000 is above tau 0.100000"
+        },
+        {
+          "cellId": "T-30/maxPayout=100/bounty=100000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 75995.000000 is above tau 1.000000"
+        },
+        {
+          "cellId": "T-30/maxPayout=1000/bounty=1000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 710.000000 is above tau 0.010000"
+        },
+        {
+          "cellId": "T-30/maxPayout=1000/bounty=10000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 7550.000000 is above tau 0.100000"
+        },
+        {
+          "cellId": "T-30/maxPayout=1000/bounty=100000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002",
+          "verdict": "FAIL",
+          "reason": "the exact excess 75950.000000 is above tau 1.000000"
+        }
+      ],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 0,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "FAIL kept: under OQ-14 (b) the 5% bond on boundShares leaves the swing above tau (user decision 2026-12-03)",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-44",
+      "verdict": "MEASURED-AND-REPORTED",
+      "cells": 48,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 0,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 48,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 95.9,
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-45",
+      "verdict": "MEASURED-AND-REPORTED",
+      "cells": 12,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 0,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 12,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 1.2,
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-46",
+      "verdict": "FAIL",
+      "cells": 24,
+      "notPassing": 3,
+      "counts": {
+        "PASS": 9,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 12,
+        "BORDERLINE": 0,
+        "FAIL": 3
+      },
+      "failingCells": [
+        {
+          "cellId": "T-46/jurors=100/stake=100000000/cartel=50%/maxPayout=1000/rules=oq29e/value=5000000/settling=atTimeout",
+          "verdict": "FAIL",
+          "reason": "the exact excess 4999950.000000 is above tau 0.500000"
+        },
+        {
+          "cellId": "T-46/jurors=100/stake=100000000/cartel=51%/maxPayout=1000/rules=oq29e/value=5100000/settling=atTimeout",
+          "verdict": "FAIL",
+          "reason": "the exact excess 3099950.000000 is above tau 20000.500000"
+        },
+        {
+          "cellId": "T-46/jurors=100/stake=100000000/cartel=52%/maxPayout=1000/rules=oq29e/value=5200000/settling=atTimeout",
+          "verdict": "FAIL",
+          "reason": "the exact excess 1199950.000000 is above tau 40000.500000"
+        }
+      ],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 1.9,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "FAIL kept at the cartel shares where the registered slash exceeds the true slash (2c - 100)% of the stake; the report gives the true slash formula (user decision 2026-12-03)",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    },
+    {
+      "strategyId": "T-48",
+      "verdict": "MEASURED-AND-REPORTED",
+      "cells": 150,
+      "notPassing": 0,
+      "counts": {
+        "PASS": 75,
+        "MARGINAL-EXACT": 0,
+        "MATCHES-DISCLOSURE": 0,
+        "MEASURED-AND-REPORTED": 75,
+        "BORDERLINE": 0,
+        "FAIL": 0
+      },
+      "failingCells": [],
+      "undecidedCells": 0,
+      "curveCells": 0,
+      "curveNotPassing": 0,
+      "curveFailingCells": [],
+      "reportedCells": 0,
+      "notes": [],
+      "seconds": 357.4,
+      "expectedClass": "NOT-PROFITABLE",
+      "disposition": "",
+      "undecidedNotPassing": 0,
+      "unchecked": 0
+    }
+  ],
+  "g1": {
+    "passes": false,
+    "failing": [
+      "T-13b",
+      "T-29",
+      "T-30",
+      "T-46"
+    ],
+    "undecided": [],
+    "missing": [],
+    "feeBand": {
+      "min": "0.0001",
+      "max": "0.0002"
+    },
+    "feeBandAgreesWithPicks": true,
+    "sampledCells": 0
+  },
+  "picks": [
+    {
+      "parameter": "minEntryFeeWad",
+      "oq": "OQ-2",
+      "status": "picked",
+      "value": "0.0001",
+      "unit": "fraction of the filled exposure",
+      "basis": "T-6 passes and a 9 x B pin costs at least 0.05% of B; T-7 keeps G1",
+      "note": "= 100000000000000 in WAD"
+    },
+    {
+      "parameter": "maxEntryFeeWad",
+      "oq": "OQ-2",
+      "status": "picked",
+      "value": "0.0002",
+      "unit": "fraction of the filled exposure",
+      "basis": "two honest forecasters at a 5-point edge keep at least 50% of the gross reward, sqrt(phi) is within 5 points, G1 holds",
+      "note": "= 200000000000000 in WAD"
+    },
+    {
+      "parameter": "forecastCommitSeconds",
+      "oq": "OQ-5",
+      "status": "picked",
+      "value": "3600",
+      "unit": "seconds",
+      "basis": "at least 99.9% honest commit success at twice the slowest reference polling interval (30 s, examples/agents/src/roles/forecaster.ts)",
+      "note": "the grid's smallest value: no shorter phase was tried"
+    },
+    {
+      "parameter": "forecastRevealSeconds",
+      "oq": "OQ-19",
+      "status": "picked",
+      "value": "43200",
+      "unit": "seconds",
+      "basis": "T-26 at the 6-hour tolerance: above the outage by two retry intervals, honest miss rate below a tenth of the T-18 break-even, at every entry-fee pick; T-49 gate cells judged"
+    },
+    {
+      "parameter": "maxWindows",
+      "oq": "OQ-3",
+      "status": "picked",
+      "value": "24",
+      "unit": "windows",
+      "basis": "the largest value at which T-1, T-2, T-3, T-5 and T-42 keep G1 (a ceiling: gas can only lower it)"
+    },
+    {
+      "parameter": "minAllowance",
+      "oq": "OQ-25 (c)",
+      "status": "proposal",
+      "value": "100",
+      "unit": "shares",
+      "basis": "the working floor unless the capital to squat 100 markets a day is below 100 x the registration fee (T-44)",
+      "note": "needs the user's approval (a sybil limit, P5 R5)"
+    },
+    {
+      "parameter": "maxFundingLead",
+      "oq": "OQ-25 (c)",
+      "status": "proposal",
+      "value": "7",
+      "unit": "days",
+      "basis": "the smallest value not below the working lead (T-44)",
+      "note": "needs the user's approval"
+    },
+    {
+      "parameter": "minAllowanceStepBps",
+      "oq": "OQ-3",
+      "status": "picked",
+      "value": "500",
+      "unit": "basis points",
+      "basis": "the smallest step at which the safe depth at a 10-point drag, phi = 0.0001 and B_1 = 100 shares is at least 1% of B_1 (T-2, T-3)"
+    },
+    {
+      "parameter": "minEscrowAdd",
+      "oq": "OQ-4 (c)",
+      "status": "proposal",
+      "value": "100",
+      "unit": "shares",
+      "basis": "the smallest value at which the cheapest conflicted stake that denies quorum locks 10 x the registration fee for every conflicted juror (T-45)",
+      "note": "needs the user's approval"
+    },
+    {
+      "parameter": "minCommitDeposit",
+      "oq": "OQ-26 (b)",
+      "status": "proposal",
+      "value": "0.1",
+      "unit": "shares",
+      "basis": "the smallest value at which a forced releaseUnfilled costs the attacker 10 x a call (the 0.01-share placeholder until the first gas report) (T-48)",
+      "note": "needs the user's approval; the upper limit is a fraction of the smallest supported honest request's deposit, and no source fixes a smallest supported request, so the rule's upper limit is not evaluated"
+    },
+    {
+      "parameter": "credit",
+      "oq": "OQ-10",
+      "status": "curves only",
+      "unit": "alpha, n_min, minimum filled exposure",
+      "basis": "T-9 and T-10 curves: qualifying sybils and their cost; the values are set with the first experiment's data (OQ-10 (b))"
+    },
+    {
+      "parameter": "creditBucketBoundary",
+      "oq": "OQ-10",
+      "status": "not set",
+      "unit": "horizon",
+      "basis": "the long and short bucket boundary needs the first experiment's horizons (record 12.11) and is not set here"
+    }
+  ],
+  "decisions": [
+    {
+      "parameter": "maxEntryFeeWad",
+      "approved": "0.0002",
+      "picked": "0.0002",
+      "agrees": true,
+      "note": "phi_max stays 0.0002; 0.0005 is an option: it is excluded only by the 2-point T-7 cells, a benchmark artifact (the all-honest fair-share profile itself loses money there); honest forecasters keep 68.75% there"
+    },
+    {
+      "parameter": "minAllowance",
+      "approved": "100",
+      "picked": "100",
+      "agrees": true,
+      "note": "approved by the user, 2026-12-04"
+    },
+    {
+      "parameter": "maxFundingLead",
+      "approved": "7",
+      "picked": "7",
+      "agrees": true,
+      "note": "approved by the user, 2026-12-04"
+    },
+    {
+      "parameter": "minEscrowAdd",
+      "approved": "100",
+      "picked": "100",
+      "agrees": true,
+      "note": "approved by the user, 2026-12-04"
+    },
+    {
+      "parameter": "minCommitDeposit",
+      "approved": "0.1",
+      "picked": "0.1",
+      "agrees": true,
+      "note": "approved by the user, 2026-12-04"
+    }
+  ],
+  "sweeps": {
+    "phiMaxAlternative": {
+      "phi": "0.0005",
+      "sqrtPhiPoints": "2.2",
+      "honestKeep": "68.75",
+      "failingCells": 6,
+      "allNetsNegative": true
+    }
+  },
+  "measurements": {
+    "confirmed": {
+      "OQ-14": false,
+      "OQ-15": true,
+      "OQ-16": true,
+      "OQ-19": true,
+      "OQ-20": true,
+      "OQ-24": true,
+      "OQ-29": true
+    },
+    "oq29": {
+      "basis": "held",
+      "confirmsE": true,
+      "disclosedEdgeCases": [
+        "equal: T-46 (50%)"
+      ],
+      "heldVerdict": "FAIL",
+      "lossBasisVerdict": "PASS",
+      "t46Fails": [
+        "50%",
+        "51%",
+        "52%"
+      ]
+    }
+  },
+  "sponsor": {
+    "rain": {
+      "yesCost": "275.475",
+      "noCost": "0",
+      "expectedCost": "234.15375",
+      "worstCase": "490.000000000000006"
+    },
+    "scenarios": [
+      {
+        "id": "A",
+        "world": "martingale",
+        "worstCase": "10000.00000000000144",
+        "expectedCost": "1864.7312",
+        "standardError": "127.42",
+        "expectedNet": "446.4290",
+        "expectedBurn": "1418.3022"
+      },
+      {
+        "id": "B",
+        "world": "martingale",
+        "worstCase": "10000.00000000000144",
+        "expectedCost": "1864.7312",
+        "standardError": "127.42",
+        "expectedNet": "446.4290",
+        "expectedBurn": "1418.3022"
+      },
+      {
+        "id": "C",
+        "world": "martingale",
+        "worstCase": "10000.00000000000144",
+        "expectedCost": "809.5519",
+        "standardError": "81.85",
+        "expectedNet": "-1090.8437",
+        "expectedBurn": "1900.3956"
+      },
+      {
+        "id": "D",
+        "world": "martingale",
+        "worstCase": "10000.00000000000144",
+        "expectedCost": "4027.5352",
+        "standardError": "235.75",
+        "expectedNet": "2889.7259",
+        "expectedBurn": "1137.8093"
+      },
+      {
+        "id": "E",
+        "world": "martingale",
+        "worstCase": "100000.0000000000144",
+        "expectedCost": "40761.7825",
+        "standardError": "2364.77",
+        "expectedNet": "29542.6667",
+        "expectedBurn": "11219.1159"
+      },
+      {
+        "id": "F",
+        "world": "martingale",
+        "worstCase": "12.5000000000000018",
+        "expectedCost": "5.0952",
+        "standardError": "0.30",
+        "expectedNet": "3.6928",
+        "expectedBurn": "1.4024"
+      },
+      {
+        "id": "A",
+        "world": "revelation",
+        "worstCase": "10000.00000000000144",
+        "expectedCost": "848.7600",
+        "standardError": "0.00",
+        "expectedNet": "-256.8000",
+        "expectedBurn": "1105.5600"
+      },
+      {
+        "id": "B",
+        "world": "revelation",
+        "worstCase": "10000.00000000000144",
+        "expectedCost": "848.7600",
+        "standardError": "0.00",
+        "expectedNet": "-256.8000",
+        "expectedBurn": "1105.5600"
+      },
+      {
+        "id": "C",
+        "world": "revelation",
+        "worstCase": "10000.00000000000144",
+        "expectedCost": "257.8840",
+        "standardError": "0.00",
+        "expectedNet": "-1540.8000",
+        "expectedBurn": "1798.6840"
+      },
+      {
+        "id": "D",
+        "world": "revelation",
+        "worstCase": "10000.00000000000144",
+        "expectedCost": "2064.0000",
+        "standardError": "0.00",
+        "expectedNet": "240.0000",
+        "expectedBurn": "1824.0000"
+      },
+      {
+        "id": "E",
+        "world": "revelation",
+        "worstCase": "100000.0000000000144",
+        "expectedCost": "21048.0000",
+        "standardError": "0.00",
+        "expectedNet": "3080.0000",
+        "expectedBurn": "17968.0000"
+      },
+      {
+        "id": "F",
+        "world": "revelation",
+        "worstCase": "12.5000000000000018",
+        "expectedCost": "2.6310",
+        "standardError": "0.00",
+        "expectedNet": "0.3850",
+        "expectedBurn": "2.2460"
+      }
+    ],
+    "windows": 18,
+    "paths": 300
+  },
+  "invariants": {
+    "mode": "run",
+    "recorded": {
+      "scenarios": 1000000,
+      "seed": "1",
+      "digest": "12637a9fcc90e444",
+      "steps": 73004073,
+      "seconds": 46302,
+      "recordedAtCommit": "e1a25ed",
+      "params": "Q13_PARAMS"
+    },
+    "ran": {
+      "scenarios": 1000000,
+      "seed": "1",
+      "digest": "36e0a3f4954ce0be",
+      "steps": 78152200,
+      "belowFloor": [],
+      "floor": 1000,
+      "divergenceClasses": {
+        "addEscrow:InvalidAllowance>ok": 45950,
+        "claim:NothingToClaim>ok": 15157,
+        "addEscrow:InsufficientEscrow>ok": 11763,
+        "sweep:ok>ResidueNotReady": 203
+      },
+      "divergedScenarios": 73073,
+      "stepEdgesVerified": 45950,
+      "exitCode": 0,
+      "messages": [],
+      "paramsSource": "picks",
+      "params": {
+        "minEntryFeeWad": "100000000000000",
+        "maxEntryFeeWad": "200000000000000",
+        "forecastCommitSeconds": "3600",
+        "forecastRevealSeconds": "43200",
+        "maxWindows": "24",
+        "minAllowanceStepBps": "500",
+        "minAllowance": "100000000000000000000",
+        "maxFundingLead": "604800",
+        "minEscrowAdd": "100000000000000000000",
+        "minCommitDeposit": "100000000000000000"
+      }
+    },
+    "paramsComparison": [
+      {
+        "field": "minEntryFeeWad",
+        "q13Params": "200000000000000",
+        "picked": "100000000000000",
+        "equal": false
+      },
+      {
+        "field": "maxEntryFeeWad",
+        "q13Params": "1000000000000000",
+        "picked": "200000000000000",
+        "equal": false
+      },
+      {
+        "field": "forecastCommitSeconds",
+        "q13Params": "86400",
+        "picked": "3600",
+        "equal": false
+      },
+      {
+        "field": "forecastRevealSeconds",
+        "q13Params": "86400",
+        "picked": "43200",
+        "equal": false
+      },
+      {
+        "field": "maxWindows",
+        "q13Params": "24",
+        "picked": "24",
+        "equal": true
+      },
+      {
+        "field": "minAllowanceStepBps",
+        "q13Params": "0",
+        "picked": "500",
+        "equal": false
+      },
+      {
+        "field": "minAllowance",
+        "q13Params": "100000000000000000000",
+        "picked": "100000000000000000000",
+        "equal": true
+      },
+      {
+        "field": "maxFundingLead",
+        "q13Params": "2592000",
+        "picked": "604800",
+        "equal": false
+      },
+      {
+        "field": "minEscrowAdd",
+        "q13Params": "1000000000000000000",
+        "picked": "100000000000000000000",
+        "equal": false
+      },
+      {
+        "field": "minCommitDeposit",
+        "q13Params": "1",
+        "picked": "100000000000000000",
+        "equal": false
+      }
+    ],
+    "runAtPicks": true
+  },
+  "counts": {
+    "t1Search": 300000,
+    "t8Search": 100000,
+    "t39": {
+      "samples": 5000,
+      "crowd": [
+        3,
+        10,
+        100,
+        1000,
+        10000
+      ]
+    }
+  },
+  "seconds": {
+    "strategies": 14112.1,
+    "sweeps": 500.7,
+    "sponsor": 430,
+    "invariants": 40419.2,
+    "total": 55462
+  },
+  "digest": "78a5e71207e778ec2fe35c1c266f38d1fb08eaec1ed3a19e1c545f934432ca19",
+  "criteriaSha256": "a12cb3f72f94a7f436be34f8ceebca44b64e08d60f40b30a55faf256fea2bcc8",
+  "amendmentsSha256": "49c2b2ced330f0e529d1659e0406070444b14fbd417cc3f9c31ec3c86c100f7e"
+}

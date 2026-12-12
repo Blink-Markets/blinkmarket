@@ -8,8 +8,9 @@
 # changes none of them (a roadmap or .gitattributes edit, an API change) deploys nothing. Manual dispatch always deploys.
 # After a successful deploy of a changed site, the tag job pushes the annotated tag site-YYYY-MM-DD-<7-char sha> (UTC date of
 # the commit), whose message lists the subjects of the commits since the previous tag that touched site inputs. One tag per
-# real site change, none for a failed deploy or for a dispatch that redeploys unchanged content. Runs are serialized by the
-# concurrency group, so the previous run's tag exists before the next run looks for its baseline.
+# real site change, none for a failed deploy or for a dispatch that redeploys unchanged content. Each tag also gets a GitHub
+# Release with the same notes (created only when none exists, so a re-run after a failed release step heals). Runs are
+# serialized by the concurrency group, so the previous run's tag exists before the next run looks for its baseline.
 name: Deploy web to GitHub Pages
 on:
   workflow_run:
@@ -111,25 +112,29 @@ jobs:
       - env:
           SHA: ${{ needs.changes.outputs.sha }}
           BASELINE: ${{ needs.changes.outputs.baseline }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="site-$(TZ=UTC git show -s --format=%cd --date=format-local:%F "$SHA")-$(git rev-parse --short=7 "$SHA")"
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-            echo "$tag already exists; nothing to tag"
-            exit 0
+            echo "$tag already exists; only the release is checked"
+            # The tag is already fetched (fetch-depth 0); reuse its annotation as the release notes.
+            git tag -l --format='%(contents)' "$tag" > "$RUNNER_TEMP/tag-message.txt"
+          else
+            {
+              echo "Site release $tag"
+              echo
+              if [ -z "$BASELINE" ]; then
+                echo "First site release."
+              else
+                for commit in $(git rev-list --no-merges --reverse "$BASELINE..$SHA"); do
+                  touched=$(git -c core.quotepath=off diff-tree --root -r --no-commit-id --name-only --no-renames "$commit" | node scripts/site-inputs.mjs)
+                  if [ "$touched" = "true" ]; then git log -1 --format='- %s' "$commit"; fi
+                done
+              fi
+            } > "$RUNNER_TEMP/tag-message.txt"
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              tag -a "$tag" -F "$RUNNER_TEMP/tag-message.txt" "$SHA"
+            git push origin "refs/tags/$tag"
           fi
-          {
-            echo "Site release $tag"
-            echo
-            if [ -z "$BASELINE" ]; then
-              echo "First site release."
-            else
-              for commit in $(git rev-list --no-merges --reverse "$BASELINE..$SHA"); do
-                touched=$(git -c core.quotepath=off diff-tree --root -r --no-commit-id --name-only --no-renames "$commit" | node scripts/site-inputs.mjs)
-                if [ "$touched" = "true" ]; then git log -1 --format='- %s' "$commit"; fi
-              done
-            fi
-          } > "$RUNNER_TEMP/tag-message.txt"
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            tag -a "$tag" -F "$RUNNER_TEMP/tag-message.txt" "$SHA"
-          git push origin "refs/tags/$tag"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --verify-tag --title "Site release $tag" --notes-file "$RUNNER_TEMP/tag-message.txt"

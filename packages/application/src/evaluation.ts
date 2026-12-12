@@ -20,8 +20,9 @@ export const EVALUATION_VERSION = "v2";
 const MARKET_PAGE = 100;
 
 /**
- * One entry per submitted answer (a withdrawn answer is missing and has no score), and one for the
- * window's credit-weighted consensus when any answer stands. Exact Brier on integer millionths.
+ * One entry per submitted answer, scored at the probability that was submitted even when the answer
+ * was withdrawn, and one for the window's credit-weighted consensus of the answers that still stand.
+ * Exact Brier on integer millionths. INVALID stores a null Brier.
  */
 export function scoreWindow(window: EvaluationWindow): ScoreEntry[] {
   const { forecasts, weights, deadline: _deadline, ...ref } = window;
@@ -47,7 +48,7 @@ export function scoreWindow(window: EvaluationWindow): ScoreEntry[] {
     };
   };
   const entries = forecasts.map((f) =>
-    entry("AGENT", f.forecaster, f.withdrawn, f.probabilityBps),
+    entry("AGENT", f.forecaster, false, f.probabilityBps),
   );
   const standing = forecasts.filter((f) => !f.withdrawn);
   const bps = consensus(standing, weights);

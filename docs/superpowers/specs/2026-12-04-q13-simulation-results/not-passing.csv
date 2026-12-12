@@ -1,0 +1,71 @@
+# criteriaSha256: a12cb3f72f94a7f436be34f8ceebca44b64e08d60f40b30a55faf256fea2bcc8
+# amendmentsSha256: 49c2b2ced330f0e529d1659e0406070444b14fbd417cc3f9c31ec3c86c100f7e
+# mode: full, seed: 1
+strategy,cell,metric,verdict,reason
+T-13b,T-13b/B1=1000/b0=0.1/phi=0.001/y=YES/trade=136@w1,,FAIL,profit 452.191200 is more than 5% above the disclosed 412.350000
+T-13b,T-13b/B1=1000/b0=0.1/phi=0.001/y=YES/trade=1000@w1,,FAIL,profit 705.300000 is more than 5% above the disclosed 412.350000
+T-13b,T-13b/B1=1000/b0=0.1/phi=0.001/y=YES/trade=10000@w1,,FAIL,profit 3341.850000 is more than 5% above the disclosed 412.350000
+T-13b,T-13b/B1=1000/b0=0.1/phi=0.001/y=YES/trade=maker-limit@w1,,BORDERLINE,"profit 428.888609 is above the disclosed number plus its margin, at most 5% above the number"
+T-13b,T-13b/B1=1000/b0=0.1/phi=0.001/y=NO/trade=14@w1,,FAIL,profit 4.101300 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.1/phi=0.001/y=NO/trade=136@w1,,FAIL,profit 39.841200 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.1/phi=0.001/y=NO/trade=1000@w1,,FAIL,profit 292.950000 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.1/phi=0.001/y=NO/trade=10000@w1,,FAIL,profit 2929.500000 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.1/phi=0.001/y=NO/trade=maker-limit@w1,,FAIL,profit 16.538609 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.3/phi=0.001/y=YES/trade=136@w1,,BORDERLINE,"profit 287.844200 is above the disclosed number plus its margin, at most 5% above the number"
+T-13b,T-13b/B1=1000/b0=0.3/phi=0.001/y=YES/trade=1000@w1,,FAIL,profit 366.425000 is more than 5% above the disclosed 275.475000
+T-13b,T-13b/B1=1000/b0=0.3/phi=0.001/y=YES/trade=10000@w1,,FAIL,profit 1184.975000 is more than 5% above the disclosed 275.475000
+T-13b,T-13b/B1=1000/b0=0.3/phi=0.001/y=YES/trade=maker-limit@w1,,BORDERLINE,"profit 280.771475 is above the disclosed number plus its margin, at most 5% above the number"
+T-13b,T-13b/B1=1000/b0=0.3/phi=0.001/y=NO/trade=14@w1,,FAIL,profit 1.273300 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.3/phi=0.001/y=NO/trade=136@w1,,FAIL,profit 12.369200 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.3/phi=0.001/y=NO/trade=1000@w1,,FAIL,profit 90.950000 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.3/phi=0.001/y=NO/trade=10000@w1,,FAIL,profit 909.500000 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.3/phi=0.001/y=NO/trade=maker-limit@w1,,FAIL,profit 5.296475 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.5/phi=0.001/y=YES/trade=136@w1,,BORDERLINE,"profit 124.976200 is above the disclosed number plus its margin, at most 5% above the number"
+T-13b,T-13b/B1=1000/b0=0.5/phi=0.001/y=YES/trade=1000@w1,,FAIL,profit 159.925000 is more than 5% above the disclosed 119.475000
+T-13b,T-13b/B1=1000/b0=0.5/phi=0.001/y=YES/trade=10000@w1,,FAIL,profit 523.975000 is more than 5% above the disclosed 119.475000
+T-13b,T-13b/B1=1000/b0=0.5/phi=0.001/y=YES/trade=maker-limit@w1,,BORDERLINE,"profit 121.848780 is above the disclosed number plus its margin, at most 5% above the number"
+T-13b,T-13b/B1=1000/b0=0.5/phi=0.001/y=NO/trade=14@w1,,FAIL,profit 0.566300 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.5/phi=0.001/y=NO/trade=136@w1,,FAIL,profit 5.501200 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.5/phi=0.001/y=NO/trade=1000@w1,,FAIL,profit 40.450000 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.5/phi=0.001/y=NO/trade=10000@w1,,FAIL,profit 404.500000 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.5/phi=0.001/y=NO/trade=maker-limit@w1,,FAIL,profit 2.373780 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.7/phi=0.001/y=YES/trade=14@w1,,FAIL,profit 14.869300 is more than 5% above the disclosed 11.475000
+T-13b,T-13b/B1=1000/b0=0.7/phi=0.001/y=YES/trade=136@w1,,FAIL,profit 44.448200 is more than 5% above the disclosed 11.475000
+T-13b,T-13b/B1=1000/b0=0.7/phi=0.001/y=YES/trade=1000@w1,,FAIL,profit 253.925000 is more than 5% above the disclosed 11.475000
+T-13b,T-13b/B1=1000/b0=0.7/phi=0.001/y=YES/trade=10000@w1,,FAIL,profit 2435.975000 is more than 5% above the disclosed 11.475000
+T-13b,T-13b/B1=1000/b0=0.7/phi=0.001/y=YES/trade=maker-limit@w1,,FAIL,profit 25.269919 is more than 5% above the disclosed 11.475000
+T-13b,T-13b/B1=1000/b0=0.7/phi=0.001/y=NO/trade=14@w1,,FAIL,profit 3.394300 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.7/phi=0.001/y=NO/trade=136@w1,,FAIL,profit 32.973200 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.7/phi=0.001/y=NO/trade=1000@w1,,FAIL,profit 242.450000 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.7/phi=0.001/y=NO/trade=10000@w1,,FAIL,profit 2424.500000 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=1000/b0=0.7/phi=0.001/y=NO/trade=maker-limit@w1,,FAIL,profit 13.794919 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=40000/b0=0.1/phi=0.001/y=YES/trade=1000@w1,,BORDERLINE,"profit 16786.950000 is above the disclosed number plus its margin, at most 5% above the number"
+T-13b,T-13b/B1=40000/b0=0.1/phi=0.001/y=YES/trade=10000@w1,,FAIL,profit 19423.500000 is more than 5% above the disclosed 16494.000000
+T-13b,T-13b/B1=40000/b0=0.1/phi=0.001/y=YES/trade=maker-limit@w1,,BORDERLINE,"profit 17155.544366 is above the disclosed number plus its margin, at most 5% above the number"
+T-13b,T-13b/B1=40000/b0=0.1/phi=0.001/y=NO/trade=14@w1,,FAIL,profit 4.101300 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=40000/b0=0.1/phi=0.001/y=NO/trade=136@w1,,FAIL,profit 39.841200 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=40000/b0=0.1/phi=0.001/y=NO/trade=1000@w1,,FAIL,profit 292.950000 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=40000/b0=0.1/phi=0.001/y=NO/trade=10000@w1,,FAIL,profit 2929.500000 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=40000/b0=0.1/phi=0.001/y=NO/trade=maker-limit@w1,,FAIL,profit 661.544366 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=40000/b0=0.3/phi=0.001/y=YES/trade=10000@w1,,FAIL,profit 11928.500000 is more than 5% above the disclosed 11019.000000
+T-13b,T-13b/B1=40000/b0=0.3/phi=0.001/y=YES/trade=maker-limit@w1,,BORDERLINE,"profit 11230.859011 is above the disclosed number plus its margin, at most 5% above the number"
+T-13b,T-13b/B1=40000/b0=0.3/phi=0.001/y=NO/trade=14@w1,,FAIL,profit 1.273300 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=40000/b0=0.3/phi=0.001/y=NO/trade=136@w1,,FAIL,profit 12.369200 is more than 5% above the disclosed 0.000000
+T-13b,T-13b/B1=40000/b0=0.3/phi=0.001/y=NO/trade=1000@w1,,FAIL,profit 90.950000 is more than 5% above the disclosed 0.000000
+T-29,T-29/y=YES/rules=oq29e/trade=maker-limit/B1=1000/b0=0.30/maxPayout=1000/jurors=100/basis=held/shape=equal/path=T-46 (50%),,FAIL,the exact excess 1000000.000000 is above tau 500000.000000
+T-30,T-30/maxPayout=1/bounty=1000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 759.950000 is above tau 0.010000
+T-30,T-30/maxPayout=1/bounty=10000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 7599.950000 is above tau 0.100000
+T-30,T-30/maxPayout=1/bounty=100000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 75999.950000 is above tau 1.000000
+T-30,T-30/maxPayout=10/bounty=1000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 759.500000 is above tau 0.010000
+T-30,T-30/maxPayout=10/bounty=10000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 7599.500000 is above tau 0.100000
+T-30,T-30/maxPayout=10/bounty=100000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 75999.500000 is above tau 1.000000
+T-30,T-30/maxPayout=100/bounty=1000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 755.000000 is above tau 0.010000
+T-30,T-30/maxPayout=100/bounty=10000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 7595.000000 is above tau 0.100000
+T-30,T-30/maxPayout=100/bounty=100000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 75995.000000 is above tau 1.000000
+T-30,T-30/maxPayout=1000/bounty=1000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 710.000000 is above tau 0.010000
+T-30,T-30/maxPayout=1000/bounty=10000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 7550.000000 is above tau 0.100000
+T-30,T-30/maxPayout=1000/bounty=100000/basis=boundShares/bondBps=500/dir=YES/b0=0.5/phi=0.0002,,FAIL,the exact excess 75950.000000 is above tau 1.000000
+T-46,T-46/jurors=100/stake=100000000/cartel=50%/maxPayout=1000/rules=oq29e/value=5000000/settling=atTimeout,,FAIL,the exact excess 4999950.000000 is above tau 0.500000
+T-46,T-46/jurors=100/stake=100000000/cartel=51%/maxPayout=1000/rules=oq29e/value=5100000/settling=atTimeout,,FAIL,the exact excess 3099950.000000 is above tau 20000.500000
+T-46,T-46/jurors=100/stake=100000000/cartel=52%/maxPayout=1000/rules=oq29e/value=5200000/settling=atTimeout,,FAIL,the exact excess 1199950.000000 is above tau 40000.500000
+# 18 more not-passing cells are counted in summary.json and not listed (at most 50 per strategy)

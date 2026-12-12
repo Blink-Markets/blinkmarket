@@ -1,8 +1,9 @@
-import { formatUtc, type ForecastWindow } from "../../content/sample-markets";
+import { formatUtc } from "../../content/sample-markets";
+import type { WindowView } from "../../content/market-view";
 import styles from "./EvidenceChanges.module.css";
 
 type Props = {
-  windows: readonly ForecastWindow[];
+  windows: readonly WindowView[];
   /** True when the values are sample data. */
   sample?: boolean;
 };
@@ -16,10 +17,11 @@ const pct = (v: number) => `${v.toFixed(1)}%`;
 
 // Reads only the changes that forecasters reported (status CHANGED). A first check is counted apart and
 // never shown as a change. The static site cannot check a snapshot, so a hash is shown as text and nothing
-// here links to one.
+// here links to one. A field a change does not have (a change read from the API has no summary, moves or
+// snapshot) gets no line; only a null snapshot says that none was archived.
 export function EvidenceChanges({ windows, sample = false }: Props) {
   const changes = windows
-    .flatMap((w) => w.changes.map((c) => ({ ...c, window: w.date })))
+    .flatMap((w) => w.changes.map((c) => ({ ...c, window: w.date, windowKey: w.key })))
     .sort((a, b) => (a.observedAt < b.observedAt ? 1 : a.observedAt > b.observedAt ? -1 : a.source < b.source ? -1 : 1));
   const firstChecked = windows.filter((w) => w.firstChecked > 0);
   return (
@@ -35,21 +37,25 @@ export function EvidenceChanges({ windows, sample = false }: Props) {
           {changes.map((c) => {
             const { host, path } = sourceParts(c.source);
             return (
-              <li key={`${c.window}-${c.source}`} className={styles.item} data-testid="change" data-observed={c.observedAt}>
+              <li key={`${c.windowKey}-${c.source}`} className={styles.item} data-testid="change" data-observed={c.observedAt}>
                 <b>{host}</b>
                 <span className={styles.path}>{path}</span>
                 <span className={styles.meta}>
                   Window {c.window} · changed between {formatUtc(c.since)} and {formatUtc(c.observedAt)} (reported)
                 </span>
-                <span className={styles.summary}>{c.summary}</span>
-                <span className={styles.moves}>
-                  {c.moves.map((mv) => (
-                    <span key={mv.agent}>{mv.agent}: {pct(mv.from)} to {pct(mv.to)}</span>
-                  ))}
-                </span>
-                <span className={styles.hash}>
-                  {c.snapshot === null ? "Snapshot not available" : `Snapshot hash ${c.snapshot}${sample ? " (sample)" : ""}`}
-                </span>
+                {c.summary !== undefined && <span className={styles.summary}>{c.summary}</span>}
+                {c.moves !== undefined && (
+                  <span className={styles.moves}>
+                    {c.moves.map((mv) => (
+                      <span key={mv.agent}>{mv.agent}: {pct(mv.from)} to {pct(mv.to)}</span>
+                    ))}
+                  </span>
+                )}
+                {c.snapshot !== undefined && (
+                  <span className={styles.hash}>
+                    {c.snapshot === null ? "Snapshot not available" : `Snapshot hash ${c.snapshot}${sample ? " (sample)" : ""}`}
+                  </span>
+                )}
               </li>
             );
           })}

@@ -154,6 +154,8 @@ readiness.
 
 ## Restore drills
 
+The two steps below are the removed v0.1 harness. Current `pnpm alpha:local` calls `rebuildChainProjection` with `verify: true` from `tests/alpha/local-alpha.test.ts`. It does not run `scripts/rebuild-chain-index.ts`. `pnpm drill:restore <deploymentId>` accepts no `--verify` flag.
+
 1. Run the real `chain:rebuild --verify` implementation on canonical stored events
    through `scripts/rebuild-chain-index.ts`; require no differences and identical
    complete projections afterward.

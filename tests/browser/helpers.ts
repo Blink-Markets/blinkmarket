@@ -6,9 +6,12 @@ import type { Page } from "@playwright/test";
  */
 export const BASE_PATH = new URL(process.env["PW_BASE_URL"] ?? "http://127.0.0.1/").pathname.replace(/\/$/, "");
 
+/** True when the suite runs against the static export, which sets trailingSlash; `next start` renders no trailing slash. */
+const IS_EXPORT = process.env["PW_BASE_URL"] !== undefined;
+
 /** The URL the app renders for a root-relative path: base path prefix, plus the export's trailing slash on page paths. */
 export function href(path: string): string {
-  const slash = BASE_PATH && !/\.[^/]+$/.test(path) ? "/" : "";
+  const slash = IS_EXPORT && !path.endsWith("/") && !/\.[^/]+$/.test(path) ? "/" : "";
   return `${BASE_PATH}${path}${slash}`;
 }
 

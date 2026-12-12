@@ -57,6 +57,28 @@ export interface ForecasterStats {
   /** Exact decimal sum of the Briers of those n answers; null when there are none. */
   brierSum: string | null;
 }
+/**
+ * What a reader needs of the answers of one closed deadline (the closed windows that share a
+ * scheduledAt: a daily and a pre-close window): how many standing answers carry a note and how
+ * many do not, and the first few notes' hashes.
+ */
+export interface ClosedAnswerRows {
+  /** Standing (not withdrawn) answers whose contentHash is the zero hash: no note to read. */
+  withoutContent: number;
+  /** Standing answers with a contentHash, whether or not their notes were listed. */
+  withContent: number;
+  /**
+   * The first `notesPerDeadline` standing answers with content, pooled across the deadline's
+   * windows: the answers of the first window in submission-id order, then those of the second.
+   */
+  notes: {
+    forecaster: string;
+    contentHash: string;
+    receivedAt: Date;
+    /** The window's horizon in the signed struct: DAILY = 0, PRE_CLOSE = 1. */
+    horizon: 0 | 1;
+  }[];
+}
 export interface WindowCursor {
   scheduledAt: Date;
   horizonType: HorizonType;
@@ -74,6 +96,22 @@ export interface ForecastStore {
     limit: number,
     after: WindowCursor | null,
   ): Promise<ForecastWindow[]>;
+  /**
+   * The newest `limit` windows whose deadline has passed (by the database clock), newest first:
+   * (scheduledAt, horizon) descending, so a pre-close window comes before the daily one of its
+   * deadline. One query; a deadline holds at most two windows.
+   */
+  latestClosedWindows(marketId: string, limit: number): Promise<ForecastWindow[]>;
+  /**
+   * For each group of closed window ids (one deadline, in the order a reader lists them), the
+   * counts of standing answers with and without content and the first `notesPerDeadline` with
+   * content, pooled across the group, in one query. The result has one entry per group, in order.
+   * A window that has not closed, or that belongs to another deployment, counts as having no answers.
+   */
+  closedAnswerRows(
+    groups: readonly (readonly string[])[],
+    notesPerDeadline: number,
+  ): Promise<ClosedAnswerRows[]>;
   windowById(id: string): Promise<ForecastWindow | null>;
   windowFor(
     marketId: string,

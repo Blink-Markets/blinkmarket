@@ -28,6 +28,12 @@
 //
 // Grid: K from 1 to 10^4, windows 1 to 18. The tests run a subset (a 10^4-identity cell plays 10^4 x windows commits under the
 // invariant checker); the whole grid is the report's.
+//
+// The invariants are checked after every step, as in every strategy, but with the checker that gives a step what it touched
+// (`checker: "incremental"`): the reference checker reads every commit and every balance on every step, so a cell of K x windows
+// commits costs about (K x windows)^2 and the registered grid would take weeks. The two checkers assert the same properties and report a
+// violation the same way (tests/mechanism-model-incremental.test.ts); `options.checker = "full"` runs this file's cells under the
+// reference.
 
 import { Rational, BOUNTY_ERROR_NAMES, type Outcome } from "../../../packages/mechanism-model/src/index.ts";
 import { Q13_PARAMS, type Expectation } from "../scenarios.ts";
@@ -87,7 +93,7 @@ export interface Run48 {
 const OK: Expectation = { kind: "ok" };
 const ANY: Expectation = { kind: "either", names: BOUNTY_ERROR_NAMES };
 
-export function run(cell: Cell, outcome: Outcome = "YES"): Run48 {
+export function run(cell: Cell, outcome: Outcome = "YES", options: { readonly checker?: "full" | "incremental" } = {}): Run48 {
   if (cell.identities < 1 || cell.windows < 1) throw new RangeError("T-48 needs at least one identity and one window");
   const params = { ...Q13_PARAMS, minCommitDeposit: minCommitDepositOf(cell.minCommitDeposit) };
   const arena = new Arena({
@@ -96,6 +102,7 @@ export function run(cell: Cell, outcome: Outcome = "YES"): Run48 {
     allowances: equalStepAllowances(toUnits(cell.firstAllowance), cell.windows),
     identities: cell.identities,
     params,
+    checker: options.checker ?? "incremental",
   });
   const ids = Array.from({ length: cell.identities }, (_, i) => i);
   for (let t = 1; t <= cell.windows; t++) {

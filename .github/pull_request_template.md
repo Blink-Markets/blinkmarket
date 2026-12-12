@@ -17,7 +17,7 @@
 
 ## Verification
 
-<!-- The commands you ran for the areas above (see "Definition of done" in AGENTS.md),
+<!-- The commands `pnpm verify:plan` lists for your change,
 with their results. List every command that could not run here, and why; CI covers it. -->
 
 | Command | Result |

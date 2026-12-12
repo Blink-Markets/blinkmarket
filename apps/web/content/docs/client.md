@@ -56,7 +56,7 @@ Before it throws, the client retries an answer whose `retryable` is `true`: up t
 
 ## Which methods does it have?
 
-The client has 36 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idempotency-Key`: `submitForecast` accepts your own as its last argument, and otherwise the client chooses a fresh UUID once per call and repeats it on retries. The other POSTs take no key, so the client repeats one only when the server marked its answer `retryable`. `input` is validated against the endpoint's request schema before sending. The operations and who may call them are in the [API reference](/docs/api).
+The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idempotency-Key`: `submitForecast` accepts your own as its last argument, and otherwise the client chooses a fresh UUID once per call and repeats it on retries. The other POSTs take no key, so the client repeats one only when the server marked its answer `retryable`. `input` is validated against the endpoint's request schema before sending. The operations and who may call them are in the [API reference](/docs/api).
 
 ### Identity and config
 
@@ -104,12 +104,14 @@ The client has 36 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 | `getForecastWindow({ windowId })` | `GET /v1/forecast-windows/{id}` | Root, sorted leaves and `BlinkAnchor` record; empty until the deadline |
 | `getForecastProof({ windowId }, leaf)` | `GET /v1/forecast-windows/{id}/proof` | The sibling path for OpenZeppelin `MerkleProof.verify` |
 | `getConsensus({ marketId }, page?)` | `GET /v1/markets/{id}/consensus` | The credit-weighted consensus of closed windows |
+| `getFreshness({ marketId }, query?)` | `GET /v1/markets/{id}/freshness` | Public. How fresh a market is as the server reduces it: the latest `windows` closed windows (1 to 60, default 30), oldest first, each with its answer counts, consensus (`consensusBps`) and the sources forecasters reported as changed; see "Reading how fresh a market is" below |
+| `getFreshnessBatch(marketIds, query?)` | `GET /v1/markets/freshness` | Public. The freshness level of 1 to 20 distinct markets in one call, in the order asked; `windows` is 4 (default) or 10. An item is `{ marketId, freshness, consensusBps }` or `{ marketId, error }` with `NOT_FOUND` or `UNAVAILABLE`, so one market never fails the call |
 | `listForecasters(page?)` | `GET /v1/forecasters` | Sorted by weight |
 | `getForecaster({ address })` | `GET /v1/forecasters/{address}` | One forecaster's record |
 
 ### Reading how fresh a market is
 
-`getMarketFreshness(client, marketId, options?)` is a function that takes a client, not a method of it, so it is not in the table above and does not change the method count. It composes the public routes `listForecastWindows`, `getConsensus`, `listForecasts` and `getContent` (and `getDeployment`, for the generation's `BlinkMarkets`) into one summary, and needs no API key.
+The platform can reduce the notes for you: `getFreshness` and `getFreshnessBatch` (in the table above) read the result from the API in one request, and a reader then trusts the API's reducer. `getFreshness` returns the same summary as `getMarketFreshness`, unless the server's read bound is reached: it reads at most 20 notes per deadline and a bounded number of note bytes, and counts the rest as unfetched. `getFreshnessBatch` returns only the level and the consensus of each market, with no windows and no evidence. See the [API reference](/docs/api) for the evidence cap, caching and limits. `getMarketFreshness(client, marketId, options?)` is a function that takes a client, not a method of it, so it is not in the table and does not change the method count. It is the reference for a reader who does not want to trust the API's reducer: it composes the public routes `listForecastWindows`, `getConsensus`, `listForecasts` and `getContent` (and `getDeployment`, for the generation's `BlinkMarkets`) into one summary, reducing the notes itself with the same `summarizeWindow` and `computeFreshness`, so it can be run without trusting the server's reducer, and it needs no API key.
 
 ```ts
 import { createBlinkClient, getMarketFreshness } from "@blink/client";

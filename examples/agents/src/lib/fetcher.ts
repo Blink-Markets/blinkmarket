@@ -559,10 +559,11 @@ function charsetOf(contentType: string): string | undefined {
 }
 
 /**
- * Reads a URL over https and nothing else. Exported for operators who embed the agent code; the
- * reference process does not build it (see `fixtureFetcher`). Read the header of this file first:
- * it says what the resolver does and does not read, that no proxy is used, and what a source can
- * learn about the operator.
+ * Reads a URL over https and nothing else. Operators who embed the agent code can pass it with
+ * options; the reference process builds it with no options only when `BLINK_SOURCE_FETCHER=https`
+ * (see `fixtureFetcher` for the default). Read the header of this file first: it says what the
+ * resolver does and does not read, that no proxy is used, and what a source can learn about the
+ * operator.
  *
  * - Before any lookup it refuses a scheme other than https, userinfo, a port other than 443 and an
  *   IP-address host.
@@ -722,10 +723,11 @@ const MAX_FIXTURE_BYTES = 4 * MIB;
 
 /**
  * Serves the source files that the world file names, for the URL each is listed under, and nothing
- * else: any other URL is `NOT_IN_WORLD`. This is what the reference agent process uses, so a test, a
- * drill or a demo reads the same bytes every time and never touches the network. A file is served
- * only if, after links are resolved, it lies inside the world directory, and only up to 4 MiB. The
- * files have no revision to compare, so the validators are not honoured: every answer is a full `200`.
+ * else: any other URL is `NOT_IN_WORLD`. This is what the reference agent process uses by default
+ * (`BLINK_SOURCE_FETCHER` unset or `fixture`), so tests, the drill and demos read the same bytes
+ * every time and stay off the network. A file is served only if, after links are resolved, it lies
+ * inside the world directory, and only up to 4 MiB. The files have no revision to compare, so the
+ * validators are not honoured: every answer is a full `200`.
  */
 export function fixtureFetcher(world: World): SourceFetcher {
   const files = new Map<string, string>();

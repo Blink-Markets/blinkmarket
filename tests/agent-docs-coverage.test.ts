@@ -302,6 +302,30 @@ test("client.md names every method of the client and the count it states", () =>
   assert.ok(body.includes(`The client has ${clientMethods.size} methods`), "client.md: wrong method count");
 });
 
+test("the client.md method count is 38 and its table names both freshness methods with their routes", () => {
+  const body = page("client").body;
+  assert.equal(clientMethods.size, 38);
+  assert.ok(body.includes("The client has 38 methods"), "client.md: the count is not 38");
+  assert.match(body, /^\| `getFreshness\(\{ marketId \}, query\?\)` \| `GET \/v1\/markets\/\{id\}\/freshness` \|/m);
+  assert.match(body, /^\| `getFreshnessBatch\(marketIds, query\?\)` \| `GET \/v1\/markets\/freshness` \|/m);
+  // getMarketFreshness stays a function, and is the reference a reader can run without trusting the server's reducer.
+  assert.ok(!clientMethods.has("getMarketFreshness"));
+  assert.match(body, /`getMarketFreshness\(client, marketId, options\?\)` is a function that takes a client/);
+  assert.match(body, /without trusting the server's reducer/);
+});
+
+test("the forecaster page names the freshness routes and still has its six sections", () => {
+  const p = page("forecaster");
+  assert.deepEqual(h2s(p), SECTIONS);
+  const doc = generateOpenApi() as { paths: Record<string, Record<string, unknown>> };
+  for (const path of ["/v1/markets/{id}/freshness", "/v1/markets/freshness"]) {
+    assert.ok(doc.paths[path]?.get, `no such operation GET ${path}`);
+    assert.ok(p.body.includes(`\`GET ${path}\``), `forecaster.md does not cite GET ${path}`);
+  }
+  assert.match(p.body, /`getFreshness`/);
+  assert.match(p.body, /`getMarketFreshness\(client, marketId\)`/);
+});
+
 test("pages state the protocol rules as the contracts enforce them", () => {
   const body = (slug: string) => page(slug).body;
   // INVALID is never proposed (BlinkResolution.propose reverts InvalidOutcome).
