@@ -149,3 +149,59 @@ test("living status docs name the deployed generation", () => {
   assert.doesNotMatch(read("contracts/README.md"), /alpha-2/);
   assert.match(read("docs/DEVELOPMENT.md"), /deployments\/ +release manifest template and the recorded p2-alpha-1 manifest/);
 });
+
+test("OPERATIONS.md names API_CORS_ORIGINS and the freshness routes", () => {
+  const text = read("docs/OPERATIONS.md");
+  assert.match(text, /API_CORS_ORIGINS/);
+  assert.match(text, /API_PUBLIC_READ_LIMIT/);
+  assert.ok(text.includes("/v1/markets/<market id>/freshness"), "OPERATIONS.md: no single freshness route");
+  assert.ok(text.includes("/v1/markets/freshness"), "OPERATIONS.md: no batch freshness route");
+  // The web row no longer says the site is cut off from the backend.
+  assert.doesNotMatch(text, /does not connect to the backend/);
+  assert.match(text, /^\| Web \| .*public API.*\| None \|$/m);
+  // The checklist and its three parts.
+  assert.match(text, /^## CORS, caching and the freshness routes$/m);
+  assert.match(text, /^### A\. Configuration/m);
+  assert.match(text, /^### B\. Checks from outside the host/m);
+  assert.match(text, /^### C\. Report/m);
+  // The expected headers are named, and no edge cache rule is added for the API routes.
+  for (const header of [
+    "access-control-allow-origin",
+    "access-control-expose-headers",
+    "access-control-max-age",
+    "vary: Origin",
+    "cache-control: public, max-age=60",
+    "cf-cache-status: DYNAMIC",
+  ])
+    assert.ok(text.includes(header), `OPERATIONS.md: the checklist does not name ${header}`);
+  assert.match(text, /no cache rule/i);
+  // Nothing in it is a secret, a host path or a machine detail.
+  assert.doesNotMatch(text, /(^|[\s`(="'])\/(home|data|root|tmp|Users|var|opt|etc)\//m);
+  assert.doesNotMatch(text, /0x[0-9a-fA-F]{64}/);
+  assert.doesNotMatch(text, /\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+});
+
+test("the docs no longer say the site makes no API calls or that the API is not deployed", () => {
+  assert.doesNotMatch(read("docs/ARCHITECTURE_GUIDE.md"), /does not show live API market data/);
+  const domain = read("docs/DOMAIN.md");
+  assert.doesNotMatch(domain, /\| Not deployed\./);
+  assert.match(domain, /\| API \| `https:\/\/api\.blinkmarket\.xyz\/`/);
+  assert.match(domain, /API_CORS_ORIGINS/);
+  const d1 = read("docs/D1_EVENT_DRIVEN_FORECASTING.md");
+  assert.doesNotMatch(d1, /makes no API calls/);
+  assert.doesNotMatch(d1, /the website shows freshness for labelled sample markets only/);
+  assert.match(d1, /^## Live data$/m);
+  assert.match(d1, /OQ9 and OQ10 were revised on 2026-12-08/);
+  assert.doesNotMatch(d1, /delivered by the live-freshness stage/);
+  assert.doesNotMatch(d1, /Real markets were added/);
+  const m4 = read("docs/M4_WEB_SHOWCASE_DELIVERY.md");
+  assert.match(m4, /Updated 2026-12-12/);
+  assert.match(m4, /DOMAIN\.md/);
+  const earlier = read("docs/superpowers/plans/2026-11-23-direction-1-event-driven-forecasting.md");
+  assert.equal(
+    earlier.match(/Revised 2026-12-08: see the \[live-freshness plan\]/g)?.length,
+    3,
+    "OQ9, OQ10 and Out of scope each carry the revision line",
+  );
+  assert.match(read("docs/AWS_DEPLOYMENT_PLAN.md"), /freshness routes[^.]*no cache rule/i);
+});

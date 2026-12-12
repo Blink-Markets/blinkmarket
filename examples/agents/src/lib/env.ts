@@ -16,7 +16,14 @@ import type { Log } from "./log.ts";
 import { createLogger } from "./log.ts";
 import type { SourceFetcher } from "./fetcher.ts";
 import type { Model } from "./model.ts";
-import { loadState, saveState, type AgentState } from "./state.ts";
+import {
+  DEFAULT_LOG_BLOCK_RANGE,
+  DEFAULT_LOG_CHUNKS_PER_TICK,
+  MAX_LOG_BLOCK_RANGE,
+  MAX_LOG_CHUNKS_PER_TICK,
+  initChainState,
+} from "./events.ts";
+import { loadStateFile, saveState, type AgentState } from "./state.ts";
 
 export const CHAIN_ID = 84532;
 export const ROLE_NAMES = [
@@ -81,6 +88,23 @@ export type AgentEnv = {
    * this (or once the stream has ended). Set by `loadAgentEnv` only when the variable is; `createContext` then uses `DEFAULT_JUROR_MIN_CLAIM_MICROS`.
    */
   jurorMinClaimMicros?: bigint;
+  /**
+   * BLINK_LOG_BLOCK_RANGE: the most blocks one event read asks the node for, a plain integer from 1
+   * to 100000. Set by `loadAgentEnv` only when the variable is; `createContext` then uses
+   * `DEFAULT_LOG_BLOCK_RANGE` (200, what the public Base Sepolia endpoint allows).
+   */
+  logBlockRange?: number;
+  /**
+   * BLINK_LOG_CHUNKS_PER_TICK: the most chunks of that size one role tick reads, a plain integer
+   * from 1 to 1000. Set only when the variable is; `createContext` then uses `DEFAULT_LOG_CHUNKS_PER_TICK` (20).
+   */
+  logChunksPerTick?: number;
+  /**
+   * BLINK_LOG_FROM_BLOCK: the block the event reads of a state that has none yet start at, a plain
+   * integer. Only a state with no origin (a new one, or one written by an earlier version) reads it.
+   * Set only when the variable is.
+   */
+  logFromBlock?: number;
 };
 
 export type BlinkClient = ReturnType<typeof createBlinkClient>;
@@ -108,6 +132,10 @@ export type AgentContext = {
   heartbeatSeconds: number;
   /** The juror's claim threshold, in micro-bUSD (see `AgentEnv.jurorMinClaimMicros`); `DEFAULT_JUROR_MIN_CLAIM_MICROS` when absent. */
   jurorMinClaimMicros?: bigint;
+  /** The most blocks one event read asks for (see `AgentEnv.logBlockRange`); `DEFAULT_LOG_BLOCK_RANGE` when absent. */
+  logBlockRange?: number;
+  /** The most chunks one role tick reads (see `AgentEnv.logChunksPerTick`); `DEFAULT_LOG_CHUNKS_PER_TICK` when absent. */
+  logChunksPerTick?: number;
   /** Where the state file lives; the forecaster keeps its archived source bytes beside it. */
   stateDir: string;
   state: StateHandle;
@@ -146,7 +174,9 @@ export function rpcUrlSecrets(rpcUrl: string): string[] {
  * `BLINK_RPC_ALLOW_REMOTE` is exactly `1` or unset, and the optional `BLINK_AGENT_TICK_MS` is a
  * plain integer from 500 to 3600000, and the optional `BLINK_JUROR_MIN_CLAIM_BUSD` a plain decimal
  * above zero with at most six fraction digits, and the optional `BLINK_SOURCE_FETCHER` exactly
- * `fixture` (the default) or `https`), and `WRONG_CHAIN` unless the node's
+ * `fixture` (the default) or `https`, and the optional `BLINK_LOG_BLOCK_RANGE` a plain integer from 1
+ * to 100000, `BLINK_LOG_CHUNKS_PER_TICK` one from 1 to 1000 and `BLINK_LOG_FROM_BLOCK` a plain
+ * integer of at most 15 digits), and `WRONG_CHAIN` unless the node's
  * `eth_chainId` is 84532.
  *
  * Transactions are signed in this process, so the key never leaves it: the RPC node receives only
@@ -191,6 +221,9 @@ export async function loadAgentEnv(
     tickMs = /^\d{1,15}$/.test(tickRaw) ? Number(tickRaw) : Number.NaN;
     if (!Number.isSafeInteger(tickMs) || tickMs < MIN_TICK_MS || tickMs > MAX_TICK_MS) throw new Error("INVALID_ENV:BLINK_AGENT_TICK_MS");
   }
+  const logBlockRange = plainInteger(env, "BLINK_LOG_BLOCK_RANGE", 1, MAX_LOG_BLOCK_RANGE);
+  const logChunksPerTick = plainInteger(env, "BLINK_LOG_CHUNKS_PER_TICK", 1, MAX_LOG_CHUNKS_PER_TICK);
+  const logFromBlock = plainInteger(env, "BLINK_LOG_FROM_BLOCK", 0, Number.MAX_SAFE_INTEGER);
   const minClaimRaw = env["BLINK_JUROR_MIN_CLAIM_BUSD"]?.trim();
   let jurorMinClaimMicros: bigint | undefined;
   if (minClaimRaw) {
@@ -238,7 +271,19 @@ export async function loadAgentEnv(
     sourceFetcher,
     ...(tickMs === undefined ? {} : { tickMs }),
     ...(jurorMinClaimMicros === undefined ? {} : { jurorMinClaimMicros }),
+    ...(logBlockRange === undefined ? {} : { logBlockRange }),
+    ...(logChunksPerTick === undefined ? {} : { logChunksPerTick }),
+    ...(logFromBlock === undefined ? {} : { logFromBlock }),
   };
+}
+
+/** An optional variable that is a plain integer from `min` to `max` (digits only: no sign, fraction, exponent or hex); empty counts as unset. */
+function plainInteger(env: Record<string, string | undefined>, name: string, min: number, max: number): number | undefined {
+  const raw = env[name]?.trim();
+  if (!raw) return undefined;
+  const value = /^\d{1,15}$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error(`INVALID_ENV:${name}`);
+  return value;
 }
 
 /**
@@ -254,6 +299,8 @@ export async function createContext(
     fetcher: SourceFetcher;
     heartbeatSeconds?: number;
     jurorMinClaimMicros?: bigint;
+    logBlockRange?: number;
+    logChunksPerTick?: number;
     log?: Log;
     pollingIntervalMs?: number;
   },
@@ -272,18 +319,29 @@ export async function createContext(
   const client = createBlinkClient(env.apiUrl);
   const { deployment } = await client.getDeployment();
   if (deployment.chainId !== CHAIN_ID) throw new Error("DEPLOYMENT_CHAIN_MISMATCH");
-  const data = await loadState(env.stateDir);
+  const { state: data, existed } = await loadStateFile(env.stateDir);
+  const publicClient = createPublicClient({
+    chain,
+    transport: http(env.rpcUrl, { retryCount: 0 }),
+    pollingInterval: options.pollingIntervalMs ?? 1000,
+    cacheTime: 0,
+  });
+  // The block the event reads of this state start at (see lib/events.ts), recorded before anything is sent.
+  await initChainState({
+    data,
+    existed,
+    publicClient,
+    address: account.address,
+    startBlock: Number(deployment.startBlock),
+    fromBlock: env.logFromBlock,
+    save: () => saveState(env.stateDir, data),
+  });
   return {
     name: env.name,
     roles: env.roles,
     apiUrl: env.apiUrl,
     client,
-    publicClient: createPublicClient({
-      chain,
-      transport: http(env.rpcUrl, { retryCount: 0 }),
-      pollingInterval: options.pollingIntervalMs ?? 1000,
-      cacheTime: 0,
-    }),
+    publicClient,
     walletClient: createWalletClient({
       account,
       chain,
@@ -295,6 +353,8 @@ export async function createContext(
     fetcher: options.fetcher,
     heartbeatSeconds: options.heartbeatSeconds ?? env.heartbeatSeconds ?? DEFAULT_HEARTBEAT_HOURS * 3600,
     jurorMinClaimMicros: options.jurorMinClaimMicros ?? env.jurorMinClaimMicros ?? DEFAULT_JUROR_MIN_CLAIM_MICROS,
+    logBlockRange: options.logBlockRange ?? env.logBlockRange ?? DEFAULT_LOG_BLOCK_RANGE,
+    logChunksPerTick: options.logChunksPerTick ?? env.logChunksPerTick ?? DEFAULT_LOG_CHUNKS_PER_TICK,
     stateDir: env.stateDir,
     state: { data, save: () => saveState(env.stateDir, data) },
     log,

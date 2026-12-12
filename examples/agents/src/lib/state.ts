@@ -47,6 +47,20 @@ export type WatchRecord = {
 };
 
 /**
+ * How far one event query has read: the first block it has not read yet, and what it found so far,
+ * as strings of the query's own choosing (a market id, a dispute id, a spec hash). See lib/events.ts.
+ */
+export type EventScan = { next: number; found: string[] };
+
+/** What the agent knows of the chain it reads events from. */
+export type ChainState = {
+  /** The first block that can hold an event of this wallet written under this state: the head when the state was first created. */
+  origin: number;
+  /** One cursor per query kind. */
+  scans: Record<string, EventScan>;
+};
+
+/**
  * What an agent must remember across restarts. The API secret is not here: it is issued again at
  * every start, and only the id of the key is kept so that the old key can be revoked.
  */
@@ -62,6 +76,8 @@ export type AgentState = {
   intents?: Record<string, CreateIntent>;
   /** What the forecaster watches and has answered, by market id. */
   watch?: Record<string, WatchRecord>;
+  /** Where the chain reads start and how far each has got (see lib/events.ts). */
+  chain?: ChainState;
 };
 
 const FILE = "state.json";
@@ -132,13 +148,27 @@ function validWatchRecord(v: unknown): boolean {
   return true;
 }
 
+const isBlock = (v: unknown): boolean => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+function validChain(v: unknown): boolean {
+  if (!isRecord(v) || !isBlock(v.origin) || !isRecord(v.scans)) return false;
+  return Object.values(v.scans).every(
+    (scan) => isRecord(scan) && isBlock(scan.next) && Array.isArray(scan.found) && scan.found.every(isString),
+  );
+}
+
 /** The state in `dir`, or an empty one when there is none yet. A damaged file is an error, never reset. */
 export async function loadState(dir: string): Promise<AgentState> {
+  return (await loadStateFile(dir)).state;
+}
+
+/** Like `loadState`, and says whether the file existed: a new state and an old one without a chain record are told apart by it. */
+export async function loadStateFile(dir: string): Promise<{ state: AgentState; existed: boolean }> {
   let raw: string;
   try {
     raw = await readFile(join(dir, FILE), "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyState();
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: emptyState(), existed: false };
     throw error;
   }
   let parsed: unknown;
@@ -154,10 +184,11 @@ export async function loadState(dir: string): Promise<AgentState> {
     !isRecord(parsed.fills) ||
     (parsed.intents !== undefined && !isRecord(parsed.intents)) ||
     (parsed.watch !== undefined && !(isRecord(parsed.watch) && Object.values(parsed.watch).every(validWatchRecord))) ||
+    (parsed.chain !== undefined && !validChain(parsed.chain)) ||
     (parsed.apiKeyId !== undefined && typeof parsed.apiKeyId !== "string")
   )
     throw new Error("STATE_CORRUPT");
-  return parsed as AgentState;
+  return { state: parsed as AgentState, existed: true };
 }
 
 /** Writes a file and flushes it to the disk before returning, so that a later rename or reference never outlives the bytes. */

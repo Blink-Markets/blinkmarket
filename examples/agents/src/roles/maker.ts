@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { type Hex } from "viem";
 import { BlinkApiError, agentAbi, quoteTypedData } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
+import { scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import { send } from "../lib/session.ts";
 import { redeemFinal } from "./trader.ts";
@@ -22,16 +23,38 @@ const answered = new WeakMap<AgentContext, Set<string>>();
 const actedOn = (ctx: AgentContext, action: string) => (ctx.state.data.acted[action] ??= []);
 const markets = (ctx: AgentContext) => ctx.deployment.generation.markets as Hex;
 
-/** True when the chain holds a deposit of this maker: the one working balance is deposited once, ever. */
-async function depositOnChain(ctx: AgentContext): Promise<boolean> {
-  const events = await ctx.publicClient.getContractEvents({
+/** The cursors of the maker's own `MakerDeposited` events and of every `QuoteFilled` (`state.chain.scans`). */
+const DEPOSIT_SCAN = "maker.deposits";
+const FILL_SCAN = "maker.fills";
+
+/**
+ * Whether the chain holds a deposit of this maker (the one working balance is deposited once, ever):
+ * true once one is found, false once the scan has reached the head without one, and undefined while
+ * the scan still lags the head, when nothing can be said.
+ */
+async function depositOnChain(ctx: AgentContext): Promise<boolean | undefined> {
+  const scan = await scanEvents(ctx, {
+    key: DEPOSIT_SCAN,
     address: markets(ctx),
     abi: agentAbi.markets,
     eventName: "MakerDeposited",
     args: { maker: ctx.account.address },
-    fromBlock: BigInt(ctx.deployment.startBlock),
-  } as never);
-  return events.length > 0;
+    fact: () => "deposited",
+  });
+  return scan.found.size > 0 ? true : scan.complete ? false : undefined;
+}
+
+/** The markets this maker has a fill in: every `QuoteFilled` is read, but only the maker's own are kept. */
+async function filledMarkets(ctx: AgentContext): Promise<string[]> {
+  const me = ctx.account.address.toLowerCase();
+  const scan = await scanEvents(ctx, {
+    key: FILL_SCAN,
+    address: markets(ctx),
+    abi: agentAbi.markets,
+    eventName: "QuoteFilled",
+    fact: (args) => (String(args.maker).toLowerCase() === me ? String(args.marketId) : undefined),
+  });
+  return [...scan.found];
 }
 
 /** Where the deposit attempt is saved (`state.acted`, one JSON string): the nonce it was given and its hash. */
@@ -59,19 +82,23 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * Deposits the working balance once, by nonce. The deposit is sent with a nonce that is saved
  * first, so an unresolved send (a lost answer, a receipt that never came) is repeated with that same
  * nonce and can land at most once; a fresh nonce is used only after the saved one is mined by
- * something that was not the deposit. Every tick asks the chain for the `MakerDeposited` event first.
+ * something that was not the deposit. Every tick asks the chain for the `MakerDeposited` event first;
+ * while that scan still lags the head the answer is unknown, and nothing is sent. Returns whether the
+ * deposit is done (false: try again on a later tick).
  */
-async function ensureDeposit(ctx: AgentContext) {
+async function ensureDeposit(ctx: AgentContext): Promise<boolean> {
   const deposited = actedOn(ctx, DEPOSITED);
-  if (deposited.length > 0) return;
+  if (deposited.length > 0) return true;
   let attempt = readAttempt(ctx);
   // The nonce is read before the event, so a deposit that mines in between is seen as an event.
   const mined = attempt === undefined ? false : (await nonceAt(ctx, "latest")) > attempt.nonce;
-  if (await depositOnChain(ctx)) {
+  const onChain = await depositOnChain(ctx);
+  if (onChain === undefined) return false;
+  if (onChain) {
     deposited.push(WORKING_BALANCE_MICROS.toString());
     await saveAttempt(ctx, undefined);
     ctx.log("deposit_reconciled", { attempted: attempt !== undefined });
-    return;
+    return true;
   }
   if (attempt && mined) {
     // The nonce is used and there is no deposit: the slot went to another transaction (or the deposit reverted).
@@ -112,13 +139,17 @@ async function ensureDeposit(ctx: AgentContext) {
     if (Date.now() >= deadline) throw new Error("DEPOSIT_PENDING");
     await sleep(NONCE_POLL_MS);
   }
-  if (!(await depositOnChain(ctx))) {
+  const landed = await depositOnChain(ctx);
+  // The scan has not reached the block of the deposit yet: the next tick reconciles it from the saved attempt.
+  if (landed === undefined) return false;
+  if (!landed) {
     await saveAttempt(ctx, undefined);
     throw new Error("DEPOSIT_FAILED");
   }
   deposited.push(WORKING_BALANCE_MICROS.toString());
   await saveAttempt(ctx, undefined);
   ctx.log("deposited", { micros: WORKING_BALANCE_MICROS.toString(), ...(attempt.hash ? { txHash: attempt.hash } : {}) });
+  return true;
 }
 
 type Rfq = Awaited<ReturnType<AgentContext["client"]["listRfqs"]>>["items"][number];
@@ -164,30 +195,30 @@ async function quote(ctx: AgentContext, rfq: Rfq): Promise<string> {
   return "";
 }
 
-export const maker: RoleTick = async (ctx) => {
-  await ensureDeposit(ctx);
-  const fills = await ctx.publicClient.getContractEvents({
-    address: markets(ctx), abi: agentAbi.markets, eventName: "QuoteFilled", fromBlock: BigInt(ctx.deployment.startBlock),
-  });
-  const filled = [...new Set(fills.filter((fill) => fill.args.maker?.toLowerCase() === ctx.account.address.toLowerCase()).map((fill) => fill.args.marketId!.toString()))];
-  await redeemFinal(ctx, filled, "maker.redeemed");
-  const seen = answered.get(ctx) ?? new Set<string>();
-  answered.set(ctx, seen);
-  for (const rfq of (await ctx.client.listRfqs()).items) {
-    if (seen.has(rfq.rfqId)) continue;
-    let skipped: string;
-    try {
-      skipped = await quote(ctx, rfq);
-    } catch (error) {
-      // Another quote of ours is there already, or the RFQ ended while we priced it: not a failure.
-      if (!(error instanceof BlinkApiError && error.status === 409 && ["QUOTE_ALREADY_POSTED", "RFQ_CLOSED"].includes(error.body.code)))
-        throw error;
-      skipped = error.body.code;
+export const maker: RoleTick = (ctx) =>
+  withScanBudget(ctx, async () => {
+    const deposited = await ensureDeposit(ctx);
+    // Redeeming needs no working balance, so it goes on while the deposit is unknown.
+    await redeemFinal(ctx, await filledMarkets(ctx), "maker.redeemed");
+    // Without a known deposit nothing is quoted.
+    if (!deposited) return;
+    const seen = answered.get(ctx) ?? new Set<string>();
+    answered.set(ctx, seen);
+    for (const rfq of (await ctx.client.listRfqs()).items) {
+      if (seen.has(rfq.rfqId)) continue;
+      let skipped: string;
+      try {
+        skipped = await quote(ctx, rfq);
+      } catch (error) {
+        // Another quote of ours is there already, or the RFQ ended while we priced it: not a failure.
+        if (!(error instanceof BlinkApiError && error.status === 409 && ["QUOTE_ALREADY_POSTED", "RFQ_CLOSED"].includes(error.body.code)))
+          throw error;
+        skipped = error.body.code;
+      }
+      seen.add(rfq.rfqId);
+      if (skipped) ctx.log("quote_skipped", { rfqId: rfq.rfqId, marketId: rfq.marketId, reason: skipped });
     }
-    seen.add(rfq.rfqId);
-    if (skipped) ctx.log("quote_skipped", { rfqId: rfq.rfqId, marketId: rfq.marketId, reason: skipped });
-  }
-};
+  });
 
 /** Raises the maker epoch so that every quote still out is void; `main` calls it after SIGTERM. */
 export async function makerStop(ctx: AgentContext) {

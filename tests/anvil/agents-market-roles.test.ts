@@ -111,13 +111,19 @@ after(async () => {
 });
 
 /** An onboarded agent whose model answers as `modelName` of the world; every transaction it sends is listed in `writes`. */
-async function startAgent(label: string, modelName: string, account: HDAccount, roles: AgentContext["roles"]): Promise<Agent> {
+async function startAgent(
+  label: string,
+  modelName: string,
+  account: HDAccount,
+  roles: AgentContext["roles"],
+  logFromBlock?: number,
+): Promise<Agent> {
   const key = bytesToHex(account.getHdKey().privateKey!);
   const stateDir = await mkdtemp(join(tmpdir(), "blink-market-roles-"));
   dirs.push(stateDir);
   const lines: Line[] = [];
   const ctx = await createContext(
-    { name: label, roles, apiUrl: platform.apiUrl, rpcUrl: platform.rpcUrl, key, worldPath: "", stateDir },
+    { name: label, roles, apiUrl: platform.apiUrl, rpcUrl: platform.rpcUrl, key, worldPath: "", stateDir, ...(logFromBlock === undefined ? {} : { logFromBlock }) },
     {
       model: fixtureModel(world, modelName),
       fetcher: fixtureFetcher(world),
@@ -305,7 +311,7 @@ test("two creators race one suggestion", { timeout: 300_000 }, async () => {
   suggestionTwo = id;
   // The same identity running twice (a duplicated deployment), each with its own state directory. The
   // second one read the queue before the first claimed: it sees the suggestion as open.
-  const duplicate = await startAgent("creatorA-2", "creatorA", accounts.admin, ["creator"]);
+  const duplicate = await startAgent("creatorA-2", "creatorA", accounts.admin, ["creator"], platform.deployment.startBlock);
   const stale = await duplicate.ctx.client.listSuggestions({ status: "OPEN", limit: 50 });
   assert.ok(stale.items.some((i) => i.id === id));
   duplicate.ctx.client = { ...duplicate.ctx.client, listSuggestions: async () => stale };
