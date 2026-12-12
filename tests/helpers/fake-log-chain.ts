@@ -33,6 +33,13 @@ export class FakeLogChain {
   head: number;
   maxRange: number;
   nonce = 0;
+  /**
+   * When set, the wallet's transaction count at a block: the last `[block, count]` at or before it (0 before the first).
+   * Without it every block answers with `nonce`.
+   */
+  nonceHistory: [block: number, count: number][] = [];
+  /** How many blocks the node that serves `eth_getLogs` is behind the one that answers `eth_blockNumber`. */
+  lag = 0;
   logs: FakeLog[] = [];
   reads: EventRead[] = [];
   /** Names of every other call, in order. */
@@ -62,9 +69,11 @@ export class FakeLogChain {
     this.calls.push("getBlockNumber");
     return BigInt(this.head);
   }
-  async getTransactionCount() {
+  async getTransactionCount(query: { blockNumber?: bigint; blockTag?: string } = {}) {
     this.calls.push("getTransactionCount");
-    return this.nonce;
+    if (query.blockNumber === undefined || this.nonceHistory.length === 0) return this.nonce;
+    const at = Number(query.blockNumber);
+    return this.nonceHistory.filter(([block]) => block <= at).at(-1)?.[1] ?? 0;
   }
   async getBlock(query: { blockNumber?: bigint; blockTag?: string } = {}) {
     this.calls.push("getBlock");
@@ -86,6 +95,7 @@ export class FakeLogChain {
     }
     const from = typeof query.fromBlock === "bigint" ? Number(query.fromBlock) : 0;
     const to = typeof query.toBlock === "bigint" ? Number(query.toBlock) : this.head;
+    const served = this.head - this.lag;
     this.reads.push({ eventName: query.eventName, fromBlock: from, toBlock: to, args: query.args });
     if (to - from + 1 > this.maxRange) throw rangeError(this.maxRange);
     return this.logs
@@ -95,6 +105,7 @@ export class FakeLogChain {
           sameValue(l.address, query.address) &&
           l.block >= from &&
           l.block <= to &&
+          l.block <= served &&
           Object.entries(query.args ?? {}).every(([name, value]) => sameValue(l.args[name], value)),
       )
       .map((l) => ({ blockNumber: BigInt(l.block), eventName: l.eventName, args: l.args }));
@@ -124,6 +135,8 @@ export type FakeAgentOptions = {
   dir?: string;
   range?: number;
   chunks?: number;
+  /** `BLINK_LOG_CONFIRMATIONS`; 0 unless a test is about the blocks that are not yet confirmed. */
+  confirmations?: number;
   /** Where the state says it was first created; `undefined` leaves the state without a record (an old state file). */
   origin?: number | undefined;
   startBlock?: number;
@@ -149,7 +162,7 @@ export async function fakeAgent(chain: FakeLogChain, options: FakeAgentOptions =
   const publicClient = {
     getBlockNumber: () => chain.getBlockNumber(),
     getBlock: (query?: { blockNumber?: bigint; blockTag?: string }) => chain.getBlock(query),
-    getTransactionCount: () => chain.getTransactionCount(),
+    getTransactionCount: (query?: { blockNumber?: bigint; blockTag?: string }) => chain.getTransactionCount(query),
     getContractEvents: (query: never) => chain.getContractEvents(query),
     readContract: async (request: { functionName: string; args?: unknown[] }) => {
       chain.calls.push("readContract:" + request.functionName);
@@ -189,6 +202,7 @@ export async function fakeAgent(chain: FakeLogChain, options: FakeAgentOptions =
     log,
     ...(options.range === undefined ? {} : { logBlockRange: options.range }),
     ...(options.chunks === undefined ? {} : { logChunksPerTick: options.chunks }),
+    logConfirmations: options.confirmations ?? 0,
     ...options.parts,
   } as unknown as AgentContext;
   return {

@@ -9,7 +9,9 @@
 // BEFORE the commit transaction is sent, so a restart still reveals what was committed. A commit
 // whose answer was lost is treated like the trader's uncertain fill: the next tick asks the chain
 // for the commitment (the VoteCommitted event) before it commits again, and never commits twice in
-// one round.
+// one round. A re-sent vote that the chain refuses as already there (`InvalidVote`) is recovered from
+// the chain's events; while those are not read up to the vote (the scan lags, or the vote is in one
+// of the newest blocks a scan leaves unread), only that vote waits and the others go on.
 //
 // A creation dispute is voted 1 (upheld) iff the model objects. A result dispute is voted with the
 // model's outcome; a proposal whose evidence bytes cannot be fetched from `/v1/content` is
@@ -90,18 +92,51 @@ const ownVotesSpec = (ctx: AgentContext, eventName: "VoteCommitted" | "VoteRevea
 });
 const ownVotes = (ctx: AgentContext, eventName: "VoteCommitted" | "VoteRevealed") => scanEvents(ctx, ownVotesSpec(ctx, eventName));
 
+/** The head at the first refusal of a re-sent vote, by event and vote: what `recoverVote` waits for the scan to pass. */
+const refusedAt = new WeakMap<AgentContext, Map<string, number>>();
+/** The votes whose deferral was reported, so that each is said once. */
+const deferredVotes = new WeakMap<AgentContext, Set<string>>();
+
 /**
- * True when the chain holds an event of this juror: its commitment or its reveal. False also while
- * the scan still lags the head: every caller then waits for a later tick, and the contract takes
- * one vote per juror and round, so nothing can be committed twice meanwhile.
+ * What the chain's events say about a vote that was sent again and refused with `InvalidVote` (the
+ * vote exists already): "found" when its commitment or reveal event is read, "wait" when it may be
+ * in blocks the scan has not read (the scan lags, or the vote sits in the newest blocks it leaves
+ * unread: it must read past the head of the first refusal), and "missing" when the scan has read
+ * past it and the event is not there, which no wait can explain. The caller then waits for a later
+ * tick with that vote only: the contract takes one vote per juror and round, so nothing is
+ * committed twice meanwhile.
  */
-async function eventSeen(
+async function recoverVote(
   ctx: AgentContext,
   eventName: "VoteCommitted" | "VoteRevealed",
   disputeId: bigint,
   round: bigint,
-) {
-  return (await ownVotes(ctx, eventName)).found.has(key(disputeId, round));
+): Promise<"found" | "wait" | "missing"> {
+  // Best effort: a failed read (429, network, a refused range) is logged by the scan and says nothing
+  // about this vote, which then waits for a later tick; it must not stop the other votes of this tick.
+  const scan = await scanBestEffort(ctx, ownVotesSpec(ctx, eventName));
+  const id = `${eventName}:${key(disputeId, round)}`;
+  const refused = refusedAt.get(ctx) ?? new Map<string, number>();
+  refusedAt.set(ctx, refused);
+  if (scan.found.has(key(disputeId, round))) {
+    refused.delete(id);
+    return "found";
+  }
+  // The head of the first refusal, whether or not the scan is complete: the vote cannot be in a later block.
+  if (scan.failed) return "wait";
+  const since = refused.get(id) ?? scan.head;
+  refused.set(id, since);
+  if (!scan.complete) return "wait";
+  return scan.through >= since ? "missing" : "wait";
+}
+
+/** Leaves one vote for a later tick, and says so once. */
+function deferVote(ctx: AgentContext, voteKey: string, step: "commit" | "reveal") {
+  const said = deferredVotes.get(ctx) ?? new Set<string>();
+  deferredVotes.set(ctx, said);
+  if (said.has(`${step}:${voteKey}`)) return;
+  said.add(`${step}:${voteKey}`);
+  ctx.log("vote_deferred", { vote: voteKey, step });
 }
 
 /** Remembers when the earliest round of `disputeId` that this juror votes in began (`snapshotAt`, chain seconds). */
@@ -113,10 +148,22 @@ function noteRoundStart(ctx: AgentContext, disputeId: string, snapshotAt: bigint
   else if (Number(entries[at]!.split(":")[1]) > seconds) entries[at] = `${disputeId}:${seconds}`;
 }
 
-/** The block the votes of a dispute are read from: that of its earliest round this juror voted in, else the state's origin. */
+/**
+ * The block the votes of a dispute are read from: that of the first round of the appeal level of the
+ * earliest round this juror voted in, else the state's origin. The rounds of one level share a pool
+ * (a round that restarts stays on its level), and a winner's reward waits (`LosersPending`) for the
+ * non-revealers of every round of the pool, so a juror whose first vote is in a restarted round
+ * reads from the round the level began with. The rounds come from the API; a round it does not list
+ * (or none) reads from the first round it knows, or from the juror's own round.
+ */
 async function votesStart(ctx: AgentContext, disputeId: bigint) {
   const entry = actedOn(ctx, ROUND_START).find((e) => e.startsWith(`${disputeId}:`));
-  return entry === undefined ? chainOrigin(ctx) : blockAtOrAfter(ctx, Number(entry.split(":")[1]));
+  if (entry === undefined) return chainOrigin(ctx);
+  const seconds = Number(entry.split(":")[1]);
+  const { rounds } = await ctx.client.getDispute({ disputeId: String(disputeId) }, { limit: 1 });
+  const mine = rounds.find((r) => r.snapshotAt === seconds);
+  const shared = mine === undefined ? rounds : rounds.filter((r) => r.level === mine.level);
+  return blockAtOrAfter(ctx, Math.min(seconds, ...shared.map((r) => r.snapshotAt)));
 }
 
 /** The vote for this round, or why there is none. Conflicts are checked first: a conflicted juror creates no salt. */
@@ -168,7 +215,11 @@ async function sendCommit(ctx: AgentContext, voteKey: string) {
     const name = await revertName(ctx, error, request);
     if (name !== undefined && NOT_ELIGIBLE.includes(name)) return markSkipped(ctx, voteKey, name);
     // InvalidVote: the vote exists already, so an earlier send landed; anything else is a failure.
-    if (name !== "InvalidVote" || !(await eventSeen(ctx, "VoteCommitted", disputeId, round))) throw error;
+    if (name !== "InvalidVote") throw error;
+    const seen = await recoverVote(ctx, "VoteCommitted", disputeId, round);
+    // Not found yet: this vote waits for a later tick, and the others of this tick go on.
+    if (seen === "wait") return deferVote(ctx, voteKey, "commit");
+    if (seen === "missing") throw error;
   }
   actedOn(ctx, COMMITTED).push(voteKey);
   await ctx.state.save();
@@ -237,7 +288,13 @@ async function revealCommitted(ctx: AgentContext, now: number) {
       await send(ctx, "REVEAL_VOTE", request);
     } catch (error) {
       const name = await revertName(ctx, error, request);
-      if (name !== "InvalidVote" || !(await eventSeen(ctx, "VoteRevealed", disputeId, round))) throw error;
+      if (name !== "InvalidVote") throw error;
+      const seen = await recoverVote(ctx, "VoteRevealed", disputeId, round);
+      if (seen === "wait") {
+        deferVote(ctx, voteKey, "reveal");
+        continue;
+      }
+      if (seen === "missing") throw error;
     }
     revealed.push(voteKey);
     await ctx.state.save();
@@ -405,16 +462,21 @@ async function claimRewards(ctx: AgentContext) {
 
 export const juror: RoleTick = (ctx) =>
   withScanBudget(ctx, async () => {
-    const now = await chainSeconds(ctx);
+    // The time-critical step first: a reveal has a window of its own, and the commitments saved in the
+    // state need no read of the chain's events, so the catch-up scans (up to the tick's budget of
+    // chunk reads) do not come before it.
+    await revealCommitted(ctx, await chainSeconds(ctx));
     // Read every tick, so that the cursors stay at the head and a reveal window is never spent catching
     // up. Best effort: a failed read (429, network, a refused range) must not cost this tick's reveal.
     const commits = await scanBestEffort(ctx, ownVotesSpec(ctx, "VoteCommitted"));
     await scanBestEffort(ctx, ownVotesSpec(ctx, "VoteRevealed"));
-    // The time-critical steps first: a reveal has a window of its own.
     await reconcileCommits(ctx, commits.found);
+    // Chain time has moved while the scans ran, and they may have recovered commitments: reveal what
+    // is due now, then commit, both against fresh chain time.
+    const now = await chainSeconds(ctx);
     await revealCommitted(ctx, now);
     await commitOpenRounds(ctx, now);
     // Settling and claiming have no deadline of their own, so they come after anything with one.
     await settleFinished(ctx);
     await claimRewards(ctx);
-  });
+  }, "juror");

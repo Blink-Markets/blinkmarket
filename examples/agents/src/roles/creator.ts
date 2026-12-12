@@ -12,6 +12,16 @@
 // while the cursor lags the head, an item with no market found yet waits: nothing is created on an
 // answer that is not complete.
 //
+// The creation transaction is sent with a nonce that is saved, together with the numbers it carries
+// (the windows and the size), once its gas estimate has succeeded and right before the broadcast; the
+// hash is saved when the node accepts it. An attempt whose nonce is still free and that cannot be estimated any
+// more (it never went out, or the pool dropped it) is dropped (`dropUnsent`), so that stale windows cannot stall the item for good. The market of
+// a transaction that is mined may be in a block the scan does not read yet, and a process may die between the send and the save of anything that comes
+// after it, so the next tick decides from the nonce and the events as of one confirmed block: a nonce
+// that is not used there is sent again unchanged (never a new one), a nonce that is used with no
+// market for it after a complete scan went to a creation that reverted or never landed, and only then
+// is a new creation made.
+//
 // A suggestion is claimed through the API first. Claims are not exclusive (each creator claims once),
 // so a 409 only means "this identity already claimed it", for example from a duplicated process.
 import { readFile } from "node:fs/promises";
@@ -27,11 +37,11 @@ import {
   type MarketSpecV02,
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
-import { scanEvents, withScanBudget } from "../lib/events.ts";
+import { confirmedHead, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import type { QuestionDraft } from "../lib/model.ts";
-import { send } from "../lib/session.ts";
-import type { CreateIntent } from "../lib/state.ts";
+import { gasWithHeadroom, send } from "../lib/session.ts";
+import type { CreateAttempt, CreateIntent } from "../lib/state.ts";
 
 /** The template of every class B and C market: no parser, one per class, shared by every creator. */
 export const GENERIC_TEMPLATE_URI = "blink:generic-v1";
@@ -50,6 +60,9 @@ const SKIPPED = "creator.skipped";
 const TEMPLATES = "creator.templates";
 /** The cursor of the creator's own `MarketCreated` events (`state.chain.scans`); its facts are the spec hashes. */
 const CREATED_SCAN = "creator.created";
+
+/** What a node says when a send repeats a transaction that is in its pool or mined already. */
+const ALREADY_KNOWN = /already known|underpriced|nonce too low|nonce provided .* is lower/i;
 
 /** The room last reported as exhausted, by intent: `cap_exhausted` is said again only when it changes. */
 const reportedRoom = new WeakMap<AgentContext, Map<string, bigint>>();
@@ -132,6 +145,89 @@ async function pairsAvailable(ctx: AgentContext, wanted: number): Promise<{ pair
   return { pairs: pairs > 0n ? pairs : 0n, roomMicros: minOf([securityRoom, exposureRoom]) };
 }
 
+/** The wallet's transaction count as of the confirmed block `upTo`: the transactions that are in the blocks the events are read from. */
+const confirmedNonce = (ctx: AgentContext, upTo: number) =>
+  ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockNumber: BigInt(Math.max(0, upTo)) });
+
+/** The `createMarket` call of a saved attempt: the same bytes, with the nonce it was given. */
+const createRequest = (ctx: AgentContext, intent: CreateIntent, template: Template, attempt: CreateAttempt) =>
+  ({
+    address: ctx.deployment.generation.markets as Hex,
+    abi: agentAbi.markets,
+    functionName: "createMarket",
+    args: [
+      {
+        templateId: template.templateId,
+        specHash: intent.specHash,
+        specURI: `/v1/content/${intent.specHash}`,
+        replay: false,
+        closeAt: BigInt(attempt.closeAt),
+        proposalDeadline: BigInt(attempt.proposalDeadline),
+        hardDeadline: BigInt(attempt.hardDeadline),
+        maxPairs: BigInt(attempt.maxPairs),
+      },
+    ],
+    nonce: attempt.nonce,
+  }) as never;
+
+/** Ticks of the same saved attempt that could not be estimated, with a free nonce, before it is given up on. */
+const UNSENT_TICKS_LIMIT = 5;
+
+/**
+ * Sends a saved attempt again, with its own nonce, for the case that the pool dropped it. A node that
+ * knows the transaction already, or has mined its nonce, refuses it, which is fine: at most one
+ * transaction can ever have this nonce. The gas is estimated now; an estimate that fails (the market
+ * exists already, say) means there is nothing to send, and the next tick finds the market. Returns
+ * false for such an estimate, so that the caller can tell an attempt that cannot be sent from one that is waiting.
+ */
+async function resend(ctx: AgentContext, intent: CreateIntent, attempt: CreateAttempt): Promise<boolean> {
+  const request = createRequest(ctx, intent, templateFor(JSON.parse(intent.spec) as MarketSpecV02), attempt);
+  let gas: bigint;
+  try {
+    gas = gasWithHeadroom(await ctx.publicClient.estimateContractGas({ ...(request as object), account: ctx.account } as never));
+  } catch {
+    return false;
+  }
+  try {
+    const hash = await ctx.walletClient.writeContract({ ...(request as object), gas } as never);
+    if (attempt.txHash === undefined) {
+      attempt.txHash = hash;
+      await ctx.state.save();
+    }
+  } catch (error) {
+    if (!ALREADY_KNOWN.test(String((error as Error).message))) throw error;
+  }
+  return true;
+}
+
+/**
+ * An attempt that cannot be sent again and whose nonce is free: no transaction of this wallet holds
+ * its nonce (not even in the pool, so the pending count has not passed it), and a send of it cannot
+ * be estimated. Either it was saved and never went out, or the node took it (a hash is saved) and the
+ * pool dropped it; a hash alone does not keep it for good. Saying it once, and giving it up when its
+ * windows could not be accepted by a creation made now (the contract's `InvalidSchedule`) or after a
+ * bounded number of ticks, lets the next creation compute fresh ones, at the same free nonce. An
+ * attempt with a nonce that is taken is never given up here: its transaction may still land.
+ * True when it was dropped.
+ */
+async function dropUnsent(ctx: AgentContext, intent: CreateIntent, attempt: CreateAttempt, template: Template) {
+  const pending = await ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockTag: "pending" });
+  if (pending > attempt.nonce) return false;
+  attempt.unsentTicks = (attempt.unsentTicks ?? 0) + 1;
+  if (attempt.unsentTicks === 1) ctx.log("create_attempt_unsent", { key: intent.key, nonce: attempt.nonce });
+  const { params } = ctx.deployment;
+  const now = (await ctx.publicClient.getBlock({ blockTag: "latest" })).timestamp;
+  const opensAt = now + BigInt(params.creationWindow[template.cls]! + params.firstUseExtraWindow);
+  if (opensAt < BigInt(attempt.closeAt) && attempt.unsentTicks < UNSENT_TICKS_LIMIT) {
+    await ctx.state.save();
+    return false;
+  }
+  ctx.log("create_attempt_dropped", { key: intent.key, nonce: attempt.nonce, reason: "unsent" });
+  delete intent.attempt;
+  await ctx.state.save();
+  return true;
+}
+
 /** Creates the market of a saved intent unless this creator already has one with its hash. */
 async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outcome> {
   const { params, generation } = ctx.deployment;
@@ -140,21 +236,45 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
   const specHash = intent.specHash;
   if (keccak256(bytes) !== specHash) throw new Error("STATE_CORRUPT");
   const spec = JSON.parse(intent.spec) as MarketSpecV02;
+  const attempt = intent.attempt;
+  // The wallet's transaction count and the events are read as of the same confirmed block, so a
+  // creation that is mined above it is in neither and is never taken for one that was dropped.
+  const upTo = await confirmedHead(ctx);
+  const used = attempt === undefined ? false : (await confirmedNonce(ctx, upTo)) > attempt.nonce;
   // A creation that landed but was never recorded (a crash, a lost answer) must not be paid for twice.
-  // The chain's answer is known once a market with this hash was found, or the scan has reached the head.
-  const created = await scanEvents(ctx, {
-    key: CREATED_SCAN,
-    address: markets,
-    abi: agentAbi.markets,
-    eventName: "MarketCreated",
-    args: { creator: ctx.account.address },
-    fact: (args) => lower(String(args.specHash)),
-  });
+  // The chain's answer is known once a market with this hash was found, or the scan has reached the confirmed block.
+  const created = await scanEvents(
+    ctx,
+    {
+      key: CREATED_SCAN,
+      address: markets,
+      abi: agentAbi.markets,
+      eventName: "MarketCreated",
+      args: { creator: ctx.account.address },
+      fact: (args) => lower(String(args.specHash)),
+    },
+    { upTo },
+  );
   if (created.found.has(lower(specHash))) {
     ctx.log("market_exists", { key: intent.key, specHash });
     return "exists";
   }
   if (!created.complete) return "waiting";
+  if (attempt !== undefined) {
+    if (!used) {
+      // Sent, and its nonce is not used at the confirmed block: it is in the pool or in the newest blocks.
+      // Wait for it; the same transaction is sent again in case the pool lost it. Never with a new nonce.
+      // One that cannot even be estimated, and whose nonce is still free, may be given up on.
+      if (await resend(ctx, intent, attempt)) return "waiting";
+      if (!(await dropUnsent(ctx, intent, attempt, templateFor(spec)))) return "waiting";
+    } else {
+      // The nonce is used and no market of this creator has the hash: the slot went to a creation that
+      // reverted, or to another transaction. A new attempt is allowed.
+      ctx.log("create_attempt_dropped", { key: intent.key, nonce: attempt.nonce });
+      delete intent.attempt;
+      await ctx.state.save();
+    }
+  }
   const { pairs, roomMicros } = await pairsAvailable(ctx, intent.maxPairs);
   if (pairs < 1n) {
     const reported = reportedRoom.get(ctx) ?? new Map<string, bigint>();
@@ -194,22 +314,32 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
     functionName: "approve",
     args: [markets, bond],
   });
-  const receipt = await send(ctx, "CREATE_MARKET", {
-    address: markets,
-    abi: agentAbi.markets,
-    functionName: "createMarket",
-    args: [
-      {
-        templateId: template.templateId,
-        specHash,
-        specURI: `/v1/content/${specHash}`,
-        replay: false,
-        closeAt,
-        proposalDeadline,
-        hardDeadline,
-        maxPairs: pairs,
-      },
-    ],
+  // The approval is mined before the nonce is read, so it can never take the creation's nonce. The
+  // nonce and the numbers are saved only after the gas estimate (a simulation of the creation) has
+  // succeeded and right before the broadcast: an estimate that reverts leaves no attempt behind, and a
+  // restart after the save sends this transaction again. The hash is saved once the node has accepted it.
+  const record: CreateAttempt = {
+    nonce: await ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockTag: "pending" }),
+    closeAt: closeAt.toString(),
+    proposalDeadline: proposalDeadline.toString(),
+    hardDeadline: hardDeadline.toString(),
+    maxPairs: pairs.toString(),
+  };
+  const receipt = await send(ctx, "CREATE_MARKET", createRequest(ctx, intent, template, record), {
+    beforeBroadcast: async () => {
+      intent.attempt = record;
+      try {
+        await ctx.state.save();
+      } catch (error) {
+        // Nothing is sent without its durable record: a later tick must not find this attempt in memory and send it.
+        delete intent.attempt;
+        throw error;
+      }
+    },
+    broadcast: async (hash) => {
+      record.txHash = hash;
+      await ctx.state.save();
+    },
   });
   let marketId = "";
   for (const entry of receipt.logs) {
@@ -331,4 +461,4 @@ export const creator: RoleTick = (ctx) =>
     await createDrafts(ctx);
     await claimSuggestions(ctx);
     await createClaimed(ctx);
-  });
+  }, "creator");

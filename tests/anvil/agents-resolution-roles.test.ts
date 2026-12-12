@@ -184,7 +184,7 @@ async function startAgent(
   name: string,
   roles: RoleName[],
   account: LocalAccount,
-  options: { stateDir?: string; join?: boolean; model?: Model; minClaim?: bigint; logFromBlock?: number } = {},
+  options: { stateDir?: string; join?: boolean; model?: Model; minClaim?: bigint; logFromBlock?: number; defaultDepth?: boolean } = {},
 ): Promise<Agent> {
   const key = bytesToHex((account as unknown as { getHdKey(): { privateKey: Uint8Array } }).getHdKey().privateKey);
   const stateDir = options.stateDir ?? join(directory, name);
@@ -210,6 +210,11 @@ async function startAgent(
     log,
     pollingIntervalMs: 100,
     jurorMinClaimMicros: options.minClaim ?? 1n,
+    // The platform mines one block a second, and most scenarios assert on what one tick does with the
+    // events it reads: they read to the head. The confirmation depth is covered by tests/agents-event-*.test.ts,
+    // by tests/anvil/agents-market-roles.test.ts and by the scenarios started with `defaultDepth`, which
+    // run at the default (`BLINK_LOG_CONFIRMATIONS` 3) and tick until what they wait for is confirmed.
+    ...(options.defaultDepth ? {} : { logConfirmations: 0 }),
   });
   if (options.join !== false) await onboard(ctx);
   return { name, ctx, lines, env, account };
@@ -224,6 +229,20 @@ async function run(agent: Agent, tick: RoleTick) {
       if (!isBackoff(error) || attempt >= 60) throw error;
       await sleep((error.retryAfterSeconds ?? 1) * 1000);
     }
+}
+
+/**
+ * Ticks until `done()`, for an agent that reads events at the default confirmation depth: what it
+ * waits for is found once it is 3 blocks deep, and the platform mines one block a second.
+ */
+async function tickUntil(agent: Agent, tick: RoleTick, done: () => boolean | Promise<boolean>, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    await run(agent, tick);
+    if (await done()) return;
+    if (Date.now() > deadline) throw new Error("TICK_UNTIL_TIMEOUT");
+    await sleep(300);
+  }
 }
 
 /** Returns once the API's index has read every block mined so far. */
@@ -272,7 +291,7 @@ const eventsOf = async (address: Hex, abi: Abi, eventName: string, args?: Record
     ...(args ? { args } : {}),
     fromBlock: BigInt(platform.deployment.startBlock),
     toBlock: "latest",
-  } as never)) as unknown as { args: Record<string, any> }[];
+  } as never)) as unknown as { args: Record<string, any>; blockNumber: bigint }[];
 const resolutionEvents = (eventName: string, args?: Record<string, unknown>) =>
   eventsOf(resolution(), agentAbi.resolution as Abi, eventName, args);
 
@@ -580,7 +599,19 @@ test(
 test(
   "challenger challenges a wrong proposal, jurors vote the truth, the proposer appeals once and loses again, and the proposer bond goes to the challenger",
   { timeout: 900_000 },
-  async () => {
+  async (t) => {
+    // This scenario runs the proposer and both jurors at the default confirmation depth (the others read to the head);
+    // they are started again at depth 0 when it ends, whatever its outcome.
+    const atDepth = (agent: Agent, roles: RoleName[], defaultDepth: boolean) =>
+      startAgent(agent.name, roles, agent.account, { stateDir: agent.env.stateDir, defaultDepth });
+    t.after(async () => {
+      agents.proposer = await atDepth(agents.proposer, ["proposer"], false);
+      agents.jurorA = await atDepth(agents.jurorA, ["juror"], false);
+      agents.jurorB = await atDepth(agents.jurorB, ["juror"], false);
+    });
+    agents.proposer = await atDepth(agents.proposer, ["proposer"], true);
+    agents.jurorA = await atDepth(agents.jurorA, ["juror"], true);
+    agents.jurorB = await atDepth(agents.jurorB, ["juror"], true);
     const m = await createMarket("disputed");
     await openMarket(m);
     const agent = agents.proposer;
@@ -628,10 +659,32 @@ test(
     assert.equal((await resolutionEvents("Appealed", { disputeId })).length, 1);
 
     // Round 1 (the appeal): the same jurors vote the same truth; the proposer does not appeal again.
+    // Its saved appeal is dropped from the state once the scan has read the block of the appeal (3 blocks deep, the default).
+    const [appealEvent] = await resolutionEvents("Appealed", { disputeId });
+    const appealBlock = appealEvent!.blockNumber;
+    const savedNonce = (JSON.parse(agents.proposer.ctx.state.data.acted["proposer.appeal-intent"]![0]!) as { nonce: number }).nonce;
+    const appealSends: { nonce: number | undefined; afterDepth: boolean }[] = [];
+    let deep = false;
+    wallet.writeContract = async (request: any) => {
+      if (request.functionName === "appeal") appealSends.push({ nonce: request.nonce, afterDepth: deep });
+      return originalWrite(request);
+    };
     await playRound(disputeId, jurors);
     await indexed();
-    await run(agents.proposer, proposer);
+    // The appeal's block is 3 deep once the head is 3 blocks past it; only then can the scan have found it.
+    await tickUntil(agents.proposer, proposer, async () => (await chain().getBlockNumber()) >= appealBlock + 3n);
+    deep = true;
+    // Ticks past that depth find the appeal, clear the saved intent and send nothing.
+    await tickUntil(agents.proposer, proposer, () => (agents.proposer.ctx.state.data.acted["proposer.appealed"] ?? []).includes(String(disputeId)));
+    for (let i = 0; i < 3; i++) {
+      await run(agents.proposer, proposer);
+      await sleep(1_100);
+    }
+    wallet.writeContract = originalWrite;
+    assert.deepEqual(agents.proposer.ctx.state.data.acted["proposer.appeal-intent"] ?? [], [], "the saved appeal is resolved");
     assert.equal((await resolutionEvents("Appealed", { disputeId })).length, 1, "an appeal is made once");
+    assert.ok(appealSends.every((send) => send.nonce === savedNonce), "an appeal is only ever sent again with its saved nonce");
+    assert.deepEqual(appealSends.filter((send) => send.afterDepth), [], "no appeal is sent once the saved one is found");
     assert.equal((await resolutionEvents("RoundSettled", { disputeId })).length, 2, "both rounds settled");
     for (const j of jurors) assert.equal((await votesBy(j, "VoteRevealed", disputeId)).length, 2, j.name + " revealed twice");
 

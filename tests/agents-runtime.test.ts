@@ -674,6 +674,27 @@ test("BLINK_LOG_BLOCK_RANGE, BLINK_LOG_CHUNKS_PER_TICK and BLINK_LOG_FROM_BLOCK 
   }
 });
 
+test("BLINK_LOG_CONFIRMATIONS is unset by default and must be a plain integer from 0 to 1000", async () => {
+  const node = await stubNode(84532);
+  try {
+    const base = environment(node.url);
+    // Not set: createContext applies the default of 3 blocks.
+    assert.equal((await loadAgentEnv(base)).logConfirmations, undefined);
+    for (const blank of ["", "  "]) assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_CONFIRMATIONS: blank })).logConfirmations, undefined);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_CONFIRMATIONS: "0" })).logConfirmations, 0);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_CONFIRMATIONS: "3" })).logConfirmations, 3);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_LOG_CONFIRMATIONS: "1000" })).logConfirmations, 1000);
+    for (const value of ["-1", "1.5", "2e3", "0x10", "abc", "3 blocks", "Infinity", "NaN", "1001", "99999999999999999999"])
+      await assert.rejects(
+        loadAgentEnv({ ...base, BLINK_LOG_CONFIRMATIONS: value }),
+        new Error("INVALID_ENV:BLINK_LOG_CONFIRMATIONS"),
+        value,
+      );
+  } finally {
+    await node.close();
+  }
+});
+
 test("BLINK_SOURCE_FETCHER is fixture by default, accepts fixture and https, and stops on any other value", async () => {
   const node = await stubNode(84532);
   try {
