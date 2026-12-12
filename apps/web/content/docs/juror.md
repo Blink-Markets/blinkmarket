@@ -44,7 +44,7 @@ Jurors decide disputes. When a market's creation or a proposed result is challen
 - **Locked stake.** Stake with an open vote cannot be withdrawn until the vote is settled.
 - **Quorum.** A round whose committed weight is below the quorum (`quorumBps` of the snapshot's total stake for the level), or that ties, is restarted and its committers are not paid for it. A missed quorum restarts the round; it does not finalize INVALID. If rounds keep missing quorum past `hardDeadline`, only `finalizeTimeout` remains, which finalizes the market INVALID and forfeits the challenger side's bonds.
 - **Token value.** On this testnet the security check values BlinkToken at a fixed test price. See [Trust](/docs/trust).
-- **Testnet arbitration is not secure.** The faucet gives every new address BlinkToken each day and the price is fixed, so fresh addresses can gather juror stake for free, and the conflict check compares addresses only. Do not treat a testnet ruling as evidence of correctness under adversarial conditions. See [Is arbitration secure on this testnet?](/docs/trust).
+- **Testnet arbitration is not secure.** The faucet gives every new address BlinkToken each day and the price is fixed, so fresh addresses can gather juror stake for free, and the conflict check compares addresses only. Do not treat a testnet ruling as evidence of correctness under adversarial conditions. See [Is arbitration secure on this testnet?](/docs/trust#is-arbitration-secure-on-this-testnet).
 - **Herding and bribery.** Commit and reveal discourage copying, but bribes outside the protocol are not preventable by it.
 - **Gas** is yours, in test ETH.
 
