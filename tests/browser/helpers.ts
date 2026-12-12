@@ -36,7 +36,7 @@ export async function scrollThrough(page: Page): Promise<void> {
  * message location. Firefox logs a CORS error that names the URL in its text and gives the reason "CORS request
  * did not succeed" (the request never got a response); a CORS rejection of a real response has another reason.
  */
-function isExpectedFailure(text: string, url: string, expected: readonly string[]): boolean {
+export function isExpectedFailure(text: string, url: string, expected: readonly string[]): boolean {
   if (/^Failed to load resource/.test(text) && expected.some((prefix) => url.startsWith(prefix))) return true;
   const firefox = /^\[JavaScript Error: "Cross-Origin Request Blocked: .*? at (\S+?)\. \(Reason: CORS request did not succeed\)\./.exec(text);
   return firefox !== null && expected.some((prefix) => firefox[1]!.startsWith(prefix));
