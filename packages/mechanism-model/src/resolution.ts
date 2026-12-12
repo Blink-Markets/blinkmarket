@@ -13,14 +13,28 @@
 //   rounds       a round has commit, reveal and appeal phases; a snapshot of the stake one second before it starts; a quorum
 //                of quorumBps[level] of the snapshot's total stake (20%, 30%, 40%, 50%), rounded down; a round below quorum,
 //                or tied, restarts at the same level; an appeal raises the level; at most `maxRounds` levels.
+//   appeal       refused unless the new round's commit and reveal phases, and appealSeconds more to settle it, end before
+//                the hard deadline. Generation p2-alpha-1 did not ask for that margin (`reserveAppealSettlement` false).
+//   commit       refused when the round's reveal phase would end after the hard deadline, which a late restart can cause:
+//                no juror is slashed for a reveal it had no time to make. Generation p2-alpha-1 accepted it
+//                (`requireRevealBeforeHardDeadline` false).
 //   rule 12      a juror cannot vote if it is the creator, the proposer, the challenger, an appellant, holds a trading
 //                position, or has a bounty stake or escrow (`hasStake`, spec 4.6); conflicted jurors stay in the quorum's
 //                denominator, which is what makes T-45 possible.
 //   slash        a vote committed and never revealed loses nonRevealSlashBps (10%) of its weight, an incoherent reveal
-//                incoherentSlashBps (5%), both rounded down and capped at what the juror still has. Today a market that times
-//                out slashes nothing (T-46); with `slashOnTimeout` (OQ-29 (c)) the withheld votes are slashed.
-//   timeout      from the hard deadline an unfinished market ends INVALID; an open dispute's challenger-side bonds go to the
-//                jurors and the others are returned.
+//                incoherentSlashBps (5%), both rounded down and capped at what the juror still has. A vote the hard deadline
+//                cuts off (no round decided the dispute, its round never settled, or its appeal level never got a decided
+//                round) is not judged: a withheld one is slashed at nonRevealSlashBps and the stake goes to the treasury
+//                (`treasurySlashed`); a revealed one is not slashed (OQ-29 (c), T-46). While the dispute is open, a vote of a
+//                level above the decided round's cannot be settled yet. Generation p2-alpha-1 slashed nothing on a timeout
+//                (`slashOnTimeout` false) and settled a restarted appeal round at once (`finalizeDecidedOnTimeout` false).
+//   timeout      from the hard deadline anyone ends an unfinished market. An open dispute with a decided round ends on the
+//                latest one's choice, with bonds, slashes and rewards as `finalizeDispute` settles them: an open appeal does
+//                not undo the result it appealed. If a round of that appeal restarted, the appeal was never judged and its
+//                bond is returned instead. With no decided round the market ends INVALID, no side was judged, and every
+//                bond is returned. Generation p2-alpha-1 ended every such dispute INVALID
+//                (`finalizeDecidedOnTimeout` false) and forfeited the challenger-side bonds to the jurors
+//                (`forfeitOnTimeout` true).
 //   fee shares   what an INVALID market hands to the jurors (the creator's, the unwon proposal's and the overturn share,
 //                `BlinkMarkets.sol:413`, `:417`, `:421`) goes to the treasury under OQ-29 (d).
 
@@ -66,11 +80,33 @@ export interface ResolutionParams {
   readonly incoherentSlashBps: bigint;
   /** What a bond is sized on: today's maxPayout, or the market's bound shares (OQ-14 (b)). */
   readonly bondBasis: "maxPayout" | "boundShares";
-  /** OQ-29 (c): slash votes withheld until the timeout. Today false. */
+  /** Slash the votes withheld until the timeout, to the treasury (OQ-29 (c)). The contract does; generation p2-alpha-1 did not. */
   readonly slashOnTimeout: boolean;
+  /**
+   * Forfeit the challenger-side bonds of an open dispute to the jurors at the timeout and return the others. Generation
+   * p2-alpha-1 did. The contract forfeits nothing this way: with no decided round it returns every bond, and with one it
+   * settles them on that round's choice, so the losing side's bonds are forfeited (`finalizeDecidedOnTimeout`). Kept so
+   * that the Q13 rows of that generation stay reproducible.
+   */
+  readonly forfeitOnTimeout: boolean;
+  /** At the timeout, end an open dispute on its latest decided round, if it has one. The contract does; generation p2-alpha-1 did not. */
+  readonly finalizeDecidedOnTimeout: boolean;
+  /** An appeal must leave appealSeconds to settle its round before the hard deadline. The contract does; generation p2-alpha-1 did not. */
+  readonly reserveAppealSettlement: boolean;
+  /** A commit needs the round's reveal phase to end by the hard deadline. The contract does; generation p2-alpha-1 did not. */
+  readonly requireRevealBeforeHardDeadline: boolean;
 }
 
-/** The parameters of the Base Sepolia generation (`packages/schemas/src/protocol-params.ts`), class 0, with today's rules. */
+/** The timeout and appeal deadline rules of generation p2-alpha-1, which the Q13 rows were measured on. */
+export const P2_ALPHA_1_TIMEOUT_RULES: Pick<ResolutionParams, "slashOnTimeout" | "forfeitOnTimeout" | "finalizeDecidedOnTimeout" | "reserveAppealSettlement" | "requireRevealBeforeHardDeadline"> = Object.freeze({
+  slashOnTimeout: false,
+  forfeitOnTimeout: true,
+  finalizeDecidedOnTimeout: false,
+  reserveAppealSettlement: false,
+  requireRevealBeforeHardDeadline: false,
+});
+
+/** The parameters of the Base Sepolia generation (`packages/schemas/src/protocol-params.ts`), class 0, with the contract's current rules. */
 export const TODAYS_RESOLUTION: ResolutionParams = Object.freeze({
   proposerBondBps: 500n,
   challengeBondBps: 500n,
@@ -84,7 +120,11 @@ export const TODAYS_RESOLUTION: ResolutionParams = Object.freeze({
   nonRevealSlashBps: 1_000n,
   incoherentSlashBps: 500n,
   bondBasis: "maxPayout",
-  slashOnTimeout: false,
+  slashOnTimeout: true,
+  forfeitOnTimeout: false,
+  finalizeDecidedOnTimeout: true,
+  reserveAppealSettlement: true,
+  requireRevealBeforeHardDeadline: true,
 });
 
 /** The quorum of a level: floor(total stake at the snapshot x quorumBps[level] / 10,000) (`settleRound`). */
@@ -264,6 +304,8 @@ interface Dispute {
   lastBond: bigint;
   appealRound: bigint;
   readonly rounds: Round[];
+  /** The latest round that settled with a leading choice. */
+  decided: Round | undefined;
   settled: boolean;
   timedOut: boolean;
   readonly appellants: Set<Account>;
@@ -316,6 +358,8 @@ export class StylisedResolution {
   private clock = 0n;
   /** Everything slashed so far, in juror-token units. */
   slashedTotal = 0n;
+  /** The part of `slashedTotal` that went to the treasury: the votes withheld until a timeout. */
+  treasurySlashed = 0n;
 
   constructor(
     readonly params: ResolutionParams,
@@ -421,6 +465,7 @@ export class StylisedResolution {
       lastBond: bond,
       appealRound: 0n,
       rounds: [],
+      decided: undefined,
       settled: false,
       timedOut: false,
       appellants: new Set(),
@@ -461,6 +506,7 @@ export class StylisedResolution {
     if (r.settled || now >= r.commitEnd) throw new ResolutionRevert("DeadlineViolation");
     if (choice === "INVALID") throw new ResolutionRevert("InvalidVote", "a vote is YES or NO");
     const terms = this.host.market(d.marketId);
+    if (this.params.requireRevealBeforeHardDeadline && r.revealEnd > terms.hardDeadline) throw new ResolutionRevert("DeadlineViolation", "the reveal phase ends after the hard deadline");
     const proposal = this.record(d.marketId).proposal;
     if (juror === terms.creator || juror === proposal?.proposer || juror === d.challenger || d.appellants.has(juror)) throw new ResolutionRevert("ConflictedJuror");
     if (this.host.hasPosition(d.marketId, juror)) throw new ResolutionRevert("ConflictedJuror");
@@ -508,6 +554,7 @@ export class StylisedResolution {
       d.rounds.push(this.newRound(now, d.appealRound));
     } else {
       r.leading = choice;
+      d.decided = r;
     }
     this.clock = now;
     return { quorumMet, tied, restarted: r.restarted, leadingChoice: r.restarted ? undefined : OUTCOME_OF[choice] };
@@ -522,7 +569,8 @@ export class StylisedResolution {
     if (!r.settled || r.restarted) throw new ResolutionRevert("InvalidState");
     if (now >= r.appealEnd) throw new ResolutionRevert("DeadlineViolation");
     if (d.appealRound + 1n >= this.params.maxRounds) throw new ResolutionRevert("NoMoreAppeals");
-    if (now + this.params.commitSeconds + this.params.revealSeconds >= this.host.market(d.marketId).hardDeadline) throw new ResolutionRevert("DeadlineViolation");
+    const settleMargin = this.params.reserveAppealSettlement ? this.params.appealSeconds : 0n;
+    if (now + this.params.commitSeconds + this.params.revealSeconds + settleMargin >= this.host.market(d.marketId).hardDeadline) throw new ResolutionRevert("DeadlineViolation");
     const challengerSide = !this.challengerWins(d, r.leading);
     for (const b of d.bonds) if (b.poster === appellant && b.challengerSide !== challengerSide) throw new ResolutionRevert("SelfChallenge");
     if (r.votes.has(appellant)) throw new ResolutionRevert("ConflictedJuror", "a voter cannot appeal in the round it voted in");
@@ -545,6 +593,11 @@ export class StylisedResolution {
     const r = this.current(d);
     if (!r.settled || r.restarted) throw new ResolutionRevert("InvalidState");
     if (now < r.appealEnd) throw new ResolutionRevert("DeadlineViolation");
+    return this.finalizeDecided(d, r, now);
+  }
+
+  /** `_finalizeDecided`: settles the bonds on a decided round's choice and finalizes the market with it. */
+  private finalizeDecided(d: Dispute, r: Round, now: bigint): { outcome: Outcome; challengerWins: boolean; payouts: Map<Account, bigint>; jurorCut: bigint } {
     const challengerWins = this.challengerWins(d, r.leading);
     // The bonds, as `_settleBonds` splits them: the losing side's bonds less a juror cut are shared among the winners.
     let winningBonds = 0n;
@@ -586,8 +639,12 @@ export class StylisedResolution {
     return { outcome, challengerWins, payouts, jurorCut: cut };
   }
 
-  /** From the hard deadline an unfinished market ends INVALID; an open dispute's challenger-side bonds go to the jurors. */
-  finalizeTimeout(input: { marketId: bigint; now: bigint }): { returnedBond: bigint; forfeited: bigint } {
+  /**
+   * From the hard deadline anyone ends an unfinished market. An open dispute with a decided round ends on that round's choice
+   * (`finalizeDecidedOnTimeout`), after returning (in `returnedBond`) the bond of an appeal whose rounds restarted. Otherwise the market ends INVALID and, with an open dispute, no side was judged and every bond
+   * is returned; `forfeited` mirrors the `TimeoutFinalized` event's `forfeitedBonds` and is zero unless `forfeitOnTimeout`.
+   */
+  finalizeTimeout(input: { marketId: bigint; now: bigint }): { outcome: Outcome; returnedBond: bigint; forfeited: bigint } {
     const { marketId, now } = input;
     this.checkClock(now);
     const m = this.record(marketId);
@@ -597,13 +654,23 @@ export class StylisedResolution {
     let returnedBond = 0n;
     let forfeited = 0n;
     const d = m.disputeId === undefined ? undefined : this.dispute(m.disputeId);
+    if (d && !d.settled && d.decided && this.params.finalizeDecidedOnTimeout) {
+      // A current round more than one past the decided one means a round of the latest appeal restarted.
+      if (d.rounds.length - 1 > d.rounds.indexOf(d.decided) + 1) {
+        const bond = d.bonds.pop()!;
+        returnedBond = bond.amount;
+        this.ledger.transfer(this.accounts.resolutionAccount, bond.poster, returnedBond);
+      }
+      const { outcome } = this.finalizeDecided(d, d.decided, now);
+      return { outcome, returnedBond, forfeited: 0n };
+    }
     if (d && !d.settled) {
       d.settled = true;
       d.timedOut = true;
       for (const b of d.bonds) {
         const amount = b.amount;
         b.amount = 0n;
-        if (b.challengerSide) forfeited += amount;
+        if (this.params.forfeitOnTimeout && b.challengerSide) forfeited += amount;
         else {
           returnedBond += amount;
           if (amount > 0n) this.ledger.transfer(this.accounts.resolutionAccount, b.poster, amount);
@@ -619,13 +686,15 @@ export class StylisedResolution {
     m.phase = "FINAL";
     this.clock = now;
     this.host.finalize(marketId, "INVALID");
-    return { returnedBond, forfeited };
+    return { outcome: "INVALID", returnedBond, forfeited };
   }
 
   /**
    * Settles one vote's slash. A vote never revealed loses nonRevealSlashBps of its weight, a revealed one on the losing
-   * side incoherentSlashBps, once the dispute is final; on a timeout nothing is slashed today, and with `slashOnTimeout`
-   * only the votes never revealed are. Rounding is down, and the slash is capped at the juror's remaining stake.
+   * side incoherentSlashBps, once the dispute is final. For a vote the hard deadline cut off (no round decided the dispute,
+   * its round never settled, or its appeal level never decided) only a withheld one is slashed (with `slashOnTimeout`), and
+   * that stake goes to the treasury. A vote of a level above the decided round's waits until the dispute is settled or its
+   * level decides. Rounding is down, and the slash is capped at the juror's remaining stake.
    */
   settleVote(input: { disputeId: bigint; round: bigint; juror: Account; now?: bigint }): { slashed: bigint } {
     const { disputeId, round, juror } = input;
@@ -634,13 +703,18 @@ export class StylisedResolution {
     const d = this.dispute(disputeId);
     const r = d.rounds[Number(round)];
     const v = r?.votes.get(juror);
-    if (!r || !v || (!r.settled && !d.timedOut)) throw new ResolutionRevert("InvalidState");
+    if (!r || !v || (!r.settled && !d.settled)) throw new ResolutionRevert("InvalidState");
+    // An appeal level with no decided round has no coherent winners to slash for.
+    const undecidedLevel = this.params.finalizeDecidedOnTimeout && d.decided !== undefined && r.level > d.decided.level;
+    if (undecidedLevel && !d.settled) throw new ResolutionRevert("InvalidState", "the level can still decide");
     if (v.settled) throw new ResolutionRevert("AlreadySettled");
     let amount = 0n;
-    if (!d.timedOut) {
+    const judged = r.settled && !d.timedOut && !undecidedLevel;
+    if (judged) {
       // Each level has one decisive round; a revealed vote is judged only once the final choice is known.
       if (v.revealed && !r.restarted && !d.settled) throw new ResolutionRevert("InvalidState");
-      const finalChoice = this.current(d).leading;
+      // Read only by a revealed vote of a decisive round, which gets here after the dispute is settled.
+      const finalChoice = d.decided?.leading;
       const loser = !v.revealed || (!r.restarted && v.choice !== finalChoice);
       if (loser) amount = mulDiv(v.weight, v.revealed ? this.params.incoherentSlashBps : this.params.nonRevealSlashBps, BPS, "Floor");
     } else if (this.params.slashOnTimeout && !v.revealed) {
@@ -648,6 +722,7 @@ export class StylisedResolution {
     }
     const slashed = amount > 0n ? this.stakes.slash(juror, amount, now) : 0n;
     this.slashedTotal += slashed;
+    if (!judged) this.treasurySlashed += slashed;
     v.settled = true;
     this.clock = now;
     return { slashed };

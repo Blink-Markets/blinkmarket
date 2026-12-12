@@ -74,9 +74,9 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector); resolution.finalizeTimeout(id);
         vm.warp(deadline); resolution.finalizeTimeout(id);
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.INVALID));
-        eq(busd.balanceOf(challenger), challengerBefore);
+        eq(busd.balanceOf(challenger), challengerBefore + 5e6); // the challenger's bond is returned
         eq(busd.balanceOf(address(resolution)), 0);
-        eq(jurors.rewardsOwed(), 5e6); // challenger bond forfeits, proposal bond returns
+        eq(jurors.rewardsOwed(), 0); // a timeout sends nothing to the jurors
         eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
         vm.warp(token.clock() + 7 days);
         vm.prank(j1); jurors.claimRewards(); vm.prank(j2); jurors.claimRewards();
@@ -165,8 +165,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         uint256 id = _create(100); uint256 dispute = _resultDispute(id);
         _commit(dispute, j1, 1); _commit(dispute, j2, 0);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
-        vm.warp(r.commitEnd); vm.prank(j1); resolution.revealVote(dispute, 1, EVIDENCE);
-        vm.warp(r.revealEnd); resolution.settleRound(dispute);
+        vm.warp(r.revealEnd); resolution.settleRound(dispute); // no reveals: restart, so no round decided
         resolution.settleVote(dispute, 0, j2);
         eq(jurors.undistributedSlashed(), 49e18);
         vm.warp(markets.getMarket(id).hardDeadline); resolution.finalizeTimeout(id);
@@ -174,6 +173,22 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         eq(jurors.undistributedSlashed(), 49e18);
         eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
         require(token.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.undistributedSlashed(), "slash residue funded");
+    }
+
+    function test_slashesBeforeADecidedTimeoutPayTheCoherentVoter() public {
+        uint256 id = _create(100); uint256 dispute = _resultDispute(id);
+        _commit(dispute, j1, 1); _commit(dispute, j2, 0);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        vm.warp(r.commitEnd); vm.prank(j1); resolution.revealVote(dispute, 1, EVIDENCE);
+        vm.warp(r.revealEnd); resolution.settleRound(dispute);
+        resolution.settleVote(dispute, 0, j2);
+        eq(jurors.undistributedSlashed(), 49e18);
+        vm.warp(markets.getMarket(id).hardDeadline); resolution.finalizeTimeout(id);
+        uint256 before = token.balanceOf(j1);
+        resolution.settleVote(dispute, 0, j1);
+        eq(token.balanceOf(j1), before + 49e18);
+        eq(jurors.undistributedSlashed(), 0);
+        eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
     }
 }
 

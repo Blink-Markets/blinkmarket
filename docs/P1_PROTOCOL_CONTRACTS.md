@@ -85,7 +85,9 @@ Market-creation spec hashes are deduplicated per creator, so another address can
 
 Market creation must satisfy `hardDeadline - proposalDeadline > resultChallengeWindow[cls] + maxRounds × (commitSeconds + revealSeconds + appealSeconds)` (R39).
 
-For each round, `appealEnd = revealEnd + appealSeconds`; a late `settleRound` does not extend the appeal deadline. An appeal is rejected if `now + commitSeconds + revealSeconds >= hardDeadline`. The previous round's result can still finalize on its original appeal deadline.
+For each round, `appealEnd = revealEnd + appealSeconds`; a late `settleRound` does not extend the appeal deadline. An appeal is accepted only if `now + commitSeconds + revealSeconds + appealSeconds < hardDeadline`, so that the new round leaves `appealSeconds` in which to call `settleRound`. The previous round's result can still finalize on its original appeal deadline.
+
+A reopened round can start too late to finish. `commitVote` reverts `DeadlineViolation` when the round's `revealEnd` is after `hardDeadline`, so no juror is slashed for a reveal it had no time to make.
 
 `fillQuote` accepts signatures from registered makers that hold the MAKER role, whether they are EOAs or ERC-1271 contract wallets. It verifies them with OpenZeppelin 5.6.1 `SignatureChecker.isValidSignatureNowCalldata`.
 - EOAs keep the 65-byte, low-s ECDSA rules.
@@ -121,7 +123,7 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 
 - An ERC-1271 wallet's answer is read at fill time. A wallet can change its answer, so a signature that was valid earlier is not guaranteed to be valid at fill time.
 - Some assets may stay in `jurors.undistributedSlashed`, and there is no recovery policy for them (Task 7 minor #4). Tests confirm that the retained assets remain fully backed. The assets are:
-  - BlinkToken slashed before a timeout;
+  - BlinkToken slashed from a reopened round before a timeout that found no decided round;
   - the pool of a round in which nobody revealed the final option;
   - distribution rounding remainders.
 - Each vote's slash, reward, credit and unlock, and each market's fee distribution, needs a permissionless keeper transaction. No privileged platform keeper does this automatically.
@@ -129,8 +131,8 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
   - Non-revealers of the last round who were settled early must have their credit settled again after finalization.
 - R17 checks the global security bound only in `createMarket` and `requestUnstake`. A slash cannot be refused, so it can push the attack cost below what the open payout needs until markets close. The invariant checks that neither operation succeeds out of bounds; it does not claim the bound always holds after a slash.
 - An exact YES/NO tie reopens the round, and revealed voters are not slashed.
-  - A cartel holding about 50% of the stake can keep stalling until hardDeadline, after which `finalizeTimeout` makes the market INVALID.
-  - Challenger-side bonds are still forfeited.
+  - A cartel holding about 50% of the stake can keep stalling until hardDeadline. If no round has decided the dispute by then, `finalizeTimeout` makes the market INVALID and returns every bond, so the stall costs the challenger nothing and pays the jurors nothing. A vote that was committed and never revealed is still slashed; settled after the timeout, the stake goes to the treasury.
+  - Once a round has decided the dispute, a stall cannot undo it: at hardDeadline the dispute finalizes on the latest decided choice, and an open appeal does not change it (R42). A winner of the lower round can still keep the appeal level from deciding until the deadline. The lower result then stands, but the appellant gets its bond back if a round of the appeal reopened.
   - The tie rule is unchanged (minor #7/R38).
 - R39's creation reserve covers the initial challenge and every appeal level. Reopened rounds can still use up time, and keeper delays can miss a deadline. The protocol cannot claim that markets finalize normally under arbitrary delays.
 - R41 fixes the credit threshold but accepts current credit.
@@ -223,6 +225,39 @@ A solc comparison of the complete `BlinkMarkets` ABI and storage layout before a
 
 This round completes only P2 Task 13. It did not run the full `pnpm check`, off-chain integration or a deployment drill. The independent task review approved it, and it merged to main as `3010c40`, where all 255 contract tests pass.
 
+2026-12-08 dispute timeout addendum (issue 28, finding 2), revised 2026-12-11 after the code owner's review: `finalizeTimeout` no longer treats the challenger side as the loser. Scope done in this slice:
+- At `hardDeadline` an open dispute with a decided round finalizes on the latest decided choice, with bonds, role slashes, credit and juror cut as `finalizeDispute` settles them. An open appeal does not undo that choice, and its bond is forfeited with the rest of the losing side. A rejected creation challenge reopens the market with no time left, so the market then ends INVALID.
+- If a round of the latest appeal reopened and that level never decided, the latest appeal bond is returned instead: its role lock is released, with no role slash or credit loss on account of that bond. An appellant that also holds an earlier losing bond is still judged on that one. An appeal whose round never reopened is forfeited, whether the round was still open or was never settled.
+- An open dispute with no decided round ends INVALID: every bond is returned (proposer, challenger and every appellant, for result and creation disputes), the roles are unlocked and nothing goes to the jurors.
+- An appeal needs `now + commitSeconds + revealSeconds + appealSeconds < hardDeadline`, and `commitVote` reverts `DeadlineViolation` when the round's `revealEnd` is after `hardDeadline`.
+- `settleVote` judges the decided round, and every round at or below its level, as after any finalization. A round at a higher level never got a decision: a vote that was never revealed is slashed at `nonRevealSlashBps` to the treasury (read through `registry.addresses().treasury`), and a revealed vote is only unlocked. While the dispute is open, `settleVote` on such a round reverts `InvalidState`, and it settles as usual once that level has a decided round. With no decided round at all, every vote settled after the timeout follows the same unjudged rule.
+- No function or event signature changed. `TimeoutFinalized` is emitted only when the market ends INVALID; `forfeitedBonds` is always 0 and `returnedBond` includes a returned appeal bond. The log reader accepts a dispute finalized while a later appeal round is unsettled, and the reference proposer leaves the settlement margin before it appeals. The domain reducer keeps no bond payouts, so returned bonds need no change there.
+- The stylised resolution in `packages/mechanism-model` follows the contract by default (it has no creation disputes) and keeps the p2-alpha-1 rules behind `P2_ALPHA_1_TIMEOUT_RULES`, which the Q13 harness still applies. The Q13 rows T-29, T-45, T-46 and T-47 are not yet re-run on the new rules (see `docs/Q13_SIMULATION_PROGRESS.md`).
+- T-46 and T-47 of the next-generation design spec, the known limitation above and R42 describe the new rules. The site's docs pages are unchanged.
+- Not in this slice: bounded restarts (a stall is still reachable until `hardDeadline`), a penalty for snapshot stake that never commits, and a keeper reward for `finalizeTimeout`.
+
+New and updated contract tests:
+- No decided round: `ResolutionBasicTest` (`test_timeoutDuringDisputeReturnsBothBonds`, `test_creationTimeoutReturnsChallengerBondAndUnlocksChallenger`, `test_discountedChallengeBondIsExactlyWhatTimeoutReturns`, `test_timeoutWithNoJurorStakeSendsNothingToTreasury`), `ResolutionDisputeTest` (`test_timeoutReturnsBothBondsOfResultDispute`, `test_timeoutReturnsChallengerBondOfCreationDispute`, `test_timeoutSlashesWithheldRevealsToTreasury`, `test_timeoutSlashesEachWithheldRevealOnceAcrossRestartedRounds`, `test_timeoutReportsTheCappedTreasurySlash`) and `ProtocolAdversarialTest` (`test_tieStallEndsOnlyAtHardDeadline`, `test_slashesBeforeTimeoutRemainUndistributed`).
+- Decided round: `ResolutionDisputeTest` (`test_timeoutWithOpenAppealFinalizesTheAppealedResult`, `test_timeoutForfeitsAnOpenChallengerSideAppeal`, `test_timeoutKeepsTheLatestDecidedRoundAcrossAppealsOnBothSides`, `test_decidedTimeoutSlashesAndUnlocksTheLosingAppellantRole`, `test_timeoutFinalizesADecidedRoundThatWasNeverFinalized`, `test_timeoutKeepsTheDecidedResultWhenLaterRoundsOnlyRestarted`, `test_decidedTimeoutSettlesCreditOfAVoteSlashedBeforeIt`, `testFuzz_everyVoteSettlesInAnyOrderAfterADecidedTimeout`, `test_timeoutCancelsAMarketWhoseCreationChallengeWasUpheld`, `test_timeoutSettlesARejectedCreationChallengeThenEndsInvalid`) and `ProtocolAdversarialTest.test_slashesBeforeADecidedTimeoutPayTheCoherentVoter`.
+- Deadlines: `ResolutionDisputeTest` (`test_appealMustLeaveASettlementMarginBeforeTheHardDeadline`, `test_commitIsRefusedWhenALateRestartLeavesNoTimeToReveal`, `test_commitIsAcceptedWhenTheRevealWindowEndsAtTheHardDeadline`).
+- Appeal level with no decision: `ResolutionDisputeTest` (`test_appealLevelSlashWaitsForADecisionAndGoesToTheTreasuryWithoutOne`, `test_appealLevelSlashGoesIntoItsPoolOnceThatLevelDecides`).
+- Reopened appeal bond: `ResolutionDisputeTest` (`test_timeoutReturnsTheBondOfAnAppealWhoseRoundsOnlyRestarted`, `test_stalledAppealByTheProposerForfeitsOnlyTheProposalBond`, `test_timeoutReturnsOnlyTheLatestBondWhenTheSecondAppealStalls`, `test_timeoutReturnsAStalledAppealBondOfAnUpheldCreationChallenge`, `test_timeoutReturnsAStalledAppealBondOfARejectedCreationChallenge`).
+
+| Command | Result on 2026-12-11 |
+| --- | --- |
+| `pnpm test:contracts` | 17 suites, 263/263 tests pass (9 of the tests added or changed in the revision failed on the contract before it) |
+| `pnpm test:contracts:seeds` | Passes with fuzz seeds 0x01 and 0x02 |
+| `pnpm test:anvil` | 75/75 tests pass |
+| `pnpm check` | Passes (typecheck, EIP-170 check, 1,745 tests, package boundaries); the `BlinkResolution` runtime is 21,962 bytes of 24,576 |
+| `pnpm build:services`, `pnpm test:service-build` | Pass; 4/4 tests |
+| `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` | Pass |
+| `pnpm test:browsers` | The Chromium projects pass (89 tests, 5 skipped); the Firefox and WebKit projects were not run locally |
+| `pnpm q13:invariants -- --scenarios 10000 --seed 1` | Passes (10,000 scenarios, seed 1) |
+| `pnpm test:postgres`, `pnpm drill:restore:test` | Not run locally; the revision changes no migration, adapter or domain code |
+| `pnpm alpha:local`, the autonomous drill | Not run locally; the autonomous drill is nightly and stays pending until a run after the merge passes |
+
+This slice does not complete the finding. It needs a new generation, a new deployment manifest and the code owner's approval before it reaches a deployment.
+
 ## Implementation rulings
 
 - `BlinkRegistry.reportLoss` returns before materialising credit when `creditOf` is zero. Zero-decayed losses write no credit storage and emit no event; every credit storage update is now observable through `CreditGained`, `CreditLost` or `CreditImported`. Indexers preserve partial half-life periods exactly as `_materialise` does.
@@ -241,7 +276,8 @@ The ruling numbers and minor numbers cited in this document come from the decisi
 | R34/R37 | A result dispute can only reveal YES/NO; INVALID comes only from `finalizeTimeout` after hardDeadline |
 | R35 | Voting weight is the smaller of the snapshot stake and the stake currently slashable |
 | R38 | Ties and missing quorums reopen the same level; the tie rule is unchanged |
-| R39 | Market creation reserves the full arbitration time; `appealEnd` is fixed at `revealEnd + appealSeconds`; an appeal that cannot complete is rejected |
+| R39 | Market creation reserves the full arbitration time; `appealEnd` is fixed at `revealEnd + appealSeconds`; an appeal that cannot complete, and be settled, before `hardDeadline` is rejected (`now + commitSeconds + revealSeconds + appealSeconds < hardDeadline`) |
 | R40 | Platform-token rewards and penalties are judged by the dispute's final outcome (replacing R29's original per-round judgment) |
 | R41 | Each round fixes its credit threshold at its start |
+| R42 | At `hardDeadline` a dispute with a decided round finalizes on the latest decided choice, and an open appeal does not undo it; only the bond of an appeal whose round reopened without a decision is returned. A dispute with no decided round ends INVALID: `finalizeTimeout` returns every bond, of both sides and of every appellant. `settleVote` judges no round that got no decision (the whole dispute, or an appeal level above the decided one): it slashes only a vote that was never revealed, at `nonRevealSlashBps`, and sends the stake to the treasury. `TimeoutFinalized.forfeitedBonds` is always 0. A commit whose round ends its reveal phase after `hardDeadline` is refused |
 | minor #1–#7 | The seven Task 7 arbitration limits marked under "Known limitations", each with an adversarial test |

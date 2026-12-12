@@ -815,6 +815,63 @@ test(
         assert.ok(forwarded > 0n && BigInt(f.treasury) >= forwarded, "the forwarded juror allocation is in the treasury figure");
       });
 
+      await tt.test("a timeout with an appeal still open indexes as the appealed result", async () => {
+        // The jurors stake again, and the challenger tops up the role stake its lost dispute slashed.
+        for (const who of ["arbiter", "minter"] as const) {
+          const [, readyAt] = await view("jurors", "pendingUnstake", [A[who].address]);
+          const now = await stamp();
+          await jur("withdrawUnstaked", [], who, (readyAt > now ? readyAt : now) + 1n);
+          await write(who, d.shared.token, erc20Abi, "approve", [d.generation.jurors, STAKE / 2n]);
+          await jur("stake", [STAKE / 2n], who);
+        }
+        await write("challenger", d.generation.registry, protocolAbi.registry, "addRoleStake", [
+          5,
+          BigInt(d.params.minRoleStake),
+        ]);
+        const base = await stamp();
+        await write("admin", d.generation.markets, protocolAbi.markets, "createMarket", [
+          {
+            templateId,
+            specHash: keccak256(toBytes("resolution-spec-3")),
+            specURI: "ipfs://spec3",
+            replay: true,
+            closeAt: base + 600n,
+            proposalDeadline: base + 700n,
+            hardDeadline: base + 1200n,
+            maxPairs: 100n,
+          },
+        ]);
+        const m3 = await view("markets", "getMarket", [3n]);
+        await write("keeper", d.generation.markets, protocolAbi.markets, "open", [3n], m3.openAt);
+        await res("propose", [3n, 0, parserHash, "ipfs://evidence3"], "proposer", m3.closeAt);
+        const challenged = await res("challengeResult", [3n, keccak256(toBytes("challenge-3"))], "challenger", m3.closeAt + 5n);
+        const start = (await anvil.publicClient.getBlock({ blockNumber: challenged.blockNumber })).timestamp;
+        await res("commitVote", [2n, commitment(2n, 0n, arbiter, 1, salts.a)], "arbiter", start + 2n);
+        await res("revealVote", [2n, 1, salts.a], "arbiter", start + 31n);
+        await res("settleRound", [2n], "keeper", start + 61n);
+        await res("appeal", [2n], "proposer", start + 65n);
+        await res("commitVote", [2n, commitment(2n, 1n, minter, 0, salts.m)], "minter", start + 67n);
+        await res("finalizeTimeout", [3n], "keeper", m3.hardDeadline);
+        const finalized = (await sync()).p;
+        const pd = finalized.disputes.get("2")!;
+        assert.deepEqual([pd.settled, pd.timedOut, pd.finalChoice, pd.currentRound], [true, false, 1, 1]);
+        assert.equal(finalized.markets.get("3")?.finalOutcome, "NO");
+        assert.equal(finalized.rounds.get("2:1")?.settled, false);
+
+        await res("settleVote", [2n, 1n, minter], "keeper");
+        await res("settleVote", [2n, 0n, arbiter], "keeper");
+        const { p } = await sync();
+        const withheld = p.votes.get(`2:1:${addr("minter")}`)!;
+        assert.equal(withheld.settled, true);
+        // The treasury slash is reported by the event, so the read model shows it.
+        assert.equal(
+          BigInt(withheld.slashed),
+          (BigInt(withheld.weight) * BigInt(d.params.nonRevealSlashBps)) / 10_000n,
+        );
+        for (const who of ["arbiter", "minter"] as const)
+          assert.equal(p.jurors.get(addr(who))?.openVotes, 0);
+      });
+
       // The whole read model survives a rebuild from the journal alone.
       const final = await store.loadProjection(d.deploymentId);
       const rebuilt = await rebuildChainProjection(store, d.deploymentId, {
