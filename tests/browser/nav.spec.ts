@@ -18,7 +18,8 @@ test("nav links visible at desktop and mobile widths", async ({ page }, info) =>
     await page.getByRole("button", { name: "Menu" }).click();
     await expect(page.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "true");
   }
-  for (const name of ["Markets", "How it works", "Docs"]) {
+  for (const name of ["Markets", "How it works", "Team", "Docs"]) {
     await expect(nav.getByRole("link", { name })).toBeVisible();
   }
+  await expect(nav.getByRole("link", { name: "GitHub" })).toHaveCount(0);
 });
