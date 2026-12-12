@@ -30,6 +30,7 @@ const protocolBaseDefaults = {
   maxCreditMultiplierBps: 40_000,
   creatorExposureMultiple: 50_000,
   creationWindow: [3600, 14_400, 86_400],
+  maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
   firstUseExtraWindow: 3600,
   resultChallengeWindow: [3600, 14_400, 86_400],
   minResultChallengeWindow: [600, 1800, 3600],
@@ -166,4 +167,22 @@ test("governor defaults and test token price are fixed", () => {
     adoptionDelay: 172_800,
   });
   assert.equal(TEST_TOKEN_PRICE_MICROS, 1_000_000);
+});
+
+test("maxMarketDuration is 30, 60 and 90 days and a new deployment cannot omit it", async () => {
+  const { planProtocolDeployment } = await import("../packages/adapters/src/protocol-deployer.ts");
+  for (const preset of [presets.baseSepolia, presets.alpha])
+    assert.deepEqual(preset.maxMarketDuration, [30 * 86_400, 60 * 86_400, 90 * 86_400]);
+  // The recorded p2-alpha-1 manifest predates the field, so the schema alone tolerates its absence.
+  const { maxMarketDuration: _omitted, ...legacy } = presets.baseSepolia;
+  assert.doesNotThrow(() => ProtocolParams.parse(legacy));
+  const deployer = `0x${"11".repeat(20)}` as const;
+  const treasury = `0x${"22".repeat(20)}` as const;
+  assert.throws(
+    () => planProtocolDeployment({ deployer, nonce: 0, params: legacy, treasury }),
+    /INVALID_PARAMS: maxMarketDuration/,
+  );
+  assert.doesNotThrow(() =>
+    planProtocolDeployment({ deployer, nonce: 0, params: presets.baseSepolia, treasury }),
+  );
 });

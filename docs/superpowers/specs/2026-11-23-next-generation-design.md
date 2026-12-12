@@ -896,6 +896,14 @@ The proposals checked the bound on 40,000 random multi-forecaster paths with no 
 - S1 = Σ boundShares[m], in shares.
 - S2 = Σ boundShares[m] · hardDeadline_m, in share-seconds.
 - When a market is finalized or cancelled, its whole entry leaves both sums. Any later `increaseBound` or `decreaseBound` for that market does nothing.
+- A rejected creation challenge that shifts the market's schedule later by `lost` seconds (§4.3, market duration) adds `boundShares[m] · lost` to S2. Like `decreaseBound`, the shift never checks the bound and never reads the vault, because the ruling cannot revert; the larger reserve is checked at the next `increaseBound`.
+
+**Market duration.** `Params.maxMarketDuration` (per question class: 30 days for A, 60 for B, 90 for C on the Base Sepolia preset) limits how long a market's bound entry can stay in S1 and S2.
+
+- `createMarket` reverts `InvalidSchedule` unless `hardDeadline − block.timestamp ≤ maxMarketDuration[cls]`. The market records `createdAt`.
+- `open` reverts `MarketExpired` once `block.timestamp ≥ hardDeadline`.
+- `resolveCreation` with `upheld == false`, after `openAt`: `closeAt`, `proposalDeadline` and `hardDeadline` move later by `lost = block.timestamp − openAt`, and `openAt` becomes `block.timestamp`. If the shifted `hardDeadline` would exceed `createdAt + maxMarketDuration[cls]`, the market is cancelled instead: its whole entry leaves both sums, the creation bond returns to the creator, the role is unlocked and no credit is lost. The challenger's bond is paid by `BlinkResolution` as for any rejected creation challenge: to the creator, net of the juror cut. A ruling at or before `openAt` changes nothing.
+- `MarketOpened` carries `openAt`, `closeAt`, `proposalDeadline` and `hardDeadline`; the cancel path emits `MarketCancelled` before `CreationResolved`.
 - `boundSharesOf(marketId)` returns `boundShares[m]`, and 0 once the entry has left. Bonds use it (§4.6).
 
 **The window cap** (OQ-16 (b)). Each window stores its uncapped pre-close sum, `preRevealBound` + `revealedBound` (§4.2.2), and counts min(cap_t, sum) toward `boundShares`, with cap_t = ceil(2 · B_t · max(b_t, W − b_t) ÷ W). A `commit` calls `increaseBound` with the rise in the counted amount, and a `reveal` calls `decreaseBound` with the fall; close replaces the counted amount with closedBound (§4.2.6), which never exceeds cap_t, through `decreaseBound` too.
@@ -966,7 +974,7 @@ Worked:
   - for V2, `breakerSelectors` and `breakerMinTimelocks` have the same length, at least 1;
   - every minimum timelock is above 0;
   - for V1.1, `breakerAssetsBase` > 0, and for the other families both V1.1 bases are 0.
-- **Removing a market's entry.** `finalize` (`:375–391`) and `resolveCreation` (`:331–359`) remove the market's whole entry; today they subtract only maxPayout (`:381`, `:341`).
+- **Removing a market's entry.** `finalize` (`:375–391`) and `resolveCreation` (`:331–359`) remove the market's whole entry; today they subtract only maxPayout (`:381`, `:341`). A rejected creation challenge that shifts the schedule moves the entry's S2 term with it (§4.3, market duration).
 - **Renames.** `escrowMicros` in the `Market` struct (`contracts/src/protocol/interfaces/IBlinkMarkets.sol:48`) is renamed `escrowShares`.
 - **Chain.** The chain-id check (`contracts/src/protocol/BlinkMarkets.sol:136`) follows the deployment.
 

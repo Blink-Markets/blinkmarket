@@ -43,7 +43,7 @@ export const agentAbi = {
   markets: parseAbi([
     "event TemplateRegistered(bytes32 indexed templateId, uint8 cls, bytes32 parserHash, string uri)",
     "event MarketCreated(uint256 indexed marketId, address indexed creator, bytes32 indexed specHash, string specURI, bytes32 templateId, uint8 cls, bool replay, uint64 openAt, uint64 closeAt, uint64 proposalDeadline, uint64 hardDeadline, uint64 maxPairs, uint256 creationBond)",
-    "event MarketOpened(uint256 indexed marketId, uint64 openAt)",
+    "event MarketOpened(uint256 indexed marketId, uint64 openAt, uint64 closeAt, uint64 proposalDeadline, uint64 hardDeadline)",
     "event MakerDeposited(address indexed maker, uint256 amount)",
     "event QuoteFilled(uint256 indexed marketId, bytes32 indexed digest, address maker, address indexed taker, uint8 side, uint64 quantity, uint16 priceBps, uint256 takerCost, uint256 makerCost, uint256 fee)",
     "event MarketFinalized(uint256 indexed marketId, uint8 outcome)",
@@ -61,7 +61,7 @@ export const agentAbi = {
     "function consumed(bytes32) view returns (bool)",
     "function redeem(uint256 id)",
     "function distributeFees(uint256 id)",
-    "function getMarket(uint256 id) view returns ((address creator, uint8 cls, uint8 state, uint8 finalOutcome, bool replay, bool creationChallenged, bool feesDistributed, bytes32 templateId, bytes32 specHash, uint64 openAt, uint64 closeAt, uint64 proposalDeadline, uint64 hardDeadline, uint64 maxPairs, uint256 totalMintedPairs, uint256 escrowMicros, uint256 creationBond))",
+    "function getMarket(uint256 id) view returns ((address creator, uint8 cls, uint8 state, uint8 finalOutcome, bool replay, bool creationChallenged, bool feesDistributed, bytes32 templateId, bytes32 specHash, uint64 openAt, uint64 closeAt, uint64 proposalDeadline, uint64 hardDeadline, uint64 maxPairs, uint64 createdAt, uint256 totalMintedPairs, uint256 escrowMicros, uint256 creationBond))",
     "function getPosition(uint256 id, address account) view returns (uint256 yesShares, uint256 noShares)",
     // Custom errors, so that a reverted call decodes to a name (`ContractFunctionRevertedError.data.errorName`).
     "error InvalidState()",

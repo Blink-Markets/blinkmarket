@@ -359,6 +359,9 @@ function apply(
       if (m.state !== "PENDING") fail(e, "opening non-pending market");
       m.state = "OPEN";
       m.openAt = num(e, "openAt");
+      m.closeAt = num(e, "closeAt");
+      m.proposalDeadline = num(e, "proposalDeadline");
+      m.hardDeadline = num(e, "hardDeadline");
       return;
     }
     case "CreationChallenged":
@@ -367,7 +370,14 @@ function apply(
     case "CreationResolved": {
       const m = market(p, e);
       m.creationChallenged = false;
-      m.state = flag(e, "upheld") ? "CANCELLED" : "OPEN";
+      // A rejected challenge leaves the state to MarketOpened (or MarketCancelled), emitted before this event.
+      if (flag(e, "upheld")) m.state = "CANCELLED";
+      return;
+    }
+    case "MarketCancelled": {
+      const m = market(p, e);
+      if (m.state !== "PENDING") fail(e, "cancelling non-pending market");
+      m.state = "CANCELLED";
       return;
     }
     case "MarketProposed":

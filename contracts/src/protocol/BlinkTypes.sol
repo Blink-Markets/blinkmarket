@@ -26,6 +26,7 @@ struct Params {
     uint16 creditMultiplierStepBps; uint16 maxCreditMultiplierBps; // limit multiplier, starts at 10000
     uint16 creatorExposureMultiple; // open maxPayout per creator <= roleStake * multiplier * this / 10000
     uint64[3] creationWindow;       // per class
+    uint64[3] maxMarketDuration;    // per class: hardDeadline - creation time <= this
     uint64 firstUseExtraWindow;
     uint64[3] resultChallengeWindow; uint64[3] minResultChallengeWindow; uint64 challengeWindowStepSeconds;
     uint64 commitSeconds; uint64 revealSeconds; uint64 appealSeconds;

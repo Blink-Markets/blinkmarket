@@ -44,6 +44,7 @@ interface IBlinkMarkets {
         uint64 proposalDeadline;
         uint64 hardDeadline;
         uint64 maxPairs;
+        uint64 createdAt; // creation time; bounds how far a rejected creation challenge may shift the schedule
         uint256 totalMintedPairs;
         uint256 escrowMicros;
         uint256 creationBond; // held by markets; zero once returned or paid out

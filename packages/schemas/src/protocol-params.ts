@@ -34,6 +34,9 @@ export const ProtocolParams = z
     maxCreditMultiplierBps: u16,
     creatorExposureMultiple: u16,
     creationWindow: perClass,
+    // Absent from the recorded manifest of generation p2-alpha-1, which predates the bound; every new
+    // deployment sets it (the deployer refuses params without it).
+    maxMarketDuration: perClass.optional(),
     firstUseExtraWindow: u64,
     resultChallengeWindow: perClass,
     minResultChallengeWindow: perClass,
@@ -102,6 +105,7 @@ const baseSepolia: ProtocolParams = {
   maxCreditMultiplierBps: 40_000,
   creatorExposureMultiple: 50_000,
   creationWindow: [3600, 14_400, 86_400],
+  maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
   firstUseExtraWindow: 3600,
   resultChallengeWindow: [3600, 14_400, 86_400],
   minResultChallengeWindow: [600, 1800, 3600],
