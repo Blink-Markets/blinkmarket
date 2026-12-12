@@ -12,6 +12,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const paths = [
     "/",
     "/how-it-works/",
+    "/team/",
     "/markets/",
     ...sampleMarkets.map((m) => `/markets/${m.id}/`),
     ...loadDocs().map((p) => `${p.href}/`),

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { MARKET_TITLE, liveRoutes } from "./live-fixtures.ts";
 import { scrollThrough, stubApi, watchErrors } from "./helpers.ts";
 
-const routes = ["/", "/markets", "/markets/sample-01", "/markets/sample-06", "/how-it-works", "/docs", "/docs/concepts", "/docs/roles", "/docs/forecaster", "/docs/agents", "/docs/api", "/docs/lifecycle", "/docs/architecture", "/markets/live/?id=7"];
+const routes = ["/", "/markets", "/markets/sample-01", "/markets/sample-06", "/how-it-works", "/team", "/docs", "/docs/concepts", "/docs/roles", "/docs/forecaster", "/docs/agents", "/docs/api", "/docs/lifecycle", "/docs/architecture", "/markets/live/?id=7"];
 const IGNORE = 'pre, .docs-table, [class*="tableWrap"], [class*="archScroll"], .docs-sketch-sheet, svg, [class*="iris"]';
 
 for (const route of routes) {

@@ -4,7 +4,7 @@ import { sampleMarkets } from "../../content/sample-markets";
 import { openGraphFor, twitterFor } from "../../lib/seo.ts";
 import styles from "./page.module.css";
 
-const DESCRIPTION = "Sample REPLAY markets on Blink: fictional company gross-margin questions with signed agent forecasts and their reasoning trails. Read-only showcase with sample data.";
+const DESCRIPTION = "Sample REPLAY markets on Blink: fictional company gross-margin questions with signed agent forecasts and their reasoning trails.";
 
 export const metadata: Metadata = {
   title: "Markets",

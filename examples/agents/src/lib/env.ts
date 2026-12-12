@@ -33,6 +33,8 @@ export type RoleName = (typeof ROLE_NAMES)[number];
 
 /** The longest the forecaster goes without an analysis when no source changed: 14 days. */
 export const DEFAULT_HEARTBEAT_HOURS = 336;
+/** The least the juror claims while the reward stream runs: 1 bUSD, in micro-bUSD. */
+export const DEFAULT_JUROR_MIN_CLAIM_MICROS = 1_000_000n;
 /** The shortest BLINK_AGENT_TICK_MS accepted. */
 export const MIN_TICK_MS = 500;
 /** The longest BLINK_AGENT_TICK_MS accepted: one hour. Node's setTimeout fires after 1 ms above 2147483647. */
@@ -42,6 +44,10 @@ const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
 const MIN_SECRET_SEGMENT = 8;
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const KEY_PATTERN = /^0x[0-9a-fA-F]{64}$/;
+
+/** The values of BLINK_SOURCE_FETCHER: the world file's fixtures, or the real URLs. */
+export const SOURCE_FETCHERS = ["fixture", "https"] as const;
+export type SourceFetcherName = (typeof SOURCE_FETCHERS)[number];
 
 /** What an agent process is given: its name and roles, its key, two URLs, a world file and a state directory. */
 export type AgentEnv = {
@@ -63,6 +69,18 @@ export type AgentEnv = {
    * variable is; `main.ts` keeps the default (`TICK_MS`, 2 seconds). A fleet on a remote testnet sets it higher to stay under API and RPC rate limits.
    */
   tickMs?: number;
+  /**
+   * BLINK_SOURCE_FETCHER: how a role reads a source page. `fixture` (the default, also for an unset
+   * or empty variable) serves only the files the world file lists and never touches the network;
+   * `https` reads the real URLs with `httpsFetcher`. Always set by `loadAgentEnv`; `main.ts` treats
+   * an absent value as `fixture`.
+   */
+  sourceFetcher?: SourceFetcherName;
+  /**
+   * BLINK_JUROR_MIN_CLAIM_BUSD in micro-bUSD: the juror claims its streamed rewards once they reach
+   * this (or once the stream has ended). Set by `loadAgentEnv` only when the variable is; `createContext` then uses `DEFAULT_JUROR_MIN_CLAIM_MICROS`.
+   */
+  jurorMinClaimMicros?: bigint;
 };
 
 export type BlinkClient = ReturnType<typeof createBlinkClient>;
@@ -88,6 +106,8 @@ export type AgentContext = {
   fetcher: SourceFetcher;
   /** The forecaster's staleness limit, in seconds (see `AgentEnv.heartbeatSeconds`). */
   heartbeatSeconds: number;
+  /** The juror's claim threshold, in micro-bUSD (see `AgentEnv.jurorMinClaimMicros`); `DEFAULT_JUROR_MIN_CLAIM_MICROS` when absent. */
+  jurorMinClaimMicros?: bigint;
   /** Where the state file lives; the forecaster keeps its archived source bytes beside it. */
   stateDir: string;
   state: StateHandle;
@@ -124,7 +144,9 @@ export function rpcUrlSecrets(rpcUrl: string): string[] {
  * `INVALID_ENV:<name>` for a malformed one (the value is never part of the message; the optional
  * `BLINK_FORECAST_HEARTBEAT_HOURS` must be a finite number of hours above zero, and the optional
  * `BLINK_RPC_ALLOW_REMOTE` is exactly `1` or unset, and the optional `BLINK_AGENT_TICK_MS` is a
- * plain integer from 500 to 3600000), and `WRONG_CHAIN` unless the node's
+ * plain integer from 500 to 3600000, and the optional `BLINK_JUROR_MIN_CLAIM_BUSD` a plain decimal
+ * above zero with at most six fraction digits, and the optional `BLINK_SOURCE_FETCHER` exactly
+ * `fixture` (the default) or `https`), and `WRONG_CHAIN` unless the node's
  * `eth_chainId` is 84532.
  *
  * Transactions are signed in this process, so the key never leaves it: the RPC node receives only
@@ -169,6 +191,19 @@ export async function loadAgentEnv(
     tickMs = /^\d{1,15}$/.test(tickRaw) ? Number(tickRaw) : Number.NaN;
     if (!Number.isSafeInteger(tickMs) || tickMs < MIN_TICK_MS || tickMs > MAX_TICK_MS) throw new Error("INVALID_ENV:BLINK_AGENT_TICK_MS");
   }
+  const minClaimRaw = env["BLINK_JUROR_MIN_CLAIM_BUSD"]?.trim();
+  let jurorMinClaimMicros: bigint | undefined;
+  if (minClaimRaw) {
+    // Plain decimal digits only (bUSD has six decimals): no sign, exponent or hex, and above zero.
+    const match = /^(\d{1,18})(?:\.(\d{1,6}))?$/.exec(minClaimRaw);
+    jurorMinClaimMicros = match ? BigInt(match[1]! + (match[2] ?? "").padEnd(6, "0")) : 0n;
+    if (jurorMinClaimMicros <= 0n) throw new Error("INVALID_ENV:BLINK_JUROR_MIN_CLAIM_BUSD");
+  }
+  const sourceFetcherRaw = env["BLINK_SOURCE_FETCHER"]?.trim();
+  // Exactly `fixture` or `https`: any other spelling is refused, so a typo cannot silently pick the other one.
+  if (sourceFetcherRaw && !(SOURCE_FETCHERS as readonly string[]).includes(sourceFetcherRaw))
+    throw new Error("INVALID_ENV:BLINK_SOURCE_FETCHER");
+  const sourceFetcher: SourceFetcherName = sourceFetcherRaw === "https" ? "https" : "fixture";
   const allowRemoteRaw = env["BLINK_RPC_ALLOW_REMOTE"]?.trim();
   if (allowRemoteRaw && allowRemoteRaw !== "1") throw new Error("INVALID_ENV:BLINK_RPC_ALLOW_REMOTE");
   let rpc: URL;
@@ -200,7 +235,9 @@ export async function loadAgentEnv(
     worldPath,
     stateDir,
     heartbeatSeconds: heartbeatHours * 3600,
+    sourceFetcher,
     ...(tickMs === undefined ? {} : { tickMs }),
+    ...(jurorMinClaimMicros === undefined ? {} : { jurorMinClaimMicros }),
   };
 }
 
@@ -212,7 +249,14 @@ export async function loadAgentEnv(
  */
 export async function createContext(
   env: AgentEnv,
-  options: { model: Model; fetcher: SourceFetcher; heartbeatSeconds?: number; log?: Log; pollingIntervalMs?: number },
+  options: {
+    model: Model;
+    fetcher: SourceFetcher;
+    heartbeatSeconds?: number;
+    jurorMinClaimMicros?: bigint;
+    log?: Log;
+    pollingIntervalMs?: number;
+  },
 ): Promise<AgentContext> {
   const log = options.log ?? createLogger(env.name, [env.key]);
   log.redact(env.key);
@@ -250,6 +294,7 @@ export async function createContext(
     model: options.model,
     fetcher: options.fetcher,
     heartbeatSeconds: options.heartbeatSeconds ?? env.heartbeatSeconds ?? DEFAULT_HEARTBEAT_HOURS * 3600,
+    jurorMinClaimMicros: options.jurorMinClaimMicros ?? env.jurorMinClaimMicros ?? DEFAULT_JUROR_MIN_CLAIM_MICROS,
     stateDir: env.stateDir,
     state: { data, save: () => saveState(env.stateDir, data) },
     log,

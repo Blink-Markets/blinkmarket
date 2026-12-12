@@ -12,6 +12,14 @@
 // BLINK_FORECAST_HEARTBEAT_HOURS (optional, default 336, that is 14 days) is how long the forecaster
 // goes without a new analysis of a market when none of its sources changed.
 //
+// BLINK_SOURCE_FETCHER (optional, `fixture` or `https`, default `fixture`) is how the forecaster reads a source
+// page: from the files its world file lists, or, with `https`, from the real URL through `httpsFetcher` with its
+// defaults. With `https` the process makes requests outside the API: read "Where the pages come from" in
+// examples/agents/README.md first. The process stops at start with PROXY_CONFIGURED if a proxy variable is set.
+//
+// BLINK_JUROR_MIN_CLAIM_BUSD (optional, default 1) is the least, in bUSD, that the juror claims while the reward
+// stream runs; once the stream has ended it claims whatever is left.
+//
 // BLINK_AGENT_TICK_MS (optional, default 2000, from 500 to 3600000) is the pause between rounds of ticks;
 // raise it on a remote testnet to stay under the API and RPC rate limits.
 //
@@ -24,8 +32,9 @@ import {
   type AgentContext,
   type AgentEnv,
   type RoleName,
+  type SourceFetcherName,
 } from "./lib/env.ts";
-import { fixtureFetcher } from "./lib/fetcher.ts";
+import { fixtureFetcher, httpsFetcher } from "./lib/fetcher.ts";
 import { createLogger } from "./lib/log.ts";
 import { runAgent, type RoleTick } from "./lib/loop.ts";
 import { fixtureModel } from "./lib/model.ts";
@@ -65,14 +74,18 @@ export const ROLE_STOPS: Partial<Record<RoleName, (ctx: AgentContext) => Promise
 
 /**
  * What the process is given besides its key and URLs: the model, the way it reads a source and the
- * forecaster's staleness limit. Sources are read from the world file's fixtures: this process never
- * fetches from the network.
+ * forecaster's staleness limit. Sources are read from the world file's fixtures, and the process
+ * never fetches from the network, unless the operator sets BLINK_SOURCE_FETCHER=https: then it is
+ * `httpsFetcher` with its defaults (no option is passed, so the proxy refusal and the address
+ * checks stay on). A proxy variable makes `httpsFetcher` throw `PROXY_CONFIGURED` here, at start.
  */
 export function agentParts(env: AgentEnv, world: World) {
+  const sourceFetcher: SourceFetcherName = env.sourceFetcher ?? "fixture";
   return {
     model: fixtureModel(world, env.name),
-    fetcher: fixtureFetcher(world),
+    fetcher: sourceFetcher === "https" ? httpsFetcher() : fixtureFetcher(world),
     heartbeatSeconds: env.heartbeatSeconds ?? DEFAULT_HEARTBEAT_HOURS * 3600,
+    sourceFetcher,
   };
 }
 
@@ -80,7 +93,11 @@ async function main() {
   const env = await loadAgentEnv(process.env);
   const log = createLogger(env.name, [env.key]);
   const world = await loadWorld(env.worldPath);
-  const ctx = await createContext(env, { ...agentParts(env, world), log });
+  // Built before anything else is touched: a refusal of the fetcher (PROXY_CONFIGURED) stops the process here.
+  const { sourceFetcher, ...parts } = agentParts(env, world);
+  // Once, and without a URL: which of the two ways of reading a source page is in use.
+  log("source_fetcher", { fetcher: sourceFetcher });
+  const ctx = await createContext(env, { ...parts, log });
   await onboard(ctx);
   const ticks = ctx.roles.flatMap((role) => ROLE_TICKS[role] ?? []);
   const stop = new AbortController();

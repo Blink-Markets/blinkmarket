@@ -10,7 +10,7 @@ import { parse } from "yaml";
 // (CONTRIBUTING.md). A required check that never reports blocks a pull request, so the
 // workflow must always run on pull requests and finish in one always-running job, ci-ok.
 
-type Step = { id?: string; run?: string; env?: Record<string, string> };
+type Step = { id?: string; uses?: string; run?: string; env?: Record<string, string> };
 type Job = {
   needs?: string | string[];
   if?: string;
@@ -36,8 +36,10 @@ const needsOf = (job: Job): string[] =>
       ? job.needs
       : [job.needs];
 
+// `conventions` is the one job that always runs; every other job is gated on the changes job.
+const alwaysRun = "conventions";
 const gated = Object.keys(workflow.jobs).filter(
-  (name) => name !== "changes" && name !== "ci-ok",
+  (name) => name !== "changes" && name !== "ci-ok" && name !== alwaysRun,
 );
 
 function stepRun(jobName: string, stepId: string): string {
@@ -107,8 +109,28 @@ test("ci-ok always runs and needs every other job", () => {
   assert.match(String(ciOk.if), /always\(\)/);
   assert.deepEqual(
     [...needsOf(ciOk)].sort(),
-    ["changes", ...gated].sort(),
+    ["changes", alwaysRun, ...gated].sort(),
   );
+});
+
+// The lints police the documentation files that a docs-only pull request changes, and `pnpm check`
+// is skipped for those, so they run in a job of their own on every pull request.
+test("the conventions job lints every pull request, whatever the changes job says", () => {
+  const job = workflow.jobs[alwaysRun];
+  assert.ok(job, "a conventions job exists");
+  assert.equal(job.if, undefined, "no condition, so docs-only pull requests are linted too");
+  assert.ok(!needsOf(job).includes("changes"), "it does not wait for the changes job");
+  assert.ok(
+    (job.steps ?? []).some(
+      (step) => step.run?.trim() === "node --import tsx --test tests/repo-conventions.test.ts",
+    ),
+    "it runs the conventions test",
+  );
+  assert.ok(
+    (job.steps ?? []).some((step) => step.uses === "./.github/actions/setup"),
+    "it uses the shared setup action",
+  );
+  assert.ok(needsOf(workflow.jobs["ci-ok"]!).includes(alwaysRun), "ci-ok needs it");
 });
 
 function runCiOk(results: string[]) {
@@ -137,8 +159,24 @@ function classify(
   options: {
     moves?: Record<string, string>;
     baseAdvance?: Record<string, string>;
+    headRef?: string;
   } = {},
 ): string {
+  const run = classifyResult(eventName, files, options);
+  assert.equal(run.status, 0, run.stderr);
+  return run.output;
+}
+
+// The same run, returning the exit status and stderr so a test can expect a failure.
+function classifyResult(
+  eventName: string,
+  files: Record<string, string | null>,
+  options: {
+    moves?: Record<string, string>;
+    baseAdvance?: Record<string, string>;
+    headRef?: string;
+  } = {},
+): { status: number | null; stderr: string; stdout: string; output: string } {
   const dir = mkdtempSync(join(tmpdir(), "ci-changes-"));
   try {
     const env = {
@@ -192,12 +230,17 @@ function classify(
         EVENT_NAME: eventName,
         BASE_SHA: base,
         HEAD_SHA: head,
+        HEAD_REF: options.headRef ?? "docs/example-topic",
         GITHUB_OUTPUT: output,
       },
       encoding: "utf8",
     });
-    assert.equal(result.status, 0, result.stderr);
-    return readFileSync(output, "utf8").trim();
+    return {
+      status: result.status,
+      stderr: result.stderr,
+      stdout: result.stdout,
+      output: readFileSync(output, "utf8").trim(),
+    };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -279,4 +322,47 @@ test("changes diffs against the merge base when the base branch has moved on", (
     ),
     "code=false",
   );
+});
+
+test("a pull request from a branch named <area>/<short-topic> passes", () => {
+  for (const headRef of [
+    "docs/enforce-agent-rules",
+    "feat/q13-attack.v2",
+    "fix/a",
+    "ci/0-start_1",
+  ]) {
+    const result = classifyResult("pull_request", { "AGENTS.md": "x\n" }, { headRef });
+    assert.equal(result.status, 0, `${headRef}: ${result.stderr}`);
+    assert.equal(result.output, "code=false", headRef);
+  }
+});
+
+test("a pull request from any other branch name fails the changes job", () => {
+  for (const headRef of [
+    "topic",
+    "Docs/topic",
+    "docs/Topic",
+    "docs/topic/more",
+    "docs/-topic",
+    "-docs/topic",
+    "docs/.topic",
+    "docs/top ic",
+    "docs/topic\nmore",
+    "",
+  ]) {
+    const result = classifyResult("pull_request", { "AGENTS.md": "x\n" }, { headRef });
+    assert.notEqual(result.status, 0, JSON.stringify(headRef));
+    assert.match(result.stdout + result.stderr, /<area>\/<short-topic>/, JSON.stringify(headRef));
+    assert.equal(result.output, "", `no output for ${JSON.stringify(headRef)}`);
+  }
+});
+
+test("the branch name is not checked outside pull requests, and reaches the script through env", () => {
+  for (const eventName of ["push", "workflow_dispatch"]) {
+    const result = classifyResult(eventName, { "AGENTS.md": "x\n" }, { headRef: "Not A Topic Name" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.output, "code=true");
+  }
+  const env = workflow.jobs.changes!.steps!.find((step) => step.id === "diff")!.env!;
+  assert.equal(env.HEAD_REF, "${{ github.head_ref }}");
 });
