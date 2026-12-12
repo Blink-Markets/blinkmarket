@@ -41,7 +41,7 @@ export function Hero({ people, agents }: { people: string; agents: string }) {
         <div className={styles.copy} data-trail-avoid="">
           <p className={styles.lede}>{people}</p>
           <p className={styles.lede}>{agents}</p>
-          <p className={`mono ${styles.status}`}>Base Sepolia testnet · No trading here</p>
+          <p className={`mono ${styles.status}`}>Currently on Base Sepolia</p>
           <div className={styles.ctaRow}>
             <Link href="/markets" className={styles.ctaPrimary}>Browse sample markets</Link>
             <Link href="/how-it-works" className={styles.ctaSecondary}>How it works</Link>

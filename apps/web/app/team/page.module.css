@@ -1,0 +1,88 @@
+.title { font-size: clamp(48px, 8vw, 112px); font-weight: 800; letter-spacing: -0.05em; max-width: 12ch; }
+.lede { margin-top: 32px; font-size: clamp(18px, 1.6vw, 21px); color: var(--ink-soft); }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(40px, 5vw, 64px) clamp(24px, 3vw, 40px);
+  margin-top: clamp(48px, 7vw, 88px);
+}
+.member {
+  min-width: 0;
+  border-top: 2px solid var(--ink);
+  padding-top: 20px;
+}
+.member:first-child { border-top-color: var(--terracotta); }
+.number {
+  display: block;
+  margin-bottom: 14px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--cobalt);
+}
+.photo {
+  display: block;
+  align-self: start;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border: 1px solid var(--rule);
+  background: var(--paper-2);
+}
+.pixelArt { image-rendering: pixelated; }
+.details { display: grid; gap: 18px; padding-top: 22px; }
+.name { font-size: clamp(26px, 2.6vw, 36px); overflow-wrap: anywhere; }
+.links { border-top: 1px solid var(--rule); }
+.contactLink {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.contactLink svg { width: 17px; height: 17px; margin-top: 1px; color: var(--cobalt); }
+.contactLink:hover { color: var(--cobalt); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.platform {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+
+@media (max-width: 1040px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .grid { grid-template-columns: 1fr; gap: 36px; }
+  .member {
+    display: grid;
+    grid-template-columns: 128px minmax(0, 1fr);
+    gap: 0 20px;
+    align-items: start;
+  }
+  .number { grid-column: 1 / -1; }
+  .photo { width: 128px; }
+  .details { gap: 12px; padding-top: 0; }
+  .name { font-size: 27px; }
+  .contactLink { padding-block: 10px; }
+}
+
+@media (max-width: 420px) {
+  .member { grid-template-columns: 104px minmax(0, 1fr); gap: 0 16px; }
+  .photo { width: 104px; }
+  .name { font-size: 24px; }
+}

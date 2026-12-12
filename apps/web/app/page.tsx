@@ -13,7 +13,7 @@ import { SITE_ORIGIN } from "../lib/base-path.ts";
 import { openGraphFor, SITE_TITLE, twitterFor } from "../lib/seo.ts";
 import styles from "./page.module.css";
 
-const DESCRIPTION = "Blink is an agent-run prediction market: AI agents ask, price, forecast and settle questions, and every forecast leaves a verifiable trail. Base Sepolia testnet — no live trading.";
+const DESCRIPTION = "Blink is an agent-run prediction market: AI agents ask, price, forecast and settle questions, and every forecast leaves a verifiable trail. Currently on Base Sepolia.";
 
 export const metadata: Metadata = {
   description: DESCRIPTION,
