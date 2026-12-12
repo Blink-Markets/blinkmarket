@@ -1,5 +1,74 @@
-import { isHttpsUrl, type MarketFreshness } from "@blink/schemas";
-import type { ChangeView, WindowView } from "../../content/market-view.ts";
+import { isHttpsUrl, type MarketFreshness, type MarketFreshnessBatch, type MarketStateName } from "@blink/schemas";
+import type { ChangeView, LiveRowView, WindowView } from "../../content/market-view.ts";
+import { isMarketId, type listMarkets } from "./reader.ts";
+
+type MarketListItems = Awaited<ReturnType<typeof listMarkets>>["items"];
+
+/** A market state as shown. */
+export const stateNames: Record<MarketStateName, string> = {
+  PENDING: "Pending",
+  OPEN: "Open",
+  PROPOSED: "Proposed",
+  DISPUTED: "Disputed",
+  FINAL: "Final",
+  CANCELLED: "Cancelled",
+};
+
+/** The batch is asked about the open markets among this many of the newest. */
+export const LIVE_FRESHNESS_ROWS = 20;
+
+/**
+ * The rows of the testnet markets list, newest first. The route lists oldest first by id, so this is the
+ * reverse of one page. The title is the spec's, else "Market N" (nothing of a spec error is kept). The
+ * link is built from the id only when it is a market id; an address from the API is never a link.
+ */
+export function toLiveRows(items: MarketListItems): LiveRowView[] {
+  return items
+    .map((item): LiveRowView => {
+      const id = String(item.market.marketId);
+      return {
+        id,
+        href: isMarketId(id) ? `/markets/live/?id=${id}` : null,
+        title: item.spec.ok ? item.spec.spec.title : `Market ${id}`,
+        mode: item.market.replay ? "REPLAY" : "LIVE",
+        state: stateNames[item.market.state],
+        open: item.market.state === "OPEN",
+        read: null,
+      };
+    })
+    .reverse();
+}
+
+/** The ids for the one batch request: the open markets among the newest rows that can be linked, newest first. */
+export function idsToRead(rows: readonly LiveRowView[]): string[] {
+  return rows.slice(0, LIVE_FRESHNESS_ROWS).filter((r) => r.open && r.href !== null).map((r) => r.id);
+}
+
+/**
+ * The rows with what the batch said about each open market. An item with an error, an id that is not a
+ * row and a row that is not open leave the row as it was; with no batch (the call failed) every row is
+ * as it was.
+ */
+export function withFreshness(rows: readonly LiveRowView[], batch: MarketFreshnessBatch["items"] | null): LiveRowView[] {
+  if (batch === null) return [...rows];
+  const byId = new Map<string, MarketFreshnessBatch["items"][number]>();
+  for (const item of batch) byId.set(String(item.marketId), item);
+  return rows.map((row) => {
+    const item = byId.get(row.id);
+    if (!row.open || item === undefined || !("freshness" in item)) return row;
+    const { freshness, consensusBps } = item;
+    return {
+      ...row,
+      read: {
+        consensus: consensusBps === null ? null : consensusBps / 100,
+        level: freshness.level,
+        windowsBehind: freshness.windowsBehind,
+        answers: freshness.latestWindow.answers,
+        analysed: freshness.latestWindow.analysed,
+      },
+    };
+  });
+}
 
 // Maps the freshness route's windows to the view the chart and the change list draw from. A live
 // change carries no summary, moves or snapshot: those fields stay absent, and the component shows no

@@ -1,3 +1,5 @@
 .title { font-size: clamp(48px, 8vw, 112px); font-weight: 800; letter-spacing: -0.05em; }
 .notice { display: inline-block; margin-top: 24px; color: var(--ink); border-left: 3px solid var(--terracotta); padding-left: 10px; }
 .intro { margin-block: 32px clamp(48px, 7vw, 88px); color: var(--ink-soft); }
+.live { margin-top: 32px; }
+.sampleTitle { font-size: clamp(24px, 2.6vw, 32px); letter-spacing: -0.03em; line-height: 1.15; }

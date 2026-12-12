@@ -1,10 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { findMarket, sampleMarkets } from "../../apps/web/content/sample-markets.ts";
+import { marketsPageBody } from "./live-fixtures.ts";
+import { stubApi } from "./helpers.ts";
 
 const first = sampleMarkets[0];
 
 test("markets row link opens the sample-01 detail page with its chart", async ({ page }) => {
   expect(first).toBeDefined();
+  // The list page reads the public API for its testnet section; the stub keeps the run off the network.
+  await stubApi(page, { "/v1/markets": { body: marketsPageBody([]) } });
   await page.goto("./markets");
   await page.getByRole("link", { name: /Ostrander Kiln Works/ }).click();
   await expect(page).toHaveURL(/\/markets\/sample-01\/?$/);

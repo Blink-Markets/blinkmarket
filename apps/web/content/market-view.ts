@@ -66,6 +66,32 @@ export type MarketRowView = {
   updatedAt: string;
 };
 
+/** What one batch freshness item says about an open market: the row shows it, with "(reported)" where a note is the source. */
+export type LiveRowRead = {
+  /** The latest answered window's consensus (percent of YES), or null when no window read had an answer. */
+  consensus: number | null;
+  level: "CURRENT" | "AGING" | "STALE" | "NONE";
+  windowsBehind: number;
+  /** The latest window's answers, and how many of them reported a new analysis (note-derived). */
+  answers: number;
+  analysed: number;
+};
+
+/** One row of the testnet markets list, read from the public API. */
+export type LiveRowView = {
+  id: string;
+  /** The live market page, built from a validated id; null when the id is not a market id (the row then has no link). */
+  href: string | null;
+  /** The spec's title, else "Market N". */
+  title: string;
+  mode: "REPLAY" | "LIVE";
+  /** The state as shown. */
+  state: string;
+  open: boolean;
+  /** Null when no freshness was read for this market (beyond the newest 20, not open, or its item had an error). */
+  read: LiveRowRead | null;
+};
+
 /** The consensus of a window in percent, or null when it has none. */
 export function consensusForecast(w: Pick<WindowView, "consensus">): number | null {
   return w.consensus;

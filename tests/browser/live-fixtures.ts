@@ -14,10 +14,10 @@ const address = `0x${"ab".repeat(20)}`;
 const hash = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
 const index = { headBlock: 100, indexedBlock: 100, lagSeconds: 0, stale: false };
 
-export function marketBody(overrides: { spec?: unknown; state?: string; replay?: boolean; closeAt?: number } = {}) {
+export function marketBody(overrides: { spec?: unknown; state?: string; replay?: boolean; id?: string; title?: string; closeAt?: number } = {}) {
   return {
     market: {
-      marketId: MARKET_ID,
+      marketId: overrides.id ?? MARKET_ID,
       creator: address,
       class: "A",
       state: overrides.state ?? "OPEN",
@@ -41,7 +41,7 @@ export function marketBody(overrides: { spec?: unknown; state?: string; replay?:
       ok: true,
       spec: {
         schema: "blink.market-spec/0.2",
-        title: MARKET_TITLE,
+        title: overrides.title ?? MARKET_TITLE,
         question: "Does the FY2026 Q3 release show a GAAP gross margin below 41.00%?",
         class: "B",
         resolution: {
@@ -129,4 +129,39 @@ export function liveRoutes(id = MARKET_ID) {
     [`/v1/markets/${id}`]: { body: marketBody() },
     [`/v1/markets/${id}/freshness`]: { body: freshnessBody() },
   };
+}
+
+/** One entry of GET /v1/markets: a market and its spec, as marketBody has them, without the proposal and the index. */
+export function listItem(id: string, overrides: { state?: string; replay?: boolean; title?: string; spec?: unknown } = {}) {
+  const { market, spec } = marketBody({ ...overrides, id });
+  return { market, spec };
+}
+
+/** The list route's answer: `items` in id order (oldest first), as the API returns them. */
+export function marketsPageBody(items: ReturnType<typeof listItem>[], next: string | null = null) {
+  return { items, next, index };
+}
+
+/** One entry of the batch route: the level of a market and the consensus of its latest answered window. */
+export function batchItem(
+  id: string,
+  o: { level?: "CURRENT" | "AGING" | "STALE" | "NONE"; consensusBps?: number | null; answers?: number; analysed?: number; windowsBehind?: number } = {},
+) {
+  const { marketId: _id, windows: _windows, ...freshness } = freshnessBody();
+  const answers = o.answers ?? 3;
+  return {
+    marketId: id,
+    freshness: {
+      ...freshness,
+      level: o.level ?? "CURRENT",
+      windowsBehind: o.windowsBehind ?? 0,
+      latestWindow: { answers, analysed: o.analysed ?? 2, carried: 0, noNote: 0, unfetched: 0 },
+    },
+    consensusBps: o.consensusBps === undefined ? 6150 : o.consensusBps,
+  };
+}
+
+/** The batch route's answer. */
+export function batchBody(items: unknown[]) {
+  return { items };
 }
