@@ -62,12 +62,12 @@ Units:
 | `classCCreditThreshold`, `roundCreditThreshold`, `phaseInFinalizedMarkets` | Credit thresholds for class-C market creation and for each appeal level. They switch on after the generation has finalized the given number of markets. |
 | `importDiscountBps`, `replayAllowed` | Discounted credit import from the previous generation, and the deployment-level REPLAY switch. |
 
-`attackCostMicros` is half of the total active juror stake converted to bUSD at the price source.
+`attackCostMicros` is the cost of the stake that can carry a level-0 round: the total active juror stake converted to bUSD at the price source, times `quorumBps[0]`, over 10,000, over 2 (just over half of the level-0 quorum). In integers it is `totalStaked × price × quorumBps[0] / (1e18 × 10,000 × 2)`: multiplied first and rounded down. Until 2026-12-12 it was half of all the stake (O-24 of the next-generation design spec); the live p2-alpha-1 generation still computes that.
 
 Example with the test defaults:
-- the price is 1 bUSD per BlinkToken and the security multiple is 20,000;
-- a stake of 1,000 tokens gives an attack cost of 500 bUSD;
-- so the global open payout is capped at 250 bUSD at that moment.
+- the price is 1 bUSD per BlinkToken, the level-0 quorum is 20% and the security multiple is 20,000;
+- a stake of 1,000 tokens gives an attack cost of 100 bUSD;
+- so the global open payout is capped at 50 bUSD at that moment. More stake is how capacity grows.
 
 A slash can break this relation temporarily; see the limitations below.
 

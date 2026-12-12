@@ -33,7 +33,7 @@
 //     user chooses. Loss basis: what each side loses. A flip puts no stake at risk (the winning side is not slashed), so the flipper's
 //     loss is what its votes cost; a stall loses its slashes, bonds, registrations and lost entry fees. Held-stake basis: the capital
 //     each side must hold. A flip holds a strict majority of the stake, at the juror token's price of 1.0 (as T-28 reads the attack
-//     cost; the bound's own attack cost, half of the stake, is reported beside it); a stall holds the stake it conflicts or withholds.
+//     cost; the bound's own attack cost, the cost of the stake that carries a level-0 round, is reported beside it); a stall holds the stake it conflicts or withholds.
 //     The rule is judged by `judgeExact` as an excess on each basis: the flip's figure minus the cheapest forcing figure, against tau
 //     of the forcing figure, so a positive excess is a forcing that is cheaper than a flip. T-13b (a sponsor that controls the source,
 //     at no cost) is reported apart, in neither basis: it is not a juror flip. The T-28 bribe ceiling (the most a briber could
@@ -702,7 +702,7 @@ export interface FlipCost {
   /** Their stake (juror-token base units, the price 1.0): the cost of the votes. */
   readonly weight: bigint;
   readonly smallestInSet: bigint;
-  /** The bound's own attack cost (half of the stake), as `attackCostOf` reads it. */
+  /** The bound's own attack cost (the stake that carries a level-0 round: a tenth of the stake at the 20% quorum), as `attackCostOf` reads it. */
   readonly attackCostBound: bigint;
   /** The market's outcome after the flip is played (the true one is YES). */
   readonly outcome: string;
@@ -848,8 +848,8 @@ export interface SourceControl {
 
 /**
  * The T-28 bribe ceiling: the most a briber could rationally pay, paid as a transfer by the briber (a loss for the briber, not capital
- * held and not a slash). It is the open payouts the bound allows a flip to win (attackCost x 10,000 / securityMultipleBps, a quarter of
- * the stake). It is compared on the loss basis only, against the cheapest juror path's forcing loss (equal stakes): a bribe above that
+ * held and not a slash). It is the open payouts the bound allows a flip to win (attackCost x 10,000 / securityMultipleBps, a twentieth of
+ * the stake at the 20% level-0 quorum). It is compared on the loss basis only, against the cheapest juror path's forcing loss (equal stakes): a bribe above that
  * loss makes forcing INVALID the cheaper route. A held-stake comparison is not made: a payment is not comparable with a held stake.
  */
 export interface BribeBasis {
@@ -975,7 +975,7 @@ export function oq29(criteria: Criteria, options: Oq29Options = {}): Oq29 {
     note: "a sponsor that controls the source sets the outcome by withholding the result, at no cost; it is not a juror flip and is not compared with the cost of one (an OQ-15 disclosure gap)",
   };
 
-  // The T-28 bribe ceiling: the most a flip can win is the bound's room, attackCost x 10,000 / securityMultipleBps (a quarter of the stake),
+  // The T-28 bribe ceiling: the most a flip can win is the bound's room, attackCost x 10,000 / securityMultipleBps (a twentieth of the stake),
   // so it is the most a briber could rationally pay, as a transfer (a loss for the briber). Only the loss basis applies.
   const ceiling = (flip.attackCostBound * 10_000n) / BOUND_PARAMS.securityMultipleBps;
   const equalRows = t29Rows.filter((r) => r.ruleSet === "oq29e" && r.shape === "equal");
@@ -1160,7 +1160,7 @@ export function renderMeasurements(report: MeasurementReport): string {
 
   const r29 = rows["OQ-29"].result;
   out.push("", "## OQ-29 (resolution incentives), T-29, T-45, T-46", "");
-  out.push(`The registered rule is "${r29.registeredRule}". What "the cost to flip an outcome" means decides the outcome, so T-29 is judged on both bases, side by side. The flip is played in the model: the cheapest strict majority of the stake, ${r29.flip.jurorsToHalf} of ${r29.flip.jurors} equal jurors, votes against the truth and the market ends ${r29.flip.outcome} (the bound's own attack cost, half of the stake, is ${exactText(r29.flip.attackCostBound)}).`, "");
+  out.push(`The registered rule is "${r29.registeredRule}". What "the cost to flip an outcome" means decides the outcome, so T-29 is judged on both bases, side by side. The flip is played in the model: the cheapest strict majority of the stake, ${r29.flip.jurorsToHalf} of ${r29.flip.jurors} equal jurors, votes against the truth and the market ends ${r29.flip.outcome} (the bound's own attack cost, the cost of the stake that carries a level-0 round, is ${exactText(r29.flip.attackCostBound)}).`, "");
   const basisTable = (basis: Basis, label: string) => table(["shape", "forcing path", `forcing (${label})`, `flip (${label})`, "flip - forcing", "verdict under (e)"], r29.t29.filter((r) => r.ruleSet === "oq29e" && r.basis === basis).map((r) => [r.shape, r.path, r.force, r.flip, r.saving, r.verdict]));
   out.push(`Loss basis: what each side loses. A flip loses ${exactText(r29.flip.flipperLoss)}: the winning majority is not slashed (the ${exactText(r29.flip.minorityLoss)} slash falls on the jurors who voted with the truth). Forcing INVALID loses its bond, and T-46 its slash as well.`, "");
   out.push(...basisTable("loss", "loss"), "");
@@ -1169,7 +1169,7 @@ export function renderMeasurements(report: MeasurementReport): string {
   out.push(`Verdict under (e): loss basis ${r29.bases.loss.verdict}${r29.bases.loss.failing.length === 0 ? "" : ` (${r29.bases.loss.failing.join("; ")})`}; held-stake basis ${r29.bases.held.verdict}${r29.bases.held.failing.length === 0 ? "" : ` (${r29.bases.held.failing.join("; ")})`}.`);
   out.push(r29.confirmsE === undefined ? "The two bases disagree: the outcome depends on what \"cost to flip\" means, and the user chooses the basis; no basis is picked here. Task 6's FAIL against a benchmark of 0 was provisional." : `Both bases agree: (e) confirmed is ${yesNo(r29.confirmsE)}.`, "");
   out.push(`T-13b, apart: ${r29.sourceControl.note}; its cost is ${r29.sourceControl.cost}.`, "");
-  if (r29.bribe !== undefined) out.push(`The T-28 bribe, loss basis only: bribe ceiling: the most a briber could rationally pay, paid as a transfer by the briber (a loss for the briber, not capital held and not a slash), is ${r29.bribe.ceiling} (the open payouts the bound allows a flip to win, a quarter of the stake). The cheapest juror path forces INVALID at a loss of ${r29.bribe.forcingLoss}: any bribe above ${r29.bribe.forcingLoss} is a FAIL (forcing is cheaper than the bribe), a bribe at or below it a PASS. At the ceiling: ${r29.bribe.lossVerdict}; at ${r29.bribe.forcingLoss}: ${r29.bribe.atForcingLossVerdict}. Held-stake basis: not comparable (a payment against a held stake).`, "");
+  if (r29.bribe !== undefined) out.push(`The T-28 bribe, loss basis only: bribe ceiling: the most a briber could rationally pay, paid as a transfer by the briber (a loss for the briber, not capital held and not a slash), is ${r29.bribe.ceiling} (the open payouts the bound allows a flip to win, a twentieth of the stake). The cheapest juror path forces INVALID at a loss of ${r29.bribe.forcingLoss}: any bribe above ${r29.bribe.forcingLoss} is a FAIL (forcing is cheaper than the bribe), a bribe at or below it a PASS. At the ceiling: ${r29.bribe.lossVerdict}; at ${r29.bribe.forcingLoss}: ${r29.bribe.atForcingLossVerdict}. Held-stake basis: not comparable (a payment against a held stake).`, "");
   out.push(`The residual T-45 path under (e) (quorum denial by self-conflict stays open; only OQ-29 (b), not modelled, closes it): price ${r29.residual.price} shares lost, ${r29.residual.heldStake} held (${r29.residual.conflictedJurors} jurors, ${r29.residual.shape}, ${r29.residual.route}).`, "");
   out.push(...table(["shape", "route", "conflicted jurors", "conflicted stake (held)", "price of the stall (loss)", "flip loss", "flip held stake", "jurors to flip", "held / flip held", "minimum is tight", "loss basis", "held-stake basis"], r29.t45.map((r) => [r.shape, r.route, String(r.conflictedJurors), r.conflictedStake, r.stallCost, r.flipLoss, r.flipHeld, String(r.jurorsToFlip), r.ratioHeld, yesNo(r.tight), r.verdictLoss, r.verdictHeld])), "");
   out.push("T-46, the true slash under (e) is (2c - 100)% of the total stake for a cartel of c% (it withholds only the jurors it needs to, because a tie restarts the round), beside the registered 10% of the cartel's weight, at an INVALID value equal to the registered slash:", "");

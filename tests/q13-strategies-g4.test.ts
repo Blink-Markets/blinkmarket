@@ -338,12 +338,12 @@ function oracleRoom(cost: bigint, multipleBps: bigint, hard: bigint, now: bigint
   return lo;
 }
 
-test("T-28 at the bound's limit with the open payout all in maxPayout: the briber's gain is just under a half of the cost of half the stake, and the next base unit is refused", () => {
+test("T-28 at the bound's limit with the open payout all in maxPayout: the briber's gain is just under a half of the cost of the stake that carries a level-0 round, and the next base unit is refused", () => {
   const run = t28.run(t28.cellOf({ mode: "maxPayout" }));
-  // 100 jurors of 10,000 tokens at a price of 1.0: half of 1,000,000 is worth 500,000.
+  // 100 jurors of 10,000 tokens at a price of 1.0: the stake that carries a level-0 round is 20% / 2 of 1,000,000, worth 100,000.
   assert.equal(fig(run, "totalStake"), "1000000");
-  assert.equal(fig(run, "attackCost"), "500000", "attackCostOf: floor(floor(staked x price / 1e18) / 2)");
-  const cost = toUnits("500000");
+  assert.equal(fig(run, "attackCost"), "100000", "attackCostOf: floor(staked x price x quorumBps[0] / (1e18 x 10,000 x 2))");
+  const cost = toUnits("100000");
   const room = oracleRoom(cost, 20_000n, MARKET_TIMES.hardDeadline, MARKET_TIMES.openAt);
   assert.equal(toUnits(fig(run, "maxPayout")), room, "the largest maxPayout the bound lets through, against an independent oracle of spec 4.3's check");
   assert.equal(fig(run, "nextIncrease"), "SecurityBoundExceeded", "one more base unit would be refused");
@@ -359,9 +359,9 @@ test("T-28 at the bound's limit with the open payout all in maxPayout: the bribe
 
 test("T-28 is live: a bound with a multiple of 1 instead of 2 lets the same bribe reach a ratio near 1 and the registered limit of 1/2 FAILs it", () => {
   const run = t28.run(t28.cellOf({ mode: "maxPayout", securityMultipleBps: 10_000n }));
-  const room = oracleRoom(toUnits("500000"), 10_000n, MARKET_TIMES.hardDeadline, MARKET_TIMES.openAt);
+  const room = oracleRoom(toUnits("100000"), 10_000n, MARKET_TIMES.hardDeadline, MARKET_TIMES.openAt);
   assert.equal(toUnits(fig(run, "maxPayout")), room);
-  assert.ok(room * 100n > toUnits("500000") * 99n, "above 99% of the cost");
+  assert.ok(room * 100n > toUnits("100000") * 99n, "above 99% of the cost");
   assert.equal(judgeBound(boundOf(run), criteria).verdict, "FAIL");
   const limit = criteria.strategies.find((strategy) => strategy.id === "T-28")!.bounds![0]!.limit;
   assert.equal(limit, "0.5", "the registered limit");
@@ -374,14 +374,14 @@ test("T-28 with the bound filled by a bounty: the open payouts the forecast posi
   assert.ok(Number(fig(run, "gainOverCost")) > 0.1 && Number(fig(run, "gainOverCost")) < 0.3, `the positions win a part of what they count: ${fig(run, "gainOverCost")}`);
   assert.equal(judgeBound(boundOf(run), criteria).verdict, "PASS");
   // The figures themselves: the forecaster's two nets, their swing (the bounty's share of the gain), and the market's 1 base unit.
-  assert.equal(fig(run, "bountyCount"), "248963.221966770574349398", "2 x the request, rule 11 at the widest band");
+  assert.equal(fig(run, "bountyCount"), "49792.644393354114869878", "2 x the request, rule 11 at the widest band");
   assert.equal(fig(run, "maxPayout"), "0.000000000000000001", "one base unit tops the sink up to the limit");
-  assert.equal(fig(run, "netAtWantedOutcome"), "29850.690313815791864492");
-  assert.equal(fig(run, "netAtOtherOutcome"), "-69734.598472892437875267");
-  assert.equal(fig(run, "swing"), "99585.288786708229739759");
-  assert.equal(fig(run, "gain"), "99585.28878670822973976");
+  assert.equal(fig(run, "netAtWantedOutcome"), "5970.138062763158372898");
+  assert.equal(fig(run, "netAtOtherOutcome"), "-13946.919694578487575053");
+  assert.equal(fig(run, "swing"), "19917.057757341645947951");
+  assert.equal(fig(run, "gain"), "19917.057757341645947952");
   assert.equal(fig(run, "gainOverCost"), "0.199170577573416459");
-  assert.ok(same(boundOf(run).value as Fraction, rat(toUnits("99585.28878670822973976"), toUnits("500000"))));
+  assert.ok(same(boundOf(run).value as Fraction, rat(toUnits("19917.057757341645947952"), toUnits("100000"))));
   // The other side of the market gives the mirrored position the same figures.
   const mirrored = t28.run(t28.cellOf({ mode: "bounty", direction: "NO" }));
   assert.equal(fig(mirrored, "gain"), fig(run, "gain"));
@@ -390,7 +390,7 @@ test("T-28 with the bound filled by a bounty: the open payouts the forecast posi
   assert.ok(run.shadowChecks > 0, "the I-23 shadow check ran on the integer engine");
 });
 
-test("T-28 over the stake shapes: the attack cost is half the staked value whatever its distribution, and the jurors a briber must reach differ", () => {
+test("T-28 over the stake shapes: the attack cost is the level-0 quorum share of the staked value whatever its distribution, and the jurors a briber must reach differ", () => {
   const reach: Record<string, number> = {};
   for (const shape of ["equal", "zipf", "oneHolder30"] as const) {
     const run = t28.run(t28.cellOf({ shape, mode: "maxPayout" }));

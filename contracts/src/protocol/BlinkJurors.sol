@@ -163,8 +163,10 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         return _totalStake.latest();
     }
 
+    /// @dev The cost of the stake that can carry a level-0 round: just over half of the level-0 quorum, not half of all
+    /// stake. Multiplied first, divided once, so it rounds down (the conservative side).
     function attackCostMicros() public view returns (uint256) {
-        return totalStaked() * priceSource.tokenPriceMicros() / 1e18 / 2;
+        return totalStaked() * priceSource.tokenPriceMicros() * registry.params().quorumBps[0] / (1e18 * 10_000 * 2);
     }
 
     /// @dev Streams the amount over REWARD_STREAM_SECONDS, adding any unstreamed remainder and restarting the

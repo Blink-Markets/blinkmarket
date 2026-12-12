@@ -171,6 +171,7 @@ test(
         ["taker", 2],
         ["proposer", 4],
         ["arbiter", 6],
+        ["minter", 6],
       ] as const) {
         await write(who, d.shared.faucet, protocolAbi.faucet, "claim");
         for (const spender of [
@@ -197,13 +198,16 @@ test(
             [role, BigInt(d.params.minRoleStake)],
           );
       }
-      await write("arbiter", d.shared.token, erc20Abi, "approve", [
-        d.generation.jurors,
-        1000n * 10n ** 18n,
-      ]);
-      await write("arbiter", d.generation.jurors, protocolAbi.jurors, "stake", [
-        1000n * 10n ** 18n,
-      ]);
+      // The stake that carries a level-0 round costs a tenth of its value: 100 pairs need 2,000 tokens, two faucet grants.
+      for (const who of ["arbiter", "minter"] as const) {
+        await write(who, d.shared.token, erc20Abi, "approve", [
+          d.generation.jurors,
+          1000n * 10n ** 18n,
+        ]);
+        await write(who, d.generation.jurors, protocolAbi.jurors, "stake", [
+          1000n * 10n ** 18n,
+        ]);
+      }
       for (const who of ["maker", "trader"] as const)
         await write(
           who,
@@ -762,7 +766,8 @@ test(
             closeAt: base + 600n,
             proposalDeadline: base + 700n,
             hardDeadline: base + 1200n,
-            maxPairs: 100n,
+            // The stake left after the slashes and unstakes above carries 50 pairs, not 100.
+            maxPairs: 50n,
           },
         ]);
         const m2 = await view("markets", "getMarket", [2n]);

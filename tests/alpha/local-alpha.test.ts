@@ -122,7 +122,8 @@ test(
   { skip, timeout: 900_000 },
   async () => {
     const started = Date.now();
-    const alpha = await startLocalAlpha({ adminUrl: adminUrl! });
+    // One account beyond the ten named ones holds the second juror stake (see the stake below).
+    const alpha = await startLocalAlpha({ adminUrl: adminUrl!, accountCount: 11 });
     let failure: unknown;
     try {
       await scenario(alpha);
@@ -160,6 +161,7 @@ async function scenario(alpha: LocalAlpha) {
   const proposer = accounts.proposer;
   const walletOwner = accounts.challenger;
   const juror = accounts.arbiter;
+  const secondJuror = anvil.account(10);
   const keeper = accounts.minter; // opens, finalizes, distributes and anchors: all permissionless
   const taker = accounts.taker;
   const forecasterA = accounts.taker2;
@@ -169,11 +171,14 @@ async function scenario(alpha: LocalAlpha) {
   assert.equal((await anonymous.getConfig()).chainId, 84532);
   assert.deepEqual((await anonymous.getDeployment()).deployment.generation, d.generation);
   await alpha.onboard(creator, ROLE.CREATOR);
-  // Market creation is bounded by what the jurors have at stake.
-  await alpha.onboard(juror, null);
+  // Market creation is bounded by what the jurors have at stake: the stake that carries a level-0 round costs a tenth
+  // of its value, so the market of 100 pairs needs 2,000 tokens, two faucet grants.
   const stake = 1000n * 10n ** 18n;
-  await write(juror, d.shared.token, erc20Abi as Abi, "approve", [d.generation.jurors, stake]);
-  await write(juror, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);
+  for (const staker of [juror, secondJuror]) {
+    await alpha.onboard(staker, null);
+    await write(staker, d.shared.token, erc20Abi as Abi, "approve", [d.generation.jurors, stake]);
+    await write(staker, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);
+  }
 
   // --- A human suggestion, claimed by the creator and linked by suggestionId ----------------------
   const { id: suggestionId } = await anonymous.submitSuggestion({

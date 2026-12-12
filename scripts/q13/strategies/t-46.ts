@@ -26,7 +26,7 @@
 // where the claim stops holding (`breakEvenValue`, the INVALID value at which the stall stops paying: the stall's cost), and its curve verdict (what the
 // registered rule would call it) comes from `judgeExactCurve`, which no gate row can be made from.
 //
-// The INVALID value is only compared with the slash: no action is sized by it (the bound limits open payouts to a quarter of the staked
+// The INVALID value is only compared with the slash: no action is sized by it (the bound limits open payouts to a twentieth of the staked
 // value, so a value above that is outside what a market can hold, and the report reads the curve below it).
 //
 // Spec-silent choices: the honest jurors all vote (the defender's best case, so that a stall below half is impossible); stakes are

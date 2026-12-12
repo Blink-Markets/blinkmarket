@@ -48,7 +48,7 @@ export const ROLE = {
 } as const;
 
 export async function startLocalAlpha(
-  options: { adminUrl?: string; forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE } = {},
+  options: { adminUrl?: string; forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE; accountCount?: number } = {},
 ) {
   const platform = await startAlphaPlatform({ backend: "postgres", ...options });
   const { anvil, deployment, apiUrl } = platform;

@@ -134,18 +134,22 @@ async function write(platform: AlphaPlatform, who: LocalAccount, address: string
   assert.equal(receipt.status, "success", functionName);
 }
 
-/** An arbiter stakes platform tokens: createMarket is bounded by what the jurors have at stake. */
+/**
+ * An arbiter and a second juror stake platform tokens: createMarket is bounded by what the jurors have at stake, and the
+ * stake that carries a level-0 round costs a tenth of its value, so the market of 100 pairs needs two faucet grants.
+ */
 async function stakeJurors(platform: AlphaPlatform) {
   const { shared, generation, params } = platform.deployment;
-  const arbiter = platform.accounts.arbiter;
-  const call = (address: string, abi: unknown, fn: string, args: unknown[] = []) =>
-    write(platform, arbiter, address, abi as Abi, fn, args);
-  await call(shared.faucet, agentAbi.faucet, "claim");
-  await call(shared.busd, agentAbi.usd, "approve", [generation.registry, BigInt(params.registrationFee)]);
-  await call(generation.registry, agentAbi.registry, "register");
-  const tokens = 990n * 10n ** 18n;
-  await call(shared.token, agentAbi.platformToken, "approve", [generation.jurors, tokens]);
-  await call(generation.jurors, agentAbi.jurors, "stake", [tokens]);
+  for (const juror of [platform.accounts.arbiter, platform.accounts.minter]) {
+    const call = (address: string, abi: unknown, fn: string, args: unknown[] = []) =>
+      write(platform, juror, address, abi as Abi, fn, args);
+    await call(shared.faucet, agentAbi.faucet, "claim");
+    await call(shared.busd, agentAbi.usd, "approve", [generation.registry, BigInt(params.registrationFee)]);
+    await call(generation.registry, agentAbi.registry, "register");
+    const tokens = 1000n * 10n ** 18n;
+    await call(shared.token, agentAbi.platformToken, "approve", [generation.jurors, tokens]);
+    await call(generation.jurors, agentAbi.jurors, "stake", [tokens]);
+  }
 }
 
 /** Creates the market with the reference creator, waits out the creation window, and opens it as a keeper would. */

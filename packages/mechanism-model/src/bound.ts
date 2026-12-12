@@ -41,11 +41,12 @@ export class UnstakeBreaksSecurity extends Error {
 }
 
 /**
- * `BlinkJurors.attackCostMicros` (spec 4.3): the cost of buying half the jurors' stake, totalStaked x price / 1e18 / 2,
- * both divisions rounding down as in the contract. `tokenPriceMicros` is the price source's price of the juror token.
+ * `BlinkJurors.attackCostMicros` (spec 4.3): the cost of the stake that can carry a level-0 round, just over half of the
+ * level-0 quorum, totalStaked x price x quorumBps[0] / (1e18 x 10,000 x 2), multiplied first and rounded down once as in the
+ * contract. `tokenPriceMicros` is the price source's price of the juror token; `level0QuorumBps` is `quorumBps[0]`.
  */
-export function attackCostOf(totalStaked: bigint, tokenPriceMicros: bigint): bigint {
-  return mulDiv(totalStaked, tokenPriceMicros, WAD, "Floor") / 2n;
+export function attackCostOf(totalStaked: bigint, tokenPriceMicros: bigint, level0QuorumBps: bigint): bigint {
+  return mulDiv(totalStaked * tokenPriceMicros, level0QuorumBps, WAD * 10_000n * 2n, "Floor");
 }
 
 /**
