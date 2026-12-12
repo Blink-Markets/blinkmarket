@@ -11,6 +11,9 @@ const T = 16;
 const B = 300;
 const MONO = "var(--font-mono), ui-monospace, monospace";
 
+// The API caps the changed sources it lists per window and counts the rest in changesOmitted; a sample has none.
+const changedCount = (w: WindowView) => w.changes.length + (w.changesOmitted ?? 0);
+
 const pctOrNone = (v: number | null) => (v === null ? "No answers" : `${v.toFixed(1)}%`);
 
 type Props = {
@@ -34,6 +37,11 @@ export function ForecastChart({ windows, sample = false }: Props) {
   const y = (v: number) => T + ((hi - v) / (hi - lo)) * (B - T);
   const path = (vals: (number | null)[]) => linePath(vals, x, y);
   const consensus = windows.map(consensusForecast);
+  // A market read from the API has no last fill: the series, its legend entry, its column and its note
+  // are left out unless some window has a value (every sample has one).
+  const hasFill = windows.some((w) => w.lastFill !== null);
+  // Labels are thinned so that neighbours keep about 48 units apart; the latest window is always labelled.
+  const step = last === 0 ? 1 : Math.max(1, Math.ceil(48 / ((W - L - R) / last)));
 
   function onMove(e: PointerEvent<SVGRectElement>) {
     const svg = svgRef.current;
@@ -57,7 +65,11 @@ export function ForecastChart({ windows, sample = false }: Props) {
       <div className={styles.head}>
         <div>
           <h2 id="fc-h" className={styles.title}>Forecast history</h2>
-          <p className={styles.lede}>Probability of YES at each daily forecast window{sample ? " (sample data)" : ""}. The axis shows {lo}–{hi}%.</p>
+          <p className={styles.lede}>
+            {sample
+              ? `Probability of YES at each daily forecast window (sample data). The axis shows ${lo}–${hi}%.`
+              : `Probability of YES at each closed forecast window, daily and before close. The axis shows ${lo}–${hi}%.`}
+          </p>
         </div>
         <button
           className={styles.toggle}
@@ -71,7 +83,7 @@ export function ForecastChart({ windows, sample = false }: Props) {
       </div>
       <div className={styles.legend}>
         <span><i className={styles.sw} aria-hidden="true" />Consensus</span>
-        <span><i className={`${styles.sw} ${styles.base}`} aria-hidden="true" />Last fill</span>
+        {hasFill && <span><i className={`${styles.sw} ${styles.base}`} aria-hidden="true" />Last fill</span>}
         <span><i className={`${styles.pt} ${styles.ptFilled}`} aria-hidden="true" />New analysis</span>
         <span><i className={`${styles.pt} ${styles.ptHollow}`} aria-hidden="true" />All answers carried forward</span>
         <span><i className={styles.mk} aria-hidden="true" />Source changed (reported)</span>
@@ -84,11 +96,13 @@ export function ForecastChart({ windows, sample = false }: Props) {
               <text x={L - 10} y={y(v) + 4} textAnchor="end" fontSize={12} fill="#242321b3" fontFamily={MONO}>{v}%</text>
             </g>
           ))}
-          {windows.map((w, i) => (
-            <text key={w.key} x={x(i)} y={B + 24} textAnchor="middle" fontSize={12} fill="#242321b3" fontFamily={MONO}>{w.date.slice(5)}</text>
-          ))}
+          {windows.map((w, i) =>
+            (last - i) % step === 0 ? (
+              <text key={w.key} x={x(i)} y={B + 24} textAnchor="middle" fontSize={12} fill="#242321b3" fontFamily={MONO}>{w.date.slice(5)}</text>
+            ) : null,
+          )}
           <path d={path(consensus)} fill="none" stroke="#2148B8" strokeWidth={2} strokeLinejoin="round" />
-          <path d={path(windows.map((w) => w.lastFill))} fill="none" stroke="#242321" strokeWidth={2} strokeDasharray="6 5" strokeLinejoin="round" />
+          {hasFill && <path d={path(windows.map((w) => w.lastFill))} fill="none" stroke="#242321" strokeWidth={2} strokeDasharray="6 5" strokeLinejoin="round" />}
           {windows.map((w, i) => {
             const v = consensus[i];
             // A window with no answers has no consensus: the line has a gap and there is no point.
@@ -110,7 +124,7 @@ export function ForecastChart({ windows, sample = false }: Props) {
             );
           })}
           {windows.map((w, i) =>
-            w.changes.length === 0 ? null : (
+            changedCount(w) === 0 ? null : (
               <polygon
                 key={w.key}
                 data-testid="chart-change-marker"
@@ -140,8 +154,8 @@ export function ForecastChart({ windows, sample = false }: Props) {
           <div className={styles.tip} style={{ left: hover.left, top: hover.top }} data-testid="chart-tip">
             <span className={`mono ${styles.when}`}>{hw.date}</span>
             <div><span>Consensus</span><b>{pctOrNone(consensusForecast(hw))}</b></div>
-            <div><span>Last fill</span><span>{hw.lastFill === null ? "No fill" : `${hw.lastFill.toFixed(1)}%`}</span></div>
-            <div><span>Sources changed: {hw.changes.length} (reported)</span></div>
+            {hasFill && <div><span>Last fill</span><span>{hw.lastFill === null ? "No fill" : `${hw.lastFill.toFixed(1)}%`}</span></div>}
+            <div><span>Sources changed: {changedCount(hw)} (reported)</span></div>
             <div><span>New analysis {hw.analysed}, carried {hw.carried}</span></div>
           </div>
         )}
@@ -152,7 +166,7 @@ export function ForecastChart({ windows, sample = false }: Props) {
             <tr>
               <th>Window</th>
               <th className={styles.num}>Consensus</th>
-              <th className={styles.num}>Last fill</th>
+              {hasFill && <th className={styles.num}>Last fill</th>}
               <th className={styles.num}>Signed forecasts</th>
               <th className={styles.num}>New analysis / carried</th>
               <th className={styles.num}>Sources changed</th>
@@ -163,16 +177,20 @@ export function ForecastChart({ windows, sample = false }: Props) {
               <tr key={w.key}>
                 <td>{w.date}</td>
                 <td className={styles.num}><b>{pctOrNone(consensusForecast(w))}</b></td>
-                <td className={styles.num}>{w.lastFill === null ? "No fill" : `${w.lastFill.toFixed(1)}%`}</td>
+                {hasFill && <td className={styles.num}>{w.lastFill === null ? "No fill" : `${w.lastFill.toFixed(1)}%`}</td>}
                 <td className={styles.num}>{w.forecasters}</td>
                 <td className={styles.num}>{w.analysed} / {w.carried}</td>
-                <td className={styles.num}>{w.changes.length}</td>
+                <td className={styles.num}>{changedCount(w)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className={styles.note}>Consensus is track-record-weighted; last fill is a price. A gap means no fill in that window. New analysis and sources changed are reported by the forecasters.</p>
+      <p className={styles.note}>
+        {hasFill
+          ? "Consensus is track-record-weighted; last fill is a price. A gap means no fill in that window. New analysis and sources changed are reported by the forecasters."
+          : "Consensus is track-record-weighted. A gap means no answers in that window. New analysis and sources changed are reported by the forecasters."}
+      </p>
     </div>
   );
 }

@@ -22,6 +22,7 @@ const KEY_FILES = [
   "docs/agents/index.html",
   "markets/index.html",
   "markets/sample-01/index.html",
+  "markets/live/index.html",
   "how-it-works/index.html",
   "team/index.html",
   "team/shamshuddin-shaik.jpg",

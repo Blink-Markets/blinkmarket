@@ -561,3 +561,51 @@ On the bundle size (risk R3), the review said the reader's chunk would shrink wi
 
 **Limits.**
 - With `https`, the process cannot say `direct: true` and cannot pass `extraBlockedRanges`, so in a container the host's subnets and a network-specific NAT64 prefix are not blocked. The README names both.
+
+### Task 8: the live market page
+
+**Scope.** `/markets/live/?id=N`, a testnet market read from the public API in the visitor's browser, stacked on the schemas bundle. It is built against a stubbed API. It does not merge before gate G1 (the API is deployed and checked from the site's origin), because a merge to `main` starts the Pages deploy and the page calls routes the deployed API may not have yet.
+- `app/markets/live/page.tsx` is a pre-built page: `<Suspense>` around `components/markets/LiveMarket.tsx` (`"use client"`, `useSearchParams`), `robots: { index: false }`, not in the sitemap. Its fallback is the heading "Testnet market" and a line that the page needs JavaScript. `scripts/check-pages-export.mjs` lists `markets/live/index.html`.
+- `LiveMarket` reads `id`, checks it with `isMarketId` (an invalid or missing id shows "No testnet market with this id." and makes no request), then calls `getMarket` and `getFreshness` in parallel. A result is stored with the id and attempt it was requested for, and an effect guard drops a response that arrives after the id changed or the page was left (the reader takes no signal). States: loading; not found (market 404 or invalid id; a link to `/markets`); an error with its own message and a "Try again" button for `UNREACHABLE`, `RATE_LIMITED` (with the seconds from `Retry-After`), `SERVER` and `INVALID`; ready. "Try again" reloads once (two requests).
+- A freshness error with a market that was read is not "no such market": the market is shown with its facts and "How it resolves", the consensus card says "Not available", and the forecast history section carries the error and "Try again". This includes a freshness 404.
+- Content: the title and question from the spec, else "Market N" with the reason code only (the text after the code is not shown); the mode tag (`replay` gives REPLAY, else LIVE); one source line "Read from the public API at <asOf UTC> · Base Sepolia testnet · Test assets have no value"; the consensus card (the latest window with a consensus, "From the window of <date>" when that is not the latest window, or "No answers yet") with `FreshnessLine` (no level for a market that is not OPEN); the state, close, proposal and hard deadlines; the chart; "What changed"; "How it resolves" from the spec's `resolution` and `sources`. Not shown: last fill, per-forecaster reasoning, snapshots, any link built from an address the API returned (a spec source and a changed source are host and path text, without the query or fragment).
+- Changes to the shared components, with the sample pages unchanged (no sample value, text or test id changes, and the existing sample tests pass; the markup was not compared byte for byte, as Task 6 did): `EvidenceChanges` shows the snapshot sentence only on a sample page or when a change carries a snapshot field, shows "seen in N answers (reported)" when `witnesses` is set, and lists "Window <date>: N more changed sources (reported)" for a window whose `changesOmitted` is above 0. `ForecastChart` words its lede "at each closed forecast window, daily and before close" unless it is told the data is a sample, leaves out the last-fill series, legend entry, table column, tooltip row and the last-fill part of the note and of the aria label when no window has a fill, and thins the date labels so that neighbours keep about 48 units apart (the latest window is always labelled; no sample is thinned). `market-view.ts` gains `formatUnixUtc`.
+
+**Decisions beyond the plan.**
+- The consensus card shows the latest window that has a consensus, not strictly the latest window, so a trailing empty window does not read as "No answers yet" for a market that has answers; the card says which window it is from. `FreshnessLine` still describes the latest window.
+- A market with no closed window says "No forecast window has closed yet." in place of the freshness line and the chart.
+- A source named by a market's spec is shown as host and path text too, because the spec is written by the market's creator.
+- An unexpected exception from the reader that is not a `ReaderError` is shown as `UNREACHABLE`.
+- No new file under `lib/api`, so the pin on that file list is unchanged.
+- The browser fixtures answer with `Access-Control-Expose-Headers: Retry-After`, as the API's CORS layer does; without it a browser hides `Retry-After`.
+
+**Red and green.** The node tests (`tests/web-live-market.test.ts`, 10 tests, and the two files added to `tests/web-claims.test.ts`) and the browser specs (`tests/browser/live-market.spec.ts`, 16 tests per project, with `stubApi` in `tests/browser/helpers.ts` and fixtures in `tests/browser/live-fixtures.ts`; `routes.spec.ts` gains `/markets/live/?id=7` with the stub) were written first. Before the change, the node tests failed for the right reason: `view.formatUnixUtc is not a function`; the snapshot sentence still shown on a list with no snapshot; no lede or last-fill change; no witnesses or omitted line; and `ENOENT` on the page, the component and the export-check entry. Of the 17 tests in the two node files, 11 failed and the 6 older ones passed. The browser specs, run with the page removed, failed in all 16 tests of the Chromium desktop project. After the change all of them pass.
+
+**Bundle size.** A build with `pnpm build:pages`; the sizes are the script chunks that `markets/live/index.html` loads (bytes, raw and gzip level 9). The two chunks that `/markets/sample-01/` does not load are 437,787 raw and 102,308 gzipped (zod, the schemas and the reader) and 8,183 raw and 2,842 gzipped (the page and its components), together 445,970 raw and 105,150 gzipped. The whole first load of `/markets/live/` is 1,024,655 raw and 282,918 gzipped, against 586,831 raw and 180,585 gzipped for `/markets/sample-01/`.
+
+**Verification.** CI runs the suite with the pinned toolchain; Firefox and WebKit were not run locally.
+- `pnpm check`: 1871 tests pass (10 new); the typechecks, the contract check and the package boundaries pass.
+- `pnpm build` and `pnpm build:pages && node scripts/check-pages-export.mjs` (26 key files and 60 internal URLs in 294 exported files) pass.
+- `pnpm test:browsers` on the Chromium desktop and mobile projects: 123 passed and 5 skipped.
+- The browser suite against the export (`scripts/serve-pages.mjs` and `PW_BASE_URL`; the export check also passed with every URL fetched over HTTP): the live, routes and market-detail specs pass (84 passed, 2 skipped). The same run fails the `footer.spec.ts` cases on `/` and `/docs/concepts`, which this task does not touch: they look for `href="/docs/agents"`, and the export renders the link with a trailing slash, which the `href()` helper adds only when a base path is set. They pass in the default run. Task 8 changed its own link assertion to accept both forms.
+- Not run: the contract, chain, PostgreSQL and service rows (this task touches only web files, a script and tests); CI covers them. A live check against the deployed API is gate G1.
+
+**Review.** An agent review approved the change with no Critical, High or Medium findings. It confirmed:
+- No forecaster or spec text is rendered as HTML or as a link.
+- The guard against a stale response works.
+- The `footer.spec.ts` failure against the export already exists. `href()` in `tests/browser/helpers.ts` adds the trailing slash only when a base path is set, and this task does not touch it.
+
+A later CodeRabbit review found that the chart's change counts left out omitted sources and that a market past its close time still showed an active freshness level; both fixed. Each fix has a test that failed first: a chart render with a capped window (6 changed sources as 5 entries and `changesOmitted: 1`), and a Playwright case with an `OPEN` market whose `closeAt` is before the freshness `asOf`. The page now passes `open` to the freshness line only when the state is `OPEN` and `asOf` is before `closeAt`; the state label stays the API's.
+
+Follow-up, not fixed: when the latest answered deadline is older than the returned windows (30 by default), the page shows "No answers yet". A fix needs the freshness response to carry the latest answered consensus independent of the windows cut, which is an API contract change.
+
+Lows recorded, not fixed:
+- Two spec sources that differ only in query or fragment render with the same React key.
+- If the mapper drops every window the API returned (times a `Date` cannot represent), the page says that no window has closed.
+- The JavaScript notice is the `Suspense` fallback, so visitors with JavaScript see it until the page hydrates.
+- The browser stub's API origin is fixed at the default. A build with `NEXT_PUBLIC_BLINK_API_URL` set would not match it.
+- The error blocks have no `role="alert"`.
+- The "From the window of" note sits apart from the consensus number.
+- The no-link node test only searches the source; the Playwright assertions are the real guard.
+
+The `LIVE`/`REPLAY` tag follows section 2.9. A reviewer may prefer `TESTNET`.

@@ -17,19 +17,24 @@ const pct = (v: number) => `${v.toFixed(1)}%`;
 
 // Reads only the changes that forecasters reported (status CHANGED). A first check is counted apart and
 // never shown as a change. The static site cannot check a snapshot, so a hash is shown as text and nothing
-// here links to one. A field a change does not have (a change read from the API has no summary, moves or
-// snapshot) gets no line; only a null snapshot says that none was archived.
+// here links to one, and a source address is shown as host and path text, never as a link (a live address
+// is what a forecaster reported). A field a change does not have (a change read from the API has no
+// summary, moves or snapshot) gets no line; only a null snapshot says that none was archived.
 export function EvidenceChanges({ windows, sample = false }: Props) {
   const changes = windows
     .flatMap((w) => w.changes.map((c) => ({ ...c, window: w.date, windowKey: w.key })))
     .sort((a, b) => (a.observedAt < b.observedAt ? 1 : a.observedAt > b.observedAt ? -1 : a.source < b.source ? -1 : 1));
   const firstChecked = windows.filter((w) => w.firstChecked > 0);
+  const omitted = windows.filter((w) => (w.changesOmitted ?? 0) > 0);
+  // The sentence is about snapshots: it shows on a sample page and wherever a change carries a snapshot
+  // field, and never on a list that has none (a market read from the API).
+  const showsSnapshot = sample || changes.some((c) => c.snapshot !== undefined);
   return (
     <>
       <p className={styles.lede}>
         The latest changes in the sources that forecasters watch, newest first.{sample ? " Sample data." : ""}
       </p>
-      <p className={styles.reported}>Reported by the forecasters; an archived snapshot can be checked against its hash.</p>
+      {showsSnapshot && <p className={styles.reported}>Reported by the forecasters; an archived snapshot can be checked against its hash.</p>}
       {changes.length === 0 ? (
         <p className={styles.none}>No source change was reported in these windows.</p>
       ) : (
@@ -42,6 +47,7 @@ export function EvidenceChanges({ windows, sample = false }: Props) {
                 <span className={styles.path}>{path}</span>
                 <span className={styles.meta}>
                   Window {c.window} · changed between {formatUtc(c.since)} and {formatUtc(c.observedAt)} (reported)
+                  {c.witnesses !== undefined && ` · seen in ${c.witnesses} ${c.witnesses === 1 ? "answer" : "answers"} (reported)`}
                 </span>
                 {c.summary !== undefined && <span className={styles.summary}>{c.summary}</span>}
                 {c.moves !== undefined && (
@@ -60,6 +66,15 @@ export function EvidenceChanges({ windows, sample = false }: Props) {
             );
           })}
         </ol>
+      )}
+      {omitted.length > 0 && (
+        <ul className={styles.omitted}>
+          {omitted.map((w) => (
+            <li key={w.key} data-testid="changes-omitted">
+              Window {w.date}: {w.changesOmitted} more changed {w.changesOmitted === 1 ? "source" : "sources"} (reported)
+            </li>
+          ))}
+        </ul>
       )}
       {firstChecked.length > 0 && (
         <p className={styles.first}>
