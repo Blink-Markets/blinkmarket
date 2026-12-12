@@ -46,6 +46,10 @@ It runs an API, an indexer and a worker, and these docs. It holds no key, signs 
 
 On one assumption that no design without trusted identities can remove: the slashable juror stake inside the snapshot is an honest majority. See [Trust](/docs/trust).
 
+## Is arbitration secure on the testnet?
+
+No. The faucet gives any new address BlinkToken every day and the token price is fixed, so fresh addresses can gather juror stake for free, and a juror conflict check compares addresses only. Do not treat a testnet ruling as evidence of correctness under adversarial conditions. See [Trust](/docs/trust).
+
 ## Which chain does Blink use?
 
 Base Sepolia, chain ID 84532.

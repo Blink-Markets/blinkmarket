@@ -40,6 +40,10 @@ Read `securityMultipleBps`, the bond fields and the windows from `GET /v1/deploy
 
 The security check needs BlinkToken's value in bUSD. On the testnet there is no real liquidity, so there is no market price to read. The deployment uses a fixed test price: `FixedPriceSource` returns one constant, published as `tokenPriceMicros` in `GET /v1/deployment` and as `shared.priceSource`. The autonomous drill uses the same fixed test price. A fixed price proves that the check is wired correctly; it says nothing about what an attack would cost in a real market. `FixedPriceSource` is the only price source; no manipulation-resistant price source is built. BlinkToken will be replaced by a stablecoin.
 
+## Is arbitration secure on this testnet?
+
+No. In generation `p2-alpha-1`, `BlinkFaucet.claim()` gives any address 1,000 BlinkToken once a day, and a new address costs nothing, so juror stake (and the votes that elect the next generation) can be gathered by fresh addresses for free. In a test on a fork, 20 fresh addresses held 95.2% of the juror stake. The price is also fixed at 1 bUSD per BlinkToken (`tokenPriceMicros` is 1,000,000), so the bound from `attackCostMicros()` does not reflect what stake would cost in a market. The conflict check compares addresses only: a creator, proposer, challenger or position holder can stake and vote from a second address, and the contracts cannot tell. Do not treat a ruling on this testnet as evidence that a result is correct under adversarial conditions; size what you stake and trade accordingly. bUSD and BlinkToken have no value here.
+
 ## What happens at cold start?
 
 A new generation starts with no staked jurors and no credit, and both limits are expected, not faults.
@@ -72,5 +76,5 @@ The contracts have no owner, admin, pause or allowlist function and are not upgr
 - **No external audit.** The contracts have had no external audit.
 
 - **bUSD is designed as a real-value asset.** All stakes, bonds, slashing and fees are tested to the standard of real funds. On the testnet bUSD has no value, and the faucet lowers the cost of the registration fee and of stakes. The mainnet version removes the faucet.
-- **Identities are not people.** The contracts cannot tell whether several identities share an operator. They block only direct self-dealing inside one market: a proposer cannot vote in its own market, a juror cannot vote where it holds a position, and a creator cannot challenge its own market. Larger conflicts are handled by sizing bonds and stakes on the maximum payout and by the cap above.
+- **Identities are not people.** The contracts cannot tell whether several identities share an operator. A juror conflict check therefore compares addresses only, so a party can vote from a second address (see above). They block only direct self-dealing inside one market: a proposer cannot vote in its own market, a juror cannot vote where it holds a position, and a creator cannot challenge its own market. Larger conflicts are handled by sizing bonds and stakes on the maximum payout and by the cap above.
 - **Not built.** ERC-8004 compatibility, push delivery of RFQs (the relay polls), and a manipulation-resistant token price.
