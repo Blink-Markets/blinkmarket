@@ -330,6 +330,30 @@ test("with a larger cap a scan far behind still cannot take every chunk of every
   assert.ok(agent.ctx.state.data.chain!.scans["t.b"]!.next > START_BLOCK, "the second scan advanced");
 });
 
+test("a scan whose read keeps failing after it took the chunk does not keep starving the other scans of its owner", async () => {
+  const chain = new FakeLogChain();
+  const agent = await fakeAgent(chain, { range: RANGE, chunks: 1, origin: START_BLOCK });
+  const next = (key: string) => agent.ctx.state.data.chain!.scans[key]!.next;
+  const tick = () =>
+    withScanBudget(agent.ctx, async () => {
+      await scanBestEffort(agent.ctx, deposits("t.a"));
+      await scanBestEffort(agent.ctx, deposits("t.b"));
+    }, "test");
+  // The first tick: t.a takes the chunk and t.b waits.
+  await tick();
+  const advanced = next("t.a");
+  assert.ok(advanced > START_BLOCK && next("t.b") === START_BLOCK);
+  // From now on every read of t.b fails. It is served first (it waited), takes the chunk and throws.
+  const read = agent.ctx.publicClient.getContractEvents.bind(agent.ctx.publicClient);
+  Object.assign(agent.ctx.publicClient as object, {
+    getContractEvents: (query: { fromBlock: bigint }) =>
+      Number(query.fromBlock) === next("t.b") ? Promise.reject(new Error("socket hang up")) : read(query as never),
+  });
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(next("t.b"), START_BLOCK, "the failing scan does not move");
+  assert.ok(next("t.a") > advanced, "but it does not hold back t.a for good");
+});
+
 test("roles that share one context and run one tick each in turn all advance, whatever the cap", async () => {
   // One context serves every role of a process, and each role opens its own tick: a role's tick must
   // neither drop the queue entries of the other roles nor keep chunks for scans it does not call.

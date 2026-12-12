@@ -112,7 +112,9 @@ async function recoverVote(
   disputeId: bigint,
   round: bigint,
 ): Promise<"found" | "wait" | "missing"> {
-  const scan = await ownVotes(ctx, eventName);
+  // Best effort: a failed read (429, network, a refused range) is logged by the scan and says nothing
+  // about this vote, which then waits for a later tick; it must not stop the other votes of this tick.
+  const scan = await scanBestEffort(ctx, ownVotesSpec(ctx, eventName));
   const id = `${eventName}:${key(disputeId, round)}`;
   const refused = refusedAt.get(ctx) ?? new Map<string, number>();
   refusedAt.set(ctx, refused);
@@ -121,6 +123,7 @@ async function recoverVote(
     return "found";
   }
   // The head of the first refusal, whether or not the scan is complete: the vote cannot be in a later block.
+  if (scan.failed) return "wait";
   const since = refused.get(id) ?? scan.head;
   refused.set(id, since);
   if (!scan.complete) return "wait";

@@ -820,11 +820,13 @@ test("an unsent attempt whose windows are still valid is kept, said once, and dr
   assert.deepEqual(createsOf(agent), [`createMarket:${CREATE_NONCE}`]);
 });
 
-test("an attempt with a recorded transaction hash is never dropped for being unsent", async () => {
+test("an attempt with a recorded hash whose nonce is taken in the pool is never dropped", async () => {
   const chain = new FakeLogChain();
   startNonce(chain);
   const agent = await creatorWithRoom(chain, landing(chain));
   seedAttempt(agent, chain, { nonce: 5, closeIn: -5, txHash: ("0x" + "dd".repeat(32)) as Hex });
+  // Unused at the confirmed block, but the pending count has passed it: that transaction may still land.
+  chain.nonce = 6;
   failCreateEstimate(agent, (request) => request.nonce === 5);
   for (let tick = 0; tick < 10; tick++) await creator(agent.ctx);
   assert.equal(events(agent, "create_attempt_unsent").length, 0);
@@ -832,6 +834,59 @@ test("an attempt with a recorded transaction hash is never dropped for being uns
   assert.equal(savedAttempt(agent)?.nonce, 5);
   assert.deepEqual(createsOf(agent), []);
   assert.equal(chain.callsOf("writeContract:approve"), 0, "no new creation is on its way");
+});
+
+test("an attempt with a recorded hash that the pool lost (its nonce is unused) and whose windows went stale is given up on, and a fresh creation follows", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  seedAttempt(agent, chain, { nonce: 5, closeIn: -5, txHash: ("0x" + "dd".repeat(32)) as Hex });
+  failCreateEstimate(agent, (request) => request.nonce === 5);
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_unsent").length, 1);
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.deepEqual(createsOf(agent), [`createMarket:${CREATE_NONCE}`], "the stale one was not sent again; the fresh one is");
+  assert.deepEqual(events(agent, "market_created").map((l) => l.specHash), [SPEC_HASH]);
+});
+
+test("an attempt with a recorded hash that the pool lost, with windows still valid, is kept for a bounded number of ticks and then given up on", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  seedAttempt(agent, chain, { nonce: 5, closeIn: 100_000, txHash: ("0x" + "dd".repeat(32)) as Hex });
+  failCreateEstimate(agent, (request) => request.nonce === 5);
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_unsent").length, 1);
+  assert.equal(events(agent, "create_attempt_dropped").length, 0, "the windows are valid, so it waits for a while");
+  for (let tick = 0; tick < 10 && savedAttempt(agent)?.nonce === 5; tick++) await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_unsent").length, 1, "said once");
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.deepEqual(events(agent, "market_created").map((l) => l.specHash), [SPEC_HASH]);
+});
+
+test("a save that fails before the first broadcast leaves no attempt in memory, so no tick sends the creation without its durable record", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  const save = agent.ctx.state.save.bind(agent.ctx.state);
+  let broken = true;
+  Object.assign(agent.ctx.state as object, {
+    save: async () => {
+      if (broken && savedAttempt(agent) !== undefined) throw new Error("ENOSPC");
+      return save();
+    },
+  });
+  await assert.rejects(() => creator(agent.ctx), /ENOSPC/);
+  assert.equal(savedAttempt(agent), undefined, "the attempt that could not be saved is not kept in memory");
+  assert.deepEqual(createsOf(agent), [], "nothing was broadcast");
+  // The disk is still broken on the next tick: still nothing is sent.
+  await assert.rejects(() => creator(agent.ctx), /ENOSPC/);
+  assert.deepEqual(createsOf(agent), []);
+  // The disk works again: a normal creation follows.
+  broken = false;
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent).length, 1);
+  assert.deepEqual(events(agent, "market_created").map((l) => l.specHash), [SPEC_HASH]);
 });
 
 test("an attempt whose nonce is taken in the pool is never dropped for being unsent", async () => {
@@ -961,6 +1016,21 @@ test("a refused re-send that waits for a lagging scan counts the blocks from its
   // Ten blocks later the scan is level, and has read past the head of the first refusal without finding the reveal.
   chain.head += 10;
   await assert.rejects(() => juror(agent.ctx), (error: Error) => error instanceof ContractFunctionRevertedError);
+});
+
+test("a failed recovery read for one re-sent reveal defers only that vote, and the other due reveal still goes out", async () => {
+  const chain = new FakeLogChain();
+  const agent = await voteAgent(chain, { origin: LONG_HEAD - 50 });
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1", "8:1"];
+  agent.ctx.state.data.salts["juror:7:1"] = SALT_A;
+  agent.ctx.state.data.salts["juror:8:1"] = SALT_B;
+  refuse(agent, "revealVote", 7n, invalidVote("revealVote"));
+  // The read of its own reveals fails (a rate limit), so what the chain says about vote 7 is not known.
+  failReadsOf(agent, "VoteRevealed", new Error("socket hang up"));
+  await juror(agent.ctx);
+  assert.equal(chain.callsOf("writeContract:revealVote"), 1, "the reveal of dispute 8 went out");
+  assert.deepEqual(agent.ctx.state.data.acted["juror.revealed"], ["8:1"], "dispute 7 is not marked revealed");
+  assert.equal(events(agent, "vote_deferred").length, 1, "the deferral is said once");
 });
 
 // ---- the order of a juror's tick ----

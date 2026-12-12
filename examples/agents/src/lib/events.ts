@@ -68,6 +68,8 @@ export type ScanResult = {
   through: number;
   /** The head this call saw; the confirmed block is `confirmations` below it. */
   head: number;
+  /** Set by `scanBestEffort` when the read failed: `found` and `through` are what the cursor held before, and `head` is 0. */
+  failed?: true;
 };
 
 const rangeOf = (ctx: AgentContext) => ctx.logBlockRange ?? DEFAULT_LOG_BLOCK_RANGE;
@@ -210,6 +212,8 @@ export async function scanEvents(ctx: AgentContext, spec: ScanSpec, options: { u
         toBlock: BigInt(toBlock),
       } as never)) as unknown as readonly { args?: unknown }[];
     } catch (error) {
+      // A read that failed after it took its chunk must not keep its turn in the queue: while it fails it would take a chunk from every other scan of its owner.
+      if (tick) queue.delete(spec.key);
       if (!isRangeRefusal(error)) throw error;
       ctx.log("log_range_refused", { scan: spec.key, range });
       throw new Error("LOG_RANGE_REFUSED", { cause: error });
@@ -277,7 +281,7 @@ export async function scanBestEffort(ctx: AgentContext, spec: ScanSpec): Promise
       ctx.log("scan_failed", { scan: spec.key, code: failureCode(error) });
     }
     const scan = ctx.state.data.chain?.scans[spec.key];
-    return { found: new Set(scan?.found ?? []), complete: false, through: (scan?.next ?? 0) - 1, head: 0 };
+    return { found: new Set(scan?.found ?? []), complete: false, through: (scan?.next ?? 0) - 1, head: 0, failed: true };
   }
 }
 

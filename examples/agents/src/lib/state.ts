@@ -9,7 +9,7 @@ export type PendingFill = { digest: Hex; expiresAt: string; txHash?: Hex };
 /**
  * The creation transaction of an intent: its nonce, and the numbers (as decimal strings) that were computed once and sent.
  * `txHash` is saved when the node accepts the transaction (absent: it may never have been sent); `unsentTicks` counts the
- * ticks on which the attempt had no hash, its nonce was not taken and a send of it could not even be estimated.
+ * ticks on which the attempt's nonce was not taken and a send of it could not even be estimated.
  */
 export type CreateAttempt = {
   nonce: number;

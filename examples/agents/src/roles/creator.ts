@@ -14,8 +14,8 @@
 //
 // The creation transaction is sent with a nonce that is saved, together with the numbers it carries
 // (the windows and the size), once its gas estimate has succeeded and right before the broadcast; the
-// hash is saved when the node accepts it. An attempt that was never sent and cannot be estimated any
-// more is dropped (`dropUnsent`), so that stale windows cannot stall the item for good. The market of
+// hash is saved when the node accepts it. An attempt whose nonce is still free and that cannot be estimated any
+// more (it never went out, or the pool dropped it) is dropped (`dropUnsent`), so that stale windows cannot stall the item for good. The market of
 // a transaction that is mined may be in a block the scan does not read yet, and a process may die between the send and the save of anything that comes
 // after it, so the next tick decides from the nonce and the events as of one confirmed block: a nonce
 // that is not used there is sent again unchanged (never a new one), a nonce that is used with no
@@ -170,7 +170,7 @@ const createRequest = (ctx: AgentContext, intent: CreateIntent, template: Templa
     nonce: attempt.nonce,
   }) as never;
 
-/** Sends of the same saved attempt that could not be estimated, with no hash and a free nonce, before it is given up on. */
+/** Ticks of the same saved attempt that could not be estimated, with a free nonce, before it is given up on. */
 const UNSENT_TICKS_LIMIT = 5;
 
 /**
@@ -201,14 +201,16 @@ async function resend(ctx: AgentContext, intent: CreateIntent, attempt: CreateAt
 }
 
 /**
- * An attempt that was saved but never went out: no transaction hash was recorded for it, no
- * transaction holds its nonce (not even in the pool), and it cannot be estimated. Saying it once, and
- * giving it up when its windows could not be accepted by a creation made now (the contract's
- * `InvalidSchedule`) or after a bounded number of ticks, lets the next creation compute fresh ones. An
- * attempt with a hash, or with a nonce that is taken, is never given up here. True when it was dropped.
+ * An attempt that cannot be sent again and whose nonce is free: no transaction of this wallet holds
+ * its nonce (not even in the pool, so the pending count has not passed it), and a send of it cannot
+ * be estimated. Either it was saved and never went out, or the node took it (a hash is saved) and the
+ * pool dropped it; a hash alone does not keep it for good. Saying it once, and giving it up when its
+ * windows could not be accepted by a creation made now (the contract's `InvalidSchedule`) or after a
+ * bounded number of ticks, lets the next creation compute fresh ones, at the same free nonce. An
+ * attempt with a nonce that is taken is never given up here: its transaction may still land.
+ * True when it was dropped.
  */
 async function dropUnsent(ctx: AgentContext, intent: CreateIntent, attempt: CreateAttempt, template: Template) {
-  if (attempt.txHash !== undefined) return false;
   const pending = await ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockTag: "pending" });
   if (pending > attempt.nonce) return false;
   attempt.unsentTicks = (attempt.unsentTicks ?? 0) + 1;
@@ -262,7 +264,7 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
     if (!used) {
       // Sent, and its nonce is not used at the confirmed block: it is in the pool or in the newest blocks.
       // Wait for it; the same transaction is sent again in case the pool lost it. Never with a new nonce.
-      // One that cannot even be estimated, and that was never recorded as sent, may be given up on.
+      // One that cannot even be estimated, and whose nonce is still free, may be given up on.
       if (await resend(ctx, intent, attempt)) return "waiting";
       if (!(await dropUnsent(ctx, intent, attempt, templateFor(spec)))) return "waiting";
     } else {
@@ -326,7 +328,13 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
   const receipt = await send(ctx, "CREATE_MARKET", createRequest(ctx, intent, template, record), {
     beforeBroadcast: async () => {
       intent.attempt = record;
-      await ctx.state.save();
+      try {
+        await ctx.state.save();
+      } catch (error) {
+        // Nothing is sent without its durable record: a later tick must not find this attempt in memory and send it.
+        delete intent.attempt;
+        throw error;
+      }
     },
     broadcast: async (hash) => {
       record.txHash = hash;
