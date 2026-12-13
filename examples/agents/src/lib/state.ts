@@ -6,6 +6,21 @@ import { isCanonicalHttpsUrl, isEtag, isLastModified, isMediaType } from "./fetc
 /** A fill that was sent and whose outcome this agent has not learned yet (see roles/trader.ts). */
 export type PendingFill = { digest: Hex; expiresAt: string; txHash?: Hex };
 
+/**
+ * The creation transaction of an intent: its nonce, and the numbers (as decimal strings) that were computed once and sent.
+ * `txHash` is saved when the node accepts the transaction (absent: it may never have been sent); `unsentTicks` counts the
+ * ticks on which the attempt's nonce was not taken and a send of it could not even be estimated.
+ */
+export type CreateAttempt = {
+  nonce: number;
+  closeAt: string;
+  proposalDeadline: string;
+  hardDeadline: string;
+  maxPairs: string;
+  txHash?: Hex;
+  unsentTicks?: number;
+};
+
 /** A market a creator has chosen to create: the exact spec bytes and their hash, saved before anything is sent. */
 export type CreateIntent = {
   key: string;
@@ -15,6 +30,12 @@ export type CreateIntent = {
   closeInSeconds: number;
   maxPairs: number;
   suggestionId?: string;
+  /**
+   * The creation that was sent for this item, saved before it is sent: the nonce it was given and the
+   * exact windows and size it carries, so that an unresolved send is repeated with the same nonce and
+   * can land at most once (see roles/creator.ts).
+   */
+  attempt?: CreateAttempt;
 };
 
 /**
@@ -47,6 +68,26 @@ export type WatchRecord = {
 };
 
 /**
+ * How far one event query has read: the first block it has not read yet, and what it found so far,
+ * as strings of the query's own choosing (a market id, a dispute id, a spec hash). See lib/events.ts.
+ */
+export type EventScan = { next: number; found: string[] };
+
+/** What the agent knows of the chain it reads events from. */
+export type ChainState = {
+  /** The first block that can hold an event of this wallet written under this state: the head when the state was first created. */
+  origin: number;
+  /** One cursor per query kind. */
+  scans: Record<string, EventScan>;
+  /**
+   * Set when the state was created by a process whose roles do not scan: the wallet's earlier
+   * transactions were not checked against `origin`. The check is made when a scanning role first
+   * runs with this state, and this flag is then removed.
+   */
+  unchecked?: true;
+};
+
+/**
  * What an agent must remember across restarts. The API secret is not here: it is issued again at
  * every start, and only the id of the key is kept so that the old key can be revoked.
  */
@@ -62,6 +103,8 @@ export type AgentState = {
   intents?: Record<string, CreateIntent>;
   /** What the forecaster watches and has answered, by market id. */
   watch?: Record<string, WatchRecord>;
+  /** Where the chain reads start and how far each has got (see lib/events.ts). */
+  chain?: ChainState;
 };
 
 const FILE = "state.json";
@@ -132,13 +175,27 @@ function validWatchRecord(v: unknown): boolean {
   return true;
 }
 
+const isBlock = (v: unknown): boolean => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+function validChain(v: unknown): boolean {
+  if (!isRecord(v) || !isBlock(v.origin) || !isRecord(v.scans) || !(v.unchecked === undefined || v.unchecked === true)) return false;
+  return Object.values(v.scans).every(
+    (scan) => isRecord(scan) && isBlock(scan.next) && Array.isArray(scan.found) && scan.found.every(isString),
+  );
+}
+
 /** The state in `dir`, or an empty one when there is none yet. A damaged file is an error, never reset. */
 export async function loadState(dir: string): Promise<AgentState> {
+  return (await loadStateFile(dir)).state;
+}
+
+/** Like `loadState`, and says whether the file existed: a new state and an old one without a chain record are told apart by it. */
+export async function loadStateFile(dir: string): Promise<{ state: AgentState; existed: boolean }> {
   let raw: string;
   try {
     raw = await readFile(join(dir, FILE), "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyState();
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: emptyState(), existed: false };
     throw error;
   }
   let parsed: unknown;
@@ -154,10 +211,11 @@ export async function loadState(dir: string): Promise<AgentState> {
     !isRecord(parsed.fills) ||
     (parsed.intents !== undefined && !isRecord(parsed.intents)) ||
     (parsed.watch !== undefined && !(isRecord(parsed.watch) && Object.values(parsed.watch).every(validWatchRecord))) ||
+    (parsed.chain !== undefined && !validChain(parsed.chain)) ||
     (parsed.apiKeyId !== undefined && typeof parsed.apiKeyId !== "string")
   )
     throw new Error("STATE_CORRUPT");
-  return parsed as AgentState;
+  return { state: parsed as AgentState, existed: true };
 }
 
 /** Writes a file and flushes it to the disk before returning, so that a later rename or reference never outlives the bytes. */

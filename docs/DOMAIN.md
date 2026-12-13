@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | Website and docs | `https://blinkmarket.xyz/`, at the root of the domain | Live since 2026-11-18. It replaced `https://blink-markets.github.io/blinkmarket/`. |
 | `www` | `www.blinkmarket.xyz` | Redirects to the root domain. GitHub Pages does this once `www` has the CNAME record below. |
-| API and other public services | On this domain | Not deployed. Hostnames are chosen when each service is deployed and recorded here. |
+| API | `https://api.blinkmarket.xyz/` | The public API of generation `p2-alpha-1` on Base Sepolia (see [Operations](OPERATIONS.md) and the [AWS deployment plan](AWS_DEPLOYMENT_PLAN.md)). The website at the root origin may read its public routes from the browser: the API's `API_CORS_ORIGINS` lists `https://blinkmarket.xyz` (its default), and no other origin, `www` included. |
+| Other public services | On this domain | None. A hostname is chosen when a service is deployed and recorded here. |
 
 The old address keeps working after the cutover: GitHub redirects `blink-markets.github.io/blinkmarket/...` to the custom domain.
 

@@ -7,6 +7,7 @@ import styles from "./SiteHeader.module.css";
 const links = [
   { href: "/markets", label: "Markets" },
   { href: "/how-it-works", label: "How it works" },
+  { href: "/team", label: "Team" },
   { href: "/docs", label: "Docs" },
 ];
 
@@ -61,7 +62,6 @@ export function SiteHeader() {
         {links.map((l) => (
           <Link key={l.href} href={l.href} onClick={closeMenu}>{l.label}</Link>
         ))}
-        <a href="https://github.com/Blink-Markets/blinkmarket" onClick={closeMenu}>GitHub</a>
       </nav>
     </header>
   );

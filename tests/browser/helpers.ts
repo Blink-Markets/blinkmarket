@@ -30,11 +30,79 @@ export async function scrollThrough(page: Page): Promise<void> {
   });
 }
 
-export function watchErrors(page: Page): string[] {
+/**
+ * Whether a console error is the browser's report of a request that failed on purpose, to a URL under one of
+ * the `expected` prefixes. Chromium and WebKit log "Failed to load resource" with the request URL as the
+ * message location. Firefox logs a CORS error that names the URL in its text and gives the reason "CORS request
+ * did not succeed" (the request never got a response); a CORS rejection of a real response has another reason.
+ */
+export function isExpectedFailure(text: string, url: string, expected: readonly string[]): boolean {
+  if (/^Failed to load resource/.test(text) && expected.some((prefix) => url.startsWith(prefix))) return true;
+  const firefox = /^\[JavaScript Error: "Cross-Origin Request Blocked: .*? at (\S+?)\. \(Reason: CORS request did not succeed\)\./.exec(text);
+  return firefox !== null && expected.some((prefix) => firefox[1]!.startsWith(prefix));
+}
+
+/**
+ * Collects page errors and console errors. A request the test made fail on purpose (a stubbed network
+ * failure) makes the browser log an error about the failed load; `expectedFailures` lists URL prefixes whose
+ * failed load is expected and not an error (see isExpectedFailure for each engine's wording). Any other console
+ * error is still reported.
+ */
+export function watchErrors(page: Page, options: { expectedFailures?: readonly string[] } = {}): string[] {
+  const expected = options.expectedFailures ?? [];
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(`console.error: ${m.text()}`);
+    if (m.type() !== "error") return;
+    if (isExpectedFailure(m.text(), m.location().url, expected)) return;
+    errors.push(`console.error: ${m.text()}`);
   });
   return errors;
+}
+
+/** The origin the site reads the public API from (the default of NEXT_PUBLIC_BLINK_API_URL). */
+export const API_ORIGIN = "https://api.blinkmarket.xyz";
+
+/** What a stubbed API route answers. `abort` is a network failure; `raw` is sent as is instead of `body`. */
+export type StubResponse = {
+  status?: number;
+  body?: unknown;
+  raw?: string;
+  headers?: Record<string, string>;
+  abort?: boolean;
+};
+type StubHandler = StubResponse | (() => StubResponse | Promise<StubResponse>);
+
+/** One request that reached the stubbed API. */
+export type ApiRequest = { method: string; path: string; search: string; headers: Record<string, string> };
+
+/**
+ * Answers every request to the API origin from `routes` (keyed by path, query ignored) and records it,
+ * so a test never reaches the network. A path with no entry is aborted and recorded in `unexpected`.
+ * Responses carry a permissive CORS header, as the real API does for the site's origin.
+ */
+export async function stubApi(
+  page: Page,
+  routes: Record<string, StubHandler>,
+): Promise<{ requests: ApiRequest[]; unexpected: string[] }> {
+  const requests: ApiRequest[] = [];
+  const unexpected: string[] = [];
+  await page.route(`${API_ORIGIN}/**`, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    requests.push({ method: request.method(), path: url.pathname, search: url.search, headers: request.headers() });
+    const handler = routes[url.pathname];
+    if (handler === undefined) {
+      unexpected.push(`${request.method()} ${url.pathname}${url.search}`);
+      return route.abort("failed");
+    }
+    const response = typeof handler === "function" ? await handler() : handler;
+    if (response.abort) return route.abort("failed");
+    return route.fulfill({
+      status: response.status ?? 200,
+      headers: { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-expose-headers": "Retry-After", ...response.headers },
+      body: response.raw ?? JSON.stringify(response.body ?? {}),
+    });
+  });
+  return { requests, unexpected };
 }

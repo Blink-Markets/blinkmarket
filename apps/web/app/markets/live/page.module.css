@@ -1,0 +1,6 @@
+.page { padding-block: 40px 96px; }
+.crumb { color: var(--ink-soft); }
+.crumb a { color: var(--ink-soft); text-decoration: none; }
+.crumb a:hover { color: var(--cobalt); }
+.title { margin: 18px 0 0; font-size: clamp(30px, 4.4vw, 54px); line-height: 1.06; letter-spacing: -0.04em; font-weight: 800; max-width: 22ch; text-wrap: balance; }
+.lede { color: var(--ink-soft); max-width: 64ch; line-height: 1.6; margin-top: 10px; }

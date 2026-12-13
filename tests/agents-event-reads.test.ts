@@ -1,0 +1,1141 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { ContractFunctionRevertedError, encodeErrorResult, keccak256, type Hex } from "viem";
+import { QUESTION_CLASS, agentAbi, templateIdFor } from "../packages/client/src/index.ts";
+import { GENERIC_TEMPLATE_URI, creator } from "../examples/agents/src/roles/creator.ts";
+import { juror } from "../examples/agents/src/roles/juror.ts";
+import { maker } from "../examples/agents/src/roles/maker.ts";
+import { proposer } from "../examples/agents/src/roles/proposer.ts";
+import { loadState, saveState } from "../examples/agents/src/lib/state.ts";
+import {
+  FakeLogChain,
+  LONG_HEAD,
+  MARKETS,
+  ME,
+  OTHER,
+  RESOLUTION,
+  START_BLOCK,
+  THIRD,
+  cleanFakeDirs,
+  fakeAgent,
+  timestampOf,
+  type FakeAgent,
+} from "./helpers/fake-log-chain.ts";
+
+// The reference roles are driven in process against a node that, like the public Base Sepolia
+// endpoint, refuses an `eth_getLogs` over 200 blocks, on a chain that is 3.2 million blocks past
+// the deployment's start. Nothing here opens a socket.
+
+after(cleanFakeDirs);
+
+const RANGE = 200;
+const CHUNKS = 3;
+/** One tick reads at most this many blocks of one scan. */
+const PER_TICK = RANGE * CHUNKS;
+
+const events = (agent: FakeAgent, name: string) => agent.lines.filter((l) => l.event === name);
+const wrote = (chain: FakeLogChain) => chain.calls.filter((c) => c.startsWith("writeContract:") || c.startsWith("estimateContractGas:"));
+const withClient = (agent: FakeAgent, client: Record<string, unknown>) => Object.assign(agent.ctx as object, { client });
+
+// ---- creator ----
+
+const DRAFT = { key: "q1", spec: { class: "B", title: "Will it rain?" }, closeInSeconds: 60, maxPairs: 2 };
+const SPEC_HASH = keccak256(new TextEncoder().encode(JSON.stringify(DRAFT.spec)));
+const armCreator = (agent: FakeAgent) => {
+  Object.assign(agent.ctx as object, { model: { questions: async () => [DRAFT] } });
+  withClient(agent, { listSuggestions: async () => ({ items: [] }) });
+  return agent;
+};
+const creatorOptions = (origin: number) => ({
+  range: RANGE,
+  chunks: CHUNKS,
+  origin,
+  readContract: ({ functionName }: { functionName: string }): never => {
+    throw new Error("REACHED_READ:" + functionName);
+  },
+});
+const creatorAgent = async (chain: FakeLogChain, origin: number) => armCreator(await fakeAgent(chain, creatorOptions(origin)));
+
+test("a first creator run reads only blocks from its state's creation on, and goes on to create once nothing of its own is there", async () => {
+  const chain = new FakeLogChain();
+  const agent = await creatorAgent(chain, LONG_HEAD - 150);
+  // Nothing of this creator is on the chain: the check is complete and the creation goes on to the chain's room.
+  await assert.rejects(() => creator(agent.ctx), /REACHED_READ:/);
+  assert.ok(chain.reads.length >= 1);
+  assert.ok(chain.lowest() >= LONG_HEAD - 150, "nothing below the creation block is read");
+  assert.ok(chain.widest() <= RANGE, "no read is wider than the range");
+});
+
+test("a creator whose scan lags the head does not create, and reads at most the per-tick bound", async () => {
+  const chain = new FakeLogChain();
+  // The state is old: a long downtime left the scan 3 million blocks behind.
+  const agent = await creatorAgent(chain, START_BLOCK);
+  await creator(agent.ctx);
+  assert.deepEqual(wrote(chain), []);
+  assert.ok(!chain.calls.some((c) => c.startsWith("readContract:")), "the room is not even read while the answer is unknown");
+  assert.equal(chain.reads.length, CHUNKS, "one tick reads at most the configured number of chunks");
+  assert.ok(chain.widest() <= RANGE);
+  assert.equal(chain.lowest(), START_BLOCK);
+  // The next tick goes on from there.
+  await creator(agent.ctx);
+  assert.equal(chain.reads.length, 2 * CHUNKS);
+  assert.equal(chain.reads[CHUNKS]!.fromBlock, START_BLOCK + PER_TICK);
+  assert.deepEqual(wrote(chain), []);
+});
+
+test("a creation found in a late chunk is found after several ticks, and the item is then done without a second creation", async () => {
+  const chain = new FakeLogChain();
+  // The market landed in the 8th chunk of the lagging scan.
+  const origin = LONG_HEAD - 12 * RANGE;
+  chain.add(origin + 7 * RANGE + 5, MARKETS, "MarketCreated", { marketId: 3n, creator: ME, specHash: SPEC_HASH });
+  // A market of another creator with the same hash does not count, nor does another hash of this one.
+  chain.add(origin + 100, MARKETS, "MarketCreated", { marketId: 4n, creator: OTHER, specHash: SPEC_HASH });
+  chain.add(origin + 120, MARKETS, "MarketCreated", { marketId: 5n, creator: ME, specHash: ("0x" + "99".repeat(32)) as Hex });
+  const agent = await creatorAgent(chain, origin);
+  await creator(agent.ctx);
+  await creator(agent.ctx);
+  assert.equal(events(agent, "market_exists").length, 0);
+  assert.deepEqual(wrote(chain), []);
+  await creator(agent.ctx);
+  assert.deepEqual(events(agent, "market_exists").map((l) => l.specHash), [SPEC_HASH]);
+  assert.deepEqual(wrote(chain), []);
+  assert.ok(!chain.calls.some((c) => c.startsWith("readContract:")));
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["q1"]);
+});
+
+test("a creator that restarts continues from its saved cursor, and what it found before the restart is not lost", async () => {
+  const chain = new FakeLogChain();
+  const origin = LONG_HEAD - 8 * RANGE;
+  const otherHash = ("0x" + "99".repeat(32)) as Hex;
+  chain.add(origin + 10, MARKETS, "MarketCreated", { marketId: 3n, creator: ME, specHash: otherHash });
+  chain.add(origin + 5 * RANGE + 1, MARKETS, "MarketCreated", { marketId: 4n, creator: ME, specHash: SPEC_HASH });
+  const first = await creatorAgent(chain, origin);
+  await creator(first.ctx);
+  assert.equal(events(first, "market_exists").length, 0);
+  const cursor = (await loadState(first.dir)).chain!.scans["creator.created"]!;
+  assert.equal(cursor.next, origin + PER_TICK);
+  assert.deepEqual(cursor.found, [otherHash]);
+  // The process restarts: the intent and the cursor come back from the directory.
+  const reads = chain.reads.length;
+  const second = armCreator(await first.restart());
+  await creator(second.ctx);
+  assert.equal(chain.reads[reads]!.fromBlock, origin + PER_TICK, "the new process does not read what the old one had read");
+  assert.deepEqual(events(second, "market_exists").map((l) => l.specHash), [SPEC_HASH]);
+  assert.deepEqual(wrote(chain), []);
+  assert.deepEqual((await loadState(first.dir)).chain!.scans["creator.created"]!.found.sort(), [otherHash, SPEC_HASH].sort());
+});
+
+// ---- maker ----
+
+const DEPOSIT = 100_000_000n;
+function makerAgent(chain: FakeLogChain, origin: number, extra: { confirmations?: number } = {}) {
+  return fakeAgent(chain, {
+    range: RANGE,
+    chunks: CHUNKS,
+    origin,
+    ...extra,
+    readContract: ({ functionName }) => {
+      throw new Error("REACHED_READ:" + functionName);
+    },
+  }).then((agent) => {
+    withClient(agent, {
+      listRfqs: async () => {
+        throw new Error("REACHED_RFQS");
+      },
+    });
+    return agent;
+  });
+}
+
+test("a maker whose deposit scan lags the head neither deposits nor quotes", async () => {
+  const chain = new FakeLogChain();
+  const agent = await makerAgent(chain, START_BLOCK);
+  await maker(agent.ctx);
+  assert.deepEqual(wrote(chain), []);
+  assert.deepEqual(agent.ctx.state.data.acted["maker.deposited"] ?? [], []);
+  assert.ok(chain.widest() <= RANGE);
+  assert.ok(chain.reads.length <= CHUNKS, "one tick reads at most the configured number of chunks, over all of its scans");
+  await maker(agent.ctx);
+  assert.deepEqual(wrote(chain), []);
+});
+
+test("a maker finds its earlier deposit in a late chunk and then deposits nothing", async () => {
+  const chain = new FakeLogChain();
+  const origin = LONG_HEAD - 8 * RANGE;
+  chain.add(origin + 6 * RANGE + 1, MARKETS, "MakerDeposited", { maker: ME, amount: DEPOSIT });
+  chain.add(origin + 40, MARKETS, "MakerDeposited", { maker: OTHER, amount: DEPOSIT });
+  const agent = await makerAgent(chain, origin);
+  await maker(agent.ctx);
+  await maker(agent.ctx);
+  assert.equal(events(agent, "deposit_reconciled").length, 0);
+  assert.deepEqual(wrote(chain), []);
+  // The third tick reads the chunk with the deposit, then goes on to look for RFQs.
+  await assert.rejects(() => maker(agent.ctx), /REACHED_RFQS/);
+  assert.equal(events(agent, "deposit_reconciled").length, 1);
+  assert.deepEqual(agent.ctx.state.data.acted["maker.deposited"], [DEPOSIT.toString()]);
+  assert.deepEqual(wrote(chain), []);
+});
+
+test("a maker deposits exactly once when the scan is complete and the chain holds none", async () => {
+  const chain = new FakeLogChain();
+  const agent = await makerAgent(chain, LONG_HEAD - 100);
+  const originalWrite = agent.ctx.walletClient.writeContract as unknown as (r: { functionName: string }) => Promise<Hex>;
+  Object.assign(agent.ctx.walletClient as object, {
+    writeContract: async (request: { functionName: string }) => {
+      const hash = await originalWrite(request);
+      chain.nonce++;
+      if (request.functionName === "depositMaker") {
+        chain.head++;
+        chain.add(chain.head, MARKETS, "MakerDeposited", { maker: ME, amount: DEPOSIT });
+      }
+      return hash;
+    },
+  });
+  await assert.rejects(() => maker(agent.ctx), /REACHED_RFQS/);
+  assert.equal(chain.callsOf("writeContract:depositMaker"), 1);
+  assert.deepEqual(agent.ctx.state.data.acted["maker.deposited"], [DEPOSIT.toString()]);
+  await assert.rejects(() => maker(agent.ctx), /REACHED_RFQS/);
+  assert.equal(chain.callsOf("writeContract:depositMaker"), 1, "no second deposit");
+});
+
+test("a maker finds the markets of its fills over several chunks and keeps only its own, a few ticks after a restart too", async () => {
+  const chain = new FakeLogChain();
+  const origin = LONG_HEAD - 9 * RANGE;
+  // Deposited already; three fills of the maker among fills of others, in different chunks.
+  const first = await makerAgent(chain, origin);
+  first.ctx.state.data.acted["maker.deposited"] = [DEPOSIT.toString()];
+  await first.ctx.state.save();
+  const fill = (block: number, marketId: bigint, maker: Hex) =>
+    chain.add(block, MARKETS, "QuoteFilled", { marketId, digest: "0x" + "01".repeat(32), maker, taker: THIRD, side: 0, quantity: 1n });
+  fill(origin + 5, 11n, ME);
+  fill(origin + 6, 12n, OTHER);
+  fill(origin + 3 * RANGE, 13n, ME);
+  fill(origin + 8 * RANGE + 50, 14n, ME);
+  fill(origin + 8 * RANGE + 51, 14n, ME);
+  const lookedAt: string[] = [];
+  withClient(first, {
+    listRfqs: async () => ({ items: [] }),
+    getMarket: async ({ marketId }: { marketId: string }) => {
+      lookedAt.push(marketId);
+      return { market: { marketId, state: "OPEN" } };
+    },
+  });
+  await maker(first.ctx);
+  const midway = await loadState(first.dir);
+  assert.ok(chain.reads.length <= CHUNKS);
+  // Restart: the cursor and the markets found so far are on disk.
+  const second = await first.restart();
+  withClient(second, {
+    listRfqs: async () => ({ items: [] }),
+    getMarket: async ({ marketId }: { marketId: string }) => {
+      lookedAt.push(marketId);
+      return { market: { marketId, state: "OPEN" } };
+    },
+  });
+  const before = chain.reads.length;
+  assert.ok(midway.chain!.scans["maker.fills"]!.next > origin);
+  for (let i = 0; i < 4; i++) await maker(second.ctx);
+  // The second process never read the blocks the first had scanned.
+  assert.ok(chain.reads.slice(before).every((r) => r.fromBlock >= midway.chain!.scans["maker.fills"]!.next));
+  assert.ok(chain.reads.every((r) => r.toBlock - r.fromBlock + 1 <= RANGE));
+  assert.deepEqual([...new Set(lookedAt)].sort(), ["11", "13", "14"], "only the maker's own fills lead to a redemption check");
+});
+
+// ---- proposer ----
+
+const DISPUTE_ID = 9n;
+function proposerAgent(chain: FakeLogChain, origin: number, extra: { confirmations?: number } = {}) {
+  return fakeAgent(chain, {
+    range: RANGE,
+    chunks: CHUNKS,
+    origin,
+    ...extra,
+    readContract: ({ functionName }) => {
+      throw new Error("REACHED_READ:" + functionName);
+    },
+  }).then((agent) => {
+    withClient(agent, {
+      listMarkets: async ({ state }: { state: string }) => ({
+        items: state === "DISPUTED" ? [{ market: { marketId: "5", hardDeadline: 9_999_999_999, maxPairs: "2" }, spec: { ok: false } }] : [],
+        next: null,
+      }),
+      getMarket: async () => ({ proposal: { proposer: ME, outcome: "YES" } }),
+      listDisputes: async () => ({ items: [{ disputeId: DISPUTE_ID.toString(), kind: "RESULT", settled: false }] }),
+    });
+    return agent;
+  });
+}
+
+test("a proposer whose appeal scan lags the head does not appeal and does not even read the dispute", async () => {
+  const chain = new FakeLogChain();
+  const agent = await proposerAgent(chain, START_BLOCK);
+  await proposer(agent.ctx);
+  assert.deepEqual(wrote(chain), []);
+  assert.ok(!chain.calls.some((c) => c.startsWith("readContract:")));
+  assert.equal(chain.reads.length, CHUNKS);
+  assert.ok(chain.widest() <= RANGE);
+});
+
+test("a proposer that finds its earlier appeal records it and never appeals again", async () => {
+  const chain = new FakeLogChain();
+  const origin = LONG_HEAD - 4 * RANGE;
+  chain.add(origin + 3 * RANGE + 1, RESOLUTION, "Appealed", { disputeId: DISPUTE_ID, round: 1n, appealRound: 1, appellant: ME, bond: 5n });
+  chain.add(origin + 10, RESOLUTION, "Appealed", { disputeId: 10n, round: 1n, appealRound: 1, appellant: OTHER, bond: 5n });
+  const agent = await proposerAgent(chain, origin);
+  await proposer(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["proposer.appealed"] ?? [], [], "the appeal is in the 4th chunk");
+  await proposer(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["proposer.appealed"], [DISPUTE_ID.toString()]);
+  assert.ok(!chain.calls.some((c) => c.startsWith("readContract:")));
+  assert.deepEqual(wrote(chain), []);
+  await proposer(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["proposer.appealed"], [DISPUTE_ID.toString()]);
+});
+
+test("a proposer with a complete scan and no appeal of its own goes on to the dispute", async () => {
+  const chain = new FakeLogChain();
+  const agent = await proposerAgent(chain, LONG_HEAD - 100);
+  await assert.rejects(() => proposer(agent.ctx), /REACHED_READ:getDispute/);
+  assert.ok(chain.lowest() >= LONG_HEAD - 100);
+});
+
+// ---- juror ----
+
+const ROUND_START = "juror.round-start";
+type DisputeView = { settled: boolean; currentRound: bigint };
+type ApiRound = { round: number; level: number; snapshotAt: number };
+function jurorAgent(chain: FakeLogChain, origin: number, dispute: DisputeView, rounds: ApiRound[] = []) {
+  return fakeAgent(chain, {
+    range: RANGE,
+    chunks: CHUNKS,
+    origin,
+    readContract: ({ functionName }) => {
+      if (functionName === "getDispute")
+        return [
+          { marketId: 5n, challenger: OTHER, bond: 1n, kind: 1, ground: 0, evidenceHash: "0x00", settled: dispute.settled, timedOut: false, currentRound: dispute.currentRound, appealRound: 0, lastBond: 1n },
+          { snapshotAt: 0n, commitEnd: 1n, revealEnd: 2n, appealEnd: 3n, committers: 3n, settled: true, restarted: false, leadingChoice: 0 },
+        ];
+      // The reward stream views: nothing accrued, so no claim is made.
+      return 0n;
+    },
+  }).then((agent) => {
+    withClient(agent, { listMarkets: async () => ({ items: [], next: null }), getDispute: async () => ({ rounds }) });
+    return agent;
+  });
+}
+
+test("a juror reads the votes of a finished dispute only from the round's start block, and settles nothing until it has all of them", async () => {
+  const chain = new FakeLogChain();
+  const startBlock = LONG_HEAD - 9 * RANGE;
+  const votes = [
+    { block: startBlock + 20, juror: OTHER },
+    { block: startBlock + 5 * RANGE, juror: ME },
+    { block: startBlock + 8 * RANGE + 3, juror: THIRD },
+  ];
+  for (const v of votes) chain.add(v.block, RESOLUTION, "VoteCommitted", { disputeId: 7n, round: 1n, juror: v.juror, weight: 1n });
+  // A vote of an older dispute, long before the round started, is never asked for.
+  chain.add(startBlock - 5 * RANGE, RESOLUTION, "VoteCommitted", { disputeId: 7n, round: 1n, juror: ("0x" + "dd".repeat(20)) as Hex, weight: 1n });
+  const agent = await jurorAgent(chain, LONG_HEAD - 50, { settled: true, currentRound: 1n }, [{ round: 1, level: 0, snapshotAt: timestampOf(startBlock) }]);
+  // The vote was committed in a round that began at `startBlock`.
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1"];
+  agent.ctx.state.data.acted[ROUND_START] = [`7:${timestampOf(startBlock)}`];
+  await juror(agent.ctx);
+  // Votes are still being read: nothing is settled yet.
+  assert.deepEqual(chain.calls.filter((c) => c === "writeContract:settleVote"), []);
+  assert.ok(chain.reads.filter((r) => r.eventName === "VoteCommitted" && r.args?.disputeId === 7n).every((r) => r.fromBlock >= startBlock));
+  for (let i = 0; i < 6; i++) await juror(agent.ctx);
+  const settled = chain.calls.filter((c) => c === "writeContract:settleVote");
+  assert.equal(settled.length, 3, "each of the three votes of the round is settled once");
+  assert.ok(chain.widest() <= RANGE);
+  const voteReads = chain.reads.filter((r) => r.eventName === "VoteCommitted" && r.args?.disputeId === 7n);
+  assert.equal(Math.min(...voteReads.map((r) => r.fromBlock)), startBlock, "the first block read is the round's start");
+});
+
+test("a juror recovers a commit that landed unacknowledged from the scan of its own votes", async () => {
+  const chain = new FakeLogChain();
+  const origin = LONG_HEAD - 6 * RANGE;
+  chain.add(origin + 4 * RANGE + 7, RESOLUTION, "VoteCommitted", { disputeId: 8n, round: 2n, juror: ME, weight: 1n });
+  chain.add(origin + 9, RESOLUTION, "VoteCommitted", { disputeId: 8n, round: 2n, juror: OTHER, weight: 1n });
+  const agent = await jurorAgent(chain, origin, { settled: false, currentRound: 2n });
+  // A salt is saved, the commit's answer was lost.
+  agent.ctx.state.data.salts["juror:8:2"] = "1:0x" + "ab".repeat(32);
+  await juror(agent.ctx);
+  assert.equal(events(agent, "commit_recovered").length, 0);
+  await juror(agent.ctx);
+  assert.deepEqual(events(agent, "commit_recovered").map((l) => l.vote), ["8:2"]);
+  assert.deepEqual(chain.calls.filter((c) => c.startsWith("writeContract:")), []);
+  assert.deepEqual(agent.ctx.state.data.acted["juror.committed"], ["8:2"]);
+});
+
+// ---- the catch-up scans at the top of a tick are best effort ----
+
+/** A node that answers every other call and refuses the reads of one event, as a rate limit or a dropped connection would. */
+const failReadsOf = (agent: FakeAgent, eventName: string, error: Error) => {
+  const answer = agent.ctx.publicClient.getContractEvents.bind(agent.ctx.publicClient);
+  Object.assign(agent.ctx.publicClient as object, {
+    getContractEvents: (query: { eventName: string }) => (query.eventName === eventName ? Promise.reject(error) : answer(query as never)),
+  });
+};
+
+test("a juror whose scan of its own commits fails still reveals a vote it knows is committed, and recovers nothing from the failed scan", async () => {
+  const chain = new FakeLogChain();
+  const now = timestampOf(LONG_HEAD);
+  const agent = await fakeAgent(chain, {
+    range: RANGE,
+    chunks: CHUNKS,
+    origin: LONG_HEAD - 50,
+    readContract: ({ functionName }) => {
+      if (functionName === "getDispute")
+        return [
+          { marketId: 5n, challenger: OTHER, bond: 1n, kind: 1, ground: 0, evidenceHash: "0x00", settled: false, timedOut: false, currentRound: 1n, appealRound: 0, lastBond: 1n },
+          { snapshotAt: 0n, commitEnd: BigInt(now - 10), revealEnd: BigInt(now + 100), appealEnd: BigInt(now + 200), committers: 3n, settled: false, restarted: false, leadingChoice: 0 },
+        ];
+      return 0n;
+    },
+  });
+  withClient(agent, { listMarkets: async () => ({ items: [], next: null }) });
+  // Vote 7:1 is known to be committed; a salt of 8:2 has no landing recorded.
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1"];
+  agent.ctx.state.data.salts["juror:7:1"] = "1:0x" + "ab".repeat(32);
+  agent.ctx.state.data.salts["juror:8:2"] = "0:0x" + "cd".repeat(32);
+  failReadsOf(agent, "VoteCommitted", new Error("HTTP request failed.\n\nURL: https://rpc.example/v2/SECRETKEY\nStatus: 429"));
+  await juror(agent.ctx);
+  assert.deepEqual(chain.calls.filter((c) => c === "writeContract:revealVote"), ["writeContract:revealVote"], "the reveal goes out");
+  assert.deepEqual(agent.ctx.state.data.acted["juror.revealed"], ["7:1"]);
+  assert.deepEqual(agent.ctx.state.data.acted["juror.committed"], ["7:1"], "a scan that failed recovers nothing");
+  const failed = events(agent, "scan_failed");
+  assert.ok(failed.length >= 1);
+  assert.equal(failed[0]!.scan, "juror.commits");
+  assert.ok(typeof failed[0]!.code === "string" && failed[0]!.code !== "");
+  assert.ok(!JSON.stringify(agent.lines).includes("SECRETKEY"), "the log names no URL or secret");
+});
+
+test("a juror whose next read of the chain fails at the top of a tick still reveals", async () => {
+  const chain = new FakeLogChain();
+  const now = timestampOf(LONG_HEAD);
+  const agent = await fakeAgent(chain, {
+    range: RANGE,
+    chunks: CHUNKS,
+    origin: LONG_HEAD - 50,
+    readContract: ({ functionName }) => {
+      if (functionName === "getDispute")
+        return [
+          { marketId: 5n, challenger: OTHER, bond: 1n, kind: 1, ground: 0, evidenceHash: "0x00", settled: false, timedOut: false, currentRound: 1n, appealRound: 0, lastBond: 1n },
+          { snapshotAt: 0n, commitEnd: BigInt(now - 10), revealEnd: BigInt(now + 100), appealEnd: BigInt(now + 200), committers: 3n, settled: false, restarted: false, leadingChoice: 0 },
+        ];
+      return 0n;
+    },
+  });
+  withClient(agent, { listMarkets: async () => ({ items: [], next: null }) });
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1"];
+  agent.ctx.state.data.salts["juror:7:1"] = "1:0x" + "ab".repeat(32);
+  chain.failNext = new Error("socket hang up");
+  await juror(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["juror.revealed"], ["7:1"]);
+  assert.equal(events(agent, "scan_failed").length, 1);
+});
+
+test("a proposer whose appeal scan fails still proposes on a due market, and does not appeal on what the failed scan did not show", async () => {
+  const chain = new FakeLogChain();
+  const now = timestampOf(LONG_HEAD);
+  const agent = await fakeAgent(chain, {
+    range: RANGE,
+    chunks: CHUNKS,
+    origin: LONG_HEAD - 50,
+    readContract: ({ functionName }) => {
+      if (functionName === "bondFor") return 1_000_000n;
+      throw new Error("UNEXPECTED_READ:" + functionName);
+    },
+  });
+  Object.assign(agent.ctx.deployment.params as object, { proposerBondBps: 500 });
+  Object.assign(agent.ctx as object, { model: { outcome: async () => ({ outcome: "YES", evidence: new Uint8Array([1, 2, 3]) }) } });
+  withClient(agent, {
+    listMarkets: async ({ state }: { state: string }) => ({
+      items:
+        state === "OPEN"
+          ? [{ market: { marketId: "5", specHash: "0x" + "00".repeat(32), closeAt: now - 100, proposalDeadline: now + 1_000, hardDeadline: now + 9_999, maxPairs: "2" }, spec: { ok: true, spec: { class: "B" } } }]
+          : [],
+      next: null,
+    }),
+    uploadContent: async () => ({ hash: "0x" + "ee".repeat(32) }),
+  });
+  chain.failNext = new Error("socket hang up");
+  await proposer(agent.ctx);
+  assert.ok(wrote(chain).includes("writeContract:propose"), "the due proposal is sent");
+  assert.deepEqual(agent.ctx.state.data.acted["proposer.proposed"], ["5"]);
+  const failed = events(agent, "scan_failed");
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0]!.scan, "proposer.appeals");
+});
+
+// ---- an action whose own transaction may be in the unconfirmed tail waits instead of repeating ----
+
+const actedList = (agent: FakeAgent, name: string) => agent.ctx.state.data.acted[name] ?? [];
+const setNonceHistory = (chain: FakeLogChain, ...history: [number, number][]) => {
+  chain.nonceHistory = history;
+  chain.nonce = history.at(-1)![1];
+};
+/** Records every transaction a wallet sends as "<function>:<nonce>". */
+const recordWrites = (agent: FakeAgent, onWrite: (request: { functionName: string; nonce?: number }) => void = () => undefined) => {
+  const writes: string[] = [];
+  const write = agent.ctx.walletClient.writeContract as unknown as (r: { functionName: string }) => Promise<Hex>;
+  Object.assign(agent.ctx.walletClient as object, {
+    writeContract: async (request: { functionName: string; nonce?: number }) => {
+      writes.push(`${request.functionName}:${request.nonce}`);
+      onWrite(request);
+      return write(request);
+    },
+  });
+  return writes;
+};
+
+test("a maker whose saved deposit was mined in a block that is not confirmed yet neither drops the attempt nor deposits again", async () => {
+  const chain = new FakeLogChain();
+  // The node that serves the logs has not seen the newest two blocks, and the deposit is in the one before the head.
+  chain.lag = 2;
+  const agent = await makerAgent(chain, LONG_HEAD - 20, { confirmations: 3 });
+  // Any transaction but the saved one is mined at once, so that a second deposit shows as a write and not as a wait.
+  const writes = recordWrites(agent, (request) => {
+    if (request.nonce !== 5) chain.nonce++;
+  });
+  agent.ctx.state.data.acted["maker.deposit-attempt"] = [JSON.stringify({ nonce: 5 })];
+  setNonceHistory(chain, [0, 5], [LONG_HEAD - 1, 6]);
+  chain.add(LONG_HEAD - 1, MARKETS, "MakerDeposited", { maker: ME, amount: DEPOSIT });
+  await maker(agent.ctx);
+  assert.equal(events(agent, "deposit_attempt_dropped").length, 0);
+  assert.equal(chain.callsOf("estimateContractGas:approve"), 0, "no new approval, so no new deposit is on its way");
+  assert.deepEqual(writes.filter((w) => w.startsWith("depositMaker") && w !== "depositMaker:5"), [], "a deposit, if any, repeats the saved nonce");
+  assert.deepEqual(actedList(agent, "maker.deposited"), []);
+  // Three blocks later the block of the deposit is confirmed, and it is found.
+  chain.head += 3;
+  await assert.rejects(() => maker(agent.ctx), /REACHED_RFQS/);
+  assert.equal(events(agent, "deposit_reconciled").length, 1);
+  assert.equal(chain.callsOf("estimateContractGas:approve"), 0);
+  assert.deepEqual(agent.ctx.state.data.acted["maker.deposited"], [DEPOSIT.toString()]);
+});
+
+test("a proposer whose saved appeal was mined in a block that is not confirmed yet does not appeal again", async () => {
+  const chain = new FakeLogChain();
+  chain.lag = 2;
+  const agent = await proposerAgent(chain, LONG_HEAD - 20, { confirmations: 3 });
+  const writes = recordWrites(agent);
+  agent.ctx.state.data.acted["proposer.appeal-intent"] = [JSON.stringify({ disputeId: DISPUTE_ID.toString(), nonce: 7 })];
+  setNonceHistory(chain, [0, 7], [LONG_HEAD - 1, 8]);
+  chain.add(LONG_HEAD - 1, RESOLUTION, "Appealed", { disputeId: DISPUTE_ID, round: 1n, appealRound: 1, appellant: ME, bond: 5n });
+  await proposer(agent.ctx);
+  assert.ok(!chain.calls.some((c) => c.startsWith("readContract:")), "the dispute is not even read: the saved appeal may have landed");
+  assert.deepEqual(writes.filter((w) => w.startsWith("appeal") && w !== "appeal:7"), []);
+  assert.equal(actedList(agent, "proposer.appeal-intent").length, 1, "the intent stays");
+  chain.head += 3;
+  await proposer(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["proposer.appealed"], [DISPUTE_ID.toString()]);
+  assert.deepEqual(actedList(agent, "proposer.appeal-intent"), []);
+  assert.ok(!chain.calls.some((c) => c.startsWith("readContract:")));
+});
+
+// A creator with room for the draft, whose wallet is a small model of a node: a transaction that is
+// sent at a nonce that is used already is refused as "nonce too low", one that is in the pool as
+// "already known", and `control.create` decides what a createMarket does (stay in the pool, land, revert).
+type CreatorControl = {
+  /** Called for a createMarket that the node accepts into its pool at `nonce`. */
+  create: (nonce: number) => void;
+  /** What the wait for the receipt of a createMarket gives. */
+  receipt: () => unknown;
+  /** The nonce of the createMarket that is in the pool, until it lands. */
+  pool?: number | undefined;
+};
+const CREATE_NONCE = 6;
+async function creatorWithRoom(chain: FakeLogChain, control: CreatorControl, dir?: string) {
+  const cls = QUESTION_CLASS.B_VERIFIABLE;
+  const agent = await fakeAgent(chain, {
+    range: RANGE,
+    chunks: CHUNKS,
+    confirmations: 3,
+    origin: LONG_HEAD - 30,
+    ...(dir === undefined ? {} : { dir }),
+    readContract: ({ functionName }) => {
+      if (functionName === "bondFor") return 5n;
+      if (functionName === "attackCostMicros" || functionName === "roleStake") return 10n ** 12n;
+      if (functionName === "limitMultiplierBps") return 10_000n;
+      return 0n;
+    },
+  });
+  Object.assign(agent.ctx as object, { model: { questions: async () => [DRAFT] } });
+  withClient(agent, { listSuggestions: async () => ({ items: [] }), uploadContent: async () => ({ hash: "0x" + "ee".repeat(32) }) });
+  Object.assign(agent.ctx.deployment.params as object, {
+    securityMultipleBps: 10_000,
+    maxMarketPairs: 100,
+    creatorExposureMultiple: 1,
+    creationWindow: { [cls]: 10 },
+    firstUseExtraWindow: 10,
+    resultChallengeWindow: { [cls]: 10 },
+    maxRounds: 3,
+    commitSeconds: 10,
+    revealSeconds: 10,
+    appealSeconds: 10,
+    creationBondBps: 100,
+  });
+  agent.ctx.state.data.acted["creator.templates"] = [templateIdFor(cls, ("0x" + "00".repeat(32)) as Hex, GENERIC_TEMPLATE_URI)];
+  const sent: string[] = [];
+  let last = "";
+  Object.assign(agent.ctx.walletClient as object, {
+    writeContract: async (request: { functionName: string; nonce?: number }) => {
+      // Without a nonce of its own, a node gives the transaction the count of the pool (the pending count).
+      const nonce = request.nonce ?? chain.nonce + (control.pool === undefined ? 0 : 1);
+      last = request.functionName;
+      sent.push(`${request.functionName}:${nonce}`);
+      chain.calls.push("writeContract:" + request.functionName);
+      if (nonce < chain.nonce) throw new Error("nonce too low");
+      if (request.functionName !== "createMarket") {
+        // Any other transaction is mined at once, a few blocks back.
+        chain.nonce = nonce + 1;
+        chain.nonceHistory.push([chain.head - 3, nonce + 1]);
+      } else if (control.pool === nonce) throw new Error("already known");
+      else control.create(nonce);
+      return "0x" + "dd".repeat(32);
+    },
+  });
+  Object.assign(agent.ctx.publicClient as object, {
+    waitForTransactionReceipt: async () =>
+      last === "createMarket" ? control.receipt() : { status: "success", logs: [], transactionHash: "0x" + "ee".repeat(32) },
+  });
+  return Object.assign(agent, { sent });
+}
+const startNonce = (chain: FakeLogChain) => {
+  chain.nonceHistory = [[0, 5]];
+  chain.nonce = 5;
+};
+/** The transaction of the creation lands in the next block. */
+const land = (chain: FakeLogChain, control: CreatorControl, nonce: number) => {
+  chain.head++;
+  chain.add(chain.head, MARKETS, "MarketCreated", { marketId: 3n, creator: ME, specHash: SPEC_HASH });
+  chain.nonce = nonce + 1;
+  chain.nonceHistory.push([chain.head, nonce + 1]);
+  control.pool = undefined;
+};
+const createsOf = (agent: { sent: string[] }) => agent.sent.filter((w) => w.startsWith("createMarket:"));
+
+test("a creation whose receipt times out and lands later is not sent twice: the saved nonce is sent again, and the market is found", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const control: CreatorControl = {
+    create: (nonce) => {
+      control.pool = nonce;
+    },
+    receipt: () => {
+      throw new Error("RECEIPT_TIMEOUT");
+    },
+  };
+  const agent = await creatorWithRoom(chain, control);
+  await assert.rejects(() => creator(agent.ctx), /RECEIPT_TIMEOUT/);
+  assert.deepEqual(createsOf(agent), [`createMarket:${CREATE_NONCE}`]);
+  assert.equal(savedAttempt(agent)?.txHash, "0x" + "dd".repeat(32), "the hash the node gave is saved before the wait for the receipt");
+  // Still in the pool: the same nonce is sent again (the node says it knows it), and nothing else is.
+  await creator(agent.ctx);
+  assert.equal(chain.callsOf("writeContract:approve"), 1, "no new approval, so no new creation is on its way");
+  // Blocks go by and it is still in the pool: the scan passes the head of the failure, and the answer is still "wait".
+  chain.head += 5;
+  await creator(agent.ctx);
+  assert.equal(chain.callsOf("writeContract:approve"), 1);
+  // It lands, in a block the scan does not read yet: still nothing new.
+  land(chain, control, CREATE_NONCE);
+  await creator(agent.ctx);
+  assert.equal(events(agent, "market_exists").length, 0);
+  chain.head += 3;
+  await creator(agent.ctx);
+  assert.ok(createsOf(agent).every((w) => w === `createMarket:${CREATE_NONCE}`), `every send of the creation uses its saved nonce: ${createsOf(agent)}`);
+  assert.equal(chain.callsOf("writeContract:approve"), 1);
+  assert.deepEqual(events(agent, "market_exists").map((l) => l.specHash), [SPEC_HASH]);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["q1"]);
+});
+
+test("a creation that was sent just before the process died is not sent again by a restart that comes at once", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  let onDisk: Awaited<ReturnType<typeof loadState>> | undefined;
+  let dir = "";
+  const control: CreatorControl = {
+    create: (nonce) => {
+      control.pool = nonce;
+      throw new Error("PROCESS_DIED");
+    },
+    receipt: () => ({ status: "success", logs: [], transactionHash: "0x" + "ee".repeat(32) }),
+  };
+  // The state file as it was at the moment the transaction was sent: nothing is saved after that.
+  const first = await creatorWithRoom(chain, control);
+  dir = first.dir;
+  const write = first.ctx.walletClient.writeContract as unknown as (request: unknown) => Promise<Hex>;
+  Object.assign(first.ctx.walletClient as object, {
+    writeContract: async (request: { functionName: string }) => {
+      if (request.functionName === "createMarket") onDisk = await loadState(dir);
+      return write(request);
+    },
+  });
+  await assert.rejects(() => creator(first.ctx), /PROCESS_DIED/);
+  await saveState(dir, onDisk!);
+  // The transaction is mined in the block after the head, and the process comes back at once.
+  land(chain, control, CREATE_NONCE);
+  const second = await creatorWithRoom(chain, control, dir);
+  await creator(second.ctx);
+  assert.deepEqual(createsOf(second).filter((w) => w !== `createMarket:${CREATE_NONCE}`), [], "no creation with another nonce");
+  assert.equal(second.sent.filter((w) => w.startsWith("approve")).length, 0, "no new approval");
+  assert.equal(events(second, "market_exists").length, 0);
+  chain.head += 3;
+  await creator(second.ctx);
+  assert.deepEqual(createsOf(second).filter((w) => w !== `createMarket:${CREATE_NONCE}`), []);
+  assert.deepEqual(events(second, "market_exists").map((l) => l.specHash), [SPEC_HASH]);
+  assert.deepEqual(second.ctx.state.data.acted["creator.drafts"], ["q1"]);
+});
+
+test("a creation that was mined and reverted is dropped once its block is confirmed, and is then retried once with a new nonce", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  let succeed = false;
+  const control: CreatorControl = {
+    create: (nonce) => {
+      if (succeed) land(chain, control, nonce);
+      else {
+        chain.head++;
+        chain.nonce = nonce + 1;
+        chain.nonceHistory.push([chain.head, nonce + 1]);
+      }
+    },
+    receipt: () => ({ status: succeed ? "success" : "reverted", logs: [], transactionHash: "0x" + "ee".repeat(32) }),
+  };
+  const agent = await creatorWithRoom(chain, control);
+  await assert.rejects(() => creator(agent.ctx), /CREATE_MARKET_REVERTED/);
+  // Its block is not confirmed yet: only the saved nonce is sent again (the node refuses it, as used).
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), [`createMarket:${CREATE_NONCE}`, `createMarket:${CREATE_NONCE}`]);
+  assert.equal(events(agent, "create_attempt_dropped").length, 0);
+  // Confirmed: the nonce is used and no market has its hash, so a new attempt is made, with a new nonce.
+  chain.head += 3;
+  succeed = true;
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.deepEqual(createsOf(agent).slice(2), [`createMarket:${CREATE_NONCE + 2}`]);
+  assert.deepEqual(events(agent, "market_created").map((l) => l.specHash), [SPEC_HASH]);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["q1"]);
+  // A later tick has nothing left to do.
+  chain.head += 3;
+  await creator(agent.ctx);
+  assert.equal(createsOf(agent).length, 3);
+});
+
+// A creation whose estimate reverts is never broadcast. What is saved for it, and when it is given up on,
+// must not leave an attempt behind that can never be sent.
+type EstimateRequest = { functionName: string; nonce?: number };
+/** Makes the gas estimate of a createMarket revert while `when` says so; every other estimate is the fake node's. */
+const failCreateEstimate = (agent: FakeAgent, when: (request: EstimateRequest) => boolean) => {
+  const estimate = agent.ctx.publicClient.estimateContractGas.bind(agent.ctx.publicClient);
+  Object.assign(agent.ctx.publicClient as object, {
+    estimateContractGas: (request: EstimateRequest) =>
+      request.functionName === "createMarket" && when(request)
+        ? Promise.reject(new Error("EXECUTION_REVERTED: InvalidSchedule"))
+        : estimate(request as never),
+  });
+};
+/** A saved creation of the draft, as an earlier tick left it: `closeAt` is given in seconds from the head's timestamp. */
+const seedAttempt = (agent: FakeAgent, chain: FakeLogChain, attempt: { nonce: number; closeIn: number; txHash?: Hex }) => {
+  const closeAt = timestampOf(chain.head) + attempt.closeIn;
+  agent.ctx.state.data.intents = {
+    "draft:q1": {
+      key: DRAFT.key,
+      specHash: SPEC_HASH,
+      spec: JSON.stringify(DRAFT.spec),
+      closeInSeconds: DRAFT.closeInSeconds,
+      maxPairs: DRAFT.maxPairs,
+      attempt: {
+        nonce: attempt.nonce,
+        closeAt: String(closeAt),
+        proposalDeadline: String(closeAt + 120),
+        hardDeadline: String(closeAt + 1000),
+        maxPairs: "2",
+        ...(attempt.txHash === undefined ? {} : { txHash: attempt.txHash }),
+      },
+    },
+  };
+};
+const landing = (chain: FakeLogChain): CreatorControl => {
+  const control: CreatorControl = {
+    create: (nonce) => land(chain, control, nonce),
+    receipt: () => ({ status: "success", logs: [], transactionHash: "0x" + "ee".repeat(32) }),
+  };
+  return control;
+};
+const savedAttempt = (agent: FakeAgent) => agent.ctx.state.data.intents?.["draft:q1"]?.attempt;
+
+test("a creation whose first gas estimate reverts saves no attempt and says so, and the next tick makes fresh windows", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  let broken = true;
+  failCreateEstimate(agent, () => broken);
+  await assert.rejects(() => creator(agent.ctx), /InvalidSchedule/);
+  assert.equal(savedAttempt(agent), undefined, "nothing was sent, so nothing is saved to be sent again");
+  assert.equal((await loadState(agent.dir)).intents?.["draft:q1"]?.attempt, undefined, "and none is on disk");
+  assert.deepEqual(createsOf(agent), []);
+  broken = false;
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent).length, 1);
+  assert.deepEqual(events(agent, "market_created").map((l) => l.specHash), [SPEC_HASH]);
+  assert.equal(events(agent, "create_attempt_unsent").length, 0);
+});
+
+test("an attempt that was never sent, whose windows went stale, is dropped with a log line and a fresh creation follows", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  // Saved at nonce 5 (unused) before a send that never happened; its close time is past.
+  seedAttempt(agent, chain, { nonce: 5, closeIn: -5 });
+  const closeAts: bigint[] = [];
+  failCreateEstimate(agent, (request) => {
+    if (request.nonce !== 5) closeAts.push(((request as unknown as { args: [{ closeAt: bigint }] }).args[0]).closeAt);
+    return request.nonce === 5;
+  });
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_unsent").length, 1);
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.deepEqual(createsOf(agent), [`createMarket:${CREATE_NONCE}`], "the stale one was never sent; the fresh one has a new nonce");
+  assert.deepEqual(events(agent, "market_created").map((l) => l.specHash), [SPEC_HASH]);
+  assert.equal(closeAts.length, 1);
+  assert.ok(closeAts[0]! > BigInt(timestampOf(chain.head)), "the new attempt carries fresh windows, after the head's time");
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["q1"]);
+});
+
+test("an unsent attempt whose windows are still valid is kept, said once, and dropped after a bounded number of ticks", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  seedAttempt(agent, chain, { nonce: 5, closeIn: 100_000 });
+  failCreateEstimate(agent, (request) => request.nonce === 5);
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_unsent").length, 1);
+  assert.equal(events(agent, "create_attempt_dropped").length, 0, "the windows are valid, so it waits for a while");
+  assert.ok(savedAttempt(agent), "the attempt is still saved");
+  for (let tick = 0; tick < 10 && savedAttempt(agent)?.nonce === 5; tick++) await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_unsent").length, 1, "said once");
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.deepEqual(events(agent, "market_created").map((l) => l.specHash), [SPEC_HASH]);
+  assert.deepEqual(createsOf(agent), [`createMarket:${CREATE_NONCE}`]);
+});
+
+test("an attempt with a recorded hash whose nonce is taken in the pool is never dropped", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  seedAttempt(agent, chain, { nonce: 5, closeIn: -5, txHash: ("0x" + "dd".repeat(32)) as Hex });
+  // Unused at the confirmed block, but the pending count has passed it: that transaction may still land.
+  chain.nonce = 6;
+  failCreateEstimate(agent, (request) => request.nonce === 5);
+  for (let tick = 0; tick < 10; tick++) await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_unsent").length, 0);
+  assert.equal(events(agent, "create_attempt_dropped").length, 0);
+  assert.equal(savedAttempt(agent)?.nonce, 5);
+  assert.deepEqual(createsOf(agent), []);
+  assert.equal(chain.callsOf("writeContract:approve"), 0, "no new creation is on its way");
+});
+
+test("an attempt with a recorded hash that the pool lost (its nonce is unused) and whose windows went stale is given up on, and a fresh creation follows", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  seedAttempt(agent, chain, { nonce: 5, closeIn: -5, txHash: ("0x" + "dd".repeat(32)) as Hex });
+  failCreateEstimate(agent, (request) => request.nonce === 5);
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_unsent").length, 1);
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.deepEqual(createsOf(agent), [`createMarket:${CREATE_NONCE}`], "the stale one was not sent again; the fresh one is");
+  assert.deepEqual(events(agent, "market_created").map((l) => l.specHash), [SPEC_HASH]);
+});
+
+test("an attempt with a recorded hash that the pool lost, with windows still valid, is kept for a bounded number of ticks and then given up on", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  seedAttempt(agent, chain, { nonce: 5, closeIn: 100_000, txHash: ("0x" + "dd".repeat(32)) as Hex });
+  failCreateEstimate(agent, (request) => request.nonce === 5);
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_unsent").length, 1);
+  assert.equal(events(agent, "create_attempt_dropped").length, 0, "the windows are valid, so it waits for a while");
+  for (let tick = 0; tick < 10 && savedAttempt(agent)?.nonce === 5; tick++) await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_unsent").length, 1, "said once");
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.deepEqual(events(agent, "market_created").map((l) => l.specHash), [SPEC_HASH]);
+});
+
+test("a save that fails before the first broadcast leaves no attempt in memory, so no tick sends the creation without its durable record", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  const save = agent.ctx.state.save.bind(agent.ctx.state);
+  let broken = true;
+  Object.assign(agent.ctx.state as object, {
+    save: async () => {
+      if (broken && savedAttempt(agent) !== undefined) throw new Error("ENOSPC");
+      return save();
+    },
+  });
+  await assert.rejects(() => creator(agent.ctx), /ENOSPC/);
+  assert.equal(savedAttempt(agent), undefined, "the attempt that could not be saved is not kept in memory");
+  assert.deepEqual(createsOf(agent), [], "nothing was broadcast");
+  // The disk is still broken on the next tick: still nothing is sent.
+  await assert.rejects(() => creator(agent.ctx), /ENOSPC/);
+  assert.deepEqual(createsOf(agent), []);
+  // The disk works again: a normal creation follows.
+  broken = false;
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent).length, 1);
+  assert.deepEqual(events(agent, "market_created").map((l) => l.specHash), [SPEC_HASH]);
+});
+
+test("an attempt whose nonce is taken in the pool is never dropped for being unsent", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, landing(chain));
+  seedAttempt(agent, chain, { nonce: 5, closeIn: -5 });
+  // Unused at the confirmed block, but the pending count has passed it: a transaction holds the nonce.
+  chain.nonce = 6;
+  failCreateEstimate(agent, (request) => request.nonce === 5);
+  for (let tick = 0; tick < 10; tick++) await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_dropped").length, 0);
+  assert.equal(savedAttempt(agent)?.nonce, 5);
+  assert.equal(chain.callsOf("writeContract:approve"), 0);
+});
+
+// ---- the juror's recovery of a re-sent vote ----
+
+const NOW = () => timestampOf(LONG_HEAD);
+const invalidVote = (functionName: string) =>
+  new ContractFunctionRevertedError({
+    abi: agentAbi.resolution,
+    functionName,
+    data: encodeErrorResult({ abi: agentAbi.resolution, errorName: "InvalidVote" }),
+  });
+/** A node that refuses `functionName` for one dispute, as the chain does for a vote that exists already. */
+const refuse = (agent: FakeAgent, functionName: string, disputeId: bigint, error: Error) => {
+  const estimate = agent.ctx.publicClient.estimateContractGas.bind(agent.ctx.publicClient);
+  Object.assign(agent.ctx.publicClient as object, {
+    estimateContractGas: (request: { functionName: string; args?: unknown[] }) =>
+      request.functionName === functionName && request.args?.[0] === disputeId ? Promise.reject(error) : estimate(request as never),
+  });
+};
+/** A juror with disputes in round 1. A dispute's commit window ends at `commitEnds[id]` (10 seconds ago when absent); reveals close 110 seconds after that. */
+function voteAgent(chain: FakeLogChain, options: { origin: number; confirmations?: number; commitEnds?: Record<string, number> }) {
+  return fakeAgent(chain, {
+    range: RANGE,
+    chunks: CHUNKS,
+    origin: options.origin,
+    ...(options.confirmations === undefined ? {} : { confirmations: options.confirmations }),
+    readContract: ({ functionName, args }) => {
+      if (functionName === "getDispute") {
+        const commitEnd = options.commitEnds?.[String((args as bigint[])[0])] ?? NOW() - 10;
+        return [
+          { marketId: 5n, challenger: OTHER, bond: 1n, kind: 1, ground: 0, evidenceHash: "0x00", settled: false, timedOut: false, currentRound: 1n, appealRound: 0, lastBond: 1n },
+          { snapshotAt: 0n, commitEnd: BigInt(commitEnd), revealEnd: BigInt(commitEnd + 110), appealEnd: BigInt(commitEnd + 210), committers: 3n, settled: false, restarted: false, leadingChoice: 0 },
+        ];
+      }
+      return 0n;
+    },
+  }).then((agent) => {
+    withClient(agent, { listMarkets: async () => ({ items: [], next: null }) });
+    return agent;
+  });
+}
+const SALT_A = "1:0x" + "ab".repeat(32);
+const SALT_B = "0:0x" + "cd".repeat(32);
+
+test("a re-sent reveal that gets InvalidVote while the scan of its reveals lags defers only that vote, and the other reveal goes out", async () => {
+  const chain = new FakeLogChain();
+  // Both scans are 3 million blocks behind: whether the reveal of dispute 7 landed is not known.
+  const agent = await voteAgent(chain, { origin: START_BLOCK });
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1", "8:1"];
+  agent.ctx.state.data.salts["juror:7:1"] = SALT_A;
+  agent.ctx.state.data.salts["juror:8:1"] = SALT_B;
+  refuse(agent, "revealVote", 7n, invalidVote("revealVote"));
+  await juror(agent.ctx);
+  assert.equal(chain.callsOf("writeContract:revealVote"), 1, "the reveal of dispute 8 went out");
+  assert.deepEqual(agent.ctx.state.data.acted["juror.revealed"], ["8:1"], "dispute 7 is not marked revealed before its event is found");
+});
+
+test("a re-sent commit that gets InvalidVote while the scan of its commits lags defers only that vote, and the other commit goes out", async () => {
+  const chain = new FakeLogChain();
+  const agent = await voteAgent(chain, { origin: START_BLOCK, commitEnds: { "7": NOW() + 100, "8": NOW() + 100 } });
+  withClient(agent, {
+    listMarkets: async ({ state }: { state: string }) => ({
+      items: state === "DISPUTED" ? [{ market: { marketId: "5", creationChallenged: false }, spec: { ok: false } }] : [],
+      next: null,
+    }),
+    listDisputes: async () => ({
+      items: [
+        { disputeId: "7", settled: false },
+        { disputeId: "8", settled: false },
+      ],
+    }),
+  });
+  // A salt is saved for each and no landing is recorded: both commitments are sent again.
+  agent.ctx.state.data.salts["juror:7:1"] = SALT_A;
+  agent.ctx.state.data.salts["juror:8:1"] = SALT_B;
+  refuse(agent, "commitVote", 7n, invalidVote("commitVote"));
+  await juror(agent.ctx);
+  assert.equal(chain.callsOf("writeContract:commitVote"), 1, "the commit of dispute 8 went out");
+  assert.deepEqual(agent.ctx.state.data.acted["juror.committed"], ["8:1"]);
+});
+
+test("a re-sent reveal that the chain refuses and whose scan is complete and finds nothing still fails", async () => {
+  const chain = new FakeLogChain();
+  const agent = await voteAgent(chain, { origin: LONG_HEAD - 50 });
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1"];
+  agent.ctx.state.data.salts["juror:7:1"] = SALT_A;
+  refuse(agent, "revealVote", 7n, invalidVote("revealVote"));
+  await assert.rejects(() => juror(agent.ctx), (error: Error) => error instanceof ContractFunctionRevertedError);
+});
+
+test("with a confirmation depth a refused re-send waits for the unconfirmed tail, and fails once the scan has passed the blocks it could be in", async () => {
+  const chain = new FakeLogChain();
+  const agent = await voteAgent(chain, { origin: LONG_HEAD - 50, confirmations: 3 });
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1"];
+  agent.ctx.state.data.salts["juror:7:1"] = SALT_A;
+  refuse(agent, "revealVote", 7n, invalidVote("revealVote"));
+  // The reveal may be in one of the last three blocks: this tick waits.
+  await juror(agent.ctx);
+  assert.deepEqual(actedList(agent, "juror.revealed"), []);
+  chain.head += 4;
+  await assert.rejects(() => juror(agent.ctx), (error: Error) => error instanceof ContractFunctionRevertedError);
+});
+
+test("a refused re-send that waits for a lagging scan counts the blocks from its first refusal, not from the scan's catching up", async () => {
+  const chain = new FakeLogChain();
+  // The scan of the reveals is five chunks behind: the first tick reads three, the second the rest.
+  const agent = await voteAgent(chain, { origin: LONG_HEAD - 1_000, confirmations: 3 });
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1"];
+  agent.ctx.state.data.salts["juror:7:1"] = SALT_A;
+  refuse(agent, "revealVote", 7n, invalidVote("revealVote"));
+  await juror(agent.ctx);
+  assert.deepEqual(actedList(agent, "juror.revealed"), []);
+  // Ten blocks later the scan is level, and has read past the head of the first refusal without finding the reveal.
+  chain.head += 10;
+  await assert.rejects(() => juror(agent.ctx), (error: Error) => error instanceof ContractFunctionRevertedError);
+});
+
+test("a failed recovery read for one re-sent reveal defers only that vote, and the other due reveal still goes out", async () => {
+  const chain = new FakeLogChain();
+  const agent = await voteAgent(chain, { origin: LONG_HEAD - 50 });
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1", "8:1"];
+  agent.ctx.state.data.salts["juror:7:1"] = SALT_A;
+  agent.ctx.state.data.salts["juror:8:1"] = SALT_B;
+  refuse(agent, "revealVote", 7n, invalidVote("revealVote"));
+  // The read of its own reveals fails (a rate limit), so what the chain says about vote 7 is not known.
+  failReadsOf(agent, "VoteRevealed", new Error("socket hang up"));
+  await juror(agent.ctx);
+  assert.equal(chain.callsOf("writeContract:revealVote"), 1, "the reveal of dispute 8 went out");
+  assert.deepEqual(agent.ctx.state.data.acted["juror.revealed"], ["8:1"], "dispute 7 is not marked revealed");
+  assert.equal(events(agent, "vote_deferred").length, 1, "the deferral is said once");
+});
+
+// ---- the order of a juror's tick ----
+
+test("a juror reveals the commitments it knows before it reads the chain's events", async () => {
+  const chain = new FakeLogChain();
+  const agent = await voteAgent(chain, { origin: LONG_HEAD - 50 });
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1"];
+  agent.ctx.state.data.salts["juror:7:1"] = SALT_A;
+  const order: string[] = [];
+  const read = agent.ctx.publicClient.getContractEvents.bind(agent.ctx.publicClient);
+  Object.assign(agent.ctx.publicClient as object, {
+    getContractEvents: (query: { eventName: string }) => {
+      order.push("scan");
+      return read(query as never);
+    },
+  });
+  const write = agent.ctx.walletClient.writeContract as unknown as (r: { functionName: string }) => Promise<Hex>;
+  Object.assign(agent.ctx.walletClient as object, {
+    writeContract: (request: { functionName: string }) => {
+      order.push(request.functionName);
+      return write(request);
+    },
+  });
+  await juror(agent.ctx);
+  assert.ok(order.includes("revealVote") && order.includes("scan"));
+  assert.ok(order.indexOf("revealVote") < order.indexOf("scan"), `the reveal comes first: ${order.join(",")}`);
+});
+
+test("after the catch-up scans a juror reveals again with fresh chain time, so a window that opened during the scans is not missed", async () => {
+  const chain = new FakeLogChain();
+  // Dispute 8's reveal window opens 100 seconds after the tick starts.
+  const agent = await voteAgent(chain, { origin: LONG_HEAD - 50, commitEnds: { "8": NOW() + 100 } });
+  agent.ctx.state.data.acted["juror.committed"] = ["7:1", "8:1"];
+  agent.ctx.state.data.salts["juror:7:1"] = SALT_A;
+  agent.ctx.state.data.salts["juror:8:1"] = SALT_B;
+  // The scans take long: 100 blocks of 2 seconds arrive while they run.
+  const read = agent.ctx.publicClient.getContractEvents.bind(agent.ctx.publicClient);
+  let arrived = false;
+  Object.assign(agent.ctx.publicClient as object, {
+    getContractEvents: (query: { eventName: string }) => {
+      if (!arrived) chain.head += 100;
+      arrived = true;
+      return read(query as never);
+    },
+  });
+  await juror(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["juror.revealed"], ["7:1", "8:1"]);
+  assert.equal(chain.callsOf("writeContract:revealVote"), 2, "each reveal is sent once");
+});
+
+// ---- the votes of a restarted round share the pool of the rounds before it ----
+
+/** Records the votes a juror settles as "<dispute>:<round>:<juror>". */
+function recordSettlements(agent: FakeAgent) {
+  const settled: string[] = [];
+  const write = agent.ctx.walletClient.writeContract as unknown as (r: { functionName: string }) => Promise<Hex>;
+  Object.assign(agent.ctx.walletClient as object, {
+    writeContract: (request: { functionName: string; args?: unknown[] }) => {
+      if (request.functionName === "settleVote") settled.push((request.args ?? []).map(String).join(":"));
+      return write(request);
+    },
+  });
+  return settled;
+}
+
+test("a juror whose first vote is in a restarted round reads the votes from the first round of its level, and settles the non-revealers of the rounds before", async () => {
+  const chain = new FakeLogChain();
+  const levelStart = LONG_HEAD - 9 * RANGE;
+  const secondRound = levelStart + 3 * RANGE;
+  const myRound = levelStart + 6 * RANGE;
+  // Rounds 1 and 2 were restarted; THIRD committed in round 1 and never revealed, OTHER in round 2.
+  chain.add(levelStart + 30, RESOLUTION, "VoteCommitted", { disputeId: 7n, round: 1n, juror: THIRD, weight: 1n });
+  chain.add(secondRound + 30, RESOLUTION, "VoteCommitted", { disputeId: 7n, round: 2n, juror: OTHER, weight: 1n });
+  chain.add(myRound + 30, RESOLUTION, "VoteCommitted", { disputeId: 7n, round: 3n, juror: ME, weight: 1n });
+  // A vote of a lower appeal level has its own pool and is none of this juror's business.
+  chain.add(levelStart - 3 * RANGE, RESOLUTION, "VoteCommitted", { disputeId: 7n, round: 0n, juror: OTHER, weight: 1n });
+  const rounds = [
+    { round: 0, level: 0, snapshotAt: timestampOf(levelStart - 4 * RANGE) },
+    { round: 1, level: 1, snapshotAt: timestampOf(levelStart) },
+    { round: 2, level: 1, snapshotAt: timestampOf(secondRound) },
+    { round: 3, level: 1, snapshotAt: timestampOf(myRound) },
+  ];
+  const agent = await jurorAgent(chain, LONG_HEAD - 50, { settled: true, currentRound: 3n }, rounds);
+  agent.ctx.state.data.acted["juror.committed"] = ["7:3"];
+  agent.ctx.state.data.acted[ROUND_START] = [`7:${timestampOf(myRound)}`];
+  const settled = recordSettlements(agent);
+  for (let i = 0; i < 8; i++) await juror(agent.ctx);
+  const voteReads = chain.reads.filter((r) => r.eventName === "VoteCommitted" && r.args?.disputeId === 7n);
+  assert.equal(Math.min(...voteReads.map((r) => r.fromBlock)), levelStart, "from the first round of the level, not from the juror's own round");
+  assert.deepEqual([...settled].sort(), [`7:1:${THIRD}`, `7:2:${OTHER}`, `7:3:${ME}`].sort());
+});
+
+test("the votes of a dispute are read from the juror's own round when no earlier round shares its level", async () => {
+  const chain = new FakeLogChain();
+  const levelStart = LONG_HEAD - 6 * RANGE;
+  chain.add(levelStart + 30, RESOLUTION, "VoteCommitted", { disputeId: 7n, round: 2n, juror: ME, weight: 1n });
+  const rounds = [
+    { round: 1, level: 0, snapshotAt: timestampOf(levelStart - 5 * RANGE) },
+    { round: 2, level: 1, snapshotAt: timestampOf(levelStart) },
+  ];
+  const agent = await jurorAgent(chain, LONG_HEAD - 50, { settled: true, currentRound: 2n }, rounds);
+  agent.ctx.state.data.acted["juror.committed"] = ["7:2"];
+  agent.ctx.state.data.acted[ROUND_START] = [`7:${timestampOf(levelStart)}`];
+  for (let i = 0; i < 4; i++) await juror(agent.ctx);
+  const voteReads = chain.reads.filter((r) => r.eventName === "VoteCommitted" && r.args?.disputeId === 7n);
+  assert.equal(Math.min(...voteReads.map((r) => r.fromBlock)), levelStart);
+});

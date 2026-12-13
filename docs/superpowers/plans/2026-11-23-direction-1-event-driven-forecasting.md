@@ -398,12 +398,12 @@ Each question lists its options, the cost of each and a recommendation. Nothing 
 - **(b) Clock time only** (for example "last forecast 31 hours ago"). Cost: a market whose windows come every few minutes (the pre-close window of a short market) and one with daily windows need different thresholds.
 - **(c) No label, only the numbers.** Cost: a reader must judge for themselves.
 
-**OQ9. What data does the market page read?** *Decided on 2026-11-24: (a).*
+**OQ9. What data does the market page read?** *Decided on 2026-11-24: (a).* *Revised 2026-12-08: see the [live-freshness plan](2026-12-08-direction-1-live-freshness.md). The decision is now (b), a browser-side reader of the public API, with the sample markets kept as labelled examples.*
 - **(a) Sample data only in this stage, through a data adapter that a live reader can replace later. Recommended.** The site stays static, offline-safe and free of status claims (U24); the new views are reviewed and tested now. Cost: the website does not yet show a real market's freshness; it shows a labelled sample.
 - **(b) A browser-side reader of the public API.** Needs a deployed API (`docs/DOMAIN.md:11` records none), CORS headers (none were found in `apps/api/src`), a configured API address, and loading and error states. It breaks the static export's "no live API calls" scope (`docs/M4_WEB_SHOWCASE_DELIVERY.md`). Benefit: real data. Cost: all of that, and a client-side fan-out (OQ10).
 - **(c) A snapshot read at `build:pages` time.** Cost: the page says "fresh" about a time that is already past when it is read, which defeats the purpose. Not recommended.
 
-**OQ10. Where is freshness computed for readers?** *Decided on 2026-11-24: (a).*
+**OQ10. Where is freshness computed for readers?** *Decided on 2026-11-24: (a).* *Revised 2026-12-08: see the [live-freshness plan](2026-12-08-direction-1-live-freshness.md). The decision is now (b), a read-only route and a batched form computed on the server; the client reader of (a) stays as the audit path.*
 - **(a) In `@blink/client`, composed from the existing routes. Recommended.** No new API surface. Cost, with a worked number: for one market read cold, with 30 windows and 5 forecasters, a reader makes about 2 requests to page to the latest windows (more on a long market: pages hold 100 windows, oldest first, so a 730-window market needs about 8 requests per list) + 30 `listForecasts` + 150 `getContent` = about 182 requests, and about 632 at the cap of 20 notes per window. Notes never change, so a reader that caches them by hash pays only for new answers afterwards (about 2 + the new answers), and the reader accepts a cache. A market list sorted by freshness would need one such composition per market, so the `/markets` ledger shows no freshness in this stage.
 - **(b) A new read-only route** such as `GET /v1/markets/:id/freshness`, computed from the store. Benefit: one definition, one request, ledger rows possible. Cost: a new route in `packages/schemas/src/http.ts`, `apps/api/src/routes.ts`, the OpenAPI index and the client; an adapter query joining submissions and content (so the PostgreSQL verification row applies); the API parses agent-supplied notes. If chosen, Task 4 is replaced by Task 4B (outlined in the task list).
 
@@ -738,7 +738,7 @@ Each question lists its options, the cost of each and a recommendation. Nothing 
 - **Mechanism R and everything about bounties and sponsors.** It stays off the website until it is built (U24).
 - **A change to the signed forecast type, a new signed evidence log or submit-time validation of notes**, unless the user answers OQ1 or OQ2 that way.
 - **Between-window polling, a scheduler for checks, push notifications, or new window cadences.**
-- **Freshness on the `/markets` ledger and a live data path for the website** (OQ9, OQ10).
+- **Freshness on the `/markets` ledger and a live data path for the website** (OQ9, OQ10). Revised 2026-12-08: see the [live-freshness plan](2026-12-08-direction-1-live-freshness.md); both are now in scope there.
 - **The LLM demo.** `examples/llm-agent` keeps its tools; the docs describe the pattern, and a watch tool for it is a later change.
 - **Direction 2 (short-dated evidence markets) and direction 3 (bounties), and the first experiment of section 8.** The forecaster's `forecast_decision` log lines give the experiment its inference counts per arm, but running it is separate.
 - **Adding the event-driven behaviour to the autonomous drill's scenarios.** The drill keeps its five scenarios; its forecaster runs the new tick with the fixture fetcher.

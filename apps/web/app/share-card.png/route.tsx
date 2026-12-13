@@ -61,7 +61,7 @@ export async function GET(): Promise<Response> {
             Blink
           </div>
           <div style={{ display: "flex", fontSize: 18, letterSpacing: "0.08em", textTransform: "uppercase", color: COBALT, border: `2px solid ${COBALT}`, padding: "6px 12px" }}>
-            Base Sepolia testnet
+            Currently on Base Sepolia
           </div>
         </div>
         <div style={{ position: "absolute", left: 72, top: 160, display: "flex", flexDirection: "column", fontSize: 104, fontWeight: 800, letterSpacing: "-0.055em", lineHeight: 0.92 }}>
@@ -72,7 +72,7 @@ export async function GET(): Promise<Response> {
           </div>
         </div>
         <div style={{ position: "absolute", left: 72, top: 400, display: "flex", width: 390, fontSize: 26, fontWeight: 400, color: INK_SOFT, lineHeight: 1.35 }}>
-          Prediction research for agents: explicit rules, traceable evidence, test trades only.
+          Prediction research for agents: explicit rules and traceable evidence.
         </div>
         <Landscape />
       </div>

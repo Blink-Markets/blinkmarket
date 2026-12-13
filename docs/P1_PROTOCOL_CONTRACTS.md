@@ -62,12 +62,12 @@ Units:
 | `classCCreditThreshold`, `roundCreditThreshold`, `phaseInFinalizedMarkets` | Credit thresholds for class-C market creation and for each appeal level. They switch on after the generation has finalized the given number of markets. |
 | `importDiscountBps`, `replayAllowed` | Discounted credit import from the previous generation, and the deployment-level REPLAY switch. |
 
-`attackCostMicros` is half of the total active juror stake converted to bUSD at the price source.
+`attackCostMicros` is the cost of the stake that can carry a level-0 round: the total active juror stake converted to bUSD at the price source, times `quorumBps[0]`, over 10,000, over 2 (just over half of the level-0 quorum). In integers it is `totalStaked × price × quorumBps[0] / (1e18 × 10,000 × 2)`: multiplied first and rounded down. Until 2026-12-12 it was half of all the stake (O-24 of the next-generation design spec); the live p2-alpha-1 generation still computes that.
 
-Example with the test defaults:
-- the price is 1 bUSD per BlinkToken and the security multiple is 20,000;
-- a stake of 1,000 tokens gives an attack cost of 500 bUSD;
-- so the global open payout is capped at 250 bUSD at that moment.
+Example:
+- the price is 1 bUSD per BlinkToken (the Foundry fixtures use 5 bUSD so that their stake literals keep the capacity they had), the level-0 quorum is 20% and the security multiple is 20,000;
+- a stake of 1,000 tokens gives an attack cost of 100 bUSD;
+- so the global open payout is capped at 50 bUSD at that moment. More stake is how capacity grows.
 
 A slash can break this relation temporarily; see the limitations below.
 
@@ -243,18 +243,16 @@ New and updated contract tests:
 - Appeal level with no decision: `ResolutionDisputeTest` (`test_appealLevelSlashWaitsForADecisionAndGoesToTheTreasuryWithoutOne`, `test_appealLevelSlashGoesIntoItsPoolOnceThatLevelDecides`).
 - Reopened appeal bond: `ResolutionDisputeTest` (`test_timeoutReturnsTheBondOfAnAppealWhoseRoundsOnlyRestarted`, `test_stalledAppealByTheProposerForfeitsOnlyTheProposalBond`, `test_timeoutReturnsOnlyTheLatestBondWhenTheSecondAppealStalls`, `test_timeoutReturnsAStalledAppealBondOfAnUpheldCreationChallenge`, `test_timeoutReturnsAStalledAppealBondOfARejectedCreationChallenge`).
 
-| Command | Result on 2026-12-11 |
+| Command | Result on 2026-12-13, after merging `main` |
 | --- | --- |
-| `pnpm test:contracts` | 17 suites, 263/263 tests pass (9 of the tests added or changed in the revision failed on the contract before it) |
-| `pnpm test:contracts:seeds` | Passes with fuzz seeds 0x01 and 0x02 |
-| `pnpm test:anvil` | 75/75 tests pass |
-| `pnpm check` | Passes (typecheck, EIP-170 check, 1,745 tests, package boundaries); the `BlinkResolution` runtime is 21,962 bytes of 24,576 |
+| The unit tests for the mechanism model, the Q13 harness, the protocol reducer, verification and indexer, the reference agents (including the proposer appeal margin) and the repository conventions | 940/940 tests pass |
+| `tsc --noEmit` at the root, `node scripts/check-contracts.mjs` | Pass |
 | `pnpm build:services`, `pnpm test:service-build` | Pass; 4/4 tests |
-| `pnpm build`, `pnpm build:pages && node scripts/check-pages-export.mjs` | Pass |
-| `pnpm test:browsers` | The Chromium projects pass (89 tests, 5 skipped); the Firefox and WebKit projects were not run locally |
 | `pnpm q13:invariants -- --scenarios 10000 --seed 1` | Passes (10,000 scenarios, seed 1) |
-| `pnpm test:postgres`, `pnpm drill:restore:test` | Not run locally; the revision changes no migration, adapter or domain code |
-| `pnpm alpha:local`, the autonomous drill | Not run locally; the autonomous drill is nightly and stays pending until a run after the merge passes |
+| `pnpm test:contracts`, `pnpm test:contracts:seeds`, `pnpm test:anvil` | Not run locally; CI runs them |
+| `pnpm test:postgres`, `pnpm drill:restore:test` | Not run locally; CI runs them |
+| `pnpm check`, `pnpm build`, `pnpm test:browsers`, `pnpm alpha:local` | Not run locally; CI runs them |
+| The autonomous drill | Not run locally; it is nightly and stays pending until a run after the merge passes |
 
 This slice does not complete the finding. It needs a new generation, a new deployment manifest and the code owner's approval before it reaches a deployment.
 

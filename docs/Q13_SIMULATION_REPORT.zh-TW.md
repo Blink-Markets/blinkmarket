@@ -207,6 +207,8 @@ Cells 是計入 verdict 的 gate row。含秒數與 curve cell 的完整表格�
 
 另有一項量測放在這裡。賄賂者理性上願意付的賄賂上限是 25,000,000，即質押的四分之一；在 loss 基準上，最便宜的 juror 路徑以損失 50 shares 就能逼出 INVALID，所以高於 50 的賄賂不如直接逼出 INVALID 划算。這是量測值，不是 gate row，且只在 loss 基準成立；使用者選的是 held-stake 基準，在該基準上兩者不能比較。
 
+2026-12-12（O-24）：攻擊成本現在計算的是承載 level-0 回合的質押；此處記錄的賄賂上限與 `attackCostBound`（25,000,000 與 50,000,000）重跑後會是 5,000,000 與 10,000,000。T-28 的判定不變。
+
 ## 9. 修訂（Amendments）
 
 2026-12-03 登記了兩項修訂（[criteria-amendments.json](../scripts/q13/criteria-amendments.json)）；每一項都會改變 amendments 的雜湊，而每個結果檔都帶有這個雜湊。

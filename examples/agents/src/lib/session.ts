@@ -29,21 +29,35 @@ const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** An estimate plus the headroom every transaction is sent with. */
+export const gasWithHeadroom = (estimate: bigint) => (estimate * (100n + GAS_HEADROOM_PERCENT) + 99n) / 100n;
+
+/** Steps a caller can take around the broadcast of one transaction (see `send`). */
+export type SendHooks = {
+  /** Runs after the gas estimate succeeded and right before the broadcast; a throw stops the send. */
+  beforeBroadcast?: () => Promise<void>;
+  /** Runs when the node has accepted the transaction, before the wait for its receipt. */
+  broadcast?: (hash: Hex) => Promise<void>;
+};
+
 /**
  * A transaction of this agent's wallet, waited for. Only a receipt that says `reverted` is a revert
  * (`<WHAT>_REVERTED`, a final refusal by the chain); any other status that is not `success` is an
  * answer this code does not understand (`<WHAT>_RECEIPT_UNKNOWN`), which a caller may retry.
+ * The gas is estimated first: an estimate that reverts throws before anything is broadcast.
  */
 export async function send(
   ctx: AgentContext,
   what: string,
   request: Parameters<AgentContext["walletClient"]["writeContract"]>[0],
+  hooks: SendHooks = {},
 ) {
   const estimate = await ctx.publicClient.estimateContractGas({ ...request, account: ctx.account } as never);
-  const withHeadroom = (estimate * (100n + GAS_HEADROOM_PERCENT) + 99n) / 100n;
   const extra = "functionName" in request ? (EXTRA_GAS[request.functionName] ?? 0n) : 0n;
-  const gas = withHeadroom + extra;
+  const gas = gasWithHeadroom(estimate) + extra;
+  await hooks.beforeBroadcast?.();
   const hash = await ctx.walletClient.writeContract({ ...request, gas });
+  await hooks.broadcast?.(hash);
   const receipt = await ctx.publicClient.waitForTransactionReceipt({
     hash,
     timeout: RECEIPT_TIMEOUT_MS,

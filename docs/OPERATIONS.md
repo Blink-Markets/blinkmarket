@@ -25,7 +25,7 @@ The local Compose is for PostgreSQL development only. A production image must up
 
 | Identity | DB / network | Key |
 | --- | --- | --- |
-| Web | The static site does not connect to the backend | None |
+| Web | The static site has no server side and holds no key. Where a page reads data, it does so from the visitor's browser with keyless `GET` requests to the public API, which must list the site's origin in `API_CORS_ORIGINS` (see [CORS, caching and the freshness routes](#cors-caching-and-the-freshness-routes)) | None |
 | API | Business DB privileges (`blink_api`), RPC for signature checks and index health | None |
 | Worker | Job, forecast-root and scoring grants (`blink_worker`) | None |
 | Indexer | RPC, chain and protocol projection tables (`blink_indexer`) | None |
@@ -66,6 +66,62 @@ Mainnet is forbidden, and is rejected even if env says 8453. `pnpm contracts:dep
 - Logs do not record API keys, private keys or provider secrets. Audit records actor, reason and hashes.
 - Worker shutdown stops the schedules and the work loops, waits for work in flight and closes the pool. The indexer stops its observation loops.
 - The admin read routes (`/v1/admin/*`) and `pnpm ops:status` remain in the code, but no key can carry the `admin` scope (P2 Task 6), so they cannot be used.
+
+## CORS, caching and the freshness routes
+
+The website is a static export, so a page that shows real testnet data would read the public API in the visitor's browser. Two settings and one caching rule make that work; all three are public-read settings, and none involves a key.
+
+**Two public routes** answer how fresh a market's forecasts are. Both are keyless `GET` routes, computed on the server with the same functions as `@blink/client` (the client's `getMarketFreshness` stays as the reference that a reader can run without trusting the server). They are described in the generated [API index](../apps/web/content/docs/api.md) and the [D1 delivery record](D1_EVENT_DRIVEN_FORECASTING.md#live-data).
+
+- `GET /v1/markets/<market id>/freshness?windows=N`: one market, up to 60 closed windows (default 30), with the consensus and the sources reported as changed in each window.
+- `GET /v1/markets/freshness?ids=1,2,3&windows=N`: up to 20 markets for a list, over 4 or 10 windows (default 4).
+
+**API settings**
+
+| Variable | Meaning |
+| --- | --- |
+| `API_CORS_ORIGINS` | Optional. Comma-separated browser origins that may read the public routes. Unset means `https://blinkmarket.xyz`; an empty value turns CORS off. Each entry is one exact origin (`https:`, or `http:` on a loopback host): no `*`, no path, no trailing slash, no wildcard host, no duplicate. Anything else stops the API at start with `INVALID_API_CORS_ORIGINS`, and `pnpm deploy:preflight <env-file>` refuses it first. |
+| `API_PUBLIC_READ_LIMIT` | Optional, `capacity,refillPerSecond`. The per-client-IP token bucket for public reads; unset means `60,1` (a burst of 60, then one a second). Each request takes one token whether or not a cache answers it. An invalid value stops the API at start with `INVALID_API_PUBLIC_READ_LIMIT`. |
+
+**What CORS covers.** Only `GET` (and `HEAD`) routes that need no key, for example `/v1/deployment`, `/v1/markets`, `/v1/markets/<market id>`, the forecast reads, `/v1/content/<hash>` and the two freshness routes. On such a route:
+
+- A request from a listed origin gets `Access-Control-Allow-Origin` with that exact origin (never `*`) and `Access-Control-Expose-Headers: Retry-After`, so a page can read the wait of a 429. The headers are also on the 429 itself.
+- Every response of such a route carries `Vary: Origin`. A request from another origin, or with no `Origin` header (any non-browser client), gets no allow-origin header and is served as before.
+- There is no `Access-Control-Allow-Credentials`: the site sends no cookie and no `Authorization`.
+- A preflight `OPTIONS` request is answered `204` with `Access-Control-Allow-Methods: GET, HEAD, OPTIONS` and `Access-Control-Max-Age: 600`, and with no `Access-Control-Allow-Headers`, so a browser that wants to send a custom header refuses to. The public reader sends none.
+- Nothing else has a CORS header: no `POST`, no keyed route, not `/v1/health` or `/health/ready`.
+
+**Caching.** A `200` from either freshness route is `Cache-Control: public, max-age=60`, and the API computes each market at most once every 30 seconds, so what a visitor sees is up to about 90 seconds old (about 150 when a note was uploaded after its first lookup). Every other status is `no-store`. A busy API answers `503 CONTENT_UNAVAILABLE` with `Retry-After: 1`. `/v1/markets` and `/v1/deployment` send `no-store`. At the edge, the only cache rule is for `/v1/content/*`; the freshness routes and the other `/v1/markets` routes get no cache rule, because the API already caches them, the per-IP limit is enforced at the origin, and a cache that ignores `Vary: Origin` can hand the site an answer without the CORS header it needs (see [AWS deployment plan](AWS_DEPLOYMENT_PLAN.md)). Revisit only if the origin shows load that the API's own caches do not absorb.
+
+### Operations checklist
+
+Nothing here needs a secret. `<market id>` is any id from `GET https://api.blinkmarket.xyz/v1/markets`. Do the steps in order, and stop and report at the first mismatch. Record of runs: gate G1 on 2026-12-11 confirmed only that the freshness routes answered `200` with the allow-origin header for the site's origin, with the API rebuilt from commit `c8d72f2`; the other steps were not recorded. Run it again after any change to the API image, the proxy or the edge rules.
+
+### A. Configuration (API host)
+
+1. Deploy the API image built from the commit under test, by the release process used for any API change. The platform holds no key.
+2. In the API's environment file, set `API_CORS_ORIGINS=https://blinkmarket.xyz`. That is also the default when the variable is absent, so setting it only makes the choice visible in the deploy record. Use no wildcard, no `www` origin (it redirects to the root), no trailing slash.
+3. Run `pnpm deploy:preflight <env-file>` on the file. It must pass.
+4. Restart the API. The proxy needs no change, but confirm that it adds no `Access-Control-*` header of its own: two sets of CORS headers make a browser refuse the response.
+5. At the edge, add no cache rule for `/v1/markets/*` or `/v1/markets/freshness`. The only cache rule stays `/v1/content/*`.
+
+### B. Checks from outside the host
+
+1. Freshness route, allowed origin: `curl -sSI -H 'Origin: https://blinkmarket.xyz' 'https://api.blinkmarket.xyz/v1/markets/<market id>/freshness'`. Expect `HTTP/2 200`; `access-control-allow-origin: https://blinkmarket.xyz`; `access-control-expose-headers: Retry-After`; `vary: Origin` (it may list more fields); `cache-control: public, max-age=60`; `cf-cache-status: DYNAMIC` (`HIT` or `MISS` means an edge cache rule exists: remove it); no `access-control-allow-credentials`.
+2. The same request with `-H 'Origin: https://example.com'`. Expect `200`, no `access-control-allow-origin`, and `vary: Origin` present.
+3. The same request with no `Origin` header. Expect `200` and no `access-control-allow-origin`.
+4. Preflight: `curl -sSI -X OPTIONS -H 'Origin: https://blinkmarket.xyz' -H 'Access-Control-Request-Method: GET' 'https://api.blinkmarket.xyz/v1/markets/<market id>/freshness'`. Expect `204`; `access-control-allow-origin: https://blinkmarket.xyz`; `access-control-allow-methods: GET, HEAD, OPTIONS`; `access-control-max-age: 600`; no `access-control-allow-headers`.
+5. Batch route: `curl -sSI -H 'Origin: https://blinkmarket.xyz' 'https://api.blinkmarket.xyz/v1/markets/freshness?ids=<market id>'`. Expect the same headers as step 1.
+6. The list and the market routes: `curl -sSI -H 'Origin: https://blinkmarket.xyz' 'https://api.blinkmarket.xyz/v1/markets'` and the same for `.../v1/markets/<market id>`. Expect the allow-origin header, `vary: Origin` and their existing `cache-control: no-store`.
+7. A route that is not a public read has no CORS header: `curl -sSI -H 'Origin: https://blinkmarket.xyz' 'https://api.blinkmarket.xyz/v1/health'` must show no `access-control-allow-origin`.
+8. Optional, and it spends the burst: over 60 quick requests to `/v1/markets`, the first `429` must carry `access-control-allow-origin`, `retry-after` and `cache-control: no-store`.
+9. From two different networks, the `429` count must be per real client IP, not per proxy (see the trusted-proxy notes in the [AWS deployment plan](AWS_DEPLOYMENT_PLAN.md)).
+
+### C. Report
+
+Report the status line and the headers listed above for steps 1 to 7, as text, on the tracking issue (#33). Do not post cookies, tokens or the contents of an environment file.
+
+If the checklist fails after a site that reads the API is live, the pages that read it show their error state and the rest of the site works. Fix the API; nothing in the site needs to change.
 
 ## Incidents and backup
 

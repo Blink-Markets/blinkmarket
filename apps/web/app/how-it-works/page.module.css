@@ -8,7 +8,6 @@
 .copy { display: grid; gap: 16px; background: var(--paper); padding-block: 12px; }
 .archScroll { overflow-x: auto; margin-top: 40px; }
 .architecture { display: block; width: 100%; height: auto; }
-.caption { margin-top: 12px; color: var(--ink-soft); }
 .example { display: grid; gap: 28px; margin-top: 40px; max-width: 760px; }
 .collateral { display: grid; grid-template-columns: 60fr 40fr; height: 56px; font-family: var(--font-mono); font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; }
 .taker { background: var(--cobalt); color: var(--paper); padding: 8px 12px; }

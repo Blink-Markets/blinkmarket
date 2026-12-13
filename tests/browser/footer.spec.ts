@@ -15,6 +15,10 @@ for (const route of ["/", "/docs/concepts"]) {
     await expect(land.locator("path[data-draw]")).toHaveCount(1);
     await expect(footer.locator(`a[href="${href("/docs/agents")}"]`)).toHaveCount(1);
     await expect(footer.locator(`a[href="${href("/llms.txt")}"]`)).toHaveCount(1);
+    await expect(footer.getByRole("link", { name: "Blink on X" })).toHaveAttribute("href", "https://x.com/BlinkMarketXYZ");
+    await expect(footer.getByRole("link", { name: "Blink on GitHub" })).toHaveAttribute("href", "https://github.com/Blink-Markets/blinkmarket");
+    await expect(footer.getByRole("link", { name: "hello@blinkmarket.xyz" })).toHaveAttribute("href", "mailto:hello@blinkmarket.xyz");
+    await expect(footer.locator(`a[href="${href("/team")}"]`)).toHaveCount(1);
     await expect(footer).toHaveCSS("background-color", "rgb(33, 72, 184)");
     expect(await footer.evaluate((el) => getComputedStyle(el).backgroundImage)).toContain(href("/footer-stars.svg"));
     const stars = await page.request.get("./footer-stars.svg");

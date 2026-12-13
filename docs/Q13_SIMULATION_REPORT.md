@@ -207,6 +207,8 @@ Everything below is in [measurements.md](superpowers/specs/2026-12-04-q13-simula
 
 One extra measurement belongs here. The bribe ceiling a briber could rationally pay is 25,000,000, a quarter of the stake, and on the loss basis the cheapest juror path forces INVALID at a loss of 50 shares, so a bribe above 50 is dominated by forcing INVALID. This is a measurement, not a gate row, and it holds on the loss basis only; the user chose the held-stake basis, where the two are not comparable.
 
+2026-12-12 (O-24): the attack cost now counts the stake that carries a level-0 round; the bribe ceiling and the `attackCostBound` recorded here (25,000,000 and 50,000,000) now read 5,000,000 and 10,000,000 on a rerun. T-28's verdicts are unchanged.
+
 ## 9. Amendments
 
 Two amendments were registered on 2026-12-03 ([criteria-amendments.json](../scripts/q13/criteria-amendments.json)); each changes the amendments hash, which every results file carries.

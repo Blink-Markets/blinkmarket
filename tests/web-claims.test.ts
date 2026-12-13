@@ -79,6 +79,11 @@ test("the freshness and what-changed copy has no status words, platform names, i
     "components/markets/EvidenceChanges.tsx",
     "components/markets/ForecastChart.tsx",
     "app/markets/[id]/page.tsx",
+    "app/markets/live/page.tsx",
+    "components/markets/LiveMarket.tsx",
+    "components/markets/LiveMarkets.tsx",
+    "components/markets/read-failure.ts",
+    "app/markets/page.tsx",
     "content/sample-markets.ts",
   ];
   for (const file of files) {

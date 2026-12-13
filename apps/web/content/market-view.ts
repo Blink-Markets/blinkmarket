@@ -66,6 +66,32 @@ export type MarketRowView = {
   updatedAt: string;
 };
 
+/** What one batch freshness item says about an open market: the row shows it, with "(reported)" where a note is the source. */
+export type LiveRowRead = {
+  /** The latest answered window's consensus (percent of YES), or null when no window read had an answer. */
+  consensus: number | null;
+  level: "CURRENT" | "AGING" | "STALE" | "NONE";
+  windowsBehind: number;
+  /** The latest window's answers, and how many of them reported a new analysis (note-derived). */
+  answers: number;
+  analysed: number;
+};
+
+/** One row of the testnet markets list, read from the public API. */
+export type LiveRowView = {
+  id: string;
+  /** The live market page, built from a validated id; null when the id is not a market id (the row then has no link). */
+  href: string | null;
+  /** The spec's title, else "Market N". */
+  title: string;
+  mode: "REPLAY" | "LIVE";
+  /** The state as shown. */
+  state: string;
+  open: boolean;
+  /** Null when no freshness was read for this market (beyond the newest 20, not open, or its item had an error). */
+  read: LiveRowRead | null;
+};
+
 /** The consensus of a window in percent, or null when it has none. */
 export function consensusForecast(w: Pick<WindowView, "consensus">): number | null {
   return w.consensus;
@@ -92,7 +118,9 @@ export function chartAriaLabel(windows: readonly WindowView[]): string {
   const values = windows.flatMap((w) => (w.consensus === null ? [] : [w.consensus]));
   const from = values[0];
   const to = values[values.length - 1];
-  const moves = from == null || to == null ? "no window has a consensus" : `consensus moves from ${from.toFixed(1)}% to ${to.toFixed(1)}%, with last fill shown`;
+  // A live market has no last-fill series: the label names it only when some window has a value.
+  const fill = windows.some((w) => w.lastFill !== null) ? ", with last fill shown" : "";
+  const moves = from == null || to == null ? "no window has a consensus" : `consensus moves from ${from.toFixed(1)}% to ${to.toFixed(1)}%${fill}`;
   return `Line chart of the probability of YES from ${first.date} to ${last.date}: ${moves}. Sources changed (reported) in ${changed} of ${windows.length} windows.`;
 }
 
@@ -102,4 +130,14 @@ export function chartAriaLabel(windows: readonly WindowView[]): string {
  */
 export function linePath(values: readonly (number | null)[], x: (i: number) => number, y: (v: number) => number): string {
   return values.map((v, i) => (v === null ? "" : `${i === 0 || values[i - 1] === null ? "M" : "L"}${x(i)} ${y(v)}`)).join(" ");
+}
+
+/**
+ * Unix seconds as "YYYY-MM-DD HH:MM UTC", or null when the value has no four-digit-year form (a time the
+ * schemas accept but a date cannot write: negative, past the Date range or past the year 9999).
+ */
+export function formatUnixUtc(seconds: number): string | null {
+  const date = new Date(seconds * 1000);
+  if (!Number.isFinite(seconds) || Number.isNaN(date.getTime()) || date.getUTCFullYear() < 1970 || date.getUTCFullYear() > 9999) return null;
+  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }

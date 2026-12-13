@@ -18,6 +18,7 @@ async function appealsConsidered(now: number): Promise<number> {
     account: { address: ADDRESS },
     deployment: { params: PARAMS, generation: { resolution: "0x" + "56".repeat(20) }, startBlock: "0" },
     state: { data: { acted: {} }, save: async () => {} },
+    log: () => {},
     client: {
       listMarkets: async ({ state }: { state: string }) => ({
         items: state === "DISPUTED" ? [{ market: { marketId: "1", hardDeadline: HARD_DEADLINE }, spec: { ok: true, spec: {} } }] : [],
@@ -28,6 +29,7 @@ async function appealsConsidered(now: number): Promise<number> {
     },
     publicClient: {
       getBlock: async () => ({ timestamp: BigInt(now) }),
+      getBlockNumber: async () => 1_000n,
       getContractEvents: async () => [],
       // The round settled on NO (1), against the proposal, and its appeal window is still open.
       readContract: async () => [
