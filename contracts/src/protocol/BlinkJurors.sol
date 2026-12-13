@@ -52,6 +52,7 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     uint256 private constant REWARD_PRECISION = 1e36;
     uint256 private constant RATE_PRECISION = 1e18;
     uint256 public constant REWARD_STREAM_SECONDS = 7 days;
+    uint256 private constant MIN_STREAM_SECONDS = 1 days;
 
     IBlinkRegistry public immutable registry;
     address public immutable markets;
@@ -169,9 +170,12 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         return totalStaked() * priceSource.tokenPriceMicros() * registry.params().quorumBps[0] / (1e18 * 10_000 * 2);
     }
 
-    /// @dev Streams the amount over REWARD_STREAM_SECONDS, adding any unstreamed remainder and restarting the
-    /// period. With nothing staked the amount goes straight to the treasury, as does stream time that elapses
-    /// with nothing staked, so a later staker never collects a past window.
+    /// @dev Streams the amount. With no stream running it starts a full REWARD_STREAM_SECONDS period. A running
+    /// stream keeps its end and takes the amount on top of the unstreamed remainder, at a higher rate, so a small
+    /// top-up cannot push the end back; only when less than MIN_STREAM_SECONDS remain is the end moved out to that
+    /// minimum, so the amount never streams in a rush. With nothing staked the amount goes straight to the
+    /// treasury, as does stream time that elapses with nothing staked, so a later staker never collects a past
+    /// window.
     function notifyReward(uint256 busdAmount) external nonReentrant {
         if (msg.sender != markets && msg.sender != resolution) revert UnauthorizedCaller();
         if (busdAmount == 0) return; // a zero juror share must not block the caller's settlement
@@ -182,10 +186,13 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
             return;
         }
         rewardsOwed += busdAmount;
-        uint256 leftover = block.timestamp < periodFinish ? (periodFinish - block.timestamp) * rewardRate : 0;
-        rewardRate = (busdAmount * RATE_PRECISION + leftover) / REWARD_STREAM_SECONDS;
+        uint256 remaining = block.timestamp < periodFinish ? periodFinish - block.timestamp : 0;
+        uint256 leftover = remaining * rewardRate;
+        uint256 duration = remaining == 0 ? REWARD_STREAM_SECONDS : Math.max(remaining, MIN_STREAM_SECONDS);
+        // the rate rounds down, so the stream never pays more than was notified; the dust stays in rewardsOwed
+        rewardRate = (busdAmount * RATE_PRECISION + leftover) / duration;
         lastUpdateTime = block.timestamp;
-        periodFinish = block.timestamp + REWARD_STREAM_SECONDS;
+        periodFinish = block.timestamp + duration;
         emit RewardNotified(msg.sender, busdAmount, rewardPerTokenStored);
     }
 
