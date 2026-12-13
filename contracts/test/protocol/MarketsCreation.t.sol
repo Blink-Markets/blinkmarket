@@ -227,6 +227,11 @@ contract MarketsCreationTest is ProtocolBase {
         markets.createMarket(a);
     }
 
+    function test_attackCostIsTheStakeThatCarriesALevel0RoundOnTheRealRegistry() public {
+        require(jurors.totalStaked() > 0, "a stake to price");
+        eq(jurors.attackCostMicros(), jurors.totalStaked() * TOKEN_PRICE_MICROS * registry.params().quorumBps[0] / (1e18 * 10_000 * 2));
+    }
+
     function test_createRefusedAboveGlobalSecurityBound() public {
         eq(jurors.attackCostMicros(), 10_000e6);
         _create(5000);

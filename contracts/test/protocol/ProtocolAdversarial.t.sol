@@ -30,6 +30,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         require(registry.limitMultiplierBps(creator, Role.CREATOR) > 10000, "old credit has economic value");
     }
 
+    // The security bound now prices the stake that carries a level-0 round (quorumBps[0] of the stake), not the 51% that j1 holds here.
     function test_bribeAbove50PercentIsBoundedByPayout() public {
         eq(jurors.stakeAt(j1, token.clock()) * 100 / jurors.totalStaked(), 51);
         uint256 id = _create(100);

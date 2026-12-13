@@ -9,7 +9,7 @@
 // Everything is read from the model, on a `SecurityWorld` (the integer engine under the invariant checker, the I-23 shadow check on,
 // the bound sink a `SecurityBound`, one `ModelClock`):
 //   - the attack cost is `attackCostOf` over the stake the jurors hold at the clock's time and the level-0 quorum; the stake shapes are plan section 3's
-//     (`equal`, `zipf`, `oneHolder30`), and `jurorsToHalf` is how many jurors, from the largest down, a briber must reach;
+//     (`equal`, `zipf`, `oneHolder30`), and `jurorsToHalf` is how many jurors, from the largest down, hold more than half of all the stake (a shape descriptor; the attack cost no longer prices that majority);
 //   - the bound's room is found by trying `createMarket` on the sink itself (snapshot and restore around each trial), so the largest
 //     open payout the bound lets through is the bound's own answer; `nextIncrease` is the sink's answer to one base unit more;
 //   - two ways to fill the room, `mode`:
@@ -27,7 +27,7 @@
 // removed by the vault stub), so shares and assets are the same number; the market's close, proposal deadline and hard deadline are
 // `MARKET_TIMES`.
 
-import { Formulas, IntegerAlgebra, Rational, TODAYS_RESOLUTION, attackCostOf, BountyRevert, BOUNTY_ERROR_NAMES, type BoundParams } from "../../../packages/mechanism-model/src/index.ts";
+import { Formulas, IntegerAlgebra, Rational, BountyRevert, BOUNTY_ERROR_NAMES, type BoundParams } from "../../../packages/mechanism-model/src/index.ts";
 import { Q13_ACCOUNTS, Q13_PARAMS, escrowRequirement, type Expectation } from "../scenarios.ts";
 import { WAD, exactText, toUnits } from "./g1-arena.ts";
 import { BOUND_PARAMS, MARKET_TIMES, SecurityWorld, jurorsForHalf, stakesOf, type StakeShape } from "./g4-arena.ts";
@@ -227,7 +227,8 @@ export function run(cell: Cell): Run28 {
   if (cell.jurors < 2) throw new RangeError("T-28 needs at least two jurors");
   const stakes = stakesOf(cell.shape, cell.jurors, toUnits(cell.totalStake));
   const totalStake = stakes.reduce((sum, stake) => sum + stake, 0n);
-  const cost = attackCostOf(totalStake, PRICE, TODAYS_RESOLUTION.quorumBps[0]!);
+  // The cost is the world's own (its level-0 quorum is the one its bound and resolution rounds use), at the opening time.
+  const cost = worldOf(cell).attackCost();
   const common = { totalStake: exactText(totalStake), attackCost: exactText(cost), jurorsToHalf: String(jurorsForHalf(stakes)), mode: cell.mode, shape: cell.shape };
 
   let figures: Record<string, string>;

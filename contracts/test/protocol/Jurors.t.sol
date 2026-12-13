@@ -255,6 +255,13 @@ contract JurorsTest is ProtocolBase {
         eq(jurors.attackCostMicros(), 504_500_000);
     }
 
+    function test_attackCostMultipliesBeforeItDivides() public {
+        registry.setLevel0QuorumBps(3000);
+        stakeAs(alice, 1_380_000_000_000);
+        // 1.38e12 * 5e6 * 3000 / 2e22 = 1.035, which rounds down to 1; flooring staked * price / 1e18 first (6.9 -> 6) would give 0
+        eq(jurors.attackCostMicros(), 1);
+    }
+
     function test_unstakeRefusedAtTheLevel0CarryCapacity() public {
         stakeAs(alice, 1_000e18);
         // half of all stake would be worth 2500 bUSD here; the stake that carries a level-0 round is worth 500

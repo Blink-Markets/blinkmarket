@@ -104,6 +104,7 @@ test("spec 4.3: the jurors' attack cost is the cost of the stake that carries a 
   assert.equal(attackCostOf(units("10") + 500_000_000_000n, 1_000_000n, level0), 1_000_000n, "10.0000005 tokens: 1,000,000.05 rounds down");
   assert.equal(attackCostOf(7n, WAD, 10_000n), 3n, "7 / 2 rounds down");
   assert.equal(attackCostOf(3n, WAD / 2n, 10_000n), 0n, "3 x 0.5 / 2 rounds down to 0, and a quotient is not rounded twice");
+  assert.equal(attackCostOf(1_380_000_000_000n, 5_000_000n, 3_000n), 1n, "1.035 rounds down to 1; flooring staked x price / 1e18 first (6.9 to 6) would give 0");
 });
 
 test("spec 4.3, OQ-11: a two-year market with 1,000 bound shares at rho = 4% reserves 80 shares at creation, 40 after one year and none at its deadline", () => {

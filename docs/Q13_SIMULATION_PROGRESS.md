@@ -646,6 +646,7 @@ The flag for OQ-3's step is raised when a standard shape leaks more than 50% of 
 
 - T-13b is reported apart, in neither basis: a source controller sets the outcome by withholding the result at no cost. That is not a juror flip, and it is the OQ-15 disclosure gap.
 - The bribe ceiling (the most a briber could rationally pay, the open payouts a flip can win, 25M, a quarter of the stake) is a transfer paid by the briber. It is comparable on the loss basis only: the cheapest juror path forces INVALID at a loss of 50, so any bribe above about 50 makes forcing cheaper than the bribe, a FAIL. (An earlier note that the bribe does not change the result was wrong.)
+  2026-12-12 (O-24): the attack cost now counts the stake that carries a level-0 round; the bribe ceiling and the `attackCostBound` recorded here (25,000,000 and 50,000,000) now read 5,000,000 and 10,000,000 on a rerun. T-28's verdicts are unchanged.
 - The residual T-45 path under (e) stays open: quorum denial by self-conflict closes only under OQ-29 (b), which is not modelled. Its price is 50 shares lost (`addEscrow`) or 860 (`dustCommit`, equal stakes), and 81M held (81 jurors).
 - T-46, the true slash under (e): zero at 50%, 2M at 51%, 4M at 52% and 6M at 53% against the registered 5.0M, 5.1M, 5.2M and 5.3M. The registered rule FAILs at 50%, 51% and 52% and holds from 53%, as in Task 6 finding 3. No verdict is changed.
 - The plan's `confirmsE` is undefined until the user chooses the basis.

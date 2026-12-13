@@ -738,7 +738,7 @@ export function flipCostOf(options: FlipOptions): FlipCost {
     for (const j of stakes.keys()) world.resolution.revealVote({ disputeId: dispute.disputeId, juror: jurorAccount(j), now: slot.revealAt });
   });
   const ended = concludeDispute(world, MARKET, dispute.disputeId, played);
-  // The bound's attack cost is read before the slash shrinks the stake it is half of.
+  // The bound's attack cost is read before the slash shrinks the stake it is computed from.
   const attackCostBound = world.attackCost();
   // Settle every vote of every round: the slash each side takes is the model's own figure.
   let flipperLoss = 0n;
