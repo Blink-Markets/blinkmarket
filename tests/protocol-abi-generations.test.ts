@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
-  decodeEventLog,
   decodeFunctionData,
   encodeAbiParameters,
   encodeEventTopics,
@@ -16,6 +15,7 @@ import {
   parseProtocolDeployment,
   type ProtocolDeployment,
 } from "../packages/schemas/src/index.ts";
+import { foldProtocolEvents } from "../packages/domain/src/protocol-reducer.ts";
 import { protocolAbi } from "../packages/adapters/src/protocol-abi.ts";
 import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.ts";
 import { protocolAbiFor } from "../packages/adapters/src/protocol-abi-generations.ts";
@@ -103,27 +103,53 @@ test("a frozen hash selects the frozen ABI, an unknown or missing hash the curre
       assert.equal(abi[shared], protocolAbi[shared]);
 });
 
-test("the log reader decodes a p2-alpha-1 event with the manifest's ABI", async () => {
+test("the log reader decodes p2-alpha-1 market events the reducer then projects", async () => {
+  // The logs are encoded with the frozen ABI, so they only decode and fold while the reader
+  // selects it and the reducer accepts the p2-alpha-1 event shapes.
   const manifest = p2Alpha1();
-  const account = "0x" + "11".repeat(20);
   const blockHash = "0x" + "22".repeat(32);
+  const creator = "0x" + "11".repeat(20);
+  const specHash = "0x" + "aa".repeat(32);
+  const templateId = ("0x" + "bb".repeat(32)) as Hex;
+  const log = (logIndex: number, eventName: string, args: object, data: Hex) => ({
+    address: manifest.generation.markets,
+    removed: false,
+    blockHash,
+    blockNumber: 10n,
+    transactionHash: "0x" + "33".repeat(32),
+    transactionIndex: 0,
+    logIndex,
+    topics: encodeEventTopics({ abi: p2Alpha1Abi.markets, eventName, args } as never),
+    data,
+  });
   const client = {
     getLogs: async () => [
-      {
-        address: manifest.generation.registry,
-        removed: false,
-        blockHash,
-        blockNumber: 10n,
-        transactionHash: "0x" + "33".repeat(32),
-        transactionIndex: 0,
-        logIndex: 0,
-        topics: encodeEventTopics({
-          abi: p2Alpha1Abi.registry,
-          eventName: "Registered",
-          args: { account: account as Hex },
-        }),
-        data: encodeAbiParameters([{ type: "uint256" }], [10n]),
-      },
+      log(
+        0,
+        "MarketCreated",
+        { marketId: 1n, creator, specHash },
+        encodeAbiParameters(
+          [
+            { type: "string" },
+            { type: "bytes32" },
+            { type: "uint8" },
+            { type: "bool" },
+            { type: "uint64" },
+            { type: "uint64" },
+            { type: "uint64" },
+            { type: "uint64" },
+            { type: "uint64" },
+            { type: "uint256" },
+          ],
+          ["ipfs://spec", templateId, 0, true, 1000n, 2000n, 3000n, 4000n, 100n, 1000000n],
+        ),
+      ),
+      log(
+        1,
+        "MarketOpened",
+        { marketId: 1n },
+        encodeAbiParameters([{ type: "uint64" }], [1001n]),
+      ),
     ],
     getBlock: async () => ({
       number: 10n,
@@ -132,22 +158,16 @@ test("the log reader decodes a p2-alpha-1 event with the manifest's ABI", async 
       timestamp: 1000n,
     }),
   } as unknown as PublicClient;
-  const [event] = await protocolLogReader(client, manifest).logs("", 10n, 11n);
-  assert.equal(event?.contract, "REGISTRY");
-  assert.deepEqual(event?.args, { account, feePaid: "10" });
-  // The same log decodes with the frozen ABI directly.
-  assert.equal(
-    decodeEventLog({
-      abi: p2Alpha1Abi.registry,
-      topics: encodeEventTopics({
-        abi: p2Alpha1Abi.registry,
-        eventName: "Registered",
-        args: { account: account as Hex },
-      }) as [Hex],
-      data: encodeAbiParameters([{ type: "uint256" }], [10n]),
-    }).eventName,
-    "Registered",
+  const events = await protocolLogReader(client, manifest).logs("", 10n, 11n);
+  assert.deepEqual(
+    events.map((e) => [e.contract, e.name]),
+    [
+      ["MARKETS", "MarketCreated"],
+      ["MARKETS", "MarketOpened"],
+    ],
   );
+  assert.deepEqual(events[1]?.args, { marketId: "1", openAt: "1001" });
+  assert.equal(foldProtocolEvents(events).markets.get("1")?.state, "OPEN");
 });
 
 test("the receipt reader names a p2-alpha-1 call with the manifest's ABI", async () => {

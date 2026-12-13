@@ -1,6 +1,6 @@
 import type { Abi } from "viem";
 import type { ProtocolDeployment } from "@blink/schemas";
-import { protocolAbi } from "./protocol-abi.js";
+import { protocolAbi, type ProtocolContractName } from "./protocol-abi.js";
 import { p2Alpha1Abi } from "./protocol-abi-p2-alpha-1.js";
 
 // The four contracts a generation redeploys, by their manifest name. Shared contracts keep one ABI.
@@ -26,12 +26,12 @@ const frozen: Record<string, Abi> = {
 /** The ABIs of one deployment: its generation contracts by their manifest abiHash, the rest current. */
 export function protocolAbiFor(
   deployment: Pick<ProtocolDeployment, "contracts">,
-): typeof protocolAbi {
+): Record<ProtocolContractName, Abi> {
   const abi: Record<string, Abi> = { ...(protocolAbi as Record<string, Abi>) };
   for (const [slot, name] of Object.entries(slotContracts)) {
     const hash = deployment.contracts[name]?.abiHash.toLowerCase();
     const pinned = hash === undefined ? undefined : frozen[hash];
     if (pinned) abi[slot] = pinned;
   }
-  return abi as unknown as typeof protocolAbi;
+  return abi as Record<ProtocolContractName, Abi>;
 }

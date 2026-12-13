@@ -3,7 +3,6 @@ import {
   TransactionNotFoundError,
   TransactionReceiptNotFoundError,
   BlockNotFoundError,
-  type Abi,
   type PublicClient,
   type Hex,
 } from "viem";
@@ -106,7 +105,7 @@ export function txReceiptReader(client: PublicClient): TxReceiptReader {
         if (contract) {
           try {
             const decoded = decodeFunctionData({
-              abi: protocolAbiFor(manifest)[contract] as Abi,
+              abi: protocolAbiFor(manifest)[contract],
               data: tx.input,
             });
             transaction = { ...transaction, action: decoded.functionName };

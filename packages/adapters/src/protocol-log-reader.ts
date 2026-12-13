@@ -58,10 +58,7 @@ export function protocolLogReader(
   client: PublicClient,
   deployment: ProtocolDeployment,
 ): ChainLogReader {
-  const abiByContract = protocolAbiFor(deployment) as unknown as Record<
-    ProtocolContractName,
-    Abi
-  >;
+  const abiByContract = protocolAbiFor(deployment);
   const addresses = new Map<
     string,
     { contract: ProtocolEvent["contract"]; abi: Abi }

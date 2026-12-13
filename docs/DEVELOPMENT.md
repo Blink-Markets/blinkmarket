@@ -59,7 +59,7 @@ A PostgreSQL 17.6 container (the same image as CI) is enough for the PostgreSQL 
 
 ## Protocol ABI generations
 
-`protocolAbi` (`packages/adapters/src/protocol-abi.ts`) describes the contracts in `contracts/src`. A deployed generation keeps the ABI it was built with: the indexer, the API and the receipt reader pick the ABI of each generation contract (registry, jurors, markets, resolution) by the `abiHash` in the deployment manifest through `protocolAbiFor`. A hash that no frozen entry lists is the current ABI; the shared contracts always use the current one.
+`protocolAbi` (`packages/adapters/src/protocol-abi.ts`) describes the contracts in `contracts/src`. A deployed generation keeps the ABI it was built with: the indexer (its log reader and receipt reader) and `scripts/rebuild-chain-index.ts` pick the ABI of each generation contract (registry, jurors, markets, resolution) by the `abiHash` in the deployment manifest through `protocolAbiFor`. A hash that no frozen entry lists is the current ABI; the shared contracts always use the current one.
 
 - The p2-alpha-1 ABIs are frozen in `packages/adapters/src/protocol-abi-p2-alpha-1.ts`, as the solc JSON that `scripts/check-contracts.mjs` writes (`JSON.stringify(artifact.abi)`, whose keccak256 is the manifest hash). Never reformat or regenerate them; `tests/protocol-abi-generations.test.ts` checks every literal against the committed manifest.
 - Before a change to the ABI of a contract that a deployed generation uses, freeze the old ABI the same way and add it to the table in `protocol-abi-generations.ts`. Freeze a shared contract first as well if its ABI is about to change: only the four generation contracts are frozen today.
@@ -71,7 +71,7 @@ The frozen p2-alpha-1 entries may be removed once all of these hold:
 2. The hosted indexer, API and worker no longer serve the p2-alpha-1 deployment (one indexer serves one deployment).
 3. The p2-alpha-1 projection never needs rebuilding from its events (`scripts/rebuild-chain-index.ts` replays them with the frozen ABI).
 
-Removal deletes `protocol-abi-p2-alpha-1.ts` and its table entries and drops any client ABI entries added for the generation. Keep the committed manifest (its sha256 is pinned) and narrow the every-manifest-resolves test to the deployments still served.
+Removal deletes `protocol-abi-p2-alpha-1.ts` and its table entries drops any client ABI entries added for the generation, and drops any reducer tolerance for its event shapes. Keep the committed manifest (its sha256 is pinned) and narrow the every-manifest-resolves test to the deployments still served.
 
 ## Optional local infrastructure
 

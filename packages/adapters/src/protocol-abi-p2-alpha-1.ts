@@ -1,6 +1,7 @@
 import type { Abi } from "viem";
 
-// GENERATED, then FROZEN. Do not edit, reformat or regenerate: the bytes below are hashed.
+// GENERATED, then FROZEN. Do not edit, reformat or regenerate: JSON.stringify of each literal is
+// hashed, so key order and values must not change.
 // The solc JSON ABI of the four generation contracts of the p2-alpha-1 deployment (release commit
 // f84761d02666d12e3bc26e7f469f16de58f8740f), taken as JSON.stringify(artifact.abi) from the
 // artifacts that `node scripts/check-contracts.mjs` compiles from contracts/src. keccak256 of each
