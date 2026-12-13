@@ -12,6 +12,7 @@ import {
   SimpleJurorStakes,
   SimpleResolutionHost,
   StylisedResolution,
+  P2_ALPHA_1_TIMEOUT_RULES,
   TODAYS_RESOLUTION,
   distributeFees,
   quorumWeight,
@@ -277,25 +278,176 @@ test("a juror's weight is the smaller of the stake at the snapshot and the stake
 
 // ------------------------------------------------------------------------------------------------ timeout to INVALID (OQ-15, OQ-29)
 
-test("today: at the hard deadline an open dispute ends INVALID, the challenger side's bonds go to the jurors, the proposer's come back, and withheld votes are not slashed", () => {
+test("at the hard deadline an open dispute ends INVALID and every bond is returned, none goes to the jurors", () => {
   const f = fixture();
   const { disputeId } = dispute(f);
   const round = f.res.roundOf(disputeId);
   f.res.commitVote({ disputeId, juror: juror(0), choice: "YES", now: round.commitEnd - 5n });
   expectRevert(() => f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE - 1n }), "DeadlineViolation");
   const proposerBefore = f.ledger.balanceOf(PROPOSER);
+  const challengerBefore = f.ledger.balanceOf(CHALLENGER);
   const result = f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
   assert.equal(f.host.finalOf(MARKET), "INVALID");
+  assert.equal(result.returnedBond, units("1000"));
+  assert.equal(result.forfeited, 0n);
+  assert.equal(f.ledger.balanceOf(PROPOSER), proposerBefore + units("500"));
+  assert.equal(f.ledger.balanceOf(CHALLENGER), challengerBefore + units("500"));
+  assert.equal(f.ledger.balanceOf(JURORS), 0n);
+});
+
+/** Round 0 decides YES (the proposal stands), and the challenger side's appellant appeals it. */
+function appealedDispute(f: Fixture): { disputeId: bigint; appealBond: bigint } {
+  const { disputeId } = dispute(f);
+  const end = vote(f, disputeId, [[0, "YES"], [1, "YES"], [2, "NO"]]);
+  f.res.settleRound({ disputeId, now: end });
+  const { bond } = f.res.appeal({ disputeId, appellant: APPELLANT, now: f.res.roundOf(disputeId, 0n).appealEnd - 5n });
+  return { disputeId, appealBond: bond };
+}
+
+test("an appeal still open at the hard deadline does not undo the decided round: its choice is final and the losing bonds are forfeited", () => {
+  const f = fixture();
+  const proposerStart = f.ledger.balanceOf(PROPOSER);
+  const challengerStart = f.ledger.balanceOf(CHALLENGER);
+  const appellantStart = f.ledger.balanceOf(APPELLANT);
+  const { disputeId, appealBond } = appealedDispute(f);
+  const result = f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
+  assert.deepEqual(result, { outcome: "YES", returnedBond: 0n, forfeited: 0n });
+  assert.equal(f.host.finalOf(MARKET), "YES");
+  // The challenger's 500 and the appellant's 1,000 are lost: 20% to the jurors, the rest to the proposer.
+  assert.equal(appealBond, units("1000"));
+  assert.equal(f.ledger.balanceOf(PROPOSER), proposerStart + units("1200"));
+  assert.equal(f.ledger.balanceOf(CHALLENGER), challengerStart - units("500"));
+  assert.equal(f.ledger.balanceOf(APPELLANT), appellantStart - units("1000"));
+  assert.equal(f.ledger.balanceOf(JURORS), units("300"));
+  assert.equal(f.ledger.balanceOf(RESOLUTION), 0n);
+  assert.equal(f.res.overturnWinner(MARKET), PROPOSER);
+  assert.equal(f.res.disputeOf(disputeId).settled, true);
+  assert.equal(f.res.disputeOf(disputeId).timedOut, false);
+});
+
+test("after a decided timeout the decided round is judged, and the restarted and open rounds of the undecided appeal level slash only withheld votes, to the treasury", () => {
+  const f = fixture();
+  const { disputeId } = appealedDispute(f);
+  const restarted = f.res.roundOf(disputeId);
+  f.res.commitVote({ disputeId, juror: juror(3), choice: "NO", now: restarted.commitEnd - 5n });
+  f.res.settleRound({ disputeId, now: restarted.revealEnd });
+  const open = f.res.roundOf(disputeId);
+  f.res.commitVote({ disputeId, juror: juror(4), choice: "NO", now: open.commitEnd - 5n });
+  f.res.commitVote({ disputeId, juror: juror(5), choice: "NO", now: open.commitEnd - 5n });
+  f.res.revealVote({ disputeId, juror: juror(4), now: open.commitEnd + 5n });
+  assert.equal(f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE }).outcome, "YES");
+  assert.equal(f.res.settleVote({ disputeId, round: 0n, juror: juror(0) }).slashed, 0n, "coherent");
+  assert.equal(f.res.settleVote({ disputeId, round: 0n, juror: juror(2) }).slashed, 5n, "incoherent with the decided choice, not with the open round");
+  assert.equal(f.res.settleVote({ disputeId, round: 1n, juror: juror(3) }).slashed, 10n, "withheld in the restarted round");
+  assert.equal(f.res.treasurySlashed, 10n, "no pool of winners exists at a level that never decided");
+  assert.equal(f.res.settleVote({ disputeId, round: 2n, juror: juror(4) }).slashed, 0n, "revealed in a round that never settled");
+  assert.equal(f.res.settleVote({ disputeId, round: 2n, juror: juror(5) }).slashed, 10n, "withheld in a round that never settled");
+  assert.equal(f.res.treasurySlashed, 20n);
+  assert.equal(f.res.slashedTotal, 25n);
+});
+
+/** An appealed dispute whose level-1 round restarts, below quorum, with juror 3's vote never revealed. */
+function restartedAppeal(f: Fixture): { disputeId: bigint } {
+  const { disputeId } = appealedDispute(f);
+  const round = f.res.roundOf(disputeId);
+  f.res.commitVote({ disputeId, juror: juror(3), choice: "NO", now: round.commitEnd - 5n });
+  f.res.settleRound({ disputeId, now: round.revealEnd });
+  return { disputeId };
+}
+
+test("a vote of an appeal level with no decided round cannot be settled while the dispute is open; once that level decides, its withheld vote is slashed for the jurors", () => {
+  const f = fixture();
+  const { disputeId } = restartedAppeal(f);
+  expectRevert(() => f.res.settleVote({ disputeId, round: 1n, juror: juror(3) }), "InvalidState");
+  const end = vote(f, disputeId, [[4, "NO"], [5, "NO"], [6, "NO"]]);
+  f.res.settleRound({ disputeId, now: end });
+  assert.equal(f.res.settleVote({ disputeId, round: 1n, juror: juror(3) }).slashed, 10n);
+  assert.equal(f.res.treasurySlashed, 0n);
+});
+
+test("generation p2-alpha-1 slashes a restarted appeal round's withheld vote at once", () => {
+  const f = fixture(P2_ALPHA_1_TIMEOUT_RULES);
+  const { disputeId } = restartedAppeal(f);
+  assert.equal(f.res.settleVote({ disputeId, round: 1n, juror: juror(3) }).slashed, 10n);
+  assert.equal(f.res.treasurySlashed, 0n);
+});
+
+test("at a decided timeout an appeal whose rounds only restarted was never judged: its bond is returned and the earlier bonds are settled on the decided round", () => {
+  const f = fixture();
+  const proposerStart = f.ledger.balanceOf(PROPOSER);
+  const challengerStart = f.ledger.balanceOf(CHALLENGER);
+  const appellantStart = f.ledger.balanceOf(APPELLANT);
+  restartedAppeal(f);
+  const result = f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
+  assert.deepEqual(result, { outcome: "YES", returnedBond: units("1000"), forfeited: 0n });
+  assert.equal(f.ledger.balanceOf(APPELLANT), appellantStart);
+  assert.equal(f.ledger.balanceOf(PROPOSER), proposerStart + units("400"));
+  assert.equal(f.ledger.balanceOf(CHALLENGER), challengerStart - units("500"));
+  assert.equal(f.ledger.balanceOf(JURORS), units("100"));
+  assert.equal(f.ledger.balanceOf(RESOLUTION), 0n);
+});
+
+test("a proposer whose appeal only restarted gets the appeal bond back and still loses the proposal bond", () => {
+  const f = fixture();
+  const proposerStart = f.ledger.balanceOf(PROPOSER);
+  const challengerStart = f.ledger.balanceOf(CHALLENGER);
+  const { disputeId } = dispute(f);
+  const end = vote(f, disputeId, [[0, "NO"], [1, "NO"]]);
+  f.res.settleRound({ disputeId, now: end });
+  f.res.appeal({ disputeId, appellant: PROPOSER, now: f.res.roundOf(disputeId).appealEnd - 5n });
+  f.res.settleRound({ disputeId, now: f.res.roundOf(disputeId).revealEnd }); // nobody votes: restart
+  assert.equal(f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE }).outcome, "NO");
+  assert.equal(f.ledger.balanceOf(PROPOSER), proposerStart - units("500"));
+  assert.equal(f.ledger.balanceOf(CHALLENGER), challengerStart + units("400"));
+  assert.equal(f.ledger.balanceOf(RESOLUTION), 0n);
+});
+
+/** A dispute whose first round restarts at its reveal end, with the hard deadline `left` seconds after that. */
+function lateRestart(left: bigint, overrides: Partial<ResolutionParams> = {}): { f: Fixture; disputeId: bigint } {
+  const reveal = dispute(fixture()).at + 7_200n;
+  const f = fixture(overrides, 10, { hardDeadline: reveal + left });
+  const { disputeId } = dispute(f);
+  f.res.settleRound({ disputeId, now: reveal });
+  return { f, disputeId };
+}
+
+test("a commit is refused when the round's reveal phase would end after the hard deadline, and accepted when it ends on it", () => {
+  const late = lateRestart(7_199n);
+  expectRevert(() => late.f.res.commitVote({ disputeId: late.disputeId, juror: juror(0), choice: "YES", now: late.f.res.roundOf(late.disputeId).commitEnd - 5n }), "DeadlineViolation");
+  const onTime = lateRestart(7_200n);
+  assert.equal(onTime.f.res.commitVote({ disputeId: onTime.disputeId, juror: juror(0), choice: "YES", now: onTime.f.res.roundOf(onTime.disputeId).commitEnd - 5n }).weight, 100n);
+});
+
+test("generation p2-alpha-1 accepts a commit that can no longer be revealed", () => {
+  const { f, disputeId } = lateRestart(7_199n, P2_ALPHA_1_TIMEOUT_RULES);
+  assert.equal(f.res.commitVote({ disputeId, juror: juror(0), choice: "YES", now: f.res.roundOf(disputeId).commitEnd - 5n }).weight, 100n);
+});
+
+test("generation p2-alpha-1's timeout rules stay reproducible: the challenger side's bonds go to the jurors and withheld votes go unslashed", () => {
+  const f = fixture(P2_ALPHA_1_TIMEOUT_RULES);
+  const { disputeId } = dispute(f);
+  const round = f.res.roundOf(disputeId);
+  f.res.commitVote({ disputeId, juror: juror(0), choice: "YES", now: round.commitEnd - 5n });
+  const proposerBefore = f.ledger.balanceOf(PROPOSER);
+  const result = f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
   assert.equal(result.returnedBond, units("500"));
   assert.equal(result.forfeited, units("500"));
   assert.equal(f.ledger.balanceOf(PROPOSER), proposerBefore + units("500"));
   assert.equal(f.ledger.balanceOf(JURORS), units("500"));
   assert.equal(f.res.settleVote({ disputeId, round: 0n, juror: juror(0) }).slashed, 0n, "T-46: the withheld reveal goes unslashed");
-  assert.equal(f.stakes.stakeNow(juror(0)), 100n);
+  assert.equal(f.res.treasurySlashed, 0n);
 });
 
-test("OQ-29 (c): with the slash on timeout, a vote withheld until the timeout loses 10%, and a revealed vote still loses nothing", () => {
-  const f = fixture({ slashOnTimeout: true });
+test("generation p2-alpha-1 ends a decided but appealed dispute INVALID at the timeout", () => {
+  const f = fixture(P2_ALPHA_1_TIMEOUT_RULES);
+  const { disputeId } = appealedDispute(f);
+  const result = f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
+  assert.deepEqual(result, { outcome: "INVALID", returnedBond: units("500"), forfeited: units("1500") });
+  assert.equal(f.res.disputeOf(disputeId).timedOut, true);
+});
+
+test("on a timeout a vote withheld until then loses 10% to the treasury, and a revealed vote loses nothing", () => {
+  const f = fixture();
   const { disputeId } = dispute(f);
   const round = f.res.roundOf(disputeId);
   f.res.commitVote({ disputeId, juror: juror(0), choice: "YES", now: round.commitEnd - 5n });
@@ -304,6 +456,9 @@ test("OQ-29 (c): with the slash on timeout, a vote withheld until the timeout lo
   f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
   assert.equal(f.res.settleVote({ disputeId, round: 0n, juror: juror(0) }).slashed, 10n);
   assert.equal(f.res.settleVote({ disputeId, round: 0n, juror: juror(1) }).slashed, 0n);
+  assert.equal(f.res.treasurySlashed, 10n);
+  assert.equal(f.res.slashedTotal, 10n);
+  expectRevert(() => f.res.settleVote({ disputeId, round: 0n, juror: juror(0) }), "AlreadySettled");
 });
 
 test("a timeout with no dispute returns the proposal's bond, and with no proposal ends INVALID at once; nothing finalizes twice", () => {
@@ -439,12 +594,12 @@ test("at the hard deadline settleRound, finalizeDispute and appeal revert Deadli
   vote(g, other.disputeId, [[0, "YES"], [1, "YES"]]);
   expectRevert(() => g.res.settleRound({ disputeId: other.disputeId, now: hard }), "DeadlineViolation");
   g.res.finalizeTimeout({ marketId: MARKET, now: hard });
-  assert.equal(g.host.finalOf(MARKET), "INVALID");
+  assert.equal(g.host.finalOf(MARKET), "INVALID", "no round was settled");
   f.res.settleRound({ disputeId, now: reveal });
   expectRevert(() => f.res.finalizeDispute({ disputeId, now: round.appealEnd }), "DeadlineViolation");
   expectRevert(() => f.res.appeal({ disputeId, appellant: APPELLANT, now: hard }), "DeadlineViolation");
   f.res.finalizeTimeout({ marketId: MARKET, now: round.appealEnd });
-  assert.equal(f.host.finalOf(MARKET), "INVALID");
+  assert.equal(f.host.finalOf(MARKET), "YES", "a decided round that was never finalized stands");
 });
 
 test("the stake snapshot is taken one second before the round starts: a stake set at the challenge second has no weight, one set a second earlier counts", () => {
@@ -467,17 +622,26 @@ test("a juror's weight is the smaller of its stake at the snapshot and what it s
   assert.equal(f.res.commitVote({ disputeId, juror: juror(0), choice: "YES", now: f.res.roundOf(disputeId).commitEnd - 5n }).weight, 40n);
 });
 
-test("an appeal needs now + commit + reveal to end before the hard deadline: one second before the boundary it passes, at the boundary it reverts", () => {
-  const probe = fixture();
-  const at = dispute(probe).at;
-  const reveal = at + 7_200n;
-  const boundary = reveal + 500n; // appeal time at which now + 7,200 equals the hard deadline
-  const hard = boundary + 7_200n;
-  const f = fixture({}, 10, { hardDeadline: hard });
+/** A decided first round whose appeal window covers `boundary`, with the hard deadline `needed` seconds after it. */
+function appealAtBoundary(needed: bigint, overrides: Partial<ResolutionParams> = {}): { f: Fixture; disputeId: bigint; boundary: bigint } {
+  const reveal = dispute(fixture()).at + 7_200n;
+  const boundary = reveal + 500n;
+  const f = fixture(overrides, 10, { hardDeadline: boundary + needed });
   const { disputeId } = dispute(f);
   vote(f, disputeId, [[0, "YES"], [1, "YES"]]);
   f.res.settleRound({ disputeId, now: reveal });
   assert.ok(f.res.roundOf(disputeId).appealEnd > boundary);
+  return { f, disputeId, boundary };
+}
+
+test("an appeal needs now + commit + reveal + appeal to end before the hard deadline, so its round can be settled: one second before the boundary it passes, at the boundary it reverts", () => {
+  const { f, disputeId, boundary } = appealAtBoundary(10_800n);
+  expectRevert(() => f.res.appeal({ disputeId, appellant: APPELLANT, now: boundary }), "DeadlineViolation");
+  assert.equal(f.res.appeal({ disputeId, appellant: APPELLANT, now: boundary - 1n }).level, 1n);
+});
+
+test("under the p2-alpha-1 rules an appeal needs only now + commit + reveal to end before the hard deadline", () => {
+  const { f, disputeId, boundary } = appealAtBoundary(7_200n, P2_ALPHA_1_TIMEOUT_RULES);
   expectRevert(() => f.res.appeal({ disputeId, appellant: APPELLANT, now: boundary }), "DeadlineViolation");
   assert.equal(f.res.appeal({ disputeId, appellant: APPELLANT, now: boundary - 1n }).level, 1n);
 });
