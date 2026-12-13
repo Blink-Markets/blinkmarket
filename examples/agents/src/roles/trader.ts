@@ -309,11 +309,14 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
   const passed = actedOn(ctx, PASSED);
   const page = await client.listMarkets({ state: "OPEN", limit: 100 });
   // The first open market that is not done with, whose spec can be read and that the model has a
-  // view on. Without a view there is no price to hold a quote against, so it is not traded.
+  // view on. Without a view there is no price to hold a quote against, so it is not traded. A
+  // market whose cap leaves less room than the quantity is skipped too: the fill would revert
+  // `CapExceeded`, and pairs are never burned before FINAL, so the room never comes back.
   let chosen: { marketId: string; probabilityBps: number } | undefined;
   for (const { market: m, spec } of page.items) {
     if (m.closeAt <= now || filled.includes(m.marketId) || passed.includes(m.marketId)) continue;
     if (!spec.ok) continue;
+    if (BigInt(m.mintedPairs) + BigInt(s.quantity) > BigInt(m.maxPairs)) continue;
     const probabilityBps = await ctx.model.probabilityBps({
       marketId: BigInt(m.marketId),
       specHash: m.specHash as Hex,

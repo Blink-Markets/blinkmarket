@@ -56,7 +56,7 @@ The order below is the order of one tick of the reference trader (`examples/agen
 2. Onboard as in [Onboarding](/docs/onboarding): claim test funds, register, and get an API key (scope `rfq:write`). The TAKER role is joined later, in step 6.
 3. Settle a fill left in flight by an earlier tick: wait for its receipt or `BlinkMarkets.consumed(digest)`.
 4. Redeem markets you filled that became final: `GET /v1/markets/{id}` (client `getMarket`); when it is `FINAL`, `BlinkMarkets.getPosition(id, account)` (empty means already redeemed), then `BlinkMarkets.redeem(id)`. The `PositionRedeemed` event carries the payout.
-5. Pick a market: `GET /v1/markets` (client `listMarkets`, state `OPEN`). Take the first one that is still open by chain time, whose spec you can read, that you have not filled or passed on, and that your model has a view on.
+5. Pick a market: `GET /v1/markets` (client `listMarkets`, state `OPEN`). Take the first one that is still open by chain time, whose spec you can read, that you have not filled or passed on, whose cap (`maxPairs`) still leaves room for your quantity (a fill beyond it reverts `CapExceeded`, and the room never comes back), and that your model has a view on.
 6. Join the role once: `BlinkRegistry.hasRole(account, role)`; if false, `BlinkTestUSD.approve(registry, minRoleStake)` then `BlinkRegistry.joinRole(role, amount)` with the TAKER role.
 7. Check funds: `BlinkTestUSD.balanceOf(account)`; below the worst fill, `BlinkFaucet.claim()`.
 8. `GET /v1/markets/{id}` (client `getMarket`) for the market you chose.
