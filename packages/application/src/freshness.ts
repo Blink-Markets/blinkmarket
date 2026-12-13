@@ -356,7 +356,11 @@ export function createFreshnessReader(
   ): Promise<Computed> {
     const asOf = knownAsOf ?? sec(await deps.store.now());
     // A deadline holds at most two windows, so 2 * count rows hold the latest `count` deadlines.
-    const latest = await deps.store.latestClosedWindows(marketId, 2 * count);
+    // A batch passes its shared time, so a deadline that passes meanwhile is not read by a later market.
+    const latest =
+      knownAsOf === undefined
+        ? await deps.store.latestClosedWindows(marketId, 2 * count)
+        : await deps.store.latestClosedWindows(marketId, 2 * count, new Date(knownAsOf * 1000));
     const byTime = new Map<number, ForecastWindow[]>();
     for (const window of latest) {
       const time = sec(window.scheduledAt);
@@ -508,8 +512,11 @@ export function createFreshnessReader(
    * an error item and never fails the call. The note-byte budget belongs to the call: each market is
    * read with what the markets before it left, so a call counts at most the budget in all. A
    * market's response is cached only when the budget did not cut it (its result is then the same
-   * under any budget that holds it), and a cached one that is larger than what is left is computed
-   * again under what is left, so the result is the same cold or warm.
+   * under any budget that holds it with room to spare), and a cached one that counted as much as
+   * what is left, or more, is computed again under what is left (a cached result cannot tell apart
+   * a cold run whose last byte went to a note and left no budget for the next one), so the result is
+   * the same cold or warm. Every market
+   * reads the closed windows as of the call's one `asOf`.
    */
   async function runBatch(ids: readonly string[], windows: number): Promise<MarketFreshnessBatch> {
     let left = limits.batchNoteBudgetBytes;
@@ -521,7 +528,11 @@ export function createFreshnessReader(
       for (const marketId of ids) {
         const key = `${marketId}:${windows}`;
         let computed = cachedResponse(key);
-        if (computed && computed.used > left) computed = undefined;
+        // A cached market is reused only when what it counted is less than what is left. At equality
+        // a cold computation spends the last byte on a note and then has no budget for the next one,
+        // which it reports as unfetched; a cached result cannot tell that apart. This also covers
+        // an empty budget (`left <= 0`).
+        if (computed && computed.used >= left) computed = undefined;
         if (!computed) {
           if (!(await deps.reader.market(marketId))) {
             items.push({ marketId, error: "NOT_FOUND" });

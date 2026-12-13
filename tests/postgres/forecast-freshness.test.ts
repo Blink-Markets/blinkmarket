@@ -190,6 +190,36 @@ test("real PostgreSQL: a market with 150 windows returns the latest 120 rows (60
   });
 });
 
+test("real PostgreSQL: latestClosedWindows with a cutoff reads the windows closed by that time, not by the database clock", async () => {
+  await withDatabase(async ({ owner, login }) => {
+    const store = postgresForecastStore(await login({ memberOf: ["blink_api"] }), DEPLOYMENT);
+    const daily = new Map<number, string>();
+    for (let d = 3; d >= 1; d--) daily.set(d, await window(owner, 1, "DAILY", d * DAY));
+    const now = new Date((await owner.query("SELECT blink.now() AS now")).rows[0].now);
+    // A cutoff at the database clock, or none, reads every closed window.
+    assert.equal((await store.latestClosedWindows("1", 10, now)).length, 3);
+    assert.equal((await store.latestClosedWindows("1", 10)).length, 3);
+    // A cutoff between the deadlines of day -3 and day -2 hides the two later ones, though they are closed now.
+    const cutoff = new Date(now.getTime() - 2.5 * DAY * 1000);
+    assert.deepEqual(
+      (await store.latestClosedWindows("1", 10, cutoff)).map((w) => w.id),
+      [daily.get(3)!],
+    );
+    // A deadline exactly at the cutoff is closed, as it is at the database clock.
+    const exact = (
+      await owner.query("SELECT deadline FROM forecasts.windows WHERE id=$1", [daily.get(2)!])
+    ).rows[0].deadline as Date;
+    assert.deepEqual(
+      (await store.latestClosedWindows("1", 10, exact)).map((w) => w.id),
+      [daily.get(2)!, daily.get(3)!],
+    );
+    // A cutoff later than the database clock does not open a window early.
+    const future = new Date(now.getTime() + 10 * DAY * 1000);
+    await window(owner, 1, "DAILY", -HOUR, 2 * HOUR);
+    assert.equal((await store.latestClosedWindows("1", 10, future)).length, 3);
+  });
+});
+
 test("real PostgreSQL: closedAnswerRows counts standing answers with and without content, ignores withdrawn answers, and returns the first N with content in submission-id order", async () => {
   await withDatabase(async ({ owner, login }) => {
     const store = postgresForecastStore(await login({ memberOf: ["blink_api"] }), DEPLOYMENT);

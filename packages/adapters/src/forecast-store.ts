@@ -108,13 +108,14 @@ export function postgresForecastStore(
       );
       return rows.map(toWindow);
     },
-    async latestClosedWindows(marketId, limit) {
-      // Closed is the deadline having passed by the database clock, as the window view says.
+    async latestClosedWindows(marketId, limit, asOf) {
+      // Closed is the deadline having passed by the database clock, as the window view says; with a
+      // cutoff, by the earlier of the clock and the cutoff (LEAST skips the NULL of no cutoff).
       const { rows } = await pool.query<ForecastWindow>(
         `SELECT ${windowColumns} FROM forecasts.windows
-         WHERE deployment_id=$1 AND market_id=$2 AND deadline<=blink.now()
+         WHERE deployment_id=$1 AND market_id=$2 AND deadline<=LEAST(blink.now(),$4::timestamptz)
          ORDER BY scheduled_at DESC,horizon_type DESC LIMIT $3`,
-        [deploymentId, marketId, limit],
+        [deploymentId, marketId, limit, asOf ?? null],
       );
       return rows.map(toWindow);
     },
