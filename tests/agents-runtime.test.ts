@@ -343,7 +343,7 @@ test("a 429 from the quote poll reaches the loop's backoff and posts no second R
   let rfqs = 0;
   const { ctx, lines } = traderContext({
     client: {
-      listMarkets: async () => ({ items: [{ market: { marketId: "7", closeAt: 5000 }, spec: { ok: true, spec: { title: "t" } } }] }),
+      listMarkets: async () => ({ items: [{ market: { marketId: "7", closeAt: 5000, maxPairs: "100", mintedPairs: "0" }, spec: { ok: true, spec: { title: "t" } } }] }),
       getMarket: async () => ({ market: { marketId: "7", state: "OPEN" } }),
       createRfq: async () => ({ rfqId: "rfq-" + ++rfqs }),
       listQuotes: async () => {
