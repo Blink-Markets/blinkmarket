@@ -1711,13 +1711,14 @@ test("a market cached with exactly the bytes left is computed again, so a note a
     await seed(fx, [
       { marketId: 1, deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(first) }] },
       // Market 2: a stored note that takes the last byte, then an answer whose object is not stored.
+      // Submission ids are random UUIDs, so the two answers sit in the deadline's two windows: the
+      // daily window is read first, whatever the ids, then the pre-close one.
+      { marketId: 2, deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(second) }] },
       {
         marketId: 2,
         deadlineIn: closed(1),
-        answers: [
-          { who: 0, hash: content.put(second) },
-          { who: 1, hash: "0x" + "ee".repeat(32) },
-        ],
+        horizon: 1,
+        answers: [{ who: 1, hash: "0x" + "ee".repeat(32) }],
       },
     ]);
     const make = () =>
