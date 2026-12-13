@@ -1703,6 +1703,41 @@ test("a market cached with no note bytes counted is computed again when the batc
   });
 });
 
+test("a market cached with exactly the bytes left is computed again, so a note after the last byte is unfetched cold and warm alike", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store, markets: [1, 2] }, async (fx) => {
+    const first = note(0, 1, { marketId: "1" });
+    const second = note(0, 1, { marketId: "2" });
+    await seed(fx, [
+      { marketId: 1, deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(first) }] },
+      // Market 2: a stored note that takes the last byte, then an answer whose object is not stored.
+      {
+        marketId: 2,
+        deadlineIn: closed(1),
+        answers: [
+          { who: 0, hash: content.put(second) },
+          { who: 1, hash: "0x" + "ee".repeat(32) },
+        ],
+      },
+    ]);
+    const make = () =>
+      createFreshnessReader(
+        { store: fx.store, reader: fx.reader, content: content.store, deployment: { markets: MARKETS } },
+        { limits: { batchNoteBudgetBytes: first.length + second.length } },
+      );
+    const cold = await make().batch(["1", "2"], 4);
+    // Cold, market 1 leaves exactly market 2's note: the next answer has no budget, so it is unfetched.
+    assert.equal(freshnessOf(cold.items[1]!).freshness.latestWindow.unfetched, 1);
+    assert.equal(freshnessOf(cold.items[1]!).freshness.latestWindow.noNote, 0);
+
+    // Market 2 alone fits the budget with room, so it is cached with exactly the bytes market 1 leaves.
+    const reader = make();
+    await reader.batch(["2"], 4);
+    assert.equal(reader.stats().responses.entries, 1);
+    assert.deepEqual(await reader.batch(["1", "2"], 4), cold);
+  });
+});
+
 test("every market of a batch is computed as of the call's one time: a window that closes after it is not read, so lastAnsweredWindow is never later than asOf", async () => {
   const content = memoryContent();
   const counted: { store?: ReturnType<typeof countingStore> } = {};

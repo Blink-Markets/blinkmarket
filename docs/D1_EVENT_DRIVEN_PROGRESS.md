@@ -663,11 +663,11 @@ The `LIVE`/`REPLAY` tag follows section 2.9. A reviewer may prefer `TESTNET`.
 
 Two consistency fixes in the batch freshness route, each with a test written first that failed for the right reason.
 
-- **Cache reuse with no budget left.** A cached market that counted no note bytes was reused after earlier markets had used the whole note budget, so its notes without a stored object were reported as `noNote`; a cold computation with no budget reports them as `unfetched`. The batch now computes a market again when nothing is left of the budget (as it already did when the cached result counted more than what is left). The condition is `left <= 0 || computed.used > left`, not `used === left`: a result that counted exactly what is left reads the same notes cold, so only the empty budget differs.
+- **Cache reuse with no budget left.** A cached market that counted no note bytes was reused after earlier markets had used the whole note budget, so its notes without a stored object were reported as `noNote`; a cold computation with no budget reports them as `unfetched`. The same happens when a cached market counted exactly what is left: a cold run spends the last byte on a note, then has no budget for the next one and reports it as `unfetched`, while the cached result reports a note with no stored object as `noNote`. The batch now reuses a cached market only when `computed.used < left` and computes it again otherwise (this covers `left <= 0` and `used === left`); a market is therefore reused only when its result is the same under what is left.
 - **One time for every market of a batch.** `ForecastStore.latestClosedWindows(marketId, limit, asOf?)` takes an optional cutoff; the batch passes its shared `asOf`, so a deadline that passes while an earlier market is computing is not read by a later one and no item has `lastAnsweredWindow > asOf`. In SQL a window is closed when `deadline <= LEAST(blink.now(), cutoff)`, so a cutoff never opens a window early. The single route passes no cutoff and is unchanged.
 
 **Verification.**
-- `tests/market-freshness.test.ts`: 54 tests pass (2 new, one existing assertion now expects the cutoff argument).
+- `tests/market-freshness.test.ts`: 55 tests pass (3 new, one existing assertion now expects the cutoff argument).
 - `pnpm test:postgres`: 46 pass (1 new, for the cutoff, against a real PostgreSQL).
 - `pnpm typecheck`, `pnpm build:services` and `pnpm test:service-build` (4 pass) pass.
 - Not run: `pnpm check`; CI runs it.
