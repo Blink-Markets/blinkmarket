@@ -9,6 +9,12 @@ import {Role, Params, GenerationAddresses} from "../../src/protocol/BlinkTypes.s
 // Stand-in for the jurors, markets and resolution slots: an authorized reporter that also answers finalizedCount().
 contract StubReporter {
     uint256 public finalizedCount;
+    mapping(address => uint256) public synced;
+
+    // the registry tells the jurors slot to re-evaluate a juror whose credit changed
+    function syncEligibility(address juror) external {
+        ++synced[juror];
+    }
 
     function setFinalizedCount(uint256 n) external {
         finalizedCount = n;
@@ -690,5 +696,46 @@ contract RegistryTest is ProtocolBase {
         vm.prank(alice);
         g2.registry.importCredit();
         eq(g2.registry.creditOf(alice, Role.CREATOR), 20); // 10 earned + 20 * 50%
+    }
+
+    function test_jurorCreditChangesPushAnEligibilitySync() public {
+        IBlinkRegistry r = registry;
+        markets.gain(r, alice, Role.JUROR, 1_000e6); // 10
+        eq(jurors.synced(alice), 1);
+        resolution.loss(r, alice, Role.JUROR, 100e6); // 1 unit * 3
+        eq(jurors.synced(alice), 2);
+        eq(registry.creditOf(alice, Role.JUROR), 7);
+        markets.gain(r, alice, Role.JUROR, 99e6); // below one unit: no change, no sync
+        resolution.loss(r, bob, Role.JUROR, 100e6); // no credit to lose: no change, no sync
+        eq(jurors.synced(alice), 2);
+        eq(jurors.synced(bob), 0);
+    }
+
+    function test_otherRolesAreNotSynced() public {
+        markets.gain(registry, alice, Role.PROPOSER, 1_000e6);
+        markets.gain(registry, alice, Role.CREATOR, 1_000e6);
+        resolution.loss(registry, alice, Role.CREATOR, 100e6);
+        eq(jurors.synced(alice), 0);
+    }
+
+    function test_importingJurorCreditPushesAnEligibilitySync() public {
+        IBlinkRegistry r = registry;
+        _register(alice);
+        _register(bob);
+        jurors.gain(r, alice, Role.JUROR, 2_000e6); // 20
+        markets.gain(r, bob, Role.CREATOR, 2_000e6); // no juror credit
+        Gen memory g2 = _deploy(defaultParams(), address(registry));
+        approveBusdAs(alice, address(g2.registry));
+        approveBusdAs(bob, address(g2.registry));
+        vm.prank(alice);
+        g2.registry.register();
+        vm.prank(bob);
+        g2.registry.register();
+        vm.prank(alice);
+        g2.registry.importCredit();
+        vm.prank(bob);
+        g2.registry.importCredit();
+        eq(g2.jurors.synced(alice), 1);
+        eq(g2.jurors.synced(bob), 0);
     }
 }

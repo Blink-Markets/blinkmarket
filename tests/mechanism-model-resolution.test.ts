@@ -14,6 +14,7 @@ import {
   StylisedResolution,
   P2_ALPHA_1_TIMEOUT_RULES,
   TODAYS_RESOLUTION,
+  creditedQuorumWeight,
   distributeFees,
   quorumWeight,
   type Outcome,
@@ -797,4 +798,101 @@ test("an appeal by an account that posted a bond on the other side is a SelfChal
   const appealAt = f.res.roundOf(disputeId).appealEnd - 5n;
   expectRevert(() => f.res.appeal({ disputeId, appellant: PROPOSER, now: appealAt }), "SelfChallenge");
   assert.equal(f.res.appeal({ disputeId, appellant: APPELLANT, now: appealAt }).level, 1n);
+});
+
+// ------------------------------------------------------------------------------------------------ credited quorum (issue #64, item 7; O-25)
+
+/**
+ * Twenty jurors with a stake of 100 each (2,000 in all), phase-in reached, and the first `credited` of them eligible for levels 1 to 3
+ * from time 0. A level-0 round decides with four voters and is appealed; the returned dispute is at its first round of level 1.
+ */
+function creditedAppeal(credited: number, overrides: Partial<ResolutionParams> = {}): { f: Fixture; disputeId: bigint } {
+  const f = fixture(overrides, 20);
+  f.host.setPhasedIn(true);
+  for (let i = 0; i < credited; i++) f.stakes.setEligibility(juror(i), [1, 2, 3], 0n);
+  const { disputeId } = dispute(f);
+  const end = vote(f, disputeId, [[10, "YES"], [11, "YES"], [12, "YES"], [13, "YES"]]);
+  assert.equal(f.res.settleRound({ disputeId, now: end }).quorumMet, true, "level 0 has no threshold: 400 of 2,000 meets 20%");
+  f.res.appeal({ disputeId, appellant: APPELLANT, now: f.res.roundOf(disputeId, 0n).appealEnd - 5n });
+  return { f, disputeId };
+}
+
+test("the quorum of a round with a credit threshold is a share of the eligible stake, never below the level-0 quorum of all the stake", () => {
+  assert.equal(creditedQuorumWeight(TODAYS_RESOLUTION, 1, 2_000n, 500n), 400n, "30% of 500 is 150; the floor, 20% of 2,000, is 400");
+  assert.equal(creditedQuorumWeight(TODAYS_RESOLUTION, 1, 2_000n, 1_600n), 480n, "30% of 1,600 is 480, above the floor");
+  assert.equal(creditedQuorumWeight(TODAYS_RESOLUTION, 3, 2_000n, 1_000n), 500n, "50% of 1,000");
+  assert.equal(creditedQuorumWeight(TODAYS_RESOLUTION, 2, 2_009n, 0n), 401n, "the floor rounds down: 2,009 x 2,000 / 10,000 = 401.8");
+  assert.equal(creditedQuorumWeight(TODAYS_RESOLUTION, 1, 2_000n, 2_000n), quorumWeight(TODAYS_RESOLUTION, 1, 2_000n), "all stake eligible: the old quorum");
+});
+
+test("juror stakes keep the eligibility of each juror as checkpoints, and the eligible stake of a level as their sum", () => {
+  const stakes = new SimpleJurorStakes();
+  stakes.setStake(juror(0), 100n, 0n);
+  stakes.setStake(juror(1), 50n, 0n);
+  stakes.setEligibility(juror(0), [1, 2], 10n);
+  stakes.setEligibility(juror(1), [1], 20n);
+  stakes.setStake(juror(0), 70n, 30n);
+  stakes.setEligibility(juror(0), [1], 40n);
+  assert.equal(stakes.eligibleStakeAt(1, 5n), 0n);
+  assert.equal(stakes.eligibleStakeAt(1, 10n), 100n);
+  assert.equal(stakes.eligibleStakeAt(1, 25n), 150n);
+  assert.equal(stakes.eligibleStakeAt(1, 35n), 120n, "juror 0's stake fell to 70");
+  assert.equal(stakes.eligibleStakeAt(2, 35n), 70n);
+  assert.equal(stakes.eligibleStakeAt(2, 45n), 0n);
+  assert.equal(stakes.eligibleAt(juror(0), 2, 35n), true);
+  assert.equal(stakes.eligibleAt(juror(0), 2, 45n), false);
+  assert.equal(stakes.eligibleAt(juror(1), 3, 45n), false);
+});
+
+test("after phase-in a level-1 round counts the eligible stake: 500 of 2,000 is below 30% of all the stake but meets the floor, 20%", () => {
+  const { f, disputeId } = creditedAppeal(5);
+  const round = f.res.roundOf(disputeId);
+  assert.equal(round.level, 1n);
+  assert.equal(round.creditThreshold, 5n);
+  assert.equal(round.quorumWeight, 400n, "max(30% of 500, 20% of 2,000)");
+  expectRevert(() => f.res.commitVote({ disputeId, juror: juror(5), choice: "NO", now: round.commitEnd - 5n }), "InsufficientCredit");
+  const end = vote(f, disputeId, [[0, "NO"], [1, "NO"], [2, "NO"], [3, "NO"]]);
+  const settled = f.res.settleRound({ disputeId, now: end });
+  assert.equal(settled.quorumMet, true, "400 of the eligible 500; the old quorum was 600");
+  assert.equal(settled.restarted, false);
+});
+
+test("a credited round whose eligible stake is below the level-0 quorum restarts, however many eligible jurors vote", () => {
+  const { f, disputeId } = creditedAppeal(3);
+  const end = vote(f, disputeId, [[0, "NO"], [1, "NO"], [2, "NO"]]);
+  const settled = f.res.settleRound({ disputeId, now: end });
+  assert.equal(settled.quorumMet, false, "300 is below the floor of 400");
+  assert.equal(settled.restarted, true);
+});
+
+test("a juror that becomes eligible after the round's snapshot is not admitted, and the eligible stake is read at the snapshot", () => {
+  const { f, disputeId } = creditedAppeal(5);
+  const round = f.res.roundOf(disputeId);
+  f.stakes.setEligibility(juror(7), [1, 2, 3], round.snapshotAt + 1n);
+  expectRevert(() => f.res.commitVote({ disputeId, juror: juror(7), choice: "NO", now: round.commitEnd - 5n }), "InsufficientCredit");
+  assert.equal(f.res.roundOf(disputeId).quorumWeight, 400n);
+  assert.equal(f.stakes.eligibleStakeAt(1, round.snapshotAt), 500n);
+});
+
+test("before phase-in a level-1 round has no threshold and counts all the stake", () => {
+  const f = fixture({}, 20);
+  for (let i = 0; i < 5; i++) f.stakes.setEligibility(juror(i), [1, 2, 3], 0n);
+  const { disputeId } = dispute(f);
+  let end = vote(f, disputeId, [[10, "YES"], [11, "YES"], [12, "YES"], [13, "YES"]]);
+  f.res.settleRound({ disputeId, now: end });
+  f.res.appeal({ disputeId, appellant: APPELLANT, now: f.res.roundOf(disputeId, 0n).appealEnd - 5n });
+  const round = f.res.roundOf(disputeId);
+  assert.equal(round.creditThreshold, 0n);
+  assert.equal(round.quorumWeight, 600n, "30% of 2,000");
+  end = vote(f, disputeId, [[0, "NO"], [1, "NO"], [2, "NO"], [3, "NO"], [4, "NO"]]);
+  assert.equal(f.res.settleRound({ disputeId, now: end }).restarted, true, "500 is below 600");
+});
+
+test("generation p2-alpha-1 keeps the quorum on all the stake and admits any juror, whatever its credit", () => {
+  const { f, disputeId } = creditedAppeal(5, P2_ALPHA_1_TIMEOUT_RULES);
+  const round = f.res.roundOf(disputeId);
+  assert.equal(round.creditThreshold, 0n);
+  assert.equal(round.quorumWeight, 600n);
+  const end = vote(f, disputeId, [[0, "NO"], [1, "NO"], [2, "NO"], [3, "NO"], [4, "NO"], [5, "NO"]]);
+  assert.equal(f.res.settleRound({ disputeId, now: end }).quorumMet, true, "juror 5 is not eligible but votes; 600 meets 30% of 2,000");
 });

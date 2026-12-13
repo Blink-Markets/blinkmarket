@@ -14,6 +14,15 @@ interface IBlinkJurors {
     function undistributedSlashed() external view returns (uint256);
     function attackCostMicros() external view returns (uint256);
 
+    /// @dev Stake of the jurors whose credit met the round threshold of `level` as of the last sync, as of `timepoint`.
+    /// Kept only for levels whose threshold is non-zero; a level without one reads 0, and callers use the total.
+    function eligibleStakeAt(uint8 level, uint256 timepoint) external view returns (uint256);
+    /// @dev Whether the juror was counted in `eligibleStakeAt(level, timepoint)`.
+    function eligibleAt(address juror, uint8 level, uint256 timepoint) external view returns (bool);
+    /// @dev Re-evaluates a juror's eligibility from its current credit. Anyone may call it; the registry calls it when a
+    /// juror's credit changes, and decay is applied by whoever calls it.
+    function syncEligibility(address juror) external;
+
     // callable by markets or resolution, after transferring the bUSD in
     function notifyReward(uint256 busdAmount) external;
 

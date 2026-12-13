@@ -79,7 +79,14 @@ Each round fixes its credit threshold at its start, from the `finalizedCount` at
 - below `phaseInFinalizedMarkets` the threshold is 0;
 - otherwise it is that level's `roundCreditThreshold`.
 
-Other markets finalizing does not change the threshold of a round that has already started (R41). A commit still compares the juror's current credit with the fixed threshold; historical credit is not stored.
+Other markets finalizing does not change the threshold of a round that has already started (R41). A commit compares the juror's current credit with the fixed threshold, and a round with a non-zero threshold also admits only the jurors that were eligible at its snapshot (R43).
+
+Eligibility and the quorum of a credited round (R43, issue 64 item 7; next generation only):
+- `BlinkJurors` keeps, for each level whose `roundCreditThreshold` is non-zero, a checkpointed total of the stake of the jurors whose credit met that threshold when it was last synced (`eligibleStakeAt(level, timepoint)`). Each juror's eligibility bits sit in its stake checkpoint (`eligibleAt(juror, level, timepoint)`), so they are read at the same snapshot as the stake.
+- The bits are recomputed by `stake` and by `syncEligibility(juror)`, which anyone may call. `BlinkRegistry` calls `syncEligibility` after `reportGain`, `reportLoss` and `importCredit` for the JUROR role, so earned or lost credit applies at once. Credit also decays on its own with no call, so a decayed juror stays counted until someone syncs it. That overstates the base by at most all the stake, and the juror still cannot commit, because the commit also checks the credit now. Slashes, unstakes and further stakes move the totals of the levels the juror holds.
+- A round with a threshold takes its quorum on the eligible stake at the snapshot: `max(eligibleStakeAt × quorumBps[level] / 10,000, totalStakeAt × quorumBps[0] / 10,000)`. The floor keeps every round at least as hard to decide as a level-0 round, which is the stake the attack cost prices. A round with threshold 0 (level 0, or any round before the phase-in) still takes `totalStakeAt × quorumBps[level] / 10,000`.
+- Consequence of the floor: a credited round (level above 0, after the phase-in) whose eligible stake at the snapshot is below `totalStakeAt × quorumBps[0] / 10,000` can never reach quorum. It restarts at the same level until `hardDeadline`, and then the latest decided round stands (R42). While few jurors are credited, appeal rounds above level 0 therefore restart repeatedly and end on the lower decided round, and growing the credited stake is what makes them decidable. This is not a regression: before R43 the base was `totalStakeAt × quorumBps[level] / 10,000`, which is even higher.
+- A credit earned in the second before a round starts, or after it, does not admit the juror to that round and does not count in its quorum. The registry's push makes the juror eligible for the next snapshot without a manual sync.
 
 Market-creation spec hashes are deduplicated per creator, so another address cannot claim the hash of the same question first.
 
@@ -135,14 +142,15 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
   - Once a round has decided the dispute, a stall cannot undo it: at hardDeadline the dispute finalizes on the latest decided choice, and an open appeal does not change it (R42). A winner of the lower round can still keep the appeal level from deciding until the deadline. The lower result then stands, but the appellant gets its bond back if a round of the appeal reopened.
   - The tie rule is unchanged (minor #7/R38).
 - R39's creation reserve covers the initial challenge and every appeal level. Reopened rounds can still use up time, and keeper delays can miss a deadline. The protocol cannot claim that markets finalize normally under arbitrary delays.
-- R41 fixes the credit threshold but accepts current credit.
-  - The juror's credit from other rounds settled late, and time decay, can still change commit eligibility.
-  - A juror near the threshold can lose eligibility to decay during the commit window.
-  - The quorum denominator is still the total snapshot stake, so the honest-majority assumption must cover the stake that meets the threshold and can actually take part.
+- R41 fixes the credit threshold, and R43 fixes the eligible set at the snapshot; a commit also needs the credit now to meet the threshold.
+  - Time decay can still drop a juror below the threshold during the commit window, and a decayed juror stays in the quorum base until it is synced.
+  - A juror whose credit is earned after a round's snapshot, or not yet synced, cannot vote in that round.
+  - For a credited round the honest-majority assumption covers the eligible stake, not all the stake. The level-0 floor on the quorum means a round above level 0 cannot decide when the eligible stake is below the level-0 quorum of all the stake; it restarts, and at `hardDeadline` the latest decided round stands.
 - Quorum uses committed weight, which includes stake that committed but did not reveal. A non-revealing whale can make up the quorum for a few revealed voters and is slashed only afterwards (minor #2).
 - A sybil self-dispute can still pay a losing bond cut or a role slash to build credit for other addresses. A registration fee and distinct addresses are not a trusted identity (minor #5).
 - The snapshot for a reopening or an appeal is one second before the call, so the caller can choose the snapshot moment within the allowed time (minor #3).
 - When a creation challenge is upheld, the held creator bond goes to the original challenger under R9. Challenger-side appellants do not share that creator bond (minor #1).
+- Conflict checks compare addresses only (issue 64, item 9; accepted). The creator, proposer, challenger, appellants and holders of a position cannot vote, but nothing links a second address of the same person to them, so the check stops honest mistakes and not a determined juror with several identities. The defence is stake economics: the attack cost bound and the credit-gated quorum above, not an identity check.
 - The conflict check uses current positions. In this version positions cannot be transferred, cannot be redeemed before FINAL, and cannot be filled further during a dispute, so transfer or early redemption cannot evade it (minor #6). Adding position transfers in the future requires a new review.
 - `previousRegistry` is trusted as the contract named at deployment. Deployers should use the generation adopted by governance and check the address. The credit import itself does not check the governance vote.
 - Reward notifications at zero juror stake, and stream time that passes at zero stake, go to the treasury (R21); they are not gifted to the next staker. The seven-day stream still has integer rounding.
@@ -256,6 +264,25 @@ New and updated contract tests:
 
 This slice does not complete the finding. It needs a new generation, a new deployment manifest and the code owner's approval before it reaches a deployment.
 
+2026-12-13 credited-stake quorum addendum (issue 64, item 7 above level 0; item 9): scope done in this slice, for the next generation only (the live p2-alpha-1 contracts are unchanged):
+- A round with a non-zero credit threshold takes its quorum on the stake eligible at its snapshot, with a floor of the level-0 quorum of all the stake, and admits only the jurors eligible at that snapshot (R43). Rounds with threshold 0 are unchanged. See "Eligibility and the quorum of a credited round" above and O-25 of the next-generation design spec.
+- `IBlinkJurors` gains `eligibleStakeAt`, `eligibleAt` and `syncEligibility`, and `BlinkJurors` an `EligibilityChanged` event. `BlinkRegistry` calls `syncEligibility` for the JUROR role after a credit gain, loss or import. No existing function or event signature changed, so the ABIs the adapters read keep working. The adapters, the indexer and the client need no change.
+- A vote's settlement that moves a juror across thresholds writes up to four checkpoints once. The settlement bound in the 60-committer test was raised from 250,000 to 350,000 gas for `settleVote` to cover writing those eligibility checkpoints; the round settlement bound stays at 250,000, and neither bound grows with the number of committers.
+- The stylised resolution in `packages/mechanism-model` takes the same rule (`quorumOnCreditedStake`, `roundCreditThreshold`, `creditedQuorumWeight`) and keeps the p2-alpha-1 behaviour behind `P2_ALPHA_1_TIMEOUT_RULES`. The Q13 harness runs without a phase-in, so its rows do not change.
+- Item 9 is recorded as a known limitation above and as O-26 of the design spec.
+
+New and updated contract tests: `JurorsTest` (eligibility bits, per-level totals through stakes, exits, slashes and syncs, stale decay, the `EligibilityChanged` event), `RegistryTest` (`test_jurorCreditChangesPushAnEligibilitySync`, `test_otherRolesAreNotSynced`, `test_importingJurorCreditPushesAnEligibilitySync`), `ProtocolFinalReviewTest` (`test_creditedRoundQuorumCountsTheCreditedStake`, `test_creditedRoundQuorumHasALevelZeroFloor`, `test_roundWithoutAThresholdKeepsAllStakeInItsQuorum`, `test_creditEarnedAfterTheSnapshotDoesNotAdmit`), `ResolutionDisputeTest` (`test_appealDoublesBondAndRaisesThreshold`), and the new invariant `invariant_eligibleStakeIsTheFlaggedStake` in `ProtocolInvariantTest`.
+
+| Command | Result |
+| --- | --- |
+| `pnpm test:contracts` | 17 suites, 281/281 tests pass |
+| `pnpm test:contracts:seeds` | Both seeds pass |
+| `pnpm check:contracts` | Passes; `BlinkResolution` is the largest runtime at 22,382 bytes, under 24,576 |
+| `node --import tsx --test tests/mechanism-model-*.test.ts tests/q13-*.test.ts` | 893/893 tests pass |
+| `node --import tsx --test tests/repo-conventions.test.ts` | 11/11 tests pass |
+| `pnpm typecheck` | Passes |
+| `pnpm test:anvil`, `pnpm check`, `pnpm build`, `pnpm test:browsers` | Not run locally; CI runs them |
+
 ## Implementation rulings
 
 - `BlinkRegistry.reportLoss` returns before materialising credit when `creditOf` is zero. Zero-decayed losses write no credit storage and emit no event; every credit storage update is now observable through `CreditGained`, `CreditLost` or `CreditImported`. Indexers preserve partial half-life periods exactly as `_materialise` does.
@@ -278,4 +305,5 @@ The ruling numbers and minor numbers cited in this document come from the decisi
 | R40 | Platform-token rewards and penalties are judged by the dispute's final outcome (replacing R29's original per-round judgment) |
 | R41 | Each round fixes its credit threshold at its start |
 | R42 | At `hardDeadline` a dispute with a decided round finalizes on the latest decided choice, and an open appeal does not undo it; only the bond of an appeal whose round reopened without a decision is returned. A dispute with no decided round ends INVALID: `finalizeTimeout` returns every bond, of both sides and of every appellant. `settleVote` judges no round that got no decision (the whole dispute, or an appeal level above the decided one): it slashes only a vote that was never revealed, at `nonRevealSlashBps`, and sends the stake to the treasury. `TimeoutFinalized.forfeitedBonds` is always 0. A commit whose round ends its reveal phase after `hardDeadline` is refused |
+| R43 | A round with a credit threshold admits only the jurors eligible at its snapshot and takes its quorum on their stake, floored at the level-0 quorum of all the stake. `BlinkRegistry` pushes `syncEligibility` on a JUROR credit change; decay is applied by a permissionless sync (next generation) |
 | minor #1–#7 | The seven Task 7 arbitration limits marked under "Known limitations", each with an adversarial test |

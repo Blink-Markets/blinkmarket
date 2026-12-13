@@ -242,12 +242,18 @@ contract ResolutionDisputeTest is ProtocolBase {
         uint256 id = _result(); _majority(id, 0);
         uint256 before = busd.balanceOf(proposer);
         markets.seedFinalized(3);
+        // j1 earns the level-1 credit before the appeal, a second ahead of its snapshot; the registry tells the jurors
+        vm.prank(address(markets)); registry.reportGain(j1, Role.JUROR, 5e6);
+        vm.warp(token.clock() + 1);
         vm.prank(proposer); resolution.appeal(id);
         eq(busd.balanceOf(proposer), before - 2 * BOND);
-        (IBlinkResolution.Dispute memory d,) = resolution.getDispute(id);
+        (IBlinkResolution.Dispute memory d, IBlinkResolution.Round memory r) = resolution.getDispute(id);
         eq(d.appealRound, 1); eq(d.lastBond, 2 * BOND);
-        vm.expectRevert(BlinkResolution.InsufficientCredit.selector); _commit(id, 1, j1, 1);
-        vm.prank(address(markets)); registry.reportGain(j1, Role.JUROR, 5e6);
+        require(jurors.eligibleAt(j1, 1, r.snapshotAt) && !jurors.eligibleAt(j2, 1, r.snapshotAt), "eligibility");
+        vm.expectRevert(BlinkResolution.InsufficientCredit.selector); _commit(id, 1, j2, 1);
+        // credit that arrives after the snapshot does not admit a juror to the round
+        vm.prank(address(markets)); registry.reportGain(j2, Role.JUROR, 5e6);
+        vm.expectRevert(BlinkResolution.InsufficientCredit.selector); _commit(id, 1, j2, 1);
         _commit(id, 1, j1, 1);
     }
 
@@ -1165,7 +1171,9 @@ contract ResolutionDisputeTest is ProtocolBase {
         emit log_named_uint("settleVote, 60 committers", largeVote);
         require(largeRound <= smallRound + 5000, "settleRound grows with committers");
         require(largeVote <= smallVote + 5000, "settleVote grows with committers");
-        require(largeRound < 250_000 && largeVote < 250_000, "settlement gas bound");
+        // A vote's settlement may also move the juror's eligibility: crossing all three credit thresholds at once writes four
+        // checkpoints, about 170,000 gas once. Neither bound depends on the number of committers.
+        require(largeRound < 250_000 && largeVote < 350_000, "settlement gas bound");
     }
 
     function test_sixtyCommittersKeepDecisiveSettlementConstantGas() public {

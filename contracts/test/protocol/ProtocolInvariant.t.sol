@@ -172,7 +172,8 @@ contract ProtocolHandler is ProtocolScenario {
             if (!committed[dispute][d.currentRound][who]
                 && r.revealEnd <= markets.getMarket(id).hardDeadline
                 && jurors.stakeAt(who, r.snapshotAt) != 0 && jurors.slashableStake(who) != 0
-                && registry.creditOf(who, Role.JUROR) >= r.creditThreshold) {
+                && registry.creditOf(who, Role.JUROR) >= r.creditThreshold
+                && (r.creditThreshold == 0 || jurors.eligibleAt(who, r.level, r.snapshotAt))) {
                 uint8 choice = (action / 2) % 2;
                 _commit(dispute, who, choice);
                 committed[dispute][d.currentRound][who] = true;
@@ -257,6 +258,18 @@ contract ProtocolHandler is ProtocolScenario {
         require(busd.balanceOf(address(jurors)) >= jurors.rewardsOwed(), "juror rewards insolvent");
     }
 
+    // The per-level eligible stake is the stake of the jurors whose eligibility bit is set, whatever sequence of stakes,
+    // exits, slashes and credit changes produced it.
+    function assertEligibleStake() external view {
+        for (uint8 level = 1; level < 4; ++level) {
+            uint256 sum;
+            if (jurors.eligibleAt(j1, level, token.clock())) sum += jurors.stakeAt(j1, token.clock());
+            if (jurors.eligibleAt(j2, level, token.clock())) sum += jurors.stakeAt(j2, token.clock());
+            require(jurors.eligibleStakeAt(level, token.clock()) == sum, "eligible stake differs from the flagged stake");
+            require(sum <= jurors.totalStaked(), "eligible stake above all stake");
+        }
+    }
+
     function assertDeadline() external view {
         for (uint256 id = 1; id <= count; ++id) {
             IBlinkMarkets.Market memory m = markets.getMarket(id);
@@ -320,6 +333,7 @@ contract ProtocolInvariantTest {
     function invariant_protocolSolvency() public view { handler.assertSolvency(); }
     function invariant_securityBound() public view { require(!handler.securityViolation(), "unsafe successful operation"); }
     function invariant_noInvalidBeforeHardDeadline() public view { handler.assertDeadline(); }
+    function invariant_eligibleStakeIsTheFlaggedStake() public view { handler.assertEligibleStake(); }
     function afterInvariant() public { handler.finish(); }
 
     function test_handlerReachesAppealAndRedemption() public {

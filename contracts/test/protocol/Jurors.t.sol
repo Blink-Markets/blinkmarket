@@ -3,13 +3,14 @@ pragma solidity 0.8.30;
 
 import {ProtocolBase} from "./ProtocolBase.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
-import {Params, GenerationAddresses} from "../../src/protocol/BlinkTypes.sol";
+import {Params, GenerationAddresses, Role} from "../../src/protocol/BlinkTypes.sol";
 
 contract StubRegistry {
     uint64 public cooldown = 3 days;
     uint16 public securityBps = 10000;
     uint16 public level0QuorumBps = 2000;
     mapping(address => bool) public isRegistered;
+    mapping(address => uint256) public credit;
 
     function setSecurityBps(uint16 v) external {
         securityBps = v;
@@ -17,6 +18,14 @@ contract StubRegistry {
 
     function setLevel0QuorumBps(uint16 v) external {
         level0QuorumBps = v;
+    }
+
+    function setCredit(address who, uint256 value) external {
+        credit[who] = value;
+    }
+
+    function creditOf(address who, Role) external view returns (uint256) {
+        return credit[who];
     }
 
     function register(address who) external {
@@ -27,6 +36,7 @@ contract StubRegistry {
         p.jurorUnstakeCooldown = cooldown;
         p.securityMultipleBps = securityBps;
         p.quorumBps = [level0QuorumBps, 3000, 4000, 5000];
+        p.roundCreditThreshold = [uint32(0), 5, 10, 20];
     }
 }
 
@@ -714,5 +724,112 @@ contract JurorsTest is ProtocolBase {
 
     function bound(uint256 x, uint256 lo, uint256 hi) internal pure returns (uint256) {
         return lo + (x % (hi - lo + 1));
+    }
+
+    // credit-gated eligibility (issue #64, item 7): per-level totals of the stake of jurors whose credit meets the level's threshold
+
+    function test_stakeFlagsTheLevelsTheCreditMeets() public {
+        uint256 t = token.clock();
+        registry.setCredit(alice, 10);
+        stakeAs(alice, 100e18);
+        stakeAs(bob, 40e18); // no credit
+        vm.warp(t + 1);
+        require(!jurors.eligibleAt(alice, 0, t), "a level without a threshold is not tracked");
+        require(jurors.eligibleAt(alice, 1, t), "credit 10 meets threshold 5");
+        require(jurors.eligibleAt(alice, 2, t), "credit 10 meets threshold 10");
+        require(!jurors.eligibleAt(alice, 3, t), "credit 10 is below threshold 20");
+        require(!jurors.eligibleAt(bob, 1, t), "no credit");
+        eq(jurors.eligibleStakeAt(1, t), 100e18);
+        eq(jurors.eligibleStakeAt(2, t), 100e18);
+        eq(jurors.eligibleStakeAt(3, t), 0);
+        eq(jurors.totalStakeAt(t), 140e18);
+        eq(jurors.eligibleStakeAt(1, t - 1), 0);
+    }
+
+    function test_creditGainedWithoutSyncDoesNotCount() public {
+        uint256 t = token.clock();
+        stakeAs(alice, 100e18);
+        registry.setCredit(alice, 10);
+        vm.warp(t + 1);
+        eq(jurors.eligibleStakeAt(1, t), 0);
+        jurors.syncEligibility(alice); // anyone may sync
+        vm.warp(t + 2);
+        eq(jurors.eligibleStakeAt(1, t), 0); // the earlier snapshot does not change
+        eq(jurors.eligibleStakeAt(1, t + 1), 100e18);
+        require(jurors.eligibleAt(alice, 2, t + 1), "synced");
+    }
+
+    function test_decayedCreditStaysCountedUntilSynced() public {
+        uint256 t = token.clock();
+        registry.setCredit(alice, 10);
+        stakeAs(alice, 100e18);
+        registry.setCredit(alice, 4); // decayed below threshold 5, nothing told the jurors
+        vm.warp(t + 1);
+        eq(jurors.eligibleStakeAt(1, t), 100e18); // stale high: never above all stake
+        jurors.syncEligibility(alice);
+        vm.warp(t + 2);
+        eq(jurors.eligibleStakeAt(1, t + 1), 0);
+        eq(jurors.eligibleStakeAt(1, t), 100e18);
+        eq(jurors.totalStakeAt(t + 1), 100e18);
+    }
+
+    function test_syncIgnoresAJurorWithNoStake() public {
+        registry.setCredit(alice, 10);
+        jurors.syncEligibility(alice);
+        vm.warp(token.clock() + 1);
+        eq(jurors.eligibleStakeAt(1, token.clock()), 0);
+        stakeAs(alice, 10e18); // stake recomputes the mask
+        vm.warp(token.clock() + 1);
+        eq(jurors.eligibleStakeAt(1, token.clock()), 10e18);
+    }
+
+    function test_stakeChangesMoveTheLevelTotals() public {
+        uint256 t = token.clock();
+        registry.setCredit(alice, 10);
+        registry.setCredit(bob, 5);
+        stakeAs(alice, 100e18);
+        stakeAs(bob, 60e18);
+        vm.warp(t + 10);
+        stakeAs(alice, 50e18); // more stake
+        vm.warp(t + 20);
+        vm.prank(alice);
+        jurors.requestUnstake(30e18);
+        vm.warp(t + 30);
+        vm.prank(resolution);
+        jurors.slash(bob, 10e18, address(jurors));
+        vm.warp(t + 40);
+        eq(jurors.eligibleStakeAt(1, t + 5), 160e18);
+        eq(jurors.eligibleStakeAt(1, t + 15), 210e18);
+        eq(jurors.eligibleStakeAt(1, t + 25), 180e18);
+        eq(jurors.eligibleStakeAt(1, t + 35), 170e18);
+        eq(jurors.eligibleStakeAt(2, t + 35), 120e18); // only alice meets 10
+        eq(jurors.eligibleStakeAt(3, t + 35), 0);
+        eq(jurors.totalStakeAt(t + 35), 170e18);
+    }
+
+    function test_levelTotalsFollowTheMaskWhenCreditFalls() public {
+        uint256 t = token.clock();
+        registry.setCredit(alice, 25);
+        stakeAs(alice, 100e18);
+        vm.warp(t + 1);
+        eq(jurors.eligibleStakeAt(3, t), 100e18);
+        registry.setCredit(alice, 7);
+        jurors.syncEligibility(alice);
+        vm.warp(t + 2);
+        eq(jurors.eligibleStakeAt(3, t + 1), 0);
+        eq(jurors.eligibleStakeAt(2, t + 1), 0);
+        eq(jurors.eligibleStakeAt(1, t + 1), 100e18);
+        // a later stake keeps the synced mask and moves only the levels it still holds
+        stakeAs(alice, 10e18);
+        vm.warp(t + 3);
+        eq(jurors.eligibleStakeAt(1, t + 2), 110e18);
+        eq(jurors.eligibleStakeAt(2, t + 2), 0);
+    }
+
+    function test_eligibilityEmitsAMaskChange() public {
+        registry.setCredit(alice, 10);
+        vm.expectEmit(true, false, false, true);
+        emit BlinkJurors.EligibilityChanged(alice, 6); // levels 1 and 2
+        stakeAs(alice, 10e18);
     }
 }

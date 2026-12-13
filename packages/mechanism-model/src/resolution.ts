@@ -13,6 +13,12 @@
 //   rounds       a round has commit, reveal and appeal phases; a snapshot of the stake one second before it starts; a quorum
 //                of quorumBps[level] of the snapshot's total stake (20%, 30%, 40%, 50%), rounded down; a round below quorum,
 //                or tied, restarts at the same level; an appeal raises the level; at most `maxRounds` levels.
+//   credit gate  Credit itself is not modelled, only its effect on a round (`quorumOnCreditedStake`, O-25). Once the generation
+//                has finalized `phaseInFinalizedMarkets` markets (`host.phasedIn()`), a round of a level with a non-zero
+//                `roundCreditThreshold` admits only the jurors that were eligible at its snapshot (`stakes.eligibleAt`), and its
+//                quorum is quorumBps[level] of the eligible stake at the snapshot, but not below the level-0 quorum of all the
+//                stake (`creditedQuorumWeight`). The threshold is fixed when the round starts. Generation p2-alpha-1 had no gate
+//                and took every quorum on all the stake.
 //   appeal       refused unless the new round's commit and reveal phases, and appealSeconds more to settle it, end before
 //                the hard deadline. Generation p2-alpha-1 did not ask for that margin (`reserveAppealSettlement` false).
 //   commit       refused when the round's reveal phase would end after the hard deadline, which a late restart can cause:
@@ -48,7 +54,7 @@ const BPS = 10_000n;
 export type MarketPhase = "OPEN" | "PROPOSED" | "DISPUTED" | "FINAL";
 export type FeeDestination = "jurors" | "treasury";
 
-export type ResolutionErrorName = "InvalidState" | "DeadlineViolation" | "SelfChallenge" | "ConflictedJuror" | "NoWeight" | "InvalidVote" | "AlreadySettled" | "NoMoreAppeals" | "InvalidOutcome";
+export type ResolutionErrorName = "InvalidState" | "DeadlineViolation" | "SelfChallenge" | "ConflictedJuror" | "InsufficientCredit" | "NoWeight" | "InvalidVote" | "AlreadySettled" | "NoMoreAppeals" | "InvalidOutcome";
 
 /** A revert of a resolution action: the state is unchanged. The names are `BlinkResolution`'s. */
 export class ResolutionRevert extends Error {
@@ -75,6 +81,13 @@ export interface ResolutionParams {
   readonly maxRounds: bigint;
   /** `quorumBps` by level: 20%, 30%, 40%, 50%. */
   readonly quorumBps: readonly bigint[];
+  /** `roundCreditThreshold` by level: 0, 5, 10, 20. A round of a level with a non-zero threshold is credit-gated once the phase-in is reached. */
+  readonly roundCreditThreshold: readonly bigint[];
+  /**
+   * Gate the rounds above level 0 on credit and take their quorum on the eligible stake (O-25). The contract does; generation
+   * p2-alpha-1 took every quorum on all the stake and admitted every juror.
+   */
+  readonly quorumOnCreditedStake: boolean;
   /** `nonRevealSlashBps` and `incoherentSlashBps`: 10% and 5% today. */
   readonly nonRevealSlashBps: bigint;
   readonly incoherentSlashBps: bigint;
@@ -98,12 +111,13 @@ export interface ResolutionParams {
 }
 
 /** The timeout and appeal deadline rules of generation p2-alpha-1, which the Q13 rows were measured on. */
-export const P2_ALPHA_1_TIMEOUT_RULES: Pick<ResolutionParams, "slashOnTimeout" | "forfeitOnTimeout" | "finalizeDecidedOnTimeout" | "reserveAppealSettlement" | "requireRevealBeforeHardDeadline"> = Object.freeze({
+export const P2_ALPHA_1_TIMEOUT_RULES: Pick<ResolutionParams, "slashOnTimeout" | "forfeitOnTimeout" | "finalizeDecidedOnTimeout" | "reserveAppealSettlement" | "requireRevealBeforeHardDeadline" | "quorumOnCreditedStake"> = Object.freeze({
   slashOnTimeout: false,
   forfeitOnTimeout: true,
   finalizeDecidedOnTimeout: false,
   reserveAppealSettlement: false,
   requireRevealBeforeHardDeadline: false,
+  quorumOnCreditedStake: false,
 });
 
 /** The parameters of the Base Sepolia generation (`packages/schemas/src/protocol-params.ts`), class 0, with the contract's current rules. */
@@ -117,6 +131,8 @@ export const TODAYS_RESOLUTION: ResolutionParams = Object.freeze({
   appealSeconds: 3_600n,
   maxRounds: 3n,
   quorumBps: Object.freeze([2_000n, 3_000n, 4_000n, 5_000n]),
+  roundCreditThreshold: Object.freeze([0n, 5n, 10n, 20n]),
+  quorumOnCreditedStake: true,
   nonRevealSlashBps: 1_000n,
   incoherentSlashBps: 500n,
   bondBasis: "maxPayout",
@@ -132,6 +148,17 @@ export function quorumWeight(params: ResolutionParams, level: number | bigint, t
   const bps = params.quorumBps[Number(level)];
   if (bps === undefined) throw new RangeError(`no quorum for level ${level}`);
   return mulDiv(totalStake, bps, BPS, "Floor");
+}
+
+/**
+ * The quorum of a round that admits only credited jurors (`BlinkResolution._quorum`): quorumBps[level] of the eligible stake at
+ * the snapshot, but not below the level-0 quorum of all the stake there, so that no round is decided by less stake than the one
+ * that carries a level-0 round (O-24).
+ */
+export function creditedQuorumWeight(params: ResolutionParams, level: number | bigint, totalStake: bigint, eligibleStake: bigint): bigint {
+  const share = quorumWeight(params, level, eligibleStake);
+  const floor = quorumWeight(params, 0, totalStake);
+  return share > floor ? share : floor;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -158,12 +185,18 @@ export interface ResolutionHost {
   hasStake(marketId: bigint, account: Account): boolean;
   /** The market becomes FINAL with this outcome. */
   finalize(marketId: bigint, outcome: Outcome): void;
+  /** The generation has finalized `phaseInFinalizedMarkets` markets, so rounds start with their credit thresholds (default: not yet). */
+  phasedIn?(): boolean;
 }
 
 /** The jurors' stake, as the resolution reads and slashes it. */
 export interface JurorStakes {
   stakeAt(juror: Account, at: bigint): bigint;
   totalStakeAt(at: bigint): bigint;
+  /** The stake of the jurors eligible for rounds of `level` at time `at`: credit met the level's threshold when last synced. */
+  eligibleStakeAt(level: number, at: bigint): bigint;
+  /** Whether the juror counted in `eligibleStakeAt(level, at)`. */
+  eligibleAt(juror: Account, level: number, at: bigint): boolean;
   /** What a slash can still take from the juror now. */
   slashableStake(juror: Account): bigint;
   /** Takes up to `amount` from the juror's stake at time `at`, and returns what it took. */
@@ -178,6 +211,7 @@ export class SimpleResolutionHost implements ResolutionHost {
   private readonly markets = new Map<bigint, MarketTerms>();
   private readonly positions = new Set<string>();
   private readonly finals = new Map<bigint, Outcome>();
+  private phase = false;
   /** Called after a market is finalized, for a harness that keeps other ledgers (the bound, the bounty environment). */
   onFinalize: (marketId: bigint, outcome: Outcome) => void = () => {};
 
@@ -209,6 +243,13 @@ export class SimpleResolutionHost implements ResolutionHost {
   boundSharesOf(marketId: bigint): bigint {
     return this.sources.boundSharesOf(marketId);
   }
+  /** Switches the credit thresholds on for the rounds that start from now on (the phase-in is reached). */
+  setPhasedIn(on: boolean): void {
+    this.phase = on;
+  }
+  phasedIn(): boolean {
+    return this.phase;
+  }
   finalize(marketId: bigint, outcome: Outcome): void {
     this.finals.set(marketId, outcome);
     this.onFinalize(marketId, outcome);
@@ -223,6 +264,7 @@ export class SimpleResolutionHost implements ResolutionHost {
 /** Jurors' stakes as checkpoints in time: `stakeAt(j, t)` is the latest checkpoint not after t, as the contract's snapshots are. */
 export class SimpleJurorStakes implements JurorStakes {
   private readonly checkpoints = new Map<Account, { at: bigint; amount: bigint }[]>();
+  private readonly eligibility = new Map<Account, { at: bigint; levels: ReadonlySet<number> }[]>();
 
   /** Sets the juror's stake from time `at` on; times must not go backwards for one juror. */
   setStake(juror: Account, amount: bigint, at: bigint): void {
@@ -232,6 +274,28 @@ export class SimpleJurorStakes implements JurorStakes {
     if (last && at === last.at) last.amount = amount;
     else list.push({ at, amount });
     this.checkpoints.set(juror, list);
+  }
+  /** Sets the levels the juror is eligible for from time `at` on (credit met their thresholds when last synced). */
+  setEligibility(juror: Account, levels: readonly number[], at: bigint): void {
+    const list = this.eligibility.get(juror) ?? [];
+    const last = list[list.length - 1];
+    if (last && at < last.at) throw new RangeError("eligibility checkpoints must not go backwards");
+    if (last && at === last.at) list[list.length - 1] = { at, levels: new Set(levels) };
+    else list.push({ at, levels: new Set(levels) });
+    this.eligibility.set(juror, list);
+  }
+  eligibleAt(juror: Account, level: number, at: bigint): boolean {
+    let levels: ReadonlySet<number> | undefined;
+    for (const checkpoint of this.eligibility.get(juror) ?? []) {
+      if (checkpoint.at > at) break;
+      levels = checkpoint.levels;
+    }
+    return levels?.has(level) ?? false;
+  }
+  eligibleStakeAt(level: number, at: bigint): bigint {
+    let total = 0n;
+    for (const juror of this.eligibility.keys()) if (this.eligibleAt(juror, level, at)) total += this.stakeAt(juror, at);
+    return total;
   }
   stakeAt(juror: Account, at: bigint): bigint {
     let amount = 0n;
@@ -281,6 +345,8 @@ interface Round {
   readonly revealEnd: bigint;
   readonly appealEnd: bigint;
   readonly level: bigint;
+  /** 0 when the round admits every juror. */
+  readonly creditThreshold: bigint;
   committedWeight: bigint;
   readonly revealedWeight: [bigint, bigint];
   committers: bigint;
@@ -328,6 +394,8 @@ interface MarketRecord {
 export interface RoundView {
   readonly index: bigint;
   readonly level: bigint;
+  /** The credit threshold fixed when the round started; 0 when it admits every juror. */
+  readonly creditThreshold: bigint;
   readonly snapshotAt: bigint;
   readonly commitEnd: bigint;
   readonly revealEnd: bigint;
@@ -336,7 +404,7 @@ export interface RoundView {
   readonly revealedWeight: { readonly YES: bigint; readonly NO: bigint };
   readonly committers: bigint;
   readonly revealers: bigint;
-  /** floor(total stake at the snapshot x quorumBps[level] / 10,000). */
+  /** floor(total stake at the snapshot x quorumBps[level] / 10,000); for a credited round `creditedQuorumWeight`. */
   readonly quorumWeight: bigint;
   readonly settled: boolean;
   readonly restarted: boolean;
@@ -404,6 +472,7 @@ export class StylisedResolution {
     return Object.freeze({
       index: BigInt(i),
       level: r.level,
+      creditThreshold: r.creditThreshold,
       snapshotAt: r.snapshotAt,
       commitEnd: r.commitEnd,
       revealEnd: r.revealEnd,
@@ -412,7 +481,7 @@ export class StylisedResolution {
       revealedWeight: Object.freeze({ YES: r.revealedWeight[0], NO: r.revealedWeight[1] }),
       committers: r.committers,
       revealers: r.revealers,
-      quorumWeight: quorumWeight(this.params, r.level, this.stakes.totalStakeAt(r.snapshotAt)),
+      quorumWeight: this.quorumOf(r),
       settled: r.settled,
       restarted: r.restarted,
       leadingChoice: r.settled && !r.restarted ? OUTCOME_OF[r.leading] : undefined,
@@ -511,6 +580,7 @@ export class StylisedResolution {
     if (juror === terms.creator || juror === proposal?.proposer || juror === d.challenger || d.appellants.has(juror)) throw new ResolutionRevert("ConflictedJuror");
     if (this.host.hasPosition(d.marketId, juror)) throw new ResolutionRevert("ConflictedJuror");
     if (this.host.hasStake(d.marketId, juror)) throw new ResolutionRevert("ConflictedJuror", "rule 12: a forecast or escrow on the question");
+    if (r.creditThreshold !== 0n && !this.stakes.eligibleAt(juror, Number(r.level), r.snapshotAt)) throw new ResolutionRevert("InsufficientCredit");
     if (r.votes.has(juror)) throw new ResolutionRevert("InvalidVote");
     const staked = this.stakes.stakeAt(juror, r.snapshotAt);
     const slashable = this.stakes.slashableStake(juror);
@@ -547,7 +617,7 @@ export class StylisedResolution {
     if (now < r.revealEnd) throw new ResolutionRevert("DeadlineViolation");
     const choice: Choice = r.revealedWeight[1] > r.revealedWeight[0] ? 1 : 0;
     const tied = r.revealedWeight[0] === r.revealedWeight[1];
-    const quorumMet = r.committedWeight >= quorumWeight(this.params, r.level, this.stakes.totalStakeAt(r.snapshotAt));
+    const quorumMet = r.committedWeight >= this.quorumOf(r);
     r.settled = true;
     if (!quorumMet || tied) {
       r.restarted = true;
@@ -757,15 +827,23 @@ export class StylisedResolution {
     const base = this.params.bondBasis === "maxPayout" ? terms.maxPayout : this.host.boundSharesOf(terms.marketId);
     return mulDiv(base, bps, BPS, "Floor");
   }
+  /** The quorum of a round (`BlinkResolution._quorum`): all the stake at the snapshot, or for a credited round the eligible stake with the level-0 floor. */
+  private quorumOf(r: Round): bigint {
+    const total = this.stakes.totalStakeAt(r.snapshotAt);
+    if (r.creditThreshold === 0n) return quorumWeight(this.params, r.level, total);
+    return creditedQuorumWeight(this.params, r.level, total, this.stakes.eligibleStakeAt(Number(r.level), r.snapshotAt));
+  }
   private newRound(now: bigint, level: bigint): Round {
     const commitEnd = now + this.params.commitSeconds;
     const revealEnd = commitEnd + this.params.revealSeconds;
+    const gated = this.params.quorumOnCreditedStake && (this.host.phasedIn?.() ?? false);
     return {
       snapshotAt: now - 1n,
       commitEnd,
       revealEnd,
       appealEnd: revealEnd + this.params.appealSeconds,
       level,
+      creditThreshold: gated ? (this.params.roundCreditThreshold[Number(level)] ?? 0n) : 0n,
       committedWeight: 0n,
       revealedWeight: [0n, 0n],
       committers: 0n,

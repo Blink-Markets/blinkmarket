@@ -5,7 +5,7 @@ import {IBlinkJurors} from "./interfaces/IBlinkJurors.sol";
 import {IBlinkRegistry} from "./interfaces/IBlinkRegistry.sol";
 import {IBlinkMarkets} from "./interfaces/IBlinkMarkets.sol";
 import {IBlinkPriceSource} from "./interfaces/IBlinkPriceSource.sol";
-import {GenerationAddresses, Params} from "./BlinkTypes.sol";
+import {GenerationAddresses, Params, Role} from "./BlinkTypes.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
@@ -43,6 +43,7 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     event RewardsForfeited(uint256 amount);
     event VoteLocked(address indexed juror, uint256 openVotes);
     event VoteUnlocked(address indexed juror, uint256 openVotes);
+    event EligibilityChanged(address indexed juror, uint8 mask);
 
     struct Unstake {
         uint256 amount;
@@ -51,6 +52,9 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
 
     uint256 private constant REWARD_PRECISION = 1e36;
     uint256 private constant RATE_PRECISION = 1e18;
+    uint256 private constant LEVELS = 4;
+    uint256 private constant STAKE_BITS = 200;
+    uint256 private constant STAKE_MASK = (uint256(1) << STAKE_BITS) - 1;
     uint256 public constant REWARD_STREAM_SECONDS = 7 days;
 
     IBlinkRegistry public immutable registry;
@@ -61,8 +65,15 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     IBlinkPriceSource public immutable priceSource;
     address public immutable treasury;
 
+    // A juror's checkpoint packs its stake in the low STAKE_BITS bits and, above them, the mask of the levels whose
+    // round credit threshold its credit met when last synced (bit L is level L). The mask is kept only for levels with
+    // a non-zero threshold.
     mapping(address => Checkpoints.Trace208) private _stake;
     Checkpoints.Trace208 private _totalStake;
+    // Per level, the stake of the jurors whose mask has the level's bit: the quorum base of a round that admits only
+    // credited jurors. Moves with every stake change and every mask change, so it matches the masks at each timestamp.
+    Checkpoints.Trace208[LEVELS] private _eligibleStake;
+    uint256 private _thresholdCache; // see _thresholds
     // one aggregate request per juror: a new request restarts the cooldown for the whole pending amount
     mapping(address => Unstake) public pendingUnstake;
     uint256 public totalPending;
@@ -103,17 +114,18 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         if (!registry.isRegistered(msg.sender)) revert NotRegistered();
         if (amount == 0) revert InvalidAmount();
         _settle(msg.sender);
-        _setStake(msg.sender, _stake[msg.sender].latest() + amount, _totalStake.latest() + amount);
+        (uint256 current,) = _unpack(_stake[msg.sender].latest());
+        _setStake(msg.sender, current + amount, _maskFor(msg.sender));
         token.safeTransferFrom(msg.sender, address(this), amount);
         emit Staked(msg.sender, amount);
     }
 
     function requestUnstake(uint256 amount) external nonReentrant {
         if (amount == 0) revert InvalidAmount();
-        uint256 current = _stake[msg.sender].latest();
+        (uint256 current, uint256 mask) = _unpack(_stake[msg.sender].latest());
         if (amount > current) revert InsufficientStake();
         _settle(msg.sender);
-        _setStake(msg.sender, current - amount, _totalStake.latest() - amount);
+        _setStake(msg.sender, current - amount, mask);
         Params memory p = registry.params();
         // the stake that remains must still cover every open payout; otherwise nobody can exit below the bound
         if (attackCostMicros() * 10000 < IBlinkMarkets(markets).openPayoutTotal() * p.securityMultipleBps) {
@@ -148,11 +160,37 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     }
 
     function stakeAt(address juror, uint256 timepoint) external view returns (uint256) {
-        return _stake[juror].upperLookupRecent(_key(timepoint));
+        (uint256 amount,) = _unpack(_stake[juror].upperLookupRecent(_key(timepoint)));
+        return amount;
     }
 
     function slashableStake(address juror) external view returns (uint256) {
-        return _stake[juror].latest() + pendingUnstake[juror].amount;
+        (uint256 amount,) = _unpack(_stake[juror].latest());
+        return amount + pendingUnstake[juror].amount;
+    }
+
+    /// @dev Zero for a level that has no round credit threshold (a round of that level admits every juror, so its
+    /// quorum is measured on `totalStakeAt`) and for a level above the last.
+    function eligibleStakeAt(uint8 level, uint256 timepoint) external view returns (uint256) {
+        if (level >= LEVELS) return 0;
+        return _eligibleStake[level].upperLookupRecent(_key(timepoint));
+    }
+
+    function eligibleAt(address juror, uint8 level, uint256 timepoint) external view returns (bool) {
+        if (level >= LEVELS) return false;
+        (, uint256 mask) = _unpack(_stake[juror].upperLookupRecent(_key(timepoint)));
+        return mask >> level & 1 == 1;
+    }
+
+    /// @dev Credit changes on its own (it halves every period), so the mask is as fresh as the last sync. A mask that is
+    /// too high (decayed credit) never counts more than all the stake and cannot commit, because a commit also checks
+    /// the credit now; a mask that is too low leaves the juror out of a round, in its quorum base and in its votes.
+    /// A juror with no stake has no mask to keep: `stake` computes it.
+    function syncEligibility(address juror) external {
+        (uint256 amount, uint256 mask) = _unpack(_stake[juror].latest());
+        if (amount == 0) return;
+        uint256 fresh = _maskFor(juror);
+        if (fresh != mask) _setStake(juror, amount, fresh);
     }
 
     function totalStakeAt(uint256 timepoint) external view returns (uint256) {
@@ -199,12 +237,12 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     function slash(address juror, uint256 amount, address to) external nonReentrant {
         if (msg.sender != resolution) revert UnauthorizedCaller();
         _settle(juror);
-        uint256 staked = _stake[juror].latest();
+        (uint256 staked, uint256 mask) = _unpack(_stake[juror].latest());
         uint256 fromStake = Math.min(amount, staked);
         uint256 fromPending = Math.min(amount - fromStake, pendingUnstake[juror].amount);
         uint256 taken = fromStake + fromPending;
         if (taken == 0) return;
-        if (fromStake > 0) _setStake(juror, staked - fromStake, _totalStake.latest() - fromStake);
+        if (fromStake > 0) _setStake(juror, staked - fromStake, mask);
         if (fromPending > 0) {
             pendingUnstake[juror].amount -= fromPending;
             totalPending -= fromPending;
@@ -265,14 +303,57 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         _accrue();
         uint256 delta = rewardPerTokenStored - userRewardPerTokenPaid[juror];
         if (delta == 0) return;
-        rewards[juror] += Math.mulDiv(_stake[juror].latest(), delta, REWARD_PRECISION);
+        (uint256 amount,) = _unpack(_stake[juror].latest());
+        rewards[juror] += Math.mulDiv(amount, delta, REWARD_PRECISION);
         userRewardPerTokenPaid[juror] = rewardPerTokenStored;
     }
 
-    function _setStake(address juror, uint256 jurorStake, uint256 total) private {
+    /// @dev Writes the juror's new stake and mask, and moves the totals by the difference: the all-stake total, and the
+    /// total of each level whose bit the juror held or now holds.
+    function _setStake(address juror, uint256 newStake, uint256 newMask) private {
+        (uint256 oldStake, uint256 oldMask) = _unpack(_stake[juror].latest());
         uint48 key = uint48(block.timestamp);
-        _stake[juror].push(key, SafeCast.toUint208(jurorStake));
-        _totalStake.push(key, SafeCast.toUint208(total));
+        _stake[juror].push(key, _pack(newStake, newMask));
+        if (newStake != oldStake) _totalStake.push(key, SafeCast.toUint208(_totalStake.latest() - oldStake + newStake));
+        if (oldMask | newMask != 0) {
+            for (uint256 level; level < LEVELS; ++level) {
+                uint256 was = oldMask >> level & 1 == 1 ? oldStake : 0;
+                uint256 now_ = newMask >> level & 1 == 1 ? newStake : 0;
+                if (was == now_) continue;
+                _eligibleStake[level].push(key, SafeCast.toUint208(_eligibleStake[level].latest() - was + now_));
+            }
+        }
+        if (newMask != oldMask) emit EligibilityChanged(juror, uint8(newMask));
+    }
+
+    /// @dev The levels whose round credit threshold (non-zero) the juror's credit meets now.
+    function _maskFor(address juror) private returns (uint256 mask) {
+        uint256 thresholds = _thresholds();
+        uint256 credit = registry.creditOf(juror, Role.JUROR);
+        for (uint256 level; level < LEVELS; ++level) {
+            uint256 threshold = thresholds >> (level * 32) & type(uint32).max;
+            if (threshold != 0 && credit >= threshold) mask |= uint256(1) << level;
+        }
+    }
+
+    /// @dev The four round credit thresholds, 32 bits each, as the registry sets them at deployment and never changes.
+    /// Read once and kept: copying the whole parameter set costs more than every other step of a sync.
+    function _thresholds() private returns (uint256 packed) {
+        packed = _thresholdCache;
+        if (packed != 0) return packed;
+        uint32[4] memory t = registry.params().roundCreditThreshold;
+        packed = uint256(1) << 128 | uint256(t[0]) | uint256(t[1]) << 32 | uint256(t[2]) << 64 | uint256(t[3]) << 96;
+        _thresholdCache = packed;
+    }
+
+    function _pack(uint256 amount, uint256 mask) private pure returns (uint208) {
+        if (amount > STAKE_MASK) revert InvalidAmount();
+        return SafeCast.toUint208(mask << STAKE_BITS | amount);
+    }
+
+    function _unpack(uint208 packed) private pure returns (uint256 amount, uint256 mask) {
+        amount = uint256(packed) & STAKE_MASK;
+        mask = uint256(packed) >> STAKE_BITS;
     }
 
     function _key(uint256 timepoint) private pure returns (uint48) {

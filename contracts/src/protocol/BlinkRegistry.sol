@@ -3,6 +3,7 @@ pragma solidity 0.8.30;
 
 import {IBlinkRegistry} from "./interfaces/IBlinkRegistry.sol";
 import {IBlinkMarkets} from "./interfaces/IBlinkMarkets.sol";
+import {IBlinkJurors} from "./interfaces/IBlinkJurors.sol";
 import {Role, Params, GenerationAddresses} from "./BlinkTypes.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
@@ -232,6 +233,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
         _materialise(c);
         c.value += gain;
         emit CreditGained(account, role, gain, c.value);
+        _syncJuror(account, role);
     }
 
     function reportLoss(address account, Role role, uint256 maxPayout) external onlyReporter {
@@ -243,6 +245,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
         if (loss == 0) return;
         c.value -= loss;
         emit CreditLost(account, role, loss, c.value);
+        _syncJuror(account, role);
     }
 
     function slashRole(address account, Role role) external onlyReporter nonReentrant returns (uint256 slashed) {
@@ -264,6 +267,12 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
         if (r.openObligations == 0) revert NoObligation();
         uint256 open = --r.openObligations;
         emit RoleUnlocked(account, role, open);
+    }
+
+    /// @dev Tells the jurors contract of this generation to re-read a juror's credit, last in the call after the credit
+    /// is written. The jurors contract only reads the registry back, so this reenters no state of this contract.
+    function _syncJuror(address account, Role role) private {
+        if (role == Role.JUROR) IBlinkJurors(jurors).syncEligibility(account);
     }
 
     function _creditUnits(uint256 maxPayout) private view returns (uint256) {
@@ -305,6 +314,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
             _materialise(c);
             c.value += amount; // added to anything already earned here
             emit CreditImported(msg.sender, role, amount, c.value);
+            _syncJuror(msg.sender, role);
         }
         emit Imported(msg.sender);
     }

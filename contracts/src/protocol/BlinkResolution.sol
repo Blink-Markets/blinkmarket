@@ -316,7 +316,10 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             || msg.sender == d.challenger || _appellants[disputeId][msg.sender]) revert ConflictedJuror();
         (uint256 yes, uint256 no) = markets.getPosition(d.marketId, msg.sender);
         if (yes != 0 || no != 0) revert ConflictedJuror();
-        if (registry.creditOf(msg.sender, Role.JUROR) < r.creditThreshold) {
+        // A round with a credit threshold admits the jurors that were eligible at its snapshot, which are the jurors its
+        // quorum counts, and whose credit still meets the threshold now.
+        if (registry.creditOf(msg.sender, Role.JUROR) < r.creditThreshold
+            || (r.creditThreshold != 0 && !jurors.eligibleAt(msg.sender, r.level, r.snapshotAt))) {
             revert InsufficientCredit();
         }
         Vote storage v = _votes[disputeId][d.currentRound][msg.sender];
@@ -360,8 +363,7 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         bool tied = r.revealedWeight[0] == r.revealedWeight[1];
         r.settled = true;
         _pools[disputeId][r.level].pendingLosers += r.committers - r.revealers;
-        if (r.committedWeight < jurors.totalStakeAt(r.snapshotAt) * p.quorumBps[r.level] / BPS
-            || tied) {
+        if (r.committedWeight < _quorum(r, p) || tied) {
             r.restarted = true;
             ++d.currentRound;
             _startRound(disputeId, p);
@@ -371,6 +373,17 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             _decidedRound[disputeId] = d.currentRound + 1;
             emit RoundSettled(disputeId, d.currentRound, d.appealRound, choice, r.appealEnd);
         }
+    }
+
+    /// @dev A round without a credit threshold takes its quorum on all the stake at the snapshot. A round with one admits
+    /// only the jurors eligible at the snapshot, so it takes `quorumBps` of their stake instead, but never less than the
+    /// level-0 quorum of all the stake: no round is decided by less stake than the one that carries a level-0 round.
+    function _quorum(Round storage r, Params memory p) internal view returns (uint256) {
+        uint256 total = jurors.totalStakeAt(r.snapshotAt);
+        if (r.creditThreshold == 0) return total * p.quorumBps[r.level] / BPS;
+        return Math.max(
+            jurors.eligibleStakeAt(r.level, r.snapshotAt) * p.quorumBps[r.level] / BPS, total * p.quorumBps[0] / BPS
+        );
     }
 
     function appeal(uint256 disputeId) external nonReentrant {
