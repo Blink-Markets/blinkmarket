@@ -204,6 +204,8 @@ The spec makes these choices where the sources are silent and the choice has lit
 - **O-22. The website.** Record 12.5 (line 268): the website keeps the plain-mean fallback and "the protocol pays a forecaster nothing" until the change is built [User U24].
 - **O-23. The OQ-3 step after scaling (2026-12-05).** §4.2.3 first said the scaled schedule meets the minimum step after rounding down. Q13 simulation, Task 9 (G3 at the picks) found that two floors can leave B′_{t+1} one base unit above the floored limit for an honest co-sponsor. Amended by the user's decision (Q12 of the Q13 follow-up, "是", yes): one base unit of rounding per step after `addEscrow` scaling.
 
+- **O-24. The attack cost counts the stake that carries a level-0 round (2026-12-12).** Record 12.12 and §4.3 took the attack cost as half of all the stake. Issue #64, item 7, found that a level-0 round needs only `quorumBps[0]` of the stake to be committed, so half of all the stake overstates what an attacker must buy. Decided on issue #64, level 0 only: `attackCostMicros()` is totalStaked × price × `quorumBps[0]` ÷ (10^18 × 10,000 × 2), multiplied first and rounded down, and the smaller capacity is accepted: with 4,000 staked tokens at 1 bUSD and `securityMultipleBps` 20,000, the attack cost goes from 2,000 to 400 bUSD and the open-payout capacity from 1,000 to 200 bUSD. The level-0 quorum stays at 20% and no preset changes; more stake is how capacity grows. Measuring the quorum on credited stake for the levels above 0 waits for the `BlinkResolution` rewrite (#78, which superseded #31). The mechanism model's `attackCostOf` takes the same quorum. The live p2-alpha-1 generation keeps the old formula, and the website docs, which describe it, are unchanged.
+
 ### 2.3 Conflicts and gaps that the dates do not settle
 
 Each item ends with a ruling. *Settled by the spec* means that the dated sources already decide the point, or that the choice is naming, sequencing or work that changes no economics. *User decision* names the open question that put the point to the user, who decided it on 2026-11-26 (§10); each ruling below is written as design.
@@ -878,11 +880,11 @@ The proposals checked the bound on 40,000 random multi-forecaster paths with no 
 
 ### 4.3 The security bound
 
-**The statement** (record 12.12, line 372). The open payouts of all markets, times the security multiple of 2, may not exceed the cost of buying half the jurors' stake, which is half the jurors' staked value. Open payouts are therefore at most a quarter of that value.
+**The statement** (record 12.12, line 372). The open payouts of all markets, times the security multiple of 2, may not exceed the cost of the stake that can carry a level-0 round: just over half of the level-0 quorum, which is a tenth of the jurors' staked value at the quorum of 20% (O-24, decided 2026-12-12; before it, half of all the stake). Open payouts are therefore at most a twentieth of that value.
 
 - The multiple is `securityMultipleBps` = 20,000 (`packages/schemas/src/protocol-params.ts:118`).
 - Today the check sits in `createMarket` (`contracts/src/protocol/BlinkMarkets.sol:181–183`) and in `requestUnstake` (`contracts/src/protocol/BlinkJurors.sol:119–121`).
-- The attack cost is the jurors' total stake × the price ÷ 10^18 ÷ 2, in bUSD micros (`contracts/src/protocol/BlinkJurors.sol:166–168`).
+- The attack cost is the jurors' total stake × the price × `quorumBps[0]` ÷ (10^18 × 10,000 × 2), in bUSD micros (`contracts/src/protocol/BlinkJurors.sol`, `attackCostMicros`). The product is formed first and divided once, so it rounds down, the conservative side. `quorumBps[0]` is read from `registry.params()`, and the level-0 quorum stays at 20%.
 
 **What counts.** Record 12.5 Q5 (c), rule 11, and record 12.12:
 
@@ -928,7 +930,7 @@ The proposals checked the bound on 40,000 random multi-forecaster paths with no 
 
 Worked:
 
-- **The bound.** The rain bounty's four forecasts count 570 shares. At a share price of 1.0816 assets, which is two years at 4% (round 5), they are worth 616.51. With the multiple of 2, the attack cost must be at least 1,233.02, so the jurors' staked value must be at least 2,466.05.
+- **The bound.** The rain bounty's four forecasts count 570 shares. At a share price of 1.0816 assets, which is two years at 4% (round 5), they are worth 616.51. With the multiple of 2, the attack cost must be at least 1,233.02, so the jurors' staked value must be at least 2,466.05 when the attack cost is half of the staked value; under the level-0 rule (O-24) the staked value is ten times the attack cost, about 12,330.
 - **The reserve.** A two-year market with 1,000 bound shares at ρ = 4% reserves 80 shares at creation, 40 after one year and none at its hard deadline. Compound growth over two years is 8.16% (round 5). So ρ equal to the vault's rate leaves the bound about 0.15% short at the end, and OQ-11 (r2) sets ρ with a margin.
 
 **Unstakes.** The bound is checked again when a juror requests to unstake. The drift from interest can block an unstake, and the reserve gives it room (record 12.12, lines 365–367 and 381).
@@ -973,7 +975,7 @@ Worked:
 ### 4.5 BlinkJurors changes
 
 - **`requestUnstake`** (`contracts/src/protocol/BlinkJurors.sol:111–127`) compares `attackCostMicros() * 10000` with `markets.boundValueAssets() * securityMultipleBps`. Today it uses `openPayoutTotal()` (`:119`).
-- **`attackCostMicros`** (`:166–168`) keeps its formula and its unit, the asset's base units (OQ-12 (a)). The price source keeps its interface, "bUSD micros per 1e18 token units; a conservative price" (`contracts/src/protocol/interfaces/IBlinkPriceSource.sol:5`). A manipulation-resistant mainnet price is a roadmap prerequisite (§11).
+- **`attackCostMicros`** keeps its unit, the asset's base units (OQ-12 (a)), and takes the level-0 quorum into its formula: totalStaked × price × `quorumBps[0]` ÷ (10^18 × 10,000 × 2) (O-24). The price source keeps its interface, "bUSD micros per 1e18 token units; a conservative price" (`contracts/src/protocol/interfaces/IBlinkPriceSource.sol:5`). A manipulation-resistant mainnet price is a roadmap prerequisite (§11).
 - **`notifyReward`** (`contracts/src/protocol/BlinkJurors.sol:173–188`) takes an amount in shares. Its parameter `busdAmount` is renamed.
 
 ### 4.6 BlinkResolution: juror conflicts
@@ -1389,7 +1391,7 @@ Each invariant is written so that a Foundry invariant handler can assert it afte
 | T-25 | Replay a commitment in another window, market, generation or chain | The hash binds all of them. | I-17, I-18 | Unit |
 | T-26 | Sequencer outage during a reveal phase | Every honest forecaster may forfeit at once (record line 106). | OQ-19 | Simulation |
 | T-27 | A juror with exposure votes | Reverts. Using another address cannot be prevented (rule 12). | I-20 | Unit |
-| T-28 | Bribe jurors to flip an outcome | Open payouts, including forecast positions, stay within a quarter of the jurors' staked value. | I-12, I-13; record 12.12 | Both |
+| T-28 | Bribe jurors to flip an outcome | Open payouts, including forecast positions, stay within a twentieth of the jurors' staked value at the level-0 quorum of 20% (O-24). | I-12, I-13; record 12.12 | Both |
 | T-29 | Stall a market into INVALID to get a lock or an escrow back | Losing forecasters, and sponsors facing payouts, prefer INVALID (OQ-15). §4.2.8 gives what INVALID is worth to each; T-13b, T-45, T-46 and T-47 are the ways to force it. | OQ-14, OQ-15, OQ-29 | Simulation |
 | T-30 | A shell market: tiny maxPayout, large bounty | The bound counts the bounty's positions, and bonds are sized on them (§4.6; OQ-14 (b)). | I-12; OQ-14 | Simulation |
 | T-31 | An insider forecaster in an oversubscribed window | It scales honest forecasters down and takes from the escrow, up to X. Buying its information is the purpose (record 7.2 review, line 142). | I-1, I-4 | Simulation |

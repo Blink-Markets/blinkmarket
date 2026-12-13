@@ -76,7 +76,8 @@ export const quoteStruct = (q: QuoteFields) => ({
  * covered by the unit and postgres suites.
  */
 export async function startRfqStack() {
-  const anvil = await startAnvil();
+  // Two accounts beyond the ten named ones hold juror stake (see `stakeJurors`).
+  const anvil = await startAnvil({ accountCount: 12 });
   const t = await createTestDatabase();
   try {
     const d = await deployAlphaProtocol(anvil);
@@ -266,14 +267,18 @@ export async function startRfqStack() {
       async depositMaker(who: Who, micros: bigint) {
         await write(anvil.accounts[who], markets, protocolAbi.markets, "depositMaker", [micros]);
       },
-      /** createMarket is bounded by what the jurors have at stake, so one arbiter stakes first. */
+      /**
+       * createMarket is bounded by what the jurors have at stake: the stake that carries a level-0 round costs a tenth of
+       * its value, and the faucet grants 1,000 tokens an account, so three accounts stake the grant (room for 150 pairs).
+       */
       async stakeJurors() {
-        const { arbiter } = anvil.accounts;
-        for (const [address, abi, fn, args] of onboardingCalls(null))
-          await write(arbiter, address, abi, fn, args);
         const stake = 1000n * 10n ** 18n;
-        await write(arbiter, d.shared.token, erc20Abi as Abi, "approve", [d.generation.jurors, stake]);
-        await write(arbiter, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);
+        for (const juror of [anvil.accounts.arbiter, anvil.account(10), anvil.account(11)]) {
+          for (const [address, abi, fn, args] of onboardingCalls(null))
+            await write(juror, address, abi, fn, args);
+          await write(juror, d.shared.token, erc20Abi as Abi, "approve", [d.generation.jurors, stake]);
+          await write(juror, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);
+        }
       },
       /** A class-B market, open now, closing `closeIn` seconds from now; its spec is stored unless `readableSpec` is false; `maxPairs` counts against the jurors' security room. */
       async createOpenMarket(closeIn = 600n, readableSpec = true, maxPairs = 100n) {

@@ -354,7 +354,7 @@ test("OQ-24: the rain example leaks 48.00 (9.8% of X = 490) at its own window 3;
 test("a flip of the outcome is played in the model: the cheapest strict majority of 100 equal jurors (51) votes against the proposal and the market ends at the other outcome", () => {
   const flip = flipCostOf({ shape: "equal", jurors: 100, totalStake: "100000000" });
   assert.deepEqual([flip.jurorsToHalf, shares(flip.weight), flip.outcome], [51, "51000000", "NO"]);
-  assert.equal(shares(flip.attackCostBound), "50000000", "the bound's own attack cost is half of the stake");
+  assert.equal(shares(flip.attackCostBound), "10000000", "the bound's own attack cost is the level-0 quorum share of the stake: floor(100e6 x 20% / 2)");
   const zipf = flipCostOf({ shape: "zipf", jurors: 100, totalStake: "100000000" });
   const oneHolder = flipCostOf({ shape: "oneHolder30", jurors: 100, totalStake: "100000000" });
   for (const f of [zipf, oneHolder]) {
@@ -419,13 +419,13 @@ test("OQ-29: every T-29 row carries the verdict judgeExact issued, so a run can 
   assert.equal(rowOf(marginal.judged).verdict, "FAIL");
 });
 
-test("OQ-29: T-13b is a source controller who sets the outcome at no cost: reported apart, not a juror flip and not compared with it; the T-28 bribe ceiling (a quarter of the stake) is a transfer by the briber, compared on the loss basis only", () => {
+test("OQ-29: T-13b is a source controller who sets the outcome at no cost: reported apart, not a juror flip and not compared with it; the T-28 bribe ceiling (a twentieth of the stake) is a transfer by the briber, compared on the loss basis only", () => {
   const out = oq29(criteria, {});
   assert.deepEqual([out.sourceControl.path, out.sourceControl.cost], ["T-13b", "0"]);
   assert.match(out.sourceControl.note, /not a juror flip/);
   assert.equal(out.t29.some((r) => r.path.startsWith("T-13b")), false, "T-13b is not a row of the comparison with the flip");
   assert.ok(out.bribe !== undefined);
-  assert.equal(out.bribe.ceiling, "25000000", "the bound lets a flip win at most half the attack cost, a quarter of the stake: the most a briber could rationally pay");
+  assert.equal(out.bribe.ceiling, "5000000", "the bound lets a flip win at most half the attack cost, a twentieth of the stake: the most a briber could rationally pay");
   // Computed, not asserted by hand: the cheapest juror path's forcing loss is the threshold; a bribe above it is a FAIL, one at it a PASS.
   assert.equal(out.bribe.forcingLoss, "50");
   assert.deepEqual([out.bribe.lossVerdict, out.bribe.atForcingLossVerdict], ["FAIL", "PASS"]);

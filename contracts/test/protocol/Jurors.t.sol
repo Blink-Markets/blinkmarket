@@ -8,10 +8,15 @@ import {Params, GenerationAddresses} from "../../src/protocol/BlinkTypes.sol";
 contract StubRegistry {
     uint64 public cooldown = 3 days;
     uint16 public securityBps = 10000;
+    uint16 public level0QuorumBps = 2000;
     mapping(address => bool) public isRegistered;
 
     function setSecurityBps(uint16 v) external {
         securityBps = v;
+    }
+
+    function setLevel0QuorumBps(uint16 v) external {
+        level0QuorumBps = v;
     }
 
     function register(address who) external {
@@ -21,6 +26,7 @@ contract StubRegistry {
     function params() external view returns (Params memory p) {
         p.jurorUnstakeCooldown = cooldown;
         p.securityMultipleBps = securityBps;
+        p.quorumBps = [level0QuorumBps, 3000, 4000, 5000];
     }
 }
 
@@ -215,7 +221,7 @@ contract JurorsTest is ProtocolBase {
 
     function test_unstakeRefusedWhenItBreaksSecurityBound() public {
         stakeAs(alice, 1_000e18);
-        // price 1e6 micros per token: attack cost = 1000 * 1 / 2 = 500 bUSD, which the stub payout just meets
+        // price 5e6 micros per token, level-0 quorum 20%: attack cost = 1000 * 5 * 0.2 / 2 = 500 bUSD, which the stub payout just meets
         eq(jurors.attackCostMicros(), 500e6);
         markets.setOpenPayoutTotal(500e6);
         BlinkJurors j = jurors;
@@ -237,9 +243,46 @@ contract JurorsTest is ProtocolBase {
         assertSolvent();
     }
 
+    function test_attackCostIsTheStakeThatCarriesALevel0Round() public {
+        stakeAs(alice, 1_000e18);
+        // totalStaked * price * quorumBps[0] / (1e18 * 10_000 * 2): 1000e18 * 5e6 * 2000 / 2e22 = 500e6, a tenth of the stake's value
+        eq(jurors.attackCostMicros(), 500e6);
+        registry.setLevel0QuorumBps(5000); // the level-0 quorum is read from the registry, not fixed at 20%
+        eq(jurors.attackCostMicros(), 1_250e6);
+        registry.setLevel0QuorumBps(2000);
+        // multiplied before dividing, rounded down once: (1009e18 + 5e11) * 5e6 * 2000 / 2e22 = 504_500_000.25
+        stakeAs(bob, 9e18 + 5e11);
+        eq(jurors.attackCostMicros(), 504_500_000);
+    }
+
+    function test_attackCostMultipliesBeforeItDivides() public {
+        registry.setLevel0QuorumBps(3000);
+        stakeAs(alice, 1_380_000_000_000);
+        // 1.38e12 * 5e6 * 3000 / 2e22 = 1.035, which rounds down to 1; flooring staked * price / 1e18 first (6.9 -> 6) would give 0
+        eq(jurors.attackCostMicros(), 1);
+    }
+
+    function test_unstakeRefusedAtTheLevel0CarryCapacity() public {
+        stakeAs(alice, 1_000e18);
+        // half of all stake would be worth 2500 bUSD here; the stake that carries a level-0 round is worth 500
+        markets.setOpenPayoutTotal(600e6);
+        BlinkJurors j = jurors;
+        vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);
+        vm.prank(alice);
+        j.requestUnstake(1);
+
+        markets.setOpenPayoutTotal(500e6);
+        registry.setLevel0QuorumBps(2500); // a larger level-0 quorum raises the capacity: cost 625 bUSD
+        vm.prank(alice);
+        jurors.requestUnstake(200e18); // the remaining 800 tokens cost exactly 500 bUSD
+        vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);
+        vm.prank(alice);
+        j.requestUnstake(1e18);
+    }
+
     function test_securityMultipleScalesTheBound() public {
         stakeAs(alice, 1_000e18);
-        registry.setSecurityBps(20000); // attack cost must be twice the open payout
+        registry.setSecurityBps(20000); // attack cost (500 bUSD) must be twice the open payout
         markets.setOpenPayoutTotal(250e6);
         BlinkJurors j = jurors;
         vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);

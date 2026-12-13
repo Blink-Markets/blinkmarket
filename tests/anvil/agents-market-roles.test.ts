@@ -102,7 +102,8 @@ const accounts = new Proxy({} as AlphaPlatform["accounts"], {
 const markets = () => platform.deployment.generation.markets as Hex;
 
 before(async () => {
-  platform = await startAlphaPlatform({ backend: "pglite" });
+  // Four accounts beyond the ten named ones hold juror stake (see `stakeJurors`).
+  platform = await startAlphaPlatform({ backend: "pglite", accountCount: 14 });
   anonymous = createBlinkClient(platform.apiUrl);
 });
 after(async () => {
@@ -188,19 +189,35 @@ const chainNow = async () => (await platform.anvil.publicClient.getBlock()).time
 const untilChainTime = (seconds: bigint) =>
   waitFor("chain time " + seconds, async () => (await chainNow()) >= seconds, 400_000, 500);
 
-let arbiterReady = false;
-/** The arbiter stakes platform tokens: createMarket is bounded by what the jurors have at stake. */
+/** Platform tokens each juror account holds: the faucet's grant. */
+const FAUCET_TOKENS = 1_000n * 10n ** 18n;
+/** Tokens a staker has not staked yet; an account is in the map once it has claimed and registered. */
+const unstaked = new Map<string, bigint>();
+/**
+ * The jurors stake platform tokens: createMarket is bounded by what they have at stake, and the stake that carries a
+ * level-0 round costs a tenth of its value. The faucet grants 1,000 tokens an account, so the stake comes from the arbiter
+ * and then from four accounts beyond the named ones, 5,000 tokens at most (room for 250 pairs).
+ */
 async function stakeJurors(tokens: bigint) {
   const { shared, generation, params } = platform.deployment;
-  const arbiter = accounts.arbiter;
-  if (!arbiterReady) {
-    await write(arbiter, shared.faucet, agentAbi.faucet as Abi, "claim");
-    await write(arbiter, shared.busd, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee)]);
-    await write(arbiter, generation.registry, agentAbi.registry as Abi, "register");
-    arbiterReady = true;
+  let left = tokens;
+  for (const name of ["arbiter", "10", "11", "12", "13"]) {
+    if (left === 0n) break;
+    const juror = name === "arbiter" ? accounts.arbiter : platform.anvil.account(Number(name));
+    if (!unstaked.has(name)) {
+      await write(juror, shared.faucet, agentAbi.faucet as Abi, "claim");
+      await write(juror, shared.busd, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee)]);
+      await write(juror, generation.registry, agentAbi.registry as Abi, "register");
+      unstaked.set(name, FAUCET_TOKENS);
+    }
+    const amount = left < unstaked.get(name)! ? left : unstaked.get(name)!;
+    if (amount === 0n) continue;
+    await write(juror, shared.token, agentAbi.platformToken as Abi, "approve", [generation.jurors, amount]);
+    await write(juror, generation.jurors, agentAbi.jurors as Abi, "stake", [amount]);
+    unstaked.set(name, unstaked.get(name)! - amount);
+    left -= amount;
   }
-  await write(arbiter, shared.token, agentAbi.platformToken as Abi, "approve", [generation.jurors, tokens]);
-  await write(arbiter, generation.jurors, agentAbi.jurors as Abi, "stake", [tokens]);
+  assert.equal(left, 0n, "the stakers hold enough tokens");
 }
 
 const eventsOf = (agent: Agent, name: string) => agent.lines.filter((l) => l.event === name);
@@ -262,8 +279,8 @@ test("creator clamps maxPairs to the security bound", { timeout: 300_000 }, asyn
   assert.equal(eventsOf(clamper, "cap_exhausted").length, 1);
   assert.equal(eventsOf(clamper, "market_created").length, 0);
 
-  // 10 tokens at 1 bUSD each: attack cost 5 bUSD, over the 2x multiple, leaves room for 2 pairs.
-  await stakeJurors(10n * 10n ** 18n);
+  // 50 tokens at 1 bUSD each: the stake that carries a level-0 round costs 5 bUSD, over the 2x multiple that leaves room for 2 pairs.
+  await stakeJurors(50n * 10n ** 18n);
   await tick(creator, clamper.ctx);
   const made = eventsOf(clamper, "market_created");
   assert.equal(made.length, 1);
@@ -272,7 +289,7 @@ test("creator clamps maxPairs to the security bound", { timeout: 300_000 }, asyn
 });
 
 test("creator registers GM_LT_V1 once and creates a class A market whose spec bytes hash to specHash", { timeout: 300_000 }, async () => {
-  await stakeJurors(990n * 10n ** 18n);
+  await stakeJurors(4_950n * 10n ** 18n);
   creatorA = await startAgent("creatorA", "creatorA", accounts.admin, ["creator"]);
   await tick(creator, creatorA.ctx);
   // Two class A drafts share one template registration; the second tick has nothing left to do.
