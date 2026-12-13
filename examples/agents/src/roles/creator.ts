@@ -312,7 +312,8 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
     address: ctx.deployment.shared.busd as Hex,
     abi: agentAbi.usd,
     functionName: "approve",
-    args: [markets, bond],
+    // The creator escrows the keeper reward next to the bond (absent in a generation without one).
+    args: [markets, bond + BigInt(params.keeperReward ?? "0")],
   });
   // The approval is mined before the nonce is read, so it can never take the creation's nonce. The
   // nonce and the numbers are saved only after the gas estimate (a simulation of the creation) has

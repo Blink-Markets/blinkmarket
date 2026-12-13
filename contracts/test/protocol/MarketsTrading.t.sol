@@ -211,7 +211,7 @@ contract MarketsTradingTest is ProtocolBase {
         id = _create(10);
         vm.startPrank(generation.resolution);
         markets.markCreationChallenged(id);
-        markets.resolveCreation(id, false, address(0));
+        markets.resolveCreation(id, false, address(0), address(this));
         vm.stopPrank();
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.OPEN));
         _fail(_quote(m1, 0, 1, 6000), "MarketNotOpen()");
@@ -234,12 +234,12 @@ contract MarketsTradingTest is ProtocolBase {
         markets.setDisputed(id);
         _fail(_quote(m1, 0, 1, 6000), "MarketNotOpen()");
         vm.prank(generation.resolution);
-        markets.finalize(id, Outcome.YES);
+        markets.finalize(id, Outcome.YES, address(this));
         _fail(_quote(m1, 0, 1, 6000), "MarketNotOpen()");
         id = _create(10);
         vm.startPrank(generation.resolution);
         markets.markCreationChallenged(id);
-        markets.resolveCreation(id, true, taker);
+        markets.resolveCreation(id, true, taker, address(this));
         vm.stopPrank();
         _fail(_quote(m1, 0, 1, 6000), "MarketNotOpen()");
     }

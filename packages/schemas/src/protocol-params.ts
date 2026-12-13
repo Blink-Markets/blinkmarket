@@ -24,6 +24,9 @@ export const ProtocolParams = z
     jurorShareBps: u16,
     bountyShareBps: u16,
     keeperTipBps: u16,
+    // bUSD micros the creator escrows at creation, paid to the call that ends the market. Absent in the
+    // p2-alpha-1 manifests, whose contracts have no such field.
+    keeperReward: Uint256.optional(),
     creationBondBps: u16,
     proposerBondBps: u16,
     challengeBondBps: u16,
@@ -92,6 +95,7 @@ const baseSepolia: ProtocolParams = {
   jurorShareBps: 1500,
   bountyShareBps: 1500,
   keeperTipBps: 500,
+  keeperReward: "100000",
   creationBondBps: 500,
   proposerBondBps: 500,
   challengeBondBps: 500,

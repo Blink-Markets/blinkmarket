@@ -77,6 +77,8 @@ test("normal lifecycle projection", () => {
     fill(a(3), h(7)),
     event("MarketProposed", { marketId: "1" }),
     event("MarketFinalized", { marketId: "1", outcome: "0" }),
+    // The keeper's reward changes no projection; a p2-alpha-1 journal has none.
+    event("KeeperRewarded", { marketId: "1", keeper: a(5), amount: "100000" }),
     event("FeesDistributed", {
       marketId: "1",
       amount: "120000",

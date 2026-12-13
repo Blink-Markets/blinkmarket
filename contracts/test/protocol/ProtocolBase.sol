@@ -67,6 +67,8 @@ abstract contract ProtocolBase {
         p.jurorShareBps = 1500;
         p.bountyShareBps = 1500;
         p.keeperTipBps = 500;
+        // Zero so the balance assertions of most suites stay exact; KeeperReward.t.sol and the invariant handler set it.
+        p.keeperReward = 0;
         p.creationBondBps = 500;
         p.proposerBondBps = 500;
         p.challengeBondBps = 500;

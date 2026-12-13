@@ -27,6 +27,9 @@ import { DAY, FUNDS, MARKET, PARAMS, S, START, T0, addr, commitTime, saltOf, uni
 
 const RESOLUTION = addr(0x7001);
 const JURORS = addr(0x7002);
+const KEEPER_ESCROW = addr(0x7003);
+const KEEPER = addr(0x7004);
+const KEEPER_REWARD = 100_000n;
 const CREATOR = addr(0xc0);
 const PROPOSER = addr(0xa0a0);
 const CHALLENGER = addr(0xa0a1);
@@ -59,7 +62,8 @@ function fixture(overrides: Partial<ResolutionParams> = {}, jurorCount = 10, mar
   host.addMarket({ marketId: MARKET, creator: CREATOR, maxPayout: market.maxPayout ?? MAX_PAYOUT, closeAt: CLOSE_AT, proposalDeadline: PROPOSAL_DEADLINE, hardDeadline: market.hardDeadline ?? HARD_DEADLINE });
   const stakes = new SimpleJurorStakes();
   for (let i = 0; i < jurorCount; i++) stakes.setStake(juror(i), 100n, 0n);
-  const res = new StylisedResolution({ ...TODAYS_RESOLUTION, ...overrides }, host, stakes, ledger, { resolutionAccount: RESOLUTION, jurorsAccount: JURORS });
+  ledger.mint(KEEPER_ESCROW, units("1"));
+  const res = new StylisedResolution({ ...TODAYS_RESOLUTION, ...overrides }, host, stakes, ledger, { resolutionAccount: RESOLUTION, jurorsAccount: JURORS, keeperEscrowAccount: KEEPER_ESCROW });
   res.register(MARKET);
   return { res, host, state, stakes, ledger };
 }
@@ -462,7 +466,7 @@ test("on a timeout a vote withheld until then loses 10% to the treasury, and a r
 });
 
 test("a timeout with no dispute returns the proposal's bond, and with no proposal ends INVALID at once; nothing finalizes twice", () => {
-  const f = fixture();
+  const f = fixture(P2_ALPHA_1_TIMEOUT_RULES);
   f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });
   const before = f.ledger.balanceOf(PROPOSER);
   f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
@@ -732,14 +736,101 @@ test("wired to the real bounty engine and the security bound: a forecast commit 
   assert.equal(res.commitVote({ disputeId, juror: juror(0), choice: "YES", now: round.commitEnd - 5n }).weight, 100n);
 });
 
-test("an unchallenged proposal cannot be finalized at the hard deadline (the market times out instead), but can one second before it", () => {
+test("an unchallenged proposal finalizes at and after the hard deadline, on its own outcome", () => {
   const probe = fixture();
   const challengeEnd = probe.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "NO", now: CLOSE_AT }).challengeEnd;
   const f = fixture({}, 10, { hardDeadline: challengeEnd + 1n });
   f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "NO", now: CLOSE_AT });
+  const before = f.ledger.balanceOf(PROPOSER);
+  f.res.finalizeUnchallenged({ marketId: MARKET, now: challengeEnd + 1n });
+  assert.equal(f.host.finalOf(MARKET), "NO");
+  assert.equal(f.ledger.balanceOf(PROPOSER) - before, units("500"), "the bond comes back");
+  expectRevert(() => f.res.finalizeUnchallenged({ marketId: MARKET, now: challengeEnd + 2n }), "InvalidState");
+});
+
+test("generation p2-alpha-1 cannot finalize an unchallenged proposal at the hard deadline", () => {
+  const probe = fixture();
+  const challengeEnd = probe.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "NO", now: CLOSE_AT }).challengeEnd;
+  const f = fixture(P2_ALPHA_1_TIMEOUT_RULES, 10, { hardDeadline: challengeEnd + 1n });
+  f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "NO", now: CLOSE_AT });
   expectRevert(() => f.res.finalizeUnchallenged({ marketId: MARKET, now: challengeEnd + 1n }), "DeadlineViolation");
   f.res.finalizeUnchallenged({ marketId: MARKET, now: challengeEnd });
   assert.equal(f.host.finalOf(MARKET), "NO");
+});
+
+test("a timeout applies an unchallenged proposal instead of INVALID, and p2-alpha-1 still ends INVALID", () => {
+  const f = fixture();
+  f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });
+  const before = f.ledger.balanceOf(PROPOSER);
+  const result = f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE });
+  assert.deepEqual(result, { outcome: "YES", returnedBond: units("500"), forfeited: 0n });
+  assert.equal(f.host.finalOf(MARKET), "YES");
+  assert.equal(f.ledger.balanceOf(PROPOSER), before + units("500"));
+  const old = fixture(P2_ALPHA_1_TIMEOUT_RULES);
+  old.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });
+  assert.equal(old.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE }).outcome, "INVALID");
+});
+
+test("a timeout of a market nobody proposed on still ends INVALID", () => {
+  const f = fixture();
+  assert.equal(f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE }).outcome, "INVALID");
+});
+
+// ------------------------------------------------------------------------------------------------ keeper reward
+
+test("each finalizing call pays the creator's escrow to its caller once; a second call reverts and pays nothing", () => {
+  const params = { keeperReward: KEEPER_REWARD };
+  const escrow = (f: Fixture) => f.ledger.balanceOf(KEEPER_ESCROW);
+  const unchallenged = fixture(params);
+  const proposed = unchallenged.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });
+  unchallenged.res.finalizeUnchallenged({ marketId: MARKET, now: proposed.challengeEnd, keeper: KEEPER });
+  assert.equal(unchallenged.ledger.balanceOf(KEEPER), KEEPER_REWARD);
+  expectRevert(() => unchallenged.res.finalizeUnchallenged({ marketId: MARKET, now: proposed.challengeEnd, keeper: KEEPER }), "InvalidState");
+  expectRevert(() => unchallenged.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE, keeper: KEEPER }), "InvalidState");
+  assert.equal(unchallenged.ledger.balanceOf(KEEPER), KEEPER_REWARD);
+  assert.equal(escrow(unchallenged), units("1") - KEEPER_REWARD);
+
+  const timedOut = fixture(params);
+  timedOut.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });
+  timedOut.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE, keeper: KEEPER });
+  assert.equal(timedOut.ledger.balanceOf(KEEPER), KEEPER_REWARD);
+
+  const noProposal = fixture(params);
+  noProposal.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE, keeper: KEEPER });
+  assert.equal(noProposal.ledger.balanceOf(KEEPER), KEEPER_REWARD);
+
+  const disputed = fixture(params);
+  const { disputeId } = dispute(disputed);
+  const end = vote(disputed, disputeId, [[0, "YES"], [1, "YES"], [2, "YES"]]);
+  disputed.res.settleRound({ disputeId, now: end });
+  disputed.res.finalizeDispute({ disputeId, now: disputed.res.roundOf(disputeId).appealEnd, keeper: KEEPER });
+  assert.equal(disputed.ledger.balanceOf(KEEPER), KEEPER_REWARD);
+  expectRevert(() => disputed.res.finalizeDispute({ disputeId, now: disputed.res.roundOf(disputeId).appealEnd + 1n, keeper: KEEPER }), "InvalidState");
+  assert.equal(disputed.ledger.balanceOf(KEEPER), KEEPER_REWARD);
+});
+
+test("a timeout that ends a disputed market pays the keeper once", () => {
+  const f = fixture({ keeperReward: KEEPER_REWARD });
+  dispute(f);
+  f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE, keeper: KEEPER });
+  assert.equal(f.ledger.balanceOf(KEEPER), KEEPER_REWARD);
+});
+
+test("a zero keeper reward moves nothing and needs no keeper or escrow account", () => {
+  const f = fixture();
+  const proposed = f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });
+  f.res.finalizeUnchallenged({ marketId: MARKET, now: proposed.challengeEnd });
+  assert.equal(f.ledger.balanceOf(KEEPER_ESCROW), units("1"));
+  const algebra = new IntegerAlgebra();
+  assert.throws(
+    () => new StylisedResolution({ ...TODAYS_RESOLUTION, keeperReward: 1n }, new SimpleResolutionHost({ hasStakeOf: () => false, boundSharesOf: () => 0n }), new SimpleJurorStakes(), new ShareLedger<bigint>(algebra), { resolutionAccount: RESOLUTION, jurorsAccount: JURORS }),
+    RangeError,
+  );
+  assert.throws(() => {
+    const g = fixture({ keeperReward: KEEPER_REWARD });
+    const p = g.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });
+    g.res.finalizeUnchallenged({ marketId: MARKET, now: p.challengeEnd });
+  }, RangeError);
 });
 
 test("settleRound is refused until the reveal phase is over: one second before revealEnd it reverts, at revealEnd it settles", () => {

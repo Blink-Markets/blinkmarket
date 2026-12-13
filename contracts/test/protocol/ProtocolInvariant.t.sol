@@ -7,7 +7,7 @@ import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
 import {IBlinkMarkets} from "../../src/protocol/interfaces/IBlinkMarkets.sol";
 import {IBlinkResolution} from "../../src/protocol/interfaces/IBlinkResolution.sol";
-import {Role, MarketState, Outcome} from "../../src/protocol/BlinkTypes.sol";
+import {Params, Role, MarketState, Outcome} from "../../src/protocol/BlinkTypes.sol";
 
 contract ProtocolHandler is ProtocolScenario {
     uint256 public count;
@@ -16,6 +16,8 @@ contract ProtocolHandler is ProtocolScenario {
     mapping(uint256 => uint256) public escrow;
     mapping(uint256 => uint256) public fees;
     mapping(uint256 => uint256) public creationBonds;
+    // The creator's keeper-reward escrow, until the call that ends the market is paid it.
+    mapping(uint256 => uint256) public keeperEscrow;
     mapping(uint256 => uint256) public resolutionBonds;
     mapping(address => uint256) public free;
     mapping(uint256 => mapping(address => uint256)) public yes;
@@ -31,6 +33,11 @@ contract ProtocolHandler is ProtocolScenario {
     uint256 public voteSettlements;
     mapping(uint256 => uint256) public finalizedAt;
     bool public securityViolation;
+
+    function _params() internal pure override returns (Params memory q) {
+        q = defaultParams();
+        q.keeperReward = 100_000;
+    }
 
     function setUp() public override {
         super.setUp();
@@ -52,6 +59,7 @@ contract ProtocolHandler is ProtocolScenario {
             "fixture://invariant", false, now_ + 1 days, now_ + 2 days, now_ + 4 days, pairs)) returns (uint256 id) {
             ++count; ++successfulCreates;
             creationBonds[id] = bond;
+            keeperEscrow[id] = p.keeperReward;
             _checkSecurity();
         } catch (bytes memory reason) {
             require(bytes4(reason) == BlinkMarkets.SecurityBoundExceeded.selector, "unexpected create failure");
@@ -142,7 +150,8 @@ contract ProtocolHandler is ProtocolScenario {
             } else {
                 if (token.clock() < challengeEnd[id]) vm.warp(challengeEnd[id]);
                 if (token.clock() >= m.hardDeadline) { _timeout(id); return; }
-                resolution.finalizeUnchallenged(id); _recordFinal(id);
+                uint256 keeperBefore = busd.balanceOf(address(this));
+                resolution.finalizeUnchallenged(id); _paidOnce(id, keeperBefore); _recordFinal(id);
             }
         } else _arbitrate(id, action);
     }
@@ -161,11 +170,13 @@ contract ProtocolHandler is ProtocolScenario {
             } else {
                 if (token.clock() < r.appealEnd) vm.warp(r.appealEnd);
                 if (token.clock() >= markets.getMarket(id).hardDeadline) { _timeout(id); return; }
+                uint256 keeperBefore = busd.balanceOf(address(this));
                 resolution.finalizeDispute(dispute); resolutionBonds[id] = 0;
                 if (creationDispute[id]) {
-                    if (r.leadingChoice == 1) creationBonds[id] = 0;
+                    if (r.leadingChoice == 1) { creationBonds[id] = 0; _paidOnce(id, keeperBefore); }
+                    else require(busd.balanceOf(address(this)) == keeperBefore, "a reopened market pays no keeper");
                     disputeOf[id] = 0; creationDispute[id] = false;
-                } else _recordFinal(id);
+                } else { _paidOnce(id, keeperBefore); _recordFinal(id); }
             }
         } else if (token.clock() < r.commitEnd) {
             address who = action % 2 == 0 ? j1 : j2;
@@ -208,7 +219,17 @@ contract ProtocolHandler is ProtocolScenario {
         resolutionBonds[id] = 0; creationBonds[id] = 0; finalizedAt[id] = token.clock();
     }
 
-    function _timeout(uint256 id) private { resolution.finalizeTimeout(id); _recordFinal(id); }
+    function _timeout(uint256 id) private {
+        uint256 keeperBefore = busd.balanceOf(address(this));
+        resolution.finalizeTimeout(id); _paidOnce(id, keeperBefore); _recordFinal(id);
+    }
+
+    // The call that ended the market received the escrow, exactly once.
+    function _paidOnce(uint256 id, uint256 keeperBefore) private {
+        require(keeperEscrow[id] == p.keeperReward, "escrow paid twice");
+        require(busd.balanceOf(address(this)) - keeperBefore == p.keeperReward, "keeper not paid the escrow");
+        keeperEscrow[id] = 0;
+    }
 
     function distribute(uint256 seed) public {
         uint256 id = seed % count + 1;
@@ -241,7 +262,7 @@ contract ProtocolHandler is ProtocolScenario {
             IBlinkMarkets.Market memory m = markets.getMarket(id);
             require(m.escrowMicros == escrow[id] && markets.feePool(id) == fees[id]
                 && m.creationBond == creationBonds[id], "ghost market ledger mismatch");
-            marketLiability += escrow[id] + fees[id] + creationBonds[id];
+            marketLiability += escrow[id] + fees[id] + creationBonds[id] + keeperEscrow[id];
             resolutionLiability += resolutionBonds[id];
             address[3] memory accounts = [taker, maker, maker2];
             for (uint256 a; a < accounts.length; ++a) {
@@ -278,6 +299,7 @@ contract ProtocolHandler is ProtocolScenario {
                 for (uint256 a; a < 3; ++a) redeem(id - 1, a);
                 require(escrow[id] == 0, "residual escrow");
             }
+            require(keeperEscrow[id] == 0, "keeper escrow unpaid");
         }
         // Settle losers across every attempt before retrying coherent claims.
         for (uint256 pass; pass < 2; ++pass) {

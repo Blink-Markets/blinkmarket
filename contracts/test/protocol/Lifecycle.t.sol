@@ -36,7 +36,12 @@ abstract contract ProtocolScenario is ProtocolBase {
 
     function setUp() public virtual override {
         super.setUp();
-        _setupGeneration(defaultParams());
+        _setupGeneration(_params());
+    }
+
+    // The generation's parameters; a suite overrides this to change one.
+    function _params() internal pure virtual returns (Params memory) {
+        return defaultParams();
     }
 
     function _fundIdentity(address who) internal virtual { claimAs(who); }

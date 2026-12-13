@@ -35,6 +35,11 @@
 //                bond is returned. Generation p2-alpha-1 ended every such dispute INVALID
 //                (`finalizeDecidedOnTimeout` false) and forfeited the challenger-side bonds to the jurors
 //                (`forfeitOnTimeout` true).
+//   unchallenged a proposal whose challenge window passed finalizes at any time, also from the hard deadline on, and a timeout
+//                applies it instead of ending the market INVALID (a market nobody proposed on still ends INVALID). The window
+//                always ends before the hard deadline: creation requires hardDeadline - proposalDeadline to exceed it.
+//                Generation p2-alpha-1 refused it from the hard deadline on (`finalizeUnchallengedAfterDeadline` false).
+//   keeper       the call that finalizes the market is paid `keeperReward` from the creator's escrow, once (`keeperReward`).
 //   fee shares   what an INVALID market hands to the jurors (the creator's, the unwon proposal's and the overturn share,
 //                `BlinkMarkets.sol:413`, `:417`, `:421`) goes to the treasury under OQ-29 (d).
 
@@ -95,15 +100,27 @@ export interface ResolutionParams {
   readonly reserveAppealSettlement: boolean;
   /** A commit needs the round's reveal phase to end by the hard deadline. The contract does; generation p2-alpha-1 did not. */
   readonly requireRevealBeforeHardDeadline: boolean;
+  /**
+   * An unchallenged proposal finalizes whenever its challenge window has passed, also from the hard deadline on, and a timeout
+   * applies it instead of ending the market INVALID. The contract does; generation p2-alpha-1 did not.
+   */
+  readonly finalizeUnchallengedAfterDeadline: boolean;
+  /**
+   * `keeperReward`: the fixed amount the creator escrowed at creation, paid to the caller of the call that finalizes the
+   * market (`finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`). 100,000 (0.10 bUSD) in the testnet presets. It is
+   * paid from `accounts.keeperEscrowAccount`, which the engine does not fund: creation is outside this model. Zero pays nothing.
+   */
+  readonly keeperReward: bigint;
 }
 
 /** The timeout and appeal deadline rules of generation p2-alpha-1, which the Q13 rows were measured on. */
-export const P2_ALPHA_1_TIMEOUT_RULES: Pick<ResolutionParams, "slashOnTimeout" | "forfeitOnTimeout" | "finalizeDecidedOnTimeout" | "reserveAppealSettlement" | "requireRevealBeforeHardDeadline"> = Object.freeze({
+export const P2_ALPHA_1_TIMEOUT_RULES: Pick<ResolutionParams, "slashOnTimeout" | "forfeitOnTimeout" | "finalizeDecidedOnTimeout" | "reserveAppealSettlement" | "requireRevealBeforeHardDeadline" | "finalizeUnchallengedAfterDeadline"> = Object.freeze({
   slashOnTimeout: false,
   forfeitOnTimeout: true,
   finalizeDecidedOnTimeout: false,
   reserveAppealSettlement: false,
   requireRevealBeforeHardDeadline: false,
+  finalizeUnchallengedAfterDeadline: false,
 });
 
 /** The parameters of the Base Sepolia generation (`packages/schemas/src/protocol-params.ts`), class 0, with the contract's current rules. */
@@ -125,6 +142,8 @@ export const TODAYS_RESOLUTION: ResolutionParams = Object.freeze({
   finalizeDecidedOnTimeout: true,
   reserveAppealSettlement: true,
   requireRevealBeforeHardDeadline: true,
+  finalizeUnchallengedAfterDeadline: true,
+  keeperReward: 0n,
 });
 
 /** The quorum of a level: floor(total stake at the snapshot x quorumBps[level] / 10,000) (`settleRound`). */
@@ -366,8 +385,9 @@ export class StylisedResolution {
     private readonly host: ResolutionHost,
     private readonly stakes: JurorStakes,
     private readonly ledger: Ledger<bigint>,
-    private readonly accounts: { readonly resolutionAccount: Account; readonly jurorsAccount: Account },
+    private readonly accounts: { readonly resolutionAccount: Account; readonly jurorsAccount: Account; readonly keeperEscrowAccount?: Account },
   ) {
+    if (params.keeperReward > 0n && accounts.keeperEscrowAccount === undefined) throw new RangeError("a keeper reward needs a keeperEscrowAccount");
     if (params.maxRounds < 1n) throw new RangeError("maxRounds must be at least 1");
     if (params.quorumBps.length < Number(params.maxRounds)) throw new RangeError("a quorum is needed for every level");
   }
@@ -478,21 +498,38 @@ export class StylisedResolution {
     return { disputeId, bond };
   }
 
-  finalizeUnchallenged(input: { marketId: bigint; now: bigint }): { bond: bigint } {
+  finalizeUnchallenged(input: { marketId: bigint; now: bigint; keeper?: Account }): { bond: bigint } {
     const { marketId, now } = input;
     this.checkClock(now);
+    this.checkKeeper(input.keeper);
     const m = this.record(marketId);
     const terms = this.host.market(marketId);
     const proposal = m.proposal;
     if (m.phase !== "PROPOSED" || !proposal || m.disputeId !== undefined) throw new ResolutionRevert("InvalidState");
-    if (now < proposal.challengeEnd || now >= terms.hardDeadline) throw new ResolutionRevert("DeadlineViolation");
+    if (now < proposal.challengeEnd || (!this.params.finalizeUnchallengedAfterDeadline && now >= terms.hardDeadline)) throw new ResolutionRevert("DeadlineViolation");
+    return { bond: this.applyProposal(marketId, m, proposal, now, input.keeper) };
+  }
+
+  /** The finalization of an unchallenged proposal, shared by `finalizeUnchallenged` and the timeout: the bond goes back. */
+  private applyProposal(marketId: bigint, m: MarketRecord, proposal: Proposal, now: bigint, keeper: Account | undefined): bigint {
     const bond = proposal.bond;
     proposal.bond = 0n;
     this.ledger.transfer(this.accounts.resolutionAccount, proposal.proposer, bond);
     m.phase = "FINAL";
     this.clock = now;
     this.host.finalize(marketId, proposal.outcome);
-    return { bond };
+    this.payKeeper(keeper);
+    return bond;
+  }
+
+  /** A call that finalizes needs its caller whenever the reward is not zero, so the escrow is never left behind. */
+  private checkKeeper(keeper: Account | undefined): void {
+    if (this.params.keeperReward > 0n && keeper === undefined) throw new RangeError("a keeper reward needs the keeper");
+  }
+
+  private payKeeper(keeper: Account | undefined): void {
+    if (this.params.keeperReward === 0n) return;
+    this.ledger.transfer(this.accounts.keeperEscrowAccount!, keeper!, this.params.keeperReward);
   }
 
   // ------------------------------------------------------------------------------------------ voting
@@ -586,18 +623,19 @@ export class StylisedResolution {
   }
 
   /** After the appeal window: the market takes the leading choice and the bonds are settled. */
-  finalizeDispute(input: { disputeId: bigint; now: bigint }): { outcome: Outcome; challengerWins: boolean; payouts: Map<Account, bigint>; jurorCut: bigint } {
+  finalizeDispute(input: { disputeId: bigint; now: bigint; keeper?: Account }): { outcome: Outcome; challengerWins: boolean; payouts: Map<Account, bigint>; jurorCut: bigint } {
     const { disputeId, now } = input;
     this.checkClock(now);
+    this.checkKeeper(input.keeper);
     const d = this.activeDispute(disputeId, now);
     const r = this.current(d);
     if (!r.settled || r.restarted) throw new ResolutionRevert("InvalidState");
     if (now < r.appealEnd) throw new ResolutionRevert("DeadlineViolation");
-    return this.finalizeDecided(d, r, now);
+    return this.finalizeDecided(d, r, now, input.keeper);
   }
 
   /** `_finalizeDecided`: settles the bonds on a decided round's choice and finalizes the market with it. */
-  private finalizeDecided(d: Dispute, r: Round, now: bigint): { outcome: Outcome; challengerWins: boolean; payouts: Map<Account, bigint>; jurorCut: bigint } {
+  private finalizeDecided(d: Dispute, r: Round, now: bigint, keeper: Account | undefined): { outcome: Outcome; challengerWins: boolean; payouts: Map<Account, bigint>; jurorCut: bigint } {
     const challengerWins = this.challengerWins(d, r.leading);
     // The bonds, as `_settleBonds` splits them: the losing side's bonds less a juror cut are shared among the winners.
     let winningBonds = 0n;
@@ -636,6 +674,7 @@ export class StylisedResolution {
     this.clock = now;
     const outcome = OUTCOME_OF[r.leading];
     this.host.finalize(d.marketId, outcome);
+    this.payKeeper(keeper);
     return { outcome, challengerWins, payouts, jurorCut: cut };
   }
 
@@ -644,9 +683,10 @@ export class StylisedResolution {
    * (`finalizeDecidedOnTimeout`), after returning (in `returnedBond`) the bond of an appeal whose rounds restarted. Otherwise the market ends INVALID and, with an open dispute, no side was judged and every bond
    * is returned; `forfeited` mirrors the `TimeoutFinalized` event's `forfeitedBonds` and is zero unless `forfeitOnTimeout`.
    */
-  finalizeTimeout(input: { marketId: bigint; now: bigint }): { outcome: Outcome; returnedBond: bigint; forfeited: bigint } {
-    const { marketId, now } = input;
+  finalizeTimeout(input: { marketId: bigint; now: bigint; keeper?: Account }): { outcome: Outcome; returnedBond: bigint; forfeited: bigint } {
+    const { marketId, now, keeper } = input;
     this.checkClock(now);
+    this.checkKeeper(keeper);
     const m = this.record(marketId);
     const terms = this.host.market(marketId);
     if (m.phase === "FINAL") throw new ResolutionRevert("InvalidState");
@@ -661,7 +701,7 @@ export class StylisedResolution {
         returnedBond = bond.amount;
         this.ledger.transfer(this.accounts.resolutionAccount, bond.poster, returnedBond);
       }
-      const { outcome } = this.finalizeDecided(d, d.decided, now);
+      const { outcome } = this.finalizeDecided(d, d.decided, now, keeper);
       return { outcome, returnedBond, forfeited: 0n };
     }
     if (d && !d.settled) {
@@ -678,6 +718,10 @@ export class StylisedResolution {
       }
       if (m.proposal) m.proposal.bond = 0n;
       if (forfeited > 0n) this.ledger.transfer(this.accounts.resolutionAccount, this.accounts.jurorsAccount, forfeited);
+    } else if (m.proposal && this.params.finalizeUnchallengedAfterDeadline) {
+      // No live dispute and a proposal: its challenge window ended before the hard deadline, so it stands.
+      const bond = this.applyProposal(marketId, m, m.proposal, now, keeper);
+      return { outcome: m.proposal.outcome, returnedBond: bond, forfeited: 0n };
     } else if (m.proposal) {
       returnedBond = m.proposal.bond;
       m.proposal.bond = 0n;
@@ -686,6 +730,7 @@ export class StylisedResolution {
     m.phase = "FINAL";
     this.clock = now;
     this.host.finalize(marketId, "INVALID");
+    this.payKeeper(keeper);
     return { outcome: "INVALID", returnedBond, forfeited };
   }
 
