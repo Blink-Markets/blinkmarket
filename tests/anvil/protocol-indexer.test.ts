@@ -843,7 +843,8 @@ test(
             closeAt: base + 600n,
             proposalDeadline: base + 700n,
             hardDeadline: base + 1200n,
-            maxPairs: 100n,
+            // The restaked 1,000 tokens cost 100 bUSD to attack (a tenth of their value); at a multiple of 2 that carries 50 pairs.
+            maxPairs: 50n,
           },
         ]);
         const m3 = await view("markets", "getMarket", [3n]);
