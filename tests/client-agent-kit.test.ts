@@ -22,6 +22,7 @@ import {
   templateIdFor,
   voteCommitment,
 } from "../packages/client/src/index.ts";
+import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.ts";
 
 // Changing the parser's bytes changes this hash. A parser is part of a template, so the change
 // must ship as a new template (a new file and a new pinned hash), never as an edit of GM_LT_V1.
@@ -73,9 +74,20 @@ const artifacts: Record<keyof typeof agentAbi, string> = {
   anchor: "BlinkAnchor",
 };
 
-test("agentAbi matches the compiled artifacts", () => {
+// agentAbi describes the live p2-alpha-1 generation: its four generation contracts are compared with
+// the frozen ABI (what is deployed), the shared contracts with the compiled artifacts.
+const frozenSlots: Partial<Record<keyof typeof agentAbi, Abi>> = {
+  registry: p2Alpha1Abi.registry,
+  jurors: p2Alpha1Abi.jurors,
+  markets: p2Alpha1Abi.markets,
+  resolution: p2Alpha1Abi.resolution,
+};
+
+test("agentAbi matches the frozen p2-alpha-1 ABIs and the compiled shared artifacts", () => {
   for (const [key, artifact] of Object.entries(artifacts)) {
-    const generated = new Map(compiled(artifact).map((i) => [keyOf(i), i]));
+    const source =
+      frozenSlots[key as keyof typeof agentAbi] ?? compiled(artifact);
+    const generated = new Map(source.map((i) => [keyOf(i), i]));
     const own = agentAbi[key as keyof typeof agentAbi] as Abi;
     assert.ok(own.length > 0, key);
     assert.equal(new Set(own.map(keyOf)).size, own.length, `${key}: no duplicates`);
