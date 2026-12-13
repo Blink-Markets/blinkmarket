@@ -356,7 +356,11 @@ export function createFreshnessReader(
   ): Promise<Computed> {
     const asOf = knownAsOf ?? sec(await deps.store.now());
     // A deadline holds at most two windows, so 2 * count rows hold the latest `count` deadlines.
-    const latest = await deps.store.latestClosedWindows(marketId, 2 * count);
+    // A batch passes its shared time, so a deadline that passes meanwhile is not read by a later market.
+    const latest =
+      knownAsOf === undefined
+        ? await deps.store.latestClosedWindows(marketId, 2 * count)
+        : await deps.store.latestClosedWindows(marketId, 2 * count, new Date(knownAsOf * 1000));
     const byTime = new Map<number, ForecastWindow[]>();
     for (const window of latest) {
       const time = sec(window.scheduledAt);
@@ -509,7 +513,9 @@ export function createFreshnessReader(
    * read with what the markets before it left, so a call counts at most the budget in all. A
    * market's response is cached only when the budget did not cut it (its result is then the same
    * under any budget that holds it), and a cached one that is larger than what is left is computed
-   * again under what is left, so the result is the same cold or warm.
+   * again under what is left (and once nothing is left, which a cached result cannot tell apart from
+   * a cold one that has no budget for its notes), so the result is the same cold or warm. Every market
+   * reads the closed windows as of the call's one `asOf`.
    */
   async function runBatch(ids: readonly string[], windows: number): Promise<MarketFreshnessBatch> {
     let left = limits.batchNoteBudgetBytes;
@@ -521,7 +527,9 @@ export function createFreshnessReader(
       for (const marketId of ids) {
         const key = `${marketId}:${windows}`;
         let computed = cachedResponse(key);
-        if (computed && computed.used > left) computed = undefined;
+        // A cached market is reused only when what it counted fits what is left and some budget is
+        // left: with none, a cold computation reports every note as unfetched, a cached one does not.
+        if (computed && (left <= 0 || computed.used > left)) computed = undefined;
         if (!computed) {
           if (!(await deps.reader.market(marketId))) {
             items.push({ marketId, error: "NOT_FOUND" });

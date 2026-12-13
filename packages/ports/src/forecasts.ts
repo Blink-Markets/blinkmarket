@@ -99,9 +99,11 @@ export interface ForecastStore {
   /**
    * The newest `limit` windows whose deadline has passed (by the database clock), newest first:
    * (scheduledAt, horizon) descending, so a pre-close window comes before the daily one of its
-   * deadline. One query; a deadline holds at most two windows.
+   * deadline. One query; a deadline holds at most two windows. With `asOf`, a window is closed when
+   * its deadline is at or before that time (never later than the database clock), so several reads
+   * of one call see the same set of closed windows.
    */
-  latestClosedWindows(marketId: string, limit: number): Promise<ForecastWindow[]>;
+  latestClosedWindows(marketId: string, limit: number, asOf?: Date): Promise<ForecastWindow[]>;
   /**
    * For each group of closed window ids (one deadline, in the order a reader lists them), the
    * counts of standing answers with and without content and the first `notesPerDeadline` with

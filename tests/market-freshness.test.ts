@@ -1330,9 +1330,10 @@ test("the batch asks for the latest windows it reads: 2 rows per deadline, 4 by 
     await seed(fx, [{ deadlineIn: closed(1) }]);
     const store = counted.store!;
     await readBatch(fx, [1]);
-    assert.deepEqual(store.lastArgs.latestClosedWindows, ["1", 8]);
+    // The call's one time is passed as the cutoff: the pinned database clock.
+    assert.deepEqual(store.lastArgs.latestClosedWindows, ["1", 8, new Date(ORIGIN * 1000)]);
     await readBatch(fx, [1], "&windows=10");
-    assert.deepEqual(store.lastArgs.latestClosedWindows, ["1", 20]);
+    assert.deepEqual(store.lastArgs.latestClosedWindows, ["1", 20, new Date(ORIGIN * 1000)]);
   });
 });
 
@@ -1673,6 +1674,75 @@ test("a batch call reads at most 8 MiB of notes in all, reports the answers beyo
     assert.equal(reversed[0]!.freshness.latestWindow.unfetched, 0);
     assert.ok(reversed.at(-1)!.freshness.latestWindow.unfetched > 0);
   });
+});
+
+test("a market cached with no note bytes counted is computed again when the batch budget is used up, so the call gives the same counts cold and warm", async () => {
+  const content = memoryContent();
+  await withFixture({ content: content.store, markets: [1, 2] }, async (fx) => {
+    const bytes = note(0, 1, { marketId: "1" });
+    await seed(fx, [
+      // Market 1's one note takes the whole budget; market 2's one answer names a note that is not stored.
+      { marketId: 1, deadlineIn: closed(1), answers: [{ who: 0, hash: content.put(bytes) }] },
+      { marketId: 2, deadlineIn: closed(1), answers: [{ who: 0, hash: "0x" + "ee".repeat(32) }] },
+    ]);
+    const make = () =>
+      createFreshnessReader(
+        { store: fx.store, reader: fx.reader, content: content.store, deployment: { markets: MARKETS } },
+        { limits: { batchNoteBudgetBytes: bytes.length } },
+      );
+    const cold = await make().batch(["1", "2"], 4);
+    // Cold, the budget is gone when market 2 is read, so its note is not fetched.
+    assert.equal(freshnessOf(cold.items[1]!).freshness.latestWindow.unfetched, 1);
+    assert.equal(freshnessOf(cold.items[1]!).freshness.latestWindow.noNote, 0);
+
+    // Market 2 alone leaves a cached result that used no bytes; the same call then gives the cold result.
+    const reader = make();
+    await reader.batch(["2"], 4);
+    assert.equal(reader.stats().responses.entries, 1);
+    assert.deepEqual(await reader.batch(["1", "2"], 4), cold);
+  });
+});
+
+test("every market of a batch is computed as of the call's one time: a window that closes after it is not read, so lastAnsweredWindow is never later than asOf", async () => {
+  const content = memoryContent();
+  const counted: { store?: ReturnType<typeof countingStore> } = {};
+  // The call's time is read earlier than the database clock the closed-window query uses: the same
+  // as a deadline that passes while an earlier market of the call is computing.
+  const asOf = ORIGIN - 3 * DAY;
+  await withFixture(
+    {
+      content: content.store,
+      markets: [1, 2],
+      wrapStore: (s) => {
+        counted.store = countingStore(s);
+        return new Proxy(counted.store.store, {
+          get: (target, name, receiver) =>
+            name === "now" ? async () => new Date(asOf * 1000) : Reflect.get(target, name, receiver),
+        });
+      },
+    },
+    async (fx) => {
+      const windows: SeedWindow[] = [];
+      for (const marketId of [1, 2])
+        for (const k of [5, 1])
+          windows.push({
+            marketId,
+            deadlineIn: closed(k),
+            answers: [{ who: 0, hash: content.put(note(0, k, { marketId: String(marketId) })) }],
+          });
+      await seed(fx, windows);
+      const { body } = await readBatch(fx, [1, 2]);
+      for (const item of body.items) {
+        const { freshness } = freshnessOf(item);
+        assert.equal(freshness.asOf, asOf);
+        // Only the window of day -5 closed by asOf: the one of day -1 is not read.
+        assert.equal(freshness.lastAnsweredWindow, at(5), "market " + item.marketId);
+        assert.ok(freshness.lastAnsweredWindow! <= freshness.asOf);
+      }
+      const [, , cutoff] = counted.store!.lastArgs.latestClosedWindows!;
+      assert.equal((cutoff as Date).getTime(), asOf * 1000);
+    },
+  );
 });
 
 test("a batch call counts the notes read by a failed wave: the failed market is UNAVAILABLE and the call still reads at most 8 MiB in all", async () => {
