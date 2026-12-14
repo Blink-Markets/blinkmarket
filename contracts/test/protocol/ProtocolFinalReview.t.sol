@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase} from "./ProtocolBase.sol";
+import {ProtocolBase, Vm} from "./ProtocolBase.sol";
 import {ProtocolScenario} from "./Lifecycle.t.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
@@ -329,10 +329,29 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         _proposeNow(target);
         vm.prank(challenger); dispute = resolution.challengeResult(target, EVIDENCE);
         _round(dispute, 1, 1);
+        vm.recordLogs(); // the appeal's logs are what the gate-lifted tests read
         vm.prank(proposer); resolution.appeal(dispute);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(r.level, 1);
     }
+
+    // The index of the first log of the resolution contract with this event signature, or max if it has none.
+    function _logIndex(Vm.Log[] memory logs, bytes32 signature) internal view returns (uint256) {
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == address(resolution) && logs[i].topics[0] == signature) return i;
+        }
+        return type(uint256).max;
+    }
+
+    function _count(Vm.Log[] memory logs, bytes32 signature) internal view returns (uint256 n) {
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == address(resolution) && logs[i].topics[0] == signature) ++n;
+        }
+    }
+
+    bytes32 internal constant GATE_LIFTED = keccak256("CreditGateLifted(uint256,uint256,uint8)");
+    bytes32 internal constant APPEALED = keccak256("Appealed(uint256,uint256,uint8,address,uint256)");
+    bytes32 internal constant ROUND_RESTARTED = keccak256("RoundRestarted(uint256,uint256,uint8,uint64)");
 
     function _commitRevealSettle(uint256 dispute, address who, uint8 choice) internal {
         _commit(dispute, who, choice);
@@ -378,6 +397,14 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(r.level, 1); eq(r.creditThreshold, 0);
         eq(jurors.eligibleStakeAt(1, r.snapshotAt), 490e18); eq(jurors.totalStakeAt(r.snapshotAt), 3000e18);
+        // The fallback is announced: one CreditGateLifted, right after the Appealed that created the round.
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        eq(_count(logs, GATE_LIFTED), 1);
+        eq(_logIndex(logs, GATE_LIFTED), _logIndex(logs, APPEALED) + 1);
+        Vm.Log memory lifted = logs[_logIndex(logs, GATE_LIFTED)];
+        eq(uint256(lifted.topics[1]), dispute); eq(uint256(lifted.topics[2]), 1);
+        (uint8 liftedLevel) = abi.decode(lifted.data, (uint8));
+        eq(liftedLevel, 1);
         // The credited juror and the uncredited j1 both vote against the level-0 result: a round that admits every juror
         // reaches its 30% quorum (900) with 1000 and overturns the level-0 result.
         _commit(dispute, j1, 0); _commit(dispute, j2, 0);
@@ -402,7 +429,18 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
     function test_theFallbackAlsoHoldsAfterARestart() public {
         _stakeWhale(2);
         uint256 dispute = _creditedLevelOneRound();
-        _commitRevealSettle(dispute, j2, 0); // restarts
+        _commit(dispute, j2, 0);
+        (, IBlinkResolution.Round memory first) = resolution.getDispute(dispute);
+        vm.warp(first.commitEnd);
+        vm.prank(j2); resolution.revealVote(dispute, 0, EVIDENCE);
+        vm.warp(first.revealEnd);
+        vm.recordLogs();
+        vm.prank(keeper); resolution.settleRound(dispute); // restarts
+        // The restarted round is announced the same way: CreditGateLifted for round 2, right after RoundRestarted.
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        eq(_count(logs, GATE_LIFTED), 1);
+        eq(_logIndex(logs, GATE_LIFTED), _logIndex(logs, ROUND_RESTARTED) + 1);
+        eq(uint256(logs[_logIndex(logs, GATE_LIFTED)].topics[2]), 2);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(r.level, 1); eq(r.creditThreshold, 0);
         _commit(dispute, j1, 1); // still open to an uncredited juror
@@ -413,6 +451,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         uint256 dispute = _creditedLevelOneRound();
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(r.creditThreshold, p.roundCreditThreshold[1]);
+        eq(_count(vm.getRecordedLogs(), GATE_LIFTED), 0); // the gate stayed, so nothing is announced
         _expectCreditRejection(dispute, j1);
     }
 
@@ -423,6 +462,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(jurors.eligibleStakeAt(1, r.snapshotAt), 490e18); eq(jurors.totalStakeAt(r.snapshotAt), 2450e18);
         eq(r.creditThreshold, p.roundCreditThreshold[1]);
+        eq(_count(vm.getRecordedLogs(), GATE_LIFTED), 0); // exactly at the floor is not below it
         _expectCreditRejection(dispute, j1);
         _commitRevealSettle(dispute, j2, 0); // 490 meets the quorum, max(147, 490)
         (, IBlinkResolution.Round memory after_) = resolution.getDispute(dispute);
@@ -435,6 +475,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(jurors.totalStakeAt(r.snapshotAt), 2450e18 + 1);
         eq(r.creditThreshold, 0);
+        eq(_count(vm.getRecordedLogs(), GATE_LIFTED), 1);
         _commit(dispute, j1, 0);
     }
 
@@ -458,6 +499,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         uint256 dispute = _creditedLevelOneRound(true);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(r.creditThreshold, p.roundCreditThreshold[1]); // the gate is kept
+        eq(_count(vm.getRecordedLogs(), GATE_LIFTED), 0);
         eq(jurors.eligibleStakeAt(1, r.snapshotAt), 1000e18); eq(jurors.totalStakeAt(r.snapshotAt), 3000e18);
         uint256 floor = jurors.totalStakeAt(r.snapshotAt) * p.quorumBps[0] / 10_000;
         uint256 levelShare = jurors.eligibleStakeAt(1, r.snapshotAt) * p.quorumBps[1] / 10_000;
@@ -473,11 +515,49 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         _stakeWhale(1); // phase-in is not reached, so the appeal round has threshold 0
         uint256 id = _create(100); uint256 dispute = _resultDispute(id);
         _round(dispute, 1, 1);
+        vm.recordLogs();
         vm.prank(proposer); resolution.appeal(dispute);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(r.level, 1); eq(r.creditThreshold, 0);
+        // A round that is ungated by the phase-in is not the fallback: nothing is announced.
+        eq(_count(vm.getRecordedLogs(), GATE_LIFTED), 0);
         _commitRevealSettle(dispute, j2, 0); // 490 is below 30% of 2000
         (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
         eq(d.currentRound, 2);
+    }
+}
+
+// The first round of a dispute can carry a credit threshold too (level 0 is only required not to exceed level 1), so the
+// fallback can fire when the dispute opens. The event then follows DisputeOpened, which creates the round for an indexer.
+contract ProtocolGateLiftedAtOpenTest is ProtocolScenario {
+    function setUp() public override {
+        ProtocolBase.setUp();
+        Params memory params = defaultParams();
+        params.creditUnitMicros = 1e6;
+        params.roundCreditThreshold = [uint32(1), 5, 10, 20];
+        params.phaseInFinalizedMarkets = 0;
+        _setupGeneration(params);
+    }
+
+    function test_aFirstRoundThatCannotReachItsQuorumOnCreditedStakeAnnouncesTheLiftAfterTheDisputeOpens() public {
+        uint256 id = _create(100);
+        _open(id); _propose(id);
+        vm.recordLogs();
+        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, EVIDENCE);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        eq(r.level, 0); eq(r.creditThreshold, 0); // nobody holds credit, so no eligible stake: the gate is lifted
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 liftedSignature = keccak256("CreditGateLifted(uint256,uint256,uint8)");
+        bytes32 openedSignature = keccak256("DisputeOpened(uint256,uint256,address,uint8,uint256,uint8,bytes32)");
+        uint256 lifted = type(uint256).max; uint256 opened = type(uint256).max; uint256 count;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(resolution)) continue;
+            if (logs[i].topics[0] == liftedSignature) { lifted = i; ++count; }
+            if (logs[i].topics[0] == openedSignature) opened = i;
+        }
+        eq(count, 1);
+        eq(lifted, opened + 1);
+        eq(uint256(logs[lifted].topics[1]), dispute); eq(uint256(logs[lifted].topics[2]), 0);
+        eq(abi.decode(logs[lifted].data, (uint8)), 0);
     }
 }

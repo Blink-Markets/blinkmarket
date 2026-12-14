@@ -194,11 +194,12 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             _bonds[disputeId].push(Bond(markets.getMarket(id).creator, 0, Role.CREATOR, false, false));
         }
         _bonds[disputeId].push(Bond(msg.sender, bond, Role.CHALLENGER, true, true));
-        _startRound(disputeId, p);
+        bool gateLifted = _startRound(disputeId, p);
         _marketDispute[id] = disputeId;
         registry.lockRole(msg.sender, Role.CHALLENGER);
         collateral.safeTransferFrom(msg.sender, address(this), bond);
         emit DisputeOpened(disputeId, id, msg.sender, kind, bond, ground, evidenceHash);
+        if (gateLifted) emit CreditGateLifted(disputeId, 0, 0);
     }
 
     function finalizeUnchallenged(uint256 id) external nonReentrant {
@@ -287,7 +288,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         return _proposals[id].outcome;
     }
 
-    function _startRound(uint256 disputeId, Params memory p) internal {
+    /// @return gateLifted whether the R-1 fallback dropped the round's credit gate; the caller emits `CreditGateLifted`
+    /// after the event that creates the round, so an indexer has the round when it folds the event.
+    function _startRound(uint256 disputeId, Params memory p) internal returns (bool gateLifted) {
         Dispute storage d = _disputes[disputeId];
         Round storage r = _rounds[disputeId][d.currentRound];
         r.snapshotAt = uint64(block.timestamp - 1);
@@ -302,7 +305,10 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (
             threshold != 0
                 && jurors.eligibleStakeAt(r.level, r.snapshotAt) * BPS < jurors.totalStakeAt(r.snapshotAt) * p.quorumBps[0]
-        ) threshold = 0;
+        ) {
+            threshold = 0;
+            gateLifted = true;
+        }
         r.creditThreshold = threshold;
     }
 
@@ -374,8 +380,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (r.committedWeight < _quorum(r, p) || tied) {
             r.restarted = true;
             ++d.currentRound;
-            _startRound(disputeId, p);
+            bool gateLifted = _startRound(disputeId, p);
             emit RoundRestarted(disputeId, d.currentRound, d.appealRound, _rounds[disputeId][d.currentRound].snapshotAt);
+            if (gateLifted) emit CreditGateLifted(disputeId, d.currentRound, d.appealRound);
         } else {
             r.leadingChoice = choice;
             _decidedRound[disputeId] = d.currentRound + 1;
@@ -429,8 +436,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         collateral.safeTransferFrom(msg.sender, address(this), bond);
         ++d.appealRound;
         ++d.currentRound;
-        _startRound(disputeId, p);
+        bool gateLifted = _startRound(disputeId, p);
         emit Appealed(disputeId, d.currentRound, d.appealRound, msg.sender, bond);
+        if (gateLifted) emit CreditGateLifted(disputeId, d.currentRound, d.appealRound);
     }
 
     function _challengerWins(Dispute storage d, uint8 choice) internal view returns (bool) {

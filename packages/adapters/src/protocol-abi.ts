@@ -231,6 +231,7 @@ export const protocolAbi = {
   ]),
   resolution: parseAbi([
     "event Appealed(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound, address indexed appellant, uint256 bond)",
+    "event CreditGateLifted(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound)",
     "event DisputeFinalized(uint256 indexed disputeId, uint8 choice)",
     "event DisputeOpened(uint256 indexed disputeId, uint256 indexed marketId, address indexed challenger, uint8 kind, uint256 bond, uint8 ground, bytes32 evidenceHash)",
     "event Proposed(uint256 indexed id, address indexed proposer, uint8 outcome, uint256 bond, uint256 challengeEnd, bytes32 evidenceHash, string evidenceURI)",

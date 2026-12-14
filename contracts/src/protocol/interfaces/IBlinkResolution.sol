@@ -36,6 +36,10 @@ interface IBlinkResolution {
     }
 
     event RoundRestarted(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound, uint64 snapshotAt);
+    /// @dev A round that the credit threshold would gate started without it, because the stake eligible at its snapshot
+    /// cannot reach the level-0 quorum (R-1). Emitted right after the event that created the round; its stored
+    /// `creditThreshold` is 0.
+    event CreditGateLifted(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound);
 
     // proposals and challenges
     function propose(uint256 id, Outcome o, bytes32 evidenceHash, string calldata evidenceURI) external;
