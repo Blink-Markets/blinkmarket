@@ -209,6 +209,24 @@ test("the log reader decodes EligibilityChanged on a current-generation deployme
   assert.equal(foldProtocolEvents(events).jurors.size, 0);
 });
 
+test("the current ABI adds the credit record read and the eligibility reads; the frozen p2-alpha-1 ABI is unchanged", () => {
+  const names = (abi: readonly { type: string; name?: string }[]) =>
+    abi.flatMap((item) =>
+      (item.type === "function" || item.type === "event") && item.name ? [item.name] : [],
+    );
+  const added = {
+    registry: ["creditRecord"],
+    jurors: ["eligibleAt", "eligibleStakeAt", "syncEligibility", "EligibilityChanged"],
+  } as const;
+  for (const [slot, items] of Object.entries(added)) {
+    const key = slot as keyof typeof added;
+    for (const name of items) {
+      assert.ok(names(protocolAbi[key]).includes(name), `current ${slot} has ${name}`);
+      assert.ok(!names(p2Alpha1Abi[key]).includes(name), `frozen ${slot} lacks ${name}`);
+    }
+  }
+});
+
 test("the receipt reader names a p2-alpha-1 call with the manifest's ABI", async () => {
   const manifest = p2Alpha1();
   const input = encodeFunctionData({

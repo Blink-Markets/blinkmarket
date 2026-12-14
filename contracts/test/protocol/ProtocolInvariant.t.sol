@@ -258,15 +258,31 @@ contract ProtocolHandler is ProtocolScenario {
         require(busd.balanceOf(address(jurors)) >= jurors.rewardsOwed(), "juror rewards insolvent");
     }
 
-    // The per-level eligible stake is the stake of the jurors whose eligibility bit is set, whatever sequence of stakes,
-    // exits, slashes and credit changes produced it.
+    // The per-level eligible stake counts every juror whose credit now meets the level's threshold (a bit is set whenever a
+    // gain, a loss or an import pushes it), and can count more only where credit decayed since the last sync; it is never
+    // above all stake. Whatever sequence of stakes, exits, slashes, credit changes and time produced it.
     function assertEligibleStake() external view {
         for (uint8 level = 1; level < 4; ++level) {
             uint256 sum;
             if (jurors.eligibleAt(j1, level, token.clock())) sum += jurors.stakeAt(j1, token.clock());
             if (jurors.eligibleAt(j2, level, token.clock())) sum += jurors.stakeAt(j2, token.clock());
-            require(jurors.eligibleStakeAt(level, token.clock()) == sum, "eligible stake differs from the flagged stake");
-            require(sum <= jurors.totalStaked(), "eligible stake above all stake");
+            require(jurors.eligibleStakeAt(level, token.clock()) >= sum, "eligible stake below the exactly eligible stake");
+            require(jurors.eligibleStakeAt(level, token.clock()) <= jurors.totalStaked(), "eligible stake above all stake");
+        }
+    }
+
+    // Admission is exact: a juror is eligible at a timepoint exactly when the registry's credit, decayed to it, meets the
+    // level's threshold. At the present that is `creditOf`; the credit record's history makes it so at every timepoint.
+    function assertEligibilityIsTheLiveCredit() external view {
+        for (uint8 level = 1; level < 4; ++level) {
+            require(
+                jurors.eligibleAt(j1, level, token.clock()) == (registry.creditOf(j1, Role.JUROR) >= p.roundCreditThreshold[level]),
+                "j1 eligibility differs from its credit"
+            );
+            require(
+                jurors.eligibleAt(j2, level, token.clock()) == (registry.creditOf(j2, Role.JUROR) >= p.roundCreditThreshold[level]),
+                "j2 eligibility differs from its credit"
+            );
         }
     }
 
@@ -333,7 +349,8 @@ contract ProtocolInvariantTest {
     function invariant_protocolSolvency() public view { handler.assertSolvency(); }
     function invariant_securityBound() public view { require(!handler.securityViolation(), "unsafe successful operation"); }
     function invariant_noInvalidBeforeHardDeadline() public view { handler.assertDeadline(); }
-    function invariant_eligibleStakeIsTheFlaggedStake() public view { handler.assertEligibleStake(); }
+    function invariant_eligibleStakeCoversTheEligibleJurors() public view { handler.assertEligibleStake(); }
+    function invariant_eligibilityIsTheLiveCredit() public view { handler.assertEligibilityIsTheLiveCredit(); }
     function afterInvariant() public { handler.finish(); }
 
     function test_handlerReachesAppealAndRedemption() public {

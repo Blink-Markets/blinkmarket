@@ -15,9 +15,10 @@
 //                or tied, restarts at the same level; an appeal raises the level; at most `maxRounds` levels.
 //   credit gate  Credit itself is not modelled, only its effect on a round (`quorumOnCreditedStake`, O-25). Once the generation
 //                has finalized `phaseInFinalizedMarkets` markets (`host.phasedIn()`), a round of a level with a non-zero
-//                `roundCreditThreshold` admits only the jurors that were eligible at its snapshot (`stakes.eligibleAt`), and its
-//                quorum is quorumBps[level] of the eligible stake at the snapshot, but not below the level-0 quorum of all the
-//                stake (`creditedQuorumWeight`). The threshold is fixed when the round starts. Generation p2-alpha-1 had no gate
+//                `roundCreditThreshold` admits only the jurors whose credit at its snapshot met the threshold, exactly, decay
+//                included (`stakes.eligibleAt`), and its quorum is quorumBps[level] of the eligible stake at the snapshot
+//                (`stakes.eligibleStakeAt`, which can still count a juror whose credit decayed since its last sync: an accepted
+//                overcount), but not below the level-0 quorum of all the stake (`creditedQuorumWeight`). The threshold is fixed when the round starts. Generation p2-alpha-1 had no gate
 //                and took every quorum on all the stake.
 //   appeal       refused unless the new round's commit and reveal phases, and appealSeconds more to settle it, end before
 //                the hard deadline. Generation p2-alpha-1 did not ask for that margin (`reserveAppealSettlement` false).
@@ -193,9 +194,12 @@ export interface ResolutionHost {
 export interface JurorStakes {
   stakeAt(juror: Account, at: bigint): bigint;
   totalStakeAt(at: bigint): bigint;
-  /** The stake of the jurors eligible for rounds of `level` at time `at`: credit met the level's threshold when last synced. */
+  /**
+   * The stake of the jurors eligible for rounds of `level` at time `at`, the quorum base: credit met the level's threshold when
+   * last synced, so it can include a juror whose credit has decayed below it since.
+   */
   eligibleStakeAt(level: number, at: bigint): bigint;
-  /** Whether the juror counted in `eligibleStakeAt(level, at)`. */
+  /** Whether the juror's credit at time `at` met the level's threshold, exactly as the registry's credit then was, decay included. Admits a juror to a round. */
   eligibleAt(juror: Account, level: number, at: bigint): boolean;
   /** What a slash can still take from the juror now. */
   slashableStake(juror: Account): bigint;
@@ -264,7 +268,7 @@ export class SimpleResolutionHost implements ResolutionHost {
 /** Jurors' stakes as checkpoints in time: `stakeAt(j, t)` is the latest checkpoint not after t, as the contract's snapshots are. */
 export class SimpleJurorStakes implements JurorStakes {
   private readonly checkpoints = new Map<Account, { at: bigint; amount: bigint }[]>();
-  private readonly eligibility = new Map<Account, { at: bigint; levels: ReadonlySet<number> }[]>();
+  private readonly eligibility = new Map<Account, { at: bigint; levels: ReadonlySet<number>; counted: ReadonlySet<number> }[]>();
 
   /** Sets the juror's stake from time `at` on; times must not go backwards for one juror. */
   setStake(juror: Account, amount: bigint, at: bigint): void {
@@ -275,26 +279,34 @@ export class SimpleJurorStakes implements JurorStakes {
     else list.push({ at, amount });
     this.checkpoints.set(juror, list);
   }
-  /** Sets the levels the juror is eligible for from time `at` on (credit met their thresholds when last synced). */
-  setEligibility(juror: Account, levels: readonly number[], at: bigint): void {
+  /**
+   * Sets from time `at` on the levels whose threshold the juror's credit meets (`eligibleAt`, what admits it to a round), and
+   * the levels it is counted in for the quorum base (`eligibleStakeAt`), which default to the same. They differ after the
+   * credit decayed below a threshold with no sync since: the juror is still counted but no longer admitted.
+   */
+  setEligibility(juror: Account, levels: readonly number[], at: bigint, counted: readonly number[] = levels): void {
     const list = this.eligibility.get(juror) ?? [];
     const last = list[list.length - 1];
     if (last && at < last.at) throw new RangeError("eligibility checkpoints must not go backwards");
-    if (last && at === last.at) list[list.length - 1] = { at, levels: new Set(levels) };
-    else list.push({ at, levels: new Set(levels) });
+    const checkpoint = { at, levels: new Set(levels), counted: new Set(counted) };
+    if (last && at === last.at) list[list.length - 1] = checkpoint;
+    else list.push(checkpoint);
     this.eligibility.set(juror, list);
   }
-  eligibleAt(juror: Account, level: number, at: bigint): boolean {
-    let levels: ReadonlySet<number> | undefined;
+  private eligibilityAt(juror: Account, at: bigint): { levels: ReadonlySet<number>; counted: ReadonlySet<number> } | undefined {
+    let found: { levels: ReadonlySet<number>; counted: ReadonlySet<number> } | undefined;
     for (const checkpoint of this.eligibility.get(juror) ?? []) {
       if (checkpoint.at > at) break;
-      levels = checkpoint.levels;
+      found = checkpoint;
     }
-    return levels?.has(level) ?? false;
+    return found;
+  }
+  eligibleAt(juror: Account, level: number, at: bigint): boolean {
+    return this.eligibilityAt(juror, at)?.levels.has(level) ?? false;
   }
   eligibleStakeAt(level: number, at: bigint): bigint {
     let total = 0n;
-    for (const juror of this.eligibility.keys()) if (this.eligibleAt(juror, level, at)) total += this.stakeAt(juror, at);
+    for (const juror of this.eligibility.keys()) if (this.eligibilityAt(juror, at)?.counted.has(level)) total += this.stakeAt(juror, at);
     return total;
   }
   stakeAt(juror: Account, at: bigint): bigint {

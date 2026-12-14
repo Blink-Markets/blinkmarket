@@ -24,6 +24,7 @@ export const protocolAbi = {
     "function addresses() view returns ((address registry, address jurors, address markets, address resolution, address collateral, address token, address priceSource, address treasury, address previousRegistry))",
     "function bondFor(address account, uint8 role, uint256 baseBond) view returns (uint256)",
     "function creditOf(address account, uint8 role) view returns (uint256)",
+    "function creditRecord(address account, uint8 role) view returns (uint256 value, uint64 updatedAt)",
     "function hasRole(address account, uint8 role) view returns (bool)",
     "function importCredit()",
     "function isRegistered(address account) view returns (bool)",

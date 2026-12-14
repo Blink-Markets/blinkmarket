@@ -215,6 +215,14 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
         return shift >= MAX_DECAY_SHIFT ? 0 : c.value >> shift;
     }
 
+    /// @dev The stored credit record: `creditOf` is `value >> ((now - updatedAt) / creditHalfLife)`, zero from
+    /// MAX_DECAY_SHIFT halvings on. It changes only when a gain, a loss or an import writes it, which is when the jurors
+    /// contract of this generation is told, so a history of the records is a history of the credit.
+    function creditRecord(address account, Role role) external view returns (uint256 value, uint64 updatedAt) {
+        Credit storage c = _credit[account][role];
+        return (c.value, c.updatedAt);
+    }
+
     function bondFor(address account, Role role, uint256 baseBond) external view returns (uint256) {
         Params storage p = _params;
         uint256 discount = Math.min(creditOf(account, role) * p.creditDiscountStepBps, p.maxCreditDiscountBps);

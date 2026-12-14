@@ -55,6 +55,12 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     uint256 private constant LEVELS = 4;
     uint256 private constant STAKE_BITS = 200;
     uint256 private constant STAKE_MASK = (uint256(1) << STAKE_BITS) - 1;
+    // A credit record packs its value in the low CREDIT_BITS bits and the registry's `updatedAt` above them. A value that
+    // does not fit saturates: every threshold fits in 32 bits, so a saturated value still meets it after the most halvings.
+    uint256 private constant CREDIT_BITS = 160;
+    uint256 private constant CREDIT_MASK = (uint256(1) << CREDIT_BITS) - 1;
+    // The registry zeroes a credit after this many halvings (its MAX_DECAY_SHIFT)
+    uint256 private constant MAX_DECAY_SHIFT = 32;
     uint256 public constant REWARD_STREAM_SECONDS = 7 days;
     uint256 private constant MIN_STREAM_SECONDS = 1 days;
 
@@ -74,7 +80,11 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     // Per level, the stake of the jurors whose mask has the level's bit: the quorum base of a round that admits only
     // credited jurors. Moves with every stake change and every mask change, so it matches the masks at each timestamp.
     Checkpoints.Trace208[LEVELS] private _eligibleStake;
-    uint256 private _thresholdCache; // see _thresholds
+    // Per juror, the registry's JUROR credit record (value and `updatedAt`) written each time the registry pushes a sync:
+    // the record in force at a timepoint is the credit at that timepoint, by the registry's own decay. Written whether or
+    // not the juror has stake, since a juror can stake later.
+    mapping(address => Checkpoints.Trace208) private _credit;
+    uint256 private _thresholdCache; // see _config
     // one aggregate request per juror: a new request restarts the cooldown for the whole pending amount
     mapping(address => Unstake) public pendingUnstake;
     uint256 public totalPending;
@@ -116,7 +126,7 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         if (amount == 0) revert InvalidAmount();
         _settle(msg.sender);
         (uint256 current,) = _unpack(_stake[msg.sender].latest());
-        _setStake(msg.sender, current + amount, _maskFor(msg.sender));
+        _setStake(msg.sender, current + amount, _maskNow(msg.sender));
         token.safeTransferFrom(msg.sender, address(this), amount);
         emit Staked(msg.sender, amount);
     }
@@ -177,20 +187,31 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         return _eligibleStake[level].upperLookupRecent(_key(timepoint));
     }
 
+    /// @dev Whether the juror's credit at `timepoint` met the round credit threshold of `level`, exactly as the registry's
+    /// `creditOf` would have returned it then: its credit record in force at `timepoint`, decayed to `timepoint`. A level
+    /// without a threshold is never eligible (a round of that level admits everyone and does not ask).
     function eligibleAt(address juror, uint8 level, uint256 timepoint) external view returns (bool) {
         if (level >= LEVELS) return false;
-        (, uint256 mask) = _unpack(_stake[juror].upperLookupRecent(_key(timepoint)));
-        return mask >> level & 1 == 1;
+        uint256 config = _configView();
+        uint256 threshold = config >> (level * 32) & type(uint32).max;
+        if (threshold == 0) return false;
+        uint208 record = _credit[juror].upperLookupRecent(_key(timepoint)); // none yet: credit zero, below the threshold
+        return _creditAt(record, timepoint, config >> 192) >= threshold;
     }
 
-    /// @dev Credit changes on its own (it halves every period), so the mask is as fresh as the last sync. A mask that is
-    /// too high (decayed credit) never counts more than all the stake and cannot commit, because a commit also checks
-    /// the credit now; a mask that is too low leaves the juror out of a round, in its quorum base and in its votes.
-    /// A juror with no stake has no mask to keep: `stake` computes it.
+    /// @dev Credit changes on its own (it halves every period), so the mask is as fresh as the last sync; the credit record
+    /// is exact. A mask that is too high (decayed credit) never counts more than all the stake in a quorum and cannot admit
+    /// a juror, because `eligibleAt` reads the credit record; a mask that is too low leaves the juror out of a round, in
+    /// its quorum base and in its votes. The credit record is written even when the juror has no stake (it can stake
+    /// later); the mask only when it has some: `stake` computes it.
     function syncEligibility(address juror) external {
+        (uint256 value, uint256 updatedAt) = registry.creditRecord(juror, Role.JUROR);
+        uint208 record = _packCredit(value, updatedAt);
+        if (_credit[juror].latest() != record) _credit[juror].push(uint48(block.timestamp), record);
         (uint256 amount, uint256 mask) = _unpack(_stake[juror].latest());
         if (amount == 0) return;
-        uint256 fresh = _maskFor(juror);
+        uint256 config = _config();
+        uint256 fresh = _maskFor(config, _creditAt(record, block.timestamp, config >> 192));
         if (fresh != mask) _setStake(juror, amount, fresh);
     }
 
@@ -334,23 +355,47 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     }
 
     /// @dev The levels whose round credit threshold (non-zero) the juror's credit meets now.
-    function _maskFor(address juror) private returns (uint256 mask) {
-        uint256 thresholds = _thresholds();
-        uint256 credit = registry.creditOf(juror, Role.JUROR);
+    function _maskNow(address juror) private returns (uint256) {
+        return _maskFor(_config(), registry.creditOf(juror, Role.JUROR));
+    }
+
+    function _maskFor(uint256 config, uint256 credit) private pure returns (uint256 mask) {
         for (uint256 level; level < LEVELS; ++level) {
-            uint256 threshold = thresholds >> (level * 32) & type(uint32).max;
+            uint256 threshold = config >> (level * 32) & type(uint32).max;
             if (threshold != 0 && credit >= threshold) mask |= uint256(1) << level;
         }
     }
 
-    /// @dev The four round credit thresholds, 32 bits each, as the registry sets them at deployment and never changes.
-    /// Read once and kept: copying the whole parameter set costs more than every other step of a sync.
-    function _thresholds() private returns (uint256 packed) {
+    /// @dev The four round credit thresholds, 32 bits each, and above bit 192 the credit half-life, as the registry sets
+    /// them at deployment and never changes them. Read once and kept: copying the whole parameter set costs more than
+    /// every other step of a sync.
+    function _config() private returns (uint256 packed) {
         packed = _thresholdCache;
         if (packed != 0) return packed;
-        uint32[4] memory t = registry.params().roundCreditThreshold;
-        packed = uint256(1) << 128 | uint256(t[0]) | uint256(t[1]) << 32 | uint256(t[2]) << 64 | uint256(t[3]) << 96;
+        packed = _readConfig();
         _thresholdCache = packed;
+    }
+
+    function _configView() private view returns (uint256 packed) {
+        packed = _thresholdCache;
+        if (packed == 0) packed = _readConfig();
+    }
+
+    function _readConfig() private view returns (uint256 packed) {
+        Params memory p = registry.params();
+        uint32[4] memory t = p.roundCreditThreshold;
+        packed = uint256(1) << 128 | uint256(t[0]) | uint256(t[1]) << 32 | uint256(t[2]) << 64 | uint256(t[3]) << 96
+            | uint256(p.creditHalfLife) << 192;
+    }
+
+    function _packCredit(uint256 value, uint256 updatedAt) private pure returns (uint208) {
+        return SafeCast.toUint208(updatedAt << CREDIT_BITS | Math.min(value, CREDIT_MASK));
+    }
+
+    /// @dev The registry's `creditOf` of a credit record at `at` (not before the record's `updatedAt`).
+    function _creditAt(uint208 record, uint256 at, uint256 halfLife) private pure returns (uint256) {
+        uint256 shift = (at - (uint256(record) >> CREDIT_BITS)) / halfLife;
+        return shift >= MAX_DECAY_SHIFT ? 0 : (uint256(record) & CREDIT_MASK) >> shift;
     }
 
     function _pack(uint256 amount, uint256 mask) private pure returns (uint208) {

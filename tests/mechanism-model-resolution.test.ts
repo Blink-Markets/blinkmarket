@@ -896,6 +896,20 @@ test("a juror that becomes eligible after the round's snapshot is not admitted, 
   assert.equal(f.stakes.eligibleStakeAt(1, round.snapshotAt), 500n);
 });
 
+test("a juror whose credit decayed below the threshold before the snapshot is counted in the quorum base but not admitted, even if it gains credit after", () => {
+  const { f, disputeId } = creditedAppeal(5);
+  const round = f.res.roundOf(disputeId);
+  // juror 7 met the threshold, then its credit decayed below it before the snapshot with no sync: its bit is stale high
+  f.stakes.setEligibility(juror(7), [], 0n, [1, 2, 3]);
+  assert.equal(f.stakes.eligibleStakeAt(1, round.snapshotAt), 600n, "the quorum base overcounts the decayed juror: accepted");
+  // it earns credit after the snapshot: from then on its credit meets the threshold, and the snapshot is unchanged
+  f.stakes.setEligibility(juror(7), [1, 2, 3], round.snapshotAt + 1n);
+  assert.equal(f.stakes.eligibleAt(juror(7), 1, round.snapshotAt), false);
+  expectRevert(() => f.res.commitVote({ disputeId, juror: juror(7), choice: "NO", now: round.commitEnd - 5n }), "InsufficientCredit");
+  // a juror whose credit stayed above the threshold through the snapshot is admitted
+  assert.equal(f.res.commitVote({ disputeId, juror: juror(0), choice: "NO", now: round.commitEnd - 5n }).weight, 100n);
+});
+
 test("before phase-in a level-1 round has no threshold and counts all the stake", () => {
   const f = fixture({}, 20);
   for (let i = 0; i < 5; i++) f.stakes.setEligibility(juror(i), [1, 2, 3], 0n);

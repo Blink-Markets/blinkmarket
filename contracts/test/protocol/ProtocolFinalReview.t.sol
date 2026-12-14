@@ -197,6 +197,91 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         _expectCreditRejection(dispute, j2);
     }
 
+    // Phase-in is reached by four finalized markets, two of them credit markets that j1 and j2 voted in: j2 settles the
+    // first at once, so it earns credit 5 (the level-1 threshold) and then `halfLives` half-lives pass before the next round starts; it settles the
+    // second only after the next level-1 round has opened, so a later gain reaches it while that round is open.
+    // Nothing syncs j2's eligibility in between: its credit decays with its bit still set.
+    function _decayedBeforeTheSnapshot(uint256 halfLives)
+        internal returns (uint256 dispute, uint256 laterCreditDispute)
+    {
+        uint256 first = _create(1); uint256 second = _create(1);
+        uint256 creditMarket = _create(5); uint256 laterCreditMarket = _create(5);
+        _open(first); _open(second); _open(creditMarket); _open(laterCreditMarket);
+        vm.warp(markets.getMarket(first).closeAt);
+        _proposeNow(first); _proposeNow(second); _proposeNow(creditMarket); _proposeNow(laterCreditMarket);
+        vm.prank(challenger); uint256 creditDispute = resolution.challengeResult(creditMarket, EVIDENCE);
+        vm.prank(challenger); laterCreditDispute = resolution.challengeResult(laterCreditMarket, EVIDENCE);
+        _commit(creditDispute, j1, 0); _commit(creditDispute, j2, 0);
+        _commit(laterCreditDispute, j1, 0); _commit(laterCreditDispute, j2, 0);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(creditDispute);
+        vm.warp(r.commitEnd);
+        vm.prank(j1); resolution.revealVote(creditDispute, 0, EVIDENCE);
+        vm.prank(j2); resolution.revealVote(creditDispute, 0, EVIDENCE);
+        vm.prank(j1); resolution.revealVote(laterCreditDispute, 0, EVIDENCE);
+        vm.prank(j2); resolution.revealVote(laterCreditDispute, 0, EVIDENCE);
+        vm.warp(r.revealEnd);
+        vm.prank(keeper); resolution.settleRound(creditDispute);
+        vm.prank(keeper); resolution.settleRound(laterCreditDispute);
+        _finalize(creditDispute); _finalize(laterCreditDispute);
+        resolution.finalizeUnchallenged(first); resolution.finalizeUnchallenged(second);
+        eq(markets.finalizedCount(), 4);
+        resolution.settleVote(creditDispute, 0, j2);
+        eq(registry.creditOf(j2, Role.JUROR), p.roundCreditThreshold[1]);
+        require(jurors.eligibleAt(j2, 1, token.clock()), "eligible with credit 5");
+        vm.warp(token.clock() + halfLives * p.creditHalfLife);
+        vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 20e6); // two lost disputes slashed the role
+        uint256 target = _create(20);
+        _open(target);
+        vm.warp(markets.getMarket(target).closeAt);
+        _proposeNow(target);
+        vm.prank(challenger); dispute = resolution.challengeResult(target, EVIDENCE);
+        _round(dispute, 1, 1);
+        vm.prank(proposer); resolution.appeal(dispute);
+    }
+
+    function test_creditThatDecayedBelowTheThresholdBeforeTheSnapshotDoesNotAdmit() public {
+        (uint256 dispute, uint256 laterCreditDispute) = _decayedBeforeTheSnapshot(1);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        eq(r.level, 1); eq(r.creditThreshold, p.roundCreditThreshold[1]);
+        eq(registry.creditOf(j2, Role.JUROR), 2); // 5 halved once
+        require(!jurors.eligibleAt(j2, 1, r.snapshotAt), "credit 2 at the snapshot is below 5");
+        eq(jurors.eligibleStakeAt(1, r.snapshotAt), 490e18); // the quorum base keeps the stale bit: accepted overcount
+        // a gain from another dispute after the snapshot lifts the credit over the threshold now, but not at the snapshot
+        resolution.settleVote(laterCreditDispute, 0, j2);
+        require(registry.creditOf(j2, Role.JUROR) >= p.roundCreditThreshold[1], "the credit meets the threshold now");
+        require(token.clock() > r.snapshotAt && !jurors.eligibleAt(j2, 1, r.snapshotAt), "still not at the snapshot");
+        _expectCreditRejection(dispute, j2);
+    }
+
+    function test_creditAboveTheThresholdThroughTheSnapshotStillAdmits() public {
+        (uint256 dispute,) = _decayedBeforeTheSnapshot(0);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        require(registry.creditOf(j2, Role.JUROR) >= p.roundCreditThreshold[1], "no decay");
+        require(jurors.eligibleAt(j2, 1, r.snapshotAt), "eligible at the snapshot");
+        _commit(dispute, j2, 0);
+    }
+
+    function test_decayAcrossHalfLivesMatchesTheLiveCreditAtEveryStep() public {
+        (, uint256 laterCreditDispute) = _decayedBeforeTheSnapshot(0);
+        (, uint64 earnedAt) = registry.creditRecord(j2, Role.JUROR);
+        for (uint256 step; step < 6; ++step) {
+            for (uint8 level = 1; level < 4; ++level) {
+                bool live = registry.creditOf(j2, Role.JUROR) >= p.roundCreditThreshold[level];
+                require(jurors.eligibleAt(j2, level, token.clock()) == live, "eligibleAt follows the live credit");
+            }
+            vm.warp(token.clock() + p.creditHalfLife / 2 + 1);
+        }
+        // the credit was 5, then 2, then 1, then 0; a gain after all that writes a new record
+        require(!jurors.eligibleAt(j2, 1, token.clock()), "decayed away");
+        resolution.settleVote(laterCreditDispute, 0, j2);
+        require(jurors.eligibleAt(j2, 1, token.clock()), "regained");
+        // the history before the gain is unchanged, to the second: 5 until a half-life after it was earned, then 2
+        require(jurors.eligibleAt(j2, 1, earnedAt), "eligible when earned");
+        require(jurors.eligibleAt(j2, 1, earnedAt + p.creditHalfLife - 1), "not yet halved");
+        require(!jurors.eligibleAt(j2, 1, earnedAt + p.creditHalfLife), "halved");
+        require(!jurors.eligibleAt(j2, 1, earnedAt + 2 * p.creditHalfLife), "halved twice");
+    }
+
     // A third juror whose stake no credit backs: it makes uncredited stake large next to the credited stake.
     function _stakeWhale(uint256 claims) internal returns (address whale) {
         whale = actor("lifecycle juror 3");
