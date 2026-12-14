@@ -1209,3 +1209,85 @@ test("a past reference does not keep a later draft from createMarket", async () 
   assert.equal(events(agent, "reference_past").length, 2, "the past intent is still reported on the next tick");
   assert.equal(events(agent, "reference_past")[1]?.key, "past");
 });
+
+/** A saved unresolved creation whose spec carries `reference`. Nonce 5 is unused after `startNonce`. */
+const seedReferencedAttempt = (agent: FakeAgent, chain: FakeLogChain, reference: { block?: string; time?: number }) => {
+  const spec = { class: "B", title: "Will it rain?", reference };
+  const text = JSON.stringify(spec);
+  const closeAt = timestampOf(chain.head) + 100_000;
+  const intent = {
+    key: DRAFT.key,
+    specHash: keccak256(new TextEncoder().encode(text)),
+    spec: text,
+    closeInSeconds: DRAFT.closeInSeconds,
+    maxPairs: DRAFT.maxPairs,
+    attempt: {
+      nonce: 5,
+      closeAt: String(closeAt),
+      proposalDeadline: String(closeAt + 120),
+      hardDeadline: String(closeAt + 1000),
+      maxPairs: "2",
+    },
+  };
+  agent.ctx.state.data.intents = { "draft:q1": intent };
+  return intent;
+};
+
+/** Reads of the latest block: that is the head the past check uses. */
+const watchLatest = (chain: FakeLogChain) => {
+  const reads: string[] = [];
+  const getBlock = chain.getBlock.bind(chain);
+  chain.getBlock = (query: { blockNumber?: bigint; blockTag?: string } = {}) => {
+    if (query.blockNumber === undefined) reads.push(query.blockTag ?? "latest");
+    return getBlock(query);
+  };
+  return reads;
+};
+
+const createMarketCalls = (chain: FakeLogChain) => chain.calls.filter((call) => call.endsWith(":createMarket"));
+
+test("a saved createMarket attempt with a past reference logs reference_past and sends nothing", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const reference = { block: String(chain.head), time: timestampOf(chain.head) };
+  const before = structuredClone(seedReferencedAttempt(agent, chain, reference));
+  await creator(agent.ctx);
+  assert.deepEqual(createMarketCalls(chain), [], "a past saved attempt must not estimate or broadcast createMarket");
+  const logged = events(agent, "reference_past");
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0]?.code, "REFERENCE_IN_THE_PAST");
+  assert.equal(logged[0]?.key, "q1");
+  assert.deepEqual(agent.ctx.state.data.intents?.["draft:q1"], before, "the intent, nonce and attempt stay");
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"] ?? [], []);
+});
+
+test("a saved createMarket attempt whose market is already in the event scan returns exists and skips the past check", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const reference = { block: String(chain.head), time: timestampOf(chain.head) };
+  const intent = seedReferencedAttempt(agent, chain, reference);
+  chain.add(chain.head - 10, MARKETS, "MarketCreated", { marketId: 3n, creator: ME, specHash: intent.specHash });
+  const latest = watchLatest(chain);
+  await creator(agent.ctx);
+  assert.deepEqual(events(agent, "market_exists").map((line) => line.specHash), [intent.specHash]);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["q1"]);
+  assert.equal(events(agent, "reference_past").length, 0);
+  assert.deepEqual(latest, [], "the past check reads the latest block, and this tick does not");
+  assert.deepEqual(createMarketCalls(chain), []);
+});
+
+test("a saved createMarket attempt with a reference one past the head is sent again", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const reference = { block: String(chain.head + 1), time: timestampOf(chain.head) + 1 };
+  seedReferencedAttempt(agent, chain, reference);
+  await creator(agent.ctx);
+  assert.equal(events(agent, "reference_past").length, 0);
+  assert.equal(chain.callsOf("estimateContractGas:createMarket"), 1);
+  assert.deepEqual(createsOf(agent), ["createMarket:5"]);
+  assert.equal(savedAttempt(agent)?.nonce, 5, "the resend keeps the saved nonce");
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"] ?? [], []);
+});
