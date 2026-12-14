@@ -305,6 +305,11 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
     // Phase-in is reached, j2 earned credit 5 (the level-1 threshold) at a settlement and j1 has none, then a result
     // dispute is appealed: the returned dispute is at its first round of level 1.
     function _creditedLevelOneRound() internal returns (uint256 dispute) {
+        return _creditedLevelOneRound(false);
+    }
+
+    // With `bothCredited`, j1 settles its vote in the credit dispute too, so both jurors hold the level-1 credit.
+    function _creditedLevelOneRound(bool bothCredited) internal returns (uint256 dispute) {
         uint256 first = _create(1); uint256 second = _create(1); uint256 creditMarket = _create(5);
         uint256 target = _create(20);
         _open(first); _open(second); _open(creditMarket); _open(target);
@@ -316,6 +321,10 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         eq(markets.finalizedCount(), 3);
         resolution.settleVote(creditDispute, 0, j2); // the credit reaches the jurors contract at once, with no manual sync
         eq(registry.creditOf(j2, Role.JUROR), p.roundCreditThreshold[1]);
+        if (bothCredited) {
+            resolution.settleVote(creditDispute, 0, j1);
+            eq(registry.creditOf(j1, Role.JUROR), p.roundCreditThreshold[1]);
+        }
         vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10e6);
         _proposeNow(target);
         vm.prank(challenger); dispute = resolution.challengeResult(target, EVIDENCE);
@@ -439,6 +448,25 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         vm.prank(j1); jurors.stake(1e18); // the block that started the round
         jurors.syncEligibility(j2);
         eq(jurors.totalStakeAt(r.snapshotAt), total); eq(jurors.eligibleStakeAt(1, r.snapshotAt), eligible);
+    }
+
+    // The level-0 floor of a gated round: j1 (510) and j2 (490) are both credited, so the eligible stake is 1000 of 3000 and
+    // clears the floor (600), and the gate stays. The level-1 share alone is 30% of 1000 = 300. j2 reveals alone with 490,
+    // above 300 but below the floor of 600 (20% of all the stake), so the round restarts: the quorum is the larger of the two.
+    function test_aGatedRoundNeedsTheLevelZeroFloorOfAllTheStake() public {
+        _stakeWhale(2); // 2000 uncredited: 3000 in all
+        uint256 dispute = _creditedLevelOneRound(true);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        eq(r.creditThreshold, p.roundCreditThreshold[1]); // the gate is kept
+        eq(jurors.eligibleStakeAt(1, r.snapshotAt), 1000e18); eq(jurors.totalStakeAt(r.snapshotAt), 3000e18);
+        uint256 floor = jurors.totalStakeAt(r.snapshotAt) * p.quorumBps[0] / 10_000;
+        uint256 levelShare = jurors.eligibleStakeAt(1, r.snapshotAt) * p.quorumBps[1] / 10_000;
+        require(510e18 < floor && 490e18 < floor && 1000e18 >= floor, "each below the floor, together at or above it");
+        require(490e18 >= levelShare && 490e18 < floor, "the weight meets the level share only");
+        _commitRevealSettle(dispute, j2, 0);
+        (IBlinkResolution.Dispute memory d, IBlinkResolution.Round memory after_) = resolution.getDispute(dispute);
+        eq(d.currentRound, 2); eq(d.appealRound, 1); // restarted: a new round is open and the quorum was not met
+        require(!after_.settled && after_.level == 1, "a fresh level-1 round");
     }
 
     function test_roundWithoutAThresholdKeepsAllStakeInItsQuorum() public {
