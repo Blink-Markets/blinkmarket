@@ -15,7 +15,7 @@
 //                or tied, restarts at the same level; an appeal raises the level; at most `maxRounds` levels.
 //   credit gate  Credit itself is not modelled, only its effect on a round (`quorumOnCreditedStake`, O-25). Once the generation
 //                has finalized `phaseInFinalizedMarkets` markets (`host.phasedIn()`), a round of a level with a non-zero
-//                `roundCreditThreshold` admits only the jurors whose credit at its snapshot met the threshold, exactly, decay
+//                `roundCreditThreshold` admits only the jurors whose credit met the threshold at its snapshot and when they commit, exactly, decay
 //                included (`stakes.eligibleAt`), and its quorum is quorumBps[level] of the eligible stake at the snapshot
 //                (`stakes.eligibleStakeAt`, which can still count a juror whose credit decayed since its last sync: an accepted
 //                overcount), but not below the level-0 quorum of all the stake (`creditedQuorumWeight`). The threshold is fixed when the round starts. Generation p2-alpha-1 had no gate
@@ -592,7 +592,8 @@ export class StylisedResolution {
     if (juror === terms.creator || juror === proposal?.proposer || juror === d.challenger || d.appellants.has(juror)) throw new ResolutionRevert("ConflictedJuror");
     if (this.host.hasPosition(d.marketId, juror)) throw new ResolutionRevert("ConflictedJuror");
     if (this.host.hasStake(d.marketId, juror)) throw new ResolutionRevert("ConflictedJuror", "rule 12: a forecast or escrow on the question");
-    if (r.creditThreshold !== 0n && !this.stakes.eligibleAt(juror, Number(r.level), r.snapshotAt)) throw new ResolutionRevert("InsufficientCredit");
+    // a credited round admits a juror on its credit at the snapshot and on its live credit when it commits, as `BlinkResolution.commitVote` does
+    if (r.creditThreshold !== 0n && !(this.stakes.eligibleAt(juror, Number(r.level), r.snapshotAt) && this.stakes.eligibleAt(juror, Number(r.level), now))) throw new ResolutionRevert("InsufficientCredit");
     if (r.votes.has(juror)) throw new ResolutionRevert("InvalidVote");
     const staked = this.stakes.stakeAt(juror, r.snapshotAt);
     const slashable = this.stakes.slashableStake(juror);

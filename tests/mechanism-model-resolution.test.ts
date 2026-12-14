@@ -910,6 +910,23 @@ test("a juror whose credit decayed below the threshold before the snapshot is co
   assert.equal(f.res.commitVote({ disputeId, juror: juror(0), choice: "NO", now: round.commitEnd - 5n }).weight, 100n);
 });
 
+test("a juror eligible at the snapshot whose credit dropped below the threshold before it commits is not admitted, and the round restarts without its weight", () => {
+  const { f, disputeId } = creditedAppeal(5);
+  const round = f.res.roundOf(disputeId);
+  const commitAt = round.commitEnd - 5n;
+  // juror 0 was eligible at the snapshot; its credit drops below the threshold after it with no sync, so it stays in the quorum base
+  f.stakes.setEligibility(juror(0), [], round.snapshotAt + 1n, [1, 2, 3]);
+  assert.equal(f.stakes.eligibleAt(juror(0), 1, round.snapshotAt), true);
+  assert.equal(f.stakes.eligibleAt(juror(0), 1, commitAt), false);
+  assert.equal(f.stakes.eligibleStakeAt(1, commitAt), 500n, "the quorum base still counts it: the floor, 400, is the quorum");
+  expectRevert(() => f.res.commitVote({ disputeId, juror: juror(0), choice: "NO", now: commitAt }), "InsufficientCredit");
+  // without its 100 the three other eligible jurors weigh 300, below the quorum of 400
+  const end = vote(f, disputeId, [[1, "NO"], [2, "NO"], [3, "NO"]]);
+  const settled = f.res.settleRound({ disputeId, now: end });
+  assert.equal(settled.quorumMet, false);
+  assert.equal(settled.restarted, true);
+});
+
 test("before phase-in a level-1 round has no threshold and counts all the stake", () => {
   const f = fixture({}, 20);
   for (let i = 0; i < 5; i++) f.stakes.setEligibility(juror(i), [1, 2, 3], 0n);
