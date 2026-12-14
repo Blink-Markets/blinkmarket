@@ -19,6 +19,21 @@ export const MAX_SUBJECTS_PER_FAMILY = 100;
 const FAMILY_TIMEOUT_MS = 3000;
 /** A FINAL market whose fees are still undistributed after this long is reported (informational). */
 const FEES_UNDISTRIBUTED_AFTER_SECONDS = 86_400;
+/**
+ * deadline_far opens when remaining time to hardDeadline exceeds the class bound.
+ * 30, 60 and 90 days. Constants, with no environment variable. Equality stays quiet.
+ */
+export const DEADLINE_FAR_BOUND_SECONDS = {
+  A: 2_592_000,
+  B: 5_184_000,
+  C: 7_776_000,
+} as const;
+/** A manifest duration, in whole seconds, or null when it is missing or not a non-negative integer. */
+const nonNegativeInteger = (value: unknown): number | null => {
+  if (typeof value !== "string" || !/^[0-9]+$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+};
 const PRUNE_BATCH = 100;
 const code = /^[A-Z0-9_]{1,64}$/;
 const jobType = /^[a-z][a-z0-9_.]{0,63}$/;
@@ -184,6 +199,91 @@ export function postgresAlertEvaluateStore(
         truncated: rows.length > MAX_SUBJECTS_PER_FAMILY,
       };
     },
+    // Remaining time to hardDeadline is past the class bound. The clock is the chain
+    // cursor, not blink.now(). FINAL and CANCELLED stay quiet. Unknown while the cursor
+    // is gated or missing. A bad class or hardDeadline skips that market.
+    async deadlineFar(
+      db: Pool,
+      deploymentId: string,
+    ): Promise<FamilyResult | null> {
+      if (!(await cursorReadable(db, deploymentId))) return null;
+      const { A, B, C } = DEADLINE_FAR_BOUND_SECONDS;
+      const { rows } = await db.query<{ id: string }>(
+        `SELECT m.key AS id FROM protocol.markets m
+         JOIN chain.cursors c ON c.deployment_id=m.deployment_id
+         WHERE m.deployment_id=$1
+           AND COALESCE(m.data->>'state','') NOT IN ('FINAL','CANCELLED')
+           AND m.data->>'class' IN ('A','B','C')
+           AND COALESCE(m.data->>'hardDeadline','') ~ '^[0-9]+$'
+           AND (m.data->>'hardDeadline')::numeric - c.block_timestamp::numeric > CASE m.data->>'class'
+             WHEN 'A' THEN ${A}
+             WHEN 'B' THEN ${B}
+             WHEN 'C' THEN ${C}
+           END
+         ORDER BY m.key::numeric LIMIT ${MAX_SUBJECTS_PER_FAMILY + 1}`,
+        [deploymentId],
+      );
+      return {
+        observations: rows.slice(0, MAX_SUBJECTS_PER_FAMILY).map((row) => ({
+          family: "deadline_far",
+          subject: "market:" + row.id,
+          reason: "DEADLINE_FAR",
+        })),
+        truncated: rows.length > MAX_SUBJECTS_PER_FAMILY,
+      };
+    },
+    // An unsettled dispute with a restarted round, inside the manifest's
+    // commit + reveal + appeal window. Equality opens. A missing or invalid
+    // parameter makes the family unknown; there is no fallback window.
+    async roundRestartedNearDeadline(
+      db: Pool,
+      deploymentId: string,
+    ): Promise<FamilyResult | null> {
+      if (!(await cursorReadable(db, deploymentId))) return null;
+      const params = await db.query<{
+        commit: string | null;
+        reveal: string | null;
+        appeal: string | null;
+      }>(
+        `SELECT manifest->'params'->>'commitSeconds' AS commit,
+                manifest->'params'->>'revealSeconds' AS reveal,
+                manifest->'params'->>'appealSeconds' AS appeal
+         FROM markets.protocol_deployments WHERE deployment_id=$1`,
+        [deploymentId],
+      );
+      const commit = nonNegativeInteger(params.rows[0]?.commit);
+      const reveal = nonNegativeInteger(params.rows[0]?.reveal);
+      const appeal = nonNegativeInteger(params.rows[0]?.appeal);
+      if (commit === null || reveal === null || appeal === null) return null;
+      const windowSeconds = commit + reveal + appeal;
+      if (!Number.isSafeInteger(windowSeconds)) return null;
+      const { rows } = await db.query<{ id: string }>(
+        `SELECT d.key AS id FROM protocol.disputes d
+         JOIN protocol.markets m ON m.deployment_id=d.deployment_id AND m.key=d.data->>'marketId'
+         JOIN chain.cursors c ON c.deployment_id=d.deployment_id
+         WHERE d.deployment_id=$1
+           AND NOT COALESCE((d.data->>'settled')::boolean, false)
+           AND COALESCE(m.data->>'state','') NOT IN ('FINAL','CANCELLED')
+           AND COALESCE(m.data->>'hardDeadline','') ~ '^[0-9]+$'
+           AND (m.data->>'hardDeadline')::numeric - c.block_timestamp::numeric <= $2
+           AND EXISTS (
+             SELECT 1 FROM protocol.rounds r
+             WHERE r.deployment_id=d.deployment_id
+               AND r.data->>'disputeId'=d.key
+               AND COALESCE((r.data->>'restarted')::boolean, false)
+           )
+         ORDER BY d.key::numeric LIMIT ${MAX_SUBJECTS_PER_FAMILY + 1}`,
+        [deploymentId, windowSeconds],
+      );
+      return {
+        observations: rows.slice(0, MAX_SUBJECTS_PER_FAMILY).map((row) => ({
+          family: "round_restarted_near_deadline",
+          subject: "dispute:" + row.id,
+          reason: "ROUND_RESTARTED_NEAR_DEADLINE",
+        })),
+        truncated: rows.length > MAX_SUBJECTS_PER_FAMILY,
+      };
+    },
     // Jobs that went DEAD in the last 24 hours (finished_at: set by the queue when it dead-letters
     // a job). A job left DEAD forever must not hold the episode open, so the window decides.
     async jobsDead(db: Pool): Promise<FamilyResult> {
@@ -290,6 +390,10 @@ export function postgresAlertEvaluateStore(
       await attempt("indexer_lag", (db) => families.indexerLag(db, scope));
       await attempt("fees_undistributed", (db) =>
         families.feesUndistributed(db, scope),
+      );
+      await attempt("deadline_far", (db) => families.deadlineFar(db, scope));
+      await attempt("round_restarted_near_deadline", (db) =>
+        families.roundRestartedNearDeadline(db, scope),
       );
       return result;
     },

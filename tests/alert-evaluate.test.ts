@@ -1073,7 +1073,7 @@ test("deadline_far alerts past the class bound and stays quiet on the bound", as
     await w.run();
     const open = await w.alerts("deadline_far");
     assert.deepEqual(
-      open.map((a) => [a.subject, a.reason, a.state, a.family]),
+      open.map((a) => [a.subject, a.reason, a.state, a.family]).sort(),
       [
         ["market:3", "DEADLINE_FAR", "OPEN", "deadline_far"],
         ["market:5", "DEADLINE_FAR", "OPEN", "deadline_far"],
@@ -1083,10 +1083,21 @@ test("deadline_far alerts past the class bound and stays quiet on the bound", as
     for (const alert of open) {
       assert.equal(alertPayload(randomUUID(), "alert.deadline_far", alert).severity, undefined);
     }
-    // Moving the business clock leaves block_timestamp, and the bound, where they were.
+    // A class-A bound of business time. The cursor stays put, so the bound does not flip.
+    // The jump is past the re-alert interval, which heartbeats STILL_OPEN and does not clear.
     await w.clock(A);
+    const cursor = await w.t.pool.query(
+      "SELECT block_timestamp::text AS t FROM chain.cursors WHERE deployment_id=$1",
+      [DEPLOYMENT],
+    );
+    assert.equal(Number(cursor.rows[0].t), T);
     await w.run();
-    assert.deepEqual(states(await w.alerts("deadline_far")), ["OPEN", "OPEN", "OPEN"]);
+    const shifted = await w.alerts("deadline_far");
+    assert.deepEqual(
+      [...new Set(shifted.map((a) => a.subject))].sort(),
+      ["market:3", "market:5", "market:7"],
+    );
+    assert.ok(shifted.every((a) => a.state === "OPEN" || a.state === "STILL_OPEN"));
   } finally {
     await w.close();
   }
@@ -1169,7 +1180,7 @@ test("round_restarted_near_deadline follows the inserted manifest, one second ei
     await w.run();
     const open = await w.alerts("round_restarted_near_deadline");
     assert.deepEqual(
-      open.map((a) => [a.subject, a.reason, a.state, a.family]),
+      open.map((a) => [a.subject, a.reason, a.state, a.family]).sort(),
       [
         ["dispute:1", "ROUND_RESTARTED_NEAR_DEADLINE", "OPEN", "round_restarted_near_deadline"],
         ["dispute:3", "ROUND_RESTARTED_NEAR_DEADLINE", "OPEN", "round_restarted_near_deadline"],

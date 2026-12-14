@@ -537,10 +537,13 @@ test(
         await tick();
         await tick();
         const opened = await delivered();
-        assert.deepEqual(opened.map(sign), [
-          "alert.round_restarted_near_deadline|OPEN|dispute:2",
-          "alert.round_restarted_near_deadline|OPEN|dispute:3",
-        ]);
+        assert.deepEqual(
+          opened.map(sign).sort(),
+          [
+            "alert.round_restarted_near_deadline|OPEN|dispute:2",
+            "alert.round_restarted_near_deadline|OPEN|dispute:3",
+          ].sort(),
+        );
         for (const alert of opened) {
           assert.equal(alert.severity, undefined);
           assert.equal(alert.reason, "ROUND_RESTARTED_NEAR_DEADLINE");
