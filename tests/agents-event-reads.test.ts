@@ -614,6 +614,26 @@ const land = (chain: FakeLogChain, control: CreatorControl, nonce: number) => {
   control.pool = undefined;
 };
 const createsOf = (agent: { sent: string[] }) => agent.sent.filter((w) => w.startsWith("createMarket:"));
+const quietCreate = (): CreatorControl => ({
+  create: () => {},
+  receipt: () => ({ status: "success", logs: [], transactionHash: ("0x" + "ee".repeat(32)) as Hex }),
+});
+const referenceQuestion = (key: string, reference: { block?: string; time?: number }) => ({
+  key,
+  spec: { class: "B", title: "Will it rain?", reference },
+  closeInSeconds: 60,
+  maxPairs: 2,
+});
+const watchUploads = (agent: FakeAgent) => {
+  const uploads: Uint8Array[] = [];
+  Object.assign(agent.ctx.client as object, {
+    uploadContent: async (bytes: Uint8Array) => {
+      uploads.push(bytes);
+      return { hash: "0x" + "ee".repeat(32) };
+    },
+  });
+  return uploads;
+};
 
 test("a creation whose receipt times out and lands later is not sent twice: the saved nonce is sent again, and the market is found", async () => {
   const chain = new FakeLogChain();
@@ -1138,4 +1158,54 @@ test("the votes of a dispute are read from the juror's own round when no earlier
   for (let i = 0; i < 4; i++) await juror(agent.ctx);
   const voteReads = chain.reads.filter((r) => r.eventName === "VoteCommitted" && r.args?.disputeId === 7n);
   assert.equal(Math.min(...voteReads.map((r) => r.fromBlock)), levelStart);
+});
+
+test("a reference equal to the head is refused before createMarket", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  const reference = { block: String(chain.head), time: timestampOf(chain.head) };
+  Object.assign(agent.ctx as object, { model: { questions: async () => [referenceQuestion("equal", reference)] } });
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), []);
+  assert.equal(uploads.length, 0);
+  const logged = events(agent, "reference_past");
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0]?.code, "REFERENCE_IN_THE_PAST");
+});
+
+test("a reference one past the head reaches createMarket", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  const reference = { block: String(chain.head + 1), time: timestampOf(chain.head) + 1 };
+  Object.assign(agent.ctx as object, { model: { questions: async () => [referenceQuestion("next", reference)] } });
+  await creator(agent.ctx);
+  assert.equal(createsOf(agent).length, 1);
+  assert.equal(uploads.length, 1);
+  assert.equal(events(agent, "reference_past").length, 0);
+});
+
+test("a past reference does not keep a later draft from createMarket", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  const past = referenceQuestion("past", { block: String(chain.head), time: timestampOf(chain.head) });
+  const future = referenceQuestion("future", {
+    block: String(chain.head + 1),
+    time: timestampOf(chain.head) + 1,
+  });
+  Object.assign(agent.ctx as object, { model: { questions: async () => [past, future] } });
+  await creator(agent.ctx);
+  assert.equal(createsOf(agent).length, 1);
+  assert.equal(uploads.length, 1);
+  assert.equal(events(agent, "reference_past").length, 1);
+  assert.equal(events(agent, "reference_past")[0]?.key, "past");
+  await creator(agent.ctx);
+  assert.equal(createsOf(agent).length, 1, "the later draft is not created again");
+  assert.equal(events(agent, "reference_past").length, 2, "the past intent is still reported on the next tick");
+  assert.equal(events(agent, "reference_past")[1]?.key, "past");
 });
