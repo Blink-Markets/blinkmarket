@@ -295,7 +295,15 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         r.revealEnd = r.commitEnd + p.revealSeconds;
         r.appealEnd = r.revealEnd + p.appealSeconds;
         r.level = d.appealRound;
-        r.creditThreshold = markets.finalizedCount() >= p.phaseInFinalizedMarkets ? p.roundCreditThreshold[r.level] : 0;
+        uint32 threshold = markets.finalizedCount() >= p.phaseInFinalizedMarkets ? p.roundCreditThreshold[r.level] : 0;
+        // The snapshot is a second before this block, so the stake it reads is final. Committed weight cannot exceed the
+        // eligible stake: when that is below the level-0 quorum of all the stake, a credited round could never decide, so
+        // it runs without the gate instead (O-25).
+        if (
+            threshold != 0
+                && jurors.eligibleStakeAt(r.level, r.snapshotAt) * BPS < jurors.totalStakeAt(r.snapshotAt) * p.quorumBps[0]
+        ) threshold = 0;
+        r.creditThreshold = threshold;
     }
 
     function _activeDispute(uint256 disputeId) internal view returns (Dispute storage d) {

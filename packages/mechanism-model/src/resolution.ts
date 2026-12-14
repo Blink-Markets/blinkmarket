@@ -18,8 +18,10 @@
 //                `roundCreditThreshold` admits only the jurors whose credit met the threshold at its snapshot and when they commit, exactly, decay
 //                included (`stakes.eligibleAt`), and its quorum is quorumBps[level] of the eligible stake at the snapshot
 //                (`stakes.eligibleStakeAt`, which can still count a juror whose credit decayed since its last sync: an accepted
-//                overcount), but not below the level-0 quorum of all the stake (`creditedQuorumWeight`). The threshold is fixed when the round starts. Generation p2-alpha-1 had no gate
-//                and took every quorum on all the stake.
+//                overcount), but not below the level-0 quorum of all the stake (`creditedQuorumWeight`). The threshold is fixed when the round starts.
+//                When the eligible stake at the snapshot is below the level-0 quorum of all the stake (eligible x 10,000 < total x quorumBps[0]), a
+//                credited round could never reach its quorum, so it starts with no threshold instead: every juror may commit and its quorum is
+//                quorumBps[level] of all the stake (R-1, O-25). Generation p2-alpha-1 had no gate and took every quorum on all the stake.
 //   appeal       refused unless the new round's commit and reveal phases, and appealSeconds more to settle it, end before
 //                the hard deadline. Generation p2-alpha-1 did not ask for that margin (`reserveAppealSettlement` false).
 //   commit       refused when the round's reveal phase would end after the hard deadline, which a late restart can cause:
@@ -851,14 +853,18 @@ export class StylisedResolution {
   private newRound(now: bigint, level: bigint): Round {
     const commitEnd = now + this.params.commitSeconds;
     const revealEnd = commitEnd + this.params.revealSeconds;
-    const gated = this.params.quorumOnCreditedStake && (this.host.phasedIn?.() ?? false);
+    const snapshotAt = now - 1n;
+    let creditThreshold = this.params.quorumOnCreditedStake && (this.host.phasedIn?.() ?? false) ? (this.params.roundCreditThreshold[Number(level)] ?? 0n) : 0n;
+    // R-1: committed weight cannot exceed the eligible stake, so when that is below the level-0 quorum of all the stake a credited round
+    // could never decide. It runs without the gate instead (`BlinkResolution._startRound`).
+    if (creditThreshold !== 0n && this.stakes.eligibleStakeAt(Number(level), snapshotAt) * BPS < this.stakes.totalStakeAt(snapshotAt) * (this.params.quorumBps[0] ?? 0n)) creditThreshold = 0n;
     return {
-      snapshotAt: now - 1n,
+      snapshotAt,
       commitEnd,
       revealEnd,
       appealEnd: revealEnd + this.params.appealSeconds,
       level,
-      creditThreshold: gated ? (this.params.roundCreditThreshold[Number(level)] ?? 0n) : 0n,
+      creditThreshold,
       committedWeight: 0n,
       revealedWeight: [0n, 0n],
       committers: 0n,

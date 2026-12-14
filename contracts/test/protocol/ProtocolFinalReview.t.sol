@@ -144,13 +144,18 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
     }
 
     function test_phaseInCrossingDuringAppealKeepsFrozenGate() public {
-        uint256 first = _create(1); uint256 second = _create(1); uint256 third = _create(1);
+        uint256 first = _create(5); uint256 second = _create(1); uint256 third = _create(1);
         uint256 target = _create(20); uint256 later = _create(20);
         _open(first); _open(second); _open(third); _open(target); _open(later);
         vm.warp(markets.getMarket(first).closeAt);
         _proposeNow(first); _proposeNow(second); _proposeNow(third);
+        // j1 earns credit 5 on a disputed market, so the credited stake (510 of 1000) keeps a later round's gate.
+        vm.prank(challenger); uint256 firstDispute = resolution.challengeResult(first, EVIDENCE);
+        _round(firstDispute, 0, 0); _finalize(firstDispute);
+        resolution.settleVote(firstDispute, 0, j1);
+        vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10e6);
         vm.warp(token.clock() + p.resultChallengeWindow[0]);
-        resolution.finalizeUnchallenged(first); resolution.finalizeUnchallenged(second);
+        resolution.finalizeUnchallenged(second);
         eq(markets.finalizedCount(), 2);
         _proposeNow(target);
         vm.prank(challenger); uint256 dispute = resolution.challengeResult(target, EVIDENCE);
@@ -184,6 +189,9 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         _round(creditDispute, 0, 0); _finalize(creditDispute);
         resolution.finalizeUnchallenged(first); resolution.finalizeUnchallenged(second);
         eq(markets.finalizedCount(), 3);
+        // j1 earns its credit before the round starts, so the credited stake (510 of 1000) keeps the gate; j2 earns its
+        // credit only after the round's snapshot.
+        resolution.settleVote(creditDispute, 0, j1);
         vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10e6);
         _proposeNow(target);
         vm.prank(challenger); uint256 dispute = resolution.challengeResult(target, EVIDENCE);
@@ -314,7 +322,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         _round(dispute, 1, 1);
         vm.prank(proposer); resolution.appeal(dispute);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
-        eq(r.level, 1); eq(r.creditThreshold, p.roundCreditThreshold[1]);
+        eq(r.level, 1);
     }
 
     function _commitRevealSettle(uint256 dispute, address who, uint8 choice) internal {
@@ -341,12 +349,96 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         require(after_.settled && !after_.restarted && after_.leadingChoice == 0, "decided on the credited stake");
     }
 
-    function test_creditedRoundQuorumHasALevelZeroFloor() public {
-        _stakeWhale(2); // 2000 uncredited: 3000 in all, so the floor is 600 and j2's 490 cannot carry a round
+    // A third juror staking an exact amount, with no credit behind it (`_stakeWhale` stakes whole claims).
+    function _stakeExactly(uint256 claims, uint256 amount) internal {
+        address whale = actor("lifecycle juror 3");
+        _identity(whale);
+        for (uint256 i = 1; i < claims; ++i) { vm.warp(token.clock() + 1 days + 1); claimAs(whale); }
+        vm.startPrank(whale);
+        token.approve(address(jurors), type(uint256).max);
+        jurors.stake(amount);
+        vm.stopPrank();
+        vm.warp(token.clock() + 1);
+    }
+
+    // R-1: the credited stake is 490 of 3000 (16%), below the 20% level-0 quorum, so no credited round could ever reach its
+    // quorum. The round runs without the gate instead: every juror may commit and the quorum is 30% of all the stake.
+    function test_creditedRoundFallsBackToTheUngatedRoundWhenEligibleStakeIsBelowTheFloor() public {
+        _stakeWhale(2); // 2000 uncredited: 3000 in all, 20% is 600, j2's 490 is below it
         uint256 dispute = _creditedLevelOneRound();
-        _commitRevealSettle(dispute, j2, 0);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        eq(r.level, 1); eq(r.creditThreshold, 0);
+        eq(jurors.eligibleStakeAt(1, r.snapshotAt), 490e18); eq(jurors.totalStakeAt(r.snapshotAt), 3000e18);
+        // The credited juror and the uncredited j1 both vote against the level-0 result: a round that admits every juror
+        // reaches its 30% quorum (900) with 1000 and overturns the level-0 result.
+        _commit(dispute, j1, 0); _commit(dispute, j2, 0);
+        vm.warp(r.commitEnd);
+        vm.prank(j1); resolution.revealVote(dispute, 0, EVIDENCE);
+        vm.prank(j2); resolution.revealVote(dispute, 0, EVIDENCE);
+        vm.warp(r.revealEnd);
+        vm.prank(keeper); resolution.settleRound(dispute);
+        (IBlinkResolution.Dispute memory d, IBlinkResolution.Round memory after_) = resolution.getDispute(dispute);
+        eq(d.currentRound, 1); eq(d.appealRound, 1);
+        require(after_.settled && !after_.restarted && after_.leadingChoice == 0, "decided without the gate");
+    }
+
+    function test_theFallbackRoundKeepsTheUngatedQuorum() public {
+        _stakeWhale(2);
+        uint256 dispute = _creditedLevelOneRound();
+        _commitRevealSettle(dispute, j2, 0); // 490 is below 30% of 3000 (900): the ungated rule, not the credited one
         (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
-        eq(d.currentRound, 2); eq(d.appealRound, 1); // restarted at the same level: 30% of 490 alone would have decided it
+        eq(d.currentRound, 2); eq(d.appealRound, 1);
+    }
+
+    function test_theFallbackAlsoHoldsAfterARestart() public {
+        _stakeWhale(2);
+        uint256 dispute = _creditedLevelOneRound();
+        _commitRevealSettle(dispute, j2, 0); // restarts
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        eq(r.level, 1); eq(r.creditThreshold, 0);
+        _commit(dispute, j1, 1); // still open to an uncredited juror
+    }
+
+    function test_aRoundWithEnoughEligibleStakeKeepsTheGate() public {
+        _stakeWhale(1); // 2000 in all, 20% is 400 and j2's 490 clears it
+        uint256 dispute = _creditedLevelOneRound();
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        eq(r.creditThreshold, p.roundCreditThreshold[1]);
+        _expectCreditRejection(dispute, j1);
+    }
+
+    // eligible x 10,000 == total x quorumBps[0]: 490 of 2450 is exactly 20%, so the credited juror can still carry the round.
+    function test_exactlyAtTheFloorKeepsTheGate() public {
+        _stakeExactly(2, 1450e18);
+        uint256 dispute = _creditedLevelOneRound();
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        eq(jurors.eligibleStakeAt(1, r.snapshotAt), 490e18); eq(jurors.totalStakeAt(r.snapshotAt), 2450e18);
+        eq(r.creditThreshold, p.roundCreditThreshold[1]);
+        _expectCreditRejection(dispute, j1);
+        _commitRevealSettle(dispute, j2, 0); // 490 meets the quorum, max(147, 490)
+        (, IBlinkResolution.Round memory after_) = resolution.getDispute(dispute);
+        require(after_.settled && !after_.restarted, "decided on the credited stake alone");
+    }
+
+    function test_oneWeiBelowTheFloorFallsBack() public {
+        _stakeExactly(2, 1450e18 + 1);
+        uint256 dispute = _creditedLevelOneRound();
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        eq(jurors.totalStakeAt(r.snapshotAt), 2450e18 + 1);
+        eq(r.creditThreshold, 0);
+        _commit(dispute, j1, 0);
+    }
+
+    // The values the check reads are final: a stake or a credit change in the block that starts the round has a later
+    // timepoint than its snapshot.
+    function test_theFallbackReadsFinalSnapshotValues() public {
+        _stakeWhale(2);
+        uint256 dispute = _creditedLevelOneRound();
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        uint256 total = jurors.totalStakeAt(r.snapshotAt); uint256 eligible = jurors.eligibleStakeAt(1, r.snapshotAt);
+        vm.prank(j1); jurors.stake(1e18); // the block that started the round
+        jurors.syncEligibility(j2);
+        eq(jurors.totalStakeAt(r.snapshotAt), total); eq(jurors.eligibleStakeAt(1, r.snapshotAt), eligible);
     }
 
     function test_roundWithoutAThresholdKeepsAllStakeInItsQuorum() public {
