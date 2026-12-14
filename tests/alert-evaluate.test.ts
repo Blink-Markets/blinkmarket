@@ -45,6 +45,13 @@ async function world(
      VALUES($1,10,decode(repeat('11',32),'hex'),1000,10,blink.now())`,
     [DEPLOYMENT],
   );
+  // The seeded hardDeadline is centuries after this cursor. Leave it on the class A bound
+  // so the shared harness is not itself a deadline_far incident. Equality stays quiet.
+  await t.pool.query(
+    `UPDATE protocol.markets SET data=data||jsonb_build_object('hardDeadline',${1000 + 2_592_000})
+     WHERE deployment_id=$1`,
+    [DEPLOYMENT],
+  );
   await t.setRole("blink_worker");
   const handler = createAlertEvaluateHandler({
     store: postgresAlertEvaluateStore(t.pool, {
