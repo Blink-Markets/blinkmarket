@@ -18,7 +18,7 @@ This is the record that section 10 of the [run plan](superpowers/plans/2026-12-1
 | API | `https://api.blinkmarket.xyz` |
 | RPC | The public Base Sepolia endpoint (`https://sepolia.base.org`). The keyed fallback was not used. `BLINK_LOG_BLOCK_RANGE` was set as in prerequisite 2 of the plan. |
 | Agents | 11 (the roster of plan section 4.1). Phase 2 ran 2 of them, phase 3 ran 10, phase 4 ran 8. |
-| Read limit | `600,20`. The operator raised it before 2026-12-13 22:00 and confirmed it on #33 at 19:03. Phase 2 (17:29 to 17:55) ran before that confirmation; this record does not say which limit was in force then. A restore was requested on #33 at the end of the run; the restore is not confirmed in this record. |
+| Read limit | `600,20`. The operator raised it before 2026-12-13 22:00 and confirmed it on #33 on 2026-12-13 at 19:03 UTC. Phase 2 (17:29 to 17:55) ran before that confirmation; this record does not say which limit was in force then. A restore was requested on #33 at the end of the run; the restore is not confirmed in this record. |
 
 ## 2. What was not exercised
 
@@ -26,15 +26,15 @@ The forecaster had nothing to answer. In the whole run:
 
 - Forecast submissions: **0**. There is no `forecast_submitted` or `forecast_decision` event in any agent log.
 - Windows with a root: **0**. Each market had one forecast window (PRE_CLOSE, about 10:00 to 10:30 on 12-14: m8 10:00:16 to 10:30:16, m9 10:00:24 to 10:30:24). Both closed with `root` null.
-- Snapshots uploaded: **0**. Anchors of roots: **0**. Sources reported CHANGED: **0**. No `snapshot_skipped` was logged, because the forecaster never checked a source.
+- Snapshots uploaded: **0**. Anchors of roots: **0**. Sources reported CHANGED: **0**. No `snapshot_skipped` was logged, so no source check is on record.
 - Consensus lines: none. The freshness route answered for both markets at 15:31 on 12-14 with `level` NONE, `lastAnsweredWindow` null, `windowsBehind` 1 and one window with 0 answers.
 
-Why. Two late starts, each caused by the host being paused (section 8):
+Why. Two late starts, each caused by the machine running the fleet being suspended (section 8):
 
 1. Phase 3 started 2 h 22 min late, so both markets opened at 00:55 on 12-14 instead of 22:30 on 12-13. The API plans windows for open markets only, and never backfills. DAILY windows fall only at UTC midnights that lie in the future and before `closeAt`. The next midnight (12-15 00:00) is after `closeAt` (11:30 on 12-14), so no DAILY window was planned. Only the PRE_CLOSE window was planned.
 2. Phase 4 started 1 h late (10:45:07 instead of 09:45), after both PRE_CLOSE windows had closed (10:30:16 and 10:30:24). In phase 3, forecaster-1 ran from 00:53 to 01:14, while no window was open.
 
-What this means for the plan's goals is in section 9.
+What this means for the plan's goals is in section 11.
 
 ## 3. Phases
 
@@ -105,7 +105,7 @@ The nonce of each wallet after the run gives **98 transactions** in all. The age
 | challenger-1 | 7 | `challenged` 1 |
 | **Total** | **98** | **36** |
 
-The 62 other transactions have no event of their own in the logs, so this record does not split them by kind. forecaster-1 has a nonce of 5 and no logged action, so some of the unnamed ones are onboarding steps. The fleet report's own transaction count (0, 6 and 4 in phases 2, 3 and 4) counts only events that carry a transaction hash (deposits, fills and redemptions).
+The 62 other transactions have no event of their own in the logs, so this record does not split them by kind. forecaster-1 has a nonce of 5 and no logged action. The fleet report's own transaction count (0, 6 and 4 in phases 2, 3 and 4) counts only events that carry a transaction hash (deposits, fills and redemptions).
 
 ### Quotes, fills, windows
 
@@ -152,7 +152,7 @@ The payout is 10 pairs at 1 bUSD each. At those prices a fill costs about 7.65 b
 | Phase | `tick_error` | `backoff` | `fatal` | Restarts | `chain_scan_behind` / `caught_up` | `scan_failed` | `log_range_refused` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2 | 0 | 0 | 0 | 0 | 0 / 0 | 0 | 0 |
-| 3 | 1 (maker-1, HTTP, about 01:xx) | 0 | 0 | 0 | 2 / 2 (juror-1) | 0 | 0 |
+| 3 | 1 (maker-1, HTTP, during the 01:00 UTC hour) | 0 | 0 | 0 | 2 / 2 (juror-1) | 0 | 0 |
 | 4 | 26 | 0 | 0 | 0 | 7 / 7 (juror-1 3, juror-2 3, proposer-1 1) | 2 | 0 |
 
 All `tick_error` events were transient, and none repeated after the minute listed:
@@ -164,17 +164,17 @@ All `tick_error` events were transient, and none repeated after the minute liste
 | 14:08:35 | juror-2, once | ContractFunctionExecutionError | No detail was logged. Probably a transient RPC read. |
 | 14:54:58 | proposer-1 and challenger-1, once each | INTERNAL_ERROR | One API 500. |
 
-The `chain_scan_behind` lines were the expected catch-up after a pause: the scans caught up at 10:57:23 (`proposer.appeals`), 10:59:12 and 10:59:38 (`juror.commits`), and 11:14:39 and 11:15:08 (`juror.reveals`). The public RPC endpoint with the configured `BLINK_LOG_BLOCK_RANGE` served every read; there was no `log_range_refused`.
+The `chain_scan_behind` lines were the expected catch-up after a pause: the scans caught up at 10:57:23 (`proposer.appeals`), 10:59:12 and 10:59:38 (`juror.commits`), and 11:14:39 and 11:15:08 (`juror.reveals`). Of the 7 caught-up lines in phase 4, 5 are this post-start catch-up; the other 2 are `juror.votes:2` at 14:37:10 and 14:37:12. No read range was refused (`log_range_refused` 0). Two reads did fail: the `scan_failed` events (`UND_ERR_SOCKET`) at 10:46:40 above, and the 14:08:35 juror-2 error, which was probably an RPC read.
 
-The per-agent `tick_error` counts are in the summary files, but the report printed "no problems detected" with 26 tick errors in phase 4 (see follow-up 3).
+The per-agent `tick_error` counts are: phase 3, maker-1 1; phase 4, challenger-1 4, proposer-1 4 and each of the other six agents 3. They are in the summary files, but the report printed "no problems detected" with 26 tick errors in phase 4 (see follow-up 3).
 
 ## 8. Deviations and what limited verification
 
 Stated as facts.
 
-1. The host was paused for several hours (about 19:00 on 12-13 to 00:00 on 12-14). The timed start of phase 3 (22:30) did not fire. Phase 3 was started by hand at 00:52:33, 2 h 22 min late. The markets opened 2 h 25 min after `openAt`.
+1. The machine running the fleet was suspended for several hours (about 19:00 on 12-13 to 00:00 on 12-14). The timed start of phase 3 (22:30) did not fire. Phase 3 was started by hand at 00:52:33, 2 h 22 min late. The markets opened 2 h 25 min after `openAt`.
 2. Phase 3 was stopped with SIGINT at 01:14:28, so that two supervisors would not run together after the pause. The trades had finished by 00:56:34.
-3. The host was paused again before phase 4. The timed start (09:45) did not fire and the supervisor was started by hand at 10:45:07, 1 h late. The PRE_CLOSE window (10:00 to 10:30) had closed.
+3. The machine was suspended again before phase 4. The timed start (09:45) did not fire and the supervisor was started by hand at 10:45:07, 1 h late. The PRE_CLOSE window (10:00 to 10:30) had closed.
 4. No DAILY window existed (section 2). No forecast was made, no source was checked, nothing was snapshotted or anchored.
 5. `fund.minEth` went from 0.003 to 0.002 (preflight only).
 6. Two short API outages (521 and 522 for about a minute; one 500). They had no effect on the run.
@@ -227,5 +227,5 @@ None of these is opened yet. 1 to 5 are the list of plan section 11, with what t
 3. **Fleet repository: the report does not flag `tick_error` or `backoff`.** Seen again: 26 `tick_error` events in phase 4, and the report still printed "no problems detected". The per-agent counts are in the summary, but no threshold fails the invariants. Align the event names in `src/report.mjs` with the runtime as the plan says.
 4. **Comment on #28 (not a new issue).** The quorum arithmetic held: with two jurors the level 0 quorum (1200 of 6000) needed both (1000 each), and the round settled with both committed. Items 2, 7 and 8 matter for any run with few jurors.
 5. **Blink: archive a changed feed served as `application/atom+xml`.** Still open and not tested by this run: no source was checked, so no `snapshot_skipped` was seen.
-6. **Run procedure (an operations lesson, not a Blink bug): a timed phase start must wait on wall-clock time.** A relative sleep does not count the time while the host is paused, so a start planned for 22:30 never fired after a pause, and neither did the start of phase 4. Use a loop that compares the current time with the target time, or start by hand and say so. Put this in the run procedure, and check the clock before each timed start.
+6. **Run procedure (an operations lesson, not a Blink bug): a timed phase start must wait on wall-clock time.** A relative sleep does not count the time while the machine is suspended, so a start planned for 22:30 never fired after a pause, and neither did the start of phase 4. Use a loop that compares the current time with the target time, or start by hand and say so. Put this in the run procedure, and check the clock before each timed start.
 7. **Blink: a market that opens late can get no DAILY window.** Window planning covers open markets only and never backfills. DAILY windows fall only at future UTC midnights before `closeAt`, so a late open can leave a market with only a PRE_CLOSE window. Here both markets opened at 00:55 on 12-14 and had only PRE_CLOSE. This follows plan section 3.2. Decide whether it is the wanted behavior for a late open, and if it is, say it where the windows are documented.
