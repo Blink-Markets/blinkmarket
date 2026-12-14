@@ -7,7 +7,7 @@ page covers what they cannot.
 ## Setup
 
 - Node.js from [`.nvmrc`](.nvmrc) and pnpm from `packageManager` in [`package.json`](package.json) (`corepack enable` provides pnpm).
-- `pnpm install --frozen-lockfile`, then `pnpm check`.
+- `pnpm install --frozen-lockfile`, then `pnpm check:changed` after a change (CI runs the full `pnpm check`).
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) lists what each command needs (PostgreSQL, Docker, Playwright browsers, Foundry).
 
 ## The flow
@@ -16,7 +16,7 @@ Every change goes through a pull request.
 
 1. Branch from an up-to-date `main` as `<area>/<short-topic>`, for example `contracts/escrow-cap` or `docs/contributing`.
 2. Keep each pull request small and focused on one change.
-3. Run `pnpm verify:plan`, run the commands it lists, and fill in the [template](.github/pull_request_template.md) with the results. A command that cannot run on your machine is reported as not run, with the reason; its CI job covers it.
+3. Run `pnpm check:changed` and `pnpm verify:plan`, run the area commands it lists, and fill in the [template](.github/pull_request_template.md) with the results. A command that cannot run on your machine is reported as not run, with the reason; its CI job covers it.
 4. Merge when `ci-ok` is green and a reviewer approved. The merge is a squash, so the title becomes the commit subject: imperative, descriptive, with a scoped prefix when history uses one (`contracts:`, `docs:`, `feat(q13):`).
 5. Rebase on `main` to catch up. A stacked branch (based on another task branch) catches up by merging instead, bottom up: merge `main` into the lowest branch, then each branch into the one above it, because rebasing a stack rewrites every branch above it.
 

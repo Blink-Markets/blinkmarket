@@ -1,0 +1,485 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import {
+  conventionsTest,
+  createGraph,
+  fullSuiteTriggers,
+  executionOrder,
+  loadRepo,
+  needsArtifacts,
+  planCheck,
+  reachable,
+  testConcurrency,
+  unitTestFiles,
+  type Graph,
+} from "../scripts/check-changed-select.mjs";
+import { readDocsOnlyPattern } from "../scripts/verify-plan-areas.mjs";
+
+// scripts/check-changed.mjs picks the typechecks, test files and gates that a change needs, so a
+// local run is not the full `pnpm check` (CI runs that on every pull request). These tests pin
+// the selection rules on a toy repository, then guard the real one.
+
+const docsOnly = readDocsOnlyPattern(readFileSync(".github/workflows/ci.yml", "utf8"));
+
+const toy = (): Graph =>
+  createGraph({
+    sources: {
+      "packages/domain/src/index.ts": `export * from "./math.js";`,
+      "packages/domain/src/math.ts": `export const one = 1;`,
+      "packages/domain/src/unused.ts": `export const two = 2;`,
+      "packages/schemas/src/index.ts": `export const schema = 1;`,
+      "packages/client/src/index.ts": `import { schema } from "@blink/schemas"; export const c = schema;`,
+      "apps/web/lib/seo.ts": `import { schema } from "@blink/schemas"; export const s = schema;`,
+      "video/src/time.ts": `export const t = 1;`,
+      "tests/helpers/fixture.ts": `import { one } from "@blink/domain"; export const f = one;`,
+      "tests/math.test.ts": `import { f } from "./helpers/fixture.ts";`,
+      "tests/client.test.ts": `import { c } from "@blink/client";`,
+      "tests/lazy.test.ts": `const mod = await import("../packages/domain/src/unused.ts");`,
+      "tests/docs-reader.test.ts": `import { readFileSync } from "node:fs"; readFileSync("docs/GUIDE.md", "utf8");`,
+      "tests/dir-reader.test.ts": `import { readdirSync } from "node:fs"; readdirSync("packages/adapters/migrations");`,
+      "tests/comment-only.test.ts": `// docs/GUIDE.md is described here but never read\nexport const x = 1;`,
+      "tests/repo-conventions.test.ts": `export const lint = 1;`,
+      "tests/alone.test.ts": `export const alone = 1;`,
+      "tests/helpers/ignored-by-glob.ts": `export const h = 1;`,
+    },
+    others: ["docs/GUIDE.md", "docs/ROADMAP.md", "packages/adapters/migrations/0001_init.sql"],
+    workspace: {
+      "@blink/domain": "packages/domain/src/index.ts",
+      "@blink/schemas": "packages/schemas/src/index.ts",
+      "@blink/client": "packages/client/src/index.ts",
+    },
+  });
+
+const selected = (paths: string[], graph = toy()): string[] =>
+  planCheck(paths, graph, docsOnly).tests.map((entry) => entry.file);
+
+test("a changed source file selects the tests that import it, directly or through a barrel", () => {
+  const files = selected(["packages/domain/src/math.ts"]);
+  assert.ok(files.includes("tests/math.test.ts"), "through a helper and the @blink/domain barrel");
+  assert.ok(!files.includes("tests/client.test.ts"));
+  assert.ok(!files.includes("tests/alone.test.ts"));
+});
+
+test("a workspace package resolves to its source file", () => {
+  const files = selected(["packages/schemas/src/index.ts"]);
+  assert.ok(files.includes("tests/client.test.ts"));
+  assert.ok(!files.includes("tests/math.test.ts"));
+});
+
+test("a dynamic import with a literal path counts as an import", () => {
+  assert.ok(selected(["packages/domain/src/unused.ts"]).includes("tests/lazy.test.ts"));
+});
+
+test("a test file that changed is selected, and says why", () => {
+  const plan = planCheck(["tests/alone.test.ts"], toy(), docsOnly);
+  const entry = plan.tests.find((candidate) => candidate.file === "tests/alone.test.ts");
+  assert.deepEqual(entry?.reasons, ["the test file changed"]);
+});
+
+test("a test whose string literals name a changed path is selected", () => {
+  assert.ok(selected(["docs/GUIDE.md"]).includes("tests/docs-reader.test.ts"));
+  // A directory named by a literal covers the files under it, new ones included.
+  assert.ok(
+    selected(["packages/adapters/migrations/0002_next.sql"]).includes("tests/dir-reader.test.ts"),
+  );
+  assert.ok(selected(["packages/adapters/migrations/0001_init.sql"]).includes("tests/dir-reader.test.ts"));
+});
+
+test("a comment that names a path is not a read of it", () => {
+  assert.ok(!selected(["docs/GUIDE.md"]).includes("tests/comment-only.test.ts"));
+});
+
+test("only files that pnpm test runs are selected, and the conventions test always runs", () => {
+  const files = selected(["packages/domain/src/math.ts"]);
+  assert.ok(!files.includes("tests/helpers/ignored-by-glob.ts"));
+  assert.ok(files.includes(conventionsTest));
+  assert.ok(selected(["docs/ROADMAP.md"]).includes(conventionsTest));
+});
+
+test("a docs-only change selects only the tests that name the docs, no typecheck and no contracts", () => {
+  const plan = planCheck(["docs/GUIDE.md", "docs/ROADMAP.md"], toy(), docsOnly);
+  assert.deepEqual(plan.typecheck, { root: false, web: false, video: false });
+  assert.equal(plan.contracts, false);
+  assert.equal(plan.full, null);
+  assert.deepEqual(
+    plan.tests.map((entry) => entry.file),
+    ["tests/docs-reader.test.ts", conventionsTest],
+  );
+  assert.equal(planCheck(["docs/ROADMAP.md"], toy(), docsOnly).docsOnly, true);
+  assert.equal(plan.docsOnly, false, "docs/GUIDE.md is not on the CI docs-only list");
+});
+
+test("every change to what everything depends on falls back to the full pnpm check", () => {
+  for (const path of [
+    "package.json",
+    "apps/web/package.json",
+    "packages/domain/package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "tsconfig.json",
+    "tsconfig.base.json",
+    ".nvmrc",
+    ".npmrc",
+    ".github/actions/setup/action.yml",
+  ]) {
+    const plan = planCheck([path, "docs/ROADMAP.md"], toy(), docsOnly);
+    assert.notEqual(plan.full, null, path);
+    assert.deepEqual(plan.tests, [], `${path}: the full check replaces the selection`);
+  }
+  for (const path of ["apps/web/tsconfig.json", "video/tsconfig.json", "packages/domain/src/math.ts"]) {
+    assert.equal(planCheck([path], toy(), docsOnly).full, null, path);
+  }
+  assert.ok(fullSuiteTriggers.length >= 5);
+});
+
+test("the web and video typechecks run only for what they compile", () => {
+  const typecheck = (path: string) => planCheck([path], toy(), docsOnly).typecheck;
+  assert.deepEqual(typecheck("apps/web/lib/seo.ts"), { root: false, web: true, video: false });
+  assert.deepEqual(typecheck("video/src/time.ts"), { root: false, web: false, video: true });
+  // The schemas package is compiled by the root program and imported by the web.
+  assert.deepEqual(typecheck("packages/schemas/src/index.ts"), { root: true, web: true, video: false });
+  assert.deepEqual(typecheck("packages/domain/src/math.ts"), { root: true, web: false, video: false });
+  assert.deepEqual(typecheck("tests/alone.test.ts"), { root: true, web: false, video: false });
+  assert.deepEqual(typecheck("docs/GUIDE.md"), { root: false, web: false, video: false });
+});
+
+test("contracts are compiled when contracts, deployments or the ABIs change", () => {
+  for (const path of [
+    "contracts/src/protocol/Market.sol",
+    "deployments/base-sepolia/manifest.json",
+    "packages/adapters/src/protocol-abi.ts",
+    "scripts/check-contracts.mjs",
+  ]) {
+    assert.equal(planCheck([path], toy(), docsOnly).contracts, true, path);
+  }
+  assert.equal(planCheck(["packages/domain/src/math.ts"], toy(), docsOnly).contracts, false);
+});
+
+test("deleting a file still selects the tests that imported it", () => {
+  const graph = createGraph({
+    sources: { "tests/gone.test.ts": `import "./helpers/removed.ts";` },
+    others: [],
+  });
+  assert.ok(selected(["tests/helpers/removed.ts"], graph).includes("tests/gone.test.ts"));
+});
+
+// One test file over a small graph: whether a change to `changed` selects it. Each case below
+// pins one selection rule, so removing a rule fails the case that names it.
+const picks = (
+  testSource: string,
+  changed: string,
+  extra: Record<string, string> = {},
+  others: string[] = [],
+  packageScripts: Record<string, string> = {},
+): boolean => {
+  const graph = createGraph({ sources: { "tests/t.test.ts": testSource, ...extra }, others, packageScripts });
+  return selected([changed], graph).includes("tests/t.test.ts");
+};
+
+test("a literal that is the front of a changed path selects the test, so a computed path is seen", () => {
+  const dockerfile = ["infra/Dockerfile.api"];
+  assert.equal(picks(`const p = "infra/Dockerfile." + service;`, "infra/Dockerfile.api", {}, dockerfile), true);
+  assert.equal(picks("const p = `infra/Dockerfile.${service}`;", "infra/Dockerfile.api", {}, dockerfile), true);
+  assert.equal(picks(`const p = "../infra/Dockerfile." + service;`, "infra/Dockerfile.api", {}, dockerfile), true);
+  // Short fronts and fronts of another name match nothing.
+  assert.equal(picks(`const p = "infra/Do" + x;`, "infra/Dockerfile.api", {}, dockerfile), false);
+  assert.equal(picks(`const p = "a/bc" + x;`, "a/bcdef.sql", {}, ["a/bcdef.sql"]), false);
+  assert.equal(picks(`const p = "infra/Dockerfile.x" + y;`, "infra/Dockerfile.api", {}, dockerfile), false);
+  // A front with no directory part, or too short a directory and name together, is too loose.
+  assert.equal(picks(`const p = "Dockerfile." + x;`, "Dockerfile.api", {}, ["Dockerfile.api"]), false);
+  assert.equal(picks(`const p = "ab/cdef" + x;`, "ab/cdefgh.sql", {}, ["ab/cdefgh.sql"]), false);
+  assert.equal(picks(`const p = "ab/cdefgh" + x;`, "ab/cdefgh.sql", {}, ["ab/cdefgh.sql"]), true);
+  assert.equal(picks(`const p = "infra\\\\Dockerfile." + x;`, "infra/Dockerfile.api", {}, dockerfile), true);
+});
+
+test("a literal that holds a changed path inside a longer string selects the test", () => {
+  assert.equal(picks(`run("cat docs/GUIDE.md | head");`, "docs/GUIDE.md", {}, ["docs/GUIDE.md"]), true);
+  assert.equal(picks(`run("cat docs/OTHER.md | head");`, "docs/GUIDE.md", {}, ["docs/GUIDE.md"]), false);
+});
+
+test("a data file is named by its file name, a trailing path or its directory name", () => {
+  const migration = "packages/adapters/migrations/0001_init.sql";
+  assert.equal(picks(`readFileSync(join(dir, "0001_init.sql"));`, migration, {}, [migration]), true);
+  assert.equal(picks(`readFileSync("migrations/0001_init.sql");`, migration, {}, [migration]), true);
+  assert.equal(picks(`readdirSync(join(root, "migrations"));`, migration, {}, [migration]), true);
+  assert.equal(picks(`readdirSync(join(root, "snapshots"));`, migration, {}, [migration]), false);
+});
+
+test("a source file is not selected by its bare file or directory name", () => {
+  const source = "packages/domain/src/run.ts";
+  assert.equal(picks(`spawn("run.ts");`, source, { [source]: "export {};" }), false);
+  assert.equal(picks(`readdirSync("domain");`, source, { [source]: "export {};" }), false);
+  // A script is not source here: tests name a script by file name when they spawn it.
+  assert.equal(picks(`spawn("run.ts");`, "scripts/run.ts", { "scripts/run.ts": "export {};" }), true);
+});
+
+test("a bare generic directory name selects nothing, nor does a literal with a space", () => {
+  assert.equal(picks(`readdirSync("src");`, "docs/src/notes.md", {}, ["docs/src/notes.md"]), false);
+  assert.equal(picks(`readdirSync("tests");`, "tests/data/rows.txt", {}, ["tests/data/rows.txt"]), false);
+  assert.equal(picks(`const text = "see other/GUIDE.md";`, "docs/GUIDE.md", {}, ["docs/GUIDE.md"]), false);
+});
+
+test("a literal shorter than three characters selects nothing", () => {
+  assert.equal(picks(`readdirSync("ab");`, "ab/rows.sql", {}, ["ab/rows.sql"]), false);
+  assert.equal(picks(`readdirSync("abc");`, "abc/rows.sql", {}, ["abc/rows.sql"]), true);
+});
+
+test("a literal is read without its leading ./ and ../ and its trailing slash", () => {
+  assert.equal(picks(`readdirSync("../docs");`, "docs/GUIDE.md", {}, ["docs/GUIDE.md"]), true);
+  assert.equal(picks(`readdirSync("./docs");`, "docs/GUIDE.md", {}, ["docs/GUIDE.md"]), true);
+  assert.equal(picks(`readdirSync("docs/");`, "docs/GUIDE.md", {}, ["docs/GUIDE.md"]), true);
+  assert.equal(picks(`readFileSync("a\\\\bc.ts");`, "a/bc.ts", { "a/bc.ts": "export {};" }), true);
+  assert.equal(picks(`readFileSync("docs\\\\GUIDE.md");`, "docs/GUIDE.md", {}, ["docs/GUIDE.md"]), true);
+  assert.equal(picks(`readdirSync("..\\\\docs\\\\");`, "docs/GUIDE.md", {}, ["docs/GUIDE.md"]), true);
+});
+
+test("every kind of template literal part is read", () => {
+  const files = ["docs/HEAD.md", "docs/MID.md", "docs/TAIL.md", "docs/NONE.md"];
+  const source = "const a = `docs/HEAD.md${x}`; const b = `${x}docs/MID.md${y}`; const c = `${x}docs/TAIL.md`; const d = `docs/NONE.md`;";
+  for (const file of files) assert.equal(picks(source, file, {}, files), true, file);
+});
+
+test("a path named only in a comment is not read, and a test's own path is not a mention of itself", () => {
+  assert.equal(picks(`// docs/GUIDE.md\nexport {};`, "docs/GUIDE.md", {}, ["docs/GUIDE.md"]), false);
+  const own = createGraph({ sources: { "tests/t.test.ts": `const self = "tests/t.test.ts";` } });
+  assert.deepEqual(planCheck(["tests/t.test.ts"], own, docsOnly).tests[0]?.reasons, ["the test file changed"]);
+});
+
+test("every kind of import, literal or not, links a test to the file it loads", () => {
+  const helper = (name: string) => ({ [`tests/helpers/${name}.ts`]: "export const x = 1;" });
+  const cases: Record<string, string> = {
+    "static import": `import { x } from "./helpers/one.ts";`,
+    "import type": `import type { x } from "./helpers/one.ts";`,
+    "export from": `export { x } from "./helpers/one.ts";`,
+    "dynamic import": `const m = await import("./helpers/one.ts");`,
+    "require call": `declare const require: (name: string) => unknown; require("./helpers/one.ts");`,
+    "import equals": `import x = require("./helpers/one.ts");`,
+    "import type node": `type X = import("./helpers/one.ts").T;`,
+    ".js specifier": `import { x } from "./helpers/one.js";`,
+    "directory index": `import { x } from "./helpers/one";`,
+  };
+  for (const [label, source] of Object.entries(cases)) {
+    const extra = label === "directory index" ? { "tests/helpers/one/index.ts": "export const x = 1;" } : helper("one");
+    const changed = label === "directory index" ? "tests/helpers/one/index.ts" : "tests/helpers/one.ts";
+    assert.equal(picks(source, changed, extra), true, label);
+  }
+  assert.equal(picks(`import { x } from "./helpers/one.ts";`, "tests/helpers/two.ts", { ...helper("one"), ...helper("two") }), false);
+});
+
+test("a file that an imported helper reads by path selects the test that imports the helper", () => {
+  const extra = { "tests/helpers/reader.ts": `export const text = readFileSync("docs/GUIDE.md");` };
+  assert.equal(picks(`import { text } from "./helpers/reader.ts";`, "docs/GUIDE.md", extra, ["docs/GUIDE.md"]), true);
+  assert.equal(picks(`export {};`, "docs/GUIDE.md", extra, ["docs/GUIDE.md"]), false);
+});
+
+test("the compiled contracts are prepared for a selected test that reads them", () => {
+  const reader = `readFileSync("contracts/artifacts/Market.json");`;
+  const make = (source: string) =>
+    createGraph({ sources: { "tests/t.test.ts": source, "tests/helpers/h.ts": reader } });
+  for (const [source, expected] of [
+    [reader, true],
+    [`import "./helpers/h.ts";`, true],
+    [`export {};`, false],
+  ] as const) {
+    const graph = make(source);
+    const plan = planCheck(["tests/t.test.ts"], graph, docsOnly);
+    assert.equal(needsArtifacts(plan, graph), expected, source);
+  }
+});
+
+test("examples and scripts are compiled by the root program, apps/web is not", () => {
+  const graph = createGraph({
+    sources: {
+      "examples/demo/run.ts": "export {};",
+      "scripts/tool.ts": "export {};",
+      "apps/web/src/page.ts": "export {};",
+      "apps/api/src/server.ts": "export {};",
+    },
+  });
+  const typecheck = (path: string) => planCheck([path], graph, docsOnly).typecheck;
+  assert.equal(typecheck("examples/demo/run.ts").root, true);
+  assert.equal(typecheck("scripts/tool.ts").root, true);
+  assert.equal(typecheck("apps/api/src/server.ts").root, true);
+  assert.deepEqual(typecheck("apps/web/src/page.ts"), { root: false, web: true, video: false });
+});
+
+test("a test that spawns a script is selected by what the script imports", () => {
+  const script = {
+    "scripts/tool.ts": `import "../packages/domain/src/tool-dep.ts";`,
+    "packages/domain/src/tool-dep.ts": `import "./tool-deeper.ts";`,
+    "packages/domain/src/tool-deeper.ts": "export {};",
+  };
+  const cases: Record<string, string> = {
+    "a literal in the spawn arguments": `spawnSync(process.execPath, ["--import", "tsx", "scripts/tool.ts"]);`,
+    "a literal in a resolve call": `spawnSync(process.execPath, ["--import", "tsx", resolve("scripts/tool.ts")]);`,
+    "a variable that holds the path": `const script = resolve("scripts/tool.ts"); const run = () => spawnSync("node", [script]);`,
+    "a path relative to the test": `execFileSync("node", [fileURLToPath(new URL("../scripts/tool.ts", import.meta.url))]);`,
+    "a command string": `execSync("node --import tsx scripts/tool.ts");`,
+    "a member call": `cp.spawnSync("node", ["scripts/tool.ts"]);`,
+    fork: `fork("scripts/tool.ts");`,
+    "a pnpm script": `spawnSync("pnpm", ["tool:run"]);`,
+  };
+  for (const [label, source] of Object.entries(cases)) {
+    for (const changed of ["scripts/tool.ts", "packages/domain/src/tool-dep.ts", "packages/domain/src/tool-deeper.ts"]) {
+      assert.equal(picks(source, changed, script, [], { "tool:run": "node --import tsx scripts/tool.ts" }), true, `${label}: ${changed}`);
+    }
+  }
+});
+
+test("a script path that starts with ./ is read from the test's directory", () => {
+  const extra = {
+    "tests/tool.ts": `import "../packages/domain/src/near.ts";`,
+    "tool.ts": `import "./packages/domain/src/far.ts";`,
+    "packages/domain/src/near.ts": "export {};",
+    "packages/domain/src/far.ts": "export {};",
+  };
+  const source = `spawnSync("node", ["./tool.ts"]);`;
+  assert.equal(picks(source, "packages/domain/src/near.ts", extra), true);
+  assert.equal(picks(source, "packages/domain/src/far.ts", extra), false);
+});
+
+test("a script that a test only reads, or names outside its spawn call, does not select it", () => {
+  const script = {
+    "scripts/tool.ts": `import "../packages/domain/src/tool-dep.ts";`,
+    "packages/domain/src/tool-dep.ts": "export {};",
+  };
+  assert.equal(picks(`readFileSync("scripts/tool.ts", "utf8");`, "packages/domain/src/tool-dep.ts", script), false);
+  assert.equal(
+    picks(`const text = readFileSync("scripts/tool.ts"); spawnSync("node", ["other.js"]);`, "packages/domain/src/tool-dep.ts", script),
+    false,
+  );
+  assert.equal(picks(`spawnSync("pnpm", ["other"]);`, "packages/domain/src/tool-dep.ts", script, [], { "tool:run": "node scripts/tool.ts" }), false);
+});
+
+test("the reason for a test that spawns a script says so", () => {
+  const graph = createGraph({
+    sources: {
+      "tests/t.test.ts": `spawnSync("node", ["scripts/tool.ts"]);`,
+      "scripts/tool.ts": `import "../packages/domain/src/dep.ts";`,
+      "packages/domain/src/dep.ts": "export {};",
+    },
+  });
+  const reasons = planCheck(["packages/domain/src/dep.ts"], graph, docsOnly).tests[0]?.reasons ?? [];
+  assert.ok(reasons.some((reason) => /spawned script/.test(reason)), reasons.join("\n"));
+});
+
+test("the typechecks run one after another with check:contracts first, and node --test is capped", () => {
+  const order = executionOrder(
+    planCheck(["contracts/src/Market.sol", "packages/schemas/src/index.ts", "video/src/time.ts"], toy(), docsOnly),
+    toy(),
+  );
+  assert.deepEqual(order, { contractsFirst: true, typechecks: ["root", "web", "video"] });
+  assert.deepEqual(executionOrder(planCheck(["docs/GUIDE.md"], toy(), docsOnly), toy()), {
+    contractsFirst: false,
+    typechecks: [],
+  });
+  // A selected test that reads the compiled contracts also needs check:contracts first.
+  const reader = createGraph({ sources: { "tests/t.test.ts": `readFileSync("contracts/artifacts/Market.json");` } });
+  assert.equal(executionOrder(planCheck(["tests/t.test.ts"], reader, docsOnly), reader).contractsFirst, true);
+  assert.equal(testConcurrency(1), 2);
+  assert.equal(testConcurrency(4), 2);
+  assert.equal(testConcurrency(8), 4);
+  assert.equal(testConcurrency(64), 4);
+});
+
+// The real repository.
+
+const repo = loadRepo();
+const real = (path: string): string[] => selected([path], repo);
+
+test("every test file that pnpm test runs is reachable by the selector", () => {
+  const tests = unitTestFiles(repo);
+  const onDisk = execFileSync("git", ["ls-files", "tests/*.test.ts"], { encoding: "utf8" })
+    .split("\n")
+    .filter((path) => path !== "" && !path.slice("tests/".length).includes("/"));
+  assert.ok(tests.length >= onDisk.length, "the graph holds every tests/*.test.ts file");
+  for (const file of onDisk) assert.ok(tests.includes(file), `${file} is missing from the graph`);
+  for (const file of tests) {
+    assert.ok(real(file).includes(file), `${file} is not selected when it changes`);
+  }
+});
+
+test("every relative import in the repository resolves, so the graph has no hidden gaps", () => {
+  const missing: string[] = [];
+  for (const [file, node] of repo.nodes) {
+    for (const edge of node.edges) {
+      // Generated or installed files (Next.js route types, node_modules) are not tracked.
+      if (/(^|\/)(node_modules|\.next)\//.test(edge)) continue;
+      if (!repo.exists.has(edge)) missing.push(`${file} -> ${edge}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
+test("a test is selected when a file it imports changes", () => {
+  for (const file of unitTestFiles(repo)) {
+    const imported = [...(repo.nodes.get(file)?.edges ?? [])].filter((edge) => repo.nodes.has(edge));
+    for (const edge of imported.slice(0, 2)) {
+      assert.ok(real(edge).includes(file), `${file} should be selected when ${edge} changes`);
+    }
+  }
+});
+
+test("the simulation tests run only when their own inputs change", () => {
+  const simulations = ["tests/q13-scenarios.test.ts", "tests/q13-run-all.test.ts"];
+  const domainChange = real("packages/domain/src/protocol-reducer.ts");
+  const apiChange = real("apps/api/src/server.ts");
+  for (const file of simulations) {
+    assert.ok(!domainChange.includes(file), `${file} must not run for a domain change`);
+    assert.ok(!apiChange.includes(file), `${file} must not run for an API change`);
+  }
+  assert.ok(real("scripts/q13/run-all.ts").includes("tests/q13-run-all.test.ts"));
+  assert.ok(real("packages/mechanism-model/src/index.ts").includes("tests/q13-scenarios.test.ts"));
+});
+
+test("the preflight test runs when the preflight script, or code the script imports, changes", () => {
+  // It spawns `pnpm deploy:preflight`, so it executes everything that script loads.
+  const preflight = "tests/deploy-preflight.test.ts";
+  assert.ok(real("scripts/deploy-preflight.ts").includes(preflight));
+  assert.ok(real("apps/api/src/server.ts").includes(preflight));
+  assert.ok(real("packages/domain/src/protocol-reducer.ts").includes(preflight));
+  assert.ok(!real("apps/web/lib/seo.ts").includes(preflight), "the web app is not part of the preflight");
+});
+
+test("the real web and video sources route to their own typechecks", () => {
+  const typecheck = (path: string) => planCheck([path], repo, docsOnly).typecheck;
+  assert.equal(typecheck("apps/web/lib/seo.ts").web, true);
+  assert.equal(typecheck("video/src/time.ts").video, true);
+  assert.equal(typecheck("packages/schemas/src/index.ts").web, true);
+  assert.equal(typecheck("packages/domain/src/protocol-reducer.ts").video, false);
+});
+
+function run(...args: string[]): string {
+  return execFileSync("node", ["scripts/check-changed.mjs", ...args], { encoding: "utf8" });
+}
+
+test("the command prints the chosen tests and, with --explain, the reasons", () => {
+  const plain = run("--dry-run", "--files", "docs/ROADMAP.md");
+  assert.match(plain, /tests\/repo-conventions\.test\.ts/);
+  assert.doesNotMatch(plain, /always runs/);
+  const explained = run("--dry-run", "--explain", "--files", "docs/ROADMAP.md");
+  assert.match(explained, /always runs, as the CI conventions job does/);
+  assert.match(run("--dry-run", "--files", "package.json"), /Running the full pnpm check: a package manifest changed/);
+  assert.match(run("--dry-run", "--all"), /Running the full pnpm check: --all/);
+  assert.match(run("--dry-run", "--files"), /Nothing changed/);
+});
+
+test("a base ref that does not exist gives a message and the full check, not a stack trace", () => {
+  const output = run("--dry-run", "--base", "no-such-ref-for-check-changed");
+  assert.match(output, /Running the full pnpm check: the changed paths could not be read/);
+  assert.match(output, /no-such-ref-for-check-changed/);
+  assert.doesNotMatch(output, /\n\s+at /);
+});
+
+test("the command prints its run order and the node --test concurrency cap", () => {
+  const output = run("--dry-run", "--files", "packages/schemas/src/index.ts");
+  assert.match(output, /Run order: .*one after another/);
+  const cap = /node --test concurrency (\d+)/.exec(output);
+  assert.ok(cap !== null && Number(cap[1]) >= 2 && Number(cap[1]) <= 4, output);
+});
+
+test("the command rejects unknown flags", () => {
+  assert.throws(() => run("--bogus"), /status 2|Command failed/);
+});
