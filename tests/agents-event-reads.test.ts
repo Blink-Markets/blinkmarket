@@ -1262,6 +1262,24 @@ test("a saved createMarket attempt with a past reference logs reference_past and
   assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"] ?? [], []);
 });
 
+test("a past saved attempt does not keep a later draft of the same tick from createMarket", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  const reference = { block: String(chain.head), time: timestampOf(chain.head) };
+  const before = structuredClone(seedReferencedAttempt(agent, chain, reference));
+  const later = referenceQuestion("later", { block: String(chain.head + 1), time: timestampOf(chain.head) + 1 });
+  Object.assign(agent.ctx as object, { model: { questions: async () => [later] } });
+  await creator(agent.ctx);
+  assert.equal(events(agent, "reference_past").length, 1);
+  assert.equal(events(agent, "reference_past")[0]?.key, "q1");
+  assert.equal(createsOf(agent).length, 1, "the later draft reaches createMarket in the same tick");
+  assert.equal(uploads.length, 1);
+  assert.deepEqual(agent.ctx.state.data.intents?.["draft:q1"], before, "the past attempt stays untouched");
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["later"]);
+});
+
 test("a saved createMarket attempt whose market is already in the event scan returns exists and skips the past check", async () => {
   const chain = new FakeLogChain();
   startNonce(chain);
