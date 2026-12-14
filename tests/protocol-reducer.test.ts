@@ -685,6 +685,23 @@ test("fee breakdown refuses a keeper tip the parameters do not give", () => {
   );
 });
 
+test("an EligibilityChanged event has no projection effect", () => {
+  const events = [
+    at(1000, jur("Staked", { juror: a(7), amount: "100" })),
+    at(1100, jur("RewardNotified", { from: a(1), amount: "604800", rewardPerToken: "0" })),
+  ];
+  const before = foldProtocolEvents(events);
+  const after = foldProtocolEvents([
+    ...events,
+    at(1200, jur("EligibilityChanged", { juror: a(7), mask: "3" })),
+    // a juror that never staked gets no ledger from it either
+    at(1201, jur("EligibilityChanged", { juror: a(9), mask: "0" })),
+  ]);
+  assert.deepEqual(after.jurors, before.jurors);
+  assert.deepEqual(after.rewardPool, before.rewardPool);
+  assert.equal(after.jurors.has(a(9)), false);
+});
+
 test("juror unstake and rewards", () => {
   const p = foldProtocolEvents([
     at(1000, jur("Staked", { juror: a(7), amount: "100" })),

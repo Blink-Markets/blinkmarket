@@ -170,6 +170,45 @@ test("the log reader decodes p2-alpha-1 market events the reducer then projects"
   assert.equal(foldProtocolEvents(events).markets.get("1")?.state, "OPEN");
 });
 
+test("the log reader decodes EligibilityChanged on a current-generation deployment and the reducer ignores it", async () => {
+  // A hash that is not frozen selects the current ABI, which has the event; the reducer then
+  // accepts it with no projection effect.
+  const manifest = withHashes(p2Alpha1(), { BlinkJurors: "0x" + "00".repeat(32) });
+  const blockHash = "0x" + "22".repeat(32);
+  const juror = "0x" + "11".repeat(20);
+  const client = {
+    getLogs: async () => [
+      {
+        address: manifest.generation.jurors,
+        removed: false,
+        blockHash,
+        blockNumber: 10n,
+        transactionHash: "0x" + "33".repeat(32),
+        transactionIndex: 0,
+        logIndex: 0,
+        topics: encodeEventTopics({
+          abi: protocolAbi.jurors,
+          eventName: "EligibilityChanged",
+          args: { juror },
+        } as never),
+        data: encodeAbiParameters([{ type: "uint8" }], [3]),
+      },
+    ],
+    getBlock: async () => ({
+      number: 10n,
+      hash: blockHash,
+      parentHash: "0x" + "21".repeat(32),
+      timestamp: 1000n,
+    }),
+  } as unknown as PublicClient;
+  const events = await protocolLogReader(client, manifest).logs("", 10n, 11n);
+  assert.deepEqual(
+    events.map((e) => [e.contract, e.name, e.args]),
+    [["JURORS", "EligibilityChanged", { juror, mask: "3" }]],
+  );
+  assert.equal(foldProtocolEvents(events).jurors.size, 0);
+});
+
 test("the receipt reader names a p2-alpha-1 call with the manifest's ABI", async () => {
   const manifest = p2Alpha1();
   const input = encodeFunctionData({

@@ -271,20 +271,21 @@ This slice does not complete the finding. It needs a new generation, a new deplo
 
 2026-12-13 credited-stake quorum addendum (issue 64, item 7 above level 0; item 9): scope done in this slice, for the next generation only (the live p2-alpha-1 contracts are unchanged):
 - A round with a non-zero credit threshold takes its quorum on the stake eligible at its snapshot, with a floor of the level-0 quorum of all the stake, and admits only the jurors eligible at that snapshot (R43). Rounds with threshold 0 are unchanged. See "Eligibility and the quorum of a credited round" above and O-25 of the next-generation design spec.
-- `IBlinkJurors` gains `eligibleStakeAt`, `eligibleAt` and `syncEligibility`, and `BlinkJurors` an `EligibilityChanged` event. `BlinkRegistry` calls `syncEligibility` for the JUROR role after a credit gain, loss or import. No existing function or event signature changed, so the ABIs the adapters read keep working. The adapters, the indexer and the client need no change.
+- `IBlinkJurors` gains `eligibleStakeAt`, `eligibleAt` and `syncEligibility`, and `BlinkJurors` an `EligibilityChanged` event. `BlinkRegistry` calls `syncEligibility` for the JUROR role after a credit gain, loss or import. No existing function or event signature changed. The current `protocolAbi` jurors entry gains the three functions and the event, the frozen p2-alpha-1 ABI is untouched, and the client's `agentAbi` (the live p2-alpha-1 slice) is unchanged. The strict log reader decodes `EligibilityChanged` for a deployment on the current ABI, and the domain reducer accepts it with no projection effect, because the read model keeps stakes and rewards, not eligibility.
 - A vote's settlement that moves a juror across thresholds writes up to four checkpoints once. The settlement bound in the 60-committer test was raised from 250,000 to 350,000 gas for `settleVote` to cover writing those eligibility checkpoints; the round settlement bound stays at 250,000, and neither bound grows with the number of committers.
 - The stylised resolution in `packages/mechanism-model` takes the same rule (`quorumOnCreditedStake`, `roundCreditThreshold`, `creditedQuorumWeight`) and keeps the p2-alpha-1 behaviour behind `P2_ALPHA_1_TIMEOUT_RULES`. The Q13 harness runs without a phase-in, so its rows do not change.
 - Item 9 is recorded as a known limitation above and as O-26 of the design spec.
 
-New and updated contract tests: `JurorsTest` (eligibility bits, per-level totals through stakes, exits, slashes and syncs, stale decay, the `EligibilityChanged` event), `RegistryTest` (`test_jurorCreditChangesPushAnEligibilitySync`, `test_otherRolesAreNotSynced`, `test_importingJurorCreditPushesAnEligibilitySync`), `ProtocolFinalReviewTest` (`test_creditedRoundQuorumCountsTheCreditedStake`, `test_creditedRoundQuorumHasALevelZeroFloor`, `test_roundWithoutAThresholdKeepsAllStakeInItsQuorum`, `test_creditEarnedAfterTheSnapshotDoesNotAdmit`), `ResolutionDisputeTest` (`test_appealDoublesBondAndRaisesThreshold`), and the new invariant `invariant_eligibleStakeIsTheFlaggedStake` in `ProtocolInvariantTest`.
+New and updated contract tests: `JurorsTest` (eligibility bits, per-level totals through stakes, exits, slashes and syncs, stale decay, the `EligibilityChanged` event), `RegistryTest` (`test_jurorCreditChangesPushAnEligibilitySync`, `test_otherRolesAreNotSynced`, `test_importingJurorCreditPushesAnEligibilitySync`), `ProtocolFinalReviewTest` (`test_creditedRoundQuorumCountsTheCreditedStake`, `test_creditedRoundQuorumHasALevelZeroFloor`, `test_roundWithoutAThresholdKeepsAllStakeInItsQuorum`, `test_creditEarnedAfterTheSnapshotDoesNotAdmit`), `ResolutionDisputeTest` (`test_appealDoublesBondAndRaisesThreshold`), and the new invariant `invariant_eligibleStakeIsTheFlaggedStake` in `ProtocolInvariantTest`. Off-chain: `tests/protocol-reducer.test.ts` (an `EligibilityChanged` event has no projection effect) and `tests/protocol-abi-generations.test.ts` (the log reader decodes it on a current-generation deployment).
 
 | Command | Result |
 | --- | --- |
-| `pnpm test:contracts` | 17 suites, 281/281 tests pass |
+| `pnpm test:contracts` | 17 suites, 294/294 tests pass |
 | `pnpm test:contracts:seeds` | Both seeds pass |
 | `pnpm check:contracts` | Passes; `BlinkResolution` is the largest runtime at 22,382 bytes, under 24,576 |
 | `node --import tsx --test tests/mechanism-model-*.test.ts tests/q13-*.test.ts` | 893/893 tests pass |
-| `node --import tsx --test tests/repo-conventions.test.ts` | 11/11 tests pass |
+| `node --import tsx --test tests/protocol-abi.test.ts tests/protocol-abi-generations.test.ts tests/protocol-reducer.test.ts tests/mechanism-model-resolution.test.ts tests/repo-conventions.test.ts` | 107/107 tests pass |
+| `pnpm build:services`, `pnpm test:service-build` | Pass; 4/4 tests |
 | `pnpm typecheck` | Passes |
 | `pnpm test:anvil`, `pnpm check`, `pnpm build`, `pnpm test:browsers` | Not run locally; CI runs them |
 
