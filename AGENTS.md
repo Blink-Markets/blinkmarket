@@ -38,10 +38,13 @@ since 2026-10-03; every change goes through a pull request).
 
 1. New behavior or a bug fix has a test that failed before the change and passes after it
    (red, green, refactor). Fix the root cause.
-2. `pnpm verify:plan` lists the commands for the paths you changed. Run them with the
-   pinned toolchain (`.nvmrc`, `packageManager`) and report the real output. A command
-   your host cannot run (see `docs/DEVELOPMENT.md` for what each needs) is reported as not
-   run, with the reason, and its CI job covers it. The nightly autonomous drill stays
+2. Run `pnpm check:changed` (typechecks, tests and gates for the changed scope) and the
+   area commands that `pnpm verify:plan` lists besides `pnpm check`, with the pinned
+   toolchain (`.nvmrc`, `packageManager`), and report the real output. CI runs the full
+   `pnpm check` on every pull request; run it locally only on request or when
+   `pnpm check:changed` falls back to it. A command your host cannot run (see
+   `docs/DEVELOPMENT.md` for what each needs) is reported as not run, with the reason, and
+   its CI job covers it. The nightly autonomous drill stays
    "pending" until a run after the merge passes.
 3. A reviewer approved the diff with no open Critical, High or Medium finding.
 4. You read the final diff yourself: it matches the task, with no secrets, debug output or

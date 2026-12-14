@@ -22,7 +22,7 @@ with their results. List every command that could not run here, and why; CI cove
 
 | Command | Result |
 | --- | --- |
-| `pnpm check` | |
+| `pnpm check:changed` | |
 
 Not run, and why:
 

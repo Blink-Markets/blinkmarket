@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { parse } from "yaml";
 
 // The verification table: which commands a change must run, by the paths it touches. It mirrors
@@ -208,4 +209,35 @@ export function planFor(paths, docsOnly) {
     }
   }
   return { skipCheck, steps };
+}
+
+function git(...args) {
+  return execFileSync("git", args, { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line !== "");
+}
+
+function refExists(ref) {
+  try {
+    execFileSync("git", ["rev-parse", "--verify", "--quiet", ref], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The paths this change touches against `base` (default origin/main, else main): committed,
+ * staged, unstaged and untracked ones. Shared by verify-plan.mjs and check-changed.mjs.
+ */
+export function changedPaths(base) {
+  const ref = base ?? (refExists("origin/main") ? "origin/main" : "main");
+  return [
+    ...new Set([
+      ...git("diff", "--name-only", "--no-renames", `${ref}...HEAD`),
+      ...git("diff", "--name-only", "--no-renames", "--cached"),
+      ...git("diff", "--name-only", "--no-renames"),
+      ...git("ls-files", "--others", "--exclude-standard"),
+    ]),
+  ].sort();
 }
