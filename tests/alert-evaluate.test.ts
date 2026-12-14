@@ -1,4 +1,5 @@
 import { seedProtocolDeployment } from "./helpers/protocol-index.ts";
+import { presets } from "../packages/schemas/src/protocol-params.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -1024,6 +1025,175 @@ test("an alternating rpc reason is announced at most once per 10 minutes", async
     const rpc = await w.alerts("rpc");
     assert.deepEqual(states(rpc), ["OPEN", "STILL_OPEN"]);
     assert.notEqual(rpc[1].reason, rpc[0].reason);
+  } finally {
+    await w.close();
+  }
+});
+
+// Cursor block_timestamp is 1000 in world(). Remaining time is hardDeadline minus that
+// cursor, never blink.now(). Class bounds are the #61 durations, in seconds.
+const CURSOR_TIMESTAMP = 1000;
+const CLASS_BOUND_SECONDS = { A: 2_592_000, B: 5_184_000, C: 7_776_000 } as const;
+
+async function putMarket(
+  w: Awaited<ReturnType<typeof world>>,
+  id: number,
+  fields: { className: string; state: string; hardDeadline: number },
+) {
+  const patch = `jsonb_build_object('marketId','${id}','class','${fields.className}','state','${fields.state}','hardDeadline',${fields.hardDeadline})`;
+  if (id === 1) {
+    await w.sql(
+      `UPDATE protocol.markets SET data=data||${patch} WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+    );
+    return;
+  }
+  await w.sql(
+    `INSERT INTO protocol.markets(deployment_id,key,data,as_of_block_hash)
+     SELECT deployment_id,'${id}',data||${patch},as_of_block_hash
+     FROM protocol.markets WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+  );
+}
+
+test("deadline_far alerts past the class bound and stays quiet on the bound", async () => {
+  const w = await world();
+  try {
+    const T = CURSOR_TIMESTAMP;
+    const { A, B, C } = CLASS_BOUND_SECONDS;
+    // One second inside, on the bound, and one second outside. Equality stays quiet.
+    await putMarket(w, 1, { className: "A", state: "OPEN", hardDeadline: T + A - 1 });
+    await putMarket(w, 2, { className: "A", state: "OPEN", hardDeadline: T + A });
+    await putMarket(w, 3, { className: "A", state: "OPEN", hardDeadline: T + A + 1 });
+    await putMarket(w, 4, { className: "B", state: "OPEN", hardDeadline: T + B });
+    await putMarket(w, 5, { className: "B", state: "OPEN", hardDeadline: T + B + 1 });
+    await putMarket(w, 6, { className: "C", state: "OPEN", hardDeadline: T + C });
+    await putMarket(w, 7, { className: "C", state: "OPEN", hardDeadline: T + C + 1 });
+    await putMarket(w, 8, { className: "A", state: "FINAL", hardDeadline: T + A + 1 });
+    await putMarket(w, 9, { className: "A", state: "CANCELLED", hardDeadline: T + A + 1 });
+    await w.run();
+    await w.run();
+    const open = await w.alerts("deadline_far");
+    assert.deepEqual(
+      open.map((a) => [a.subject, a.reason, a.state, a.family]),
+      [
+        ["market:3", "DEADLINE_FAR", "OPEN", "deadline_far"],
+        ["market:5", "DEADLINE_FAR", "OPEN", "deadline_far"],
+        ["market:7", "DEADLINE_FAR", "OPEN", "deadline_far"],
+      ],
+    );
+    for (const alert of open) {
+      assert.equal(alertPayload(randomUUID(), "alert.deadline_far", alert).severity, undefined);
+    }
+    // Moving the business clock leaves block_timestamp, and the bound, where they were.
+    await w.clock(A);
+    await w.run();
+    assert.deepEqual(states(await w.alerts("deadline_far")), ["OPEN", "OPEN", "OPEN"]);
+  } finally {
+    await w.close();
+  }
+});
+
+test("deadline_far clears when the market is finalized and a gated cursor does not clear it", async () => {
+  const w = await world();
+  try {
+    const far = CURSOR_TIMESTAMP + CLASS_BOUND_SECONDS.A + 1;
+    await putMarket(w, 1, { className: "A", state: "OPEN", hardDeadline: far });
+    await w.run();
+    assert.deepEqual(
+      (await w.alerts("deadline_far")).map((a) => [a.subject, a.reason, a.state]),
+      [["market:1", "DEADLINE_FAR", "OPEN"]],
+    );
+    await putMarket(w, 1, { className: "A", state: "FINAL", hardDeadline: far });
+    await w.run();
+    assert.deepEqual(states(await w.alerts("deadline_far")), ["OPEN", "CLEARED"]);
+    // The market is an incident again, then the cursor is gated before that tick.
+    // A gated cursor neither opens nor clears.
+    await putMarket(w, 1, { className: "A", state: "OPEN", hardDeadline: far });
+    await w.sql("UPDATE chain.cursors SET gate_reason='REORG_IN_PROGRESS'");
+    await w.run();
+    await w.run();
+    assert.deepEqual(states(await w.alerts("deadline_far")), ["OPEN", "CLEARED"]);
+    // Finalizing while the cursor is still gated must not clear the episode that is
+    // already open. Re-open it on a readable cursor, gate again, then finalize.
+    await w.sql("UPDATE chain.cursors SET gate_reason=NULL");
+    await w.run();
+    assert.deepEqual(states(await w.alerts("deadline_far")), ["OPEN", "CLEARED", "OPEN"]);
+    await w.sql("UPDATE chain.cursors SET gate_reason='REORG_IN_PROGRESS'");
+    await putMarket(w, 1, { className: "A", state: "FINAL", hardDeadline: far });
+    await w.run();
+    await w.run();
+    assert.deepEqual(states(await w.alerts("deadline_far")), ["OPEN", "CLEARED", "OPEN"]);
+  } finally {
+    await w.close();
+  }
+});
+
+test("round_restarted_near_deadline follows the inserted manifest, one second either side, once", async () => {
+  const w = await world();
+  try {
+    // world() inserts presets.alpha. W is that manifest, not a fallback constant.
+    const W =
+      presets.alpha.commitSeconds + presets.alpha.revealSeconds + presets.alpha.appealSeconds;
+    assert.equal(W, 90);
+    const T = CURSOR_TIMESTAMP;
+    const cases = [
+      { id: 1, deadline: T + W, kind: "RESULT", restarted: true, settled: false, state: "OPEN" },
+      { id: 2, deadline: T + W + 1, kind: "RESULT", restarted: true, settled: false, state: "OPEN" },
+      { id: 3, deadline: T + W - 1, kind: "CREATION", restarted: true, settled: false, state: "OPEN" },
+      { id: 4, deadline: T + W - 1, kind: "RESULT", restarted: false, settled: false, state: "OPEN" },
+      { id: 5, deadline: T + W, kind: "RESULT", restarted: true, settled: false, state: "FINAL" },
+      { id: 6, deadline: T + W, kind: "CREATION", restarted: true, settled: false, state: "CANCELLED" },
+      { id: 7, deadline: T + W - 1, kind: "RESULT", restarted: true, settled: true, state: "OPEN" },
+    ];
+    for (const row of cases) {
+      await putMarket(w, row.id, {
+        className: "A",
+        state: row.state,
+        hardDeadline: row.deadline,
+      });
+      await w.sql(
+        `INSERT INTO protocol.disputes(deployment_id,key,data,as_of_block_hash)
+         SELECT '${DEPLOYMENT}','${row.id}',
+           jsonb_build_object('disputeId','${row.id}','marketId','${row.id}','kind','${row.kind}','settled',${row.settled}),
+           as_of_block_hash
+         FROM protocol.markets WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+      );
+      await w.sql(
+        `INSERT INTO protocol.rounds(deployment_id,key,data,as_of_block_hash)
+         SELECT '${DEPLOYMENT}','${row.id}:0',
+           jsonb_build_object('disputeId','${row.id}','round',0,'restarted',${row.restarted}),
+           as_of_block_hash
+         FROM protocol.markets WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+      );
+    }
+    await w.run();
+    await w.run();
+    const open = await w.alerts("round_restarted_near_deadline");
+    assert.deepEqual(
+      open.map((a) => [a.subject, a.reason, a.state, a.family]),
+      [
+        ["dispute:1", "ROUND_RESTARTED_NEAR_DEADLINE", "OPEN", "round_restarted_near_deadline"],
+        ["dispute:3", "ROUND_RESTARTED_NEAR_DEADLINE", "OPEN", "round_restarted_near_deadline"],
+      ],
+    );
+    for (const alert of open) {
+      assert.equal(
+        alertPayload(randomUUID(), "alert.round_restarted_near_deadline", alert).severity,
+        undefined,
+      );
+    }
+    await w.sql(
+      `UPDATE protocol.disputes SET data=data||jsonb_build_object('settled',true) WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+    );
+    await w.run();
+    const after = await w.alerts("round_restarted_near_deadline");
+    assert.deepEqual(
+      after.filter((a) => a.subject === "dispute:1").map((a) => a.state),
+      ["OPEN", "CLEARED"],
+    );
+    assert.deepEqual(
+      after.filter((a) => a.subject === "dispute:3").map((a) => a.state),
+      ["OPEN"],
+    );
   } finally {
     await w.close();
   }
