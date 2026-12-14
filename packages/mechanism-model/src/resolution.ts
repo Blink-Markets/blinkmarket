@@ -727,9 +727,11 @@ export class StylisedResolution {
     if (d && !d.settled && d.decided && this.params.finalizeDecidedOnTimeout) {
       // A current round more than one past the decided one means a round of the latest appeal restarted.
       if (d.rounds.length - 1 > d.rounds.indexOf(d.decided) + 1) {
-        const bond = d.bonds.pop()!;
+        // Transfer before the pop: a failed transfer then leaves the bond on the dispute.
+        const bond = d.bonds[d.bonds.length - 1]!;
+        this.ledger.transfer(this.accounts.resolutionAccount, bond.poster, bond.amount);
+        d.bonds.pop();
         returnedBond = bond.amount;
-        this.ledger.transfer(this.accounts.resolutionAccount, bond.poster, returnedBond);
       }
       const { outcome } = this.finalizeDecided(d, d.decided, now);
       return { outcome, returnedBond, forfeited: 0n };

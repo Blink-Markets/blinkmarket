@@ -363,16 +363,77 @@ contract JurorsTest is ProtocolBase {
         near(claimed(bob), 252_000_000, 1);
     }
 
-    function test_notifyRestartsThePeriodAndRollsTheRemainder() public {
+    function test_notifyMidStreamKeepsThePeriodAndRaisesTheRate() public {
         stakeAs(alice, 100e18);
         uint256 t0 = token.clock();
         notify(carol, R);
+        uint256 rateBefore = jurors.rewardRate();
         vm.warp(t0 + STREAM / 2);
-        notify(bob, R); // R/2 unstreamed joins R and restarts the 7 days
+        notify(bob, R); // R/2 unstreamed joins R, spread over the 3.5 days left
+        eq(jurors.periodFinish(), t0 + STREAM);
+        require(jurors.rewardRate() > rateBefore, "rate not raised");
         near(jurors.unstreamedRewards(), R + R / 2, 2);
-        vm.warp(t0 + STREAM / 2 + STREAM);
+        vm.warp(t0 + STREAM);
         near(claimed(alice), 2 * R, 2);
         near(jurors.rewardsOwed(), 0, 3);
+    }
+
+    function test_smallTopUpDoesNotDelayTheEndOfTheStream() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        notify(carol, R);
+        for (uint256 i = 1; i <= 5; ++i) {
+            vm.warp(t0 + i * 1 days);
+            notify(bob, 1e6); // each dust top-up used to restart the 7 days
+            eq(jurors.periodFinish(), t0 + STREAM);
+        }
+        vm.warp(t0 + STREAM);
+        near(claimed(alice), R + 5e6, 6);
+        near(jurors.rewardsOwed(), 0, 6);
+    }
+
+    function test_topUpWithAtLeastADayLeftKeepsThePeriod() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        notify(carol, R);
+        vm.warp(t0 + STREAM - 1 days); // exactly one day left
+        notify(bob, 1e6);
+        eq(jurors.periodFinish(), t0 + STREAM);
+    }
+
+    function test_topUpWithLessThanADayLeftExtendsToADay() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        notify(carol, R);
+        vm.warp(t0 + STREAM - 1 hours);
+        uint256 now_ = token.clock();
+        notify(bob, 24e6);
+        eq(jurors.periodFinish(), now_ + 1 days);
+        near(jurors.unstreamedRewards(), 24e6 + R / 168, 2); // the last hour's share of R is still unstreamed
+        vm.warp(now_ + 1 days);
+        near(claimed(alice), R + 24e6, 3);
+        near(jurors.rewardsOwed(), 0, 3);
+        assertSolvent();
+    }
+
+    function test_topUpAfterTheStreamEndedStartsAFullPeriod() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        notify(carol, R);
+        vm.warp(t0 + STREAM + 3 days);
+        uint256 now_ = token.clock();
+        notify(bob, 1e6);
+        eq(jurors.periodFinish(), now_ + STREAM);
+    }
+
+    function test_topUpOnAnEndedStreamStillPaysTheEarlierRewards() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        notify(carol, R);
+        vm.warp(t0 + STREAM + 3 days);
+        notify(bob, 7e6);
+        vm.warp(token.clock() + STREAM);
+        near(claimed(alice), R + 7e6, 3);
     }
 
     function test_rewardAccruesAcrossStakeChanges() public {
@@ -701,6 +762,23 @@ contract JurorsTest is ProtocolBase {
         uint256 paid = claimed(alice) + claimed(bob);
         require(paid <= r1 + r2, "overpaid");
         require(r1 + r2 - paid <= 3, "dust beyond rounding"); // one micro per claimant plus rate truncation
+    }
+
+    // a top-up never ends the stream sooner than it was, and never later than a day out unless none was running
+    function testFuzz_topUpEndIsKeptOrExtendedToADay(uint96 reward2, uint32 gap) public {
+        uint256 r2 = bound(reward2, 1, 400e6);
+        uint256 dt = bound(gap, 1, STREAM - 1);
+        stakeAs(alice, 100e18);
+        notify(carol, 500e6);
+        uint256 end = jurors.periodFinish();
+        vm.warp(token.clock() + dt);
+        notify(carol, r2);
+        uint256 expected = end - token.clock() >= 1 days ? end : token.clock() + 1 days;
+        eq(jurors.periodFinish(), expected);
+        vm.warp(expected);
+        uint256 paid = claimed(alice);
+        require(paid <= 500e6 + r2, "overpaid");
+        require(500e6 + r2 - paid <= 3, "dust beyond rounding");
     }
 
     // whatever is notified ends up with the jurors or the treasury, even across a window with nothing staked

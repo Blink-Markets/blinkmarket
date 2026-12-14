@@ -37,9 +37,17 @@ Behaviour changes and bug fixes start with a test that fails without the change.
 - Keep local secrets in git-ignored `.env` files, and share a secret only through a secret manager.
 - If a secret leaks, tell the maintainers at once and rotate it; deleting the commit is not enough.
 
+## Issues
+
+Pick a template when you open an issue: bug report, work item (a review finding, a backlog item or a sub-issue split from a larger issue) or design proposal.
+
+- The issue body holds the current status. Update it in place (the body, or your own earlier comment) instead of adding status comments.
+- Once a comment's content is folded into the body, hide the comment as outdated rather than deleting it. Keep comments the body links to, and other people's comments.
+- A finished change that must wait for another pull request is opened as a draft. Its description names the blocker and what follows once it merges.
+
 ## Security issues
 
-Report a vulnerability privately to the maintainers, through GitHub private vulnerability reporting or a direct message to a maintainer. Do not open a public issue.
+While the project is in development and on testnet, security findings may be filed as public issues. From the mainnet launch on, report vulnerabilities privately, through GitHub private vulnerability reporting or a direct message to a maintainer, and do not open a public issue.
 
 ## Agent-assisted contributions
 

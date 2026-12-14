@@ -21,11 +21,8 @@ import {
   type ProtocolEvent,
   type ProtocolProjection,
 } from "@blink/ports";
-import { protocolAbi, type ProtocolContractName } from "./protocol-abi.js";
-const abiByContract = protocolAbi as unknown as Record<
-  ProtocolContractName,
-  Abi
->;
+import { type ProtocolContractName } from "./protocol-abi.js";
+import { protocolAbiFor } from "./protocol-abi-generations.js";
 const causes = (error: unknown): unknown[] => {
   const list: unknown[] = [];
   for (
@@ -61,6 +58,7 @@ export function protocolLogReader(
   client: PublicClient,
   deployment: ProtocolDeployment,
 ): ChainLogReader {
+  const abiByContract = protocolAbiFor(deployment);
   const addresses = new Map<
     string,
     { contract: ProtocolEvent["contract"]; abi: Abi }

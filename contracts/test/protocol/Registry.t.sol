@@ -208,6 +208,67 @@ contract RegistryTest is ProtocolBase {
         new BlinkRegistry(p, a);
     }
 
+    function test_constructorRejectsZeroDurations() public {
+        Params memory p = defaultParams();
+        p.commitSeconds = 0;
+        _expectInvalid(p);
+
+        p = defaultParams();
+        p.revealSeconds = 0;
+        _expectInvalid(p);
+
+        p = defaultParams();
+        p.appealSeconds = 0;
+        _expectInvalid(p);
+
+        for (uint256 i; i < 3; ++i) {
+            p = defaultParams();
+            p.creationWindow[i] = 0;
+            _expectInvalid(p);
+
+            p = defaultParams();
+            p.resultChallengeWindow[i] = 0;
+            p.minResultChallengeWindow[i] = 0;
+            _expectInvalid(p);
+
+            p = defaultParams();
+            p.minResultChallengeWindow[i] = 0;
+            _expectInvalid(p);
+        }
+    }
+
+    function test_constructorRejectsZeroQuorum() public {
+        for (uint256 i; i < 4; ++i) {
+            Params memory p = defaultParams();
+            p.quorumBps[i] = 0;
+            _expectInvalid(p);
+        }
+    }
+
+    function test_constructorRejectsDecreasingQuorum() public {
+        for (uint256 i = 1; i < 4; ++i) {
+            Params memory p = defaultParams();
+            p.quorumBps[i - 1] = p.quorumBps[i] + 1;
+            _expectInvalid(p);
+        }
+        Params memory q = defaultParams();
+        q.quorumBps = [uint16(3000), 3000, 3000, 3000]; // equal levels are allowed
+        GenerationAddresses memory a = predictGeneration(address(this), address(0));
+        new BlinkRegistry(q, a);
+    }
+
+    function test_constructorRejectsDecreasingRoundCreditThreshold() public {
+        for (uint256 i = 1; i < 4; ++i) {
+            Params memory p = defaultParams();
+            p.roundCreditThreshold[i - 1] = p.roundCreditThreshold[i] + 1;
+            _expectInvalid(p);
+        }
+        Params memory q = defaultParams();
+        q.roundCreditThreshold = [uint32(5), 5, 5, 5]; // equal levels are allowed
+        GenerationAddresses memory a = predictGeneration(address(this), address(0));
+        new BlinkRegistry(q, a);
+    }
+
     function _expectInvalid(Params memory p) internal {
         GenerationAddresses memory a = predictGeneration(address(this), address(0));
         vm.expectRevert(BlinkRegistry.InvalidParams.selector);

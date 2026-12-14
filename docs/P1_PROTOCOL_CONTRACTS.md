@@ -54,8 +54,8 @@ Units:
 | `feeBps`, the five `*ShareBps`, `keeperTipBps` | Fee on the taker's payment. The treasury, creator, resolution, juror and bounty shares sum to 10,000. The keeper tip is deducted from the resolution share. Distribution rounding remainders go to the treasury. |
 | `creationBondBps`, `proposerBondBps`, `challengeBondBps`, `jurorBondCutBps` | Bonds are computed on the fixed `maxPairs × UNIT`. They do not fall with fills or open interest. The juror cut of a losing bond is paid in bUSD. The appeal bond doubles with each appeal. |
 | `maxCreditDiscountBps`, `creditDiscountStepBps`, `creditMultiplierStepBps`, `maxCreditMultiplierBps`, `creatorExposureMultiple` | The credit discount has a floor and relaxes creator exposure. Credit neither amplifies voting weight nor pays money directly. |
-| `creationWindow`, `firstUseExtraWindow`, `resultChallengeWindow`, `minResultChallengeWindow`, `challengeWindowStepSeconds` | Creation and result-challenge windows for the three question classes. A template that has not passed review adds an extra window to every market. At proposal time, credit sets that proposal's result window. |
-| `commitSeconds`, `revealSeconds`, `appealSeconds`, `maxRounds`, `quorumBps` | Commit, reveal and appeal deadlines, and at most four appeal levels. A tie or a missing quorum reopens the same level. `currentRound` counts reopenings; `appealRound` counts only appeals. |
+| `creationWindow`, `firstUseExtraWindow`, `resultChallengeWindow`, `minResultChallengeWindow`, `challengeWindowStepSeconds` | Creation and result-challenge windows for the three question classes. A template that has not been reviewed adds an extra window to every market created on it; a template is reviewed once a market on it has finalized YES or NO (not INVALID, and not merely opened; O-28). None of the three creation windows or the three minimum result windows may be 0. At proposal time, credit sets that proposal's result window. |
+| `commitSeconds`, `revealSeconds`, `appealSeconds`, `maxRounds`, `quorumBps` | Commit, reveal and appeal deadlines, and at most four appeal levels. A tie or a missing quorum reopens the same level. The three durations may not be 0, every `quorumBps` entry must be above 0 and no lower than the level below it, and `roundCreditThreshold` may not fall from one level to the next (O-30). `currentRound` counts reopenings; `appealRound` counts only appeals. |
 | `nonRevealSlashBps`, `incoherentSlashBps`, `roleSlashBps`, `jurorUnstakeCooldown` | Penalties for not revealing, for incoherent votes and for the losing side's business stake. The juror exit cooldown and vote-unlock conditions. |
 | `securityMultipleBps`, `maxMarketPairs`, `maxTakerShares`, `maxFillShares` | The global security multiple checked at creation and exit, and the per-market, per-taker and per-fill limits: `openPayoutTotal × securityMultipleBps <= attackCostMicros × 10000`. |
 | `creditHalfLife`, `creditUnitMicros`, `creditGainCap`, `creditLossMultiplier` | Credit is computed on the maximum payout of finalized markets. Each gain is capped, credit halves every period, and losses weigh more. Fill volume does not score. |
@@ -133,10 +133,13 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
   - BlinkToken slashed from a reopened round before a timeout that found no decided round;
   - the pool of a round in which nobody revealed the final option;
   - distribution rounding remainders.
+  - Defining a recovery rule is an open question for the next generation (OQ-30 of the next-generation design spec); it also covers the pool slashes that #31's review found stuck. #78 fixed the slashes settled after a decided timeout (they now go to the treasury); the slashes of an undecided restarted round that were settled before the timeout still go to pool[0] and stay in `undistributedSlashed`.
 - Each vote's slash, reward, credit and unlock, and each market's fee distribution, needs a permissionless keeper transaction. No privileged platform keeper does this automatically.
   - After finalization, all losers of a level are settled first, then coherent claims.
   - Non-revealers of the last round who were settled early must have their credit settled again after finalization.
-- R17 checks the global security bound only in `createMarket` and `requestUnstake`. A slash cannot be refused, so it can push the attack cost below what the open payout needs until markets close. The invariant checks that neither operation succeeds out of bounds; it does not claim the bound always holds after a slash.
+- R17 checks the global security bound only in `createMarket` and `requestUnstake`. A slash cannot be refused, so it can push the attack cost below what the open payout needs until markets close. The invariant checks that neither operation succeeds out of bounds; it does not claim the bound always holds after a slash. Operators should watch `openPayoutTotal() × securityMultipleBps` against `attackCostMicros() × 10000` (see the operations doc) and keep headroom: a multiple set with no margin leaves no room for a slash to land inside the bound.
+- The per-taker share cap (`maxTakerShares`) is counted per address, so a taker with more addresses gets more room. Do not treat it as a security limit; the global security bound and `maxMarketPairs` are the limits that are enforced.
+- `BlinkAnchor` records `msg.sender` as `by`, and only the first call for a root counts. Anyone can see a pending `anchor(root)` transaction and send it first, so `by` can be a front-runner rather than the party that built the root. Consumers should trust the anchored timestamp (`anchoredAt`), not `by`.
 - An exact YES/NO tie reopens the round, and revealed voters are not slashed.
   - A cartel holding about 50% of the stake can keep stalling until hardDeadline. If no round has decided the dispute by then, `finalizeTimeout` makes the market INVALID and returns every bond, so the stall costs the challenger nothing and pays the jurors nothing. A vote that was committed and never revealed is still slashed; settled after the timeout, the stake goes to the treasury.
   - Once a round has decided the dispute, a stall cannot undo it: at hardDeadline the dispute finalizes on the latest decided choice, and an open appeal does not change it (R42). A winner of the lower round can still keep the appeal level from deciding until the deadline. The lower result then stands, but the appellant gets its bond back if a round of the appeal reopened.
@@ -154,6 +157,8 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 - The conflict check uses current positions. In this version positions cannot be transferred, cannot be redeemed before FINAL, and cannot be filled further during a dispute, so transfer or early redemption cannot evade it (minor #6). Adding position transfers in the future requires a new review.
 - `previousRegistry` is trusted as the contract named at deployment. Deployers should use the generation adopted by governance and check the address. The credit import itself does not check the governance vote.
 - Reward notifications at zero juror stake, and stream time that passes at zero stake, go to the treasury (R21); they are not gifted to the next staker. The seven-day stream still has integer rounding.
+- A reward notified while a stream is running keeps that stream's end and raises its rate to carry the unstreamed remainder and the new amount; only when less than one day is left does the end move out to one day from now, and a full seven-day stream starts when none is running (O-27). Small top-ups therefore cannot keep pushing the payout back. The live p2-alpha-1 generation restarts the seven days on every notification.
+- One role stake backs any number of open obligations of its holder; it is not reserved per market, proposal or challenge (BM-10, O-29). This is accepted: each obligation carries its own bond (creation, proposer, challenge, appeal) sized on that obligation, so the bond covers the obligation's risk, and the role stake is a Sybil cost for holding the role, not a per-obligation guarantee. The role cannot be withdrawn while any obligation is open.
 - Maker credit is deferred to P2, because existing on-chain signals cannot reliably tell wash trading apart. In P1, fill volume adds no creator, maker or taker credit.
 
 ## Verification
@@ -282,6 +287,24 @@ New and updated contract tests: `JurorsTest` (eligibility bits, per-level totals
 | `node --import tsx --test tests/repo-conventions.test.ts` | 11/11 tests pass |
 | `pnpm typecheck` | Passes |
 | `pnpm test:anvil`, `pnpm check`, `pnpm build`, `pnpm test:browsers` | Not run locally; CI runs them |
+
+2026-12-13 backlog addendum (issue 66, BM-10, BM-11, BM-13, BM-16; next-generation design spec O-27 to O-30). Scope done in this slice:
+- `BlinkJurors.notifyReward` keeps a running stream's `periodFinish` and raises the rate; under one day left it extends the end to one day; an ended stream starts a full seven days (BM-11).
+- `BlinkMarkets` marks a template reviewed in `finalize` for a YES or NO outcome only; opening and a rejected creation challenge no longer do (BM-13).
+- `BlinkRegistry` rejects zero commit, reveal and appeal durations, zero creation and result-challenge windows, a zero or falling `quorumBps`, and a falling `roundCreditThreshold`, with `InvalidParams` (BM-16). Every preset and test fixture already satisfied the rules.
+- BM-10 is documentation only (known limitations above).
+- No function, event, error, struct or `Params` field changed. The off-chain reward-stream fold in `packages/domain`, the website docs and the mechanism model are not changed: they describe the live p2-alpha-1 contracts, which are not redeployed, and the mechanism model has no reward stream, template review or parameter validation.
+- New tests: `JurorsTest` (`test_notifyMidStreamKeepsThePeriodAndRaisesTheRate`, `test_smallTopUpDoesNotDelayTheEndOfTheStream`, `test_topUpWithAtLeastADayLeftKeepsThePeriod`, `test_topUpWithLessThanADayLeftExtendsToADay`, `test_topUpAfterTheStreamEndedStartsAFullPeriod`, `test_topUpOnAnEndedStreamStillPaysTheEarlierRewards`, `testFuzz_topUpEndIsKeptOrExtendedToADay`), `MarketsCreationTest` (`test_firstTemplateUseHasLongerWindow`, `test_noOutcomeAlsoReviewsTemplate`, `test_invalidFinalizationDoesNotReviewTemplate`, `test_reviewIsPerTemplate`, `test_rejectedCreationChallengeDoesNotReviewTemplate`), `RegistryTest` (`test_constructorRejectsZeroDurations`, `test_constructorRejectsZeroQuorum`, `test_constructorRejectsDecreasingQuorum`, `test_constructorRejectsDecreasingRoundCreditThreshold`).
+
+| Command | Result on 2026-12-13 |
+| --- | --- |
+| `pnpm test:contracts` | Pass; 280/280 tests |
+| `pnpm test:contracts:seeds` | Pass; both seeds |
+| `pnpm check:contracts`, `pnpm typecheck` | Pass |
+| `tests/protocol-abi.test.ts`, `tests/repo-conventions.test.ts`, `tests/protocol-params.test.ts`, `tests/protocol-reducer.test.ts` | Pass; 49/49 tests |
+| `pnpm check`, `pnpm test:anvil`, `pnpm test:browsers` | Not run locally; CI runs them |
+
+This slice does not complete issue 66: BM-12 is moot under #81, and the reducer or anvil test of the rejected-creation-challenge event sequence is still open. It needs a new generation before it reaches a deployment.
 
 ## Implementation rulings
 

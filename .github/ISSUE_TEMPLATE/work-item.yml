@@ -1,0 +1,62 @@
+name: Work item
+description: A review finding, a backlog item, or a sub-issue split from a larger issue.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep this issue current: update the sections in place instead of adding status comments.
+        See "Issues" in CONTRIBUTING.md.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One line on the problem or goal, with its source (parent issue and item numbers) and the owner.
+      placeholder: "What is wrong or wanted. #<parent> item <n>. Owner: @<login>."
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Status
+      description: Dated. Name the pull requests and what the work waits on.
+      value: |
+        (YYYY-MM-DD) Not started.
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions
+      description: Dated, one line each, with a link to where each is recorded (spec, ADR or comment).
+      value: |
+        None yet.
+    validations:
+      required: true
+  - type: textarea
+    id: remaining
+    attributes:
+      label: Remaining
+      description: What is left to do, as a checklist.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Done when
+      description: Checklist of the outcomes that close this issue. New behaviour or a fix needs a test that fails first.
+      value: |
+        - [ ] A test that failed before the change passes after it.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: The problem, with file:line references.
+      value: |
+        None yet.
+    validations:
+      required: true

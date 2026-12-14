@@ -37,6 +37,7 @@ export {
   type ProtocolArtifactName,
 } from "./protocol-deployer.js";
 export { protocolAbi, type ProtocolContractName } from "./protocol-abi.js";
+export { protocolAbiFor } from "./protocol-abi-generations.js";
 export { viemSignatureVerifier, rpcSignatureVerifier } from "./signature-verifier.js";
 export { assertProductionClock } from "./business-clock.js";
 export { assertIndexerRuntimeRole } from "./runtime-role.js";

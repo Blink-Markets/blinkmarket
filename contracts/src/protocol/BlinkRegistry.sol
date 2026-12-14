@@ -118,10 +118,17 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
                 || p.importDiscountBps > BPS || p.nonRevealSlashBps > BPS || p.incoherentSlashBps > BPS
                 || p.roleSlashBps > BPS
         ) revert InvalidParams();
+        // a zero duration makes a phase unusable (an instant commit, reveal or appeal), and a level that needs no
+        // quorum, or less than the level below it, defeats the escalation
+        if (p.commitSeconds == 0 || p.revealSeconds == 0 || p.appealSeconds == 0) revert InvalidParams();
         for (uint256 i; i < 4; ++i) {
-            if (p.quorumBps[i] > BPS) revert InvalidParams();
+            if (p.quorumBps[i] == 0 || p.quorumBps[i] > BPS) revert InvalidParams();
+            if (i != 0 && (p.quorumBps[i] < p.quorumBps[i - 1] || p.roundCreditThreshold[i] < p.roundCreditThreshold[i - 1])) {
+                revert InvalidParams();
+            }
         }
         for (uint256 i; i < 3; ++i) {
+            if (p.creationWindow[i] == 0 || p.minResultChallengeWindow[i] == 0) revert InvalidParams();
             if (p.minResultChallengeWindow[i] > p.resultChallengeWindow[i]) revert InvalidParams();
         }
     }
