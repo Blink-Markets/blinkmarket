@@ -1,5 +1,14 @@
 export interface Graph {
-  nodes: Map<string, { edges: Set<string>; literals: Set<string>; normalized: Set<string> | null }>;
+  nodes: Map<
+    string,
+    {
+      edges: Set<string>;
+      spawns: Set<string>;
+      literals: Set<string>;
+      normalized: Set<string> | null;
+      prefixes: Set<string> | null;
+    }
+  >;
   exists: Set<string>;
   workspace: Record<string, string>;
 }
@@ -22,9 +31,15 @@ export function createGraph(input: {
   sources: Record<string, string>;
   others?: string[];
   workspace?: Record<string, string>;
+  packageScripts?: Record<string, string>;
 }): Graph;
 export function reachable(graph: Graph, seeds: string[]): Map<string, string | null>;
 export function unitTestFiles(graph: Graph): string[];
 export function planCheck(paths: string[], graph: Graph, docsOnlyPattern: RegExp): CheckPlan;
 export function needsArtifacts(plan: CheckPlan, graph: Graph): boolean;
+export function executionOrder(
+  plan: CheckPlan,
+  graph: Graph,
+): { contractsFirst: boolean; typechecks: string[] };
+export function testConcurrency(cpus: number): number;
 export function loadRepo(root?: string): Graph;

@@ -1,6 +1,13 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
-import { loadRepo, needsArtifacts, planCheck, unitTestFiles } from "./check-changed-select.mjs";
+import { availableParallelism } from "node:os";
+import {
+  executionOrder,
+  loadRepo,
+  planCheck,
+  testConcurrency,
+  unitTestFiles,
+} from "./check-changed-select.mjs";
 import { changedPaths, readDocsOnlyPattern } from "./verify-plan-areas.mjs";
 
 // The local check: verifies the changed scope, not the whole repository. CI runs the full
@@ -13,7 +20,10 @@ import { changedPaths, readDocsOnlyPattern } from "./verify-plan-areas.mjs";
 //   node scripts/check-changed.mjs --dry-run        print the plan, run nothing
 //   node scripts/check-changed.mjs --all            run the full `pnpm check`
 // It falls back to the full `pnpm check` when a change touches what everything depends on
-// (manifests, lockfile, TypeScript configuration, runtime pins) or the import graph cannot be built.
+// (manifests, lockfile, TypeScript configuration, runtime pins), when the import graph cannot be
+// built or the changed paths cannot be read (for example the base ref does not exist). The test
+// selection follows imports, spawned scripts and string literals that name a path; a path built
+// at run time in a way no literal shows can be missed, which is why CI runs the full check.
 
 const usage = "usage: check-changed.mjs [--base <ref> | --files <path>...] [--explain] [--dry-run] [--all]";
 const args = process.argv.slice(2);
@@ -38,7 +48,6 @@ for (let index = 0; index < args.length; index += 1) {
 
 const started = Date.now();
 const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
-const paths = options.files ?? changedPaths(options.base);
 
 function execute(label, command, commandArgs, { inherit = false } = {}) {
   const begin = Date.now();
@@ -71,8 +80,22 @@ async function runFull(reason) {
   return result.ok ? 0 : 1;
 }
 
-console.log(`Changed paths: ${paths.length}`);
 if (options.all) process.exit(await runFull("--all"));
+let paths;
+if (options.files !== undefined) {
+  paths = options.files;
+} else {
+  try {
+    paths = changedPaths(options.base);
+  } catch (error) {
+    const detail = String(error.stderr ?? error.message).trim().split("\n")[0];
+    console.log(`The changed paths could not be read against ${options.base ?? "origin/main or main"}: ${detail}`);
+    console.log("Pass --base <ref> to compare against another ref.");
+    process.exit(await runFull("the changed paths could not be read"));
+  }
+}
+
+console.log(`Changed paths: ${paths.length}`);
 if (paths.length === 0) {
   console.log("Nothing changed, so nothing to verify.");
   process.exit(0);
@@ -90,11 +113,10 @@ try {
 if (plan.full !== null) process.exit(await runFull(plan.full));
 
 const total = unitTestFiles(graph).length;
-const steps = [
-  ...Object.entries(plan.typecheck).filter(([, needed]) => needed).map(([name]) => `typecheck ${name}`),
-  ...(plan.contracts ? ["check:contracts"] : []),
-  "check:boundaries",
-];
+const order = executionOrder(plan, graph);
+const concurrency = testConcurrency(availableParallelism());
+const typechecks = order.typechecks.map((name) => `typecheck ${name}`);
+const steps = [...typechecks, ...(plan.contracts ? ["check:contracts"] : []), "check:boundaries"];
 console.log(`Checks: ${steps.join(", ")}`);
 console.log(`Tests: ${plan.tests.length} of ${total} files${plan.docsOnly ? " (docs-only change)" : ""}`);
 for (const entry of plan.tests) {
@@ -104,6 +126,13 @@ for (const entry of plan.tests) {
     if (entry.reasons.length > 4) console.log(`      ... and ${entry.reasons.length - 4} more`);
   }
 }
+// The full pnpm check is sequential; this keeps the peak memory near it: one typecheck at a time,
+// next to a test run whose file concurrency is capped.
+console.log(
+  `Run order: ${order.contractsFirst ? "check:contracts first; then " : ""}` +
+    `${[...typechecks, "check:boundaries"].join(", ")} one after another, next to the tests ` +
+    `(node --test concurrency ${concurrency})`,
+);
 if (options.dryRun) process.exit(0);
 
 const cache = "node_modules/.cache/blink-check";
@@ -117,31 +146,33 @@ const tsc = (name, project) =>
     `${cache}/${name}.tsbuildinfo`,
     ...(project === undefined ? [] : ["-p", project]),
   ]);
+const projects = { root: undefined, web: "apps/web", video: "video" };
 
-const jobs = [];
-if (plan.typecheck.root) jobs.push(tsc("root"));
-if (plan.typecheck.web) jobs.push(tsc("web", "apps/web"));
-if (plan.typecheck.video) jobs.push(tsc("video", "video"));
-jobs.push(execute("check:boundaries", process.execPath, ["scripts/check-boundaries.mjs"]));
+const finished = [];
+let contractsFailed = false;
 // The tests that read compiled contracts need the artifacts; the script skips solc when its stamp is current.
-const testChain = async () => {
-  const results = [];
-  if (plan.contracts || needsArtifacts(plan, graph)) {
-    results.push(await execute("check:contracts", process.execPath, ["scripts/check-contracts.mjs"]));
-    if (!results[0].ok) return results;
-  }
-  results.push(
-    await execute(
-      `tests (${plan.tests.length} files)`,
-      process.execPath,
-      ["--import", "tsx", "--test", ...plan.tests.map((entry) => entry.file)],
-    ),
-  );
-  return results;
-};
-jobs.push(testChain());
+if (order.contractsFirst) {
+  const result = await execute("check:contracts", process.execPath, ["scripts/check-contracts.mjs"]);
+  finished.push(result);
+  contractsFailed = !result.ok;
+}
+if (!contractsFailed) {
+  const serial = async () => {
+    const results = [];
+    for (const name of order.typechecks) results.push(await tsc(name, projects[name]));
+    results.push(await execute("check:boundaries", process.execPath, ["scripts/check-boundaries.mjs"]));
+    return results;
+  };
+  const tests = execute(`tests (${plan.tests.length} files)`, process.execPath, [
+    "--import",
+    "tsx",
+    "--test",
+    `--test-concurrency=${concurrency}`,
+    ...plan.tests.map((entry) => entry.file),
+  ]);
+  finished.push(...(await Promise.all([serial(), tests])).flat());
+}
 
-const finished = (await Promise.all(jobs)).flat();
 console.log("");
 for (const result of finished) report(result, result.label.startsWith("tests"));
 const failed = finished.filter((result) => !result.ok);

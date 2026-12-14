@@ -43,7 +43,7 @@ Standalone backend bundles: `pnpm build:services` (API, worker and indexer). To 
 
 | Command | What it checks |
 | --- | --- |
-| `pnpm check:changed` | The local check: typechecks only for what changed (incremental), only the `tests/*.test.ts` files that import or name a changed path, `check:boundaries`, `check:contracts` when contracts or ABIs changed, and the repository-rule lints. `--explain` says why each file was chosen; `--all` runs the full `pnpm check`, which it also falls back to when a manifest, the lockfile, a root `tsconfig` or the runtime pin changes |
+| `pnpm check:changed` | The local check: typechecks only for what changed (incremental), only the `tests/*.test.ts` files that import (or spawn a script that imports) or name a changed path, `check:boundaries`, `check:contracts` when contracts or ABIs changed, and the repository-rule lints. `--explain` says why each file was chosen; `--all` runs the full `pnpm check`, which it also falls back to when a manifest, the lockfile, a root `tsconfig` or the runtime pin changes. It reads literal paths and imports only, so a path built at run time in a way no string literal shows can be missed; a green `check:changed` is not proof, and CI's full `pnpm check` is the gate |
 | `pnpm check` | What CI runs on every pull request: three TypeScript typechecks (the root, `apps/web` and `video`), contract compilation and EIP-170 sizes, the unit and integration tests (PGlite), and package boundaries |
 | `pnpm test:contracts`, `pnpm test:contracts:seeds` | Foundry unit, fuzz and invariant tests |
 | `pnpm test:postgres` | Real PostgreSQL concurrency suites, serially. Needs `TEST_POSTGRES_ADMIN_URL` |

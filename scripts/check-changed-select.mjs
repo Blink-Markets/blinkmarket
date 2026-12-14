@@ -55,6 +55,9 @@ const typechecks = {
   video: { isRoot: (path) => path.startsWith("video/") && typeScriptLike.test(path) },
 };
 
+// Calls that start another program; the script files named in their arguments are run by the test.
+const spawnCalls = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "fork", "exec", "execSync"]);
+
 // Literals that name a directory without saying which; matching them would select everything.
 const genericNames = new Set(["src", "tests", "test", "dist", "lib", "app", "node_modules"]);
 
@@ -69,22 +72,44 @@ function normalizeLiteral(text) {
 /**
  * One pass over a source file: the specifiers it imports (import/export-from, `import("x")`,
  * `require("x")`, `import x = require("x")`, `import("x").T`) and the string literals it holds.
- * Comments are not literals, so prose that names a path does not count as reading it.
+ * Comments are not literals, so prose that names a path does not count as reading it. `spawned`
+ * holds the literals that a spawn-family call receives, directly or through a variable it passes.
  */
 function scan(path, text) {
   const kind = /\.[jt]sx$/.test(path) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, kind);
   const imports = new Set();
   const literals = new Set();
+  const spawned = new Set(); // literals in the arguments of a spawn call
+  const spawnedNames = new Set(); // identifiers in those arguments
+  const declared = new Map(); // variable name -> literals of its initializer
+  const literalsIn = (root) => {
+    const found = [];
+    const walk = (node) => {
+      if (isLiteralPart(node) && node.text !== "") found.push(node.text);
+      ts.forEachChild(node, walk);
+    };
+    walk(root);
+    return found;
+  };
   const visit = (node) => {
-    if (
-      ts.isStringLiteral(node) ||
-      ts.isNoSubstitutionTemplateLiteral(node) ||
-      ts.isTemplateHead(node) ||
-      ts.isTemplateMiddle(node) ||
-      ts.isTemplateTail(node)
-    ) {
-      if (node.text !== "") literals.add(node.text);
+    if (isLiteralPart(node) && node.text !== "") literals.add(node.text);
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
+      declared.set(node.name.text, [...(declared.get(node.name.text) ?? []), ...literalsIn(node.initializer)]);
+    }
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+      if (spawnCalls.has(name)) {
+        for (const argument of node.arguments) {
+          for (const text of literalsIn(argument)) spawned.add(text);
+          const collect = (inner) => {
+            if (ts.isIdentifier(inner)) spawnedNames.add(inner.text);
+            ts.forEachChild(inner, collect);
+          };
+          collect(argument);
+        }
+      }
     }
     if (
       (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
@@ -110,7 +135,18 @@ function scan(path, text) {
     ts.forEachChild(node, visit);
   };
   visit(file);
-  return { imports, literals };
+  for (const name of spawnedNames) for (const text of declared.get(name) ?? []) spawned.add(text);
+  return { imports, literals, spawned };
+}
+
+function isLiteralPart(node) {
+  return (
+    ts.isStringLiteral(node) ||
+    ts.isNoSubstitutionTemplateLiteral(node) ||
+    ts.isTemplateHead(node) ||
+    ts.isTemplateMiddle(node) ||
+    ts.isTemplateTail(node)
+  );
 }
 
 function candidatesFor(base) {
@@ -127,14 +163,19 @@ function candidatesFor(base) {
  * The import graph of the repository's code. `sources` maps each code file to its text and
  * `others` lists the remaining tracked files (JSON, SQL, Markdown, ...) so imports and mentions
  * of them resolve. `workspace` maps a workspace specifier (`@blink/domain`,
- * `@blink/client/templates/gm-lt-v1`) to the source file it exports.
+ * `@blink/client/templates/gm-lt-v1`) to the source file it exports. `packageScripts` maps a
+ * root package.json script name to its command, for tests that run `pnpm <script>`.
+ *
+ * A file that spawns a script gets an edge to it, so what the script imports counts as what the
+ * file reaches: the child process runs that code. Only code files named in the arguments of a
+ * spawn-family call count, not a script a test merely reads.
  */
-export function createGraph({ sources, others = [], workspace = {} }) {
+export function createGraph({ sources, others = [], workspace = {}, packageScripts = {} }) {
   const exists = new Set([...Object.keys(sources), ...others]);
   const nodes = new Map();
   for (const [path, text] of Object.entries(sources)) {
     const edges = new Set();
-    const { imports, literals } = scan(path, text);
+    const { imports, literals, spawned } = scan(path, text);
     for (const specifier of imports) {
       if (specifier.startsWith(".")) {
         const base = posix.normalize(posix.join(posix.dirname(path), specifier));
@@ -150,9 +191,42 @@ export function createGraph({ sources, others = [], workspace = {} }) {
         edges.add(workspace[specifier]);
       }
     }
-    nodes.set(path, { edges, literals, normalized: null });
+    const spawns = spawnedScripts(path, spawned, packageScripts, sources);
+    for (const target of spawns) edges.add(target);
+    nodes.set(path, { edges, spawns, literals, normalized: null, prefixes: null });
   }
   return { nodes, exists, workspace };
+}
+
+/** The code files that a spawn call in `path` runs: named by a literal, or by a `pnpm <script>`. */
+function spawnedScripts(path, spawned, packageScripts, sources) {
+  const targets = new Set();
+  const tokens = [];
+  const names = new Set();
+  for (const literal of spawned) {
+    for (const token of literal.split(/\s+/)) {
+      if (token !== "") names.add(token);
+      if (codeFile.test(token)) tokens.push(token);
+    }
+  }
+  if (names.has("pnpm")) {
+    for (const name of names) {
+      for (const token of (packageScripts[name] ?? "").split(/\s+/)) if (codeFile.test(token)) tokens.push(token);
+    }
+  }
+  for (const token of tokens) {
+    const bases = token.startsWith(".")
+      ? [posix.join(posix.dirname(path), token)]
+      : [posix.normalize(token), posix.join(posix.dirname(path), token)];
+    for (const base of bases) {
+      const found = candidatesFor(base).find((candidate) => Object.hasOwn(sources, candidate));
+      if (found !== undefined && found !== path) {
+        targets.add(found);
+        break;
+      }
+    }
+  }
+  return targets;
 }
 
 function normalizedLiterals(node) {
@@ -164,6 +238,25 @@ function normalizedLiterals(node) {
     }
   }
   return node.normalized;
+}
+
+/**
+ * Literals that start a path built at run time (`"infra/Dockerfile." + service`): path-like,
+ * ending in a name part (not a directory boundary, which `normalizedLiterals` covers) and long
+ * enough that they do not match unrelated paths by chance.
+ */
+function pathFronts(node) {
+  if (node.prefixes === null) {
+    node.prefixes = new Set();
+    for (const raw of node.literals) {
+      const value = raw.replace(/\\/g, "/").replace(/^(\.{1,2}\/|\/)+/, "");
+      const name = value.slice(value.lastIndexOf("/") + 1);
+      if (value.includes("/") && !/\s/.test(value) && value.length >= 8 && name.length >= 4) {
+        node.prefixes.add(value);
+      }
+    }
+  }
+  return node.prefixes;
 }
 
 /** Everything reachable from `seeds` over import edges, each with the path that reached it. */
@@ -195,12 +288,14 @@ function chainTo(via, target) {
 }
 
 /**
- * Whether `file` names the changed `path`: its full path, a literal that is the path or a
- * directory above it (`"docs"`, `"packages/adapters/migrations"`), or, for data and script
+ * Whether `file` names the changed `path`: its full path, a literal that is the path, the front
+ * of it (`"infra/Dockerfile."` of `infra/Dockerfile.api`) or a directory above it (`"docs"`,
+ * `"packages/adapters/migrations"`), or, for data and script
  * files that code reads or spawns by name, the file name or its directory name as a literal.
  */
 function mentions(node, path) {
   for (const literal of node.literals) if (literal.includes(path)) return true;
+  for (const front of pathFronts(node)) if (path.startsWith(front)) return true;
   const name = posix.basename(path);
   const directory = posix.basename(posix.dirname(path));
   const isCode = typeScriptLike.test(path) && !path.startsWith("scripts/");
@@ -263,7 +358,13 @@ export function planCheck(paths, graph, docsOnlyPattern) {
     const via = reachable(graph, [file]);
     for (const path of paths) {
       if (path !== file && via.has(path)) {
-        reasons.push(`imports ${path}${describeChain(chainTo(via, path))}`);
+        const chain = chainTo(via, path);
+        const spawns = chain.slice(0, -1).some((from, index) => graph.nodes.get(from)?.spawns.has(chain[index + 1]));
+        reasons.push(
+          spawns
+            ? `reaches ${path} through a spawned script${describeChain(chain)}`
+            : `imports ${path}${describeChain(chain)}`,
+        );
       }
     }
     for (const reachedFile of via.keys()) {
@@ -294,6 +395,23 @@ export function needsArtifacts(plan, graph) {
   );
 }
 
+/**
+ * How the checks of a plan are run, to keep the peak memory near the sequential `pnpm check`:
+ * `check:contracts` first (it also prepares the artifacts that selected tests read), then the
+ * typechecks one after another next to the test run.
+ */
+export function executionOrder(plan, graph) {
+  return {
+    contractsFirst: plan.contracts || needsArtifacts(plan, graph),
+    typechecks: Object.keys(typechecks).filter((name) => plan.typecheck[name]),
+  };
+}
+
+/** The `node --test` file concurrency: half the cores, at least 2 and at most 4. */
+export function testConcurrency(cpus) {
+  return Math.min(4, Math.max(2, Math.floor(cpus / 2)));
+}
+
 /** Reads the repository at `root`: tracked and untracked files, minus the ignored ones. */
 export function loadRepo(root = ".") {
   const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
@@ -315,7 +433,21 @@ export function loadRepo(root = ".") {
     if (codeFile.test(path)) sources[path] = text;
     else others.push(path);
   }
-  return createGraph({ sources, others, workspace: workspaceExports(listed, root) });
+  return createGraph({
+    sources,
+    others,
+    workspace: workspaceExports(listed, root),
+    packageScripts: rootScripts(root),
+  });
+}
+
+function rootScripts(root) {
+  try {
+    const manifest = JSON.parse(readFileSync(posix.join(root, "package.json"), "utf8"));
+    return manifest.scripts !== null && typeof manifest.scripts === "object" ? manifest.scripts : {};
+  } catch {
+    return {};
+  }
 }
 
 function workspaceExports(listed, root) {
