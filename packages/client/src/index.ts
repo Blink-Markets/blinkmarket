@@ -422,3 +422,4 @@ export {
 } from "./templates/index.ts";
 /** Re-exported so that an agent reads a MarketSpec without importing the schemas package. */
 export { parseMarketSpec, type MarketSpecV02 } from "@blink/schemas";
+export { referenceIsPast, type ChainHead } from "./market-reference.ts";

@@ -2,7 +2,9 @@
 // model can write up, into markets: upload the spec bytes, make sure the template is registered,
 // post the creation bond and call `createMarket`. `maxPairs` is clamped to what the contract will
 // accept right now (the juror security bound and the creator's own exposure limit); with no room
-// the creator logs `cap_exhausted`, sends nothing and tries again on a later tick.
+// the creator logs `cap_exhausted`, sends nothing and tries again on a later tick. A spec that
+// carries `reference` is refused before the upload when a set block or time is at or before the
+// latest head. That item is logged as `reference_past` and the tick continues with the others.
 //
 // What is to be created is written to the saved state, with its exact spec bytes and hash, before
 // anything is sent. A later tick (or a restarted process) reuses those bytes, looks for a market of
@@ -33,6 +35,7 @@ import {
   QUESTION_CLASS,
   ROLE,
   agentAbi,
+  referenceIsPast,
   templateIdFor,
   type MarketSpecV02,
 } from "@blink/client";
@@ -286,6 +289,12 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
     }
     return "exhausted";
   }
+  const seen = await ctx.publicClient.getBlock({ blockTag: "latest" });
+  if (
+    seen.number !== null &&
+    referenceIsPast(spec.reference, { block: seen.number, timestamp: seen.timestamp })
+  )
+    throw new Error("REFERENCE_IN_THE_PAST");
   const template = templateFor(spec);
   await ensureTemplate(ctx, template);
   await ctx.client.uploadContent(bytes, "application/json");
@@ -392,7 +401,15 @@ const intentOf = (draft: QuestionDraft, spec: MarketSpecV02, suggestionId?: stri
 
 /** Creates the item and, only after the chain says the market exists, marks it done and drops its intent. */
 async function finish(ctx: AgentContext, id: string, intent: CreateIntent, done: string[], mark: string) {
-  const outcome = await createFor(ctx, intent);
+  let outcome: Outcome;
+  try {
+    outcome = await createFor(ctx, intent);
+  } catch (error) {
+    // One frozen past intent must not stop the drafts and suggestions that follow it in this tick.
+    if (!(error instanceof Error) || error.message !== "REFERENCE_IN_THE_PAST") throw error;
+    ctx.log("reference_past", { key: intent.key, code: "REFERENCE_IN_THE_PAST" });
+    return;
+  }
   if (outcome === "exhausted" || outcome === "waiting") return;
   done.push(mark);
   delete intentsOf(ctx)[id];

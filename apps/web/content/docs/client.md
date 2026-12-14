@@ -171,6 +171,7 @@ A quote is a maker's offer, and the relay is not trusted to describe it truthful
 | `forecastTypedData`, `forecastDigest`, `forecastLeaf`, `FORECAST_HORIZONS`, `NO_CONTENT_HASH` | What a forecaster signs and the leaf `BlinkAnchor` may anchor |
 | `GM_LT_V1`, `gmLtV1Outcome`, `parseGrossMargin` | The class A template and its computation. `gmLtV1Outcome` accepts only `{"thresholdBps": <int 1..9999>}` |
 | `parseMarketSpec` | Reads the bytes of a MarketSpec without importing the schemas package |
+| `referenceIsPast(reference, head)` | True when a set `block` is at or before the head block, or a set `time` is at or before the head timestamp. An absent `reference` is false. The reference creator calls it before `createMarket` |
 | `getMarketFreshness`, `parseForecastNote`, `noteBelongsTo`, `summarizeWindow`, `computeFreshness` | The freshness reader described above, and the pieces it is built from: reading a forecast note, checking that it belongs to an answer, and reducing windows |
 
 ## What does a typed example look like?
