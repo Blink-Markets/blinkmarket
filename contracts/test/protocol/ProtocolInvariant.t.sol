@@ -32,6 +32,9 @@ contract ProtocolHandler is ProtocolScenario {
     uint256 public redemptions;
     uint256 public voteSettlements;
     mapping(uint256 => uint256) public finalizedAt;
+    // The markets a call finalized from the hard deadline on, as an unchallenged proposal.
+    mapping(uint256 => bool) public lateUnchallenged;
+    uint256 public lateFinalizations;
     bool public securityViolation;
 
     function _params() internal pure override returns (Params memory q) {
@@ -214,6 +217,20 @@ contract ProtocolHandler is ProtocolScenario {
         }
     }
 
+    // A proposal nobody challenged stands from the hard deadline on: the call that finalizes it late is paid the
+    // escrow once and ends the market on the proposal (always YES here), where it used to end INVALID.
+    function finalizeLate(uint256 seed) external {
+        if (count == 0) return;
+        uint256 id = seed % count + 1;
+        IBlinkMarkets.Market memory m = markets.getMarket(id);
+        if (m.state != MarketState.PROPOSED) return;
+        if (token.clock() < m.hardDeadline) vm.warp(m.hardDeadline);
+        uint256 keeperBefore = busd.balanceOf(address(this));
+        resolution.finalizeUnchallenged(id); _paidOnce(id, keeperBefore); _recordFinal(id);
+        lateUnchallenged[id] = true; ++lateFinalizations;
+        require(markets.getMarket(id).finalOutcome == Outcome.YES, "a late unchallenged proposal ended INVALID");
+    }
+
     function tick(uint32 delta) external { vm.warp(token.clock() + uint256(delta) % 6 hours); }
 
     function _recordFinal(uint256 id) private {
@@ -316,6 +333,14 @@ contract ProtocolHandler is ProtocolScenario {
         }
     }
 
+    function assertLateUnchallengedStands() external view {
+        for (uint256 id = 1; id <= count; ++id) {
+            if (!lateUnchallenged[id]) continue;
+            IBlinkMarkets.Market memory m = markets.getMarket(id);
+            require(m.state == MarketState.FINAL && m.finalOutcome == Outcome.YES, "late unchallenged proposal undone");
+        }
+    }
+
     function finish() external {
         for (uint256 id = 1; id <= count; ++id) {
             IBlinkMarkets.Market memory m = markets.getMarket(id);
@@ -353,7 +378,7 @@ contract ProtocolInvariantTest {
     struct FuzzSelector { address addr; bytes4[] selectors; }
 
     function targetSelectors() public view returns (FuzzSelector[] memory selected) {
-        bytes4[] memory selectors = new bytes4[](14);
+        bytes4[] memory selectors = new bytes4[](15);
         selectors[0] = handler.create.selector; selectors[1] = handler.register.selector;
         selectors[2] = handler.stake.selector; selectors[3] = handler.unstake.selector;
         selectors[4] = handler.withdraw.selector; selectors[5] = handler.fill.selector;
@@ -361,6 +386,7 @@ contract ProtocolInvariantTest {
         selectors[8] = handler.tick.selector; selectors[9] = handler.distribute.selector;
         selectors[10] = handler.redeem.selector; selectors[11] = handler.claim.selector;
         selectors[12] = handler.progress.selector; selectors[13] = handler.progress.selector;
+        selectors[14] = handler.finalizeLate.selector;
         selected = new FuzzSelector[](1); selected[0] = FuzzSelector(address(handler), selectors);
     }
 
@@ -371,9 +397,19 @@ contract ProtocolInvariantTest {
     function invariant_protocolSolvency() public view { handler.assertSolvency(); }
     function invariant_securityBound() public view { require(!handler.securityViolation(), "unsafe successful operation"); }
     function invariant_noInvalidBeforeHardDeadline() public view { handler.assertDeadline(); }
+    function invariant_aLateUnchallengedProposalStands() public view { handler.assertLateUnchallengedStands(); }
     function invariant_eligibleStakeCoversTheEligibleJurors() public view { handler.assertEligibleStake(); }
     function invariant_eligibilityIsTheLiveCredit() public view { handler.assertEligibilityIsTheLiveCredit(); }
     function afterInvariant() public { handler.finish(); }
+
+    function test_handlerFinalizesAnUnchallengedProposalAfterTheHardDeadline() public {
+        handler.create(49);
+        handler.progress(0, 1); // propose market 1
+        handler.finalizeLate(0);
+        require(handler.lateFinalizations() == 1 && handler.lateUnchallenged(1), "late finalization coverage");
+        handler.finish();
+        invariant_protocolSolvency(); invariant_aLateUnchallengedProposalStands();
+    }
 
     function test_handlerReachesAppealAndRedemption() public {
         handler.create(49);
