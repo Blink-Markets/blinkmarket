@@ -24,7 +24,7 @@ export type Job<T extends JobType = JobType> = {
   leaseToken: string;
 };
 export type Unimplemented = { status: "not-implemented"; module: string };
-// 不提供成功的預設 adapter；use case 實作前不可產生簽章或資金副作用。
+// Provide no default adapter that succeeds; until a use case is implemented, nothing may produce signatures or fund side effects.
 export * from "./network-policy.ts";
 export * from "./forecast-windows.ts";
 export * from "./brier.ts";

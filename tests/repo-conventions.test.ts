@@ -114,6 +114,70 @@ test("the Chinese-text scanner skips code, quotes, blockquotes and zh-TW links b
   assert.deepEqual(scan("```\n~~~\n\u4e2d\u6587\n```js\n\u4e2d\u6587\n```\n\u4e2d\u6587"), [7]);
 });
 
+// --- English-only code, comments and configuration --------------------------------------------
+
+// Non-markdown files that hold Chinese on purpose.
+const chineseTextAllowlist = new Map([
+  ["tests/status-copy.test.ts", "asserts the zh-TW product copy"],
+  [
+    "docs/superpowers/specs/2026-11-17-long-horizon-review/review-charts.html",
+    "chart page of the frozen all-Chinese legacy review",
+  ],
+]);
+
+// Binary assets and documents; a NUL byte marks any other binary file.
+const binaryExtensions = /\.(png|jpe?g|gif|webp|ico|mp4|wav|woff2?|pdf|zip)$/i;
+
+function nonMarkdownChineseLines(path: string, buffer: Buffer): { line: number; text: string }[] {
+  if (binaryExtensions.test(path) || buffer.includes(0)) return [];
+  const found: { line: number; text: string }[] = [];
+  buffer
+    .toString("utf8")
+    .split("\n")
+    .forEach((raw, index) => {
+      if (hanPattern.test(raw)) found.push({ line: index + 1, text: raw.trim().slice(0, 80) });
+    });
+  return found;
+}
+
+test("source, scripts and configuration hold no Chinese text outside the allowlist", () => {
+  const offences: string[] = [];
+  for (const path of trackedFiles) {
+    if (path.endsWith(".md") || chineseTextAllowlist.has(path)) continue;
+    for (const hit of nonMarkdownChineseLines(path, readFileSync(path))) {
+      offences.push(`${path}:${hit.line}: ${hit.text}`);
+    }
+  }
+  assert.deepEqual(
+    offences,
+    [],
+    "Code, comments, strings served by the API and configuration are English (AGENTS.md). " +
+      "Translate the text; a file that holds Chinese on purpose goes in chineseTextAllowlist " +
+      "with its reason.",
+  );
+});
+
+test("the English-only allowlist only shrinks", () => {
+  for (const path of chineseTextAllowlist.keys()) {
+    assert.ok(trackedFiles.includes(path), `${path} no longer exists: remove its allowlist entry`);
+    assert.ok(
+      hanPattern.test(readText(path)),
+      `${path} has no Chinese text left: remove its allowlist entry`,
+    );
+  }
+});
+
+test("the non-markdown Chinese scanner reports lines and skips binary files", () => {
+  const text = (value: string) => Buffer.from(value, "utf8");
+  assert.deepEqual(
+    nonMarkdownChineseLines("a.ts", text("ok\n// \u4e2d\u6587\nok")).map((hit) => hit.line),
+    [2],
+  );
+  assert.deepEqual(nonMarkdownChineseLines("a.ts", text("plain english")), []);
+  assert.deepEqual(nonMarkdownChineseLines("a.pdf", text("\u4e2d\u6587")), []);
+  assert.deepEqual(nonMarkdownChineseLines("a.bin", Buffer.concat([text("\u4e2d\u6587"), Buffer.from([0])])), []);
+});
+
 // --- No machine-specific paths --------------------------------------------------------------
 
 // A home directory path. It must follow the start of the line or a character that cannot be part
