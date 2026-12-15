@@ -318,7 +318,6 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         if (m.creationChallenged) revert CreationChallengePending();
         if (block.timestamp < m.openAt) revert CreationWindowActive();
         m.state = MarketState.OPEN;
-        templates[m.templateId].reviewed = true;
         emit MarketOpened(id, m.openAt);
     }
 
@@ -357,7 +356,6 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
             _payKeeper(id, keeper);
         } else {
             m.state = MarketState.OPEN;
-            templates[m.templateId].reviewed = true;
             if (block.timestamp > m.openAt) m.openAt = uint64(block.timestamp);
             emit MarketOpened(id, m.openAt);
         }
@@ -390,7 +388,11 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         uint256 bond = m.creationBond;
         m.creationBond = 0;
         if (outcome == Outcome.INVALID) registry.reportLoss(m.creator, Role.CREATOR, payout);
-        else registry.reportGain(m.creator, Role.CREATOR, payout);
+        else {
+            // a template is reviewed once a market on it resolved to a real answer, not when one merely opened
+            templates[m.templateId].reviewed = true;
+            registry.reportGain(m.creator, Role.CREATOR, payout);
+        }
         registry.unlockRole(m.creator, Role.CREATOR);
         collateral.safeTransfer(m.creator, bond);
         _payKeeper(id, keeper);

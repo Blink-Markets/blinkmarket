@@ -7,7 +7,7 @@ export * from "./content.js";
 export * from "./signature.js";
 export type * from "./rfq.js";
 
-// 邊界合約：實作留到後續 milestone；不公開 ORM 或私鑰。
+// Boundary contracts: implementations come in a later milestone; no ORM or private key is exposed.
 export interface ImmutableObjectStore {
   putIfAbsent(bytes: Uint8Array, contentHash: string): Promise<{ uri: string }>;
   read(uri: string): Promise<Uint8Array>;

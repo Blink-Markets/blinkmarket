@@ -61,10 +61,15 @@ export function postgresContentStore(
             bytea(input.uploader),
           ],
         );
+        // Only a creator who claimed the suggestion can attach a spec to it; the check is in the
+        // statement, so it holds for every caller.
         if (input.suggestionId)
           await db.query(
             `INSERT INTO suggestions.spec_links(spec_hash,suggestion_id,linked_by)
-             SELECT decode($1,'hex'),i.id,decode($3,'hex') FROM suggestions.items i WHERE i.id=$2
+             SELECT decode($1,'hex'),i.id,decode($3,'hex') FROM suggestions.items i
+              WHERE i.id=$2
+                AND EXISTS (SELECT 1 FROM suggestions.claims c
+                             WHERE c.suggestion_id=i.id AND c.creator=decode($3,'hex'))
              ON CONFLICT DO NOTHING`,
             [bytea(input.hash), input.suggestionId, bytea(input.uploader)],
           );

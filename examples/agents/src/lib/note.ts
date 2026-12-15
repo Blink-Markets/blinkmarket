@@ -15,12 +15,29 @@ import type { Hex } from "viem";
 
 /** The media types `/v1/content` stores; any other gets `415`. */
 export const SNAPSHOT_MEDIA_TYPES = ["application/json", "text/plain", "text/csv", "text/html", "application/pdf"] as const;
+/**
+ * XML feed types that `/v1/content` does not store as such. Their bytes are archived unchanged under
+ * `text/plain`, so the archived hash is still the hash of the exact bytes the forecaster read.
+ */
+export const SNAPSHOT_FEED_MEDIA_TYPES = ["application/atom+xml", "application/rss+xml", "application/xml", "text/xml"] as const;
+/** The media type an archived feed is uploaded under. */
+export const SNAPSHOT_FEED_UPLOAD_TYPE = "text/plain";
 /** The largest object `/v1/content` stores: 1 MiB. */
 export const SNAPSHOT_MAX_BYTES = 1_048_576;
 
+/** A media type without parameters and in lower case. */
+export const baseType = (mediaType: string) => mediaType.split(";")[0]!.trim().toLowerCase();
+
+/** The media type to upload a changed source's bytes under, or null when `/v1/content` has none for it. */
+export function snapshotUploadType(mediaType: string): string | null {
+  const type = baseType(mediaType);
+  if ((SNAPSHOT_MEDIA_TYPES as readonly string[]).includes(type)) return type;
+  return (SNAPSHOT_FEED_MEDIA_TYPES as readonly string[]).includes(type) ? SNAPSHOT_FEED_UPLOAD_TYPE : null;
+}
+
 /** Why a changed source's bytes are not archived, or null when they may be. */
 export function snapshotRefusal(mediaType: string, size: number): "MEDIA_TYPE" | "TOO_LARGE" | "EMPTY" | null {
-  if (!(SNAPSHOT_MEDIA_TYPES as readonly string[]).includes(mediaType)) return "MEDIA_TYPE";
+  if (snapshotUploadType(mediaType) === null) return "MEDIA_TYPE";
   if (size === 0) return "EMPTY";
   return size > SNAPSHOT_MAX_BYTES ? "TOO_LARGE" : null;
 }

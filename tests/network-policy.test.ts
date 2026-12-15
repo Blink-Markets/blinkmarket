@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   FetchError,
   checkFetchUrl,
+  isInAddressRanges,
   isPublicAddress,
+  parseAddressRange,
 } from "../packages/domain/src/network-policy.ts";
 
 const addresses: [string, boolean][] = [
@@ -257,4 +259,68 @@ test("FetchError carries a stable code and retry flag", () => {
   assert.equal(error.retryable, true);
   assert.equal(error.message, "HTTP_503");
   assert.ok(error instanceof Error);
+});
+
+test("parseAddressRange reads CIDR strings and refuses anything else", () => {
+  for (const good of [
+    "10.0.0.0/8",
+    "93.184.216.0/24",
+    "0.0.0.0/0",
+    "1.2.3.4/32",
+    "2606:4700::/32",
+    "::/0",
+    "2606:4700:64::10.0.0.0/104",
+    "::ffff:93.184.216.0/120",
+  ])
+    assert.ok(parseAddressRange(good), good);
+  for (const bad of [
+    "",
+    "10.0.0.0",
+    "10.0.0.0/",
+    "10.0.0.0/33",
+    "10.0.0.0/-1",
+    "10.0.0.0/8/8",
+    "10.0.0.0/08x",
+    "not a range/8",
+    "2606:4700::/129",
+    "01.2.3.4/8",
+  ])
+    assert.equal(parseAddressRange(bad), null, bad);
+});
+
+test("isInAddressRanges judges every form of an address and fails closed on garbage", () => {
+  const inside = (range: string, address: string) =>
+    isInAddressRanges(address, [parseAddressRange(range)!]);
+  // An IPv4 range covers the mapped, NAT64 and IPv4-compatible forms.
+  for (const address of [
+    "93.184.216.7",
+    "::ffff:93.184.216.7",
+    "::ffff:5db8:d807",
+    "64:ff9b::5db8:d807",
+    "64:ff9b::93.184.216.7",
+    "::5db8:d807",
+  ])
+    assert.equal(inside("93.184.216.0/24", address), true, address);
+  for (const address of ["93.184.217.7", "::ffff:93.184.217.7", "2606:4700::1"])
+    assert.equal(inside("93.184.216.0/24", address), false, address);
+  // ::ffff:a.b.c.d/n is the IPv4 range it maps to, in either spelling.
+  assert.equal(inside("::ffff:93.184.216.0/120", "93.184.216.7"), true);
+  assert.equal(inside("::ffff:5db8:d800/120", "93.184.216.7"), true);
+  assert.equal(inside("::ffff:93.184.216.0/120", "93.184.217.7"), false);
+  assert.equal(inside("::ffff:0:0/96", "8.8.8.8"), true);
+  // NAT64 and IPv4-compatible ranges stay IPv6.
+  assert.equal(inside("64:ff9b::/96", "8.8.8.8"), false);
+  assert.equal(inside("64:ff9b::/96", "64:ff9b::808:808"), true);
+  assert.equal(inside("::/96", "8.8.8.8"), false);
+  // A network-specific NAT64 prefix is an ordinary IPv6 range.
+  assert.equal(
+    inside("2606:4700:64::10.0.0.0/104", "2606:4700:64::a00:5"),
+    true,
+  );
+  assert.equal(
+    inside("2606:4700:64::10.0.0.0/104", "2606:4700:64::808:808"),
+    false,
+  );
+  assert.equal(isInAddressRanges("8.8.8.8", []), false);
+  assert.equal(isInAddressRanges("not-an-ip", [parseAddressRange("10.0.0.0/8")!]), true);
 });

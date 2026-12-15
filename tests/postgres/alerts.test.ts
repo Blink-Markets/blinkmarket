@@ -1,10 +1,12 @@
 import {
+  protocolManifest,
   seedReadMarket,
   seedReadMaker,
   seedProtocolDeployment,
 } from "../helpers/protocol-index.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
@@ -372,6 +374,180 @@ test(
           "alert.fees_undistributed|OPEN|market:1",
           "alert.fees_undistributed|CLEARED|market:1",
         ]);
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+// One evaluate tick, then the file sink. `family` selects one episode family.
+function workerEpisodeFile(worker: Pool, deploymentId: string, path: string, family: string) {
+  const queue = postgresJobQueue(worker);
+  const deliver = createAlertDeliveryHandler(fileAlertSink(path));
+  const evaluate = createAlertEvaluateHandler({
+    store: postgresAlertEvaluateStore(worker),
+    rpc: null,
+    policy: { reAlertMs: 60 * 60_000, rpcFailures: 3 },
+    deploymentIds: [deploymentId],
+  });
+  const signal = new AbortController().signal;
+  const tick = async () => {
+    await evaluate({ job: {} as never, signal });
+    await dispatchOutbox(worker, {});
+    for (;;) {
+      const job = await queue.lease(deploymentId, ["alert.deliver"], 60_000);
+      if (!job) break;
+      await deliver({ job, signal });
+      assert.equal(await queue.complete(job), true);
+    }
+  };
+  const delivered = async () =>
+    (await readFile(path, "utf8").catch(() => ""))
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((alert) => alert.family === family);
+  return { tick, delivered };
+}
+
+test(
+  "deadline_far runs under the worker role at the class bound",
+  { timeout: 60_000 },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "blink-deadline-alert-"));
+    try {
+      await withDatabase(async ({ owner, pool }) => {
+        const worker = pool("blink_worker", 3);
+        const T = NOW;
+        const bound = 2_592_000;
+        await owner.query(`CREATE OR REPLACE FUNCTION blink.now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT to_timestamp(${NOW}) $$;
+          INSERT INTO chain.cursors(deployment_id,block_number,block_hash,block_timestamp,head_number,synced_at)
+          VALUES('far',10,decode(repeat('55',32),'hex'),${T},10,to_timestamp(${NOW}));`);
+        await seedReadMarket(owner, "far", 1, {
+          specHash: "0x" + "22".repeat(32),
+          specUri: "fixture",
+          closeAt: 900000,
+          proposalDeadline: 950000,
+          hardDeadline: T + bound,
+          class: "A",
+          state: "OPEN",
+          maxPairs: "100",
+          maxTakerShares: "100",
+        });
+        const { tick, delivered } = workerEpisodeFile(
+          worker,
+          "far",
+          join(directory, "alerts.jsonl"),
+          "deadline_far",
+        );
+        await tick();
+        assert.deepEqual(await delivered(), [], "remaining equal to the class A bound stays quiet");
+        await owner.query(
+          `UPDATE protocol.markets SET data=data||jsonb_build_object('hardDeadline',${T + bound + 1}) WHERE deployment_id='far' AND key='1'`,
+        );
+        await tick();
+        await tick();
+        const opened = await delivered();
+        assert.deepEqual(opened.map(sign), ["alert.deadline_far|OPEN|market:1"]);
+        assert.equal(opened[0]!.severity, undefined);
+        assert.equal(opened[0]!.reason, "DEADLINE_FAR");
+        assert.equal(opened[0]!.family, "deadline_far");
+        await owner.query(
+          `UPDATE protocol.markets SET data=data||jsonb_build_object('state','FINAL') WHERE deployment_id='far'`,
+        );
+        await tick();
+        await tick();
+        const cleared = await delivered();
+        assert.deepEqual(cleared.map(sign), [
+          "alert.deadline_far|OPEN|market:1",
+          "alert.deadline_far|CLEARED|market:1",
+        ]);
+        assert.equal(cleared[1]!.severity, undefined);
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "round_restarted_near_deadline runs under the worker role at the manifest window",
+  { timeout: 60_000 },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "blink-restart-alert-"));
+    try {
+      await withDatabase(async ({ owner, pool }) => {
+        const worker = pool("blink_worker", 3);
+        const T = NOW;
+        const manifest = protocolManifest("near");
+        manifest.params = {
+          ...manifest.params,
+          commitSeconds: 3600,
+          revealSeconds: 3600,
+          appealSeconds: 3600,
+        };
+        await seedProtocolDeployment(owner, "near", manifest);
+        await owner.query(`CREATE OR REPLACE FUNCTION blink.now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT to_timestamp(${NOW}) $$;
+          INSERT INTO chain.cursors(deployment_id,block_number,block_hash,block_timestamp,head_number,synced_at)
+          VALUES('near',10,decode(repeat('56',32),'hex'),${T},10,to_timestamp(${NOW}));`);
+        await seedReadMarket(owner, "near", 1, {
+          specHash: "0x" + "33".repeat(32),
+          specUri: "fixture",
+          closeAt: 900000,
+          proposalDeadline: 950000,
+          hardDeadline: T + 10801,
+          class: "A",
+          state: "OPEN",
+          maxPairs: "100",
+          maxTakerShares: "100",
+        });
+        const { rows } = await owner.query(
+          `SELECT (manifest->'params'->>'commitSeconds')::int
+                + (manifest->'params'->>'revealSeconds')::int
+                + (manifest->'params'->>'appealSeconds')::int AS w
+           FROM markets.protocol_deployments WHERE deployment_id='near'`,
+        );
+        assert.equal(Number(rows[0].w), 10800);
+        // 10801 quiet, 10800 opens, 10799 opens. A restarted round on a FINAL market stays quiet.
+        await owner.query(`
+          INSERT INTO protocol.markets(deployment_id,key,data,as_of_block_hash)
+          SELECT deployment_id,'2',data||jsonb_build_object('marketId','2','hardDeadline',${T + 10800}),as_of_block_hash
+          FROM protocol.markets WHERE deployment_id='near' AND key='1';
+          INSERT INTO protocol.markets(deployment_id,key,data,as_of_block_hash)
+          SELECT deployment_id,'3',data||jsonb_build_object('marketId','3','hardDeadline',${T + 10799}),as_of_block_hash
+          FROM protocol.markets WHERE deployment_id='near' AND key='1';
+          INSERT INTO protocol.markets(deployment_id,key,data,as_of_block_hash)
+          SELECT deployment_id,'4',data||jsonb_build_object('marketId','4','state','FINAL','hardDeadline',${T + 10800}),as_of_block_hash
+          FROM protocol.markets WHERE deployment_id='near' AND key='1';
+          INSERT INTO protocol.disputes(deployment_id,key,data,as_of_block_hash)
+          SELECT 'near',g::text,jsonb_build_object('disputeId',g::text,'marketId',g::text,'kind',CASE WHEN g=3 THEN 'CREATION' ELSE 'RESULT' END,'settled',false),m.as_of_block_hash
+          FROM generate_series(1,4) g JOIN protocol.markets m ON m.deployment_id='near' AND m.key='1';
+          INSERT INTO protocol.rounds(deployment_id,key,data,as_of_block_hash)
+          SELECT 'near',g::text||':0',jsonb_build_object('disputeId',g::text,'round',0,'restarted',true),m.as_of_block_hash
+          FROM generate_series(1,4) g JOIN protocol.markets m ON m.deployment_id='near' AND m.key='1';
+        `);
+        const { tick, delivered } = workerEpisodeFile(
+          worker,
+          "near",
+          join(directory, "alerts.jsonl"),
+          "round_restarted_near_deadline",
+        );
+        await tick();
+        await tick();
+        const opened = await delivered();
+        assert.deepEqual(
+          opened.map(sign).sort(),
+          [
+            "alert.round_restarted_near_deadline|OPEN|dispute:2",
+            "alert.round_restarted_near_deadline|OPEN|dispute:3",
+          ].sort(),
+        );
+        for (const alert of opened) {
+          assert.equal(alert.severity, undefined);
+          assert.equal(alert.reason, "ROUND_RESTARTED_NEAR_DEADLINE");
+        }
       });
     } finally {
       await rm(directory, { recursive: true, force: true });

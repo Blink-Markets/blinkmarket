@@ -176,15 +176,57 @@ contract MarketsCreationTest is ProtocolBase {
         require(b == keccak256(abi.encode(QuestionClass.B_VERIFIABLE, bytes32(0), "fixture://b")), "template hash");
     }
 
+    function _finalize(uint256 id, Outcome outcome) private {
+        vm.prank(generation.resolution);
+        markets.finalize(id, outcome, address(this));
+    }
+
+    function _extraWindowApplies() private returns (bool) {
+        uint256 id = _create(1);
+        uint64 openAt = markets.getMarket(id).openAt;
+        if (openAt == token.clock() + p.creationWindow[0] + p.firstUseExtraWindow) return true;
+        eq(openAt, token.clock() + p.creationWindow[0]);
+        return false;
+    }
+
     function test_firstTemplateUseHasLongerWindow() public {
         uint256 createdAt = token.clock();
         uint256 first = _create(1000);
         eq(markets.getMarket(first).openAt, createdAt + p.creationWindow[0] + p.firstUseExtraWindow);
         _open(first);
+        // Opening a market is not a review: the template is reviewed only once a market on it finalizes YES or NO.
+        require(_extraWindowApplies(), "opening reviewed the template");
+        _finalize(first, Outcome.YES);
         // Re-registering cannot reset the completed template review.
         markets.registerTemplate(QuestionClass.A_COMPUTABLE, keccak256("parser"), "fixture://template");
         uint256 second = _create(1000);
         eq(markets.getMarket(second).openAt, token.clock() + p.creationWindow[0]);
+    }
+
+    function test_noOutcomeAlsoReviewsTemplate() public {
+        uint256 first = _create(1000);
+        _open(first);
+        _finalize(first, Outcome.NO);
+        require(!_extraWindowApplies(), "a NO finalization did not review the template");
+    }
+
+    function test_invalidFinalizationDoesNotReviewTemplate() public {
+        uint256 first = _create(1000);
+        _open(first);
+        _finalize(first, Outcome.INVALID);
+        require(_extraWindowApplies(), "an INVALID finalization reviewed the template");
+    }
+
+    function test_reviewIsPerTemplate() public {
+        uint256 first = _create(1000);
+        _open(first);
+        _finalize(first, Outcome.YES);
+        bytes32 other = markets.registerTemplate(QuestionClass.A_COMPUTABLE, keccak256("other-parser"), "fixture://other");
+        IBlinkMarkets.CreateArgs memory a = _args(1000);
+        a.templateId = other;
+        vm.prank(creator);
+        uint256 id = markets.createMarket(a);
+        eq(markets.getMarket(id).openAt, token.clock() + p.creationWindow[0] + p.firstUseExtraWindow);
     }
 
     function test_smallFirstAndLargeSecondBothGetExtraWindow() public {
@@ -204,13 +246,12 @@ contract MarketsCreationTest is ProtocolBase {
         eq(markets.getMarket(second).openAt, token.clock() + p.creationWindow[0] + p.firstUseExtraWindow);
     }
 
-    function test_rejectedCreationChallengeReviewsTemplate() public {
+    function test_rejectedCreationChallengeDoesNotReviewTemplate() public {
         uint256 first = _create(1);
         _challenge(first);
         vm.prank(generation.resolution);
         markets.resolveCreation(first, false, challenger, address(this));
-        uint256 second = _create(1000);
-        eq(markets.getMarket(second).openAt, token.clock() + p.creationWindow[0]);
+        require(_extraWindowApplies(), "a rejected creation challenge reviewed the template");
     }
 
     function test_classCNeedsCreditAfterPhaseIn() public {

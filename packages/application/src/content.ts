@@ -78,14 +78,17 @@ export function createContentService(deps: {
     if (!principal.address) throw new IdentityError(403, "NOT_REGISTERED");
     await requireRegisteredAddress(deps.reader, principal.address);
     const hash = keccak256(bytes);
-    // A spec that names a suggestion is linked to it; any other bytes are stored as they are.
-    const parsed = parseMarketSpec(bytes);
+    // A spec is JSON: only an application/json upload that parses as a spec and names a suggestion
+    // asks for a link (the store also requires the uploader's claim). Bytes of any other type, such
+    // as a fetched page archived as text, are stored as they are and never linked.
+    const parsed =
+      mediaType === "application/json" ? parseMarketSpec(bytes) : null;
     const stored = await deps.store.put({
       hash,
       bytes,
       mediaType,
       uploader: principal.address.toLowerCase(),
-      suggestionId: parsed.ok ? (parsed.spec.suggestionId ?? null) : null,
+      suggestionId: parsed?.ok ? (parsed.spec.suggestionId ?? null) : null,
     });
     return {
       status: 201,

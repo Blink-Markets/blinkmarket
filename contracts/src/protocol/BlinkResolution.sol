@@ -194,11 +194,12 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             _bonds[disputeId].push(Bond(markets.getMarket(id).creator, 0, Role.CREATOR, false, false));
         }
         _bonds[disputeId].push(Bond(msg.sender, bond, Role.CHALLENGER, true, true));
-        _startRound(disputeId, p);
+        bool gateLifted = _startRound(disputeId, p);
         _marketDispute[id] = disputeId;
         registry.lockRole(msg.sender, Role.CHALLENGER);
         collateral.safeTransferFrom(msg.sender, address(this), bond);
         emit DisputeOpened(disputeId, id, msg.sender, kind, bond, ground, evidenceHash);
+        if (gateLifted) emit CreditGateLifted(disputeId, 0, 0);
     }
 
     function finalizeUnchallenged(uint256 id) external nonReentrant {
@@ -296,7 +297,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         return _proposals[id].outcome;
     }
 
-    function _startRound(uint256 disputeId, Params memory p) internal {
+    /// @return gateLifted whether the R-1 fallback dropped the round's credit gate; the caller emits `CreditGateLifted`
+    /// after the event that creates the round, so an indexer has the round when it folds the event.
+    function _startRound(uint256 disputeId, Params memory p) internal returns (bool gateLifted) {
         Dispute storage d = _disputes[disputeId];
         Round storage r = _rounds[disputeId][d.currentRound];
         r.snapshotAt = uint64(block.timestamp - 1);
@@ -304,7 +307,18 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         r.revealEnd = r.commitEnd + p.revealSeconds;
         r.appealEnd = r.revealEnd + p.appealSeconds;
         r.level = d.appealRound;
-        r.creditThreshold = markets.finalizedCount() >= p.phaseInFinalizedMarkets ? p.roundCreditThreshold[r.level] : 0;
+        uint32 threshold = markets.finalizedCount() >= p.phaseInFinalizedMarkets ? p.roundCreditThreshold[r.level] : 0;
+        // The snapshot is a second before this block, so the stake it reads is final. Committed weight cannot exceed the
+        // eligible stake: when that is below the level-0 quorum of all the stake, a credited round could never decide, so
+        // it runs without the gate instead (O-25).
+        if (
+            threshold != 0
+                && jurors.eligibleStakeAt(r.level, r.snapshotAt) * BPS < jurors.totalStakeAt(r.snapshotAt) * p.quorumBps[0]
+        ) {
+            threshold = 0;
+            gateLifted = true;
+        }
+        r.creditThreshold = threshold;
     }
 
     function _activeDispute(uint256 disputeId) internal view returns (Dispute storage d) {
@@ -325,7 +339,10 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             || msg.sender == d.challenger || _appellants[disputeId][msg.sender]) revert ConflictedJuror();
         (uint256 yes, uint256 no) = markets.getPosition(d.marketId, msg.sender);
         if (yes != 0 || no != 0) revert ConflictedJuror();
-        if (registry.creditOf(msg.sender, Role.JUROR) < r.creditThreshold) {
+        // A round with a credit threshold admits the jurors that were eligible at its snapshot, which are the jurors its
+        // quorum counts, and whose credit still meets the threshold now.
+        if (registry.creditOf(msg.sender, Role.JUROR) < r.creditThreshold
+            || (r.creditThreshold != 0 && !jurors.eligibleAt(msg.sender, r.level, r.snapshotAt))) {
             revert InsufficientCredit();
         }
         Vote storage v = _votes[disputeId][d.currentRound][msg.sender];
@@ -369,17 +386,28 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         bool tied = r.revealedWeight[0] == r.revealedWeight[1];
         r.settled = true;
         _pools[disputeId][r.level].pendingLosers += r.committers - r.revealers;
-        if (r.committedWeight < jurors.totalStakeAt(r.snapshotAt) * p.quorumBps[r.level] / BPS
-            || tied) {
+        if (r.committedWeight < _quorum(r, p) || tied) {
             r.restarted = true;
             ++d.currentRound;
-            _startRound(disputeId, p);
+            bool gateLifted = _startRound(disputeId, p);
             emit RoundRestarted(disputeId, d.currentRound, d.appealRound, _rounds[disputeId][d.currentRound].snapshotAt);
+            if (gateLifted) emit CreditGateLifted(disputeId, d.currentRound, d.appealRound);
         } else {
             r.leadingChoice = choice;
             _decidedRound[disputeId] = d.currentRound + 1;
             emit RoundSettled(disputeId, d.currentRound, d.appealRound, choice, r.appealEnd);
         }
+    }
+
+    /// @dev A round without a credit threshold takes its quorum on all the stake at the snapshot. A round with one admits
+    /// only the jurors eligible at the snapshot, so it takes `quorumBps` of their stake instead, but never less than the
+    /// level-0 quorum of all the stake: no round is decided by less stake than the one that carries a level-0 round.
+    function _quorum(Round storage r, Params memory p) internal view returns (uint256) {
+        uint256 total = jurors.totalStakeAt(r.snapshotAt);
+        if (r.creditThreshold == 0) return total * p.quorumBps[r.level] / BPS;
+        return Math.max(
+            jurors.eligibleStakeAt(r.level, r.snapshotAt) * p.quorumBps[r.level] / BPS, total * p.quorumBps[0] / BPS
+        );
     }
 
     function appeal(uint256 disputeId) external nonReentrant {
@@ -417,8 +445,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         collateral.safeTransferFrom(msg.sender, address(this), bond);
         ++d.appealRound;
         ++d.currentRound;
-        _startRound(disputeId, p);
+        bool gateLifted = _startRound(disputeId, p);
         emit Appealed(disputeId, d.currentRound, d.appealRound, msg.sender, bond);
+        if (gateLifted) emit CreditGateLifted(disputeId, d.currentRound, d.appealRound);
     }
 
     function _challengerWins(Dispute storage d, uint8 choice) internal view returns (bool) {

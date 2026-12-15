@@ -181,6 +181,16 @@ export function applyResolutionEvent(
       startRound(p, e, d, rules, num(e, "snapshotAt"));
       return;
     }
+    case "CreditGateLifted": {
+      // The contract started a gated round without its gate (the stake eligible at its snapshot cannot reach the
+      // level-0 quorum); startRound cannot see that stake, so the event carries it. It follows the event that
+      // created the round, so the round is the dispute's current one.
+      const { d, r } = openRound(p, e);
+      if (num(e, "appealRound") !== d.appealRound || r.level !== d.appealRound) fail(e, "level mismatch");
+      if (r.creditThreshold === 0) fail(e, "no credit gate to lift");
+      r.creditThreshold = 0;
+      return;
+    }
     case "Appealed": {
       const d = disputeOf(p, e),
         next = num(e, "round"),

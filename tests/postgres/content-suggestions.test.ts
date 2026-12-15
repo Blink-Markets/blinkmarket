@@ -24,6 +24,27 @@ test("real PostgreSQL: concurrent identical uploads store one record, linked onc
       await suggestions.add({ id: suggestionId, text, sourceUrls: [] });
       const bytes = new TextEncoder().encode('{"a":1}\n');
       const hash = keccak256(bytes);
+      const linkCount = async () =>
+        (
+          await owner.query(
+            "SELECT count(*)::int AS n FROM suggestions.spec_links",
+          )
+        ).rows[0].n;
+      const putSpec = () =>
+        content.put({
+          hash,
+          bytes,
+          mediaType: "application/json",
+          uploader,
+          suggestionId,
+        });
+      // The store links only for an uploader that claimed the suggestion, whatever the caller passes.
+      await putSpec();
+      assert.equal(await linkCount(), 0);
+      await suggestions.claim(suggestionId, "0x" + "a1".repeat(20));
+      await putSpec();
+      assert.equal(await linkCount(), 0, "another creator's claim does not count");
+      assert.equal(await suggestions.claim(suggestionId, uploader), true);
       const results = await Promise.all(
         Array.from({ length: 8 }, () =>
           content.put({

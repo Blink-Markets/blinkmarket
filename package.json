@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit && pnpm --filter @blink/web typecheck && pnpm --filter @blink/video typecheck",
     "test": "node --import tsx --test tests/*.test.ts",
     "check": "pnpm typecheck && pnpm check:contracts && pnpm test && pnpm check:boundaries",
+    "check:changed": "node scripts/check-changed.mjs",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check:contracts": "node scripts/check-contracts.mjs",
     "verify:plan": "node scripts/verify-plan.mjs",

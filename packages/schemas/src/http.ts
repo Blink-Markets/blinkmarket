@@ -355,7 +355,7 @@ const contracts = [
       },
       bodyLimit: CONTENT_MAX_BYTES,
       description:
-        "The body is the raw bytes (at most 1 MiB) with a Content-Type of application/json, text/plain, text/csv, text/html or application/pdf. Needs a registered address and the content:write scope. Stored at keccak256(bytes); storing the same bytes again returns the first record. A market spec naming an existing suggestionId is linked to that suggestion.",
+        "The body is the raw bytes (at most 1 MiB) with a Content-Type of application/json, text/plain, text/csv, text/html or application/pdf. Needs a registered address and the content:write scope. Stored at keccak256(bytes); storing the same bytes again returns the first record. An application/json upload that is a market spec naming an existing suggestionId is linked to that suggestion only when the uploader holds a claim on it; any other upload is stored without a link.",
     },
   ),
   operation("GET", "/v1/content/:hash", z.string(), {

@@ -331,7 +331,11 @@ function traderContext(overrides: {
     publicClient: {
       getBlock: async () => ({ timestamp: 1000n }),
       readContract: async ({ functionName }: { functionName: string }) =>
-        functionName === "hasRole" ? true : 10n ** 30n,
+        functionName === "hasRole"
+          ? true
+          : functionName === "getMarket"
+            ? { maxPairs: 100n, totalMintedPairs: 0n }
+            : 10n ** 30n,
       ...overrides.publicClient,
     },
     walletClient: overrides.walletClient ?? {},
