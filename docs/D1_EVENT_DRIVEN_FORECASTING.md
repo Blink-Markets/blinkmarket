@@ -114,7 +114,7 @@ The user decided OQ1 to OQ15 on 2026-11-24, all as recommended: option (a) each.
 | OQ4 When in the window? | As soon as the window opens (the next tick that sees it). |
 | OQ5 The heartbeat? | A fixed limit, default 14 days, set with `BLINK_FORECAST_HEARTBEAT_HOURS`. |
 | OQ6 How deep is the cheap check? | A conditional read plus a normalised-text fingerprint, with no model call. |
-| OQ7 Archive the page? | The raw bytes of a changed source, for the five media types and up to 1 MiB, only in windows where an analysis ran. |
+| OQ7 Archive the page? | The raw bytes of a changed source, for the five media types and up to 1 MiB (an XML feed type is uploaded as `text/plain`, bytes unchanged), only in windows where an analysis ran. |
 | OQ8 Freshness thresholds? | Windows first: `CURRENT` at 0 behind, `AGING` at 1 or 2, `STALE` at 3 or more. |
 | OQ9 What does the market page read? | Decided (a) on 2026-11-24 and revised to (b) on 2026-12-08: a browser-side reader of the public API, with the labelled sample markets kept. As first built, sample data through an adapter that a live reader can replace. See [Live data](#live-data). |
 | OQ10 Where is freshness computed? | Decided (a) on 2026-11-24 and revised to (b) on 2026-12-08: a read-only route `GET /v1/markets/{id}/freshness` and a batched form, computed on the server with the client's functions. As first built, in `@blink/client` from the existing routes, which stays as the audit path. See [Live data](#live-data). |

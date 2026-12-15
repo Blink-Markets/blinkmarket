@@ -96,7 +96,7 @@ No Critical, High or Medium finding remains.
   - It builds the note, saves the intent (the exact note bytes, with the snapshot files and the fingerprints to commit), uploads the note, signs `Forecast` with `contentHash = keccak256(note)` and submits.
   - After a successful submit it commits the fingerprints, `prior` and the window id in one state save.
   - After the platform lists the window as `CLOSED`, it uploads the snapshots that the note names, and settles an intent whose window closed before it could be resubmitted.
-- `examples/agents/src/lib/note.ts` builds the note bytes (a fresh 32-byte salt, the schema's limits, and the dropping order that keeps a note within 64 KiB without ever dropping a `CHANGED` item) and decides which changed sources may be archived (the five media types the content route accepts, at most 1 MiB).
+- `examples/agents/src/lib/note.ts` builds the note bytes (a fresh 32-byte salt, the schema's limits, and the dropping order that keeps a note within 64 KiB without ever dropping a `CHANGED` item) and decides which changed sources may be archived (the five media types the content route accepts, at most 1 MiB; an XML feed type is archived as `text/plain`).
 - `examples/agents/src/lib/model.ts`: `Model` gains the optional `watchList(m)` (default: the spec's `sources`) and `revise(m, { prior, changes })` (default: `probabilityBps(m)` with an empty summary). The fixture model implements both from the agent's own beliefs.
 - `examples/agents/src/lib/env.ts` reads `BLINK_FORECAST_HEARTBEAT_HOURS` (default 336, that is 14 days); the context carries `heartbeatSeconds` and `stateDir`. An empty or blank value counts as unset (the other variables are required, and an empty one counts as missing), and a value that is not a plain positive decimal is `INVALID_ENV:BLINK_FORECAST_HEARTBEAT_HOURS`.
 - `examples/agents/src/main.ts` exports `agentParts(env, world)`, which returns `{ model, fetcher, heartbeatSeconds }` and always builds `fixtureFetcher(world)`. The process never fetches from the network.
@@ -125,7 +125,7 @@ No Critical, High or Medium finding remains.
 - Pruning a market that left `OPEN` (nothing pending for it) also removes the ids of its windows from the answered list `forecaster.submitted`, so the state does not grow with every market ever seen.
 - The fixture model's `watchList` returns nothing for a market the agent has no belief about, so a page it has no use for is not fetched.
 - `analysedAt` is the note's `checkedAt`, the time of the check that the analysis was based on.
-- The content route accepts five media types (`application/json`, `text/plain`, `text/csv`, `text/html`, `application/pdf`) and at most 1 MiB (`packages/schemas/src/http.ts`); any other type is a `415`. A pending snapshot's media type is the one the fetcher reported, which already passes `isMediaType`.
+- The content route accepts five media types (`application/json`, `text/plain`, `text/csv`, `text/html`, `application/pdf`) and at most 1 MiB (`packages/schemas/src/http.ts`); any other type is a `415`. A pending snapshot's media type is the one the fetcher reported, which already passes `isMediaType`, except for an XML feed type (`application/atom+xml`, `application/rss+xml`, `application/xml`, `text/xml`): its bytes are archived unchanged as `text/plain`, and the pending snapshot records `text/plain`.
 
 **Limits.**
 - One agent per state directory is the supported setup, and the directory itself is not flushed.
