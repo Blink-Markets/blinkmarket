@@ -60,7 +60,7 @@ export const modules = [
     id: "analytics",
     title: "Quality and statistics",
     tables: ["evaluation_runs", "score_entries"],
-    responsibility: "Brier score, miss rate, cost and adoption statistics; INVALID scores excluded",
+    responsibility: "Brier score, missing rate, cost and adoption statistics; INVALID scores excluded",
     status: "planned",
   },
   {
