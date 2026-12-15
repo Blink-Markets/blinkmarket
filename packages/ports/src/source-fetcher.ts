@@ -3,7 +3,10 @@ export {
   FetchError,
   MAX_REDIRECTS,
   checkFetchUrl,
+  isInAddressRanges,
   isPublicAddress,
+  parseAddressRange,
+  type AddressRange,
 } from "@blink/domain";
 
 export interface FetchPolicy {
