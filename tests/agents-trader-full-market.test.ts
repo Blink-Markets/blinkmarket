@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BlinkApiError } from "../packages/client/src/index.ts";
+import { BaseError, ContractFunctionRevertedError, verifyTypedData, type Hex } from "viem";
+import { BlinkApiError, agentAbi } from "../packages/client/src/index.ts";
+import { quoteTypes } from "../packages/schemas/src/index.ts";
+import { testAccounts } from "./helpers/protocol-fixture.ts";
+import { protocolManifest } from "./helpers/protocol-index.ts";
 import type { AgentContext } from "../examples/agents/src/lib/env.ts";
 import { createLogger } from "../examples/agents/src/lib/log.ts";
 import { emptyState } from "../examples/agents/src/lib/state.ts";
@@ -30,7 +34,11 @@ function traderOn(items: ReturnType<typeof open>[]) {
     publicClient: {
       getBlock: async () => ({ timestamp: 1000n }),
       readContract: async ({ functionName }: { functionName: string }) =>
-        functionName === "hasRole" ? true : 10n ** 30n,
+        functionName === "hasRole"
+          ? true
+          : functionName === "getMarket"
+            ? { maxPairs: 100n, totalMintedPairs: 0n }
+            : 10n ** 30n,
     },
     walletClient: {},
     client: {
@@ -72,4 +80,152 @@ test("no RFQ is posted when every OPEN market is full", async () => {
   const { ctx, rfqMarkets } = traderOn([open("1", "5", "0"), open("2", "10", "10")]);
   await createTrader({ pollMs: 1, waitMs: { quotes: 50 } })(ctx);
   assert.deepEqual(rfqMarkets, []);
+});
+
+/**
+ * Two traders on one market of `maxPairs` 10, each buying 10. The API lists the market with no pairs
+ * minted all along (its index lags the chain); only the chain knows when the first fill has used up
+ * the room. A maker quotes every RFQ. Each trader has its own wallet, the chain is shared.
+ */
+function twoTraders() {
+  const deployment = protocolManifest("trader-full-market");
+  const markets = deployment.generation.markets as Hex;
+  const specHash = "0x" + "77".repeat(32);
+  const chain = { minted: 0n, maxPairs: 10n, fillAttempts: 0 };
+  const rfqs: { taker: string; marketId: string }[] = [];
+  const quotesOf = new Map<string, Record<string, string>>();
+  let rfqCount = 0;
+  const trader = (name: string, address: string) => {
+    const lines: { event: string; [k: string]: unknown }[] = [];
+    const ctx = {
+      name,
+      log: createLogger(name, [], (line) => void lines.push(JSON.parse(line))),
+      account: { address },
+      deployment,
+      state: { data: emptyState(), save: async () => undefined },
+      model: { probabilityBps: async () => 7000 },
+      publicClient: {
+        getBlock: async () => ({ timestamp: 1000n }),
+        getCode: async () => undefined,
+        verifyTypedData: (args: unknown) => verifyTypedData(args as Parameters<typeof verifyTypedData>[0]),
+        estimateContractGas: async () => 100_000n,
+        waitForTransactionReceipt: async () => ({ status: "success", logs: [], transactionHash: "0x" + "12".repeat(32) }),
+        getTransactionReceipt: async () => ({ status: "success", logs: [] }),
+        readContract: async ({ functionName }: { functionName: string }) => {
+          if (functionName === "hasRole") return true;
+          if (functionName === "consumed") return false;
+          if (functionName === "getMarket")
+            return { maxPairs: chain.maxPairs, totalMintedPairs: chain.minted, state: 1 };
+          return 10n ** 30n;
+        },
+      },
+      walletClient: {
+        writeContract: async ({ functionName }: { functionName: string }) => {
+          if (functionName === "fillQuote") {
+            chain.fillAttempts++;
+            // The node's gas estimate reverts: CapExceeded, and nothing is broadcast.
+            if (chain.minted + 10n > chain.maxPairs)
+              throw new BaseError("execution reverted", {
+                cause: new ContractFunctionRevertedError({ abi: agentAbi.markets, functionName: "fillQuote" }),
+              });
+            chain.minted += 10n;
+          }
+          return ("0x" + (functionName === "fillQuote" ? "ab" : "cd").repeat(32)) as Hex;
+        },
+      },
+      client: {
+        listMarkets: async () => ({
+          items: [
+            {
+              market: { marketId: "1", closeAt: 5000, maxPairs: "10", mintedPairs: "0", specHash },
+              spec: { ok: true, spec: { title: "t" } },
+            },
+          ],
+        }),
+        getMarket: async () => ({ market: { marketId: "1", state: "OPEN", specHash, closeAt: 5000 } }),
+        createRfq: async ({ marketId, side, quantity }: { marketId: string; side: string; quantity: string }) => {
+          const rfqId = "rfq-" + ++rfqCount;
+          rfqs.push({ taker: address, marketId });
+          const quote = {
+            marketId,
+            specHash,
+            maker: testAccounts.maker.address.toLowerCase(),
+            taker: address,
+            side: side === "YES" ? "0" : "1",
+            quantity,
+            priceBps: "4000",
+            validAfter: "1000",
+            expiresAt: "1050",
+            nonce: String(rfqCount),
+            epoch: "1",
+          };
+          quotesOf.set(rfqId, quote);
+          return { rfqId };
+        },
+        listQuotes: async (rfqId: string) => {
+          const quote = quotesOf.get(rfqId)!;
+          const signature = await testAccounts.maker.signTypedData({
+            domain: { name: "Blink RFQ", version: "0.2", chainId: deployment.chainId, verifyingContract: markets },
+            types: quoteTypes,
+            primaryType: "Quote",
+            message: {
+              marketId: BigInt(quote.marketId!),
+              specHash: quote.specHash as Hex,
+              maker: quote.maker as Hex,
+              taker: quote.taker as Hex,
+              side: Number(quote.side),
+              quantity: BigInt(quote.quantity!),
+              priceBps: Number(quote.priceBps),
+              validAfter: BigInt(quote.validAfter!),
+              expiresAt: BigInt(quote.expiresAt!),
+              nonce: BigInt(quote.nonce!),
+              epoch: BigInt(quote.epoch!),
+            },
+          });
+          return { items: [{ quote, signature }] };
+        },
+      },
+    } as unknown as AgentContext;
+    return { ctx, lines };
+  };
+  return {
+    chain,
+    rfqs,
+    alice: trader("alice", testAccounts.taker.address.toLowerCase()),
+    bob: trader("bob", testAccounts.taker2.address.toLowerCase()),
+  };
+}
+
+test("a second trader does not retry a market the first one filled to its maxPairs", async () => {
+  const { chain, rfqs, alice, bob } = twoTraders();
+  const tick = (ctx: AgentContext) =>
+    createTrader({ pollMs: 1, waitMs: { quotes: 200 } })(ctx).catch((error: unknown) => error);
+  // Alice fills first: 10 of 10 pairs are minted, and the API still says 0.
+  const first = await tick(alice.ctx);
+  assert.equal(first, undefined);
+  assert.equal(chain.minted, 10n);
+  const aliceRfqs = rfqs.length;
+  // Bob ticks again and again. Whatever else happens, he must not keep asking for quotes on it.
+  for (let i = 0; i < 4; i++) await tick(bob.ctx);
+  assert.equal(rfqs.length - aliceRfqs, 0, "bob posted RFQs on a full market");
+  assert.equal(chain.fillAttempts, 1, "bob sent a fill that cannot land");
+  assert.equal(bob.lines.filter((l) => l.event === "fill_missed").length, 0);
+  assert.equal(bob.lines.filter((l) => l.event === "market_full").length, 1);
+});
+
+test("a fill the node refuses for lack of room is not followed by another RFQ, now or on a later tick", async () => {
+  const { chain, rfqs, bob } = twoTraders();
+  // Another trader's fill lands after Bob has posted his RFQ: the room is gone before his fill is sent.
+  const client = bob.ctx.client as unknown as { createRfq: (...a: unknown[]) => Promise<unknown> };
+  const postRfq = client.createRfq.bind(client);
+  client.createRfq = async (...args: unknown[]) => {
+    const rfq = await postRfq(...args);
+    chain.minted = 10n;
+    return rfq;
+  };
+  const tick = () => createTrader({ pollMs: 1, waitMs: { quotes: 200 } })(bob.ctx).catch((error: unknown) => error);
+  for (let i = 0; i < 3; i++) assert.equal(await tick(), undefined);
+  assert.equal(rfqs.length, 1, "no second RFQ on a market the node refused for lack of room");
+  assert.equal(chain.fillAttempts, 1);
+  assert.equal(bob.lines.filter((l) => l.event === "market_full").length, 1);
 });
