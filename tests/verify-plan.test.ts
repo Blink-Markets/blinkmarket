@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
 import {
   areas,
+  changedPaths,
   planFor,
   readDocsOnlyPattern,
 } from "../scripts/verify-plan-areas.mjs";
@@ -189,6 +192,30 @@ test("code that the Anvil suites import maps to the contract suites", () => {
   );
 });
 
+test("a published deployment manifest maps to the web commands, its template does not", () => {
+  assertRoutes(
+    ["deployments/base-sepolia/alpha-2.manifest.json", "deployments/base-sepolia/p2-alpha-1.manifest.json"],
+    ["pnpm build", "pnpm test:browsers", "pnpm build:pages && node scripts/check-pages-export.mjs"],
+  );
+  assert.ok(!commandsFor(["deployments/base-sepolia/env.example"]).includes("pnpm test:browsers"));
+  assert.ok(!commandsFor(["deployments/base-sepolia/manifest.template.json"]).includes("pnpm test:browsers"));
+});
+
+test("a schema change maps to the PostgreSQL suites", () => {
+  assertRoutes(
+    ["packages/schemas/src/protocol-params.ts"],
+    ["pnpm test:postgres", "pnpm drill:restore:test"],
+  );
+});
+
+test("a Solidity source change maps to the local alpha, which deploys the compiled contracts", () => {
+  assertRoutes(
+    ["contracts/src/protocol/BlinkMarkets.sol", "contracts/src/Market.sol"],
+    ["pnpm alpha:local", "pnpm test:contracts"],
+  );
+  assert.ok(!commandsFor(["contracts/test/Market.t.sol"]).includes("pnpm alpha:local"));
+});
+
 test("the runner pins and ignore files route to the jobs they affect", () => {
   assertRoutes([".dockerignore"], ["pnpm test:images", "pnpm images:smoke"]);
   assertRoutes(
@@ -220,6 +247,61 @@ test("the web area routes every @blink package that the web depends on", () => {
     assert.ok(directory, `${name} has no directory under packages/`);
     assertRoutes([`packages/${directory}/src/index.ts`], ["pnpm build", "pnpm test:browsers"]);
   }
+});
+
+// A throwaway repository with one commit on main, for the git side of changedPaths.
+function inTempRepo(body: (dir: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "verify-plan-"));
+  try {
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "plan test",
+      GIT_AUTHOR_EMAIL: "plan-test@example.invalid",
+      GIT_COMMITTER_NAME: "plan test",
+      GIT_COMMITTER_EMAIL: "plan-test@example.invalid",
+    };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" });
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(dir, "seed.txt"), "seed\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    body(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const writeIn = (dir: string, path: string): void => {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), "x\n");
+};
+
+test("changedPaths returns non-ASCII names as they are, not as C-quoted strings", () => {
+  inTempRepo((dir) => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+    writeIn(dir, "apps/web/app/\u4e2d\u6587-untracked.tsx");
+    writeIn(dir, "apps/web/app/\u4e2d\u6587-staged.tsx");
+    git("add", "apps/web/app/\u4e2d\u6587-staged.tsx");
+    writeIn(dir, "apps/web/app/plain.tsx");
+    const paths = changedPaths(undefined, dir);
+    assert.deepEqual(paths, [
+      "apps/web/app/plain.tsx",
+      "apps/web/app/\u4e2d\u6587-staged.tsx",
+      "apps/web/app/\u4e2d\u6587-untracked.tsx",
+    ]);
+    assert.ok(commandsFor(paths).includes("pnpm test:browsers"));
+  });
+});
+
+test("changedPaths reads committed non-ASCII names against the base", () => {
+  inTempRepo((dir) => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: process.env });
+    git("checkout", "-q", "-b", "topic");
+    writeIn(dir, "docs/\u4e2d\u6587.md");
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "change");
+    assert.deepEqual(changedPaths("main", dir), ["docs/\u4e2d\u6587.md"]);
+  });
 });
 
 function run(...args: string[]): string {

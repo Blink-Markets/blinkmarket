@@ -18,7 +18,7 @@ Every change goes through a pull request.
 2. Keep each pull request small and focused on one change.
 3. Run `pnpm check:changed` and `pnpm verify:plan`, run the area commands it lists, and fill in the [template](.github/pull_request_template.md) with the results. A command that cannot run on your machine is reported as not run, with the reason; its CI job covers it.
 4. Merge when `ci-ok` is green and a reviewer approved. The merge is a squash, so the title becomes the commit subject: imperative, descriptive, with a scoped prefix when history uses one (`contracts:`, `docs:`, `feat(q13):`).
-5. Rebase on `main` to catch up. A stacked branch (based on another task branch) catches up by merging instead, bottom up: merge `main` into the lowest branch, then each branch into the one above it, because rebasing a stack rewrites every branch above it.
+5. Catch up with `main` by rebasing only before the first push. Once a branch is pushed, merge `main` into it and never force-push, so pushed history is never rewritten. A stacked branch (based on another task branch) catches up the same way, bottom up: merge `main` into the lowest branch, then each branch into the one above it.
 
 Behaviour changes and bug fixes start with a test that fails without the change. The
 "Definition of done" in [AGENTS.md](AGENTS.md) applies to people as well as agents.
