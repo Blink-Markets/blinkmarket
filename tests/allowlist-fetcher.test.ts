@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import https from "node:https";
@@ -88,6 +88,16 @@ const fails = (promise: Promise<unknown>, code: string, retryable: boolean) =>
     code,
   );
 const live = new AbortController().signal;
+
+// No test depends on the interfaces of the machine it runs on: every test starts with none, and the
+// cases that need some install their own table (see `withInterfaces`).
+const realInterfaces = os.networkInterfaces;
+beforeEach(() => {
+  (os as { networkInterfaces: unknown }).networkInterfaces = () => ({});
+});
+afterEach(() => {
+  (os as { networkInterfaces: unknown }).networkInterfaces = realInterfaces;
+});
 const text = (value: string) => new TextEncoder().encode(value);
 
 test("fetches the exact URL, pins the validated address and decodes gzip and deflate", async () => {
@@ -908,9 +918,10 @@ test("an injected resolver still replaces the default and is given the request's
 // -- Hardening round 2 (issue #102): redirects into blocked ranges, and the post-connect check --
 
 test("a redirect whose next hop resolves into extraBlockedRanges or a local subnet is refused", async () => {
+  // 151.101.1.77 is public and outside every built-in block, so only the two rules under test can stop it.
   const hops: Record<string, string> = {
     "ir.example.test": "93.184.216.34",
-    "internal.example.test": "198.51.100.77",
+    "internal.example.test": "151.101.1.77",
   };
   const make = (extra: string[]) => {
     const reached: string[] = [];
@@ -919,7 +930,9 @@ test("a redirect whose next hop resolves into extraBlockedRanges or a local subn
       transport: {
         async request(input) {
           reached.push(input.url.hostname);
-          return redirect("https://internal.example.test/secret");
+          return reached.length === 1
+            ? redirect("https://internal.example.test/secret")
+            : ok();
         },
       },
       extraBlockedRanges: extra,
@@ -927,13 +940,17 @@ test("a redirect whose next hop resolves into extraBlockedRanges or a local subn
     return { fetcher, reached };
   };
   const open = { ...policy, redirectPrefixes: ["https://internal.example.test/"] };
+  // With neither rule, the second hop is sent: the two cases below stop it for their rule alone.
+  const neither = make([]);
+  assert.equal((await neither.fetcher.fetch(open, live)).mime, "text/html");
+  assert.deepEqual(neither.reached, ["ir.example.test", "internal.example.test"]);
   // Hop 1 is public; hop 2 is in an extra range: one request reached the transport, not two.
-  const extra = make(["198.51.100.0/24"]);
+  const extra = make(["151.101.0.0/16"]);
   await fails(extra.fetcher.fetch(open, live), "PRIVATE_ADDRESS", false);
   assert.deepEqual(extra.reached, ["ir.example.test"]);
   // The same, with hop 2 inside a subnet of one of this machine's interfaces.
   await withInterfaces(
-    { eth0: [{ address: "x", cidr: "198.51.100.1/24", family: "IPv4" }] },
+    { eth0: [{ address: "x", cidr: "151.101.1.1/24", family: "IPv4" }] },
     async () => {
       const local = make([]);
       await fails(local.fetcher.fetch(open, live), "PRIVATE_ADDRESS", false);
@@ -943,12 +960,17 @@ test("a redirect whose next hop resolves into extraBlockedRanges or a local subn
 });
 
 // A stand-in for node:https that connects to `remote`, then answers 200 unless it was destroyed.
-function socketHttps(remote: string | undefined, mode: "connected" | "connecting") {
+function socketHttps(
+  remote: string | undefined,
+  mode: "connected" | "connecting",
+  beforeSocket?: () => void,
+) {
   const destroyed: unknown[] = [];
   const request = (_options: unknown, callback: (response: never) => void) => {
     const fake = Object.assign(new EventEmitter(), {
       setTimeout: () => fake,
       end() {
+        beforeSocket?.();
         const socket = Object.assign(new EventEmitter(), {
           remoteAddress: remote,
           connecting: mode === "connecting",
@@ -1012,29 +1034,182 @@ test("a socket that does not end at the pinned address, or at a blocked one, is 
   assert.deepEqual(fake.destroyed, []);
 });
 
-test("the default transport applies extraBlockedRanges and the local subnets to the connected socket", async () => {
+test("the default transport applies the local subnets to the connected socket", async () => {
   const saved = https.request;
-  const fake = socketHttps("93.184.216.34", "connected");
-  (https as { request: unknown }).request = fake.request;
   try {
+    const fetcherFor = () =>
+      allowlistFetcher({
+        resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+      });
     // The name resolved to a public address and the socket ended there: the fetch succeeds.
-    const open = allowlistFetcher({
-      resolve: async () => [{ address: "93.184.216.34", family: 4 }],
-      extraBlockedRanges: [],
+    const open = socketHttps("93.184.216.34", "connected");
+    (https as { request: unknown }).request = open.request;
+    assert.equal((await fetcherFor().fetch(policy, live)).mime, "text/html");
+    assert.deepEqual(open.destroyed, []);
+    // The peer is the pinned address, as the preflight check saw it. The interface subnet appears after
+    // that check and before the socket event, so only the rule passed to the transport can refuse it.
+    const rebound = socketHttps("93.184.216.34", "connected", () => {
+      (os as { networkInterfaces: unknown }).networkInterfaces = () => ({
+        eth0: [{ address: "x", cidr: "93.184.216.5/24", family: "IPv4" }],
+      });
     });
-    assert.equal((await open.fetch(policy, live)).mime, "text/html");
-    assert.deepEqual(fake.destroyed, []);
-    // A range that the resolved address is outside of, but the socket's address is inside: only the
-    // post-connect check can see it.
-    const rebound = socketHttps("198.51.100.77", "connected");
     (https as { request: unknown }).request = rebound.request;
-    const refused = allowlistFetcher({
-      resolve: async () => [{ address: "93.184.216.34", family: 4 }],
-      extraBlockedRanges: ["198.51.100.0/24"],
-    });
-    await fails(refused.fetch(policy, live), "PRIVATE_ADDRESS", false);
+    await fails(fetcherFor().fetch(policy, live), "PRIVATE_ADDRESS", false);
     assert.equal(rebound.destroyed.length, 1);
   } finally {
     (https as { request: unknown }).request = saved;
   }
+});
+
+// -- Review round (PR #105): address fallback and the exact peer comparison --
+
+test("a connection that fails before any response is retried on the next validated address of the same answer", async () => {
+  const answer = [
+    { address: "93.184.216.34", family: 4 as const },
+    { address: "2606:4700::1111", family: 6 as const },
+    { address: "93.184.216.40", family: 4 as const },
+  ];
+  const make = (
+    respond: (input: Input, call: number) => Response | Promise<Response>,
+    resolved: { address: string; family: 4 | 6 }[] = answer,
+    limits: Parameters<typeof allowlistFetcher>[0]["limits"] = {},
+  ) => {
+    const requests: Input[] = [];
+    const fetcher = allowlistFetcher({
+      resolve: async () => resolved,
+      transport: {
+        async request(input) {
+          requests.push(input);
+          return respond(input, requests.length);
+        },
+      },
+      limits,
+    });
+    return { fetcher, requests };
+  };
+  const connectFailure = (code: string) =>
+    Object.assign(new Error(code), { code });
+  // A connect failure on the first address moves to the next, in the order of the answer.
+  for (const code of ["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "ETIMEDOUT"]) {
+    const { fetcher, requests } = make((_input, call) => {
+      if (call === 1) throw connectFailure(code);
+      return ok();
+    });
+    assert.equal((await fetcher.fetch(policy, live)).mime, "text/html", code);
+    assert.deepEqual(
+      requests.map((r) => [r.ip, r.family]),
+      [["93.184.216.34", 4], ["2606:4700::1111", 6]],
+      code,
+    );
+  }
+  // Every address failing is one retryable NETWORK_ERROR, after one attempt per address.
+  const down = make(() => {
+    throw connectFailure("ECONNREFUSED");
+  });
+  await fails(down.fetcher.fetch(policy, live), "NETWORK_ERROR", true);
+  assert.deepEqual(down.requests.map((r) => r.ip), answer.map((a) => a.address));
+  // An address that is refused poisons the answer before the first connection, as before.
+  const poisoned = make(() => ok(), [...answer, { address: "10.0.0.5", family: 4 }]);
+  await fails(poisoned.fetcher.fetch(policy, live), "PRIVATE_ADDRESS", false);
+  assert.deepEqual(poisoned.requests, []);
+  // Never after a response: an HTTP error status, a redirect or a body failure stays with that address.
+  const unavailable = make(() => ({ status: 503, headers: {}, body: chunks() }));
+  await fails(unavailable.fetcher.fetch(policy, live), "HTTP_503", true);
+  assert.equal(unavailable.requests.length, 1);
+  const midBody = make(() =>
+    html(
+      (async function* () {
+        throw connectFailure("ECONNREFUSED");
+      })(),
+    ),
+  );
+  await fails(midBody.fetcher.fetch(policy, live), "NETWORK_ERROR", true);
+  assert.equal(midBody.requests.length, 1);
+  // Only a failure to connect moves on: a reset, a certificate failure, a refused socket or an unknown error do not.
+  for (const [error, code, retryable] of [
+    [connectFailure("ECONNRESET"), "NETWORK_ERROR", true],
+    [connectFailure("CERT_HAS_EXPIRED"), "TLS_FAILED", false],
+    [new FetchError("PRIVATE_ADDRESS", false), "PRIVATE_ADDRESS", false],
+    [new Error("boom"), "NETWORK_ERROR", true],
+  ] as const) {
+    const stopped = make(() => {
+      throw error;
+    });
+    await fails(stopped.fetcher.fetch(policy, live), code, retryable);
+    assert.equal(stopped.requests.length, 1, code);
+  }
+  // The attempts share the request's deadline: a stalled first address is a TIMEOUT, not a reason to try another.
+  const stalledFirst = make(
+    ({ signal }) =>
+      new Promise<Response>((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+      ),
+    answer,
+    { requestTimeoutMs: 30 },
+  );
+  await fails(stalledFirst.fetcher.fetch(policy, live), "TIMEOUT", true);
+  assert.equal(stalledFirst.requests.length, 1);
+  // A caller's abort between two attempts stops them.
+  const caller = new AbortController();
+  const aborted = make((_input, call) => {
+    if (call === 1) {
+      caller.abort(new FetchError("CANCELLED", false));
+      throw connectFailure("ECONNREFUSED");
+    }
+    return ok();
+  });
+  await assert.rejects(aborted.fetcher.fetch(policy, caller.signal), (e) => e instanceof FetchError && e.code === "CANCELLED");
+  assert.equal(aborted.requests.length, 1);
+  // Each hop of a redirect chain starts again from the first address of its own answer.
+  const hopsSeen: string[] = [];
+  const chain = allowlistFetcher({
+    resolve: async (host) => hosts[host]!,
+    transport: {
+      async request(input) {
+        hopsSeen.push(`${input.url.hostname} ${input.ip}`);
+        if (input.url.hostname === "ir.example.test" && hopsSeen.length === 1)
+          return redirect("https://cdn.example.test/files/a");
+        if (input.url.hostname === "cdn.example.test" && hopsSeen.length === 2)
+          throw connectFailure("ECONNREFUSED");
+        return ok();
+      },
+    },
+  });
+  await fails(chain.fetch(policy, live), "NETWORK_ERROR", true);
+  assert.deepEqual(hopsSeen, ["ir.example.test 93.184.216.34", "cdn.example.test 2606:4700::1111"]);
+});
+
+test("the pinned address is compared by its full value, not by the range it falls in", async () => {
+  const peer = async (pin: string, family: 4 | 6, remote: string) => {
+    const fake = socketHttps(remote, "connected");
+    const transport = httpsTransport({ request: fake.request });
+    const input = { ...transportInput(500), ip: pin, family };
+    try {
+      assert.equal((await transport.request(input)).status, 200);
+      assert.deepEqual(fake.destroyed, [], `${pin} ~ ${remote}`);
+      return true;
+    } catch (error) {
+      assert.ok(error instanceof FetchError && error.code === "PRIVATE_ADDRESS" && !error.retryable);
+      assert.equal(fake.destroyed.length, 1);
+      return false;
+    }
+  };
+  // A mapped pin is not a NAT64 peer that embeds the same IPv4 address, nor an IPv4-compatible one.
+  assert.equal(await peer("::ffff:8.8.8.8", 6, "64:ff9b::808:808"), false);
+  assert.equal(await peer("::ffff:8.8.8.8", 6, "::808:808"), false);
+  assert.equal(await peer("64:ff9b::808:808", 6, "::ffff:8.8.8.8"), false);
+  assert.equal(await peer("64:ff9b::808:808", 6, "::ffff:808:808"), false);
+  // Another spelling of the same address is the same address.
+  assert.equal(await peer("::ffff:8.8.8.8", 6, "::ffff:808:808"), true);
+  assert.equal(await peer("::ffff:808:808", 6, "::ffff:8.8.8.8"), true);
+  assert.equal(await peer("64:ff9b::808:808", 6, "64:ff9b:0:0:0:0:808:808"), true);
+  assert.equal(await peer("2606:4700::1111", 6, "2606:4700:0:0:0:0:0:1111"), true);
+  assert.equal(await peer("2606:4700::1111", 6, "2606:4700::1112"), false);
+  // An IPv4 pin is that IPv4 address as the socket reports it. A socket opened for an IPv4 address
+  // reports it unmapped, so the mapped spelling of it, or any other family, is a different peer.
+  assert.equal(await peer("8.8.8.8", 4, "8.8.8.8"), true);
+  assert.equal(await peer("8.8.8.8", 4, "8.8.4.4"), false);
+  assert.equal(await peer("8.8.8.8", 4, "::ffff:8.8.8.8"), false);
+  assert.equal(await peer("8.8.8.8", 4, "64:ff9b::808:808"), false);
+  assert.equal(await peer("8.8.8.8", 4, "garbage/8"), false);
 });

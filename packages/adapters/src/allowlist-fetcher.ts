@@ -164,17 +164,31 @@ export function allowlistFetcher(options: {
       // One private answer poisons the name: never pick the public one and hope.
       if (addresses.some(({ address }) => refused(address)))
         throw new FetchError("PRIVATE_ADDRESS", false);
-      const { address, family } = addresses[0]!;
-      const response = await abortable(
-        transport.request({
-          ip: address,
-          family,
-          url: target,
-          signal,
-          timeoutMs: limits.requestTimeoutMs,
-        }),
-        signal,
-      );
+      // Every address is judged above, so the connection may use any of them. They are tried in the
+      // order the resolver gave them (A answers, then AAAA), one at a time, inside this request's
+      // deadline. Only a failure to connect moves on to the next one: once a response has begun, or
+      // for any other failure (TLS, reset, refused socket, timeout), the request ends with this
+      // address, so one request never reaches two servers.
+      let response: Awaited<ReturnType<FetchTransport["request"]>> | undefined;
+      for (const [index, { address, family }] of addresses.entries()) {
+        try {
+          response = await abortable(
+            transport.request({
+              ip: address,
+              family,
+              url: target,
+              signal,
+              timeoutMs: limits.requestTimeoutMs,
+            }),
+            signal,
+          );
+          break;
+        } catch (error) {
+          if (index === addresses.length - 1 || signal.aborted || !connectFailed(error))
+            throw error;
+        }
+      }
+      if (!response) throw new FetchError("NETWORK_ERROR", true);
       const headers = Object.fromEntries(
         Object.entries(response.headers).map(([name, value]) => [
           name.toLowerCase(),
@@ -342,6 +356,21 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
     });
   });
 }
+// The system errors of a connection that never reached the server. ECONNRESET and the like can
+// follow a handshake that did, so they are not in the list.
+const CONNECT_FAILURE = new Set([
+  "ECONNREFUSED",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "EADDRNOTAVAIL",
+  "EAFNOSUPPORT",
+  "ETIMEDOUT",
+]);
+function connectFailed(error: unknown): boolean {
+  if (error instanceof FetchError) return false;
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && CONNECT_FAILURE.has(code);
+}
 function failure(error: unknown, signal: AbortSignal) {
   if (error instanceof FetchError) return error;
   // An abort carries its own reason: a deadline (FetchError) or the caller's cancellation.
@@ -448,9 +477,20 @@ export function httpsTransport(
   };
 }
 
-// The same address in the same family, whatever its spelling (IPv6 has several).
+// The same address in the same family, whatever its spelling (IPv6 has several; `::ffff:8.8.8.8` and
+// `::ffff:808:808` are one address). The two must contain each other as exact addresses, which
+// holds only for equal values: a range check alone would also accept another address that merely
+// embeds the same IPv4 address (a NAT64 or IPv4-compatible form) for a mapped pin. An IPv4 pin
+// matches only an IPv4 peer: a socket opened for an IPv4 address reports it unmapped.
 function sameAddress(remote: string, ip: string, family: 4 | 6): boolean {
   if (remote.includes(":") !== (family === 6)) return false;
-  const exact = parseAddressRange(`${ip}/${family === 4 ? 32 : 128}`);
-  return exact !== null && isInAddressRanges(remote, [exact]);
+  const suffix = family === 4 ? "/32" : "/128";
+  const exactIp = parseAddressRange(`${ip}${suffix}`);
+  const exactRemote = parseAddressRange(`${remote}${suffix}`);
+  return (
+    exactIp !== null &&
+    exactRemote !== null &&
+    isInAddressRanges(remote, [exactIp]) &&
+    isInAddressRanges(ip, [exactRemote])
+  );
 }
