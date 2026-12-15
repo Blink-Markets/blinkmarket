@@ -10,6 +10,7 @@ import {
 } from "viem";
 import {
   parseProtocolDeployment,
+  presets,
   type ProtocolDeployment,
 } from "../packages/schemas/src/index.ts";
 import { verifyProtocolDeployment } from "../packages/adapters/src/deployment-verifier.ts";
@@ -87,10 +88,16 @@ test("a current-generation deployment verifies its registry params with the curr
   const base = p2Alpha1();
   const manifest: ProtocolDeployment = {
     ...base,
+    // Every params() field the frozen manifest lacks comes from the current preset, so the test
+    // follows the current tuple without naming its newest fields.
     params: {
+      ...Object.fromEntries(
+        Object.entries(presets.baseSepolia).filter(
+          ([field]) => !(field in base.params),
+        ),
+      ),
       ...base.params,
-      maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
-    },
+    } as ProtocolDeployment["params"],
     contracts: Object.fromEntries(
       Object.entries(base.contracts).map(([name, record]) => [
         name,
