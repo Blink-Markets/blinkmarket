@@ -10,10 +10,11 @@ import { parse } from "yaml";
 // (CONTRIBUTING.md). A required check that never reports blocks a pull request, so the
 // workflow must always run on pull requests and finish in one always-running job, ci-ok.
 
-type Step = { id?: string; uses?: string; run?: string; env?: Record<string, string> };
+type Step = { id?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
 type Job = {
   needs?: string | string[];
   if?: string;
+  env?: Record<string, string>;
   steps?: Step[];
 };
 type Workflow = {
@@ -132,6 +133,17 @@ test("the conventions job lints every pull request, whatever the changes job say
     "it uses the shared setup action",
   );
   assert.ok(needsOf(workflow.jobs["ci-ok"]!).includes(alwaysRun), "ci-ok needs it");
+});
+
+// The migration baseline compares against the merge base of main and HEAD, so the job needs the
+// full history, and a missing base must fail there instead of skipping silently (the shallow
+// default checkout has no origin/main, so the check would never run).
+test("the conventions job fetches the history and requires the migration baseline", () => {
+  const job = workflow.jobs[alwaysRun]!;
+  const checkout = (job.steps ?? []).find((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.ok(checkout, "it checks the repository out");
+  assert.equal(checkout.with?.["fetch-depth"], 0, "full history, so the merge base with origin/main is reachable");
+  assert.equal(String(job.env?.BLINK_REQUIRE_MIGRATION_BASELINE), "1", "a missing base fails the job");
 });
 
 function runCiOk(results: string[]) {

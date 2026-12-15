@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -365,4 +365,15 @@ test("the table's commands equal the run commands of the CI jobs", () => {
 test("the rows without a per-push job are exactly the images and autonomous rows", () => {
   const without = areas.filter((area) => !area.perPush).map((area) => area.id).sort();
   assert.deepEqual(without, ["autonomous", "images"]);
+});
+
+test("an unreadable base ref prints one message and exits 2, with no stack trace", () => {
+  const result = spawnSync("node", ["scripts/verify-plan.mjs", "--base", "no-such-ref-for-verify-plan"], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 2, result.stderr);
+  const lines = result.stderr.trim().split("\n");
+  assert.equal(lines.length, 1, result.stderr);
+  assert.match(lines[0]!, /^The changed paths could not be read against no-such-ref-for-verify-plan: .*no-such-ref-for-verify-plan.*Pass --base <ref>/);
+  assert.equal(result.stdout, "");
 });

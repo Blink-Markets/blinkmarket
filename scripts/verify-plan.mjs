@@ -16,10 +16,15 @@ const args = process.argv.slice(2);
 let paths;
 if (args[0] === "--files") {
   paths = args.slice(1);
-} else if (args[0] === "--base" && args[1] !== undefined && args.length === 2) {
-  paths = changedPaths(args[1]);
-} else if (args.length === 0) {
-  paths = changedPaths(undefined);
+} else if ((args[0] === "--base" && args[1] !== undefined && args.length === 2) || args.length === 0) {
+  const base = args[1];
+  try {
+    paths = changedPaths(base);
+  } catch (error) {
+    const detail = String(error.stderr ?? error.message).trim().split("\n")[0];
+    console.error(`The changed paths could not be read against ${base ?? "origin/main or main"}: ${detail.replace(/\.$/, "")}. Pass --base <ref>.`);
+    process.exit(2);
+  }
 } else {
   console.error("usage: verify-plan.mjs [--base <ref> | --files <path>...]");
   process.exit(2);

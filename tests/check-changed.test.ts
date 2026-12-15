@@ -39,9 +39,7 @@ const toy = (): Graph =>
       "tests/math.test.ts": `import { f } from "./helpers/fixture.ts";`,
       "tests/client.test.ts": `import { c } from "@blink/client";`,
       "tests/lazy.test.ts": `const mod = await import("../packages/domain/src/unused.ts");`,
-      "tests/docs-reader.test.ts": `import { readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path"; readFileSync("docs/GUIDE.md", "utf8");`,
+      "tests/docs-reader.test.ts": `import { readFileSync } from "node:fs"; readFileSync("docs/GUIDE.md", "utf8");`,
       "tests/dir-reader.test.ts": `import { readdirSync } from "node:fs"; readdirSync("packages/adapters/migrations");`,
       "tests/comment-only.test.ts": `// docs/GUIDE.md is described here but never read\nexport const x = 1;`,
       "tests/repo-conventions.test.ts": `export const lint = 1;`,

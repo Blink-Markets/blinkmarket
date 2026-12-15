@@ -279,12 +279,15 @@ function migrationsAt(ref: string, cwd?: string): MigrationState {
   return { hashes, pins };
 }
 
-function baseRef(): string | undefined {
-  return ["origin/main", "main"].find((ref) => {
+const git = (cwd: string | undefined, ...args: string[]): string =>
+  execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+
+const baseRefs = ["origin/main", "main"];
+
+function baseRef(cwd?: string): string | undefined {
+  return baseRefs.find((ref) => {
     try {
-      execFileSync("git", ["rev-parse", "--verify", "--quiet", `${ref}:${migrationDirectory}/checksums.json`], {
-        stdio: "ignore",
-      });
+      git(cwd, "rev-parse", "--verify", "--quiet", `${ref}:${migrationDirectory}/checksums.json`);
       return true;
     } catch {
       return false;
@@ -292,17 +295,44 @@ function baseRef(): string | undefined {
   });
 }
 
+type Baseline = { ref: string; label: string; commit: string } | { skip: string } | { fail: string };
+
+// The baseline is the merge base of the base branch and HEAD, not the tip of the base branch: a
+// migration that main gained after this branch forked is not a deletion here. The merge base needs
+// the history, so the conventions job checks out with fetch-depth 0. A checkout without any base
+// ref skips with a note, except where `requireBase` is set (the conventions job sets
+// BLINK_REQUIRE_MIGRATION_BASELINE=1): there a missing base is a failure, never a silent skip.
+function resolveBaseline(requireBase: boolean, cwd?: string): Baseline {
+  const ref = baseRef(cwd);
+  if (ref === undefined) {
+    const reason = "no origin/main or main ref in this checkout to compare against";
+    return requireBase
+      ? { fail: `${reason}; fetch the base branch (actions/checkout with fetch-depth: 0) so the migration baseline can run` }
+      : { skip: reason };
+  }
+  let commit: string;
+  try {
+    commit = git(cwd, "merge-base", ref, "HEAD").trim();
+  } catch {
+    // No common history (a shallow checkout): the tip of the ref is the best baseline left.
+    commit = git(cwd, "rev-parse", ref).trim();
+  }
+  return { ref, label: `${ref} (merge base ${commit.slice(0, 12)})`, commit };
+}
+
 const currentMigrations = (): MigrationState => ({
   hashes: migrationChecksums(),
   pins: JSON.parse(readText(join(migrationDirectory, "checksums.json"))) as Record<string, string>,
 });
 
-const base = baseRef();
+const baseline = resolveBaseline(process.env.BLINK_REQUIRE_MIGRATION_BASELINE === "1");
 test(
   "no migration or pinned checksum that exists on the base branch has changed",
-  { skip: base === undefined ? "no origin/main or main ref in this checkout to compare against" : false },
+  { skip: "skip" in baseline ? baseline.skip : false },
   () => {
-    assert.deepEqual(baselineProblems(base!, migrationsAt(base!), currentMigrations()), [], lockAdvice);
+    assert.ok(!("fail" in baseline), "fail" in baseline ? baseline.fail : "");
+    const resolved = baseline as { label: string; commit: string };
+    assert.deepEqual(baselineProblems(resolved.label, migrationsAt(resolved.commit), currentMigrations()), [], lockAdvice);
   },
 );
 
@@ -365,6 +395,84 @@ test("the baseline reads the migrations of a git ref, not the working tree", () 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// A throwaway repository with one shipped migration on `main`.
+function withMigrationRepo(body: (dir: string, run: (...args: string[]) => string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "conventions-baseline-"));
+  try {
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid",
+    };
+    const run = (...args: string[]) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" });
+    mkdirSync(join(dir, migrationDirectory), { recursive: true });
+    run("init", "-q", "-b", "main");
+    body(dir, run);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function writeMigration(dir: string, name: string, sql: string, pin = sql): void {
+  writeFileSync(join(dir, migrationDirectory, name), sql);
+  const lockFile = join(dir, migrationDirectory, "checksums.json");
+  const pins = existsSync(lockFile) ? (JSON.parse(readFileSync(lockFile, "utf8")) as Record<string, string>) : {};
+  pins[name] = createHash("sha256").update(pin).digest("hex");
+  writeFileSync(lockFile, JSON.stringify(pins));
+}
+
+test("a checkout without a base ref skips with a note, and fails where the base is required", () => {
+  withMigrationRepo((dir, run) => {
+    writeMigration(dir, "0001_a.sql", "CREATE TABLE a (id int);\n");
+    run("add", "-A");
+    run("commit", "-q", "-m", "base");
+    run("branch", "-m", "topic"); // no main or origin/main is left
+    const lenient = resolveBaseline(false, dir);
+    assert.ok("skip" in lenient && /no origin\/main or main ref/.test(lenient.skip), JSON.stringify(lenient));
+    const strict = resolveBaseline(true, dir);
+    assert.ok("fail" in strict && /fetch the base branch/.test(strict.fail), JSON.stringify(strict));
+  });
+});
+
+test("the baseline is the merge base: a migration main gained after the fork is not a deletion", () => {
+  withMigrationRepo((dir, run) => {
+    writeMigration(dir, "0001_a.sql", "CREATE TABLE a (id int);\n");
+    run("add", "-A");
+    run("commit", "-q", "-m", "base");
+    const fork = run("rev-parse", "HEAD").trim();
+    run("checkout", "-q", "-b", "area/topic");
+    writeMigration(dir, "0002_topic.sql", "CREATE TABLE t (id int);\n");
+    run("add", "-A");
+    run("commit", "-q", "-m", "topic");
+    run("checkout", "-q", "main");
+    writeMigration(dir, "0003_main.sql", "CREATE TABLE m (id int);\n");
+    run("add", "-A");
+    run("commit", "-q", "-m", "main moves on");
+    run("checkout", "-q", "area/topic");
+
+    const resolved = resolveBaseline(true, dir);
+    assert.ok("commit" in resolved, JSON.stringify(resolved));
+    assert.equal(resolved.commit, fork);
+    assert.match(resolved.label, /^main \(merge base [0-9a-f]{12}\)$/);
+    const current = (): MigrationState => {
+      const hashes: Record<string, string> = {};
+      for (const name of readdirSync(join(dir, migrationDirectory)).filter((file) => file.endsWith(".sql")).sort()) {
+        hashes[name] = createHash("sha256").update(readFileSync(join(dir, migrationDirectory, name))).digest("hex");
+      }
+      return { hashes, pins: JSON.parse(readFileSync(join(dir, migrationDirectory, "checksums.json"), "utf8")) };
+    };
+    assert.deepEqual(baselineProblems(resolved.label, migrationsAt(resolved.commit, dir), current()), []);
+
+    // A file that existed at the fork point still may not change, even with its pin refreshed.
+    writeMigration(dir, "0001_a.sql", "DROP TABLE a;\n");
+    const edited = baselineProblems(resolved.label, migrationsAt(resolved.commit, dir), current());
+    assert.equal(edited.length, 2, edited.join("\n"));
+    assert.ok(edited[0]!.includes("0001_a.sql differs from main (merge base"), edited[0]);
+  });
 });
 
 // Every DROP in a migration names its objects, so no migration uses CASCADE.

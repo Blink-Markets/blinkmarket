@@ -19,8 +19,9 @@ since 2026-10-03; every change goes through a pull request).
   is the repository owner, merge with the admin bypass only after `ci-ok` is green and the
   reviewer approved, and say so in the pull request.
 - In the handoff, confirm the merge commit and that the push run on `main` is green; if
-  either check fails, fix it forward in a new pull request. A docs-only merge starts no push
-  run (`paths-ignore` in `ci.yml`): the pull request's `ci-ok` is then the evidence.
+  either check fails, fix it forward in a new pull request. A merge that changes only paths
+  on the push `paths-ignore` list of `ci.yml` starts no push run: the pull request's `ci-ok`
+  is then the evidence.
 - This covers source control only. It never authorizes deployment, paid services,
   signing, or broadcasting blockchain transactions.
 
