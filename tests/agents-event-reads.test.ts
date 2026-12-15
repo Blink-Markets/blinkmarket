@@ -661,6 +661,32 @@ test("the creator approves the creation bond and the keeper reward the contract 
   assert.equal(approved[0]![1], 12n, "bondFor answers 5, and the reward adds 7");
 });
 
+test("the creator approves the creation bond alone on a generation with no keeper reward (p2-alpha-1)", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const control: CreatorControl = {
+    create: (nonce) => {
+      control.pool = nonce;
+    },
+    receipt: () => {
+      throw new Error("RECEIPT_TIMEOUT");
+    },
+  };
+  const agent = await creatorWithRoom(chain, control);
+  assert.equal((agent.ctx.deployment.params as { keeperReward?: string }).keeperReward, undefined);
+  const approved: unknown[][] = [];
+  const send = agent.ctx.walletClient.writeContract as unknown as (request: { functionName: string; args?: unknown[] }) => Promise<unknown>;
+  Object.assign(agent.ctx.walletClient as object, {
+    writeContract: async (request: { functionName: string; args?: unknown[] }) => {
+      if (request.functionName === "approve") approved.push(request.args ?? []);
+      return send(request);
+    },
+  });
+  await assert.rejects(() => creator(agent.ctx), /RECEIPT_TIMEOUT/);
+  assert.equal(approved.length, 1);
+  assert.equal(approved[0]![1], 5n, "bondFor answers 5, and there is no reward to add");
+});
+
 test("a creation whose receipt times out and lands later is not sent twice: the saved nonce is sent again, and the market is found", async () => {
   const chain = new FakeLogChain();
   startNonce(chain);
