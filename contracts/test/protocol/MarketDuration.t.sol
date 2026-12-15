@@ -160,6 +160,30 @@ contract MarketDurationTest is ProtocolScenario {
         eq(markets.openPayoutTotal(), 0);
     }
 
+    // A rejected creation ruling reached through finalizeTimeout, on a market with no slack below the bound: the ruling
+    // cancels the market with no credit loss, so there is nothing left to end INVALID and finalizeTimeout completes
+    // without touching it again (it must not revert, or the dispute's bonds could never be released after the deadline).
+    function test_timeoutOnARejectedCreationChallengeWithoutSlackCancels() public {
+        (uint256 id, uint256 dispute,) = _createWithSlack(0, keccak256("timeout-cancel"));
+        uint256 creditBefore = registry.creditOf(creator, Role.CREATOR);
+        uint256 bond = markets.getMarket(id).creationBond;
+        uint256 creatorBalance = busd.balanceOf(creator);
+        vm.warp(markets.getMarket(id).hardDeadline);
+        resolution.finalizeTimeout(id);
+        IBlinkMarkets.Market memory m = markets.getMarket(id);
+        eq(uint256(m.state), uint256(MarketState.CANCELLED));
+        eq(m.creationBond, 0);
+        eq(markets.openPayoutTotal(), 0);
+        eq(markets.openPayoutByCreator(creator), 0);
+        (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
+        require(d.settled, "dispute settled");
+        require(busd.balanceOf(creator) > creatorBalance + bond, "creation bond and the challenger's bond came back");
+        // The ruling's win for the creator stands and the cancel costs no credit.
+        require(registry.creditOf(creator, Role.CREATOR) >= creditBefore, "creator credit lost");
+        // The role is unlocked again, so the creator can start leaving.
+        vm.prank(creator); registry.requestRoleExit(Role.CREATOR);
+    }
+
     // With slack, the same ruling through finalizeTimeout shifts the schedule and then ends the market INVALID, with
     // the credit loss any INVALID market carries.
     function test_timeoutOnARejectedCreationChallengeWithSlackShiftsThenEndsInvalid() public {

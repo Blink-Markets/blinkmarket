@@ -234,7 +234,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
                 if (_disputes[disputeId].currentRound > decided) returnedBond = _returnLatestAppealBond(disputeId);
                 if (!_finalizeDecided(disputeId, _rounds[disputeId][decided - 1].leadingChoice)) return;
             }
-            // A rejected creation challenge reopens the market with no time left, so it ends INVALID below.
+            // A rejected creation challenge shifts the schedule by the trading time it cost. With slack under the
+            // duration bound the market reopens, now past its old hard deadline, and ends INVALID below. With none
+            // the ruling cancelled it (no credit loss), so there is nothing left to finalize.
         } else if (_proposals[id].proposer != address(0)) {
             returnedBond = _returnProposalBond(id);
         }
@@ -454,7 +456,8 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
     }
 
     /// @dev Settles the bonds on a decided round's choice and applies it to the market. Returns true when that
-    /// reopened the market (a rejected creation challenge); otherwise the market is now FINAL or CANCELLED.
+    /// reopened the market (a rejected creation challenge that fit the duration bound); otherwise the market is now
+    /// FINAL or CANCELLED.
     function _finalizeDecided(uint256 disputeId, uint8 choice) internal returns (bool reopened) {
         Dispute storage d = _disputes[disputeId];
         d.settled = true;
@@ -469,7 +472,8 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             markets.resolveCreation(d.marketId, challengerWins, d.challenger);
             // A rejected creation challenge must not block a later result challenge.
             delete _marketDispute[d.marketId];
-            reopened = !challengerWins;
+            // resolveCreation cancels instead of reopening a market whose shifted schedule would pass the bound.
+            reopened = !challengerWins && markets.getMarket(d.marketId).state != MarketState.CANCELLED;
         }
         emit DisputeFinalized(disputeId, choice);
     }
