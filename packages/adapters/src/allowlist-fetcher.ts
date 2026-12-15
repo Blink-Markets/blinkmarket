@@ -1,10 +1,10 @@
+import dns from "node:dns/promises";
 import https from "node:https";
 import type { LookupFunction } from "node:net";
+import os from "node:os";
 import {
-  createBrotliDecompress,
   createGunzip,
   createInflate,
-  type BrotliDecompress,
   type Gunzip,
   type Inflate,
 } from "node:zlib";
@@ -12,7 +12,9 @@ import {
   FetchError,
   MAX_REDIRECTS,
   checkFetchUrl,
+  isInAddressRanges,
   isPublicAddress,
+  parseAddressRange,
   type FetchPolicy,
   type FetchTransport,
   type SourceFetcher,
@@ -21,11 +23,85 @@ import {
 const MIB = 1024 * 1024;
 const TLS_FAILURE = /^(CERT_|ERR_TLS_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_)/;
 
+export type Resolve = (
+  host: string,
+  signal?: AbortSignal,
+) => Promise<{ address: string; family: 4 | 6 }[]>;
+
+const RESOLUTION_DELAY_MS = 300;
+// The default resolver asks the name servers directly (c-ares), never the operating system's
+// getaddrinfo (`dns.lookup`): c-ares queries can be cancelled and cannot exhaust the small thread
+// pool that getaddrinfo shares with the rest of the process. It reads no /etc/hosts and applies no
+// search domains. A and AAAA are asked together; the first non-empty answer starts a short wait
+// for the other type (RFC 8305's resolution delay), then the rest is cancelled. A connection only
+// goes to a judged, pinned address, so a late answer cannot direct it anywhere.
+const defaultResolve: Resolve = async (host, signal) => {
+  // One resolver per lookup, so that cancelling it stops this lookup and no other.
+  const resolver = new dns.Resolver({ timeout: 2000, tries: 2 });
+  if (signal?.aborted) throw signal.reason;
+  const cancel = () => resolver.cancel();
+  signal?.addEventListener("abort", cancel, { once: true });
+  let delay: NodeJS.Timeout | undefined;
+  const answer = async (query: Promise<string[]>, family: 4 | 6) => {
+    try {
+      const found = (await query).map((address) => ({ address, family }));
+      if (found.length && delay === undefined)
+        delay = setTimeout(cancel, RESOLUTION_DELAY_MS);
+      return found;
+    } catch (error) {
+      // A name with no record of this kind is an empty answer; a failure to ask is a failure.
+      const code = (error as { code?: string } | null)?.code;
+      if (code === "ENODATA" || code === "ENOTFOUND") return [];
+      throw error;
+    }
+  };
+  try {
+    // One record type that fails must not fail a name whose other type answered. Every address
+    // that comes back is still judged by the caller.
+    const [v4, v6] = await Promise.allSettled([
+      answer(resolver.resolve4(host), 4),
+      answer(resolver.resolve6(host), 6),
+    ]);
+    if (v4.status === "rejected" && v6.status === "rejected") throw v4.reason;
+    return [
+      ...(v4.status === "fulfilled" ? v4.value : []),
+      ...(v6.status === "fulfilled" ? v6.value : []),
+    ];
+  } finally {
+    clearTimeout(delay);
+    signal?.removeEventListener("abort", cancel);
+  }
+};
+
+/**
+ * The subnets of this machine's network interfaces, as CIDR strings. A host on the operator's own
+ * network can have a public-looking address. Inside a container these are the container's
+ * interfaces, not the host's network. An interface that cannot be read is skipped.
+ */
+export function localSubnetCidrs(): string[] {
+  const cidrs: string[] = [];
+  try {
+    for (const addresses of Object.values(os.networkInterfaces()))
+      for (const entry of addresses ?? [])
+        if (typeof entry.cidr === "string") cidrs.push(entry.cidr);
+  } catch {
+    // No interface list: the address rules still apply.
+  }
+  return cidrs;
+}
+
 // The URL is checked before DNS, every resolved address before connecting, and the connection is
 // pinned to the address that was checked. Document bytes are never parsed or executed here.
+// An address is refused if it is not public, lies in a subnet of one of this machine's interfaces,
+// or lies in `extraBlockedRanges` (CIDR strings; a range of the IPv4 space also covers the
+// IPv4-mapped, NAT64 and IPv4-compatible forms, and `::ffff:a.b.c.d/n` is read as the IPv4 range).
+// On an IPv6-only network whose NAT64 uses a network-specific prefix, list that prefix's forms of
+// the private ranges here, for example `<prefix>::10.0.0.0/104` for 10.0.0.0/8 under a /96 prefix.
+// The default resolver is c-ares (see above); `resolve` replaces it for tests.
 export function allowlistFetcher(options: {
-  resolve(host: string): Promise<{ address: string; family: 4 | 6 }[]>;
+  resolve?: Resolve;
   transport?: FetchTransport;
+  extraBlockedRanges?: readonly string[];
   limits?: {
     maxRedirects?: number;
     requestTimeoutMs?: number;
@@ -34,6 +110,12 @@ export function allowlistFetcher(options: {
   };
 }): SourceFetcher {
   const transport = options.transport ?? httpsTransport();
+  const resolve = options.resolve ?? defaultResolve;
+  const extra = (options.extraBlockedRanges ?? []).map((cidr) => {
+    const range = parseAddressRange(cidr);
+    if (!range) throw new RangeError(`INVALID_RANGE: ${cidr}`);
+    return range;
+  });
   const limits = {
     maxRedirects: MAX_REDIRECTS,
     requestTimeoutMs: 15_000,
@@ -42,9 +124,9 @@ export function allowlistFetcher(options: {
     ...options.limits,
   };
 
-  async function resolveAll(host: string) {
+  async function resolveAll(host: string, signal: AbortSignal) {
     try {
-      return await options.resolve(host);
+      return await resolve(host, signal);
     } catch {
       throw new FetchError("DNS_FAILED", true);
     }
@@ -65,10 +147,20 @@ export function allowlistFetcher(options: {
     );
     const { signal } = request;
     try {
-      const addresses = await abortable(resolveAll(target.hostname), signal);
+      const addresses = await abortable(resolveAll(target.hostname, signal), signal);
       if (!addresses.length) throw new FetchError("DNS_FAILED", true);
       // One private answer poisons the name: never pick the public one and hope.
       if (addresses.some(({ address }) => !isPublicAddress(address)))
+        throw new FetchError("PRIVATE_ADDRESS", false);
+      // The interface list is read per request: the machine's networks can change while it runs.
+      const blocked = [
+        ...extra,
+        ...localSubnetCidrs().flatMap((cidr) => parseAddressRange(cidr) ?? []),
+      ];
+      if (
+        blocked.length &&
+        addresses.some(({ address }) => isInAddressRanges(address, blocked))
+      )
         throw new FetchError("PRIVATE_ADDRESS", false);
       const { address, family } = addresses[0]!;
       const response = await abortable(
@@ -161,7 +253,9 @@ export function allowlistFetcher(options: {
   };
 }
 
-type Decoder = Gunzip | Inflate | BrotliDecompress;
+// Brotli is not offered and a brotli body is refused: its window costs memory that the byte cap
+// does not count, and the request does not ask for it.
+type Decoder = Gunzip | Inflate;
 function decoderFor(encoding: string | undefined): Decoder | undefined {
   switch ((encoding ?? "identity").trim().toLowerCase()) {
     case "":
@@ -172,8 +266,6 @@ function decoderFor(encoding: string | undefined): Decoder | undefined {
       return createGunzip();
     case "deflate":
       return createInflate();
-    case "br":
-      return createBrotliDecompress();
     default:
       throw new FetchError("UNSUPPORTED_ENCODING", false);
   }
@@ -278,7 +370,7 @@ export function httpsRequestOptions(input: {
     headers: {
       Host: url.host,
       Accept: "*/*",
-      "Accept-Encoding": "gzip, deflate, br",
+      "Accept-Encoding": "gzip, deflate",
       "User-Agent": "BlinkMarketEvidenceFetcher/0.1",
     },
     // A shared agent would reuse sockets across validated addresses.

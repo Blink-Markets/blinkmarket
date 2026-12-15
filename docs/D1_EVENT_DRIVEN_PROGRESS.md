@@ -82,11 +82,11 @@ Each task's section is filled at that task's checkpoint, in checkpoint order: th
 
 No Critical, High or Medium finding remains.
 
-**Follow-ups outside this task.** These are gaps found in the platform's own fetcher. This task does not fix them. The platform's allowlist limits its exposure.
-- Its `br` decoder (`packages/adapters/src/allowlist-fetcher.ts:175`) has the cost that the agent's fetcher avoids by refusing `br`.
-- An internal host with a public-looking address is not caught.
-- Whoever wires its resolver must avoid `dns.lookup`, for the reasons in the first ruling above.
-- It misses NAT64 under a network-specific prefix.
+**Follow-ups outside this task.** These were gaps found in the platform's own fetcher. This task did not fix them; they are closed as of 2026-12-15 (issue #102), as recorded in [M3_EVIDENCE_FETCHER.md](M3_EVIDENCE_FETCHER.md). The platform's allowlist limited their exposure, and nothing calls that fetcher yet.
+- Its `br` decoder (`packages/adapters/src/allowlist-fetcher.ts`) had the cost that the agent's fetcher avoids by refusing `br`. Closed: `br` is not advertised and is refused (`UNSUPPORTED_ENCODING`).
+- An internal host with a public-looking address was not caught. Closed: a subnet of one of the machine's interfaces and the new `extraBlockedRanges` option are refused.
+- Whoever wired its resolver had to avoid `dns.lookup`, for the reasons in the first ruling above. Closed: the default resolver is c-ares.
+- It missed NAT64 under a network-specific prefix. Closed: that prefix's forms of the private ranges go in `extraBlockedRanges`.
 
 ## Task 3 — the event-driven forecaster
 
@@ -241,7 +241,7 @@ All five were fixed and approved on re-review. No Critical, High or Medium findi
 
 **Rulings during the task.**
 - The forecaster page's example evidence item uses `github.com`, a host that the host test allows.
-- The progress record's follow-ups are carried into the delivery record unchanged: the platform fetcher's `br` decoder and its other gaps, the content store's `suggestionId` link, and a separate list for intents kept for settlement.
+- The progress record's follow-ups are carried into the delivery record unchanged: the platform fetcher's `br` decoder and its other gaps (closed 2026-12-15, issue #102), the content store's `suggestionId` link, and a separate list for intents kept for settlement.
 - The test "the forecaster page names getMarketFreshness and client.md has its subsection" passed before the docs were written, because Task 4 had already added both. It stays as a guard.
 
 **Verification**, with the pinned Node and pnpm:
@@ -259,7 +259,7 @@ Tasks 1 to 6 are implemented. Direction 1 changes no contract and no signed type
 - **Nightly drill:** `autonomous.yml` on `main` passed on 2026-12-07 and 2026-12-08, after this delivery. CI for the pushed commit has not been read yet.
 - **Not run locally:** `pnpm test:browsers`, `pnpm test:contracts`, `pnpm test:anvil`, `pnpm test:contracts:seeds`, `pnpm alpha:local` and `pnpm test:postgres`. CI runs them for the pushed commit. The new browser tests of Task 5 and the docs pages (`docs.spec.ts`, `routes.spec.ts`) first run in CI.
 - **Not built:** a live data path for the website, freshness on the market list, a platform check of notes, between-window polling, and the event-driven behaviour in the drill's scenarios.
-- **Follow-ups outside direction 1:** the platform fetcher's gaps, the content store's `suggestionId` link, and a separate list for intents kept for settlement.
+- **Follow-ups outside direction 1:** the content store's `suggestionId` link, and a separate list for intents kept for settlement.
 
 ## Live freshness stage (plan 2026-12-08)
 
