@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Hash } from "./core.ts";
+import { Hash, Uint256 } from "./core.ts";
 
 const text = (max: number) => z.string().min(1).max(max);
 
@@ -23,6 +23,16 @@ export const MarketSpecV02 = z
       })
       .optional(),
     suggestionId: z.uuid().optional(),
+    reference: z
+      .strictObject({
+        block: Uint256.optional(),
+        time: z.number().int().positive().optional(),
+      })
+      .superRefine((reference, ctx) => {
+        if (reference.block === undefined && reference.time === undefined)
+          ctx.addIssue({ code: "custom", path: [], message: "at least one of block or time" });
+      })
+      .optional(),
   })
   .superRefine((spec, ctx) => {
     if (spec.class === "A" && !spec.computation)

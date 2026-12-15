@@ -73,6 +73,65 @@ test("suggestionId round-trips", () => {
   );
 });
 
+test("a spec with no reference parses", () => {
+  const result = parseMarketSpec(encode(specB));
+  assert.ok(result.ok);
+  assert.equal(result.spec.reference, undefined);
+});
+
+test("an empty reference object fails", () => {
+  const result = parseMarketSpec(encode({ ...specB, reference: {} }));
+  assert.equal(result.ok, false);
+  if (!result.ok)
+    assert.equal(result.reason, "INVALID_SPEC: reference: at least one of block or time");
+});
+
+test("a block-only reference parses", () => {
+  for (const block of ["0", "10"]) {
+    const result = parseMarketSpec(encode({ ...specB, reference: { block } }));
+    assert.ok(result.ok, block);
+    if (!result.ok) continue;
+    assert.equal(result.spec.reference?.block, block);
+    assert.equal(result.spec.reference?.time, undefined);
+  }
+});
+
+test("a time-only reference parses", () => {
+  const result = parseMarketSpec(encode({ ...specB, reference: { time: 1_700_000_000 } }));
+  assert.ok(result.ok);
+  if (!result.ok) return;
+  assert.equal(result.spec.reference?.time, 1_700_000_000);
+  assert.equal(result.spec.reference?.block, undefined);
+});
+
+test("a reference with both block and time parses", () => {
+  const reference = { block: "10", time: 1_700_000_000 };
+  const result = parseMarketSpec(encode({ ...specB, reference }));
+  assert.ok(result.ok);
+  if (!result.ok) return;
+  assert.deepEqual(result.spec.reference, reference);
+});
+
+test("a reference rejects negative, non-integer, wrong-type and unknown keys", () => {
+  const reason = (reference: unknown) => {
+    const result = parseMarketSpec(encode({ ...specB, reference }));
+    assert.equal(result.ok, false);
+    return result.ok ? "" : result.reason;
+  };
+  const blockPattern = "INVALID_SPEC: reference.block: Invalid string: must match pattern /^(0|[1-9][0-9]*)$/";
+  assert.equal(reason({ block: "-1" }), blockPattern);
+  assert.equal(reason({ block: "1.5" }), blockPattern);
+  assert.equal(reason({ block: "01" }), blockPattern);
+  assert.equal(reason({ block: 10 }), "INVALID_SPEC: reference.block: Invalid input: expected string, received number");
+  assert.equal(reason({ block: null }), "INVALID_SPEC: reference.block: Invalid input: expected string, received null");
+  assert.equal(reason({ time: -1 }), "INVALID_SPEC: reference.time: Too small: expected number to be >0");
+  assert.equal(reason({ time: 0 }), "INVALID_SPEC: reference.time: Too small: expected number to be >0");
+  assert.equal(reason({ time: 1.5 }), "INVALID_SPEC: reference.time: Invalid input: expected int, received number");
+  assert.equal(reason({ time: "10" }), "INVALID_SPEC: reference.time: Invalid input: expected number, received string");
+  assert.equal(reason({ block: "10", extra: 1 }), 'INVALID_SPEC: reference: Unrecognized key: "extra"');
+  assert.equal(reason(null), "INVALID_SPEC: reference: Invalid input: expected object, received null");
+});
+
 test("the parse result keeps the input bytes", () => {
   // Pretty-printed with a trailing newline: re-serializing would change the hash.
   const bytes = new TextEncoder().encode(JSON.stringify(specB, null, 2) + "\n");

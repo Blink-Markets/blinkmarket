@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keccak256 } from "viem";
-import { apiContracts } from "../packages/schemas/src/index.js";
+import { apiContracts, parseMarketSpec } from "../packages/schemas/src/index.js";
 import {
   PUBLIC_ORIGIN,
   offchainFixture,
@@ -363,6 +363,36 @@ test("security headers are on every content response, errors included", async ()
       assert.equal(res.headers["content-security-policy"], "sandbox");
       assert.equal(res.headers["cache-control"], "no-store");
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test("POST /v1/content accepts a spec with a future reference", async () => {
+  const f = await offchainFixture();
+  try {
+    const reference = { block: "999999999999", time: 4_000_000_000 };
+    const bytes = Buffer.from(JSON.stringify({ ...spec(), reference }));
+    const up = await f.upload(f.agents.creator, bytes);
+    assert.equal(up.statusCode, 201, up.body);
+    const parsed = parseMarketSpec(bytes);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) assert.deepEqual(parsed.spec.reference, reference);
+  } finally {
+    await f.close();
+  }
+});
+
+test("POST /v1/content accepts a spec with a past reference", async () => {
+  const f = await offchainFixture();
+  try {
+    const reference = { block: "1", time: 1 };
+    const bytes = Buffer.from(JSON.stringify({ ...spec(), reference }));
+    const up = await f.upload(f.agents.creator, bytes);
+    assert.equal(up.statusCode, 201, up.body);
+    const parsed = parseMarketSpec(bytes);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) assert.deepEqual(parsed.spec.reference, reference);
   } finally {
     await f.close();
   }
