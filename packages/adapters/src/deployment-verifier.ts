@@ -16,12 +16,13 @@ import {
 } from "viem";
 import { requireDeployment, type ProtocolDeployment } from "@blink/schemas";
 import { protocolAbi } from "./protocol-abi.js";
+import { protocolAbiFor } from "./protocol-abi-generations.js";
 import {
   fromChain,
   generationIndexOf,
   GENERATION_SLOT_CONTRACTS,
   loadProtocolArtifacts,
-  paramsTuple,
+  paramsTupleOf,
   SHARED_SLOT_CONTRACTS,
   type ProtocolArtifact,
   type ProtocolArtifactName,
@@ -464,10 +465,12 @@ export async function verifyProtocolDeployment(
   });
 
   const { shared, generation } = manifest;
+  // The generation contracts are read with the ABIs of this deployment, not the current ones.
+  const generationAbi = protocolAbiFor(manifest);
   await check("registry.params", async () => {
     const onChain = fromChain(
-      paramsTuple,
-      await read(generation.registry, protocolAbi.registry as Abi, "params"),
+      paramsTupleOf(generationAbi.registry),
+      await read(generation.registry, generationAbi.registry, "params"),
     ) as Record<string, unknown>;
     // The ABI lists every field, so a field missing from the manifest also shows as a mismatch.
     const expected = manifest.params as Record<string, unknown>;
@@ -481,7 +484,7 @@ export async function verifyProtocolDeployment(
   await check("registry.addresses", async () => {
     const a = (await read(
       generation.registry,
-      protocolAbi.registry as Abi,
+      generationAbi.registry,
       "addresses",
     )) as Record<
       | "registry"
@@ -519,7 +522,7 @@ export async function verifyProtocolDeployment(
     [
       "jurors",
       generation.jurors,
-      protocolAbi.jurors as Abi,
+      generationAbi.jurors,
       [
         ["registry", generation.registry],
         ["markets", generation.markets],
@@ -533,7 +536,7 @@ export async function verifyProtocolDeployment(
     [
       "markets",
       generation.markets,
-      protocolAbi.markets as Abi,
+      generationAbi.markets,
       [
         ["registry", generation.registry],
         ["jurors", generation.jurors],
@@ -544,7 +547,7 @@ export async function verifyProtocolDeployment(
     [
       "resolution",
       generation.resolution,
-      protocolAbi.resolution as Abi,
+      generationAbi.resolution,
       [
         ["registry", generation.registry],
         ["markets", generation.markets],
