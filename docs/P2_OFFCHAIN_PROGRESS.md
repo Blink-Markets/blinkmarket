@@ -386,8 +386,11 @@ CI). This covers only the Task 7 scope, not the P2 milestone.
 scope and an address that the indexed `ProtocolReader` reports registered; a stale
 or failing index answers `503 INDEX_STALE`, as in Task 6 (the check is now shared
 as `readFreshIndex` / `requireRegisteredAddress`). Storing the same bytes again
-returns the first record. Bytes that parse as `MarketSpecV02` with an existing
-`suggestionId` are linked in `suggestions.spec_links`. `GET /v1/content/:hash` is
+returns the first record. An `application/json` upload that parses as `MarketSpecV02`
+with an existing `suggestionId` is linked in `suggestions.spec_links`, but only when
+the uploader holds a claim on that suggestion (the store's insert checks
+`suggestions.claims`); bytes of any other media type, or from an uploader with no
+claim, are stored and never linked (2026-12-15, #102). `GET /v1/content/:hash` is
 public: exact bytes, stored media type, immutable cache, `nosniff`,
 `Content-Security-Policy: sandbox`, and `Content-Disposition: attachment` for
 HTML. Bytes whose hash no longer matches are never served (`503`).
@@ -753,3 +756,13 @@ The final whole-branch review findings are addressed in this branch. Regression 
 - Independent review and follow-up found no actionable findings.
 
 This section records the P2 review fixes only; it does not mark later milestones complete.
+
+## Content store: a spec links only for a claiming uploader (2026-12-15, #102)
+
+`POST /v1/content` used to parse every upload as a market spec and link a valid spec that names a `suggestionId` to that suggestion under the uploader's identity. A forecaster archives fetched source bytes through the same route, so a page served at a watched source could be a valid spec and link itself to any suggestion.
+
+- **Rule.** A link needs both: the upload's media type is `application/json` (checked in `packages/application/src/content.ts`; bytes of any other type are stored with no link), and the uploader holds a row in `suggestions.claims` for that suggestion (checked in the insert of `packages/adapters/src/content-store.ts`, so it holds for any caller of `ContentStore.put`). Otherwise the bytes are stored as before. `POST /v1/content` stays permissive for everything else. No migration and no grant change: `blink_api` already has SELECT on `suggestions.claims`.
+- **Reference creator.** It claims the suggestion first and then uploads the spec as `application/json`, so its flow still links.
+- **Tests (red, then green).** `tests/content.test.ts` gained a case in which a spec naming a suggestion does not link when the uploader has no claim, when only another creator has claimed, or when the same bytes are uploaded as `text/plain`, `text/html` or `text/csv`, and links for an `application/json` upload by the claimer; the existing link test now claims first. `tests/postgres/content-suggestions.test.ts` checks the same rule at the store, with the least-privilege `blink_api` role. Both failed on the previous code with `1 !== 0` (a link was made) and pass now.
+- **Known limits.** An identity that holds the CREATOR role and a claim on a suggestion can still archive a fetched `application/json` page that is a valid spec naming that suggestion, and it links. A forecaster would need both, so the case is narrow.
+- **Verification.** `pnpm check:changed` passed (root typecheck, boundaries, 754 unit tests); `tests/repo-conventions.test.ts` passed (24); `pnpm build:services` and `pnpm test:service-build` passed (4); `pnpm test:postgres` passed (48, including the new store case). Not run locally: `pnpm build`, `pnpm test:browsers` and `pnpm build:pages` (the change to `apps/web/content/docs/creator.md` is a one-sentence docs edit; CI runs them), and the contracts, anvil and alpha rows (not touched by the rule; `pnpm alpha:local` and the anvil creator test claim before they upload, so they are expected to link as before, and CI runs them).
