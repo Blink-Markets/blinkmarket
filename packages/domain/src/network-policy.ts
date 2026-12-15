@@ -127,6 +127,75 @@ export function isPublicAddress(ip: string): boolean {
   return true;
 }
 
+// -- Address ranges: what an operator adds, and the subnets of the machine's own interfaces ----
+
+type Net = { family: 4 | 6; value: bigint };
+/** A CIDR range, as `parseAddressRange` reads it. Opaque to callers. */
+export type AddressRange = Net & { bits: number; prefix: number };
+const netOf = (address: string): Net | null => {
+  const v4 = parseIPv4(address);
+  if (v4) return { family: 4, value: BigInt(toInt(v4)) };
+  const g = parseIPv6(address);
+  return g
+    ? { family: 6, value: g.reduce((acc, group) => (acc << 16n) | BigInt(group), 0n) }
+    : null;
+};
+/**
+ * Reads a CIDR string, or returns null. A range written as `::ffff:a.b.c.d/n` (n of 96 or more) is
+ * the IPv4 range it maps to, so that it also covers an A answer. NAT64 (`64:ff9b::/96`) and
+ * IPv4-compatible (`::/96`) ranges stay IPv6, since reading either as IPv4 would cover every
+ * address.
+ */
+export function parseAddressRange(cidr: string): AddressRange | null {
+  const [address, length, ...rest] = cidr.split("/");
+  if (
+    address === undefined ||
+    length === undefined ||
+    rest.length ||
+    !/^\d{1,3}$/.test(length)
+  )
+    return null;
+  const net = netOf(address);
+  const bits = net?.family === 4 ? 32 : 128;
+  const prefix = Number(length);
+  if (!net || prefix > bits) return null;
+  if (net.family === 6 && prefix >= 96 && net.value >> 32n === 0xffffn) {
+    const shift = BigInt(128 - prefix);
+    return {
+      family: 4,
+      value: ((net.value & 0xffffffffn) >> shift) << shift,
+      bits: 32,
+      prefix: prefix - 96,
+    };
+  }
+  const shift = BigInt(bits - prefix);
+  return { ...net, value: (net.value >> shift) << shift, bits, prefix };
+}
+const inRange = (net: Net, range: AddressRange) => {
+  const shift = BigInt(range.bits - range.prefix);
+  return net.family === range.family && (net.value >> shift) << shift === range.value;
+};
+/**
+ * True if the address, in any form it can be checked in, lies inside one of the ranges. An IPv6
+ * address that carries an IPv4 address (mapped, NAT64 64:ff9b::/96 or IPv4-compatible ::/96) is
+ * checked as itself and as that IPv4 address. An address that cannot be read counts as inside,
+ * so the caller fails closed.
+ */
+export function isInAddressRanges(
+  address: string,
+  ranges: readonly AddressRange[],
+): boolean {
+  const net = netOf(address);
+  if (!net) return true;
+  const high = net.value >> 32n;
+  const forms: Net[] =
+    net.family === 6 &&
+    (high === 0xffffn || high === 0x64ff9b0000000000000000n || high === 0n)
+      ? [net, { family: 4, value: net.value & 0xffffffffn }]
+      : [net];
+  return forms.some((form) => ranges.some((range) => inRange(form, range)));
+}
+
 export type FetchUrlCode =
   | "NOT_HTTPS"
   | "CREDENTIALS"
