@@ -1,4 +1,5 @@
-import { seedProtocolDeployment } from "./helpers/protocol-index.ts";
+import { protocolManifest, seedProtocolDeployment } from "./helpers/protocol-index.ts";
+import { presets } from "../packages/schemas/src/protocol-params.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -42,6 +43,13 @@ async function world(
   await t.pool.query(
     `INSERT INTO chain.cursors(deployment_id,block_number,block_hash,block_timestamp,head_number,synced_at)
      VALUES($1,10,decode(repeat('11',32),'hex'),1000,10,blink.now())`,
+    [DEPLOYMENT],
+  );
+  // The seeded hardDeadline is centuries after this cursor. Leave it on the class A bound
+  // so the shared harness is not itself a deadline_far incident. Equality stays quiet.
+  await t.pool.query(
+    `UPDATE protocol.markets SET data=data||jsonb_build_object('hardDeadline',${1000 + 2_592_000})
+     WHERE deployment_id=$1`,
     [DEPLOYMENT],
   );
   await t.setRole("blink_worker");
@@ -1024,6 +1032,338 @@ test("an alternating rpc reason is announced at most once per 10 minutes", async
     const rpc = await w.alerts("rpc");
     assert.deepEqual(states(rpc), ["OPEN", "STILL_OPEN"]);
     assert.notEqual(rpc[1].reason, rpc[0].reason);
+  } finally {
+    await w.close();
+  }
+});
+
+// Cursor block_timestamp is 1000 in world(). Remaining time is hardDeadline minus that
+// cursor, never blink.now(). Class bounds are the #61 durations, in seconds.
+const CURSOR_TIMESTAMP = 1000;
+const CLASS_BOUND_SECONDS = { A: 2_592_000, B: 5_184_000, C: 7_776_000 } as const;
+
+async function putMarket(
+  w: Awaited<ReturnType<typeof world>>,
+  id: number,
+  fields: { className: string; state: string; hardDeadline: number },
+) {
+  const patch = `jsonb_build_object('marketId','${id}','class','${fields.className}','state','${fields.state}','hardDeadline',${fields.hardDeadline})`;
+  if (id === 1) {
+    await w.sql(
+      `UPDATE protocol.markets SET data=data||${patch} WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+    );
+    return;
+  }
+  await w.sql(
+    `INSERT INTO protocol.markets(deployment_id,key,data,as_of_block_hash)
+     SELECT deployment_id,'${id}',data||${patch},as_of_block_hash
+     FROM protocol.markets WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+  );
+}
+
+test("deadline_far alerts past the class bound and stays quiet on the bound", async () => {
+  const w = await world();
+  try {
+    const T = CURSOR_TIMESTAMP;
+    const { A, B, C } = CLASS_BOUND_SECONDS;
+    // One second inside, on the bound, and one second outside. Equality stays quiet.
+    await putMarket(w, 1, { className: "A", state: "OPEN", hardDeadline: T + A - 1 });
+    await putMarket(w, 2, { className: "A", state: "OPEN", hardDeadline: T + A });
+    await putMarket(w, 3, { className: "A", state: "OPEN", hardDeadline: T + A + 1 });
+    await putMarket(w, 4, { className: "B", state: "OPEN", hardDeadline: T + B });
+    await putMarket(w, 5, { className: "B", state: "OPEN", hardDeadline: T + B + 1 });
+    await putMarket(w, 6, { className: "C", state: "OPEN", hardDeadline: T + C });
+    await putMarket(w, 7, { className: "C", state: "OPEN", hardDeadline: T + C + 1 });
+    await putMarket(w, 8, { className: "A", state: "FINAL", hardDeadline: T + A + 1 });
+    await putMarket(w, 9, { className: "A", state: "CANCELLED", hardDeadline: T + A + 1 });
+    await w.run();
+    await w.run();
+    const open = await w.alerts("deadline_far");
+    assert.deepEqual(
+      open.map((a) => [a.subject, a.reason, a.state, a.family]).sort(),
+      [
+        ["market:3", "DEADLINE_FAR", "OPEN", "deadline_far"],
+        ["market:5", "DEADLINE_FAR", "OPEN", "deadline_far"],
+        ["market:7", "DEADLINE_FAR", "OPEN", "deadline_far"],
+      ],
+    );
+    for (const alert of open) {
+      assert.equal(alertPayload(randomUUID(), "alert.deadline_far", alert).severity, undefined);
+    }
+    // A class-A bound of business time. The cursor stays put, so the bound does not flip.
+    // The jump is past the re-alert interval, which heartbeats STILL_OPEN and does not clear.
+    await w.clock(A);
+    const cursor = await w.t.pool.query(
+      "SELECT block_timestamp::text AS t FROM chain.cursors WHERE deployment_id=$1",
+      [DEPLOYMENT],
+    );
+    assert.equal(Number(cursor.rows[0].t), T);
+    await w.run();
+    const shifted = await w.alerts("deadline_far");
+    assert.deepEqual(
+      [...new Set(shifted.map((a) => a.subject))].sort(),
+      ["market:3", "market:5", "market:7"],
+    );
+    assert.ok(shifted.every((a) => a.state === "OPEN" || a.state === "STILL_OPEN"));
+  } finally {
+    await w.close();
+  }
+});
+
+test("deadline_far clears when the market is finalized and a gated cursor does not clear it", async () => {
+  const w = await world();
+  try {
+    const far = CURSOR_TIMESTAMP + CLASS_BOUND_SECONDS.A + 1;
+    await putMarket(w, 1, { className: "A", state: "OPEN", hardDeadline: far });
+    await w.run();
+    assert.deepEqual(
+      (await w.alerts("deadline_far")).map((a) => [a.subject, a.reason, a.state]),
+      [["market:1", "DEADLINE_FAR", "OPEN"]],
+    );
+    await putMarket(w, 1, { className: "A", state: "FINAL", hardDeadline: far });
+    await w.run();
+    assert.deepEqual(states(await w.alerts("deadline_far")), ["OPEN", "CLEARED"]);
+    // The market is an incident again, then the cursor is gated before that tick.
+    // A gated cursor neither opens nor clears.
+    await putMarket(w, 1, { className: "A", state: "OPEN", hardDeadline: far });
+    await w.sql("UPDATE chain.cursors SET gate_reason='REORG_IN_PROGRESS'");
+    await w.run();
+    await w.run();
+    assert.deepEqual(states(await w.alerts("deadline_far")), ["OPEN", "CLEARED"]);
+    // Finalizing while the cursor is still gated must not clear the episode that is
+    // already open. Re-open it on a readable cursor, gate again, then finalize.
+    await w.sql("UPDATE chain.cursors SET gate_reason=NULL");
+    await w.run();
+    assert.deepEqual(states(await w.alerts("deadline_far")), ["OPEN", "CLEARED", "OPEN"]);
+    await w.sql("UPDATE chain.cursors SET gate_reason='REORG_IN_PROGRESS'");
+    await putMarket(w, 1, { className: "A", state: "FINAL", hardDeadline: far });
+    await w.run();
+    await w.run();
+    assert.deepEqual(states(await w.alerts("deadline_far")), ["OPEN", "CLEARED", "OPEN"]);
+  } finally {
+    await w.close();
+  }
+});
+
+test("round_restarted_near_deadline follows the inserted manifest, one second either side, once", async () => {
+  const w = await world();
+  try {
+    // world() inserts presets.alpha. W is that manifest, not a fallback constant.
+    const W =
+      presets.alpha.commitSeconds + presets.alpha.revealSeconds + presets.alpha.appealSeconds;
+    assert.equal(W, 90);
+    const T = CURSOR_TIMESTAMP;
+    const cases = [
+      { id: 1, deadline: T + W, kind: "RESULT", restarted: true, settled: false, state: "OPEN" },
+      { id: 2, deadline: T + W + 1, kind: "RESULT", restarted: true, settled: false, state: "OPEN" },
+      { id: 3, deadline: T + W - 1, kind: "CREATION", restarted: true, settled: false, state: "OPEN" },
+      { id: 4, deadline: T + W - 1, kind: "RESULT", restarted: false, settled: false, state: "OPEN" },
+      { id: 5, deadline: T + W, kind: "RESULT", restarted: true, settled: false, state: "FINAL" },
+      { id: 6, deadline: T + W, kind: "CREATION", restarted: true, settled: false, state: "CANCELLED" },
+      { id: 7, deadline: T + W - 1, kind: "RESULT", restarted: true, settled: true, state: "OPEN" },
+    ];
+    for (const row of cases) {
+      await putMarket(w, row.id, {
+        className: "A",
+        state: row.state,
+        hardDeadline: row.deadline,
+      });
+      await w.sql(
+        `INSERT INTO protocol.disputes(deployment_id,key,data,as_of_block_hash)
+         SELECT '${DEPLOYMENT}','${row.id}',
+           jsonb_build_object('disputeId','${row.id}','marketId','${row.id}','kind','${row.kind}','settled',${row.settled}),
+           as_of_block_hash
+         FROM protocol.markets WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+      );
+      await w.sql(
+        `INSERT INTO protocol.rounds(deployment_id,key,data,as_of_block_hash)
+         SELECT '${DEPLOYMENT}','${row.id}:0',
+           jsonb_build_object('disputeId','${row.id}','round',0,'restarted',${row.restarted}),
+           as_of_block_hash
+         FROM protocol.markets WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+      );
+    }
+    await w.run();
+    await w.run();
+    const open = await w.alerts("round_restarted_near_deadline");
+    assert.deepEqual(
+      open.map((a) => [a.subject, a.reason, a.state, a.family]).sort(),
+      [
+        ["dispute:1", "ROUND_RESTARTED_NEAR_DEADLINE", "OPEN", "round_restarted_near_deadline"],
+        ["dispute:3", "ROUND_RESTARTED_NEAR_DEADLINE", "OPEN", "round_restarted_near_deadline"],
+      ],
+    );
+    for (const alert of open) {
+      assert.equal(
+        alertPayload(randomUUID(), "alert.round_restarted_near_deadline", alert).severity,
+        undefined,
+      );
+    }
+    await w.sql(
+      `UPDATE protocol.disputes SET data=data||jsonb_build_object('settled',true) WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+    );
+    await w.run();
+    const after = await w.alerts("round_restarted_near_deadline");
+    assert.deepEqual(
+      after.filter((a) => a.subject === "dispute:1").map((a) => a.state),
+      ["OPEN", "CLEARED"],
+    );
+    assert.deepEqual(
+      after.filter((a) => a.subject === "dispute:3").map((a) => a.state),
+      ["OPEN"],
+    );
+  } finally {
+    await w.close();
+  }
+});
+
+// A second deployment with its own manifest params and its own chain cursor, seeded with
+// a copy of the harness market 1. The manifest row is immutable once inserted.
+async function addDeployment(
+  w: Awaited<ReturnType<typeof world>>,
+  id: string,
+  options: { params?: Record<string, unknown>; cursorTimestamp?: number } = {},
+) {
+  const manifest = protocolManifest(id);
+  await w.owner(() =>
+    seedProtocolDeployment(w.t.pool, id, {
+      ...manifest,
+      params: { ...manifest.params, ...options.params } as typeof manifest.params,
+    }),
+  );
+  await w.sql(
+    `INSERT INTO chain.cursors(deployment_id,block_number,block_hash,block_timestamp,head_number,synced_at)
+     VALUES('${id}',10,decode(repeat('11',32),'hex'),${options.cursorTimestamp ?? CURSOR_TIMESTAMP},10,blink.now());
+     INSERT INTO protocol.markets(deployment_id,key,data,as_of_block_hash)
+     SELECT '${id}',key,data,as_of_block_hash FROM protocol.markets
+     WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+  );
+}
+
+async function putRestartedDispute(
+  w: Awaited<ReturnType<typeof world>>,
+  deploymentId: string,
+  fields: { settled: boolean } = { settled: false },
+) {
+  await w.sql(
+    `INSERT INTO protocol.disputes(deployment_id,key,data,as_of_block_hash)
+     SELECT '${deploymentId}','1',
+       jsonb_build_object('disputeId','1','marketId','1','kind','RESULT','settled',${fields.settled}),
+       as_of_block_hash FROM protocol.markets WHERE deployment_id='${deploymentId}' AND key='1';
+     INSERT INTO protocol.rounds(deployment_id,key,data,as_of_block_hash)
+     SELECT '${deploymentId}','1:0',
+       jsonb_build_object('disputeId','1','round',0,'restarted',true),
+       as_of_block_hash FROM protocol.markets WHERE deployment_id='${deploymentId}' AND key='1'`,
+  );
+}
+
+test("deadline_far skips an invalid class or hardDeadline, and deployments do not share a cursor or scope", async () => {
+  const w = await world({ deploymentIds: null });
+  try {
+    const T = CURSOR_TIMESTAMP;
+    const { A } = CLASS_BOUND_SECONDS;
+    // The control market proves the family ran, so the skips below are not a failed family.
+    await putMarket(w, 3, { className: "A", state: "OPEN", hardDeadline: T + A + 1 });
+    await putMarket(w, 4, { className: "D", state: "OPEN", hardDeadline: T + A * 10 });
+    await putMarket(w, 5, { className: "a", state: "OPEN", hardDeadline: T + A * 10 });
+    await putMarket(w, 6, { className: "A", state: "OPEN", hardDeadline: T + A * 10 });
+    await putMarket(w, 7, { className: "A", state: "OPEN", hardDeadline: T + A * 10 });
+    await putMarket(w, 8, { className: "A", state: "OPEN", hardDeadline: T + A * 10 });
+    await w.sql(
+      `UPDATE protocol.markets SET data=data-'class' WHERE deployment_id='${DEPLOYMENT}' AND key='8';
+       UPDATE protocol.markets SET data=data-'hardDeadline' WHERE deployment_id='${DEPLOYMENT}' AND key='6';
+       UPDATE protocol.markets SET data=data||'{"hardDeadline":"soon"}' WHERE deployment_id='${DEPLOYMENT}' AND key='7'`,
+    );
+    // Another deployment with a later cursor: its remaining time is its own, so a market on
+    // the bound is quiet there even though it is 100 seconds past the bound from this cursor.
+    const T2 = T + 100;
+    await addDeployment(w, "second", { cursorTimestamp: T2 });
+    await w.sql(
+      `UPDATE protocol.markets SET data=data||jsonb_build_object('hardDeadline',${T2 + A}) WHERE deployment_id='second' AND key='1';
+       INSERT INTO protocol.markets(deployment_id,key,data,as_of_block_hash)
+       SELECT deployment_id,'2',data||jsonb_build_object('marketId','2','hardDeadline',${T2 + A + 1}),as_of_block_hash
+       FROM protocol.markets WHERE deployment_id='second' AND key='1'`,
+    );
+    await w.run();
+    await w.run();
+    const open = await w.alerts("deadline_far");
+    assert.deepEqual(
+      open.map((a) => [a.deploymentId, a.subject, a.state]).sort(),
+      [
+        [DEPLOYMENT, "market:3", "OPEN"],
+        ["second", "market:2", "OPEN"],
+      ],
+    );
+  } finally {
+    await w.close();
+  }
+});
+
+test("round_restarted_near_deadline is unknown when a manifest duration is missing or invalid, and stays inside its deployment", async () => {
+  const w = await world({ deploymentIds: null });
+  try {
+    const W =
+      presets.alpha.commitSeconds + presets.alpha.revealSeconds + presets.alpha.appealSeconds;
+    // Market 1 of every deployment ends inside the alpha window from its cursor.
+    const inside = CURSOR_TIMESTAMP + W - 1;
+    await w.sql(
+      `UPDATE protocol.markets SET data=data||jsonb_build_object('hardDeadline',${inside}) WHERE deployment_id='${DEPLOYMENT}'`,
+    );
+    await putRestartedDispute(w, DEPLOYMENT);
+    const broken: [string, Record<string, unknown>][] = [
+      ["no-commit", { commitSeconds: undefined }],
+      ["fractional-reveal", { revealSeconds: 1.5 }],
+      ["text-appeal", { appealSeconds: "soon" }],
+      ["negative-commit", { commitSeconds: -1 }],
+      ["null-reveal", { revealSeconds: null }],
+    ];
+    for (const [id, params] of broken) {
+      await addDeployment(w, id, { params });
+      await w.sql(
+        `UPDATE protocol.markets SET data=data||jsonb_build_object('hardDeadline',${inside}) WHERE deployment_id='${id}'`,
+      );
+      await putRestartedDispute(w, id);
+    }
+    await w.run();
+    await w.run();
+    // Only the deployment with a valid manifest opens. The others are unknown, not clear.
+    assert.deepEqual(
+      (await w.alerts("round_restarted_near_deadline")).map((a) => [a.deploymentId, a.subject, a.state]),
+      [[DEPLOYMENT, "dispute:1", "OPEN"]],
+    );
+  } finally {
+    await w.close();
+  }
+});
+
+test("round_restarted_near_deadline neither clears nor re-opens an open episode when the manifest becomes unreadable", async () => {
+  const w = await world();
+  try {
+    await w.sql(
+      `UPDATE protocol.markets SET data=data||jsonb_build_object('hardDeadline',${CURSOR_TIMESTAMP + 10}) WHERE deployment_id='${DEPLOYMENT}'`,
+    );
+    await putRestartedDispute(w, DEPLOYMENT);
+    await w.run();
+    assert.deepEqual(states(await w.alerts("round_restarted_near_deadline")), ["OPEN"]);
+    // The manifest is immutable in production; the fixture lifts that to model an unreadable one.
+    // The dispute is settled, so a known window would CLEAR the episode.
+    await w.sql(
+      `ALTER TABLE markets.protocol_deployments DISABLE TRIGGER immutable;
+       UPDATE markets.protocol_deployments SET manifest=manifest #- '{params,commitSeconds}' WHERE deployment_id='${DEPLOYMENT}';
+       ALTER TABLE markets.protocol_deployments ENABLE TRIGGER immutable;
+       UPDATE protocol.disputes SET data=data||jsonb_build_object('settled',true) WHERE deployment_id='${DEPLOYMENT}'`,
+    );
+    await w.run();
+    await w.run();
+    assert.deepEqual(states(await w.alerts("round_restarted_near_deadline")), ["OPEN"]);
+    // With a valid manifest again the settled dispute clears, so the unknown was the only thing holding it.
+    await w.sql(
+      `ALTER TABLE markets.protocol_deployments DISABLE TRIGGER immutable;
+       UPDATE markets.protocol_deployments SET manifest=jsonb_set(manifest,'{params,commitSeconds}',to_jsonb(${presets.alpha.commitSeconds}::int)) WHERE deployment_id='${DEPLOYMENT}';
+       ALTER TABLE markets.protocol_deployments ENABLE TRIGGER immutable`,
+    );
+    await w.run();
+    assert.deepEqual(states(await w.alerts("round_restarted_near_deadline")), ["OPEN", "CLEARED"]);
   } finally {
     await w.close();
   }

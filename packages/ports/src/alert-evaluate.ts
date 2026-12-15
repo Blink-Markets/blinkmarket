@@ -5,13 +5,21 @@ export const ALERT_FAMILIES = [
   "jobs_dead",
   // Informational: anyone may call distributeFees, and the platform never does.
   "fees_undistributed",
+  "deadline_far",
+  "round_restarted_near_deadline",
 ] as const;
 export type AlertFamily = (typeof ALERT_FAMILIES)[number];
 /** Conditions with no deployment column (jobs, the RPC) live under this one scope. */
 export const GLOBAL_ALERT_SCOPE = "*";
 export const ALERT_SCOPE_FAMILIES = {
   global: ["jobs_dead", "rpc"],
-  deployment: ["pause", "indexer_lag", "fees_undistributed"],
+  deployment: [
+    "pause",
+    "indexer_lag",
+    "fees_undistributed",
+    "deadline_far",
+    "round_restarted_near_deadline",
+  ],
 } as const satisfies Record<string, readonly AlertFamily[]>;
 export type AlertState = "OPEN" | "STILL_OPEN" | "CLEARED";
 

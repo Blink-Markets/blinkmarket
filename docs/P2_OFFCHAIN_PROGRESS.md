@@ -668,6 +668,20 @@ Scope: slice of P2, not the milestone.
   one day after its `MarketFinalized` block, with no `FeesDistributed`. It names the market, has no action
   path (anyone may call `distributeFees`; the platform never does) and clears when the distribution is
   indexed. Migration `0034` widens the closed family list. `docs/M5_ALERTS.md` has the row.
+- **Deadline alerts.** Two new deployment alert families, both without a `severity` and both quiet for FINAL
+  and CANCELLED markets. `deadline_far` (subject `market:<id>`, reason `DEADLINE_FAR`) opens when the remaining
+  time to `hardDeadline`, measured from the chain cursor's `block_timestamp`, is greater than the class bound
+  (A 2592000, B 5184000, C 7776000 seconds, code constants); equality stays quiet, and a class outside A/B/C
+  or a missing or non-numeric `hardDeadline` skips that market. `round_restarted_near_deadline` (subject
+  `dispute:<id>`, reason `ROUND_RESTARTED_NEAR_DEADLINE`) opens for an unsettled dispute with a restarted round
+  when the remaining time is at most `commitSeconds + revealSeconds + appealSeconds` from that deployment's
+  manifest; equality opens, and a missing or invalid manifest duration makes the family unknown for that
+  deployment, with no fallback window. Both are unknown while the chain cursor is gated or missing.
+  Migration `0037` widens the closed family list; it is applied before the worker that emits the new
+  families runs. `docs/M5_ALERTS.md` has the rows and the deploy order. Tests: `tests/alert-evaluate.test.ts`
+  covers the bound and window boundaries one second either side, the invalid class, `hardDeadline` and
+  manifest cases, an open episode that is neither cleared nor reopened while the manifest is unreadable, and
+  isolation between deployments (each uses its own cursor and manifest).
 - **Client fix found by the real stack.** `@blink/client` sent `Content-Type: application/json` on POSTs
   without a body, which Fastify refuses with 400, so `claimSuggestion` and `withdrawForecast` never worked
   against a real API. The header is now sent only with a body.
