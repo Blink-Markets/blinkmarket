@@ -22,7 +22,7 @@ import { createLogger } from "../examples/agents/src/lib/log.ts";
 import type { Model } from "../examples/agents/src/lib/model.ts";
 import { loadState, saveState } from "../examples/agents/src/lib/state.ts";
 import { agentParts } from "../examples/agents/src/main.ts";
-import { buildNote } from "../examples/agents/src/lib/note.ts";
+import { buildNote, snapshotRefusal, snapshotUploadType } from "../examples/agents/src/lib/note.ts";
 import {
   MAX_MARKETS_WORKED_PER_TICK,
   createForecaster,
@@ -353,7 +353,7 @@ const subjectOf = (platform: Platform, marketId: string, index: number) => {
 };
 
 /** One market with `windows` windows, window 0 open, and the page behind `url`. */
-async function oneMarket(opts: { sources?: string[]; windows?: number; model?: ReturnType<typeof countingModel>; heartbeatSeconds?: number; pages?: Record<string, { body: string }> } = {}) {
+async function oneMarket(opts: { sources?: string[]; windows?: number; model?: ReturnType<typeof countingModel>; heartbeatSeconds?: number; pages?: Record<string, { body: string; mediaType?: string }> } = {}) {
   const platform = new Platform();
   const sources = opts.sources ?? [URL_A];
   platform.addMarket("1", sources, Array.from({ length: opts.windows ?? 4 }, (_, i) => (i === 0 ? "OPEN" : "UPCOMING")));
@@ -462,6 +462,7 @@ test("a changed source: one analysis; the note lists the CHANGED item with since
   assert.equal(item.snapshot, hash);
   const state = await h.state();
   assert.deepEqual(state.watch!["1"]!.pendingSnapshots, [{ hash, mediaType: "text/html", windowId: "1-w1" }]);
+  assert.deepEqual(h.events("snapshot_archived_as"), [], "a stored type is uploaded as served");
   assert.equal(text(await readFile(join(h.stateDir, "snapshots", hash))), "<p>second, different</p>");
   assert.equal(h.events("forecast_decision")[1]!.reason, "change");
   assert.equal(h.events("forecast_decision")[1]!.changed, 1);
@@ -496,7 +497,7 @@ test("a source in an unaccepted media type or over 1 MiB gets snapshot null in t
     pages: { [URL_A]: { body: "x" }, [URL_B]: { body: "x" }, "https://c.example/big": { body: "x" }, "https://d.example/exact": { body: "x" } },
   });
   await h.tick();
-  pages.set(URL_B, "<feed>new</feed>", "application/rss+xml");
+  pages.set(URL_B, "<feed>new</feed>", "image/png");
   pages.set("https://c.example/big", big, "text/plain");
   pages.set("https://d.example/exact", exact, "text/plain");
   pages.set(URL_A, "<p>ok</p>");
@@ -510,7 +511,61 @@ test("a source in an unaccepted media type or over 1 MiB gets snapshot null in t
   assert.equal(bySource["https://d.example/exact"]!.snapshot, keccak256(exact), "exactly 1 MiB is kept");
   const skipped = h.events("snapshot_skipped");
   assert.deepEqual(skipped.map((l) => [l.reason]).sort(), [["MEDIA_TYPE"], ["TOO_LARGE"]]);
+  assert.deepEqual(skipped.find((l) => l.reason === "MEDIA_TYPE")!.mediaType, "image/png");
   assert.ok(!JSON.stringify(skipped).includes("<feed>"));
+});
+
+test("a changed feed served as an XML type is archived as text/plain with the exact bytes", async () => {
+  const types = ["application/atom+xml; charset=utf-8", "application/atom+xml", "application/rss+xml", "application/xml; charset=UTF-8", "text/xml"];
+  for (const type of types) {
+    const { platform, pages, goTo, h } = await oneMarket({ sources: [URL_B], pages: { [URL_B]: { body: "<feed>one</feed>", mediaType: type } } });
+    await h.tick();
+    const bytes = utf8('<?xml version="1.0"?>\r\n<feed><entry>two</entry></feed>\n');
+    pages.set(URL_B, bytes, type);
+    goTo(1);
+    await h.tick();
+    const hash = keccak256(bytes);
+    assert.equal(noteOf(platform, platform.submissions[1]!).evidence[0]!.snapshot, hash, type);
+    assert.deepEqual(h.events("snapshot_skipped"), [], type);
+    assert.deepEqual(
+      h.events("snapshot_archived_as").map((l) => [l.marketId, l.windowId, l.mediaType, l.uploadType]),
+      [["1", "1-w1", type.split(";")[0]!.toLowerCase(), "text/plain"]],
+      type,
+    );
+    assert.deepEqual((await h.state()).watch!["1"]!.pendingSnapshots, [{ hash, mediaType: "text/plain", windowId: "1-w1" }], type);
+    platform.setStatus("1", 1, "CLOSED");
+    h.at(tickTime(1) + 700);
+    await h.tick();
+    assert.deepEqual(platform.contents.get(hash), { bytes, mediaType: "text/plain" }, type);
+    assert.equal(keccak256(platform.contents.get(hash)!.bytes), hash, "the archived hash is the hash of the exact bytes");
+  }
+});
+
+test("snapshotUploadType and snapshotRefusal read the base type, ignoring case and parameters", () => {
+  assert.equal(snapshotUploadType("Application/Atom+XML; charset=UTF-8"), "text/plain");
+  assert.equal(snapshotUploadType("TEXT/XML"), "text/plain");
+  assert.equal(snapshotUploadType("TEXT/HTML; charset=utf-8"), "text/html");
+  assert.equal(snapshotUploadType("application/json"), "application/json");
+  assert.equal(snapshotUploadType("image/png"), null);
+  assert.equal(snapshotUploadType(""), null);
+  assert.equal(snapshotRefusal("Application/Atom+XML; charset=UTF-8", 10), null);
+  assert.equal(snapshotRefusal("TEXT/HTML; charset=utf-8", 10), null);
+  assert.equal(snapshotRefusal("image/png", 10), "MEDIA_TYPE");
+  assert.equal(snapshotRefusal("image/png", 0), "MEDIA_TYPE", "the type is checked before the size");
+  assert.equal(snapshotRefusal("application/xml", 0), "EMPTY");
+  assert.equal(snapshotRefusal("Application/RSS+XML; charset=utf-8", 1_048_577), "TOO_LARGE");
+  assert.equal(snapshotRefusal("Application/RSS+XML; charset=utf-8", 1_048_576), null);
+});
+
+test("a changed XML feed over 1 MiB is still skipped as TOO_LARGE", async () => {
+  const big = new Uint8Array(1_048_576 + 1).fill(60);
+  const { platform, pages, goTo, h } = await oneMarket({ sources: [URL_B], pages: { [URL_B]: { body: "<feed>one</feed>", mediaType: "application/atom+xml" } } });
+  await h.tick();
+  pages.set(URL_B, big, "application/atom+xml; charset=utf-8");
+  goTo(1);
+  await h.tick();
+  assert.equal(noteOf(platform, platform.submissions[1]!).evidence[0]!.snapshot, null);
+  assert.deepEqual(h.events("snapshot_skipped").map((l) => l.reason), ["TOO_LARGE"]);
 });
 
 /** A window-2 change whose snapshot is pending, ready for the upload tests. */

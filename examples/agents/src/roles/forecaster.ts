@@ -20,7 +20,7 @@ import { keccak256, type Hex } from "viem";
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import type { MarketView, SourceChange } from "../lib/model.ts";
-import { buildNote, newSalt, snapshotRefusal, type NoteItem } from "../lib/note.ts";
+import { baseType, buildNote, newSalt, snapshotRefusal, snapshotUploadType, type NoteItem } from "../lib/note.ts";
 import { writeFileDurably, type WatchRecord } from "../lib/state.ts";
 import { MAX_URL_BYTES, jsonBytes } from "../lib/fetcher.ts";
 import { checkSources, decideUpdate, watchableUrl, type SourceCheck } from "../lib/watch.ts";
@@ -630,11 +630,15 @@ export function createForecaster(options: ForecasterOptions = {}): RoleTick {
       let snapshot: Hex | null = null;
       if (item.status === "CHANGED" && item.raw) {
         const mediaType = item.mediaType ?? "application/octet-stream";
+        const uploadType = snapshotUploadType(mediaType);
         const refusal = snapshotRefusal(mediaType, item.raw.length);
-        if (refusal) ctx.log("snapshot_skipped", { marketId, windowId, reason: refusal, mediaType, size: item.raw.length });
-        else {
+        if (refusal || uploadType === null) {
+          ctx.log("snapshot_skipped", { marketId, windowId, reason: refusal ?? "MEDIA_TYPE", mediaType, size: item.raw.length });
+        } else {
           snapshot = keccak256(item.raw);
-          snapshots.push({ hash: snapshot, mediaType, bytes: item.raw });
+          // A feed is archived as text/plain (its bytes unchanged); the pending snapshot records what is uploaded.
+          if (uploadType !== baseType(mediaType)) ctx.log("snapshot_archived_as", { marketId, windowId, mediaType, uploadType });
+          snapshots.push({ hash: snapshot, mediaType: uploadType, bytes: item.raw });
         }
       }
       items.push({
