@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import {
   conventionsTest,
@@ -384,6 +386,37 @@ test("the typechecks run one after another with check:contracts first, and node 
   assert.equal(testConcurrency(64), 4);
 });
 
+test("a .mjs file with a .d.mts shim next to it is covered by the root typecheck through the shim", () => {
+  const graph = createGraph({
+    sources: {
+      "scripts/tool.mjs": "export const tool = 1;",
+      "scripts/tool.d.mts": "export const tool: number;",
+      "scripts/plain.mjs": "export const plain = 1;",
+    },
+  });
+  const typecheck = (path: string) => planCheck([path], graph, docsOnly).typecheck;
+  assert.deepEqual(typecheck("scripts/tool.mjs"), { root: true, web: false, video: false });
+  assert.deepEqual(typecheck("scripts/tool.d.mts"), { root: true, web: false, video: false });
+  assert.deepEqual(typecheck("scripts/plain.mjs"), { root: false, web: false, video: false });
+});
+
+test("a script named inside an inline command string, with quotes or a semicolon, is spawned", () => {
+  const extra = {
+    "scripts/tool.ts": `import "../packages/domain/src/tool-dep.ts";`,
+    "packages/domain/src/tool-dep.ts": "export {};",
+  };
+  const cases: Record<string, string> = {
+    "a quoted import": `spawnSync(process.execPath, ["--import", "tsx", "-e", "import './scripts/tool.ts';"]);`,
+    "a dynamic import": `spawnSync("node", ["-e", "await import('scripts/tool.ts')"]);`,
+    "double quotes": `execSync('node --import tsx -e "import \\"scripts/tool.ts\\""');`,
+    "a command in backticks": "execSync(`node --import tsx scripts/tool.ts`);",
+  };
+  for (const [label, source] of Object.entries(cases)) {
+    assert.equal(picks(source, "packages/domain/src/tool-dep.ts", extra), true, label);
+  }
+  assert.equal(picks(`spawnSync("node", ["-e", "import './scripts/other.ts';"]);`, "packages/domain/src/tool-dep.ts", extra), false);
+});
+
 // The real repository.
 
 const repo = loadRepo();
@@ -451,6 +484,27 @@ test("the real web and video sources route to their own typechecks", () => {
   assert.equal(typecheck("packages/domain/src/protocol-reducer.ts").video, false);
 });
 
+test("the four tests that run another program are selected by what that program loads", () => {
+  // The review of the selector named these four; a spawn edge that stops being found would let a
+  // change to the code they execute pass `check:changed` and fail only in CI.
+  const spawned: [test: string, script: string][] = [
+    ["tests/deploy-preflight.test.ts", "scripts/deploy-preflight.ts"],
+    ["tests/video-demo-capture.test.ts", "video/scripts/demo-capture.ts"],
+    ["tests/cdp-redact.test.ts", "tests/cdp/run.mjs"],
+  ];
+  for (const [file, script] of spawned) {
+    assert.ok(repo.nodes.get(file)?.spawns.has(script), `${file} spawns ${script}`);
+    const reached = reachable(repo, [file]);
+    for (const loaded of reachable(repo, [script]).keys()) {
+      assert.ok(reached.has(loaded), `${file} should reach ${loaded}, which ${script} loads`);
+    }
+  }
+  // local-alpha-cleanup imports the script it runs, so it is covered by imports.
+  assert.ok(real("scripts/local-alpha.ts").includes("tests/local-alpha-cleanup.test.ts"));
+});
+
+const root = resolve(".");
+
 function run(...args: string[]): string {
   return execFileSync("node", ["scripts/check-changed.mjs", ...args], { encoding: "utf8" });
 }
@@ -471,6 +525,38 @@ test("a base ref that does not exist gives a message and the full check, not a s
   assert.match(output, /Running the full pnpm check: the changed paths could not be read/);
   assert.match(output, /no-such-ref-for-check-changed/);
   assert.doesNotMatch(output, /\n\s+at /);
+});
+
+test("the command works from any directory inside the repository", () => {
+  for (const cwd of [join(root, "scripts"), join(root, "tests", "helpers")]) {
+    const output = execFileSync(
+      "node",
+      [join(root, "scripts", "check-changed.mjs"), "--dry-run", "--files", "docs/ROADMAP.md"],
+      { cwd, encoding: "utf8" },
+    );
+    assert.match(output, /tests\/repo-conventions\.test\.ts/, cwd);
+  }
+});
+
+test("the Checks line lists check:contracts whenever the run order starts with it", () => {
+  // A plain domain change selects tests that read the compiled contracts, so it needs them too.
+  for (const path of ["packages/domain/src/protocol-reducer.ts", "contracts/src/protocol/BlinkMarkets.sol", "docs/ROADMAP.md"]) {
+    const output = run("--dry-run", "--files", path);
+    const checks = /^Checks: (.*)$/m.exec(output)?.[1] ?? "";
+    const first = /check:contracts first/.test(output);
+    assert.equal(checks.includes("check:contracts"), first, `${path}\n${output}`);
+  }
+  assert.match(run("--dry-run", "--files", "packages/domain/src/protocol-reducer.ts"), /^Checks: .*check:contracts/m);
+});
+
+test("an unreadable base ref prints the reason once, with no raw git error on stderr", () => {
+  const result = spawnSync("node", ["scripts/check-changed.mjs", "--dry-run", "--base", "no-such-ref-for-check-changed"], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "", "git's own stderr stays out of the way");
+  assert.match(result.stdout, /could not be read against no-such-ref-for-check-changed: .*no-such-ref-for-check-changed/);
+  assert.match(result.stdout, /Running the full pnpm check: the changed paths could not be read/);
 });
 
 test("the command prints its run order and the node --test concurrency cap", () => {

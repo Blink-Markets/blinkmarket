@@ -19,20 +19,24 @@ since 2026-10-03; every change goes through a pull request).
   is the repository owner, merge with the admin bypass only after `ci-ok` is green and the
   reviewer approved, and say so in the pull request.
 - In the handoff, confirm the merge commit and that the push run on `main` is green; if
-  either check fails, fix it forward in a new pull request.
+  either check fails, fix it forward in a new pull request. A merge that changes only paths
+  on the push `paths-ignore` list of `ci.yml` starts no push run: the pull request's `ci-ok`
+  is then the evidence.
 - This covers source control only. It never authorizes deployment, paid services,
   signing, or broadcasting blockchain transactions.
 
 ## Conventions no check catches
 
-- Internal docs are English; quoted user words keep their language with an English gloss,
-  and `*.zh-TW.md` companions stay Chinese.
+- Code, comments, commit messages, pull requests and internal docs are English; quoted
+  user words keep their language with an English gloss. `*.zh-TW.md` companions and
+  product copy stay Chinese where they are.
 - Tracked files never describe a machine or account: no host OS or tool versions,
   container names, local setups or agent-sandbox limits. Record a limit as a fact
   ("not run locally; CI ran it").
 - The website and the intro video introduce the product: no project-status labels, no
   competitor comparisons, media shown inline.
-- Commit with your own GitHub-linked identity; never rewrite pushed history.
+- Commit with your own GitHub-linked identity; never rewrite pushed history (catch up with
+  `main` by merging it into a pushed branch).
 
 ## Definition of done
 

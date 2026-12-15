@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { changedPaths, planFor, readDocsOnlyPattern } from "./verify-plan-areas.mjs";
 
 // Prints the verification commands a change must run, from the paths it touches. Locally the
@@ -8,14 +9,22 @@ import { changedPaths, planFor, readDocsOnlyPattern } from "./verify-plan-areas.
 //   node scripts/verify-plan.mjs --base <ref>     compare against <ref> instead
 //   node scripts/verify-plan.mjs --files a b c    use these paths and skip git
 
+// Git paths and ci.yml are read relative to the repository root, so run from there.
+process.chdir(fileURLToPath(new URL("..", import.meta.url)));
+
 const args = process.argv.slice(2);
 let paths;
 if (args[0] === "--files") {
   paths = args.slice(1);
-} else if (args[0] === "--base" && args[1] !== undefined && args.length === 2) {
-  paths = changedPaths(args[1]);
-} else if (args.length === 0) {
-  paths = changedPaths(undefined);
+} else if ((args[0] === "--base" && args[1] !== undefined && args.length === 2) || args.length === 0) {
+  const base = args[1];
+  try {
+    paths = changedPaths(base);
+  } catch (error) {
+    const detail = String(error.stderr ?? error.message).trim().split("\n")[0];
+    console.error(`The changed paths could not be read against ${base ?? "origin/main or main"}: ${detail.replace(/\.$/, "")}. Pass --base <ref>.`);
+    process.exit(2);
+  }
 } else {
   console.error("usage: verify-plan.mjs [--base <ref> | --files <path>...]");
   process.exit(2);

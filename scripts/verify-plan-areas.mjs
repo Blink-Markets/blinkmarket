@@ -50,6 +50,8 @@ export const areas = [
       /^apps\/web\//,
       /^packages\/schemas\//,
       /^tests\/browser\//,
+      // apps/web/scripts/copy-deployments.ts publishes these; the template and env.example stay out.
+      /^deployments\/.*\.manifest\.json$/,
       /^scripts\/(check-pages-export|serve-pages|site-inputs)\.mjs$/,
       ...everyJob,
     ],
@@ -116,7 +118,8 @@ export const areas = [
     name: "Migrations, or code that runs against PostgreSQL, and backup and restore",
     paths: [
       // The suites import the application, domain and port code and the API server directly.
-      /^packages\/(adapters|application|domain|ports|runtime)\//,
+      // The suites also read the shared parameter presets from the schemas package.
+      /^packages\/(adapters|application|domain|ports|runtime|schemas)\//,
       /^apps\/(api|worker|indexer)\//,
       /^tests\/(postgres|helpers)\//,
       /^tests\/alpha\/restore-drill\.test\.ts$/,
@@ -136,6 +139,8 @@ export const areas = [
       /^apps\/(api|worker|indexer)\//,
       /^packages\/(adapters|application|client|domain|ports|runtime|schemas)\//,
       /^tests\/helpers\//,
+      // The suite deploys the compiled contracts, so a Solidity source change reaches it.
+      /^contracts\/src\/.*\.sol$/,
       /^scripts\/check-contracts\.mjs$/,
       /^tests\/alpha\/local-alpha\.test\.ts$/,
       /^scripts\/(local-alpha|alpha-serve)\.ts$/,
@@ -211,15 +216,23 @@ export function planFor(paths, docsOnly) {
   return { skipCheck, steps };
 }
 
-function git(...args) {
-  return execFileSync("git", args, { encoding: "utf8" })
-    .split("\n")
+// `-z` keeps non-ASCII names literal: without it git C-quotes them ("apps/web/app/\344\270\255.tsx").
+function git(cwd, ...args) {
+  // stderr is piped, not inherited: a failure reaches the caller as the error's `stderr`, and the
+  // caller words the message (a missing base ref is not a raw `fatal:` block).
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+    .split("\0")
     .filter((line) => line !== "");
 }
 
-function refExists(ref) {
+function refExists(ref, cwd) {
   try {
-    execFileSync("git", ["rev-parse", "--verify", "--quiet", ref], { stdio: "ignore" });
+    execFileSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd, stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -228,16 +241,17 @@ function refExists(ref) {
 
 /**
  * The paths this change touches against `base` (default origin/main, else main): committed,
- * staged, unstaged and untracked ones. Shared by verify-plan.mjs and check-changed.mjs.
+ * staged, unstaged and untracked ones. Shared by verify-plan.mjs and check-changed.mjs. `cwd` is
+ * the repository to read (default: the current directory).
  */
-export function changedPaths(base) {
-  const ref = base ?? (refExists("origin/main") ? "origin/main" : "main");
+export function changedPaths(base, cwd = undefined) {
+  const ref = base ?? (refExists("origin/main", cwd) ? "origin/main" : "main");
   return [
     ...new Set([
-      ...git("diff", "--name-only", "--no-renames", `${ref}...HEAD`),
-      ...git("diff", "--name-only", "--no-renames", "--cached"),
-      ...git("diff", "--name-only", "--no-renames"),
-      ...git("ls-files", "--others", "--exclude-standard"),
+      ...git(cwd, "diff", "-z", "--name-only", "--no-renames", `${ref}...HEAD`),
+      ...git(cwd, "diff", "-z", "--name-only", "--no-renames", "--cached"),
+      ...git(cwd, "diff", "-z", "--name-only", "--no-renames"),
+      ...git(cwd, "ls-files", "-z", "--others", "--exclude-standard"),
     ]),
   ].sort();
 }

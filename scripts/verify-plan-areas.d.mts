@@ -20,4 +20,4 @@ export function planFor(
   paths: string[],
   docsOnly: RegExp,
 ): { skipCheck: boolean; steps: PlanStep[] };
-export function changedPaths(base?: string): string[];
+export function changedPaths(base?: string, cwd?: string): string[];
