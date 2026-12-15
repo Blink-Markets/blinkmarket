@@ -38,6 +38,18 @@ export type CreateIntent = {
   attempt?: CreateAttempt;
 };
 
+/** An answer the forecaster decided on and saved before uploading anything (see roles/forecaster.ts). */
+export type ForecastIntent = {
+  windowId: string;
+  kind: "analysis" | "carry_forward";
+  noteBytes: string;
+  probabilityBps: number;
+  /** The `sources` table to commit when this answer is submitted: the fingerprints the note was based on. */
+  next?: WatchRecord["sources"];
+  /** Saved before the first submit: the platform may already hold this answer. */
+  sent?: boolean;
+};
+
 /**
  * What the forecaster remembers of one market: what each followed source looked like at the last
  * successful check, and the record of its own answers (see roles/forecaster.ts).
@@ -51,18 +63,15 @@ export type WatchRecord = {
   /** A cursor the server issued for the windows list; never built by the agent. Absent for the first page. */
   windowsCursor?: string;
   /** The agent's last answer: the digest it signed, its window, when it last ran the model, and the probability. */
-  prior?: { digest: Hex; windowId: string; analysedAt: number; answeredAt: number; probabilityBps: number };
-  /** An answer decided and saved before anything was uploaded, so that a restart resends identical bytes. */
-  intent?: {
-    windowId: string;
-    kind: "analysis" | "carry_forward";
-    noteBytes: string;
-    probabilityBps: number;
-    /** The `sources` table to commit when this answer is submitted: the fingerprints the note was based on. */
-    next?: WatchRecord["sources"];
-    /** Saved before the first submit: the platform may already hold this answer. */
-    sent?: boolean;
-  };
+  prior?: { digest: Hex; windowId: string; analysedAt: number; answeredAt: number; scheduledAt?: number; probabilityBps: number };
+  /** An answer decided and saved before anything was uploaded, so that a restart resends identical bytes. One per market. */
+  intent?: ForecastIntent;
+  /**
+   * Intents whose answer may already be held by the platform and that only wait for their window to close
+   * (see `settleIntent` in roles/forecaster.ts), by window id. They are kept apart from `intent`, so that
+   * the next window of the market, which may open before this one closes, can get its own.
+   */
+  kept?: Record<string, ForecastIntent>;
   /** Raw source bytes to archive once their window has closed. */
   pendingSnapshots?: { hash: Hex; mediaType: string; windowId: string }[];
 };
@@ -135,10 +144,22 @@ function validSources(sources: Record<string, unknown>): boolean {
   return true;
 }
 
+function validIntent(intent: unknown): boolean {
+  return (
+    isRecord(intent) &&
+    isString(intent.windowId) &&
+    (intent.kind === "analysis" || intent.kind === "carry_forward") &&
+    isString(intent.noteBytes) &&
+    isBps(intent.probabilityBps) &&
+    (intent.next === undefined || (isRecord(intent.next) && validSources(intent.next))) &&
+    (intent.sent === undefined || typeof intent.sent === "boolean")
+  );
+}
+
 function validWatchRecord(v: unknown): boolean {
   if (!isRecord(v) || !isRecord(v.sources) || !isOptionalString(v.windowsCursor)) return false;
   if (!validSources(v.sources)) return false;
-  const { prior, intent, pendingSnapshots } = v;
+  const { prior, intent, kept, pendingSnapshots } = v;
   if (
     prior !== undefined &&
     !(
@@ -147,21 +168,15 @@ function validWatchRecord(v: unknown): boolean {
       isString(prior.windowId) &&
       isTime(prior.analysedAt) &&
       isTime(prior.answeredAt) &&
+      (prior.scheduledAt === undefined || isTime(prior.scheduledAt)) &&
       isBps(prior.probabilityBps)
     )
   )
     return false;
+  if (intent !== undefined && !validIntent(intent)) return false;
   if (
-    intent !== undefined &&
-    !(
-      isRecord(intent) &&
-      isString(intent.windowId) &&
-      (intent.kind === "analysis" || intent.kind === "carry_forward") &&
-      isString(intent.noteBytes) &&
-      isBps(intent.probabilityBps) &&
-      (intent.next === undefined || (isRecord(intent.next) && validSources(intent.next))) &&
-      (intent.sent === undefined || typeof intent.sent === "boolean")
-    )
+    kept !== undefined &&
+    !(isRecord(kept) && Object.entries(kept).every(([windowId, entry]) => validIntent(entry) && (entry as { windowId: string }).windowId === windowId))
   )
     return false;
   if (
