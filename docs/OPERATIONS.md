@@ -63,6 +63,7 @@ Mainnet is forbidden, and is rejected even if env says 8453. `pnpm contracts:dep
 - live only means the process can respond. The API's `/v1/health` and `/health/ready` use the same public readiness decision: ready is 200, otherwise 503. In the P2 modes it reports only what the process can know; it does not guarantee that any market can trade.
 - Worker readiness only reflects whether the work loops are running. The indexer's chain index state is reported at `/health/chain-index`.
 - The index is stale when its latest block timestamp trails the chain head by more than 30 seconds. Every identity-acting write then fails with `503 INDEX_STALE` and the relay stops, but nothing on the contracts is affected.
+- Security bound. A slash cannot be refused, so it can push the open payouts above the bound that `createMarket` and `requestUnstake` check (R17). Operators should watch the ratio `jurors.attackCostMicros() × 10000` to `markets.openPayoutTotal() × securityMultipleBps` and alert as it nears 1 (below 1 the bound is broken), so there is time to add stake or stop opening markets before a slash tips it over.
 - Logs do not record API keys, private keys or provider secrets. Audit records actor, reason and hashes.
 - Worker shutdown stops the schedules and the work loops, waits for work in flight and closes the pool. The indexer stops its observation loops.
 - The admin read routes (`/v1/admin/*`) and `pnpm ops:status` remain in the code, but no key can carry the `admin` scope (P2 Task 6), so they cannot be used.

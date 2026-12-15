@@ -3,15 +3,44 @@ pragma solidity 0.8.30;
 
 import {ProtocolBase} from "./ProtocolBase.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
-import {Params, GenerationAddresses} from "../../src/protocol/BlinkTypes.sol";
+import {Params, GenerationAddresses, Role} from "../../src/protocol/BlinkTypes.sol";
 
 contract StubRegistry {
     uint64 public cooldown = 3 days;
     uint16 public securityBps = 10000;
+    uint16 public level0QuorumBps = 2000;
     mapping(address => bool) public isRegistered;
+    // the credit record the real registry keeps: `credit` as of `updatedAt`, halving every HALF_LIFE
+    uint64 public constant HALF_LIFE = 10 days;
+    mapping(address => uint256) public credit;
+    mapping(address => uint64) public updatedAt;
 
     function setSecurityBps(uint16 v) external {
         securityBps = v;
+    }
+
+    function setLevel0QuorumBps(uint16 v) external {
+        level0QuorumBps = v;
+    }
+
+    function setCredit(address who, uint256 value) external {
+        credit[who] = value;
+        updatedAt[who] = uint64(block.timestamp);
+    }
+
+    // a record as the registry leaves it after a gain: the value as of an earlier `at`
+    function setRecord(address who, uint256 value, uint64 at) external {
+        credit[who] = value;
+        updatedAt[who] = at;
+    }
+
+    function creditRecord(address who, Role) external view returns (uint256, uint64) {
+        return (credit[who], updatedAt[who]);
+    }
+
+    function creditOf(address who, Role) external view returns (uint256) {
+        uint256 shift = (block.timestamp - updatedAt[who]) / HALF_LIFE;
+        return shift >= 32 ? 0 : credit[who] >> shift;
     }
 
     function register(address who) external {
@@ -21,6 +50,9 @@ contract StubRegistry {
     function params() external view returns (Params memory p) {
         p.jurorUnstakeCooldown = cooldown;
         p.securityMultipleBps = securityBps;
+        p.quorumBps = [level0QuorumBps, 3000, 4000, 5000];
+        p.roundCreditThreshold = [uint32(0), 5, 10, 20];
+        p.creditHalfLife = HALF_LIFE;
     }
 }
 
@@ -35,6 +67,7 @@ contract StubMarkets {
 contract JurorsTest is ProtocolBase {
     bytes4 private constant WRONG_CHAIN = bytes4(keccak256("WrongChain()"));
     uint256 private constant COOLDOWN = 3 days;
+    uint256 private constant HALF_LIFE = 10 days; // StubRegistry.HALF_LIFE
 
     StubRegistry internal registry;
     StubMarkets internal markets;
@@ -215,7 +248,7 @@ contract JurorsTest is ProtocolBase {
 
     function test_unstakeRefusedWhenItBreaksSecurityBound() public {
         stakeAs(alice, 1_000e18);
-        // price 1e6 micros per token: attack cost = 1000 * 1 / 2 = 500 bUSD, which the stub payout just meets
+        // price 5e6 micros per token, level-0 quorum 20%: attack cost = 1000 * 5 * 0.2 / 2 = 500 bUSD, which the stub payout just meets
         eq(jurors.attackCostMicros(), 500e6);
         markets.setOpenPayoutTotal(500e6);
         BlinkJurors j = jurors;
@@ -237,9 +270,46 @@ contract JurorsTest is ProtocolBase {
         assertSolvent();
     }
 
+    function test_attackCostIsTheStakeThatCarriesALevel0Round() public {
+        stakeAs(alice, 1_000e18);
+        // totalStaked * price * quorumBps[0] / (1e18 * 10_000 * 2): 1000e18 * 5e6 * 2000 / 2e22 = 500e6, a tenth of the stake's value
+        eq(jurors.attackCostMicros(), 500e6);
+        registry.setLevel0QuorumBps(5000); // the level-0 quorum is read from the registry, not fixed at 20%
+        eq(jurors.attackCostMicros(), 1_250e6);
+        registry.setLevel0QuorumBps(2000);
+        // multiplied before dividing, rounded down once: (1009e18 + 5e11) * 5e6 * 2000 / 2e22 = 504_500_000.25
+        stakeAs(bob, 9e18 + 5e11);
+        eq(jurors.attackCostMicros(), 504_500_000);
+    }
+
+    function test_attackCostMultipliesBeforeItDivides() public {
+        registry.setLevel0QuorumBps(3000);
+        stakeAs(alice, 1_380_000_000_000);
+        // 1.38e12 * 5e6 * 3000 / 2e22 = 1.035, which rounds down to 1; flooring staked * price / 1e18 first (6.9 -> 6) would give 0
+        eq(jurors.attackCostMicros(), 1);
+    }
+
+    function test_unstakeRefusedAtTheLevel0CarryCapacity() public {
+        stakeAs(alice, 1_000e18);
+        // half of all stake would be worth 2500 bUSD here; the stake that carries a level-0 round is worth 500
+        markets.setOpenPayoutTotal(600e6);
+        BlinkJurors j = jurors;
+        vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);
+        vm.prank(alice);
+        j.requestUnstake(1);
+
+        markets.setOpenPayoutTotal(500e6);
+        registry.setLevel0QuorumBps(2500); // a larger level-0 quorum raises the capacity: cost 625 bUSD
+        vm.prank(alice);
+        jurors.requestUnstake(200e18); // the remaining 800 tokens cost exactly 500 bUSD
+        vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);
+        vm.prank(alice);
+        j.requestUnstake(1e18);
+    }
+
     function test_securityMultipleScalesTheBound() public {
         stakeAs(alice, 1_000e18);
-        registry.setSecurityBps(20000); // attack cost must be twice the open payout
+        registry.setSecurityBps(20000); // attack cost (500 bUSD) must be twice the open payout
         markets.setOpenPayoutTotal(250e6);
         BlinkJurors j = jurors;
         vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);
@@ -310,16 +380,77 @@ contract JurorsTest is ProtocolBase {
         near(claimed(bob), 252_000_000, 1);
     }
 
-    function test_notifyRestartsThePeriodAndRollsTheRemainder() public {
+    function test_notifyMidStreamKeepsThePeriodAndRaisesTheRate() public {
         stakeAs(alice, 100e18);
         uint256 t0 = token.clock();
         notify(carol, R);
+        uint256 rateBefore = jurors.rewardRate();
         vm.warp(t0 + STREAM / 2);
-        notify(bob, R); // R/2 unstreamed joins R and restarts the 7 days
+        notify(bob, R); // R/2 unstreamed joins R, spread over the 3.5 days left
+        eq(jurors.periodFinish(), t0 + STREAM);
+        require(jurors.rewardRate() > rateBefore, "rate not raised");
         near(jurors.unstreamedRewards(), R + R / 2, 2);
-        vm.warp(t0 + STREAM / 2 + STREAM);
+        vm.warp(t0 + STREAM);
         near(claimed(alice), 2 * R, 2);
         near(jurors.rewardsOwed(), 0, 3);
+    }
+
+    function test_smallTopUpDoesNotDelayTheEndOfTheStream() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        notify(carol, R);
+        for (uint256 i = 1; i <= 5; ++i) {
+            vm.warp(t0 + i * 1 days);
+            notify(bob, 1e6); // each dust top-up used to restart the 7 days
+            eq(jurors.periodFinish(), t0 + STREAM);
+        }
+        vm.warp(t0 + STREAM);
+        near(claimed(alice), R + 5e6, 6);
+        near(jurors.rewardsOwed(), 0, 6);
+    }
+
+    function test_topUpWithAtLeastADayLeftKeepsThePeriod() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        notify(carol, R);
+        vm.warp(t0 + STREAM - 1 days); // exactly one day left
+        notify(bob, 1e6);
+        eq(jurors.periodFinish(), t0 + STREAM);
+    }
+
+    function test_topUpWithLessThanADayLeftExtendsToADay() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        notify(carol, R);
+        vm.warp(t0 + STREAM - 1 hours);
+        uint256 now_ = token.clock();
+        notify(bob, 24e6);
+        eq(jurors.periodFinish(), now_ + 1 days);
+        near(jurors.unstreamedRewards(), 24e6 + R / 168, 2); // the last hour's share of R is still unstreamed
+        vm.warp(now_ + 1 days);
+        near(claimed(alice), R + 24e6, 3);
+        near(jurors.rewardsOwed(), 0, 3);
+        assertSolvent();
+    }
+
+    function test_topUpAfterTheStreamEndedStartsAFullPeriod() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        notify(carol, R);
+        vm.warp(t0 + STREAM + 3 days);
+        uint256 now_ = token.clock();
+        notify(bob, 1e6);
+        eq(jurors.periodFinish(), now_ + STREAM);
+    }
+
+    function test_topUpOnAnEndedStreamStillPaysTheEarlierRewards() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        notify(carol, R);
+        vm.warp(t0 + STREAM + 3 days);
+        notify(bob, 7e6);
+        vm.warp(token.clock() + STREAM);
+        near(claimed(alice), R + 7e6, 3);
     }
 
     function test_rewardAccruesAcrossStakeChanges() public {
@@ -650,6 +781,23 @@ contract JurorsTest is ProtocolBase {
         require(r1 + r2 - paid <= 3, "dust beyond rounding"); // one micro per claimant plus rate truncation
     }
 
+    // a top-up never ends the stream sooner than it was, and never later than a day out unless none was running
+    function testFuzz_topUpEndIsKeptOrExtendedToADay(uint96 reward2, uint32 gap) public {
+        uint256 r2 = bound(reward2, 1, 400e6);
+        uint256 dt = bound(gap, 1, STREAM - 1);
+        stakeAs(alice, 100e18);
+        notify(carol, 500e6);
+        uint256 end = jurors.periodFinish();
+        vm.warp(token.clock() + dt);
+        notify(carol, r2);
+        uint256 expected = end - token.clock() >= 1 days ? end : token.clock() + 1 days;
+        eq(jurors.periodFinish(), expected);
+        vm.warp(expected);
+        uint256 paid = claimed(alice);
+        require(paid <= 500e6 + r2, "overpaid");
+        require(500e6 + r2 - paid <= 3, "dust beyond rounding");
+    }
+
     // whatever is notified ends up with the jurors or the treasury, even across a window with nothing staked
     function testFuzz_notifiedSplitsBetweenJurorsAndTreasury(uint96 reward1, uint32 stayFor, uint32 idleFor) public {
         uint256 r = bound(reward1, 1, 1_000e6);
@@ -671,5 +819,209 @@ contract JurorsTest is ProtocolBase {
 
     function bound(uint256 x, uint256 lo, uint256 hi) internal pure returns (uint256) {
         return lo + (x % (hi - lo + 1));
+    }
+
+    // credit-gated eligibility (issue #64, item 7): per-level totals of the stake of jurors whose credit meets the level's threshold
+
+    // What the real registry does after a gain or a loss: write the credit, then tell the jurors contract.
+    function _earn(address who, uint256 value) internal {
+        registry.setCredit(who, value);
+        jurors.syncEligibility(who);
+    }
+
+    function test_stakeFlagsTheLevelsTheCreditMeets() public {
+        uint256 t = token.clock();
+        _earn(alice, 10);
+        stakeAs(alice, 100e18);
+        stakeAs(bob, 40e18); // no credit
+        vm.warp(t + 1);
+        require(!jurors.eligibleAt(alice, 0, t), "a level without a threshold is not tracked");
+        require(jurors.eligibleAt(alice, 1, t), "credit 10 meets threshold 5");
+        require(jurors.eligibleAt(alice, 2, t), "credit 10 meets threshold 10");
+        require(!jurors.eligibleAt(alice, 3, t), "credit 10 is below threshold 20");
+        require(!jurors.eligibleAt(alice, 4, t), "no such level");
+        require(!jurors.eligibleAt(bob, 1, t), "no credit");
+        eq(jurors.eligibleStakeAt(1, t), 100e18);
+        eq(jurors.eligibleStakeAt(2, t), 100e18);
+        eq(jurors.eligibleStakeAt(3, t), 0);
+        eq(jurors.totalStakeAt(t), 140e18);
+        eq(jurors.eligibleStakeAt(1, t - 1), 0);
+        require(!jurors.eligibleAt(alice, 1, t - 1), "the credit was not there before it was written");
+    }
+
+    function test_creditGainedWithoutSyncDoesNotCount() public {
+        uint256 t = token.clock();
+        stakeAs(alice, 100e18);
+        registry.setCredit(alice, 10); // the jurors contract is not told
+        vm.warp(t + 1);
+        eq(jurors.eligibleStakeAt(1, t), 0);
+        require(!jurors.eligibleAt(alice, 1, t + 1), "no record yet");
+        jurors.syncEligibility(alice); // anyone may sync
+        vm.warp(t + 2);
+        eq(jurors.eligibleStakeAt(1, t), 0); // the earlier snapshot does not change
+        eq(jurors.eligibleStakeAt(1, t + 1), 100e18);
+        require(jurors.eligibleAt(alice, 2, t + 1), "synced");
+        require(!jurors.eligibleAt(alice, 2, t), "the earlier snapshot does not change");
+    }
+
+    function test_decayedCreditStaysCountedButNotEligibleUntilSynced() public {
+        uint256 t = token.clock();
+        _earn(alice, 10);
+        stakeAs(alice, 100e18);
+        vm.warp(t + 2 * HALF_LIFE); // 10 halved twice: 2, below threshold 5; nothing told the jurors
+        eq(jurors.eligibleStakeAt(1, t + 2 * HALF_LIFE), 100e18); // the bit is stale high: never above all stake
+        require(!jurors.eligibleAt(alice, 1, t + 2 * HALF_LIFE), "the credit record is exact without a sync");
+        require(jurors.eligibleAt(alice, 1, t + HALF_LIFE), "credit 5 meets threshold 5");
+        require(!jurors.eligibleAt(alice, 2, t + HALF_LIFE), "credit 5 is below threshold 10");
+        jurors.syncEligibility(alice);
+        vm.warp(token.clock() + 1);
+        eq(jurors.eligibleStakeAt(1, token.clock()), 0);
+        eq(jurors.eligibleStakeAt(1, t + 2 * HALF_LIFE - 1), 100e18);
+        eq(jurors.totalStakeAt(token.clock()), 100e18);
+    }
+
+    function test_eligibilityFollowsTheDecayExactlyAtEveryHalfLife() public {
+        uint256 t = token.clock();
+        _earn(alice, 40); // 40, 20, 10, 5, 2, 1, 0 after each half-life
+        uint256[7] memory levelsMet = [uint256(3), 3, 2, 1, 0, 0, 0];
+        for (uint256 step; step < 7; ++step) {
+            for (uint8 level = 1; level < 4; ++level) {
+                require(jurors.eligibleAt(alice, level, t + step * HALF_LIFE) == (level <= levelsMet[step]), "at the halving");
+                if (step != 0) {
+                    require(
+                        jurors.eligibleAt(alice, level, t + step * HALF_LIFE - 1) == (level <= levelsMet[step - 1]),
+                        "a second earlier"
+                    );
+                }
+            }
+        }
+        require(!jurors.eligibleAt(alice, 1, t + 100 * HALF_LIFE), "long decayed");
+        require(!jurors.eligibleAt(alice, 1, type(uint256).max), "a far timepoint");
+    }
+
+    function test_decayReachesZeroAtTheMaximumShift() public {
+        uint256 t = token.clock();
+        _earn(alice, type(uint256).max); // a value that does not fit the record saturates, and still meets every threshold
+        require(jurors.eligibleAt(alice, 3, t), "huge credit");
+        require(jurors.eligibleAt(alice, 3, t + 31 * HALF_LIFE), "31 halvings of a huge credit still meet 20");
+        require(!jurors.eligibleAt(alice, 1, t + 32 * HALF_LIFE), "32 halvings is zero, as the registry has it");
+    }
+
+    function test_aRecordEachSyncKeepsTheCreditOfEveryTimepoint() public {
+        uint256 t = token.clock();
+        _earn(alice, 10);
+        vm.warp(t + HALF_LIFE + 3 days);
+        // a gain of 10 after one half-life: the registry keeps the elapsed part of the period, so the record is 5 + 10 as of
+        // t + HALF_LIFE
+        registry.setRecord(alice, 5 + 10, uint64(t + HALF_LIFE));
+        jurors.syncEligibility(alice);
+        uint256 gainAt = token.clock();
+        require(jurors.eligibleAt(alice, 2, gainAt), "15 meets 10");
+        require(!jurors.eligibleAt(alice, 3, gainAt), "15 is below 20");
+        require(jurors.eligibleAt(alice, 2, t + HALF_LIFE - 1), "10 before the first halving");
+        require(!jurors.eligibleAt(alice, 2, t + HALF_LIFE), "5 at the halving");
+        require(jurors.eligibleAt(alice, 1, gainAt - 1), "5 just before the gain");
+        require(!jurors.eligibleAt(alice, 2, gainAt - 1), "5 is below 10");
+        // the new record halves from its own start, not from the gain
+        require(jurors.eligibleAt(alice, 2, gainAt + HALF_LIFE - 3 days - 1), "15 still, a second before its halving");
+        require(!jurors.eligibleAt(alice, 2, gainAt + HALF_LIFE - 3 days), "7 at the halving");
+        require(jurors.eligibleAt(alice, 1, gainAt + HALF_LIFE - 3 days), "7 meets 5");
+        require(!jurors.eligibleAt(alice, 1, gainAt + 2 * HALF_LIFE - 3 days), "3 is below 5");
+        eq(registry.creditOf(alice, Role.JUROR), 15);
+    }
+
+    function test_aRecordWrittenWhileUnstakedIsHonouredAfterStaking() public {
+        uint256 t = token.clock();
+        _earn(alice, 10); // no stake yet: the record is kept, the mask has nothing to keep
+        eq(jurors.eligibleStakeAt(1, t), 0);
+        vm.warp(t + HALF_LIFE / 2);
+        stakeAs(alice, 100e18);
+        uint256 staked = token.clock();
+        vm.warp(staked + 1);
+        require(jurors.eligibleAt(alice, 2, staked), "10 meets 10, from a record older than the stake");
+        eq(jurors.eligibleStakeAt(2, staked), 100e18);
+        // a record that decayed before the stake is not honoured past its decay, and the stake's mask is computed from it
+        _earn(bob, 10);
+        uint256 earned = token.clock();
+        vm.warp(earned + 2 * HALF_LIFE);
+        stakeAs(bob, 100e18);
+        require(!jurors.eligibleAt(bob, 1, token.clock()), "credit 2");
+        require(jurors.eligibleAt(bob, 1, earned), "credit 10 when it was earned");
+        vm.warp(token.clock() + 1);
+        // only alice's bit, which went stale as her credit decayed; bob's mask came from his decayed credit when he staked
+        eq(jurors.eligibleStakeAt(1, token.clock() - 1), 100e18);
+    }
+
+    function test_syncingAnUnchangedRecordWritesNothingNew() public {
+        uint256 t = token.clock();
+        _earn(alice, 10);
+        vm.recordLogs();
+        jurors.syncEligibility(alice);
+        eq(vm.getRecordedLogs().length, 0);
+        vm.warp(t + 5);
+        jurors.syncEligibility(alice);
+        require(jurors.eligibleAt(alice, 2, t), "the record is where it was");
+        require(jurors.eligibleAt(alice, 2, t + 5), "and still in force");
+    }
+
+    function test_syncIgnoresAJurorWithNoStake() public {
+        registry.setCredit(alice, 10);
+        jurors.syncEligibility(alice);
+        vm.warp(token.clock() + 1);
+        eq(jurors.eligibleStakeAt(1, token.clock()), 0);
+        stakeAs(alice, 10e18); // stake recomputes the mask
+        vm.warp(token.clock() + 1);
+        eq(jurors.eligibleStakeAt(1, token.clock()), 10e18);
+    }
+
+    function test_stakeChangesMoveTheLevelTotals() public {
+        uint256 t = token.clock();
+        _earn(alice, 10);
+        _earn(bob, 5);
+        stakeAs(alice, 100e18);
+        stakeAs(bob, 60e18);
+        vm.warp(t + 10);
+        stakeAs(alice, 50e18); // more stake
+        vm.warp(t + 20);
+        vm.prank(alice);
+        jurors.requestUnstake(30e18);
+        vm.warp(t + 30);
+        vm.prank(resolution);
+        jurors.slash(bob, 10e18, address(jurors));
+        vm.warp(t + 40);
+        eq(jurors.eligibleStakeAt(1, t + 5), 160e18);
+        eq(jurors.eligibleStakeAt(1, t + 15), 210e18);
+        eq(jurors.eligibleStakeAt(1, t + 25), 180e18);
+        eq(jurors.eligibleStakeAt(1, t + 35), 170e18);
+        eq(jurors.eligibleStakeAt(2, t + 35), 120e18); // only alice meets 10
+        eq(jurors.eligibleStakeAt(3, t + 35), 0);
+        eq(jurors.totalStakeAt(t + 35), 170e18);
+    }
+
+    function test_levelTotalsFollowTheMaskWhenCreditFalls() public {
+        uint256 t = token.clock();
+        _earn(alice, 25);
+        stakeAs(alice, 100e18);
+        vm.warp(t + 1);
+        eq(jurors.eligibleStakeAt(3, t), 100e18);
+        _earn(alice, 7);
+        vm.warp(t + 2);
+        eq(jurors.eligibleStakeAt(3, t + 1), 0);
+        eq(jurors.eligibleStakeAt(2, t + 1), 0);
+        eq(jurors.eligibleStakeAt(1, t + 1), 100e18);
+        require(jurors.eligibleAt(alice, 3, t), "the credit before the loss is kept");
+        require(!jurors.eligibleAt(alice, 3, t + 1), "and the loss counts from when it was written");
+        // a later stake keeps the synced mask and moves only the levels it still holds
+        stakeAs(alice, 10e18);
+        vm.warp(t + 3);
+        eq(jurors.eligibleStakeAt(1, t + 2), 110e18);
+        eq(jurors.eligibleStakeAt(2, t + 2), 0);
+    }
+
+    function test_eligibilityEmitsAMaskChange() public {
+        _earn(alice, 10);
+        vm.expectEmit(true, false, false, true);
+        emit BlinkJurors.EligibilityChanged(alice, 6); // levels 1 and 2
+        stakeAs(alice, 10e18);
     }
 }

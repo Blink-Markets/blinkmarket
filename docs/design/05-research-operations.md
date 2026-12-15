@@ -30,7 +30,7 @@ If an announcement is found to be early: the database closes that market's quote
 
 ## Forecast windows and publication
 
-DAILY: every 00:00 UTC, the window opens 30 minutes before. PRE_CLOSE: closeAt-1 hour, also opened for 30 minutes. The window scheduledAt must be earlier than closeAt. After a market is created, only windows not yet missed are created, with no backfill. If the two horizons coincide exactly, they are still different windows, but evaluation does not count them as two independent events.
+DAILY: every 00:00 UTC, the window opens 30 minutes before. PRE_CLOSE: closeAt-1 hour, also opened for 30 minutes. The window scheduledAt must be earlier than closeAt. After a market is created, only windows not yet missed are created, with no backfill: windows are planned only for OPEN markets and only for deadlines still in the future, and a DAILY window needs a UTC midnight strictly before `closeAt`. A market that opens after the last UTC midnight before `closeAt` therefore gets only PRE_CLOSE (for example, opened 00:55 UTC and closing 11:30 UTC the same day: PRE_CLOSE only, open 10:00, deadline 10:30 with the default lead of 3600 s and open time of 1800 s). This is the intended behavior. If the two horizons coincide exactly, they are still different windows, but evaluation does not count them as two independent events.
 
 The job input fixes the market / specHash / window / dataCutoff, the evidence manifest, the model ID, the prompt hash and the sampling/tool policy. The two internal forecasters and the baseline each have independent runs. They must not read other answers for the same window. Publication is after the close.
 

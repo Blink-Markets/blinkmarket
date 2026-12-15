@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -113,6 +114,70 @@ test("the Chinese-text scanner skips code, quotes, blockquotes and zh-TW links b
   assert.deepEqual(scan("```\n~~~\n\u4e2d\u6587\n```js\n\u4e2d\u6587\n```\n\u4e2d\u6587"), [7]);
 });
 
+// --- English-only code, comments and configuration --------------------------------------------
+
+// Non-markdown files that hold Chinese on purpose.
+const chineseTextAllowlist = new Map([
+  ["tests/status-copy.test.ts", "asserts the zh-TW product copy"],
+  [
+    "docs/superpowers/specs/2026-11-17-long-horizon-review/review-charts.html",
+    "chart page of the frozen all-Chinese legacy review",
+  ],
+]);
+
+// Binary assets and documents; a NUL byte marks any other binary file.
+const binaryExtensions = /\.(png|jpe?g|gif|webp|ico|mp4|wav|woff2?|pdf|zip)$/i;
+
+function nonMarkdownChineseLines(path: string, buffer: Buffer): { line: number; text: string }[] {
+  if (binaryExtensions.test(path) || buffer.includes(0)) return [];
+  const found: { line: number; text: string }[] = [];
+  buffer
+    .toString("utf8")
+    .split("\n")
+    .forEach((raw, index) => {
+      if (hanPattern.test(raw)) found.push({ line: index + 1, text: raw.trim().slice(0, 80) });
+    });
+  return found;
+}
+
+test("source, scripts and configuration hold no Chinese text outside the allowlist", () => {
+  const offences: string[] = [];
+  for (const path of trackedFiles) {
+    if (path.endsWith(".md") || chineseTextAllowlist.has(path)) continue;
+    for (const hit of nonMarkdownChineseLines(path, readFileSync(path))) {
+      offences.push(`${path}:${hit.line}: ${hit.text}`);
+    }
+  }
+  assert.deepEqual(
+    offences,
+    [],
+    "Code, comments, strings served by the API and configuration are English (AGENTS.md). " +
+      "Translate the text; a file that holds Chinese on purpose goes in chineseTextAllowlist " +
+      "with its reason.",
+  );
+});
+
+test("the English-only allowlist only shrinks", () => {
+  for (const path of chineseTextAllowlist.keys()) {
+    assert.ok(trackedFiles.includes(path), `${path} no longer exists: remove its allowlist entry`);
+    assert.ok(
+      hanPattern.test(readText(path)),
+      `${path} has no Chinese text left: remove its allowlist entry`,
+    );
+  }
+});
+
+test("the non-markdown Chinese scanner reports lines and skips binary files", () => {
+  const text = (value: string) => Buffer.from(value, "utf8");
+  assert.deepEqual(
+    nonMarkdownChineseLines("a.ts", text("ok\n// \u4e2d\u6587\nok")).map((hit) => hit.line),
+    [2],
+  );
+  assert.deepEqual(nonMarkdownChineseLines("a.ts", text("plain english")), []);
+  assert.deepEqual(nonMarkdownChineseLines("a.pdf", text("\u4e2d\u6587")), []);
+  assert.deepEqual(nonMarkdownChineseLines("a.bin", Buffer.concat([text("\u4e2d\u6587"), Buffer.from([0])])), []);
+});
+
 // --- No machine-specific paths --------------------------------------------------------------
 
 // A home directory path. It must follow the start of the line or a character that cannot be part
@@ -189,35 +254,369 @@ function migrationChecksums(): Record<string, string> {
   return checksums;
 }
 
+// Why `current` breaks the lock held by `locked`: a file with no pin, a pin with no file, or a file
+// that no longer hashes to its pin. Each message names the file; a changed file also names the
+// pinned and the actual SHA-256.
+function lockProblems(locked: Record<string, string>, actual: Record<string, string>): string[] {
+  const problems: string[] = [];
+  for (const name of Object.keys(actual)) {
+    if (!(name in locked)) problems.push(`${name} is not in checksums.json`);
+  }
+  for (const name of Object.keys(locked)) {
+    if (!(name in actual)) problems.push(`${name} is locked but missing from the directory`);
+  }
+  for (const [name, checksum] of Object.entries(actual)) {
+    if (name in locked && locked[name] !== checksum) {
+      problems.push(
+        `${name} changed after it was pinned: pinned sha256 ${locked[name]}, actual sha256 ${checksum}`,
+      );
+    }
+  }
+  return problems;
+}
+
+const lockAdvice =
+  "Shipped migrations are forward-only: a database that applied one records its checksum and " +
+  "the runner refuses a changed file. Add a new migration instead of editing a shipped one, " +
+  "then pin the new file in checksums.json.";
+
 test("every migration matches its pinned checksum; shipped migrations are forward-only", () => {
   const locked = JSON.parse(
     readText(join(migrationDirectory, "checksums.json")),
   ) as Record<string, string>;
-  const actual = migrationChecksums();
-  const advice =
-    "Shipped migrations are forward-only: a database that applied one records its checksum and " +
-    "the runner refuses a changed file. Add a new migration instead of editing a shipped one, " +
-    "then pin the new file in checksums.json.";
-  for (const name of Object.keys(actual)) {
-    assert.ok(name in locked, `${name} is not in checksums.json. ${advice}`);
-  }
-  for (const name of Object.keys(locked)) {
-    assert.ok(name in actual, `${name} is locked but missing from the directory. ${advice}`);
-  }
-  for (const [name, checksum] of Object.entries(actual)) {
-    assert.equal(locked[name], checksum, `${name} changed after it was pinned. ${advice}`);
-  }
+  assert.deepEqual(lockProblems(locked, migrationChecksums()), [], lockAdvice);
   assert.deepEqual(Object.keys(locked), Object.keys(locked).sort(), "checksums.json is sorted");
 });
 
-// The migrations README states that every DROP names its objects, so no migration uses CASCADE.
+test("a lock problem names the file and, for a changed file, the pinned and the actual SHA-256", () => {
+  const pinned = "a".repeat(64);
+  const edited = "b".repeat(64);
+  assert.deepEqual(lockProblems({ "0001_a.sql": pinned }, { "0001_a.sql": pinned }), []);
+  const changed = lockProblems({ "0001_a.sql": pinned }, { "0001_a.sql": edited }).join("\n");
+  assert.ok(changed.includes("0001_a.sql"), changed);
+  assert.ok(changed.includes(pinned), "the pinned SHA-256");
+  assert.ok(changed.includes(edited), "the actual SHA-256");
+  assert.match(lockProblems({}, { "0002_b.sql": pinned }).join("\n"), /0002_b\.sql is not in checksums\.json/);
+  assert.match(lockProblems({ "0003_c.sql": pinned }, {}).join("\n"), /0003_c\.sql is locked but missing/);
+});
+
+// The lock above compares two files of the same checkout, so an author who edits a migration and
+// refreshes its pin passes it. This compares against the base branch, which the author cannot edit:
+// whatever exists there must be unchanged here.
+interface MigrationState {
+  hashes: Record<string, string>;
+  pins: Record<string, string>;
+}
+
+function baselineProblems(ref: string, base: MigrationState, current: MigrationState): string[] {
+  const problems: string[] = [];
+  for (const [name, hash] of Object.entries(base.hashes)) {
+    if (!(name in current.hashes)) {
+      problems.push(`${name} exists on ${ref} but is missing here`);
+    } else if (current.hashes[name] !== hash) {
+      problems.push(
+        `${name} differs from ${ref}: ${ref} sha256 ${hash}, here sha256 ${current.hashes[name]}`,
+      );
+    }
+  }
+  for (const [name, pin] of Object.entries(base.pins)) {
+    if (current.pins[name] !== pin) {
+      problems.push(
+        `the checksums.json entry of ${name} differs from ${ref}: ${ref} has ${pin}, here ${current.pins[name] ?? "none"}`,
+      );
+    }
+  }
+  return problems;
+}
+
+// The state of the migration directory at `ref`, read with git so the working tree cannot alter it.
+function migrationsAt(ref: string, cwd?: string): MigrationState {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const hashes: Record<string, string> = {};
+  for (const name of git("ls-tree", "--name-only", "-z", `${ref}:${migrationDirectory}`)
+    .split("\0")
+    .filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file))
+    .sort()) {
+    hashes[name] = createHash("sha256").update(git("show", `${ref}:${migrationDirectory}/${name}`)).digest("hex");
+  }
+  const pins = JSON.parse(git("show", `${ref}:${migrationDirectory}/checksums.json`)) as Record<string, string>;
+  return { hashes, pins };
+}
+
+const git = (cwd: string | undefined, ...args: string[]): string =>
+  execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+
+const baseRefs = ["origin/main", "main"];
+
+function baseRef(cwd?: string): string | undefined {
+  return baseRefs.find((ref) => {
+    try {
+      git(cwd, "rev-parse", "--verify", "--quiet", `${ref}:${migrationDirectory}/checksums.json`);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+type Baseline = { ref: string; label: string; commit: string } | { skip: string } | { fail: string };
+
+// The baseline is the merge base of the base branch and HEAD, not the tip of the base branch: a
+// migration that main gained after this branch forked is not a deletion here. The merge base needs
+// the history, so the conventions job checks out with fetch-depth 0. A checkout without any base
+// ref skips with a note, except where `requireBase` is set (the conventions job sets
+// BLINK_REQUIRE_MIGRATION_BASELINE=1): there a missing base is a failure, never a silent skip.
+function resolveBaseline(requireBase: boolean, cwd?: string): Baseline {
+  const ref = baseRef(cwd);
+  if (ref === undefined) {
+    const reason = "no origin/main or main ref in this checkout to compare against";
+    return requireBase
+      ? { fail: `${reason}; fetch the base branch (actions/checkout with fetch-depth: 0) so the migration baseline can run` }
+      : { skip: reason };
+  }
+  let commit: string;
+  try {
+    commit = git(cwd, "merge-base", ref, "HEAD").trim();
+  } catch {
+    // No common history (a shallow checkout): the tip of the ref is the best baseline left.
+    commit = git(cwd, "rev-parse", ref).trim();
+  }
+  return { ref, label: `${ref} (merge base ${commit.slice(0, 12)})`, commit };
+}
+
+const currentMigrations = (): MigrationState => ({
+  hashes: migrationChecksums(),
+  pins: JSON.parse(readText(join(migrationDirectory, "checksums.json"))) as Record<string, string>,
+});
+
+const baseline = resolveBaseline(process.env.BLINK_REQUIRE_MIGRATION_BASELINE === "1");
+test(
+  "no migration or pinned checksum that exists on the base branch has changed",
+  { skip: "skip" in baseline ? baseline.skip : false },
+  () => {
+    assert.ok(!("fail" in baseline), "fail" in baseline ? baseline.fail : "");
+    const resolved = baseline as { label: string; commit: string };
+    assert.deepEqual(baselineProblems(resolved.label, migrationsAt(resolved.commit), currentMigrations()), [], lockAdvice);
+  },
+);
+
+test("the baseline check catches an edited migration whose pin was refreshed to match", () => {
+  const state = (hash: string, pin = hash): MigrationState => ({
+    hashes: { "0001_a.sql": hash, "0002_b.sql": "c".repeat(64) },
+    pins: { "0001_a.sql": pin, "0002_b.sql": "c".repeat(64) },
+  });
+  const shipped = state("a".repeat(64));
+  assert.deepEqual(baselineProblems("main", shipped, shipped), []);
+  // A new migration with its pin is the allowed change.
+  assert.deepEqual(
+    baselineProblems("main", shipped, {
+      hashes: { ...shipped.hashes, "0003_d.sql": "d".repeat(64) },
+      pins: { ...shipped.pins, "0003_d.sql": "d".repeat(64) },
+    }),
+    [],
+  );
+  const edited = baselineProblems("main", shipped, state("e".repeat(64)));
+  assert.equal(edited.length, 2, edited.join("\n"));
+  assert.ok(edited.some((problem) => problem.includes("0001_a.sql differs from main") && problem.includes("a".repeat(64))));
+  assert.ok(edited.some((problem) => /checksums\.json entry of 0001_a\.sql/.test(problem)));
+  // The file is edited but its pin is left alone: the pin still equals the base's.
+  assert.equal(baselineProblems("main", shipped, state("e".repeat(64), "a".repeat(64))).length, 1);
+  assert.match(
+    baselineProblems("main", shipped, { hashes: { "0002_b.sql": "c".repeat(64) }, pins: shipped.pins }).join("\n"),
+    /0001_a\.sql exists on main but is missing here/,
+  );
+  assert.match(
+    baselineProblems("main", shipped, { hashes: shipped.hashes, pins: { "0002_b.sql": "c".repeat(64) } }).join("\n"),
+    /checksums\.json entry of 0001_a\.sql differs from main: main has a+, here none/,
+  );
+});
+
+test("the baseline reads the migrations of a git ref, not the working tree", () => {
+  const dir = mkdtempSync(join(tmpdir(), "conventions-baseline-"));
+  try {
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid",
+    };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" });
+    mkdirSync(join(dir, migrationDirectory), { recursive: true });
+    const sql = "CREATE TABLE a (id int);\n";
+    writeFileSync(join(dir, migrationDirectory, "0001_a.sql"), sql);
+    writeFileSync(join(dir, migrationDirectory, "notes.txt"), "not a migration\n");
+    const hash = createHash("sha256").update(sql).digest("hex");
+    writeFileSync(join(dir, migrationDirectory, "checksums.json"), JSON.stringify({ "0001_a.sql": hash }));
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    writeFileSync(join(dir, migrationDirectory, "0001_a.sql"), "DROP TABLE a;\n");
+    assert.deepEqual(migrationsAt("main", dir), {
+      hashes: { "0001_a.sql": hash },
+      pins: { "0001_a.sql": hash },
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A throwaway repository with one shipped migration on `main`.
+function withMigrationRepo(body: (dir: string, run: (...args: string[]) => string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "conventions-baseline-"));
+  try {
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid",
+    };
+    const run = (...args: string[]) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" });
+    mkdirSync(join(dir, migrationDirectory), { recursive: true });
+    run("init", "-q", "-b", "main");
+    body(dir, run);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function writeMigration(dir: string, name: string, sql: string, pin = sql): void {
+  writeFileSync(join(dir, migrationDirectory, name), sql);
+  const lockFile = join(dir, migrationDirectory, "checksums.json");
+  const pins = existsSync(lockFile) ? (JSON.parse(readFileSync(lockFile, "utf8")) as Record<string, string>) : {};
+  pins[name] = createHash("sha256").update(pin).digest("hex");
+  writeFileSync(lockFile, JSON.stringify(pins));
+}
+
+test("a checkout without a base ref skips with a note, and fails where the base is required", () => {
+  withMigrationRepo((dir, run) => {
+    writeMigration(dir, "0001_a.sql", "CREATE TABLE a (id int);\n");
+    run("add", "-A");
+    run("commit", "-q", "-m", "base");
+    run("branch", "-m", "topic"); // no main or origin/main is left
+    const lenient = resolveBaseline(false, dir);
+    assert.ok("skip" in lenient && /no origin\/main or main ref/.test(lenient.skip), JSON.stringify(lenient));
+    const strict = resolveBaseline(true, dir);
+    assert.ok("fail" in strict && /fetch the base branch/.test(strict.fail), JSON.stringify(strict));
+  });
+});
+
+test("the baseline is the merge base: a migration main gained after the fork is not a deletion", () => {
+  withMigrationRepo((dir, run) => {
+    writeMigration(dir, "0001_a.sql", "CREATE TABLE a (id int);\n");
+    run("add", "-A");
+    run("commit", "-q", "-m", "base");
+    const fork = run("rev-parse", "HEAD").trim();
+    run("checkout", "-q", "-b", "area/topic");
+    writeMigration(dir, "0002_topic.sql", "CREATE TABLE t (id int);\n");
+    run("add", "-A");
+    run("commit", "-q", "-m", "topic");
+    run("checkout", "-q", "main");
+    writeMigration(dir, "0003_main.sql", "CREATE TABLE m (id int);\n");
+    run("add", "-A");
+    run("commit", "-q", "-m", "main moves on");
+    run("checkout", "-q", "area/topic");
+
+    const resolved = resolveBaseline(true, dir);
+    assert.ok("commit" in resolved, JSON.stringify(resolved));
+    assert.equal(resolved.commit, fork);
+    assert.match(resolved.label, /^main \(merge base [0-9a-f]{12}\)$/);
+    const current = (): MigrationState => {
+      const hashes: Record<string, string> = {};
+      for (const name of readdirSync(join(dir, migrationDirectory)).filter((file) => file.endsWith(".sql")).sort()) {
+        hashes[name] = createHash("sha256").update(readFileSync(join(dir, migrationDirectory, name))).digest("hex");
+      }
+      return { hashes, pins: JSON.parse(readFileSync(join(dir, migrationDirectory, "checksums.json"), "utf8")) };
+    };
+    assert.deepEqual(baselineProblems(resolved.label, migrationsAt(resolved.commit, dir), current()), []);
+
+    // A file that existed at the fork point still may not change, even with its pin refreshed.
+    writeMigration(dir, "0001_a.sql", "DROP TABLE a;\n");
+    const edited = baselineProblems(resolved.label, migrationsAt(resolved.commit, dir), current());
+    assert.equal(edited.length, 2, edited.join("\n"));
+    assert.ok(edited[0]!.includes("0001_a.sql differs from main (merge base"), edited[0]);
+  });
+});
+
+// Every DROP in a migration names its objects, so no migration uses CASCADE.
 function withoutSqlComments(sql: string): string {
-  return sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\n]*/g, "");
+  let out = "";
+  let index = 0;
+  while (index < sql.length) {
+    const rest = sql.slice(index);
+    const before = index === 0 ? "" : sql[index - 1]!;
+    let match: RegExpExecArray | null;
+    if (rest.startsWith("--")) {
+      index = sql.indexOf("\n", index) === -1 ? sql.length : sql.indexOf("\n", index);
+      out += " ";
+    } else if (rest.startsWith("/*")) {
+      // PostgreSQL block comments nest.
+      let depth = 0;
+      do {
+        if (sql.startsWith("/*", index)) {
+          depth += 1;
+          index += 2;
+        } else if (sql.startsWith("*/", index)) {
+          depth -= 1;
+          index += 2;
+        } else {
+          index += 1;
+        }
+      } while (depth > 0 && index < sql.length);
+      out += " ";
+    } else if (
+      rest[0] === "$" &&
+      !/[A-Za-z0-9_$]/.test(before) &&
+      (match = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(rest)) !== null
+    ) {
+      const close = sql.indexOf(match[0], index + match[0].length);
+      const end = close === -1 ? sql.length : close + match[0].length;
+      out += sql.slice(index, end);
+      index = end;
+    } else if (rest[0] === "'" || rest[0] === '"') {
+      // A quoted string or identifier is kept whole, so a `--` inside it starts no comment. A
+      // doubled quote stays inside; an E'...' string also honours backslash escapes.
+      const quote = rest[0];
+      const escaped = quote === "'" && /^[eE]$/.test(before) && !/[A-Za-z0-9_]/.test(sql[index - 2] ?? "");
+      let end = index + 1;
+      while (end < sql.length) {
+        if (escaped && sql[end] === "\\") end += 2;
+        else if (sql[end] === quote && sql[end + 1] === quote) end += 2;
+        else if (sql[end] === quote) break;
+        else end += 1;
+      }
+      end = Math.min(end + 1, sql.length);
+      out += sql.slice(index, end);
+      index = end;
+    } else {
+      out += rest[0];
+      index += 1;
+    }
+  }
+  return out;
 }
 
 test("the CASCADE finder ignores SQL comments", () => {
   assert.match(withoutSqlComments("DROP TABLE a cascade;"), /\bcascade\b/i);
   assert.doesNotMatch(withoutSqlComments("-- never CASCADE\n/* CASCADE */ DROP TABLE a;"), /\bcascade\b/i);
+  assert.doesNotMatch(withoutSqlComments("/* a /* nested CASCADE */ still CASCADE */ DROP TABLE a;"), /\bcascade\b/i);
+});
+
+test("the CASCADE finder keeps SQL that follows a quoted comment marker", () => {
+  const caught = (sql: string) => /\bcascade\b/i.test(withoutSqlComments(sql));
+  assert.ok(caught("SELECT '--'; DROP TABLE old_table CASCADE;"));
+  assert.ok(caught('SELECT "--"; DROP TABLE old_table CASCADE;'));
+  assert.ok(caught("SELECT '/*'; DROP TABLE old_table CASCADE; SELECT '*/';"));
+  assert.ok(caught("SELECT 'it''s --'; DROP TABLE old_table CASCADE;"));
+  assert.ok(caught("SELECT E'it\\'s --'; DROP TABLE old_table CASCADE;"));
+  assert.ok(caught("DO $$ BEGIN DROP TABLE a CASCADE; END $$;"));
+  assert.ok(caught("DO $body$ BEGIN -- x\n DROP TABLE a CASCADE; END $body$;"));
+  assert.ok(caught("SELECT $1; -- ok\nDROP TABLE a CASCADE;"));
+  // A real comment after a quoted string is still removed.
+  assert.ok(!caught("SELECT 'a'; -- CASCADE"));
+  assert.ok(!caught("SELECT 'a' /* CASCADE */;"));
+  assert.ok(!caught("SELECT '--'; -- CASCADE"));
 });
 
 test("no migration uses CASCADE", () => {
@@ -229,7 +628,84 @@ test("no migration uses CASCADE", () => {
   assert.deepEqual(
     offences,
     [],
-    "Every DROP in a migration names its objects (packages/adapters/migrations/README.md): list the dependent objects instead of CASCADE.",
+    "Every DROP in a migration names its objects: list the dependent objects instead of CASCADE.",
+  );
+});
+
+// --- The REPLAY market-spec fixture can never pass as a LIVE spec ---------------------------
+
+const replaySpecPath = "fixtures/replay/market-spec.json";
+
+// Why a market spec could be mistaken for a live one: not marked REPLAY, a deadline still ahead,
+// or a source or company that could exist.
+function replaySpecProblems(spec: Record<string, unknown>, nowSeconds: number): string[] {
+  const problems: string[] = [];
+  if (spec.mode !== "REPLAY") problems.push(`mode is ${String(spec.mode)}, not REPLAY`);
+  for (const field of ["closeAt", "proposalDeadline", "hardDeadline"]) {
+    const value = spec[field];
+    if (typeof value !== "string" || !/^\d+$/.test(value) || Number(value) >= nowSeconds) {
+      problems.push(`${field} is not a time in the past`);
+    }
+  }
+  const sources = Array.isArray(spec.sourceAllowlist) ? (spec.sourceAllowlist as unknown[]) : [];
+  if (sources.length === 0) problems.push("sourceAllowlist is empty");
+  for (const source of sources) {
+    let host = "";
+    try {
+      host = new URL(String(source)).hostname;
+    } catch {
+      // An unparsable source stays an offence below.
+    }
+    if (host !== "example.com") problems.push(`source ${String(source)} is not on example.com`);
+  }
+  if (typeof spec.entityId !== "string" || !/^fixture-.*-not-real$/.test(spec.entityId)) {
+    problems.push(`entityId ${String(spec.entityId)} is not a made-up fixture company`);
+  }
+  return problems;
+}
+
+const readReplaySpec = (): Record<string, unknown> =>
+  JSON.parse(readText(replaySpecPath)) as Record<string, unknown>;
+
+test("the REPLAY market-spec fixture is expired and names only example.com and a made-up company", () => {
+  assert.deepEqual(
+    replaySpecProblems(readReplaySpec(), Date.now() / 1000),
+    [],
+    `${replaySpecPath} must never pass as a LIVE market spec: keep it marked REPLAY, with every ` +
+      "deadline in the past, only example.com sources and a company that does not exist.",
+  );
+});
+
+test("the REPLAY fixture check rejects a spec that could pass as live", () => {
+  const spec = readReplaySpec();
+  const now = Date.now() / 1000;
+  const future = String(Math.floor(now) + 86_400);
+  const problems = (change: Record<string, unknown>) => replaySpecProblems({ ...spec, ...change }, now);
+  assert.ok(problems({ mode: "LIVE" }).length > 0, "mode LIVE");
+  for (const field of ["closeAt", "proposalDeadline", "hardDeadline"]) {
+    assert.ok(problems({ [field]: future }).length > 0, `${field} in the future`);
+  }
+  assert.ok(problems({ sourceAllowlist: ["https://sec.gov/x"] }).length > 0, "a real source");
+  assert.ok(problems({ sourceAllowlist: ["https://example.com.evil.test/x"] }).length > 0, "lookalike host");
+  assert.ok(problems({ sourceAllowlist: [] }).length > 0, "no sources");
+  assert.ok(problems({ entityId: "acme-corp" }).length > 0, "a company that could exist");
+});
+
+// --- The auto-loaded agent instructions stay small ------------------------------------------
+
+const agentInstructionBudgetBytes = 4000;
+
+test("the auto-loaded agent instructions stay within their budget", () => {
+  assert.equal(
+    readText("CLAUDE.md").trim(),
+    "@AGENTS.md",
+    "CLAUDE.md only imports AGENTS.md: put instructions in AGENTS.md, or better in docs/.",
+  );
+  const size = Buffer.byteLength(readText("AGENTS.md"), "utf8");
+  assert.ok(
+    size <= agentInstructionBudgetBytes,
+    `AGENTS.md is ${size} bytes, over its ${agentInstructionBudgetBytes}-byte budget. Every session loads it: ` +
+      "move process or reference text to docs/ (for example docs/AGENT_PROCESS.md) and link it; do not raise the budget.",
   );
 });
 

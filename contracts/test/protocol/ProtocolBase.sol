@@ -35,7 +35,10 @@ interface Vm {
 
 abstract contract ProtocolBase {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
-    uint256 internal constant TOKEN_PRICE_MICROS = 1_000_000;
+    // The attack cost is the stake that carries a level-0 round: a tenth of the stake's value at the 20% level-0 quorum.
+    // At 5 bUSD per token that is half the stake in tokens, what the cost was when it was half of all stake at 1 bUSD
+    // per token, so the fixtures keep their security capacity without changing the stake literals that carry vote weights.
+    uint256 internal constant TOKEN_PRICE_MICROS = 5_000_000;
     BlinkFaucet internal faucet;
     BlinkTestUSD internal busd;
     BlinkToken internal token;

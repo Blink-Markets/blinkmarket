@@ -2,6 +2,8 @@
 
 **Goal.** Run the agent fleet (the fleet repository, separate and private; testnet mode) against the deployed Base Sepolia generation `p2-alpha-1` for one full market lifecycle: two class B markets, created, opened, traded, forecast twice, proposed, one of them disputed, both finalized and redeemed. The run puts real markets, quotes, fills and forecaster notes on the testnet. Gate G1 (the API gate of the live freshness plan) and the live pages (#52, #53) need that data. The run uses `main` at commit `ef72ddf` (the bounded event reads of PR #73 for issue #57, plus #59); the confirmation-depth change (PR #76) is not part of it, and statements below about `STATE_NEW_WALLET_USED` and scan waiting are as of `ef72ddf`. This document plans the run. It sends nothing on chain and changes no code.
 
+**Result.** The run took place on 2026-12-13 and 12-14; see [FLEET_TESTNET_RUN_DELIVERY.md](../../FLEET_TESTNET_RUN_DELIVERY.md).
+
 **Tracking.** Issue #33 (the read-limit request and the G1 window), plan `docs/superpowers/plans/2026-12-08-direction-1-live-freshness.md` (gate G1, section 6), issue #28 (protocol findings that this run meets: items 2, 7 and 8).
 
 **Plain terms used below.**

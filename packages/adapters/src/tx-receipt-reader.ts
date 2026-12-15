@@ -3,7 +3,6 @@ import {
   TransactionNotFoundError,
   TransactionReceiptNotFoundError,
   BlockNotFoundError,
-  type Abi,
   type PublicClient,
   type Hex,
 } from "viem";
@@ -13,9 +12,9 @@ import type {
   TxReceiptReader,
   TxObservation,
 } from "@blink/ports";
-import { protocolAbi } from "./protocol-abi.js";
+import { protocolAbiFor } from "./protocol-abi-generations.js";
 
-// The function name is decoded from the protocol ABI of the contract the transaction targets.
+// The function name is decoded from the manifest's ABI of the contract the transaction targets.
 /** The tracked contract at `to`: the current generation's, the faucet or the anchor; else null. */
 export function trackedContract(
   manifest: ProtocolDeployment,
@@ -106,7 +105,7 @@ export function txReceiptReader(client: PublicClient): TxReceiptReader {
         if (contract) {
           try {
             const decoded = decodeFunctionData({
-              abi: protocolAbi[contract] as Abi,
+              abi: protocolAbiFor(manifest)[contract],
               data: tx.input,
             });
             transaction = { ...transaction, action: decoded.functionName };

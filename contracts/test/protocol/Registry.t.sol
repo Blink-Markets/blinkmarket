@@ -9,6 +9,12 @@ import {Role, Params, GenerationAddresses} from "../../src/protocol/BlinkTypes.s
 // Stand-in for the jurors, markets and resolution slots: an authorized reporter that also answers finalizedCount().
 contract StubReporter {
     uint256 public finalizedCount;
+    mapping(address => uint256) public synced;
+
+    // the registry tells the jurors slot to re-evaluate a juror whose credit changed
+    function syncEligibility(address juror) external {
+        ++synced[juror];
+    }
 
     function setFinalizedCount(uint256 n) external {
         finalizedCount = n;
@@ -200,6 +206,67 @@ contract RegistryTest is ProtocolBase {
         p.minResultChallengeWindow = p.resultChallengeWindow; // equal is allowed
         GenerationAddresses memory a = predictGeneration(address(this), address(0));
         new BlinkRegistry(p, a);
+    }
+
+    function test_constructorRejectsZeroDurations() public {
+        Params memory p = defaultParams();
+        p.commitSeconds = 0;
+        _expectInvalid(p);
+
+        p = defaultParams();
+        p.revealSeconds = 0;
+        _expectInvalid(p);
+
+        p = defaultParams();
+        p.appealSeconds = 0;
+        _expectInvalid(p);
+
+        for (uint256 i; i < 3; ++i) {
+            p = defaultParams();
+            p.creationWindow[i] = 0;
+            _expectInvalid(p);
+
+            p = defaultParams();
+            p.resultChallengeWindow[i] = 0;
+            p.minResultChallengeWindow[i] = 0;
+            _expectInvalid(p);
+
+            p = defaultParams();
+            p.minResultChallengeWindow[i] = 0;
+            _expectInvalid(p);
+        }
+    }
+
+    function test_constructorRejectsZeroQuorum() public {
+        for (uint256 i; i < 4; ++i) {
+            Params memory p = defaultParams();
+            p.quorumBps[i] = 0;
+            _expectInvalid(p);
+        }
+    }
+
+    function test_constructorRejectsDecreasingQuorum() public {
+        for (uint256 i = 1; i < 4; ++i) {
+            Params memory p = defaultParams();
+            p.quorumBps[i - 1] = p.quorumBps[i] + 1;
+            _expectInvalid(p);
+        }
+        Params memory q = defaultParams();
+        q.quorumBps = [uint16(3000), 3000, 3000, 3000]; // equal levels are allowed
+        GenerationAddresses memory a = predictGeneration(address(this), address(0));
+        new BlinkRegistry(q, a);
+    }
+
+    function test_constructorRejectsDecreasingRoundCreditThreshold() public {
+        for (uint256 i = 1; i < 4; ++i) {
+            Params memory p = defaultParams();
+            p.roundCreditThreshold[i - 1] = p.roundCreditThreshold[i] + 1;
+            _expectInvalid(p);
+        }
+        Params memory q = defaultParams();
+        q.roundCreditThreshold = [uint32(5), 5, 5, 5]; // equal levels are allowed
+        GenerationAddresses memory a = predictGeneration(address(this), address(0));
+        new BlinkRegistry(q, a);
     }
 
     function _expectInvalid(Params memory p) internal {
@@ -410,6 +477,40 @@ contract RegistryTest is ProtocolBase {
         eq(registry.creditOf(alice, Role.CREATOR), 25);
         vm.warp(t0 + half * 40);
         eq(registry.creditOf(alice, Role.CREATOR), 0);
+    }
+
+    // The record behind `creditOf`, which the jurors contract keeps a history of: value as of updatedAt, written only by
+    // a gain, a loss or an import, with the elapsed part of a period kept when decay is applied.
+    function test_creditRecordIsWhatCreditOfDecaysFrom() public {
+        uint256 half = registry.params().creditHalfLife;
+        (uint256 value, uint64 updatedAt) = registry.creditRecord(alice, Role.JUROR);
+        eq(value, 0); eq(updatedAt, 0);
+        uint256 t0 = token.clock();
+        jurors.gain(registry, alice, Role.JUROR, 4_000e6); // 40
+        (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
+        eq(value, 40); eq(updatedAt, t0);
+        vm.warp(t0 + half + half / 2);
+        eq(registry.creditOf(alice, Role.JUROR), 20);
+        (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
+        eq(value, 40); eq(updatedAt, t0); // decay writes nothing
+        jurors.gain(registry, alice, Role.JUROR, 1_000e6); // 10 more: the 40 halves once, and the half period elapsed stays
+        (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
+        eq(value, 30); eq(updatedAt, t0 + half);
+        eq(registry.creditOf(alice, Role.JUROR), 30);
+        vm.warp(t0 + half + half / 2 + 1);
+        resolution.loss(registry, alice, Role.JUROR, 100e6); // 1 unit * 3
+        (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
+        eq(value, 27); eq(updatedAt, t0 + half);
+        vm.warp(t0 + 50 * half);
+        jurors.gain(registry, alice, Role.JUROR, 1_000e6); // everything decayed away
+        (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
+        eq(value, 10); eq(updatedAt, t0 + 50 * half);
+        eq(jurors.synced(alice), 4);
+        markets.gain(registry, alice, Role.PROPOSER, 1_000e6);
+        (value, updatedAt) = registry.creditRecord(alice, Role.PROPOSER);
+        eq(value, 10);
+        (value,) = registry.creditRecord(alice, Role.JUROR);
+        eq(value, 10); // another role's record is its own
     }
 
     function test_creditGainLossAndDecay() public {
@@ -690,5 +791,46 @@ contract RegistryTest is ProtocolBase {
         vm.prank(alice);
         g2.registry.importCredit();
         eq(g2.registry.creditOf(alice, Role.CREATOR), 20); // 10 earned + 20 * 50%
+    }
+
+    function test_jurorCreditChangesPushAnEligibilitySync() public {
+        IBlinkRegistry r = registry;
+        markets.gain(r, alice, Role.JUROR, 1_000e6); // 10
+        eq(jurors.synced(alice), 1);
+        resolution.loss(r, alice, Role.JUROR, 100e6); // 1 unit * 3
+        eq(jurors.synced(alice), 2);
+        eq(registry.creditOf(alice, Role.JUROR), 7);
+        markets.gain(r, alice, Role.JUROR, 99e6); // below one unit: no change, no sync
+        resolution.loss(r, bob, Role.JUROR, 100e6); // no credit to lose: no change, no sync
+        eq(jurors.synced(alice), 2);
+        eq(jurors.synced(bob), 0);
+    }
+
+    function test_otherRolesAreNotSynced() public {
+        markets.gain(registry, alice, Role.PROPOSER, 1_000e6);
+        markets.gain(registry, alice, Role.CREATOR, 1_000e6);
+        resolution.loss(registry, alice, Role.CREATOR, 100e6);
+        eq(jurors.synced(alice), 0);
+    }
+
+    function test_importingJurorCreditPushesAnEligibilitySync() public {
+        IBlinkRegistry r = registry;
+        _register(alice);
+        _register(bob);
+        jurors.gain(r, alice, Role.JUROR, 2_000e6); // 20
+        markets.gain(r, bob, Role.CREATOR, 2_000e6); // no juror credit
+        Gen memory g2 = _deploy(defaultParams(), address(registry));
+        approveBusdAs(alice, address(g2.registry));
+        approveBusdAs(bob, address(g2.registry));
+        vm.prank(alice);
+        g2.registry.register();
+        vm.prank(bob);
+        g2.registry.register();
+        vm.prank(alice);
+        g2.registry.importCredit();
+        vm.prank(bob);
+        g2.registry.importCredit();
+        eq(g2.jurors.synced(alice), 1);
+        eq(g2.jurors.synced(bob), 0);
     }
 }

@@ -2,7 +2,13 @@
 // model can write up, into markets: upload the spec bytes, make sure the template is registered,
 // post the creation bond and call `createMarket`. `maxPairs` is clamped to what the contract will
 // accept right now (the juror security bound and the creator's own exposure limit); with no room
-// the creator logs `cap_exhausted`, sends nothing and tries again on a later tick.
+// the creator logs `cap_exhausted`, sends nothing and tries again on a later tick. A spec that
+// carries `reference` is refused before the upload, and before a saved attempt is sent again, when
+// a set block or time is at or before the latest head; the check runs once more right before
+// `createMarket` is sent, since the template, the upload and the approval take time. That item is
+// logged once as `reference_past` and the tick continues with the others. The intent stays, and so
+// does a saved attempt. A stored reference the market spec would refuse is `reference_invalid`, and a
+// latest block without a number or timestamp is `reference_unchecked`: both leave the item unsent.
 //
 // What is to be created is written to the saved state, with its exact spec bytes and hash, before
 // anything is sent. A later tick (or a restarted process) reuses those bytes, looks for a market of
@@ -18,9 +24,10 @@
 // more (it never went out, or the pool dropped it) is dropped (`dropUnsent`), so that stale windows cannot stall the item for good. The market of
 // a transaction that is mined may be in a block the scan does not read yet, and a process may die between the send and the save of anything that comes
 // after it, so the next tick decides from the nonce and the events as of one confirmed block: a nonce
-// that is not used there is sent again unchanged (never a new one), a nonce that is used with no
-// market for it after a complete scan went to a creation that reverted or never landed, and only then
-// is a new creation made.
+// that is not used there is sent again unchanged (never a new one), unless its reference is already
+// past, in which case the attempt stays and nothing is sent. A nonce that
+// is used with no market for it after a complete scan went to a creation that reverted or never
+// landed, and only then is a new creation made.
 //
 // A suggestion is claimed through the API first. Claims are not exclusive (each creator claims once),
 // so a 409 only means "this identity already claimed it", for example from a duplicated process.
@@ -33,7 +40,10 @@ import {
   QUESTION_CLASS,
   ROLE,
   agentAbi,
+  parseMarketReference,
+  referenceIsPast,
   templateIdFor,
+  type MarketReference,
   type MarketSpecV02,
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
@@ -66,6 +76,24 @@ const ALREADY_KNOWN = /already known|underpriced|nonce too low|nonce provided .*
 
 /** The room last reported as exhausted, by intent: `cap_exhausted` is said again only when it changes. */
 const reportedRoom = new WeakMap<AgentContext, Map<string, bigint>>();
+
+/** Why an item with a `reference` is not sent: the reference is past or malformed, or the head cannot be read. */
+export class ReferenceRefusedError extends Error {
+  readonly code: "REFERENCE_IN_THE_PAST" | "REFERENCE_INVALID" | "HEAD_UNKNOWN";
+  constructor(code: ReferenceRefusedError["code"]) {
+    super(code);
+    this.name = "ReferenceRefusedError";
+    this.code = code;
+  }
+}
+
+/** The intents (by id) whose refusal is permanent (past or malformed) and already reported: said once per process. */
+const reportedReference = new WeakMap<AgentContext, Set<string>>();
+const reportedOf = (ctx: AgentContext) => {
+  const known = reportedReference.get(ctx) ?? new Set<string>();
+  reportedReference.set(ctx, known);
+  return known;
+};
 
 type Template = { cls: number; parserHash: Hex; uri: string; templateId: Hex };
 type Outcome = "created" | "exists" | "exhausted" | "waiting";
@@ -228,6 +256,22 @@ async function dropUnsent(ctx: AgentContext, intent: CreateIntent, attempt: Crea
   return true;
 }
 
+/**
+ * Throws a `ReferenceRefusedError` when the spec's `reference` is malformed, or a set block or time is
+ * at or before the latest head (equality is past: that head is already mined), or the head has no
+ * number or timestamp to compare with. Reads nothing when the spec has no reference.
+ */
+async function refuseIfPast(ctx: AgentContext, spec: MarketSpecV02) {
+  const read = parseMarketReference((spec as { reference?: unknown }).reference);
+  if (!read.ok) throw new ReferenceRefusedError("REFERENCE_INVALID");
+  const reference: MarketReference | undefined = read.reference;
+  if (reference === undefined) return;
+  const seen = await ctx.publicClient.getBlock({ blockTag: "latest" });
+  if (typeof seen.number !== "bigint" || typeof seen.timestamp !== "bigint") throw new ReferenceRefusedError("HEAD_UNKNOWN");
+  if (referenceIsPast(reference, { block: seen.number, timestamp: seen.timestamp }))
+    throw new ReferenceRefusedError("REFERENCE_IN_THE_PAST");
+}
+
 /** Creates the market of a saved intent unless this creator already has one with its hash. */
 async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outcome> {
   const { params, generation } = ctx.deployment;
@@ -264,7 +308,10 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
     if (!used) {
       // Sent, and its nonce is not used at the confirmed block: it is in the pool or in the newest blocks.
       // Wait for it; the same transaction is sent again in case the pool lost it. Never with a new nonce.
-      // One that cannot even be estimated, and whose nonce is still free, may be given up on.
+      // The same past check as a fresh creation runs first: a past reference is not estimated or broadcast,
+      // and the intent, the nonce and the attempt stay. One that cannot even be estimated, and whose nonce
+      // is still free, may be given up on.
+      await refuseIfPast(ctx, spec);
       if (await resend(ctx, intent, attempt)) return "waiting";
       if (!(await dropUnsent(ctx, intent, attempt, templateFor(spec)))) return "waiting";
     } else {
@@ -275,6 +322,8 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
       await ctx.state.save();
     }
   }
+  // Before the room is read: an item that is past is reported as past, not as having no room.
+  await refuseIfPast(ctx, spec);
   const { pairs, roomMicros } = await pairsAvailable(ctx, intent.maxPairs);
   if (pairs < 1n) {
     const reported = reportedRoom.get(ctx) ?? new Map<string, bigint>();
@@ -325,6 +374,9 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
     hardDeadline: hardDeadline.toString(),
     maxPairs: pairs.toString(),
   };
+  // The template, the upload and the approval may each have waited for a block: the head is read again
+  // so that a reference that was ahead a moment ago and is past now is not sent. Nothing is saved yet.
+  await refuseIfPast(ctx, spec);
   const receipt = await send(ctx, "CREATE_MARKET", createRequest(ctx, intent, template, record), {
     beforeBroadcast: async () => {
       intent.attempt = record;
@@ -392,7 +444,28 @@ const intentOf = (draft: QuestionDraft, spec: MarketSpecV02, suggestionId?: stri
 
 /** Creates the item and, only after the chain says the market exists, marks it done and drops its intent. */
 async function finish(ctx: AgentContext, id: string, intent: CreateIntent, done: string[], mark: string) {
-  const outcome = await createFor(ctx, intent);
+  const reported = reportedOf(ctx);
+  // A past or malformed reference does not get better, and an intent with no saved attempt has nothing in
+  // flight that a chain read could find: it is not read again until the process restarts. One with a
+  // saved attempt is still read, because its transaction may have landed anyway.
+  if (intent.attempt === undefined && reported.has(id)) return;
+  let outcome: Outcome;
+  try {
+    outcome = await createFor(ctx, intent);
+  } catch (error) {
+    // One frozen past intent must not stop the drafts and suggestions that follow it in this tick.
+    if (!(error instanceof ReferenceRefusedError)) throw error;
+    if (error.code === "HEAD_UNKNOWN") {
+      // Not permanent: the next tick reads the head again.
+      ctx.log("reference_unchecked", { key: intent.key, code: error.code });
+      return;
+    }
+    if (!reported.has(id)) {
+      reported.add(id);
+      ctx.log(error.code === "REFERENCE_INVALID" ? "reference_invalid" : "reference_past", { key: intent.key, code: error.code });
+    }
+    return;
+  }
   if (outcome === "exhausted" || outcome === "waiting") return;
   done.push(mark);
   delete intentsOf(ctx)[id];

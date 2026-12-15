@@ -4,7 +4,7 @@
 // of Task 4, the way `BlinkMarkets` and `BlinkResolution` are wired to the bounty:
 //   - the engine's bound sink is a `SecurityBound` (spec 4.3), and the engine and the bound read ONE `ModelClock`, through the
 //     engine's `clock` option;
-//   - the jurors' attack cost is `attackCostOf` over the stake the `SimpleJurorStakes` holds at the clock's time;
+//   - the jurors' attack cost is `attackCostOf` over the stake the `SimpleJurorStakes` holds at the clock's time and the level-0 quorum;
 //   - the resolution host's `hasStakeOf` is the engine's `hasStake` and its `boundSharesOf` is the bound's `boundSharesOf`, read at
 //     the call (spec 4.6, rule 12; OQ-14 (b));
 //   - a finalization, wherever it comes from (a proposal nobody challenged, a dispute, a timeout), goes through the checked model's
@@ -29,6 +29,7 @@ import {
   SimpleJurorStakes,
   SimpleResolutionHost,
   StylisedResolution,
+  P2_ALPHA_1_TIMEOUT_RULES,
   TODAYS_RESOLUTION,
   attackCostOf,
   guardLedger,
@@ -135,14 +136,15 @@ export class SecurityWorld {
 
   constructor(readonly config: SecurityConfig) {
     this.params = config.params ?? Q13_PARAMS;
-    this.resolutionParams = { ...TODAYS_RESOLUTION, ...(config.resolution ?? {}) };
+    // The Q13 rows were measured on generation p2-alpha-1's timeout rules; they are re-judged on the new rules in a later pass.
+    this.resolutionParams = { ...TODAYS_RESOLUTION, ...P2_ALPHA_1_TIMEOUT_RULES, ...(config.resolution ?? {}) };
     for (const [i, stake] of config.stakes.entries()) this.stakes.setStake(jurorAccount(i), stake, 0n);
     if (config.fundedJurors === true)
       for (const i of config.stakes.keys()) {
         this.ledger.mint(jurorAccount(i), FUNDS);
         this.env.forecasters.add(jurorAccount(i));
       }
-    this.bound = new SecurityBound<bigint>(this.algebra, config.bound ?? BOUND_PARAMS, this.vault, () => attackCostOf(this.stakes.totalStakeAt(this.clock.now()), config.tokenPrice), this.clock.now);
+    this.bound = new SecurityBound<bigint>(this.algebra, config.bound ?? BOUND_PARAMS, this.vault, () => this.attackCost(), this.clock.now);
     const guard = guardLedger<bigint>(this.ledger);
     this.engine = new IntegerBounty(this.params, this.env, { ledger: guard.ledger, bound: this.bound, algebra: this.algebra, commitmentFn: packedCommitment, clock: this.clock });
     for (const account of [...Q13_ACCOUNTS.sponsors, ...Q13_ACCOUNTS.forecasters, Q13_ACCOUNTS.bystander]) this.ledger.mint(account, FUNDS);
@@ -158,7 +160,7 @@ export class SecurityWorld {
       // The I-12 reading: the bound's value against the jurors' attack cost, as the contracts check it (the sink's total is not
       // handed over: the checker's I-13 sink comparison counts forecast contributions only, and the bound's ledger holds maxPayout too).
       // The reading is taken for every step, a reverted one too, so its roundings are read inside a discarded scope (I-23).
-      security: () => this.probe(() => ({ value: Rational.of(this.bound.valueAssets()), attackCost: Rational.of(attackCostOf(this.stakes.totalStakeAt(this.clock.now()), config.tokenPrice)), multipleBps: (config.bound ?? BOUND_PARAMS).securityMultipleBps })),
+      security: () => this.probe(() => ({ value: Rational.of(this.bound.valueAssets()), attackCost: Rational.of(this.attackCost()), multipleBps: (config.bound ?? BOUND_PARAMS).securityMultipleBps })),
     });
     this.resolutionLedger = new ShareLedger<bigint>(this.algebra);
     this.host = new SimpleResolutionHost({
@@ -169,9 +171,9 @@ export class SecurityWorld {
     this.resolution = new StylisedResolution(this.resolutionParams, this.host, this.stakes, this.resolutionLedger, { resolutionAccount: this.resolutionAccount, jurorsAccount: this.jurorsAccount });
   }
 
-  /** The juror-token stake the jurors hold now, and the attack cost it gives (`attackCostOf`). */
+  /** The juror-token stake the jurors hold now, and the attack cost it gives (`attackCostOf`, over the level-0 quorum). */
   attackCost(): bigint {
-    return attackCostOf(this.stakes.totalStakeAt(this.clock.now()), this.config.tokenPrice);
+    return attackCostOf(this.stakes.totalStakeAt(this.clock.now()), this.config.tokenPrice, this.resolutionParams.quorumBps[0]!);
   }
 
   /**
@@ -283,7 +285,7 @@ export function jurorsForHalf(stakes: readonly bigint[]): number {
 // The resolution rounds (T-45, T-46, T-29)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The two rule sets of the resolution attacks (plan section 3): today's rules, and OQ-29 (e). */
+/** The two rule sets of the resolution attacks (plan section 3): the p2-alpha-1 timeout rules, and OQ-29 (e) on top of them. */
 export type RuleSet = "today" | "oq29e";
 export const RULE_SETS: readonly RuleSet[] = ["today", "oq29e"];
 
@@ -384,7 +386,7 @@ export function concludeDispute(world: SecurityWorld, marketId: bigint, disputeI
   const at = world.termsOf(marketId).hardDeadline;
   world.at(at);
   const timedOut = world.resolution.finalizeTimeout({ marketId, now: at });
-  return { outcome: "INVALID", forfeited: timedOut.forfeited, at };
+  return { outcome: timedOut.outcome, forfeited: timedOut.forfeited, at };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

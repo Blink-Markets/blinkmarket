@@ -161,7 +161,7 @@ Truthfulness rules for the video copy. A test enforces them on the script data, 
 
 ### 4.3 Sound
 
-All of these were decided by the user ("你的想法都採用", 2026-10-31).
+All of these were decided by the user ("你的想法都採用", "adopt all of your ideas", 2026-10-31).
 
 - **Music.**
   - **The track.** A royalty-free track whose licence allows commercial use without attribution, for example under the Pixabay Content License. It should be about 120 BPM, light and playful (plucked or marimba-like over a soft beat), and at least 60 s long.

@@ -9,14 +9,14 @@ export const routes = [
     "path": "/v1/auth/wallet-challenges",
     "module": "identity",
     "access": "public",
-    "summary": "建立 wallet 證明挑戰"
+    "summary": "Create a wallet proof challenge"
   },
   {
     "method": "POST",
     "path": "/v1/auth/wallet-verifications",
     "module": "identity",
     "access": "public",
-    "summary": "驗證 wallet 並簽發或撤銷 API key"
+    "summary": "Verify a wallet and issue or revoke an API key"
   },
   {
     "method": "GET",
@@ -247,20 +247,20 @@ export const routes = [
     "path": "/v1/transactions/:txHash",
     "module": "chain",
     "access": "public",
-    "summary": "Canonical receipt 狀態"
+    "summary": "Canonical receipt status"
   },
   {
     "method": "GET",
     "path": "/v1/accounts/:address/positions",
     "module": "chain",
     "access": "public",
-    "summary": "持倉 projection"
+    "summary": "Positions projection"
   },
   {
     "method": "GET",
     "path": "/v1/metrics",
     "module": "analytics",
     "access": "public",
-    "summary": "分模式品質與使用統計"
+    "summary": "Per-mode quality and usage statistics"
   }
 ] as const satisfies readonly {method: "GET" | "POST"; path: string; module: ModuleId; access: string; summary: string}[];

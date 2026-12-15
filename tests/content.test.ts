@@ -4,9 +4,10 @@ import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keccak256 } from "viem";
-import { apiContracts } from "../packages/schemas/src/index.js";
+import { apiContracts, parseMarketSpec } from "../packages/schemas/src/index.js";
 import {
   PUBLIC_ORIGIN,
+  addresses,
   offchainFixture,
   marketFor,
 } from "./helpers/offchain-fixture.js";
@@ -239,6 +240,8 @@ test("spec with suggestionId links", async () => {
       sourceUrls: [],
     });
     const bytes = Buffer.from(JSON.stringify(spec(id)));
+    // Only a creator who claimed the suggestion can attach a spec to it.
+    assert.equal(await f.suggestions.claim(id, addresses.creator), true);
     const up = await f.upload(f.agents.creator, bytes);
     assert.equal(up.statusCode, 201, up.body);
     const links = async () =>
@@ -280,6 +283,50 @@ test("spec with suggestionId links", async () => {
     const shown = await f.app.inject("/v1/suggestions/" + id);
     assert.equal(shown.json().status, "MARKET_CREATED");
     assert.deepEqual(shown.json().specHashes, [up.json().hash]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a spec links only from an application/json upload by a creator who claimed the suggestion", async () => {
+  const f = await offchainFixture();
+  try {
+    const id = randomUUID();
+    await f.suggestions.add({
+      id,
+      text: "Will it rain in Taipei on 2026-12-01?",
+      sourceUrls: [],
+    });
+    const links = async () =>
+      Number(
+        (
+          await f.t.db.query<{ n: string }>(
+            "SELECT count(*) AS n FROM suggestions.spec_links",
+          )
+        ).rows[0]!.n,
+      );
+    const bytes = Buffer.from(JSON.stringify(spec(id)));
+    // No claim by the uploader: the bytes are stored and served, but not linked.
+    const unclaimed = await f.upload(f.agents.creator, bytes);
+    assert.equal(unclaimed.statusCode, 201, unclaimed.body);
+    assert.equal(await links(), 0);
+    // A claim by someone else does not help the uploader.
+    assert.equal(await f.suggestions.claim(id, addresses.forecaster), true);
+    await f.upload(f.agents.creator, bytes);
+    assert.equal(await links(), 0);
+    // A claimed suggestion, but bytes archived as text (a fetched page): no link, still stored.
+    assert.equal(await f.suggestions.claim(id, addresses.creator), true);
+    for (const type of ["text/plain", "text/html", "text/csv"]) {
+      const page = await f.upload(f.agents.creator, bytes, type);
+      assert.equal(page.statusCode, 201, page.body);
+    }
+    assert.equal(await links(), 0);
+    const served = await f.app.inject("/v1/content/" + keccak256(bytes));
+    assert.equal(served.statusCode, 200);
+    // The same bytes as application/json by the claimer: linked.
+    const json = await f.upload(f.agents.creator, bytes, "application/json");
+    assert.equal(json.statusCode, 201, json.body);
+    assert.equal(await links(), 1);
   } finally {
     await f.close();
   }
@@ -363,6 +410,36 @@ test("security headers are on every content response, errors included", async ()
       assert.equal(res.headers["content-security-policy"], "sandbox");
       assert.equal(res.headers["cache-control"], "no-store");
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test("POST /v1/content accepts a spec with a future reference", async () => {
+  const f = await offchainFixture();
+  try {
+    const reference = { block: "999999999999", time: 4_000_000_000 };
+    const bytes = Buffer.from(JSON.stringify({ ...spec(), reference }));
+    const up = await f.upload(f.agents.creator, bytes);
+    assert.equal(up.statusCode, 201, up.body);
+    const parsed = parseMarketSpec(bytes);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) assert.deepEqual(parsed.spec.reference, reference);
+  } finally {
+    await f.close();
+  }
+});
+
+test("POST /v1/content accepts a spec with a past reference", async () => {
+  const f = await offchainFixture();
+  try {
+    const reference = { block: "1", time: 1 };
+    const bytes = Buffer.from(JSON.stringify({ ...spec(), reference }));
+    const up = await f.upload(f.agents.creator, bytes);
+    assert.equal(up.statusCode, 201, up.body);
+    const parsed = parseMarketSpec(bytes);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) assert.deepEqual(parsed.spec.reference, reference);
   } finally {
     await f.close();
   }

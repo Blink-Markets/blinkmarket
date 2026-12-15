@@ -152,7 +152,8 @@ contract ProtocolHandler is ProtocolScenario {
         (IBlinkResolution.Dispute memory d, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         if (r.settled) {
             if (token.clock() < r.appealEnd && action % 3 == 0 && d.appealRound + 1 < p.maxRounds
-                && uint256(token.clock()) + p.commitSeconds + p.revealSeconds < markets.getMarket(id).hardDeadline) {
+                && uint256(token.clock()) + p.commitSeconds + p.revealSeconds + p.appealSeconds
+                    < markets.getMarket(id).hardDeadline) {
                 bool challengerWon = r.leadingChoice == 1;
                 address appellant = challengerWon ? (creationDispute[id] ? creator : proposer) : challenger;
                 vm.prank(appellant); resolution.appeal(dispute); ++appeals;
@@ -169,8 +170,10 @@ contract ProtocolHandler is ProtocolScenario {
         } else if (token.clock() < r.commitEnd) {
             address who = action % 2 == 0 ? j1 : j2;
             if (!committed[dispute][d.currentRound][who]
+                && r.revealEnd <= markets.getMarket(id).hardDeadline
                 && jurors.stakeAt(who, r.snapshotAt) != 0 && jurors.slashableStake(who) != 0
-                && registry.creditOf(who, Role.JUROR) >= r.creditThreshold) {
+                && registry.creditOf(who, Role.JUROR) >= r.creditThreshold
+                && (r.creditThreshold == 0 || jurors.eligibleAt(who, r.level, r.snapshotAt))) {
                 uint8 choice = (action / 2) % 2;
                 _commit(dispute, who, choice);
                 committed[dispute][d.currentRound][who] = true;
@@ -255,6 +258,34 @@ contract ProtocolHandler is ProtocolScenario {
         require(busd.balanceOf(address(jurors)) >= jurors.rewardsOwed(), "juror rewards insolvent");
     }
 
+    // The per-level eligible stake counts every juror whose credit now meets the level's threshold (a bit is set whenever a
+    // gain, a loss or an import pushes it), and can count more only where credit decayed since the last sync; it is never
+    // above all stake. Whatever sequence of stakes, exits, slashes, credit changes and time produced it.
+    function assertEligibleStake() external view {
+        for (uint8 level = 1; level < 4; ++level) {
+            uint256 sum;
+            if (jurors.eligibleAt(j1, level, token.clock())) sum += jurors.stakeAt(j1, token.clock());
+            if (jurors.eligibleAt(j2, level, token.clock())) sum += jurors.stakeAt(j2, token.clock());
+            require(jurors.eligibleStakeAt(level, token.clock()) >= sum, "eligible stake below the exactly eligible stake");
+            require(jurors.eligibleStakeAt(level, token.clock()) <= jurors.totalStaked(), "eligible stake above all stake");
+        }
+    }
+
+    // Admission is exact: a juror is eligible at a timepoint exactly when the registry's credit, decayed to it, meets the
+    // level's threshold. At the present that is `creditOf`; the credit record's history makes it so at every timepoint.
+    function assertEligibilityIsTheLiveCredit() external view {
+        for (uint8 level = 1; level < 4; ++level) {
+            require(
+                jurors.eligibleAt(j1, level, token.clock()) == (registry.creditOf(j1, Role.JUROR) >= p.roundCreditThreshold[level]),
+                "j1 eligibility differs from its credit"
+            );
+            require(
+                jurors.eligibleAt(j2, level, token.clock()) == (registry.creditOf(j2, Role.JUROR) >= p.roundCreditThreshold[level]),
+                "j2 eligibility differs from its credit"
+            );
+        }
+    }
+
     function assertDeadline() external view {
         for (uint256 id = 1; id <= count; ++id) {
             IBlinkMarkets.Market memory m = markets.getMarket(id);
@@ -318,6 +349,8 @@ contract ProtocolInvariantTest {
     function invariant_protocolSolvency() public view { handler.assertSolvency(); }
     function invariant_securityBound() public view { require(!handler.securityViolation(), "unsafe successful operation"); }
     function invariant_noInvalidBeforeHardDeadline() public view { handler.assertDeadline(); }
+    function invariant_eligibleStakeCoversTheEligibleJurors() public view { handler.assertEligibleStake(); }
+    function invariant_eligibilityIsTheLiveCredit() public view { handler.assertEligibilityIsTheLiveCredit(); }
     function afterInvariant() public { handler.finish(); }
 
     function test_handlerReachesAppealAndRedemption() public {

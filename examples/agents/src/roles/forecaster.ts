@@ -13,6 +13,9 @@
 // anything is uploaded, so a restart resends identical bytes, and the record of the last answer
 // (`prior`) changes only in the same state save that commits the new fingerprints after a
 // successful submit. A snapshot file is flushed to the disk before the state that names it.
+// One intent that is not kept is saved per market (`intent`). When it may already be held by the platform and its
+// window is final for this agent (a final refusal after the first submit), it moves to `kept`, by
+// window id, where it only waits for the window to close; the next window then gets its own intent.
 import { mkdir, readFile, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { BlinkApiError, forecastTypedData, noteBelongsTo, parseForecastNote } from "@blink/client";
@@ -20,8 +23,8 @@ import { keccak256, type Hex } from "viem";
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import type { MarketView, SourceChange } from "../lib/model.ts";
-import { buildNote, newSalt, snapshotRefusal, type NoteItem } from "../lib/note.ts";
-import { writeFileDurably, type WatchRecord } from "../lib/state.ts";
+import { baseType, buildNote, newSalt, snapshotRefusal, snapshotUploadType, type NoteItem } from "../lib/note.ts";
+import { writeFileDurably, type ForecastIntent, type WatchRecord } from "../lib/state.ts";
 import { MAX_URL_BYTES, jsonBytes } from "../lib/fetcher.ts";
 import { checkSources, decideUpdate, watchableUrl, type SourceCheck } from "../lib/watch.ts";
 
@@ -157,13 +160,42 @@ async function removeUnneeded(ctx: AgentContext, hashes: Iterable<string>) {
   for (const hash of new Set(hashes)) if (!needed.has(hash.toLowerCase())) await rm(snapshotPath(ctx, hash), { force: true });
 }
 
-/** Forgets the intent of a record with its pending snapshots (and their files); one state save. */
-async function dropIntent(ctx: AgentContext, marketId: string, rec: WatchRecord, reason: string) {
+/** Takes an intent out of the record, from the per-market slot or from the kept list. */
+function removeIntent(rec: WatchRecord, intent: ForecastIntent) {
+  if (rec.intent === intent) delete rec.intent;
+  if (rec.kept?.[intent.windowId] === intent) {
+    delete rec.kept[intent.windowId];
+    if (Object.keys(rec.kept).length === 0) delete rec.kept;
+  }
+}
+
+/** Puts an intent that only waits for its window to close into the kept list, which frees the per-market slot. */
+function keepForSettlement(rec: WatchRecord, intent: ForecastIntent) {
+  rec.kept = { ...rec.kept, [intent.windowId]: intent };
+  if (rec.intent === intent) delete rec.intent;
+}
+
+/**
+ * A state file of the earlier version holds such an intent in the per-market slot: it was sent and its
+ * window is marked as submitted (an intent that was sent and answered is deleted in the same save, so
+ * what is left is one a final refusal kept). It is moved to the kept list; one state save.
+ */
+async function migrateKeptIntent(ctx: AgentContext, rec: WatchRecord) {
   const intent = rec.intent;
+  if (!intent?.sent || !actedOn(ctx, SUBMITTED).includes(intent.windowId)) return;
+  keepForSettlement(rec, intent);
+  await ctx.state.save();
+}
+
+/**
+ * Forgets an intent of a record (by default the one in its slot) with its pending snapshots (and their
+ * files); one state save.
+ */
+async function dropIntent(ctx: AgentContext, marketId: string, rec: WatchRecord, reason: string, intent: ForecastIntent | undefined = rec.intent) {
   if (!intent) return;
   const dropped = (rec.pendingSnapshots ?? []).filter((s) => s.windowId === intent.windowId);
   const left = (rec.pendingSnapshots ?? []).filter((s) => s.windowId !== intent.windowId);
-  delete rec.intent;
+  removeIntent(rec, intent);
   if (left.length > 0) rec.pendingSnapshots = left;
   else delete rec.pendingSnapshots;
   await ctx.state.save();
@@ -187,25 +219,33 @@ async function answersOf(ctx: AgentContext, marketId: string, windowId: string) 
  * An intent whose window has closed cannot be resubmitted. If the agent's own answer in that window
  * is the intent's (same note), the intent becomes `prior`; the new fingerprints stay uncommitted, so
  * the next window sees the same change again. Otherwise the intent is dropped with its snapshots.
+ * A later window may have been answered since the intent was kept (it was not blocked by it): a
+ * `prior` of a later window (by `scheduledAt`) stays as it is, and only moves its
+ * `analysedAt` forward when the settled one was an analysis made later.
  */
-async function settleIntent(ctx: AgentContext, marketId: string, rec: WatchRecord) {
-  const intent = rec.intent!;
+async function settleIntent(ctx: AgentContext, marketId: string, rec: WatchRecord, intent: ForecastIntent) {
   const bytes = new TextEncoder().encode(intent.noteBytes);
   const note = parseForecastNote(bytes);
-  if (!note.ok) return dropIntent(ctx, marketId, rec, "INTENT_UNREADABLE");
+  if (!note.ok) return dropIntent(ctx, marketId, rec, "INTENT_UNREADABLE", intent);
   const contentHash = keccak256(bytes);
   const own = (await answersOf(ctx, marketId, intent.windowId)).find(
     (a) => a.forecaster.toLowerCase() === ctx.account.address.toLowerCase() && a.withdrawnAt === null && a.contentHash === contentHash,
   );
-  if (!own) return dropIntent(ctx, marketId, rec, "NOT_ANSWERED");
-  rec.prior = {
-    digest: own.digest as Hex,
-    windowId: intent.windowId,
-    analysedAt: intent.kind === "analysis" ? note.note.checkedAt : (rec.prior?.analysedAt ?? note.note.checkedAt),
-    answeredAt: own.receivedAt,
-    probabilityBps: intent.probabilityBps,
-  };
-  delete rec.intent;
+  if (!own) return dropIntent(ctx, marketId, rec, "NOT_ANSWERED", intent);
+  // Which answer is newer is read from the windows' schedules, which are the platform's, never from a
+  // local time of the earlier submit. A `prior` without a schedule predates the kept list: the settled answer is newer.
+  if (rec.prior && rec.prior.windowId !== intent.windowId && rec.prior.scheduledAt !== undefined && rec.prior.scheduledAt > note.note.scheduledAt) {
+    if (intent.kind === "analysis" && note.note.checkedAt > rec.prior.analysedAt) rec.prior.analysedAt = note.note.checkedAt;
+  } else
+    rec.prior = {
+      digest: own.digest as Hex,
+      windowId: intent.windowId,
+      analysedAt: intent.kind === "analysis" ? note.note.checkedAt : (rec.prior?.analysedAt ?? note.note.checkedAt),
+      answeredAt: own.receivedAt,
+      scheduledAt: note.note.scheduledAt,
+      probabilityBps: intent.probabilityBps,
+    };
+  removeIntent(rec, intent);
   const submitted = actedOn(ctx, SUBMITTED);
   if (!submitted.includes(intent.windowId)) submitted.push(intent.windowId);
   await ctx.state.save();
@@ -474,10 +514,16 @@ export function createForecaster(options: ForecasterOptions = {}): RoleTick {
   ) {
     const rec = watchOf(ctx)[marketId];
     if (!rec) return;
+    await migrateKeptIntent(ctx, rec);
     if (rec.intent) {
       const window = await windowState(ctx, rec.intent.windowId, windowOf);
       if ("gone" in window) await dropIntent(ctx, marketId, rec, window.gone);
-      else if (window.status === "CLOSED") await settleIntent(ctx, marketId, rec);
+      else if (window.status === "CLOSED") await settleIntent(ctx, marketId, rec, rec.intent);
+    }
+    for (const intent of Object.values(rec.kept ?? {})) {
+      const window = await windowState(ctx, intent.windowId, windowOf);
+      if ("gone" in window) await dropIntent(ctx, marketId, rec, window.gone, intent);
+      else if (window.status === "CLOSED") await settleIntent(ctx, marketId, rec, intent);
     }
     if (rec.pendingSnapshots?.length && !budget.exhausted) await uploadSnapshots(ctx, marketId, rec, windowOf, budget);
   }
@@ -592,7 +638,9 @@ export function createForecaster(options: ForecasterOptions = {}): RoleTick {
       submitted.push(window.windowId);
       L.memos.delete(keyOf(marketId, window.windowId));
       if (wasSent) {
-        // The platform may hold this very answer: the intent stays, and settles once the window has closed.
+        // The platform may hold this very answer: the intent is kept apart (the next window of the market is not
+        // blocked by it), and settles once its window has closed.
+        keepForSettlement(rec, intent);
         await ctx.state.save();
         return;
       }
@@ -614,6 +662,7 @@ export function createForecaster(options: ForecasterOptions = {}): RoleTick {
       windowId: window.windowId,
       analysedAt: intent.kind === "analysis" ? note.note.checkedAt : (rec.prior?.analysedAt ?? note.note.checkedAt),
       answeredAt: nowSeconds(),
+      scheduledAt: window.scheduledAt,
       probabilityBps: intent.probabilityBps,
     };
     delete rec.intent;
@@ -630,11 +679,15 @@ export function createForecaster(options: ForecasterOptions = {}): RoleTick {
       let snapshot: Hex | null = null;
       if (item.status === "CHANGED" && item.raw) {
         const mediaType = item.mediaType ?? "application/octet-stream";
+        const uploadType = snapshotUploadType(mediaType);
         const refusal = snapshotRefusal(mediaType, item.raw.length);
-        if (refusal) ctx.log("snapshot_skipped", { marketId, windowId, reason: refusal, mediaType, size: item.raw.length });
-        else {
+        if (refusal || uploadType === null) {
+          ctx.log("snapshot_skipped", { marketId, windowId, reason: refusal ?? "MEDIA_TYPE", mediaType, size: item.raw.length });
+        } else {
           snapshot = keccak256(item.raw);
-          snapshots.push({ hash: snapshot, mediaType, bytes: item.raw });
+          // A feed is archived as text/plain (its bytes unchanged); the pending snapshot records what is uploaded.
+          if (uploadType !== baseType(mediaType)) ctx.log("snapshot_archived_as", { marketId, windowId, mediaType, uploadType });
+          snapshots.push({ hash: snapshot, mediaType: uploadType, bytes: item.raw });
         }
       }
       items.push({
@@ -665,7 +718,7 @@ export function createForecaster(options: ForecasterOptions = {}): RoleTick {
     const rec = ensureRecord(ctx, marketId);
     const key = keyOf(marketId, window.windowId);
     let memo = L.memos.get(key);
-    // One intent is saved per market: another window's is resumed or settled first, never overwritten.
+    // The slot holds only an intent that is not kept: another window's is resumed first, never overwritten. A kept intent has its own list.
     if (rec.intent && rec.intent.windowId !== window.windowId) return "done";
     // Resending a saved answer is work too, and counts against the tick's budget like a fresh check.
     if (rec.intent && !spend()) return "blocked";
@@ -889,6 +942,7 @@ export function createForecaster(options: ForecasterOptions = {}): RoleTick {
     const waited = new Set<string>();
     for (const rec of Object.values(watchOf(ctx))) {
       if (rec.intent) waited.add(rec.intent.windowId);
+      for (const windowId of Object.keys(rec.kept ?? {})) waited.add(windowId);
       for (const snap of rec.pendingSnapshots ?? []) waited.add(snap.windowId);
     }
     for (const id of [...L.windowInfo.keys()]) if (!waited.has(id)) L.windowInfo.delete(id);
@@ -904,7 +958,7 @@ export function createForecaster(options: ForecasterOptions = {}): RoleTick {
       let tried = 0;
       // A market whose windows could not be read goes to the back, so that failing ones never starve the rest.
       const candidates = Object.entries(watchOf(ctx))
-        .filter(([id, rec]) => !openIds.has(id) && !rec.intent && !rec.pendingSnapshots?.length)
+        .filter(([id, rec]) => !openIds.has(id) && !rec.intent && Object.keys(rec.kept ?? {}).length === 0 && !rec.pendingSnapshots?.length)
         .sort(([a], [b]) => (L.pruneFailedAt.get(a) ?? 0) - (L.pruneFailedAt.get(b) ?? 0));
       try {
         for (const [id] of candidates) {

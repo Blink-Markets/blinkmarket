@@ -17,7 +17,7 @@ type Platform = "X" | "Farcaster" | "GitHub";
 
 type Member = {
   name: string;
-  email: string;
+  email?: string;
   image: string;
   imageWidth: number;
   imageHeight: number;
@@ -45,7 +45,7 @@ const members: Member[] = [
   },
   {
     name: "Shamshuddin Shaik",
-    email: "shamshuddinshaik006@gmail.com",
+    email: "dedsecshamshu@proton.me",
     image: "/team/shamshuddin-shaik.jpg",
     imageWidth: 800,
     imageHeight: 800,
@@ -70,7 +70,6 @@ const members: Member[] = [
   },
   {
     name: "Masa",
-    email: "masaun@protonmail.com",
     image: "/team/masa.jpg",
     imageWidth: 800,
     imageHeight: 800,
@@ -139,14 +138,16 @@ export default function TeamPage() {
             <div className={styles.details}>
               <h2 className={styles.name}>{member.name}</h2>
               <div className={styles.links}>
-                <a className={styles.contactLink} href={`mailto:${member.email}`}>
-                  <MailIcon />
-                  <span>
-                    {member.email.split("@")[0]}@
-                    <wbr />
-                    {member.email.split("@")[1]}
-                  </span>
-                </a>
+                {member.email ? (
+                  <a className={styles.contactLink} href={`mailto:${member.email}`}>
+                    <MailIcon />
+                    <span>
+                      {member.email.split("@")[0]}@
+                      <wbr />
+                      {member.email.split("@")[1]}
+                    </span>
+                  </a>
+                ) : null}
                 <a
                   className={styles.contactLink}
                   href={member.social.href}

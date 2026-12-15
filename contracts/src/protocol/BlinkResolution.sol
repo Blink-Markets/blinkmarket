@@ -107,6 +107,8 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
     mapping(uint256 => mapping(uint8 => Pool)) internal _pools;
     mapping(uint256 => Bond[]) internal _bonds;
     mapping(uint256 => mapping(address => bool)) internal _appellants;
+    // The latest round of a dispute that settled with a leading choice, as its index + 1; 0 while none has.
+    mapping(uint256 => uint256) internal _decidedRound;
     uint256 internal _nextDisputeId = 1;
 
     constructor(GenerationAddresses memory a) {
@@ -192,11 +194,12 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             _bonds[disputeId].push(Bond(markets.getMarket(id).creator, 0, Role.CREATOR, false, false));
         }
         _bonds[disputeId].push(Bond(msg.sender, bond, Role.CHALLENGER, true, true));
-        _startRound(disputeId, p);
+        bool gateLifted = _startRound(disputeId, p);
         _marketDispute[id] = disputeId;
         registry.lockRole(msg.sender, Role.CHALLENGER);
         collateral.safeTransferFrom(msg.sender, address(this), bond);
         emit DisputeOpened(disputeId, id, msg.sender, kind, bond, ground, evidenceHash);
+        if (gateLifted) emit CreditGateLifted(disputeId, 0, 0);
     }
 
     function finalizeUnchallenged(uint256 id) external nonReentrant {
@@ -212,38 +215,61 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         emit UnchallengedFinalized(id, proposal.proposer, proposal.outcome, bond);
     }
 
+    /// @dev From the hard deadline anyone can end the market. An open dispute with a decided round ends on that
+    /// round's choice: an appeal still open at the deadline does not undo the result it appealed against. Its bond
+    /// is forfeited with the losing side, unless its rounds restarted: then it was never judged and its bond is
+    /// returned. Every other unfinished market ends INVALID.
     function finalizeTimeout(uint256 id) external nonReentrant {
         IBlinkMarkets.Market memory m = markets.getMarket(id);
         if (m.state == MarketState.FINAL || m.state == MarketState.CANCELLED) revert InvalidState();
         if (block.timestamp < m.hardDeadline) revert DeadlineViolation();
         uint256 returnedBond;
-        uint256 forfeited;
         uint256 disputeId = _marketDispute[id];
         if (disputeId != 0 && !_disputes[disputeId].settled) {
-            Dispute storage d = _disputes[disputeId];
-            d.settled = true;
-            d.timedOut = true;
-            d.bond = 0;
-            _proposals[id].bond = 0;
-            Bond[] storage bonds = _bonds[disputeId];
-            // At most two initial sides plus maxRounds - 1 appellants (maxRounds <= 4).
-            for (uint256 i; i < bonds.length; ++i) {
-                Bond storage b = bonds[i];
-                if (b.locked) registry.unlockRole(b.poster, b.role);
-                uint256 amount = b.amount;
-                b.amount = 0;
-                if (b.challengerSide) forfeited += amount;
-                else {
-                    returnedBond += amount;
-                    collateral.safeTransfer(b.poster, amount);
-                }
+            uint256 decided = _decidedRound[disputeId];
+            if (decided == 0) {
+                returnedBond = _returnDisputeBonds(disputeId);
+            } else {
+                // `decided` is an index + 1: a current round beyond it means a round of the latest appeal restarted.
+                if (_disputes[disputeId].currentRound > decided) returnedBond = _returnLatestAppealBond(disputeId);
+                if (!_finalizeDecided(disputeId, _rounds[disputeId][decided - 1].leadingChoice)) return;
             }
-            _notifyJurors(forfeited);
+            // A rejected creation challenge reopens the market with no time left, so it ends INVALID below.
         } else if (_proposals[id].proposer != address(0)) {
             returnedBond = _returnProposalBond(id);
         }
         markets.finalize(id, Outcome.INVALID);
-        emit TimeoutFinalized(id, returnedBond, forfeited);
+        // forfeitedBonds is kept for the event ABI and is always zero.
+        emit TimeoutFinalized(id, returnedBond, 0);
+    }
+
+    /// @dev No round decided the dispute, so no side was judged and every bond is returned.
+    function _returnDisputeBonds(uint256 disputeId) internal returns (uint256 returned) {
+        Dispute storage d = _disputes[disputeId];
+        d.settled = true;
+        d.timedOut = true;
+        d.bond = 0;
+        _proposals[d.marketId].bond = 0;
+        Bond[] storage bonds = _bonds[disputeId];
+        // At most two initial sides plus maxRounds - 1 appellants (maxRounds <= 4).
+        for (uint256 i; i < bonds.length; ++i) {
+            Bond storage b = bonds[i];
+            if (b.locked) registry.unlockRole(b.poster, b.role);
+            uint256 amount = b.amount;
+            b.amount = 0;
+            returned += amount;
+            collateral.safeTransfer(b.poster, amount);
+        }
+    }
+
+    /// @dev Removed before the decided round settles the other bonds, so its poster is not judged on it.
+    function _returnLatestAppealBond(uint256 disputeId) internal returns (uint256 amount) {
+        Bond[] storage bonds = _bonds[disputeId];
+        Bond memory b = bonds[bonds.length - 1];
+        bonds.pop();
+        registry.unlockRole(b.poster, b.role);
+        amount = b.amount;
+        collateral.safeTransfer(b.poster, amount);
     }
 
     function _returnProposalBond(uint256 id) internal returns (uint256 bond) {
@@ -262,7 +288,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         return _proposals[id].outcome;
     }
 
-    function _startRound(uint256 disputeId, Params memory p) internal {
+    /// @return gateLifted whether the R-1 fallback dropped the round's credit gate; the caller emits `CreditGateLifted`
+    /// after the event that creates the round, so an indexer has the round when it folds the event.
+    function _startRound(uint256 disputeId, Params memory p) internal returns (bool gateLifted) {
         Dispute storage d = _disputes[disputeId];
         Round storage r = _rounds[disputeId][d.currentRound];
         r.snapshotAt = uint64(block.timestamp - 1);
@@ -270,7 +298,18 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         r.revealEnd = r.commitEnd + p.revealSeconds;
         r.appealEnd = r.revealEnd + p.appealSeconds;
         r.level = d.appealRound;
-        r.creditThreshold = markets.finalizedCount() >= p.phaseInFinalizedMarkets ? p.roundCreditThreshold[r.level] : 0;
+        uint32 threshold = markets.finalizedCount() >= p.phaseInFinalizedMarkets ? p.roundCreditThreshold[r.level] : 0;
+        // The snapshot is a second before this block, so the stake it reads is final. Committed weight cannot exceed the
+        // eligible stake: when that is below the level-0 quorum of all the stake, a credited round could never decide, so
+        // it runs without the gate instead (O-25).
+        if (
+            threshold != 0
+                && jurors.eligibleStakeAt(r.level, r.snapshotAt) * BPS < jurors.totalStakeAt(r.snapshotAt) * p.quorumBps[0]
+        ) {
+            threshold = 0;
+            gateLifted = true;
+        }
+        r.creditThreshold = threshold;
     }
 
     function _activeDispute(uint256 disputeId) internal view returns (Dispute storage d) {
@@ -284,11 +323,17 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         Round storage r = _rounds[disputeId][d.currentRound];
         if (r.settled || block.timestamp >= r.commitEnd) revert DeadlineViolation();
         IBlinkMarkets.Market memory m = markets.getMarket(d.marketId);
+        // A late restart can open a round that the hard deadline cuts off before its reveal window ends. A juror
+        // must not be slashed for a reveal it had no time to make.
+        if (r.revealEnd > m.hardDeadline) revert DeadlineViolation();
         if (msg.sender == m.creator || msg.sender == _proposals[d.marketId].proposer
             || msg.sender == d.challenger || _appellants[disputeId][msg.sender]) revert ConflictedJuror();
         (uint256 yes, uint256 no) = markets.getPosition(d.marketId, msg.sender);
         if (yes != 0 || no != 0) revert ConflictedJuror();
-        if (registry.creditOf(msg.sender, Role.JUROR) < r.creditThreshold) {
+        // A round with a credit threshold admits the jurors that were eligible at its snapshot, which are the jurors its
+        // quorum counts, and whose credit still meets the threshold now.
+        if (registry.creditOf(msg.sender, Role.JUROR) < r.creditThreshold
+            || (r.creditThreshold != 0 && !jurors.eligibleAt(msg.sender, r.level, r.snapshotAt))) {
             revert InsufficientCredit();
         }
         Vote storage v = _votes[disputeId][d.currentRound][msg.sender];
@@ -332,16 +377,28 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         bool tied = r.revealedWeight[0] == r.revealedWeight[1];
         r.settled = true;
         _pools[disputeId][r.level].pendingLosers += r.committers - r.revealers;
-        if (r.committedWeight < jurors.totalStakeAt(r.snapshotAt) * p.quorumBps[r.level] / BPS
-            || tied) {
+        if (r.committedWeight < _quorum(r, p) || tied) {
             r.restarted = true;
             ++d.currentRound;
-            _startRound(disputeId, p);
+            bool gateLifted = _startRound(disputeId, p);
             emit RoundRestarted(disputeId, d.currentRound, d.appealRound, _rounds[disputeId][d.currentRound].snapshotAt);
+            if (gateLifted) emit CreditGateLifted(disputeId, d.currentRound, d.appealRound);
         } else {
             r.leadingChoice = choice;
+            _decidedRound[disputeId] = d.currentRound + 1;
             emit RoundSettled(disputeId, d.currentRound, d.appealRound, choice, r.appealEnd);
         }
+    }
+
+    /// @dev A round without a credit threshold takes its quorum on all the stake at the snapshot. A round with one admits
+    /// only the jurors eligible at the snapshot, so it takes `quorumBps` of their stake instead, but never less than the
+    /// level-0 quorum of all the stake: no round is decided by less stake than the one that carries a level-0 round.
+    function _quorum(Round storage r, Params memory p) internal view returns (uint256) {
+        uint256 total = jurors.totalStakeAt(r.snapshotAt);
+        if (r.creditThreshold == 0) return total * p.quorumBps[r.level] / BPS;
+        return Math.max(
+            jurors.eligibleStakeAt(r.level, r.snapshotAt) * p.quorumBps[r.level] / BPS, total * p.quorumBps[0] / BPS
+        );
     }
 
     function appeal(uint256 disputeId) external nonReentrant {
@@ -351,7 +408,10 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (block.timestamp >= r.appealEnd) revert DeadlineViolation();
         Params memory p = registry.params();
         if (d.appealRound + 1 >= p.maxRounds) revert NoMoreAppeals();
-        if (block.timestamp + p.commitSeconds + p.revealSeconds >= markets.getMarket(d.marketId).hardDeadline) {
+        // appealSeconds is the margin for settleRound: a new round that cannot be settled before the hard deadline
+        // would leave the appealed result standing and forfeit the appellant's bond.
+        if (block.timestamp + p.commitSeconds + p.revealSeconds + p.appealSeconds
+            >= markets.getMarket(d.marketId).hardDeadline) {
             revert DeadlineViolation();
         }
         bool challengerSide = !_challengerWins(d, r.leadingChoice);
@@ -376,8 +436,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         collateral.safeTransferFrom(msg.sender, address(this), bond);
         ++d.appealRound;
         ++d.currentRound;
-        _startRound(disputeId, p);
+        bool gateLifted = _startRound(disputeId, p);
         emit Appealed(disputeId, d.currentRound, d.appealRound, msg.sender, bond);
+        if (gateLifted) emit CreditGateLifted(disputeId, d.currentRound, d.appealRound);
     }
 
     function _challengerWins(Dispute storage d, uint8 choice) internal view returns (bool) {
@@ -389,20 +450,28 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         Round storage r = _rounds[disputeId][d.currentRound];
         if (!r.settled || r.restarted) revert InvalidState();
         if (block.timestamp < r.appealEnd) revert DeadlineViolation();
+        _finalizeDecided(disputeId, r.leadingChoice);
+    }
+
+    /// @dev Settles the bonds on a decided round's choice and applies it to the market. Returns true when that
+    /// reopened the market (a rejected creation challenge); otherwise the market is now FINAL or CANCELLED.
+    function _finalizeDecided(uint256 disputeId, uint8 choice) internal returns (bool reopened) {
+        Dispute storage d = _disputes[disputeId];
         d.settled = true;
         d.bond = 0;
         _proposals[d.marketId].bond = 0;
-        bool challengerWins = _challengerWins(d, r.leadingChoice);
+        bool challengerWins = _challengerWins(d, choice);
         _settleBonds(disputeId, challengerWins);
         if (d.kind == DisputeKind.RESULT) {
             bountyWinner[d.marketId] = challengerWins ? d.challenger : _proposals[d.marketId].proposer;
-            markets.finalize(d.marketId, Outcome(r.leadingChoice));
+            markets.finalize(d.marketId, Outcome(choice));
         } else {
             markets.resolveCreation(d.marketId, challengerWins, d.challenger);
             // A rejected creation challenge must not block a later result challenge.
             delete _marketDispute[d.marketId];
+            reopened = !challengerWins;
         }
-        emit DisputeFinalized(disputeId, r.leadingChoice);
+        emit DisputeFinalized(disputeId, choice);
     }
 
     function _settleBonds(uint256 disputeId, bool challengerWins) internal {
@@ -462,8 +531,15 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         Dispute storage d = _disputes[disputeId];
         Round storage r = _rounds[disputeId][round];
         Vote storage v = _votes[disputeId][round][juror];
-        if (v.weight == 0 || (!r.settled && !d.timedOut)) revert InvalidState();
-        bool finalRound = d.settled && !d.timedOut && round == d.currentRound;
+        // A settled dispute has an unsettled round only when the hard deadline cut that round off.
+        if (v.weight == 0 || (!r.settled && !d.settled)) revert InvalidState();
+        uint256 decided = _decidedRound[disputeId];
+        // An appeal level with no decided round has no coherent winners to pay a slash to. While the dispute is
+        // open it can still get one, so its votes wait.
+        bool undecidedLevel = decided != 0 && r.level > _rounds[disputeId][decided - 1].level;
+        if (undecidedLevel && !d.settled) revert InvalidState();
+        // The decided round is the final one. After a timeout, later rounds can follow it.
+        bool finalRound = d.settled && !d.timedOut && round + 1 == decided;
         if (v.settled) {
             if (!finalRound || v.creditSettled) revert AlreadySettled();
             _settleCredit(d, r, v, juror);
@@ -472,9 +548,10 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         }
         uint256 slashed;
         uint256 reward;
-        if (!d.timedOut) {
+        if (r.settled && !d.timedOut && !undecidedLevel) {
             Pool storage pool = _pools[disputeId][r.level];
-            uint8 finalChoice = _rounds[disputeId][d.currentRound].leadingChoice;
+            // Read only once the dispute is settled, which implies a decided round.
+            uint8 finalChoice = d.settled ? _rounds[disputeId][decided - 1].leadingChoice : 0;
             if (v.revealed && !r.restarted) {
                 if (!d.settled) revert InvalidState();
                 // Each level has one decisive round; count its incoherent revealers only once the choice is final.
@@ -496,6 +573,14 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
                 reward = Math.mulDiv(pool.tokens, v.weight, r.revealedWeight[finalChoice]);
                 jurors.reward(juror, reward);
             }
+        } else if (!v.revealed) {
+            // The hard deadline came first: either no round decided the dispute, this round was still open, or its
+            // appeal level never decided. A revealed vote is then not judged. A vote committed and never revealed is
+            // slashed to the treasury, because no pool of coherent winners exists for it.
+            Params memory p = registry.params();
+            uint256 before = jurors.slashableStake(juror);
+            jurors.slash(juror, v.weight * p.nonRevealSlashBps / BPS, registry.addresses().treasury);
+            slashed = before - jurors.slashableStake(juror);
         }
         v.settled = true;
         jurors.unlockVote(juror);

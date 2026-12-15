@@ -36,6 +36,8 @@ const UNIT = 1_000_000n;
 const FILLED = "trader.filled";
 const REDEEMED = "trader.redeemed";
 const PASSED = "trader.passed";
+/** Market ids whose cap, on chain, leaves less room than the quantity (`state.acted`). The room never comes back before FINAL. */
+const FULL = "trader.full";
 
 export type TraderOptions = {
   /** Fixes the side; otherwise the model's probability decides (YES from 50%). */
@@ -83,6 +85,31 @@ async function until<T>(
 /** Chain time, never this machine's clock: quotes expire by block timestamp. */
 const chainSeconds = async (ctx: AgentContext) =>
   (await ctx.publicClient.getBlock({ blockTag: "latest" })).timestamp;
+
+/**
+ * True when the market's cap, read from the chain, leaves less room than the quantity: a fill would
+ * revert `CapExceeded`. The API's `mintedPairs` follows the chain with a lag, and two traders can
+ * both read room that only one of them gets, so the chain is the source for this decision.
+ */
+async function lacksRoom(ctx: AgentContext, marketId: string, quantity: string): Promise<boolean> {
+  const market = await ctx.publicClient.readContract({
+    address: ctx.deployment.generation.markets as Hex,
+    abi: agentAbi.markets,
+    functionName: "getMarket",
+    args: [BigInt(marketId)],
+  });
+  return market.totalMintedPairs + BigInt(quantity) > BigInt(market.maxPairs);
+}
+
+/**
+ * Remembers a full market and says so once. Pairs are never burned before FINAL, so the room does
+ * not come back: the market is not quoted again, not even after a restart.
+ */
+async function markFull(ctx: AgentContext, marketId: string, quantity: string) {
+  actedOn(ctx, FULL).push(marketId);
+  await ctx.state.save();
+  ctx.log("market_full", { marketId, quantity });
+}
 
 const consumedNow = (ctx: AgentContext, digest: Hex) =>
   ctx.publicClient.readContract({
@@ -307,19 +334,34 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
   const filled = actedOn(ctx, FILLED);
   const now = Number(await chainSeconds(ctx));
   const passed = actedOn(ctx, PASSED);
+  const full = actedOn(ctx, FULL);
   const page = await client.listMarkets({ state: "OPEN", limit: 100 });
   // The first open market that is not done with, whose spec can be read and that the model has a
-  // view on. Without a view there is no price to hold a quote against, so it is not traded.
+  // view on. Without a view there is no price to hold a quote against, so it is not traded. A
+  // market whose cap leaves less room than the quantity is skipped too: the fill would revert
+  // `CapExceeded`, and pairs are never burned before FINAL, so the room never comes back. The
+  // listing's `mintedPairs` can lag the chain, so a market it shows with room is confirmed on chain.
   let chosen: { marketId: string; probabilityBps: number } | undefined;
   for (const { market: m, spec } of page.items) {
-    if (m.closeAt <= now || filled.includes(m.marketId) || passed.includes(m.marketId)) continue;
+    if (
+      m.closeAt <= now ||
+      filled.includes(m.marketId) ||
+      passed.includes(m.marketId) ||
+      full.includes(m.marketId)
+    )
+      continue;
     if (!spec.ok) continue;
+    if (BigInt(m.mintedPairs) + BigInt(s.quantity) > BigInt(m.maxPairs)) continue;
     const probabilityBps = await ctx.model.probabilityBps({
       marketId: BigInt(m.marketId),
       specHash: m.specHash as Hex,
       spec: spec.spec,
     });
     if (probabilityBps === null) continue;
+    if (await lacksRoom(ctx, m.marketId, s.quantity)) {
+      await markFull(ctx, m.marketId, s.quantity);
+      continue;
+    }
     chosen = { marketId: m.marketId, probabilityBps };
     break;
   }
@@ -336,6 +378,11 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
 
   for (let attempt = 1; ; attempt++) {
     if (attempt > MAX_RFQ_ATTEMPTS) throw new Error("NO_USABLE_QUOTE");
+    // A fill the node refused, or a quote that went stale, can mean another trader took the room.
+    if (attempt > 1 && (await lacksRoom(ctx, marketId, s.quantity))) {
+      await markFull(ctx, marketId, s.quantity);
+      return;
+    }
     let rfq: Awaited<ReturnType<typeof client.createRfq>>;
     try {
       rfq = await client.createRfq({ marketId, side, quantity: s.quantity });

@@ -10,7 +10,8 @@ export interface ContentObject {
 export interface ContentStore {
   /**
    * Stores the bytes at `hash` (the caller computed keccak256(bytes)). Storing the same bytes again
-   * returns the first record. A `suggestionId` that exists is linked to the hash in the same step.
+   * returns the first record. A `suggestionId` that exists is linked to the hash in the same step, but only
+   * when the uploader holds a claim on it; otherwise the bytes are stored and no link is made.
    */
   put(input: {
     hash: string;

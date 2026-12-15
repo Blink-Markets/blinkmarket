@@ -52,6 +52,9 @@ Migrations added by P2:
 | `0032_rfq_relay` | `rfq.requests` and `rfq.quotes`, immutable |
 | `0033_signed_forecasts` | Signed submissions, window roots, `analytics.closed_forecasts`, drops `blink_forecast_admin` and the `evidence` schema |
 | `0034_fees_undistributed_alert` | Widens the alert family list for `fees_undistributed` |
+| `0035_production_clock` | Redefines `blink.now()` as `clock_timestamp()`, so session settings cannot alter the production clock used by sealed forecast views |
+| `0036_canonical_score_outcomes` | Replaces the unique index on `analytics.score_entries` (evaluation versions after `v1`) so it includes the outcome: one score per window, scorer, forecaster, evaluation version and outcome, and corrected outcomes stay append-only |
+| `0037_deadline_alert_families` | Widens the alert family list for `deadline_far` and `round_restarted_near_deadline` |
 
 ## Self-serve identity
 
@@ -146,6 +149,17 @@ The index is stale when the indexed block's timestamp trails the chain head by m
 - The operator tool is not a running process. No platform process holds a deployer or role key.
 
 Automated tests of the tool run on a local Anvil: `tests/anvil/protocol-deploy.test.ts`. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)).
+
+## Release order for a new MarketSpec field
+
+A field added to `MarketSpecV02` (the optional `reference` is the first) is read strictly: the schema rejects a key it does not know, and the market-read responses embed the parsed spec. Ship in this order, and let no creator emit the field before every reader in the first three steps runs the new code:
+
+1. The API (`packages/schemas`, the market read model).
+2. The web app. An old build parses the market list with the strict schema, so one stored spec with the new field makes the whole `/v1/markets` page fail to parse, not just that market.
+3. `@blink/client` and every agent that depends on it. An old SDK fails on the list read (`listMarkets`) and on the market read (`getMarket`) once such a spec is stored, because it parses the embedded spec with its own strict schema, and an old `getMarketSpec` throws on that spec.
+4. Only then the creators (the reference creator and any other) that write the field.
+
+An old API that reads a new spec degrades instead of failing: the market shows without its question (the title falls back to "Market N"). Specs already stored stay stored, so there is no rollback of step 4 that removes them: a reader that is rolled back to an older release after a creator has emitted the field fails on those lists until it is upgraded again.
 
 ## Platform keys cannot exist
 

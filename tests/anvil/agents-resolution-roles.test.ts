@@ -369,7 +369,8 @@ async function openMarket(m: Created) {
 
 /** The proposer agent proposes after close; waits for the index to show it. */
 async function propose(m: Created) {
-  await warpTo(m.closeAt);
+  // A rejected creation challenge moves closeAt later, so read the live schedule rather than the created one.
+  await warpTo(BigInt((await chainMarket(m.marketId)).closeAt));
   await indexed();
   await run(agents.proposer, proposer);
   assert.equal((await chainMarket(m.marketId)).state, STATE.PROPOSED);

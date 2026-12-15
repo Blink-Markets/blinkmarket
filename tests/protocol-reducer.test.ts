@@ -503,7 +503,7 @@ test("a vote has no choice before its reveal and a timeout settles the dispute",
   const timedOut = foldProtocolEvents(
     [
       ...events,
-      at(4000, res("TimeoutFinalized", { id: "1", returnedBond: "5000000", forfeitedBonds: "5000000" })),
+      at(4000, res("TimeoutFinalized", { id: "1", returnedBond: "10000000", forfeitedBonds: "0" })),
       at(4000, event("MarketFinalized", { marketId: "1", outcome: "2" })),
     ],
     alpha,
@@ -512,12 +512,73 @@ test("a vote has no choice before its reveal and a timeout settles the dispute",
   assert.equal(d.settled, true);
   assert.equal(d.timedOut, true);
   assert.equal(d.finalChoice, null);
+  // Every bond is returned at a timeout (forfeitedBonds is always 0), so no bond amount enters the folded state.
+  assert.equal(timedOut.markets.get("1")?.finalOutcome, "INVALID");
   assert.throws(() =>
     foldProtocolEvents([
       ...events,
       res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "1" }),
     ], alpha),
   );
+});
+
+test("a timeout after a decided round projects as a finalized dispute, and its abandoned votes settle", () => {
+  const p = foldProtocolEvents(
+    [
+      ...base(),
+      ...proposed("0").map((e) => at(2100, e)),
+      ...dispute().map((e) => at(2110, e)),
+      at(2120, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
+      at(2150, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "1" })),
+      at(2180, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "2205" })),
+      at(2190, res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000" })),
+      at(2195, res("VoteCommitted", { disputeId: "1", round: "1", juror: a(8), weight: "50" })),
+      at(4000, event("MarketFinalized", { marketId: "1", outcome: "1" })),
+      at(4000, res("DisputeFinalized", { disputeId: "1", choice: "1" })),
+      // The round the deadline cut off: its withheld reveal is slashed to the treasury.
+      at(4010, res("VoteSettled", { disputeId: "1", round: "1", juror: a(8), slash: "5", reward: "0" })),
+    ],
+    alpha,
+  );
+  const d = p.disputes.get("1")!;
+  assert.deepEqual([d.settled, d.timedOut, d.finalChoice, d.currentRound], [true, false, 1, 1]);
+  assert.equal(p.rounds.get("1:1")?.settled, false);
+  assert.equal(p.votes.get(`1:1:${a(8)}`)?.slashed, "5");
+  assert.equal(p.markets.get("1")?.finalOutcome, "NO");
+});
+
+test("a rejected creation challenge finalized at the timeout reopens the market and ends it INVALID", () => {
+  const p = foldProtocolEvents(
+    [
+      created(),
+      event("CreationChallenged", { marketId: "1" }),
+      at(1010, res("DisputeOpened", { disputeId: "1", marketId: "1", challenger: a(6), kind: "0", bond: "5000000", ground: "0", evidenceHash: h(12) })),
+      at(1040, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
+      at(1070, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "0" })),
+      at(1100, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "0", appealEnd: "1125" })),
+      at(4000, event("MarketOpened", { marketId: "1", openAt: "4000" })),
+      at(4000, event("CreationResolved", { marketId: "1", upheld: false, challenger: a(6), bond: "0", jurorCut: "0" })),
+      at(4000, res("DisputeFinalized", { disputeId: "1", choice: "0" })),
+      at(4000, event("MarketFinalized", { marketId: "1", outcome: "2" })),
+      at(4000, res("TimeoutFinalized", { id: "1", returnedBond: "0", forfeitedBonds: "0" })),
+    ],
+    alpha,
+  );
+  const d = p.disputes.get("1")!;
+  assert.deepEqual([d.settled, d.timedOut, d.finalChoice], [true, false, 0]);
+  const m = p.markets.get("1")!;
+  assert.deepEqual([m.state, m.finalOutcome, m.creationChallenged], ["FINAL", "INVALID", false]);
+});
+
+test("CreationResolved(false) opens a market that is still PENDING and leaves a market MarketOpened already opened", () => {
+  const resolved = at(1100, event("CreationResolved", { marketId: "1", upheld: false, challenger: a(6), bond: "0", jurorCut: "0" }));
+  const pending = foldProtocolEvents([created(), event("CreationChallenged", { marketId: "1" }), resolved], alpha);
+  assert.deepEqual([pending.markets.get("1")?.state, pending.markets.get("1")?.creationChallenged], ["OPEN", false]);
+  const opened = foldProtocolEvents(
+    [created(), event("CreationChallenged", { marketId: "1" }), at(1090, event("MarketOpened", { marketId: "1", openAt: "1090" })), resolved],
+    alpha,
+  );
+  assert.equal(opened.markets.get("1")?.state, "OPEN");
 });
 
 test("round credit threshold follows the finalized-market phase-in", () => {
@@ -531,6 +592,82 @@ test("round credit threshold follows the finalized-market phase-in", () => {
     { ...alpha, phaseInFinalizedMarkets: 1, roundCreditThreshold: [3, 5, 10, 20] },
   );
   assert.equal(early.rounds.get("1:0")?.creditThreshold, 0);
+});
+
+// R-1: a credited round whose eligible stake cannot reach the level-0 quorum starts without the gate, and the contract
+// says so with CreditGateLifted, right after the event that created the round.
+test("CreditGateLifted sets the threshold of the round the contract started without its gate", () => {
+  const rules = { ...alpha, phaseInFinalizedMarkets: 0, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
+  const lead = [
+    ...base(),
+    ...proposed("0"),
+    ...dispute().map((e) => at(2110, e)),
+    at(2120, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
+    at(2150, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "1" })),
+    at(2175, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "2265" })),
+  ];
+  const appealed = res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000" });
+  const lifted = res("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "1" });
+  assert.equal(foldProtocolEvents([...lead, at(2250, appealed)], rules).rounds.get("1:1")?.creditThreshold, 5);
+  const p = foldProtocolEvents([...lead, at(2250, appealed), at(2250, lifted)], rules);
+  assert.equal(p.rounds.get("1:1")?.creditThreshold, 0);
+  assert.equal(p.rounds.get("1:0")?.creditThreshold, 3); // an earlier round keeps its own
+  assert.equal(p.rounds.get("1:1")?.level, 1);
+  // the event carries no other projection effect
+  assert.equal(p.disputes.get("1")?.currentRound, 1);
+  assert.equal(p.rounds.get("1:1")?.settled, false);
+});
+
+test("CreditGateLifted follows DisputeOpened and RoundRestarted for the first and a restarted round", () => {
+  const rules = { ...alpha, phaseInFinalizedMarkets: 0, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
+  const opened = foldProtocolEvents(
+    [...base(), ...proposed("0"), ...dispute(), res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" })],
+    rules,
+  );
+  assert.equal(opened.rounds.get("1:0")?.creditThreshold, 0);
+  const restarted = foldProtocolEvents(
+    [
+      ...base(),
+      ...proposed("0"),
+      ...dispute(),
+      at(2175, res("RoundRestarted", { disputeId: "1", round: "1", appealRound: "0", snapshotAt: "2174" })),
+      at(2175, res("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "0" })),
+    ],
+    rules,
+  );
+  assert.equal(restarted.rounds.get("1:0")?.creditThreshold, 3);
+  assert.equal(restarted.rounds.get("1:1")?.creditThreshold, 0);
+});
+
+test("CreditGateLifted that names no live gated round is an invariant break", () => {
+  const rules = { ...alpha, phaseInFinalizedMarkets: 0, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
+  const lead = [...base(), ...proposed("0"), ...dispute()];
+  const lift = (args: ProtocolEvent["args"]) => () =>
+    foldProtocolEvents([...lead, res("CreditGateLifted", args)], rules);
+  assert.throws(lift({ disputeId: "2", round: "0", appealRound: "0" }), /unknown dispute/);
+  assert.throws(lift({ disputeId: "1", round: "1", appealRound: "0" }), /not the current round/);
+  assert.throws(lift({ disputeId: "1", round: "0", appealRound: "1" }), /level/);
+  // a second lift, or one for a round that never had a gate, has nothing to lift
+  assert.throws(
+    () =>
+      foldProtocolEvents(
+        [
+          ...lead,
+          res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" }),
+          res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" }),
+        ],
+        rules,
+      ),
+    /no credit gate/,
+  );
+  assert.throws(
+    () =>
+      foldProtocolEvents([...lead, res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" })], {
+        ...rules,
+        phaseInFinalizedMarkets: 1,
+      }),
+    /no credit gate/,
+  );
 });
 
 // Pool 1001 leaves dust: creator 250, resolution 150 (tip 7), jurors 150, bounty 150, treasury 301.
@@ -692,6 +829,23 @@ test("fee breakdown refuses a keeper tip the parameters do not give", () => {
       ),
     /keeper tip/,
   );
+});
+
+test("an EligibilityChanged event has no projection effect", () => {
+  const events = [
+    at(1000, jur("Staked", { juror: a(7), amount: "100" })),
+    at(1100, jur("RewardNotified", { from: a(1), amount: "604800", rewardPerToken: "0" })),
+  ];
+  const before = foldProtocolEvents(events);
+  const after = foldProtocolEvents([
+    ...events,
+    at(1200, jur("EligibilityChanged", { juror: a(7), mask: "3" })),
+    // a juror that never staked gets no ledger from it either
+    at(1201, jur("EligibilityChanged", { juror: a(9), mask: "0" })),
+  ]);
+  assert.deepEqual(after.jurors, before.jurors);
+  assert.deepEqual(after.rewardPool, before.rewardPool);
+  assert.equal(after.jurors.has(a(9)), false);
 });
 
 test("juror unstake and rewards", () => {

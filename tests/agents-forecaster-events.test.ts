@@ -22,7 +22,7 @@ import { createLogger } from "../examples/agents/src/lib/log.ts";
 import type { Model } from "../examples/agents/src/lib/model.ts";
 import { loadState, saveState } from "../examples/agents/src/lib/state.ts";
 import { agentParts } from "../examples/agents/src/main.ts";
-import { buildNote } from "../examples/agents/src/lib/note.ts";
+import { buildNote, snapshotRefusal, snapshotUploadType } from "../examples/agents/src/lib/note.ts";
 import {
   MAX_MARKETS_WORKED_PER_TICK,
   createForecaster,
@@ -353,7 +353,7 @@ const subjectOf = (platform: Platform, marketId: string, index: number) => {
 };
 
 /** One market with `windows` windows, window 0 open, and the page behind `url`. */
-async function oneMarket(opts: { sources?: string[]; windows?: number; model?: ReturnType<typeof countingModel>; heartbeatSeconds?: number; pages?: Record<string, { body: string }> } = {}) {
+async function oneMarket(opts: { sources?: string[]; windows?: number; model?: ReturnType<typeof countingModel>; heartbeatSeconds?: number; pages?: Record<string, { body: string; mediaType?: string }> } = {}) {
   const platform = new Platform();
   const sources = opts.sources ?? [URL_A];
   platform.addMarket("1", sources, Array.from({ length: opts.windows ?? 4 }, (_, i) => (i === 0 ? "OPEN" : "UPCOMING")));
@@ -462,6 +462,7 @@ test("a changed source: one analysis; the note lists the CHANGED item with since
   assert.equal(item.snapshot, hash);
   const state = await h.state();
   assert.deepEqual(state.watch!["1"]!.pendingSnapshots, [{ hash, mediaType: "text/html", windowId: "1-w1" }]);
+  assert.deepEqual(h.events("snapshot_archived_as"), [], "a stored type is uploaded as served");
   assert.equal(text(await readFile(join(h.stateDir, "snapshots", hash))), "<p>second, different</p>");
   assert.equal(h.events("forecast_decision")[1]!.reason, "change");
   assert.equal(h.events("forecast_decision")[1]!.changed, 1);
@@ -496,7 +497,7 @@ test("a source in an unaccepted media type or over 1 MiB gets snapshot null in t
     pages: { [URL_A]: { body: "x" }, [URL_B]: { body: "x" }, "https://c.example/big": { body: "x" }, "https://d.example/exact": { body: "x" } },
   });
   await h.tick();
-  pages.set(URL_B, "<feed>new</feed>", "application/rss+xml");
+  pages.set(URL_B, "<feed>new</feed>", "image/png");
   pages.set("https://c.example/big", big, "text/plain");
   pages.set("https://d.example/exact", exact, "text/plain");
   pages.set(URL_A, "<p>ok</p>");
@@ -510,7 +511,61 @@ test("a source in an unaccepted media type or over 1 MiB gets snapshot null in t
   assert.equal(bySource["https://d.example/exact"]!.snapshot, keccak256(exact), "exactly 1 MiB is kept");
   const skipped = h.events("snapshot_skipped");
   assert.deepEqual(skipped.map((l) => [l.reason]).sort(), [["MEDIA_TYPE"], ["TOO_LARGE"]]);
+  assert.deepEqual(skipped.find((l) => l.reason === "MEDIA_TYPE")!.mediaType, "image/png");
   assert.ok(!JSON.stringify(skipped).includes("<feed>"));
+});
+
+test("a changed feed served as an XML type is archived as text/plain with the exact bytes", async () => {
+  const types = ["application/atom+xml; charset=utf-8", "application/atom+xml", "application/rss+xml", "application/xml; charset=UTF-8", "text/xml"];
+  for (const type of types) {
+    const { platform, pages, goTo, h } = await oneMarket({ sources: [URL_B], pages: { [URL_B]: { body: "<feed>one</feed>", mediaType: type } } });
+    await h.tick();
+    const bytes = utf8('<?xml version="1.0"?>\r\n<feed><entry>two</entry></feed>\n');
+    pages.set(URL_B, bytes, type);
+    goTo(1);
+    await h.tick();
+    const hash = keccak256(bytes);
+    assert.equal(noteOf(platform, platform.submissions[1]!).evidence[0]!.snapshot, hash, type);
+    assert.deepEqual(h.events("snapshot_skipped"), [], type);
+    assert.deepEqual(
+      h.events("snapshot_archived_as").map((l) => [l.marketId, l.windowId, l.mediaType, l.uploadType]),
+      [["1", "1-w1", type.split(";")[0]!.toLowerCase(), "text/plain"]],
+      type,
+    );
+    assert.deepEqual((await h.state()).watch!["1"]!.pendingSnapshots, [{ hash, mediaType: "text/plain", windowId: "1-w1" }], type);
+    platform.setStatus("1", 1, "CLOSED");
+    h.at(tickTime(1) + 700);
+    await h.tick();
+    assert.deepEqual(platform.contents.get(hash), { bytes, mediaType: "text/plain" }, type);
+    assert.equal(keccak256(platform.contents.get(hash)!.bytes), hash, "the archived hash is the hash of the exact bytes");
+  }
+});
+
+test("snapshotUploadType and snapshotRefusal read the base type, ignoring case and parameters", () => {
+  assert.equal(snapshotUploadType("Application/Atom+XML; charset=UTF-8"), "text/plain");
+  assert.equal(snapshotUploadType("TEXT/XML"), "text/plain");
+  assert.equal(snapshotUploadType("TEXT/HTML; charset=utf-8"), "text/html");
+  assert.equal(snapshotUploadType("application/json"), "application/json");
+  assert.equal(snapshotUploadType("image/png"), null);
+  assert.equal(snapshotUploadType(""), null);
+  assert.equal(snapshotRefusal("Application/Atom+XML; charset=UTF-8", 10), null);
+  assert.equal(snapshotRefusal("TEXT/HTML; charset=utf-8", 10), null);
+  assert.equal(snapshotRefusal("image/png", 10), "MEDIA_TYPE");
+  assert.equal(snapshotRefusal("image/png", 0), "MEDIA_TYPE", "the type is checked before the size");
+  assert.equal(snapshotRefusal("application/xml", 0), "EMPTY");
+  assert.equal(snapshotRefusal("Application/RSS+XML; charset=utf-8", 1_048_577), "TOO_LARGE");
+  assert.equal(snapshotRefusal("Application/RSS+XML; charset=utf-8", 1_048_576), null);
+});
+
+test("a changed XML feed over 1 MiB is still skipped as TOO_LARGE", async () => {
+  const big = new Uint8Array(1_048_576 + 1).fill(60);
+  const { platform, pages, goTo, h } = await oneMarket({ sources: [URL_B], pages: { [URL_B]: { body: "<feed>one</feed>", mediaType: "application/atom+xml" } } });
+  await h.tick();
+  pages.set(URL_B, big, "application/atom+xml; charset=utf-8");
+  goTo(1);
+  await h.tick();
+  assert.equal(noteOf(platform, platform.submissions[1]!).evidence[0]!.snapshot, null);
+  assert.deepEqual(h.events("snapshot_skipped").map((l) => l.reason), ["TOO_LARGE"]);
 });
 
 /** A window-2 change whose snapshot is pending, ready for the upload tests. */
@@ -995,6 +1050,7 @@ test("an intent whose window closed before the restart is settled: when the agen
     windowId: "1-w1",
     analysedAt: noteOf(reached.platform, reached.platform.submissions[1]!).checkedAt,
     answeredAt: reached.platform.submissions[1]!.receivedAt,
+    scheduledAt: reached.platform.markets.get("1")!.windows[1]!.scheduledAt,
     probabilityBps: intent!.probabilityBps,
   });
   assert.deepEqual(settled.sources, committed, "the change is seen again in the next window");
@@ -2142,7 +2198,8 @@ test("an intent whose submit may have reached the platform survives a final refu
   await h.tick();
   assert.equal(h.events("forecast_refused")[0]!.code, "ROLE_REQUIRED");
   const kept = await h.state();
-  assert.ok(kept.watch!["1"]!.intent, "kept for the settlement");
+  assert.equal(kept.watch!["1"]!.intent, undefined, "the per-market slot is free");
+  assert.ok(kept.watch!["1"]!.kept!["1-w1"], "kept for the settlement");
   assert.ok(kept.acted["forecaster.submitted"]!.includes("1-w1"));
   const hash = keccak256(utf8("<p>changed</p>"));
   assert.equal(platform.contents.has(hash), false, "not before the window closes");
@@ -2151,9 +2208,238 @@ test("an intent whose submit may have reached the platform survives a final refu
   await h.tick();
   const after = (await h.state()).watch!["1"]!;
   assert.equal(after.intent, undefined);
+  assert.equal(after.kept, undefined);
   assert.equal(after.prior!.windowId, "1-w1");
   assert.equal(after.prior!.digest, platform.submissions[1]!.digest);
   assert.equal(platform.contents.has(hash), true);
+});
+
+/**
+ * Window 1 was answered and its response was lost, then the answer was refused as final: its intent is kept for
+ * the settlement. Window 2 has not opened yet; the page has changed since window 0.
+ */
+async function keptForWindowOne() {
+  const ctx = await oneMarket();
+  const { platform, pages, h, goTo } = ctx;
+  await h.tick();
+  pages.set(URL_A, "<p>changed</p>");
+  goTo(1);
+  platform.afterSubmitStored = () => {
+    platform.afterSubmitStored = undefined;
+    platform.beforeSubmit = () => {
+      platform.beforeSubmit = undefined;
+      throw apiError(409, "FORECAST_ALREADY_SUBMITTED");
+    };
+    throw new TypeError("fetch failed");
+  };
+  await h.tick();
+  await h.tick();
+  assert.equal(h.events("forecast_refused")[0]!.code, "FORECAST_ALREADY_SUBMITTED");
+  assert.equal(platform.submissions.length, 2);
+  return ctx;
+}
+
+/** Window 2 opens while window 1 is still open. */
+function openOverlapping({ platform, h }: Awaited<ReturnType<typeof keptForWindowOne>>) {
+  platform.setStatus("1", 2, "OPEN");
+  h.at(tickTime(2));
+  platform.now = tickTime(2);
+}
+
+test("an intent kept for the settlement of one window does not block an overlapping window of the same market, and is still settled", async () => {
+  const ctx = await keptForWindowOne();
+  const { platform, h } = ctx;
+  const hash = keccak256(utf8("<p>changed</p>"));
+  const kept = (await h.state()).watch!["1"]!;
+  assert.equal(kept.intent, undefined, "the per-market slot is free");
+  assert.deepEqual(Object.keys(kept.kept ?? {}), ["1-w1"]);
+  assert.equal(kept.kept!["1-w1"]!.sent, true);
+  openOverlapping(ctx);
+  await h.tick();
+  assert.deepEqual(platform.submissions.map((s) => s.windowId), ["1-w0", "1-w1", "1-w2"], "the overlapping window is answered");
+  const mid = (await h.state()).watch!["1"]!;
+  assert.equal(mid.prior!.windowId, "1-w2");
+  assert.deepEqual(Object.keys(mid.kept ?? {}), ["1-w1"], "still waiting for its window to close");
+  assert.equal(platform.contents.has(hash), false, "not before a window closes");
+  // Window 1 closes: it is settled, and the newer answer stays the prior.
+  platform.setStatus("1", 1, "CLOSED");
+  h.at(tickTime(2) + 3600);
+  await h.tick();
+  const after = (await h.state()).watch!["1"]!;
+  assert.equal(after.kept, undefined);
+  assert.equal(after.prior!.windowId, "1-w2");
+  assert.equal(after.prior!.digest, platform.submissions[2]!.digest);
+  assert.ok((await h.state()).acted["forecaster.submitted"]!.includes("1-w1"));
+  assert.equal(platform.contents.has(hash), true, "the snapshots of window 1 are uploaded");
+  assert.equal(h.events("intent_dropped").length, 0);
+});
+
+test("a kept intent whose answer never reached the platform is dropped when its window closes, and the newer prior stays", async () => {
+  const ctx = await keptForWindowOne();
+  const { platform, h } = ctx;
+  openOverlapping(ctx);
+  await h.tick();
+  assert.equal(platform.submissions.at(-1)!.windowId, "1-w2", "answered while window 1 is still kept");
+  // Window 1's answer turns out not to be stored (the 409 came from elsewhere).
+  platform.submissions.splice(1, 1);
+  platform.setStatus("1", 1, "CLOSED");
+  h.at(tickTime(2) + 3600);
+  await h.tick();
+  const after = (await h.state()).watch!["1"]!;
+  assert.equal(after.kept, undefined);
+  assert.equal(after.prior!.windowId, "1-w2");
+  assert.deepEqual(h.events("intent_dropped").map((e) => [e.windowId, e.reason]), [["1-w1", "NOT_ANSWERED"]]);
+});
+
+test("a state file of the earlier version, with the kept sent intent in the per-market slot, is migrated and does not block the next window", async () => {
+  const ctx = await keptForWindowOne();
+  const { platform, h } = ctx;
+  // Rewrite the file as the earlier version wrote it.
+  const old = await h.state();
+  const rec = old.watch!["1"]!;
+  rec.intent = rec.kept!["1-w1"]!;
+  delete rec.kept;
+  await saveState(h.stateDir, old);
+  await h.restart();
+  openOverlapping(ctx);
+  await h.tick();
+  assert.deepEqual(platform.submissions.map((s) => s.windowId), ["1-w0", "1-w1", "1-w2"]);
+  const migrated = (await h.state()).watch!["1"]!;
+  assert.equal(migrated.intent, undefined);
+  assert.deepEqual(Object.keys(migrated.kept ?? {}), ["1-w1"]);
+  platform.setStatus("1", 1, "CLOSED");
+  h.at(tickTime(2) + 3600);
+  await h.tick();
+  const after = (await h.state()).watch!["1"]!;
+  assert.equal(after.kept, undefined);
+  assert.equal(after.prior!.windowId, "1-w2");
+  assert.equal(platform.contents.has(keccak256(utf8("<p>changed</p>"))), true);
+});
+
+test("a local clock behind the platform's does not make an older kept answer replace the newer prior", async () => {
+  const ctx = await keptForWindowOne();
+  const { platform, h } = ctx;
+  openOverlapping(ctx);
+  // The local clock reads earlier than the time the platform received window 1's answer.
+  h.at(tickTime(2) - 2 * DAY);
+  await h.tick();
+  assert.equal(platform.submissions.at(-1)!.windowId, "1-w2");
+  platform.setStatus("1", 1, "CLOSED");
+  h.at(tickTime(2) + 3600);
+  await h.tick();
+  const after = (await h.state()).watch!["1"]!;
+  assert.equal(after.kept, undefined);
+  assert.equal(after.prior!.windowId, "1-w2", "the later window's answer stays the prior");
+  assert.equal(after.prior!.digest, platform.submissions.at(-1)!.digest);
+});
+
+test("a kept analysis that is settled after a later carry forward moves the prior's analysedAt forward and leaves the prior", async () => {
+  const ctx = await keptForWindowOne();
+  const { platform, pages, h } = ctx;
+  const before = (await h.state()).watch!["1"]!;
+  const keptNote = parseForecastNote(new TextEncoder().encode(before.kept!["1-w1"]!.noteBytes));
+  assert.ok(keptNote.ok);
+  // The page is as the committed fingerprints have it: window 2 carries the answer forward.
+  pages.set(URL_A, "<p>first</p>");
+  openOverlapping(ctx);
+  await h.tick();
+  const mid = (await h.state()).watch!["1"]!;
+  assert.equal(mid.prior!.windowId, "1-w2");
+  assert.ok(mid.prior!.analysedAt < keptNote.note.checkedAt, "the prior's analysis is older than the kept one");
+  platform.setStatus("1", 1, "CLOSED");
+  h.at(tickTime(2) + 3600);
+  await h.tick();
+  const after = (await h.state()).watch!["1"]!;
+  assert.equal(after.kept, undefined);
+  assert.equal(after.prior!.windowId, "1-w2");
+  assert.equal(after.prior!.digest, mid.prior!.digest);
+  assert.equal(after.prior!.analysedAt, keptNote.note.checkedAt);
+});
+
+test("a kept intent is dropped with its snapshots when the platform no longer knows its window (404)", async () => {
+  const ctx = await keptForWindowOne();
+  const { platform, h } = ctx;
+  assert.ok((await h.state()).watch!["1"]!.pendingSnapshots?.length, "its snapshots wait for the window");
+  platform.beforeGetWindow = (windowId) => {
+    if (windowId === "1-w1") throw apiError(404, "NOT_FOUND");
+  };
+  h.at(tickTime(1) + 3600);
+  await h.tick();
+  const after = (await h.state()).watch!["1"]!;
+  assert.equal(after.kept, undefined);
+  assert.equal(after.pendingSnapshots, undefined);
+  assert.deepEqual(h.events("intent_dropped").map((e) => [e.windowId, e.reason]), [["1-w1", "WINDOW_NOT_FOUND"]]);
+});
+
+test("an old-format sent intent whose window is not marked as submitted stays in the slot and is resent", async () => {
+  const ctx = await keptForWindowOne();
+  const { platform, h } = ctx;
+  const old = await h.state();
+  const rec = old.watch!["1"]!;
+  rec.intent = rec.kept!["1-w1"]!;
+  delete rec.kept;
+  old.acted["forecaster.submitted"] = old.acted["forecaster.submitted"]!.filter((id) => id !== "1-w1");
+  await saveState(h.stateDir, old);
+  await h.restart();
+  let attempts = 0;
+  platform.beforeSubmit = () => {
+    attempts++;
+    throw apiError(503, "UNAVAILABLE");
+  };
+  await h.tick();
+  assert.equal(attempts, 1, "the answer is resent");
+  const held = (await h.state()).watch!["1"]!;
+  assert.equal(held.intent!.windowId, "1-w1", "still in the slot");
+  assert.equal(held.kept, undefined, "not moved to the kept list");
+  platform.beforeSubmit = undefined;
+  h.at(tickTime(1) + 3600);
+  platform.now = tickTime(1) + 100;
+  await h.tick();
+  const after = (await h.state()).watch!["1"]!;
+  assert.equal(after.intent, undefined);
+  assert.equal(after.prior!.windowId, "1-w1");
+  assert.ok((await h.state()).acted["forecaster.submitted"]!.includes("1-w1"));
+});
+
+test("an empty kept object does not keep a market that left OPEN from being forgotten", async () => {
+  const ctx = await keptForWindowOne();
+  const { platform, h } = ctx;
+  platform.closeMarket("1");
+  // A state file may hold an empty list, with nothing else pending.
+  const state = await h.state();
+  const rec = state.watch!["1"]!;
+  rec.kept = {};
+  delete rec.pendingSnapshots;
+  await saveState(h.stateDir, state);
+  await h.restart();
+  for (let t = 0; t < 3; t++) await h.tick();
+  assert.equal((await h.state()).watch!["1"], undefined);
+});
+
+test("a market that left OPEN keeps its record while an intent is kept for settlement, and is forgotten after it is settled", async () => {
+  const ctx = await keptForWindowOne();
+  const { platform, h } = ctx;
+  platform.closeMarket("1");
+  await h.tick();
+  assert.deepEqual(Object.keys((await h.state()).watch!["1"]!.kept ?? {}), ["1-w1"], "not pruned while waiting");
+  platform.archive.get("1")!.windows[1]!.status = "CLOSED";
+  h.at(tickTime(2) + 3600);
+  await h.tick();
+  await h.tick();
+  assert.equal((await h.state()).watch!["1"], undefined);
+});
+
+test("a state file whose kept intents are not valid is corrupt", async () => {
+  const intent = { windowId: "w", kind: "analysis", noteBytes: "{}", probabilityBps: 5000, sent: true };
+  const load = async (kept: unknown) => {
+    const dir = await tempDir();
+    await writeFile(join(dir, "state.json"), JSON.stringify({ salts: {}, acted: {}, fills: {}, watch: { "1": { sources: {}, kept } } }));
+    return loadState(dir);
+  };
+  assert.deepEqual((await load({ w: intent })).watch!["1"]!.kept, { w: intent });
+  await assert.rejects(load({ other: intent }), /STATE_CORRUPT/, "the key is the window id");
+  await assert.rejects(load([intent]), /STATE_CORRUPT/);
+  await assert.rejects(load({ w: { ...intent, probabilityBps: 0 } }), /STATE_CORRUPT/);
 });
 
 /** Markets that left OPEN, each with a record; `failing` ones cannot have their windows read. */

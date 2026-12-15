@@ -21,11 +21,8 @@ import {
   type ProtocolEvent,
   type ProtocolProjection,
 } from "@blink/ports";
-import { protocolAbi, type ProtocolContractName } from "./protocol-abi.js";
-const abiByContract = protocolAbi as unknown as Record<
-  ProtocolContractName,
-  Abi
->;
+import { type ProtocolContractName } from "./protocol-abi.js";
+import { protocolAbiFor } from "./protocol-abi-generations.js";
 const causes = (error: unknown): unknown[] => {
   const list: unknown[] = [];
   for (
@@ -61,6 +58,7 @@ export function protocolLogReader(
   client: PublicClient,
   deployment: ProtocolDeployment,
 ): ChainLogReader {
+  const abiByContract = protocolAbiFor(deployment);
   const addresses = new Map<
     string,
     { contract: ProtocolEvent["contract"]; abi: Abi }
@@ -202,9 +200,16 @@ export function protocolLogReader(
           c.restarted !== r.restarted
         )
           return false;
-        // The final choice is the settled final round's leading choice.
-        if (d.settled && !d.timedOut && d.finalChoice !== r.leadingChoice)
-          return false;
+        // The final choice is the leading choice of the latest decided round. That is the current round, unless
+        // the hard deadline finalized the dispute while a later appeal round was still unsettled.
+        if (d.settled && !d.timedOut) {
+          let decided;
+          for (let i = d.currentRound; i >= 0 && !decided; i--) {
+            const round = p.rounds.get(`${d.disputeId}:${i}`);
+            if (round?.settled && !round.restarted) decided = round;
+          }
+          if (!decided || d.finalChoice !== decided.leadingChoice) return false;
+        }
         if (d.kind !== "RESULT" || !d.settled || d.timedOut) return true;
         const proposal = p.proposals.get(d.marketId);
         if (!proposal) return false;

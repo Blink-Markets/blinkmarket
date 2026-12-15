@@ -10,10 +10,11 @@ import { parse } from "yaml";
 // (CONTRIBUTING.md). A required check that never reports blocks a pull request, so the
 // workflow must always run on pull requests and finish in one always-running job, ci-ok.
 
-type Step = { id?: string; uses?: string; run?: string; env?: Record<string, string> };
+type Step = { id?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
 type Job = {
   needs?: string | string[];
   if?: string;
+  env?: Record<string, string>;
   steps?: Step[];
 };
 type Workflow = {
@@ -60,6 +61,7 @@ test("pull requests always start the workflow; pushes keep their ignored paths",
     "docs/*_PROGRESS.md",
     "docs/ROADMAP.md",
     "AGENTS.md",
+    "docs/AGENT_PROCESS.md",
     "CONTRIBUTING.md",
     ".github/CODEOWNERS",
     ".github/pull_request_template.md",
@@ -131,6 +133,17 @@ test("the conventions job lints every pull request, whatever the changes job say
     "it uses the shared setup action",
   );
   assert.ok(needsOf(workflow.jobs["ci-ok"]!).includes(alwaysRun), "ci-ok needs it");
+});
+
+// The migration baseline compares against the merge base of main and HEAD, so the job needs the
+// full history, and a missing base must fail there instead of skipping silently (the shallow
+// default checkout has no origin/main, so the check would never run).
+test("the conventions job fetches the history and requires the migration baseline", () => {
+  const job = workflow.jobs[alwaysRun]!;
+  const checkout = (job.steps ?? []).find((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.ok(checkout, "it checks the repository out");
+  assert.equal(checkout.with?.["fetch-depth"], 0, "full history, so the merge base with origin/main is reachable");
+  assert.equal(String(job.env?.BLINK_REQUIRE_MIGRATION_BASELINE), "1", "a missing base fails the job");
 });
 
 function runCiOk(results: string[]) {
@@ -252,6 +265,7 @@ test("changes reports code=false only when a pull request touches nothing but ig
     "docs/Q13_SIMULATION_PROGRESS.md": "x\n",
     "docs/ROADMAP.md": "x\n",
     "AGENTS.md": "x\n",
+    "docs/AGENT_PROCESS.md": "x\n",
     "CONTRIBUTING.md": "x\n",
     ".github/CODEOWNERS": "x\n",
     ".github/pull_request_template.md": "x\n",
@@ -293,6 +307,8 @@ test("changes treats near-miss paths as code", () => {
     "docs/superpowersX/a.md",
     "a/AGENTS.md",
     "AGENTS.md.orig",
+    "docs/AGENT_PROCESS.md.bak",
+    "docs/sub/AGENT_PROCESS.md",
     "docs/a/b_PROGRESS.md",
     "docs/X_PROGRESS.md.x",
     ".github/CODEOWNERSX",
@@ -324,12 +340,14 @@ test("changes diffs against the merge base when the base branch has moved on", (
   );
 });
 
-test("a pull request from a branch named <area>/<short-topic> passes", () => {
+test("a pull request from a branch named <area>/<short-topic>, with optional further /sub-topics, passes", () => {
   for (const headRef of [
     "docs/enforce-agent-rules",
     "feat/q13-attack.v2",
     "fix/a",
     "ci/0-start_1",
+    "docs/topic/sub",
+    "feat/q13/attack.v2/part_2",
   ]) {
     const result = classifyResult("pull_request", { "AGENTS.md": "x\n" }, { headRef });
     assert.equal(result.status, 0, `${headRef}: ${result.stderr}`);
@@ -342,7 +360,11 @@ test("a pull request from any other branch name fails the changes job", () => {
     "topic",
     "Docs/topic",
     "docs/Topic",
-    "docs/topic/more",
+    "docs/topic/",
+    "docs//topic",
+    "docs/topic/-sub",
+    "docs/topic/Sub",
+    "docs/topic//sub",
     "docs/-topic",
     "-docs/topic",
     "docs/.topic",

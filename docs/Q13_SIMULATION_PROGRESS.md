@@ -464,6 +464,7 @@ T-45 prices: a dust commit costs 2 base units of outlay and loses 1 (its forfeit
 - T-45: the price is read as the capital put up. The honest jurors all vote (the defender's best case).
 - T-29: no flip cost is computed (it is Task 7's measurement, so the excess is the stall's profit against 0). OQ-29 (d) is not played, and OQ-29 (b) is not modelled.
 - `g1-arena.ts` gained additive parameters and an observer. `g4-arena.ts` is new, with the dispute helpers.
+- Timeout rules (issue 28, finding 2). At a timeout the contract now finalizes an open dispute on its latest decided round, if it has one, with bonds and slashes as a normal finalization. With no decided round it returns every bond, and it slashes a vote that was never revealed to the treasury. The stylised resolution carries those rules by default, and keeps generation p2-alpha-1's rules behind `P2_ALPHA_1_TIMEOUT_RULES`, which `g4-arena.ts` still applies. The same set keeps p2-alpha-1's appeal deadline: the contract now also requires `appealSeconds` after a new appeal round's reveal phase, before the hard deadline. The T-29, T-45, T-46 and T-47 figures above were measured on the p2-alpha-1 rules and are not yet re-run on the new ones. Expect a stall that never gets a decided round to cost the challenger's bond less (T-45, T-29), a stall after a decided round to no longer reach INVALID, and the OQ-29 (c) and (e) rows of T-46 to coincide with today's rules. Re-judge them from a fresh run; do not edit the figures by hand.
 
 **Recorded Lows, not fixed.**
 - The comparison `>=` mutated to `>` survives in `chooseMinAllowance` and `chooseMinCommitDeposit` (`t-44.ts`, `t-48.ts`).
@@ -646,6 +647,7 @@ The flag for OQ-3's step is raised when a standard shape leaks more than 50% of 
 
 - T-13b is reported apart, in neither basis: a source controller sets the outcome by withholding the result at no cost. That is not a juror flip, and it is the OQ-15 disclosure gap.
 - The bribe ceiling (the most a briber could rationally pay, the open payouts a flip can win, 25M, a quarter of the stake) is a transfer paid by the briber. It is comparable on the loss basis only: the cheapest juror path forces INVALID at a loss of 50, so any bribe above about 50 makes forcing cheaper than the bribe, a FAIL. (An earlier note that the bribe does not change the result was wrong.)
+  2026-12-12 (O-24): the attack cost now counts the stake that carries a level-0 round; the bribe ceiling and the `attackCostBound` recorded here (25,000,000 and 50,000,000) now read 5,000,000 and 10,000,000 on a rerun. T-28's verdicts are unchanged.
 - The residual T-45 path under (e) stays open: quorum denial by self-conflict closes only under OQ-29 (b), which is not modelled. Its price is 50 shares lost (`addEscrow`) or 860 (`dustCommit`, equal stakes), and 81M held (81 jurors).
 - T-46, the true slash under (e): zero at 50%, 2M at 51%, 4M at 52% and 6M at 53% against the registered 5.0M, 5.1M, 5.2M and 5.3M. The registered rule FAILs at 50%, 51% and 52% and holds from 53%, as in Task 6 finding 3. No verdict is changed.
 - The plan's `confirmsE` is undefined until the user chooses the basis.

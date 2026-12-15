@@ -8,7 +8,7 @@
 
 Migration `0009_forecasts.sql` adds the platform-agent registry, DAILY/PRE_CLOSE windows, immutable submissions, append-only annotations and snapshots, and model-run provenance/lifecycle records. Windows deliberately have no foreign key to the rebuildable chain market projection. API, worker and forecast-admin grants are separate; workers cannot read submissions or snapshots.
 
-`plannedWindows` creates future UTC midnight deadlines and the close-minus-one-hour deadline, each with a 30-minute submission period. Coincident horizons remain separate. `createWindowScheduler` reads OPEN markets using `blink.now()`, inserts idempotently, and checks the clock again at insertion to avoid backfill. `createForecastScheduleHandler` exports the structural job-handler interface for later worker composition.
+`plannedWindows` creates future UTC midnight deadlines strictly before `closeAt` and the close-minus-one-hour deadline (only while that deadline is still in the future), each with a 30-minute submission period. A market that opens after the last UTC midnight before `closeAt` gets no DAILY window, only PRE_CLOSE (opened 00:55 UTC, closing 11:30 UTC the same day: PRE_CLOSE only, deadline 10:30 with the default lead of 3600 s and open time of 1800 s); nothing is backfilled, and this is the intended behavior. Coincident horizons remain separate. `createWindowScheduler` reads OPEN markets using the store clock (`store.now()`), inserts idempotently, and checks the clock again at insertion to avoid backfill. `createForecastScheduleHandler` exports the structural job-handler interface for later worker composition.
 
 The markets/trading API modes register these existing contracts:
 

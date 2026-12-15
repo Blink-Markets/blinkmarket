@@ -2,9 +2,10 @@ import { parseAbi } from "viem";
 
 // The slice of the protocol ABI the reference agents and the documentation use: the writes of the
 // role steps in the spec, the views an agent reads before it acts and the custom errors a role
-// tells apart. Each line is a signature of the compiled contracts; tests/client-agent-kit.test.ts
-// compares every entry with the artifacts, so an edit here must follow contracts/src. An agent
-// that needs another function, event or error adds it here.
+// tells apart. Each line is a signature of the live p2-alpha-1 generation: tests/client-agent-kit.test.ts
+// compares the registry, jurors, markets and resolution entries with the frozen p2-alpha-1 ABI and
+// the rest with the compiled artifacts. An agent that needs another function, event or error adds
+// it here.
 export const agentAbi = {
   registry: parseAbi([
     "event Registered(address indexed account, uint256 feePaid)",

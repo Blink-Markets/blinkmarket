@@ -36,7 +36,7 @@ Each task's section is filled at that task's checkpoint, in checkpoint order: th
 - `examples/agents/src/lib/fetcher.ts` adds the fetchers and the rules they share:
   - `httpsFetcher` reads a URL over https and nothing else. It judges the URL before any lookup, judges every address the name resolves to before any connection, connects to the judged address, checks that the socket ended there, and judges every redirect again (at most 3). One 10 s deadline covers the whole read, and the decoded body is capped at 4 MiB. It never throws once built; a failure is `{ status: "error", code }`.
   - `fixtureFetcher` serves the world file's source files with a media type from the file extension, and answers `NOT_IN_WORLD` for any other URL.
-  - The address rules (`isPublicAddress`, the local-subnet check and `extraBlockedRanges`) live in the file, so an outside developer who copies the example gets its own copy. A test compares them with the platform's.
+  - The address rules (`isPublicAddress`, the local-subnet check and `extraBlockedRanges`) live in the file, so an outside developer who copies the example gets its own copy. A test compares `isPublicAddress` with the platform's; the range helpers are tested on each side.
   - The shared URL and media-type rules: `isCanonicalHttpsUrl`, `jsonBytes`, `isMediaType`, `mediaTypeOf`, `isEtag` and `isLastModified`.
 - `examples/agents/src/lib/watch.ts` adds the cheap check:
   - `normalizeForFingerprint` and `fingerprint` turn a body into text that ignores noise, then into a keccak256 hash;
@@ -56,7 +56,7 @@ Each task's section is filled at that task's checkpoint, in checkpoint order: th
 - An empty body is `UNREACHABLE` (`EMPTY_BODY`).
 - JSON nested deeper than 256 levels, or with more than 100,000 structural tokens, is compared as whitespace-collapsed text. Numbers are kept as written.
 - A text body is decoded with its declared charset (UTF-8 when none). An unknown label or bytes that do not decode fall back to windows-1252. Only a type that is not text is hashed as `raw:` bytes.
-- The local-subnet refusal: an address inside a subnet of one of the machine's interfaces is refused, as is one in `extraBlockedRanges`. It covers the IPv4-mapped, NAT64 and IPv4-compatible forms of an IPv6 address. A range written as `::ffff:a.b.c.d/n` is converted to the IPv4 range it maps to.
+- The local-subnet refusal: an address inside a subnet of one of the machine's interfaces is refused, as is one in `extraBlockedRanges`. It covers the IPv4-mapped, NAT64 and IPv4-compatible forms of an IPv6 address. A range written as `::ffff:a.b.c.d/n`, with n of 96 or more, is converted to the IPv4 range it maps to.
 - No `User-Agent` and no cookie is sent.
 - Any of five proxy variables (`HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`, `NODE_USE_ENV_PROXY`) makes `httpsFetcher` throw `PROXY_CONFIGURED` at construction, unless `direct: true` is passed.
 - A source URL, a stored final URL and a world-file key are canonical (`new URL(u).href`) and take at most 2,048 bytes once JSON-encoded (`SOURCE_URL_NOT_CANONICAL`).
@@ -82,11 +82,11 @@ Each task's section is filled at that task's checkpoint, in checkpoint order: th
 
 No Critical, High or Medium finding remains.
 
-**Follow-ups outside this task.** These are gaps found in the platform's own fetcher. This task does not fix them. The platform's allowlist limits its exposure.
-- Its `br` decoder (`packages/adapters/src/allowlist-fetcher.ts:175`) has the cost that the agent's fetcher avoids by refusing `br`.
-- An internal host with a public-looking address is not caught.
-- Whoever wires its resolver must avoid `dns.lookup`, for the reasons in the first ruling above.
-- It misses NAT64 under a network-specific prefix.
+**Follow-ups outside this task.** These were gaps found in the platform's own fetcher. This task did not fix them; they are closed as of 2026-12-15 (issue #102), as recorded in [M3_EVIDENCE_FETCHER.md](M3_EVIDENCE_FETCHER.md). The platform's allowlist limited their exposure, and nothing calls that fetcher yet.
+- Its `br` decoder (`packages/adapters/src/allowlist-fetcher.ts`) had the cost that the agent's fetcher avoids by refusing `br`. Closed: `br` is not advertised and is refused (`UNSUPPORTED_ENCODING`).
+- An internal host with a public-looking address was not caught. Closed: a subnet of one of the machine's interfaces and the new `extraBlockedRanges` option are refused.
+- Whoever wired its resolver had to avoid `dns.lookup`, for the reasons in the first ruling above. Closed: the default resolver is c-ares.
+- It missed NAT64 under a network-specific prefix. Closed: that prefix's forms of the private ranges go in `extraBlockedRanges`.
 
 ## Task 3 — the event-driven forecaster
 
@@ -96,7 +96,7 @@ No Critical, High or Medium finding remains.
   - It builds the note, saves the intent (the exact note bytes, with the snapshot files and the fingerprints to commit), uploads the note, signs `Forecast` with `contentHash = keccak256(note)` and submits.
   - After a successful submit it commits the fingerprints, `prior` and the window id in one state save.
   - After the platform lists the window as `CLOSED`, it uploads the snapshots that the note names, and settles an intent whose window closed before it could be resubmitted.
-- `examples/agents/src/lib/note.ts` builds the note bytes (a fresh 32-byte salt, the schema's limits, and the dropping order that keeps a note within 64 KiB without ever dropping a `CHANGED` item) and decides which changed sources may be archived (the five media types the content route accepts, at most 1 MiB).
+- `examples/agents/src/lib/note.ts` builds the note bytes (a fresh 32-byte salt, the schema's limits, and the dropping order that keeps a note within 64 KiB without ever dropping a `CHANGED` item) and decides which changed sources may be archived (the five media types the content route accepts, at most 1 MiB; an XML feed type is archived as `text/plain`).
 - `examples/agents/src/lib/model.ts`: `Model` gains the optional `watchList(m)` (default: the spec's `sources`) and `revise(m, { prior, changes })` (default: `probabilityBps(m)` with an empty summary). The fixture model implements both from the agent's own beliefs.
 - `examples/agents/src/lib/env.ts` reads `BLINK_FORECAST_HEARTBEAT_HOURS` (default 336, that is 14 days); the context carries `heartbeatSeconds` and `stateDir`. An empty or blank value counts as unset (the other variables are required, and an empty one counts as missing), and a value that is not a plain positive decimal is `INVALID_ENV:BLINK_FORECAST_HEARTBEAT_HOURS`.
 - `examples/agents/src/main.ts` exports `agentParts(env, world)`, which returns `{ model, fetcher, heartbeatSeconds }` and always builds `fixtureFetcher(world)`. The process never fetches from the network.
@@ -112,7 +112,7 @@ No Critical, High or Medium finding remains.
   - `PRUNES_PER_TICK = 2`. A market whose windows cannot be read goes to the back of the order, so failing markets cannot starve the rest.
 - An idle market (everything open is answered, given up or without a view) is listed at most every `WINDOW_RECHECK_SECONDS` (30 s) and at least 5 s apart. A platform time (the next `openAt`, or the deadline) is trusted only within that horizon, and an empty window list counts as 30 s, so a skewed local clock or a short window is never missed. A clock that went back voids the skip.
 - The windows read does not stop at a page that ends with an `OPEN` window while a `nextCursor` exists: it stops at a page with an `UPCOMING` window, at the last page, or after two pages. The saved cursor moves only past pages that are wholly `CLOSED`.
-- A 4xx other than 408 and 429 from the note upload or the submit is final for the window: `forecast_refused` with the code, the window is marked, the intent and its snapshots are dropped in one save. An intent whose submit may have reached the platform (`sent`) is kept instead and settled after the window closes, so a lost response does not lose the record of the answer.
+- A 4xx other than 408 and 429 from the note upload or the submit is final for the window: `forecast_refused` with the code, the window is marked, the intent and its snapshots are dropped in one save. An intent whose submit may have reached the platform (`sent`) is kept instead and settled after the window closes, so a lost response does not lose the record of the answer. Since 2026-12-15 (#102) such an intent is moved to a separate list, `kept` (by window id), so it no longer holds the market's one intent slot.
 - A resumed submit commits the intent's saved fingerprints in the same save as `prior`, so the next window sees a carry-forward or a heartbeat, not a second analysis of the same change. The settle-after-close path stays uncommitted, as the plan says.
 - Errors are caught per market and logged with a stable code (`forecaster_market_error`). A code is an API error's code, one of an allowlist of this agent's own codes, or the error's name; a message is never logged. A 429 or a 503 `INDEX_STALE` is not a market's failure and is left to the loop's wait.
 - A URL that the note schema refuses (a backslash survives in the query or the fragment of a canonical URL) is never watched: `isCanonicalHttpsUrl` also requires the schema's exported `isHttpsUrl`, and so do `watchableUrl`, `loadState` and the world-file keys. `buildNote` drops a non-`CHANGED` item that fails `ForecastNoteItem` and throws for a `CHANGED` one.
@@ -125,13 +125,13 @@ No Critical, High or Medium finding remains.
 - Pruning a market that left `OPEN` (nothing pending for it) also removes the ids of its windows from the answered list `forecaster.submitted`, so the state does not grow with every market ever seen.
 - The fixture model's `watchList` returns nothing for a market the agent has no belief about, so a page it has no use for is not fetched.
 - `analysedAt` is the note's `checkedAt`, the time of the check that the analysis was based on.
-- The content route accepts five media types (`application/json`, `text/plain`, `text/csv`, `text/html`, `application/pdf`) and at most 1 MiB (`packages/schemas/src/http.ts`); any other type is a `415`. A pending snapshot's media type is the one the fetcher reported, which already passes `isMediaType`.
+- The content route accepts five media types (`application/json`, `text/plain`, `text/csv`, `text/html`, `application/pdf`) and at most 1 MiB (`packages/schemas/src/http.ts`); any other type is a `415`. A pending snapshot's media type is the one the fetcher reported, which already passes `isMediaType`, except for an XML feed type (`application/atom+xml`, `application/rss+xml`, `application/xml`, `text/xml`): its bytes are archived unchanged as `text/plain`, and the pending snapshot records `text/plain`.
 
 **Limits.**
 - One agent per state directory is the supported setup, and the directory itself is not flushed.
 - Idle state is in memory, so a restart lists every market once.
 - A long `PRE_CLOSE` window that sorts after a `DAILY` window can be picked up late, never missed.
-- One intent is saved per market, so a kept sent intent can block an overlapping window of the same market until it is settled.
+- One intent is saved per market (`intent`). A sent intent kept for settlement was removed from this limit on 2026-12-15 (#102): it moves to `kept`, keyed by window id, so the next window of the market, which may open before the kept one closes, gets its own intent. An intent that is not kept (not yet sent, for example one whose upload failed, or sent and still being retried) still holds the slot, and its window is resumed first. While an intent is kept, the next window's note names the earlier `prior`, which does not yet include the kept answer; the kept answer becomes the `prior` only if no later answer is newer.
 - A forward jump of the local clock can make a snapshot give up before the 24 hours have passed.
 - A 401 or 403 loses that window, as any other final refusal does: the model has already been paid for it, and the next window runs again.
 
@@ -152,8 +152,8 @@ No Critical, High or Medium finding remains.
 - Both reviewers approved round 2. No Critical, High or Medium finding remains.
 
 **Follow-ups outside this task.**
-- The content store links an uploaded page that is a valid MarketSpec naming a `suggestionId` to that suggestion (`packages/adapters/src/content-store.ts:57`, fed by `packages/application/src/content.ts:88`). A fetched page that an agent archives could therefore link itself to a suggestion. The platform is not changed here.
-- Optionally, a separate list for intents kept for settlement, so that a kept sent intent no longer blocks an overlapping window of its market.
+- The content store linked an uploaded page that is a valid MarketSpec naming a `suggestionId` to that suggestion, so a fetched page that an agent archives could link itself to a suggestion. Closed 2026-12-15 (#102): a link needs an `application/json` upload and a claim by the uploader on that suggestion. The platform was not changed in this task.
+- Done (2026-12-15, #102): a separate list (`kept`) for intents kept for settlement, so that a kept sent intent no longer blocks an overlapping window of its market. A state file of the earlier version, with such an intent in the per-market slot, is moved to the list on the first tick. See [P3 agents progress](P3_AGENTS_PROGRESS.md).
 
 ## Task 4 — reading freshness from the public routes
 
@@ -241,7 +241,7 @@ All five were fixed and approved on re-review. No Critical, High or Medium findi
 
 **Rulings during the task.**
 - The forecaster page's example evidence item uses `github.com`, a host that the host test allows.
-- The progress record's follow-ups are carried into the delivery record unchanged: the platform fetcher's `br` decoder and its other gaps, the content store's `suggestionId` link, and a separate list for intents kept for settlement.
+- The progress record's follow-ups are carried into the delivery record unchanged: the platform fetcher's `br` decoder and its other gaps (closed 2026-12-15, issue #102), the content store's `suggestionId` link (closed 2026-12-15, #102), and a separate list for intents kept for settlement (closed 2026-12-15, #102).
 - The test "the forecaster page names getMarketFreshness and client.md has its subsection" passed before the docs were written, because Task 4 had already added both. It stays as a guard.
 
 **Verification**, with the pinned Node and pnpm:
@@ -259,7 +259,7 @@ Tasks 1 to 6 are implemented. Direction 1 changes no contract and no signed type
 - **Nightly drill:** `autonomous.yml` on `main` passed on 2026-12-07 and 2026-12-08, after this delivery. CI for the pushed commit has not been read yet.
 - **Not run locally:** `pnpm test:browsers`, `pnpm test:contracts`, `pnpm test:anvil`, `pnpm test:contracts:seeds`, `pnpm alpha:local` and `pnpm test:postgres`. CI runs them for the pushed commit. The new browser tests of Task 5 and the docs pages (`docs.spec.ts`, `routes.spec.ts`) first run in CI.
 - **Not built:** a live data path for the website, freshness on the market list, a platform check of notes, between-window polling, and the event-driven behaviour in the drill's scenarios.
-- **Follow-ups outside direction 1:** the platform fetcher's gaps, the content store's `suggestionId` link, and a separate list for intents kept for settlement.
+- **Follow-ups outside direction 1:** none open. The platform fetcher's gaps, the content store's `suggestionId` link and the separate list for intents kept for settlement were closed on 2026-12-15 (#102).
 
 ## Live freshness stage (plan 2026-12-08)
 
@@ -658,3 +658,16 @@ The `LIVE`/`REPLAY` tag follows section 2.9. A reviewer may prefer `TESTNET`.
 - The prerendered loading line is indexed text.
 - Focus is lost when the Try again button unmounts.
 - The live and sample ledgers' columns do not line up.
+
+### Batch freshness edge cases (issue #60)
+
+Two consistency fixes in the batch freshness route, each with a test written first that failed for the right reason.
+
+- **Cache reuse with no budget left.** A cached market that counted no note bytes was reused after earlier markets had used the whole note budget, so its notes without a stored object were reported as `noNote`; a cold computation with no budget reports them as `unfetched`. The same happens when a cached market counted exactly what is left: a cold run spends the last byte on a note, then has no budget for the next one and reports it as `unfetched`, while the cached result reports a note with no stored object as `noNote`. The batch now reuses a cached market only when `computed.used < left` and computes it again otherwise (this covers `left <= 0` and `used === left`); a market is therefore reused only when its result is the same under what is left.
+- **One time for every market of a batch.** `ForecastStore.latestClosedWindows(marketId, limit, asOf?)` takes an optional cutoff; the batch passes its shared `asOf`, so a deadline that passes while an earlier market is computing is not read by a later one and no item has `lastAnsweredWindow > asOf`. In SQL a window is closed when `deadline <= LEAST(blink.now(), cutoff)`, so a cutoff never opens a window early. The single route passes no cutoff and is unchanged.
+
+**Verification.**
+- `tests/market-freshness.test.ts`: 55 tests pass (3 new, one existing assertion now expects the cutoff argument).
+- `pnpm test:postgres`: 46 pass (1 new, for the cutoff, against a real PostgreSQL).
+- `pnpm typecheck`, `pnpm build:services` and `pnpm test:service-build` (4 pass) pass.
+- Not run: `pnpm check`; CI runs it.

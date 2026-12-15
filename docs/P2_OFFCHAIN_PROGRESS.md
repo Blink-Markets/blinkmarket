@@ -386,8 +386,11 @@ CI). This covers only the Task 7 scope, not the P2 milestone.
 scope and an address that the indexed `ProtocolReader` reports registered; a stale
 or failing index answers `503 INDEX_STALE`, as in Task 6 (the check is now shared
 as `readFreshIndex` / `requireRegisteredAddress`). Storing the same bytes again
-returns the first record. Bytes that parse as `MarketSpecV02` with an existing
-`suggestionId` are linked in `suggestions.spec_links`. `GET /v1/content/:hash` is
+returns the first record. An `application/json` upload that parses as `MarketSpecV02`
+with an existing `suggestionId` is linked in `suggestions.spec_links`, but only when
+the uploader holds a claim on that suggestion (the store's insert checks
+`suggestions.claims`); bytes of any other media type, or from an uploader with no
+claim, are stored and never linked (2026-12-15, #102). `GET /v1/content/:hash` is
 public: exact bytes, stored media type, immutable cache, `nosniff`,
 `Content-Security-Policy: sandbox`, and `Content-Disposition: attachment` for
 HTML. Bytes whose hash no longer matches are never served (`503`).
@@ -668,6 +671,20 @@ Scope: slice of P2, not the milestone.
   one day after its `MarketFinalized` block, with no `FeesDistributed`. It names the market, has no action
   path (anyone may call `distributeFees`; the platform never does) and clears when the distribution is
   indexed. Migration `0034` widens the closed family list. `docs/M5_ALERTS.md` has the row.
+- **Deadline alerts.** Two new deployment alert families, both without a `severity` and both quiet for FINAL
+  and CANCELLED markets. `deadline_far` (subject `market:<id>`, reason `DEADLINE_FAR`) opens when the remaining
+  time to `hardDeadline`, measured from the chain cursor's `block_timestamp`, is greater than the class bound
+  (A 2592000, B 5184000, C 7776000 seconds, code constants); equality stays quiet, and a class outside A/B/C
+  or a missing or non-numeric `hardDeadline` skips that market. `round_restarted_near_deadline` (subject
+  `dispute:<id>`, reason `ROUND_RESTARTED_NEAR_DEADLINE`) opens for an unsettled dispute with a restarted round
+  when the remaining time is at most `commitSeconds + revealSeconds + appealSeconds` from that deployment's
+  manifest; equality opens, and a missing or invalid manifest duration makes the family unknown for that
+  deployment, with no fallback window. Both are unknown while the chain cursor is gated or missing.
+  Migration `0037` widens the closed family list; it is applied before the worker that emits the new
+  families runs. `docs/M5_ALERTS.md` has the rows and the deploy order. Tests: `tests/alert-evaluate.test.ts`
+  covers the bound and window boundaries one second either side, the invalid class, `hardDeadline` and
+  manifest cases, an open episode that is neither cleared nor reopened while the manifest is unreadable, and
+  isolation between deployments (each uses its own cursor and manifest).
 - **Client fix found by the real stack.** `@blink/client` sent `Content-Type: application/json` on POSTs
   without a body, which Fastify refuses with 400, so `claimSuggestion` and `withdrawForecast` never worked
   against a real API. The header is now sent only with a body.
@@ -739,3 +756,22 @@ The final whole-branch review findings are addressed in this branch. Regression 
 - Independent review and follow-up found no actionable findings.
 
 This section records the P2 review fixes only; it does not mark later milestones complete.
+
+## Content store: a spec links only for a claiming uploader (2026-12-15, #102)
+
+`POST /v1/content` used to parse every upload as a market spec and link a valid spec that names a `suggestionId` to that suggestion under the uploader's identity. A forecaster archives fetched source bytes through the same route, so a page served at a watched source could be a valid spec and link itself to any suggestion.
+
+- **Rule.** A link needs both: the upload's media type is `application/json` (checked in `packages/application/src/content.ts`; bytes of any other type are stored with no link), and the uploader holds a row in `suggestions.claims` for that suggestion (checked in the insert of `packages/adapters/src/content-store.ts`, so it holds for any caller of `ContentStore.put`). Otherwise the bytes are stored as before. `POST /v1/content` stays permissive for everything else. No migration and no grant change: `blink_api` already has SELECT on `suggestions.claims`.
+- **Reference creator.** It claims the suggestion first and then uploads the spec as `application/json`, so its flow still links.
+- **Tests (red, then green).** `tests/content.test.ts` gained a case in which a spec naming a suggestion does not link when the uploader has no claim, when only another creator has claimed, or when the same bytes are uploaded as `text/plain`, `text/html` or `text/csv`, and links for an `application/json` upload by the claimer; the existing link test now claims first. `tests/postgres/content-suggestions.test.ts` checks the same rule at the store, with the least-privilege `blink_api` role. Both failed on the previous code with `1 !== 0` (a link was made) and pass now.
+- **Known limits.** An identity that holds the CREATOR role and a claim on a suggestion can still archive a fetched `application/json` page that is a valid spec naming that suggestion, and it links. A forecaster would need both, so the case is narrow.
+- **Verification.** `pnpm check:changed` passed (root typecheck, boundaries, 754 unit tests); `tests/repo-conventions.test.ts` passed (24); `pnpm build:services` and `pnpm test:service-build` passed (4); `pnpm test:postgres` passed (48, including the new store case). Not run locally: `pnpm build`, `pnpm test:browsers` and `pnpm build:pages` (the change to `apps/web/content/docs/creator.md` is a one-sentence docs edit; CI runs them), and the contracts, anvil and alpha rows (not touched by the rule; `pnpm alpha:local` and the anvil creator test claim before they upload, so they are expected to link as before, and CI runs them).
+
+## Late-open markets get only PRE_CLOSE: documented (2026-12-15, #100 item 7)
+
+A market first seen as OPEN after the last UTC midnight before its `closeAt` gets no DAILY window, only PRE_CLOSE. The behavior is kept as it is; this entry records the decision and the documentation.
+
+- **Rule (as the code does it).** `plannedWindows` (`packages/domain/src/forecast-windows.ts`) plans a DAILY window at each UTC midnight after the scheduler's current time and strictly before `closeAt`, and a PRE_CLOSE window at `closeAt` minus the lead while that time is still in the future. `createWindowScheduler` (`packages/application/src/forecasts.ts`) plans only for OPEN markets whose market is tradable at the window deadline, and never backfills a deadline that has passed. A window that is already open when the market is first planned is still created (its `openAt` lies in the past).
+- **Example.** Opens 00:55 UTC and closes 11:30 UTC the same day: PRE_CLOSE only, open 10:00, deadline 10:30 with the default lead of 3600 s and open time of 1800 s.
+- **Documented in.** `apps/web/content/docs/forecaster.md`, `docs/design/05-research-operations.md` and `docs/M3_FORECASTS.md`.
+- **Verification.** Documentation only; no code change. `tests/repo-conventions.test.ts` passed (24), the docs content tests (`tests/web-docs-lib.test.ts`, `tests/agent-docs-coverage.test.ts`, with the conventions test: 52) passed and `git diff --check` was clean. Not run locally: `pnpm build` (the web build reads `apps/web/content/docs`; CI runs it).

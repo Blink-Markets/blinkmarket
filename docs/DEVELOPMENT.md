@@ -8,7 +8,7 @@ Requirements: Node.js 22.23.1 and pnpm 11.20.0. The versions are written in .nvm
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check
+pnpm check:changed
 pnpm test:contracts
 pnpm test:contracts:seeds
 pnpm dev
@@ -43,7 +43,8 @@ Standalone backend bundles: `pnpm build:services` (API, worker and indexer). To 
 
 | Command | What it checks |
 | --- | --- |
-| `pnpm check` | Three TypeScript typechecks (the root, `apps/web` and `video`), contract compilation and EIP-170 sizes, the unit and integration tests (PGlite), and package boundaries |
+| `pnpm check:changed` | The local check: typechecks only for what changed (incremental), only the `tests/*.test.ts` files that import (or spawn a script that imports) or name a changed path, `check:boundaries`, `check:contracts` when contracts or ABIs changed, and the repository-rule lints. `--explain` says why each file was chosen; `--all` runs the full `pnpm check`, which it also falls back to when a manifest, the lockfile, a root `tsconfig` or the runtime pin changes. It reads literal paths and imports only, so a path built at run time in a way no string literal shows can be missed (for example `join("infra", "Dockerfile." + name)`, whose directory and name prefix sit in separate literals); a green `check:changed` is not proof, and CI's full `pnpm check` is the gate |
+| `pnpm check` | What CI runs on every pull request: three TypeScript typechecks (the root, `apps/web` and `video`), contract compilation and EIP-170 sizes, the unit and integration tests (PGlite), and package boundaries |
 | `pnpm test:contracts`, `pnpm test:contracts:seeds` | Foundry unit, fuzz and invariant tests |
 | `pnpm test:postgres` | Real PostgreSQL concurrency suites, serially. Needs `TEST_POSTGRES_ADMIN_URL` |
 | `pnpm test:anvil` | Suites that start a local Anvil on chain ID 84532 |
@@ -55,7 +56,23 @@ Standalone backend bundles: `pnpm build:services` (API, worker and indexer). To 
 
 A PostgreSQL 17.6 container (the same image as CI) is enough for the PostgreSQL suites; point `TEST_POSTGRES_ADMIN_URL` at an administrator login with CREATEDB and CREATEROLE. The PostgreSQL suites run serially because historical migrations create cluster-wide roles that migration 0025 drops. Measured results are in [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md#verification).
 
-`pnpm verify:plan` prints the commands for the paths you changed. CI and the Pages deploy are described in the header comments of `.github/workflows/ci.yml` and `.github/workflows/pages.yml`; the nightly autonomous drill is `.github/workflows/autonomous.yml`. `scripts/check-contracts.mjs` caches a passing compile in `contracts/artifacts/.inputs.sha256`; delete that file to force a recompile.
+`pnpm verify:plan` prints the commands for the paths you changed (`pnpm check:changed` stands in for `pnpm check` locally). CI and the Pages deploy are described in the header comments of `.github/workflows/ci.yml` and `.github/workflows/pages.yml`; the nightly autonomous drill is `.github/workflows/autonomous.yml`. `scripts/check-contracts.mjs` caches a passing compile in `contracts/artifacts/.inputs.sha256`; delete that file to force a recompile.
+
+## Protocol ABI generations
+
+`protocolAbi` (`packages/adapters/src/protocol-abi.ts`) describes the contracts in `contracts/src`. A deployed generation keeps the ABI it was built with: the indexer (its log reader and receipt reader) and `scripts/rebuild-chain-index.ts` pick the ABI of each generation contract (registry, jurors, markets, resolution) by the `abiHash` in the deployment manifest through `protocolAbiFor`. A hash that no frozen entry lists is the current ABI; the shared contracts always use the current one.
+
+- The p2-alpha-1 ABIs are frozen in `packages/adapters/src/protocol-abi-p2-alpha-1.ts`, as the solc JSON that `scripts/check-contracts.mjs` writes (`JSON.stringify(artifact.abi)`, whose keccak256 is the manifest hash). Never reformat or regenerate them; `tests/protocol-abi-generations.test.ts` checks every literal against the committed manifest.
+- Before a change to the ABI of a contract that a deployed generation uses, freeze the old ABI the same way and add it to the table in `protocol-abi-generations.ts`. Freeze a shared contract first as well if its ABI is about to change: only the four generation contracts are frozen today.
+- To verify a historical deployment against its manifest, compile the contracts from the manifest's `releaseCommit` in a separate checkout. The deployment verifier compares with the current artifacts.
+
+The frozen p2-alpha-1 entries may be removed once all of these hold:
+
+1. Nothing is in progress on p2-alpha-1: every market is final or cancelled, every dispute is settled and redemptions are done; or the team has retired the generation.
+2. The hosted indexer, API and worker no longer serve the p2-alpha-1 deployment (one indexer serves one deployment).
+3. The p2-alpha-1 projection never needs rebuilding from its events (`scripts/rebuild-chain-index.ts` replays them with the frozen ABI).
+
+Removal deletes `protocol-abi-p2-alpha-1.ts` and its table entries drops any client ABI entries added for the generation, and drops any reducer tolerance for its event shapes. Keep the committed manifest (its sha256 is pinned) and narrow the every-manifest-resolves test to the deployments still served.
 
 ## Optional local infrastructure
 
@@ -63,13 +80,13 @@ A PostgreSQL 17.6 container (the same image as CI) is enough for the PostgreSQL 
 pnpm infra:up
 ```
 
-This starts only a local PostgreSQL. The credentials are for development, and data lives in a Docker named volume. Outside scaffold mode, the API connects to the DB with the dedicated `API_DATABASE_URL`. Compose does not enable it automatically. To stop, use `pnpm infra:down`, which keeps the volume. Name the database explicitly before running the migration runner:
+This starts only a local PostgreSQL. The credentials are for development, and data lives in a Docker named volume. Outside scaffold mode, the API connects to the DB with the dedicated `API_DATABASE_URL`. Compose does not enable it automatically. To stop, use `pnpm infra:down`, which keeps the volume. The migration runner has no default connection, so name the database explicitly:
 
 ```sh
 DATABASE_URL=postgresql://blink:local-only@127.0.0.1:5432/blink pnpm db:migrate
 ```
 
-It creates domains, group roles and every schema. It needs a migration account with permission to create schemas and roles. Migrations are forward-only: `packages/adapters/migrations/checksums.json` pins every shipped file, and `pnpm check` fails on an edit. `pnpm test` uses an isolated PGlite engine and does not connect to an existing database.
+It creates domains, group roles and every schema. It needs a migration account with permission to create schemas and roles. Runtime services get their own logins, each granted the matching NOLOGIN group role, and never share the migration account. Migrations are forward-only: `packages/adapters/migrations/checksums.json` pins every shipped file, and `pnpm check` fails on an edit. `pnpm test` uses an isolated PGlite engine and does not connect to an existing database; a single-session PGlite run is not evidence of behaviour under concurrent connections.
 
 ## Directory layout
 
@@ -87,7 +104,7 @@ contracts/            protocol contracts (src/protocol), BlinkTestUSD, Foundry t
 examples/agents/      Reference agents (shared runtime and all eight roles)
 infra/                local PostgreSQL and container templates
 deployments/          release manifest template and the recorded p2-alpha-1 manifest
-fixtures/replay/      schema fixtures explicitly marked REPLAY
+fixtures/replay/      schema fixtures explicitly marked REPLAY: reader test data that never went through the API, the Indexer or an LLM and claims no forecast or deployment
 docs/                 architecture, data, operations, ADR, roadmap
 tests/                unit, integration, contract protocol, PostgreSQL / Anvil / alpha and browser checks
 ```

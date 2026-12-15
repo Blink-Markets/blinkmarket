@@ -137,6 +137,8 @@ export async function startAnvil(
     chainId,
     publicClient,
     accounts,
+    /** The funded account at `addressIndex`, also beyond the ten named ones when `accountCount` asks for more. */
+    account,
     wallet: (account: LocalAccount) =>
       createWalletClient({ account, chain, transport: http(url) }),
     async snapshot() {

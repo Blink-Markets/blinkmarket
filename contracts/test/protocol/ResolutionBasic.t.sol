@@ -249,9 +249,10 @@ contract ResolutionBasicTest is ProtocolBase {
         resolution.finalizeTimeout(1);
     }
 
-    function test_timeoutDuringDisputeForfeitsChallengerBond() public {
+    function test_timeoutDuringDisputeReturnsBothBonds() public {
         uint256 before = busd.balanceOf(proposer);
         uint256 challengerBefore = busd.balanceOf(challenger);
+        uint256 jurorsBefore = busd.balanceOf(address(jurors));
         _propose(1);
         require(_challengeResult(1) != 0, "dispute id");
         eq(markets.disputedCalls(), 1);
@@ -261,21 +262,13 @@ contract ResolutionBasicTest is ProtocolBase {
         resolution.finalizeTimeout(1);
         _assertFinal(1, Outcome.INVALID);
         eq(busd.balanceOf(proposer), before);
-        eq(busd.balanceOf(challenger), challengerBefore - BOND);
+        eq(busd.balanceOf(challenger), challengerBefore);
         eq(busd.balanceOf(address(resolution)), 0);
-        eq(busd.balanceOf(address(jurors)), BOND);
-        eq(jurors.rewardsOwed(), BOND);
+        eq(busd.balanceOf(address(jurors)), jurorsBefore);
+        eq(jurors.rewardsOwed(), 0);
         eq(registry.creditOf(proposer, Role.PROPOSER), 0);
+        eq(registry.creditOf(challenger, Role.CHALLENGER), 0);
         require(resolution.bountyWinner(1) == address(0), "timeout no bounty");
-        uint256 jurorBefore = busd.balanceOf(juror);
-        vm.prank(juror);
-        jurors.claimRewards();
-        eq(busd.balanceOf(juror), jurorBefore);
-        vm.warp(deadline + 7 days);
-        vm.prank(juror);
-        jurors.claimRewards();
-        uint256 paid = busd.balanceOf(juror) - jurorBefore;
-        require(paid <= BOND && paid >= BOND - 1, "streamed reward");
     }
 
     function test_roleLocksUntilUnchallengedSettlement() public {
@@ -310,8 +303,9 @@ contract ResolutionBasicTest is ProtocolBase {
         registry.withdrawRole(Role.CHALLENGER);
     }
 
-    function test_creationTimeoutForfeitsBondAndUnlocksChallenger() public {
+    function test_creationTimeoutReturnsChallengerBondAndUnlocksChallenger() public {
         _seed(2, MarketState.PENDING, QuestionClass.A_COMPUTABLE);
+        uint256 challengerBefore = busd.balanceOf(challenger);
         vm.prank(challenger);
         resolution.challengeCreation(2, 2, EVIDENCE);
         vm.prank(challenger);
@@ -319,7 +313,9 @@ contract ResolutionBasicTest is ProtocolBase {
         vm.warp(markets.getMarket(2).hardDeadline);
         resolution.finalizeTimeout(2);
         _assertFinal(2, Outcome.INVALID);
-        eq(busd.balanceOf(address(jurors)), BOND);
+        eq(busd.balanceOf(challenger), challengerBefore);
+        eq(busd.balanceOf(address(jurors)), 0);
+        eq(jurors.rewardsOwed(), 0);
         eq(busd.balanceOf(address(resolution)), 0);
         vm.prank(challenger);
         registry.withdrawRole(Role.CHALLENGER);
@@ -520,7 +516,7 @@ contract ResolutionBasicTest is ProtocolBase {
         registry.withdrawRole(Role.CHALLENGER);
     }
 
-    function test_discountedChallengeBondIsExactlyWhatTimeoutForfeits() public {
+    function test_discountedChallengeBondIsExactlyWhatTimeoutReturns() public {
         vm.prank(address(markets));
         registry.reportGain(challenger, Role.CHALLENGER, PAYOUT);
         uint256 discounted = registry.bondFor(challenger, Role.CHALLENGER, BOND);
@@ -532,21 +528,24 @@ contract ResolutionBasicTest is ProtocolBase {
         eq(busd.balanceOf(address(resolution)), BOND + discounted);
         vm.warp(markets.getMarket(1).hardDeadline);
         resolution.finalizeTimeout(1);
-        eq(jurors.rewardsOwed(), discounted);
-        eq(busd.balanceOf(address(jurors)), discounted);
+        eq(busd.balanceOf(challenger), before);
+        eq(jurors.rewardsOwed(), 0);
+        eq(busd.balanceOf(address(jurors)), 0);
         eq(busd.balanceOf(address(resolution)), 0);
     }
 
-    function test_timeoutWithNoJurorStakeForwardsForfeitToTreasury() public {
+    function test_timeoutWithNoJurorStakeSendsNothingToTreasury() public {
         vm.prank(juror);
         jurors.requestUnstake(100e18);
         eq(jurors.totalStaked(), 0);
         uint256 before = busd.balanceOf(treasury);
+        uint256 challengerBefore = busd.balanceOf(challenger);
         _propose(1);
         _challengeResult(1);
         vm.warp(markets.getMarket(1).hardDeadline);
         resolution.finalizeTimeout(1);
-        eq(busd.balanceOf(treasury), before + BOND);
+        eq(busd.balanceOf(treasury), before);
+        eq(busd.balanceOf(challenger), challengerBefore);
         eq(jurors.rewardsOwed(), 0);
         eq(busd.balanceOf(address(resolution)), 0);
     }

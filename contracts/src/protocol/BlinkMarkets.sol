@@ -323,7 +323,6 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         if (block.timestamp < m.openAt) revert CreationWindowActive();
         if (block.timestamp >= m.hardDeadline) revert MarketExpired();
         m.state = MarketState.OPEN;
-        templates[m.templateId].reviewed = true;
         emit MarketOpened(id, m.openAt, m.closeAt, m.proposalDeadline, m.hardDeadline);
     }
 
@@ -350,7 +349,6 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
                 jurors.notifyReward(cut);
             }
         } else {
-            templates[m.templateId].reviewed = true;
             // The market lost its trading time to the dispute: it gets that time back, within the duration bound.
             uint256 lost = block.timestamp > m.openAt ? block.timestamp - m.openAt : 0;
             if (lost != 0 && m.hardDeadline + lost > uint256(m.createdAt) + registry.params().maxMarketDuration[uint256(m.cls)]) {
@@ -411,7 +409,11 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         uint256 bond = m.creationBond;
         m.creationBond = 0;
         if (outcome == Outcome.INVALID) registry.reportLoss(m.creator, Role.CREATOR, payout);
-        else registry.reportGain(m.creator, Role.CREATOR, payout);
+        else {
+            // a template is reviewed once a market on it resolved to a real answer, not when one merely opened
+            templates[m.templateId].reviewed = true;
+            registry.reportGain(m.creator, Role.CREATOR, payout);
+        }
         registry.unlockRole(m.creator, Role.CREATOR);
         collateral.safeTransfer(m.creator, bond);
         emit MarketFinalized(id, outcome);

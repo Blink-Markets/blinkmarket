@@ -275,6 +275,8 @@ This flags OQ-3's step: 7 cells leak more than 0.5 of X when the news breaks bef
 
 The registered rule is "forcing INVALID under (e) costs at least as much as flipping an outcome". What "the cost to flip an outcome" means decides the outcome, so T-29 is judged on both bases, side by side. The flip is played in the model: the cheapest strict majority of the stake, 51 of 100 equal jurors, votes against the truth and the market ends NO (the bound's own attack cost, half of the stake, is 50000000).
 
+2026-12-12 (O-24): the attack cost now counts the stake that carries a level-0 round; the bribe ceiling and the `attackCostBound` recorded here (25,000,000 and 50,000,000) now read 5,000,000 and 10,000,000 on a rerun. T-28's verdicts are unchanged.
+
 Loss basis: what each side loses. A flip loses 0: the winning majority is not slashed (the 2450000 slash falls on the jurors who voted with the truth). Forcing INVALID loses its bond, and T-46 its slash as well.
 
 | shape | forcing path | forcing (loss) | flip (loss) | flip - forcing | verdict under (e) |
@@ -305,6 +307,8 @@ The two bases disagree: the outcome depends on what "cost to flip" means, and th
 T-13b, apart: a sponsor that controls the source sets the outcome by withholding the result, at no cost; it is not a juror flip and is not compared with the cost of one (an OQ-15 disclosure gap); its cost is 0.
 
 The T-28 bribe, loss basis only: bribe ceiling: the most a briber could rationally pay, paid as a transfer by the briber (a loss for the briber, not capital held and not a slash), is 25000000 (the open payouts the bound allows a flip to win, a quarter of the stake). The cheapest juror path forces INVALID at a loss of 50: any bribe above 50 is a FAIL (forcing is cheaper than the bribe), a bribe at or below it a PASS. At the ceiling: FAIL; at 50: PASS. Held-stake basis: not comparable (a payment against a held stake).
+
+2026-12-12 (O-24): the attack cost now counts the stake that carries a level-0 round; the bribe ceiling and the `attackCostBound` recorded here (25,000,000 and 50,000,000) now read 5,000,000 and 10,000,000 on a rerun. T-28's verdicts are unchanged.
 
 The residual T-45 path under (e) (quorum denial by self-conflict stays open; only OQ-29 (b), not modelled, closes it): price 50 shares lost, 81000000 held (81 jurors, equal, addEscrow).
 
