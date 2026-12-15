@@ -26,8 +26,9 @@ since 2026-10-03; every change goes through a pull request).
 
 ## Conventions no check catches
 
-- Internal docs are English; quoted user words keep their language with an English gloss,
-  and `*.zh-TW.md` companions stay Chinese.
+- Code, comments, commit messages, pull requests and internal docs are English; quoted
+  user words keep their language with an English gloss. `*.zh-TW.md` companions and
+  product copy stay Chinese where they are.
 - Tracked files never describe a machine or account: no host OS or tool versions,
   container names, local setups or agent-sandbox limits. Record a limit as a fact
   ("not run locally; CI ran it").

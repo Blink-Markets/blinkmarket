@@ -324,12 +324,14 @@ test("changes diffs against the merge base when the base branch has moved on", (
   );
 });
 
-test("a pull request from a branch named <area>/<short-topic> passes", () => {
+test("a pull request from a branch named <area>/<short-topic>, with optional further /sub-topics, passes", () => {
   for (const headRef of [
     "docs/enforce-agent-rules",
     "feat/q13-attack.v2",
     "fix/a",
     "ci/0-start_1",
+    "docs/topic/sub",
+    "feat/q13/attack.v2/part_2",
   ]) {
     const result = classifyResult("pull_request", { "AGENTS.md": "x\n" }, { headRef });
     assert.equal(result.status, 0, `${headRef}: ${result.stderr}`);
@@ -342,7 +344,11 @@ test("a pull request from any other branch name fails the changes job", () => {
     "topic",
     "Docs/topic",
     "docs/Topic",
-    "docs/topic/more",
+    "docs/topic/",
+    "docs//topic",
+    "docs/topic/-sub",
+    "docs/topic/Sub",
+    "docs/topic//sub",
     "docs/-topic",
     "-docs/topic",
     "docs/.topic",

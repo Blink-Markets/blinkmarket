@@ -14,7 +14,7 @@ page covers what they cannot.
 
 Every change goes through a pull request.
 
-1. Branch from an up-to-date `main` as `<area>/<short-topic>`, for example `contracts/escrow-cap` or `docs/contributing`.
+1. Branch from an up-to-date `main` as `<area>/<short-topic>`, for example `contracts/escrow-cap` or `docs/contributing` (a further `/sub-topic` is allowed).
 2. Keep each pull request small and focused on one change.
 3. Run `pnpm check:changed` and `pnpm verify:plan`, run the area commands it lists, and fill in the [template](.github/pull_request_template.md) with the results. A command that cannot run on your machine is reported as not run, with the reason; its CI job covers it.
 4. Merge when `ci-ok` is green and a reviewer approved. The merge is a squash, so the title becomes the commit subject: imperative, descriptive, with a scoped prefix when history uses one (`contracts:`, `docs:`, `feat(q13):`).
