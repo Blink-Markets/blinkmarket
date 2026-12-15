@@ -19,7 +19,6 @@ struct Params {
     uint16 feeBps;                  // charged on the taker payment
     uint16 treasuryShareBps; uint16 creatorShareBps; uint16 resolutionShareBps; uint16 jurorShareBps; uint16 bountyShareBps; // sum == 10000
     uint16 keeperTipBps;            // of the resolution share, to whoever distributes
-    uint256 keeperReward;           // bUSD micros the creator escrows at creation, paid to the call that finalizes or cancels the market
     uint16 creationBondBps; uint16 proposerBondBps; uint16 challengeBondBps; // of maxPayout
     uint16 jurorBondCutBps;         // of every losing bond, to coherent jurors
     uint16 maxCreditDiscountBps;    // bonds never fall below (10000 - this) of base
@@ -40,4 +39,6 @@ struct Params {
     uint32 classCCreditThreshold; uint32[4] roundCreditThreshold; uint32 phaseInFinalizedMarkets;
     uint16 importDiscountBps;
     bool replayAllowed;
+    // Declared last, so the p2-alpha-1 params() tuple stays a prefix of this one and an older decode still reads it.
+    uint256 keeperReward;           // bUSD micros the creator escrows at creation, paid to the call that finalizes or cancels the market
 }

@@ -21,7 +21,6 @@ const protocolBaseDefaults = {
   jurorShareBps: 1500,
   bountyShareBps: 1500,
   keeperTipBps: 500,
-  keeperReward: "0",
   creationBondBps: 500,
   proposerBondBps: 500,
   challengeBondBps: 500,
@@ -58,6 +57,7 @@ const protocolBaseDefaults = {
   phaseInFinalizedMarkets: 3,
   importDiscountBps: 5000,
   replayAllowed: true,
+  keeperReward: "0",
 } as const;
 
 test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {

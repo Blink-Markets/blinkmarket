@@ -68,8 +68,6 @@ abstract contract ProtocolBase {
         p.jurorShareBps = 1500;
         p.bountyShareBps = 1500;
         p.keeperTipBps = 500;
-        // Zero so the balance assertions of most suites stay exact; KeeperReward.t.sol and the invariant handler set it.
-        p.keeperReward = 0;
         p.creationBondBps = 500;
         p.proposerBondBps = 500;
         p.challengeBondBps = 500;
@@ -106,6 +104,8 @@ abstract contract ProtocolBase {
         p.phaseInFinalizedMarkets = 3;
         p.importDiscountBps = 5000;
         p.replayAllowed = true;
+        // Zero so the balance assertions of most suites stay exact; KeeperReward.t.sol and the invariant handler set it.
+        p.keeperReward = 0;
     }
 
     // Addresses of a generation whose four contracts the deployer creates next, in order

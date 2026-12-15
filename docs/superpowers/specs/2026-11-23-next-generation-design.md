@@ -1011,7 +1011,7 @@ Worked:
   - `maxAllowance`, `reserveRateWad`, `burn`;
   - `minAllowance` and `maxFundingLead` (OQ-25 (c)), `minEscrowAdd` (OQ-4 (c)) and `minCommitDeposit` (OQ-26 (b));
   - `overturnShareBps`, the renamed `bountyShareBps` (below);
-  - `keeperReward` (issue 62), declared after `keeperTipBps`: a fixed amount the creator escrows in `createMarket` next to the creation bond, in shares from now on (A-1). The call that ends the market is paid it once (§4.6). It is a `uint256` and may be 0.
+  - `keeperReward` (issue 62), declared last in `Params`, so the p2-alpha-1 `params()` tuple stays a prefix of the new one: a fixed amount the creator escrows in `createMarket` next to the creation bond, in shares from now on (A-1). The call that ends the market is paid it once (§4.6). It is a `uint256` and may be 0.
 
   The comments that say "bUSD micros" (`:16–17`) say shares.
 - **The credit unit.** `creditUnitMicros` (`contracts/src/protocol/BlinkTypes.sol:38`) is renamed `creditUnit` and counted in share base units: 100 × UNIT, the same 100 whole units as today's "100000000" micros (`packages/schemas/src/protocol-params.ts:123`).
