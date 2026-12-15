@@ -166,7 +166,7 @@ export const protocolAbi = {
     "function fillQuote((uint256 marketId, bytes32 specHash, address maker, address taker, uint8 side, uint64 quantity, uint16 priceBps, uint64 validAfter, uint64 expiresAt, uint256 nonce, uint256 epoch) q, bytes signature)",
     "function finalize(uint256 id, uint8 outcome)",
     "function finalizedCount() view returns (uint256)",
-    "function getMarket(uint256 id) view returns ((address creator, uint8 cls, uint8 state, uint8 finalOutcome, bool replay, bool creationChallenged, bool feesDistributed, bytes32 templateId, bytes32 specHash, uint64 openAt, uint64 closeAt, uint64 proposalDeadline, uint64 hardDeadline, uint64 maxPairs, uint64 createdAt, uint256 totalMintedPairs, uint256 escrowMicros, uint256 creationBond))",
+    "function getMarket(uint256 id) view returns ((address creator, uint8 cls, uint8 state, uint8 finalOutcome, bool replay, bool creationChallenged, bool feesDistributed, bytes32 templateId, bytes32 specHash, uint64 openAt, uint64 closeAt, uint64 proposalDeadline, uint64 hardDeadline, uint64 maxPairs, uint256 totalMintedPairs, uint256 escrowMicros, uint256 creationBond, uint64 createdAt))",
     "function getPosition(uint256 id, address account) view returns (uint256 yesShares, uint256 noShares)",
     "function hashQuote((uint256 marketId, bytes32 specHash, address maker, address taker, uint8 side, uint64 quantity, uint16 priceBps, uint64 validAfter, uint64 expiresAt, uint256 nonce, uint256 epoch) q) view returns (bytes32)",
     "function incrementMakerEpoch()",
