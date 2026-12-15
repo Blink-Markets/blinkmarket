@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { fileURLToPath } from "node:url";
 import {
   executionOrder,
   loadRepo,
@@ -24,6 +25,9 @@ import { changedPaths, readDocsOnlyPattern } from "./verify-plan-areas.mjs";
 // built or the changed paths cannot be read (for example the base ref does not exist). The test
 // selection follows imports, spawned scripts and string literals that name a path; a path built
 // at run time in a way no literal shows can be missed, which is why CI runs the full check.
+
+// Every path below is relative to the repository root, so run from there whatever the directory.
+process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 
 const usage = "usage: check-changed.mjs [--base <ref> | --files <path>...] [--explain] [--dry-run] [--all]";
 const args = process.argv.slice(2);
@@ -116,7 +120,7 @@ const total = unitTestFiles(graph).length;
 const order = executionOrder(plan, graph);
 const concurrency = testConcurrency(availableParallelism());
 const typechecks = order.typechecks.map((name) => `typecheck ${name}`);
-const steps = [...typechecks, ...(plan.contracts ? ["check:contracts"] : []), "check:boundaries"];
+const steps = [...typechecks, ...(order.contractsFirst ? ["check:contracts"] : []), "check:boundaries"];
 console.log(`Checks: ${steps.join(", ")}`);
 console.log(`Tests: ${plan.tests.length} of ${total} files${plan.docsOnly ? " (docs-only change)" : ""}`);
 for (const entry of plan.tests) {

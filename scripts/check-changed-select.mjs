@@ -198,25 +198,27 @@ export function createGraph({ sources, others = [], workspace = {}, packageScrip
   return { nodes, exists, workspace };
 }
 
+// A code file path inside a command line or an inline script: it may sit in quotes, parentheses
+// or before a semicolon (`-e "import './scripts/tool.ts';"`), so these characters end it.
+const codePath = /[^\s'"`()<>;,=]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)(?![A-Za-z0-9_])/g;
+
 /** The code files that a spawn call in `path` runs: named by a literal, or by a `pnpm <script>`. */
 function spawnedScripts(path, spawned, packageScripts, sources) {
   const targets = new Set();
   const tokens = [];
   const names = new Set();
   for (const literal of spawned) {
-    for (const token of literal.split(/\s+/)) {
-      if (token !== "") names.add(token);
-      if (codeFile.test(token)) tokens.push(token);
-    }
+    for (const token of literal.split(/\s+/)) if (token !== "") names.add(token);
+    tokens.push(...(literal.match(codePath) ?? []));
   }
   if (names.has("pnpm")) {
-    for (const name of names) {
-      for (const token of (packageScripts[name] ?? "").split(/\s+/)) if (codeFile.test(token)) tokens.push(token);
-    }
+    for (const name of names) tokens.push(...((packageScripts[name] ?? "").match(codePath) ?? []));
   }
   for (const token of tokens) {
+    // `./x` is read from the test's directory first (`new URL("./x", import.meta.url)`), then from
+    // the repository root, where an inline `-e` script or a command string runs.
     const bases = token.startsWith(".")
-      ? [posix.join(posix.dirname(path), token)]
+      ? [posix.join(posix.dirname(path), token), posix.normalize(token)]
       : [posix.normalize(token), posix.join(posix.dirname(path), token)];
     for (const base of bases) {
       const found = candidatesFor(base).find((candidate) => Object.hasOwn(sources, candidate));
@@ -333,10 +335,16 @@ export function planCheck(paths, graph, docsOnlyPattern) {
   };
   if (plan.full !== null) return plan;
 
+  // The compiler reads a `.mjs` file through the `.d.mts` shim next to it, so an edit to the
+  // script is an edit to the shim as far as the typechecks go.
+  const typed = paths.map((path) => {
+    const shim = path.endsWith(".mjs") ? `${path.slice(0, -4)}.d.mts` : null;
+    return shim !== null && graph.exists.has(shim) ? shim : path;
+  });
   for (const name of Object.keys(typechecks)) {
     const seeds = [...graph.nodes.keys()].filter((path) => typechecks[name].isRoot(path));
     const covered = reachable(graph, seeds);
-    plan.typecheck[name] = paths.some(
+    plan.typecheck[name] = typed.some(
       (path) => typeScriptLike.test(path) && (typechecks[name].isRoot(path) || covered.has(path)),
     );
   }

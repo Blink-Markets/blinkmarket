@@ -218,7 +218,14 @@ export function planFor(paths, docsOnly) {
 
 // `-z` keeps non-ASCII names literal: without it git C-quotes them ("apps/web/app/\344\270\255.tsx").
 function git(cwd, ...args) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+  // stderr is piped, not inherited: a failure reaches the caller as the error's `stderr`, and the
+  // caller words the message (a missing base ref is not a raw `fatal:` block).
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  })
     .split("\0")
     .filter((line) => line !== "");
 }

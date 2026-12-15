@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
 import {
@@ -317,6 +317,15 @@ test("the command prints each command with its area, and the skip reason for doc
   assert.match(skip, /ci\.yml/);
   assert.match(skip, /node --import tsx --test tests\/repo-conventions\.test\.ts/);
   assert.doesNotMatch(skip, /pnpm test:/);
+});
+
+test("the command works from any directory inside the repository", () => {
+  const out = execFileSync(
+    "node",
+    [join(resolve("."), "scripts", "verify-plan.mjs"), "--files", "apps/web/app/page.tsx"],
+    { cwd: join(resolve("."), "scripts"), encoding: "utf8" },
+  );
+  assert.match(out, /pnpm test:browsers/);
 });
 
 // The table must list what CI runs: a command added to a CI job but not to the table (or the

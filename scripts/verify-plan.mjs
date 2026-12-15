@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { changedPaths, planFor, readDocsOnlyPattern } from "./verify-plan-areas.mjs";
 
 // Prints the verification commands a change must run, from the paths it touches. Locally the
@@ -7,6 +8,9 @@ import { changedPaths, planFor, readDocsOnlyPattern } from "./verify-plan-areas.
 //                                                 plus staged, unstaged and untracked files
 //   node scripts/verify-plan.mjs --base <ref>     compare against <ref> instead
 //   node scripts/verify-plan.mjs --files a b c    use these paths and skip git
+
+// Git paths and ci.yml are read relative to the repository root, so run from there.
+process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 
 const args = process.argv.slice(2);
 let paths;
