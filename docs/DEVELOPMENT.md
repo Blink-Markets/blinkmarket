@@ -86,7 +86,7 @@ This starts only a local PostgreSQL. The credentials are for development, and da
 DATABASE_URL=postgresql://blink:local-only@127.0.0.1:5432/blink pnpm db:migrate
 ```
 
-It creates domains, group roles and every schema. It needs a migration account with permission to create schemas and roles. Runtime services get their own logins, each granted the matching NOLOGIN group role, and never share the migration account. Migrations are forward-only: `packages/adapters/migrations/checksums.json` pins every shipped file, and `pnpm check` fails on an edit. `pnpm test` uses an isolated PGlite engine and does not connect to an existing database.
+It creates domains, group roles and every schema. It needs a migration account with permission to create schemas and roles. Runtime services get their own logins, each granted the matching NOLOGIN group role, and never share the migration account. Migrations are forward-only: `packages/adapters/migrations/checksums.json` pins every shipped file, and `pnpm check` fails on an edit. `pnpm test` uses an isolated PGlite engine and does not connect to an existing database; a single-session PGlite run is not evidence of behaviour under concurrent connections.
 
 ## Directory layout
 
@@ -104,7 +104,7 @@ contracts/            protocol contracts (src/protocol), BlinkTestUSD, Foundry t
 examples/agents/      Reference agents (shared runtime and all eight roles)
 infra/                local PostgreSQL and container templates
 deployments/          release manifest template and the recorded p2-alpha-1 manifest
-fixtures/replay/      schema fixtures explicitly marked REPLAY
+fixtures/replay/      schema fixtures explicitly marked REPLAY: reader test data that never went through the API, the Indexer or an LLM and claims no forecast or deployment
 docs/                 architecture, data, operations, ADR, roadmap
 tests/                unit, integration, contract protocol, PostgreSQL / Anvil / alpha and browser checks
 ```

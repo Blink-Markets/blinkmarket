@@ -9,7 +9,7 @@ name: Blink checks
 # exception to the skipping: it lints the documentation itself, so it runs on every pull request.
 # Pushes run only on main, because every change arrives through a pull request: a topic branch
 # is checked once, by its pull request, not twice. Pushes to main keep their paths-ignore:
-# planning and progress notes, the agent instructions (AGENTS.md) and the contribution files
+# planning and progress notes, the agent instructions (AGENTS.md, docs/AGENT_PROCESS.md) and the contribution files
 # do not trigger a run, so they do not deploy Pages either: pages.yml deploys only after a
 # green push run of this workflow on main. Docs that tests or the web build read
 # (INTRO_VIDEO_SCRIPT, DEPLOYMENT_RUNBOOK, the READMEs, ...) still do. The autonomous drill runs
@@ -22,6 +22,7 @@ on:
       - "docs/*_PROGRESS.md"
       - "docs/ROADMAP.md"
       - "AGENTS.md"
+      - "docs/AGENT_PROCESS.md"
       - "CONTRIBUTING.md"
       - ".github/CODEOWNERS"
       - ".github/pull_request_template.md"
@@ -64,7 +65,7 @@ jobs:
             echo "Branch name '$HEAD_REF' must be <area>/<short-topic>, optionally with more /sub-topic parts (lowercase letters, digits and hyphens in the area; also dots and underscores in each topic part)."
             exit 1
           fi
-          ignored='^(docs/superpowers/.*|docs/[^/]*_PROGRESS\.md|docs/ROADMAP\.md|AGENTS\.md|CONTRIBUTING\.md|\.github/CODEOWNERS|\.github/pull_request_template\.md)$'
+          ignored='^(docs/superpowers/.*|docs/[^/]*_PROGRESS\.md|docs/ROADMAP\.md|AGENTS\.md|docs/AGENT_PROCESS\.md|CONTRIBUTING\.md|\.github/CODEOWNERS|\.github/pull_request_template\.md)$'
           files=$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA")
           echo "Changed paths:"
           printf '%s\n' "$files"
