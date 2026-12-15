@@ -147,6 +147,17 @@ The index is stale when the indexed block's timestamp trails the chain head by m
 
 Automated tests of the tool run on a local Anvil: `tests/anvil/protocol-deploy.test.ts`. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)).
 
+## Release order for a new MarketSpec field
+
+A field added to `MarketSpecV02` (the optional `reference` is the first) is read strictly: the schema rejects a key it does not know, and the market-read responses embed the parsed spec. Ship in this order, and let no creator emit the field before every reader in the first three steps runs the new code:
+
+1. The API (`packages/schemas`, the market read model).
+2. The web app. An old build parses the market list with the strict schema, so one stored spec with the new field makes the whole `/v1/markets` page fail to parse, not just that market.
+3. `@blink/client` and every agent that depends on it. An old SDK fails on the list read (`listMarkets`) and on the market read (`getMarket`) once such a spec is stored, because it parses the embedded spec with its own strict schema, and an old `getMarketSpec` throws on that spec.
+4. Only then the creators (the reference creator and any other) that write the field.
+
+An old API that reads a new spec degrades instead of failing: the market shows without its question (the title falls back to "Market N"). Specs already stored stay stored, so there is no rollback of step 4 that removes them: a reader that is rolled back to an older release after a creator has emitted the field fails on those lists until it is upgraded again.
+
 ## Platform keys cannot exist
 
 `assertNoRoleKeys(env)` (`packages/runtime/src/index.ts`) throws `PLATFORM_ROLE_KEY_FORBIDDEN` for any variable whose name matches `/PRIVATE_KEY|MNEMONIC|KEY_FILE|SEED/i` or whose value is a bare `0x` plus 64 hex digits. The error names the variable, never the value. `apiConfig`, `workerConfig`, `indexerConfig` and `chainIndexerConfig` call it first. `pnpm deploy:preflight` applies it to the whole service env file. `tests/platform-keys.test.ts` also scans the compose files and Dockerfiles, and `scripts/images-smoke.ts` checks each started container's environment and mounts.

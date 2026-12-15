@@ -1204,10 +1204,13 @@ test("a past reference does not keep a later draft from createMarket", async () 
   assert.equal(uploads.length, 1);
   assert.equal(events(agent, "reference_past").length, 1);
   assert.equal(events(agent, "reference_past")[0]?.key, "past");
+  const callsBefore = chain.calls.length;
   await creator(agent.ctx);
   assert.equal(createsOf(agent).length, 1, "the later draft is not created again");
-  assert.equal(events(agent, "reference_past").length, 2, "the past intent is still reported on the next tick");
-  assert.equal(events(agent, "reference_past")[1]?.key, "past");
+  assert.equal(events(agent, "reference_past").length, 1, "the past intent is reported once, not on every tick");
+  assert.deepEqual(chain.calls.slice(callsBefore), [], "a known past intent costs no more chain reads");
+  assert.ok(agent.ctx.state.data.intents?.["draft:past"], "the saved intent stays pending");
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["future"]);
 });
 
 /** A saved unresolved creation whose spec carries `reference`. Nonce 5 is unused after `startNonce`. */
@@ -1308,4 +1311,207 @@ test("a saved createMarket attempt with a reference one past the head is sent ag
   assert.deepEqual(createsOf(agent), ["createMarket:5"]);
   assert.equal(savedAttempt(agent)?.nonce, 5, "the resend keeps the saved nonce");
   assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"] ?? [], []);
+});
+
+// ---- reference check: once per intent, at the send, typed, validated, and only when there is one ----
+
+const latestReads = (chain: FakeLogChain) => chain.callsOf("getBlock");
+const pastAt = (chain: FakeLogChain) => ({ block: String(chain.head), time: timestampOf(chain.head) });
+const nextAt = (chain: FakeLogChain) => ({ block: String(chain.head + 1), time: timestampOf(chain.head) + 1 });
+
+test("a past saved attempt is reported once, and a later tick still finds its market when it landed anyway", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const intent = seedReferencedAttempt(agent, chain, pastAt(chain));
+  await creator(agent.ctx);
+  await creator(agent.ctx);
+  assert.equal(events(agent, "reference_past").length, 1, "reported once, not on every tick");
+  assert.deepEqual(createMarketCalls(chain), []);
+  // The transaction was sent while the reference was still ahead and lands after it: the market is found and the item is done.
+  chain.head += 5;
+  chain.add(chain.head - 4, MARKETS, "MarketCreated", { marketId: 3n, creator: ME, specHash: intent.specHash });
+  for (let i = 0; i < 3; i++) await creator(agent.ctx);
+  assert.deepEqual(events(agent, "market_exists").map((line) => line.specHash), [intent.specHash]);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["q1"]);
+  assert.equal(agent.ctx.state.data.intents?.["draft:q1"], undefined);
+});
+
+test("a reference that becomes past after the first check is refused right before createMarket", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const reference = nextAt(chain);
+  Object.assign(agent.ctx as object, { model: { questions: async () => [referenceQuestion("late", reference)] } });
+  // Registering, uploading and approving take time: the head reaches the reference while the creator is busy.
+  const uploads: Uint8Array[] = [];
+  Object.assign(agent.ctx.client as object, {
+    uploadContent: async (bytes: Uint8Array) => {
+      uploads.push(bytes);
+      chain.head += 1;
+      return { hash: "0x" + "ee".repeat(32) };
+    },
+  });
+  await creator(agent.ctx);
+  assert.equal(uploads.length, 1, "the first check passed and the spec was uploaded");
+  assert.deepEqual(createsOf(agent), [], "createMarket is not broadcast");
+  assert.equal(chain.callsOf("estimateContractGas:createMarket"), 0, "nor estimated");
+  const logged = events(agent, "reference_past");
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0]?.key, "late");
+  assert.equal(logged[0]?.code, "REFERENCE_IN_THE_PAST");
+  const kept = agent.ctx.state.data.intents?.["draft:late"];
+  assert.ok(kept, "the intent stays pending");
+  assert.equal(kept.attempt, undefined, "no attempt is saved for a creation that is not sent");
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"] ?? [], []);
+});
+
+test("an error that only carries the message REFERENCE_IN_THE_PAST is not taken for a past reference", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  Object.assign(agent.ctx as object, { model: { questions: async () => [referenceQuestion("odd", nextAt(chain))] } });
+  Object.assign(agent.ctx.client as object, {
+    uploadContent: async () => {
+      throw new Error("REFERENCE_IN_THE_PAST");
+    },
+  });
+  await assert.rejects(() => creator(agent.ctx), /REFERENCE_IN_THE_PAST/);
+  assert.equal(events(agent, "reference_past").length, 0);
+});
+
+test("a latest block without a number fails closed: nothing is uploaded or created, and the next tick tries again", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  Object.assign(agent.ctx as object, { model: { questions: async () => [referenceQuestion("blind", nextAt(chain))] } });
+  const getBlock = chain.getBlock.bind(chain);
+  let blind = true;
+  chain.getBlock = (async (query: { blockNumber?: bigint; blockTag?: string } = {}) => {
+    const block = await getBlock(query);
+    return blind && query.blockNumber === undefined ? { ...block, number: null } : block;
+  }) as never;
+  await creator(agent.ctx);
+  assert.equal(uploads.length, 0);
+  assert.deepEqual(createsOf(agent), []);
+  assert.equal(events(agent, "reference_unchecked").length, 1);
+  assert.ok(agent.ctx.state.data.intents?.["draft:blind"], "the intent stays pending");
+  blind = false;
+  await creator(agent.ctx);
+  assert.equal(createsOf(agent).length, 1, "once the head is known and the reference is ahead, it is created");
+  assert.equal(events(agent, "reference_past").length, 0);
+});
+
+test("a latest block without a timestamp fails closed too", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  Object.assign(agent.ctx as object, { model: { questions: async () => [referenceQuestion("blind", { time: timestampOf(chain.head) + 1 })] } });
+  const getBlock = chain.getBlock.bind(chain);
+  chain.getBlock = (async (query: { blockNumber?: bigint; blockTag?: string } = {}) => {
+    const block = await getBlock(query);
+    return query.blockNumber === undefined ? { ...block, timestamp: undefined } : block;
+  }) as never;
+  await creator(agent.ctx);
+  assert.equal(uploads.length, 0);
+  assert.deepEqual(createsOf(agent), []);
+  assert.equal(events(agent, "reference_unchecked").length, 1);
+});
+
+for (const [label, reference] of [
+  ["a block that is not a number", { block: "abc" }],
+  ["a block above uint256", { block: (2n ** 256n).toString() }],
+  ["a negative time", { time: -1 }],
+  ["an empty reference", {}],
+  ["an unknown key", { block: "1", extra: 1 }],
+] as const) {
+  test(`a saved intent whose reference is malformed (${label}) is logged and skipped, and the tick goes on`, async () => {
+    const chain = new FakeLogChain();
+    startNonce(chain);
+    const agent = await creatorWithRoom(chain, quietCreate());
+    const uploads = watchUploads(agent);
+    const bad = referenceQuestion("bad", reference as never);
+    const text = JSON.stringify(bad.spec);
+    agent.ctx.state.data.intents = {
+      "draft:bad": {
+        key: "bad",
+        specHash: keccak256(new TextEncoder().encode(text)),
+        spec: text,
+        closeInSeconds: 60,
+        maxPairs: 2,
+      },
+    };
+    const later = referenceQuestion("later", nextAt(chain));
+    Object.assign(agent.ctx as object, { model: { questions: async () => [later] } });
+    await creator(agent.ctx);
+    await creator(agent.ctx);
+    const logged = events(agent, "reference_invalid");
+    assert.equal(logged.length, 1, "reported once");
+    assert.equal(logged[0]?.key, "bad");
+    assert.equal(logged[0]?.code, "REFERENCE_INVALID");
+    assert.equal(createsOf(agent).length, 1, "the later draft is created");
+    assert.equal(uploads.length, 1);
+    assert.ok(agent.ctx.state.data.intents?.["draft:bad"], "the saved intent stays pending");
+  });
+}
+
+test("a saved attempt whose reference is malformed sends nothing and keeps its attempt", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const before = structuredClone(seedReferencedAttempt(agent, chain, { block: "abc" }));
+  await creator(agent.ctx);
+  assert.deepEqual(createMarketCalls(chain), []);
+  assert.equal(events(agent, "reference_invalid").length, 1);
+  assert.deepEqual(agent.ctx.state.data.intents?.["draft:q1"], before);
+});
+
+test("a spec with no reference never reads the latest block for the reference check", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  await creator(agent.ctx);
+  assert.equal(createsOf(agent).length, 1);
+  assert.equal(latestReads(chain), 1, "only the read of the chain time that the schedule is counted from");
+});
+
+test("a past item with no room is reported as reference_past, not cap_exhausted", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  Object.assign(agent.ctx.deployment.params as object, { maxMarketPairs: 0 });
+  Object.assign(agent.ctx as object, { model: { questions: async () => [referenceQuestion("full", pastAt(chain))] } });
+  await creator(agent.ctx);
+  assert.equal(events(agent, "reference_past").length, 1);
+  assert.equal(events(agent, "cap_exhausted").length, 0);
+  assert.deepEqual(createsOf(agent), []);
+});
+
+test("a time-only reference at the head is past, and one after it reaches createMarket", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  const past = referenceQuestion("past", { time: timestampOf(chain.head) });
+  const ahead = referenceQuestion("ahead", { time: timestampOf(chain.head) + 1 });
+  Object.assign(agent.ctx as object, { model: { questions: async () => [past, ahead] } });
+  await creator(agent.ctx);
+  assert.deepEqual(events(agent, "reference_past").map((line) => line.key), ["past"]);
+  assert.equal(createsOf(agent).length, 1);
+  assert.equal(uploads.length, 1);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["ahead"]);
+});
+
+test("a block reference at the top of uint256 is ahead of any head and reaches createMarket", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const huge = (2n ** 256n - 1n).toString();
+  Object.assign(agent.ctx as object, { model: { questions: async () => [referenceQuestion("huge", { block: huge })] } });
+  await creator(agent.ctx);
+  assert.equal(events(agent, "reference_past").length, 0);
+  assert.equal(events(agent, "reference_invalid").length, 0);
+  assert.equal(createsOf(agent).length, 1);
 });
