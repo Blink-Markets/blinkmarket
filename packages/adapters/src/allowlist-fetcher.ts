@@ -109,13 +109,25 @@ export function allowlistFetcher(options: {
     maxBytes?: number;
   };
 }): SourceFetcher {
-  const transport = options.transport ?? httpsTransport();
   const resolve = options.resolve ?? defaultResolve;
   const extra = (options.extraBlockedRanges ?? []).map((cidr) => {
     const range = parseAddressRange(cidr);
     if (!range) throw new RangeError(`INVALID_RANGE: ${cidr}`);
     return range;
   });
+  // The one rule for every address: public, outside the extra ranges and outside the subnets of
+  // this machine's interfaces. The interface list is read per call: the machine's networks can
+  // change while it runs.
+  const refused = (address: string) => {
+    if (!isPublicAddress(address)) return true;
+    const blocked = [
+      ...extra,
+      ...localSubnetCidrs().flatMap((cidr) => parseAddressRange(cidr) ?? []),
+    ];
+    return blocked.length > 0 && isInAddressRanges(address, blocked);
+  };
+  // The default transport checks the connected socket with the same rule, as a backstop.
+  const transport = options.transport ?? httpsTransport({ refuse: refused });
   const limits = {
     maxRedirects: MAX_REDIRECTS,
     requestTimeoutMs: 15_000,
@@ -150,17 +162,7 @@ export function allowlistFetcher(options: {
       const addresses = await abortable(resolveAll(target.hostname, signal), signal);
       if (!addresses.length) throw new FetchError("DNS_FAILED", true);
       // One private answer poisons the name: never pick the public one and hope.
-      if (addresses.some(({ address }) => !isPublicAddress(address)))
-        throw new FetchError("PRIVATE_ADDRESS", false);
-      // The interface list is read per request: the machine's networks can change while it runs.
-      const blocked = [
-        ...extra,
-        ...localSubnetCidrs().flatMap((cidr) => parseAddressRange(cidr) ?? []),
-      ];
-      if (
-        blocked.length &&
-        addresses.some(({ address }) => isInAddressRanges(address, blocked))
-      )
+      if (addresses.some(({ address }) => refused(address)))
         throw new FetchError("PRIVATE_ADDRESS", false);
       const { address, family } = addresses[0]!;
       const response = await abortable(
@@ -382,10 +384,15 @@ export function httpsRequestOptions(input: {
   };
 }
 // `request` is injectable so tests can drive the socket without a network.
+// `refuse` is the address rule (default: not public); the connected socket's address must pass it.
 export function httpsTransport(
-  deps: { request?: typeof https.request } = {},
+  deps: {
+    request?: typeof https.request;
+    refuse?: (address: string) => boolean;
+  } = {},
 ): FetchTransport {
   const open = deps.request ?? https.request;
+  const refuse = deps.refuse ?? ((address: string) => !isPublicAddress(address));
   return {
     request: ({ ip, family, url, signal, timeoutMs }) =>
       new Promise((resolve, reject) => {
@@ -414,6 +421,23 @@ export function httpsTransport(
             });
           },
         );
+        // The socket must end at the address that was judged, and that address must still pass the
+        // rule. The pinned lookup makes the first so; this checks that it is, whatever sits between
+        // (a proxy, a changed agent default).
+        request.once("socket", (socket) => {
+          const verify = () => {
+            const remote = socket.remoteAddress;
+            if (
+              remote === undefined ||
+              !sameAddress(remote, ip, family) ||
+              refuse(remote) ||
+              refuse(ip)
+            )
+              request.destroy(new FetchError("PRIVATE_ADDRESS", false));
+          };
+          if (socket.connecting) socket.once("connect", verify);
+          else verify();
+        });
         request.setTimeout(timeoutMs, () => {
           idle = true;
           request.destroy(timeout());
@@ -422,4 +446,11 @@ export function httpsTransport(
         request.end();
       }),
   };
+}
+
+// The same address in the same family, whatever its spelling (IPv6 has several).
+function sameAddress(remote: string, ip: string, family: 4 | 6): boolean {
+  if (remote.includes(":") !== (family === 6)) return false;
+  const exact = parseAddressRange(`${ip}/${family === 4 ? 32 : 128}`);
+  return exact !== null && isInAddressRanges(remote, [exact]);
 }

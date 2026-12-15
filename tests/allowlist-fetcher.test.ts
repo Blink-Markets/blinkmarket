@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import type https from "node:https";
+import https from "node:https";
 import { PassThrough } from "node:stream";
 import dns from "node:dns/promises";
 import os from "node:os";
@@ -903,4 +903,138 @@ test("an injected resolver still replaces the default and is given the request's
   });
   await fetcher.fetch(policy, live);
   assert.ok(seen[0] instanceof AbortSignal);
+});
+
+// -- Hardening round 2 (issue #102): redirects into blocked ranges, and the post-connect check --
+
+test("a redirect whose next hop resolves into extraBlockedRanges or a local subnet is refused", async () => {
+  const hops: Record<string, string> = {
+    "ir.example.test": "93.184.216.34",
+    "internal.example.test": "198.51.100.77",
+  };
+  const make = (extra: string[]) => {
+    const reached: string[] = [];
+    const fetcher = allowlistFetcher({
+      resolve: async (host) => [{ address: hops[host]!, family: 4 }],
+      transport: {
+        async request(input) {
+          reached.push(input.url.hostname);
+          return redirect("https://internal.example.test/secret");
+        },
+      },
+      extraBlockedRanges: extra,
+    });
+    return { fetcher, reached };
+  };
+  const open = { ...policy, redirectPrefixes: ["https://internal.example.test/"] };
+  // Hop 1 is public; hop 2 is in an extra range: one request reached the transport, not two.
+  const extra = make(["198.51.100.0/24"]);
+  await fails(extra.fetcher.fetch(open, live), "PRIVATE_ADDRESS", false);
+  assert.deepEqual(extra.reached, ["ir.example.test"]);
+  // The same, with hop 2 inside a subnet of one of this machine's interfaces.
+  await withInterfaces(
+    { eth0: [{ address: "x", cidr: "198.51.100.1/24", family: "IPv4" }] },
+    async () => {
+      const local = make([]);
+      await fails(local.fetcher.fetch(open, live), "PRIVATE_ADDRESS", false);
+      assert.deepEqual(local.reached, ["ir.example.test"]);
+    },
+  );
+});
+
+// A stand-in for node:https that connects to `remote`, then answers 200 unless it was destroyed.
+function socketHttps(remote: string | undefined, mode: "connected" | "connecting") {
+  const destroyed: unknown[] = [];
+  const request = (_options: unknown, callback: (response: never) => void) => {
+    const fake = Object.assign(new EventEmitter(), {
+      setTimeout: () => fake,
+      end() {
+        const socket = Object.assign(new EventEmitter(), {
+          remoteAddress: remote,
+          connecting: mode === "connecting",
+        });
+        fake.emit("socket", socket);
+        if (mode === "connecting")
+          queueMicrotask(() => {
+            socket.connecting = false;
+            socket.emit("connect");
+          });
+        setImmediate(() => {
+          if (destroyed.length) return;
+          const response = Object.assign(new PassThrough(), {
+            statusCode: 200,
+            headers: { "content-type": "text/html" },
+          });
+          response.end("<html>ok</html>");
+          callback(response as never);
+        });
+      },
+      destroy(error: unknown) {
+        destroyed.push(error);
+        queueMicrotask(() => fake.emit("error", error));
+        return fake;
+      },
+    });
+    return fake;
+  };
+  return { request: request as unknown as typeof https.request, destroyed };
+}
+
+test("a socket that does not end at the pinned address, or at a blocked one, is destroyed as PRIVATE_ADDRESS", async () => {
+  const pinned = (remote: string | undefined, mode: "connected" | "connecting", refuse?: (address: string) => boolean) => {
+    const fake = socketHttps(remote, mode);
+    const transport = httpsTransport({ request: fake.request, ...(refuse ? { refuse } : {}) });
+    return { fake, result: transport.request(transportInput(500)) };
+  };
+  for (const mode of ["connected", "connecting"] as const) {
+    // Another public address, a private one, a mapped private one, no address and a garbled one.
+    for (const remote of ["93.184.216.99", "10.0.0.5", "::ffff:10.0.0.5", undefined, "garbage"]) {
+      const { fake, result } = pinned(remote, mode);
+      await fails(result, "PRIVATE_ADDRESS", false);
+      assert.equal(fake.destroyed.length, 1, `${mode} ${remote}`);
+    }
+    // The pinned address itself passes, unless the fetcher's own rules (extra ranges, local subnets) refuse it.
+    const same = pinned("93.184.216.34", mode);
+    assert.equal((await same.result).status, 200);
+    assert.deepEqual(same.fake.destroyed, []);
+    const blocked = pinned("93.184.216.34", mode, () => true);
+    await fails(blocked.result, "PRIVATE_ADDRESS", false);
+    assert.equal(blocked.fake.destroyed.length, 1);
+  }
+  // The same address in another spelling is the same address.
+  const fake = socketHttps("2606:4700:0:0:0:0:0:1111", "connected");
+  const response = await httpsTransport({ request: fake.request }).request({
+    ...transportInput(500),
+    ip: "2606:4700::1111",
+    family: 6,
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(fake.destroyed, []);
+});
+
+test("the default transport applies extraBlockedRanges and the local subnets to the connected socket", async () => {
+  const saved = https.request;
+  const fake = socketHttps("93.184.216.34", "connected");
+  (https as { request: unknown }).request = fake.request;
+  try {
+    // The name resolved to a public address and the socket ended there: the fetch succeeds.
+    const open = allowlistFetcher({
+      resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+      extraBlockedRanges: [],
+    });
+    assert.equal((await open.fetch(policy, live)).mime, "text/html");
+    assert.deepEqual(fake.destroyed, []);
+    // A range that the resolved address is outside of, but the socket's address is inside: only the
+    // post-connect check can see it.
+    const rebound = socketHttps("198.51.100.77", "connected");
+    (https as { request: unknown }).request = rebound.request;
+    const refused = allowlistFetcher({
+      resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+      extraBlockedRanges: ["198.51.100.0/24"],
+    });
+    await fails(refused.fetch(policy, live), "PRIVATE_ADDRESS", false);
+    assert.equal(rebound.destroyed.length, 1);
+  } finally {
+    (https as { request: unknown }).request = saved;
+  }
 });

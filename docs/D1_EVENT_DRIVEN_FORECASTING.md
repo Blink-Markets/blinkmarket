@@ -118,7 +118,7 @@ The user decided OQ1 to OQ15 on 2026-11-24, all as recommended: option (a) each.
 | OQ8 Freshness thresholds? | Windows first: `CURRENT` at 0 behind, `AGING` at 1 or 2, `STALE` at 3 or more. |
 | OQ9 What does the market page read? | Decided (a) on 2026-11-24 and revised to (b) on 2026-12-08: a browser-side reader of the public API, with the labelled sample markets kept. As first built, sample data through an adapter that a live reader can replace. See [Live data](#live-data). |
 | OQ10 Where is freshness computed? | Decided (a) on 2026-11-24 and revised to (b) on 2026-12-08: a read-only route `GET /v1/markets/{id}/freshness` and a batched form, computed on the server with the client's functions. As first built, in `@blink/client` from the existing routes, which stays as the audit path. See [Live data](#live-data). |
-| OQ11 Where does the fetcher's address guard live? | In `examples/agents/src/lib/fetcher.ts`, with its own copy of the rules and a test that compares them with the platform's. |
+| OQ11 Where does the fetcher's address guard live? | In `examples/agents/src/lib/fetcher.ts`, with its own copy of the rules and a test that compares `isPublicAddress` with the platform's (the range helpers are tested on each side). |
 | OQ12 May the reference process fetch from the network? | Only when the operator opts in. Decided (a) on 2026-11-24 and changed to (b) on 2026-12-10: `BLINK_SOURCE_FETCHER` is `fixture` (the default) or `https`; `main.ts` builds `fixtureFetcher` for `fixture` and `httpsFetcher()` for `https`. |
 | OQ13 When are the note and snapshots uploaded? | The salted note before the submit; the snapshots after the deadline. |
 | OQ14 What does a carry forward sign? | The same number. |
@@ -165,7 +165,7 @@ The reference process builds it only when the operator sets `BLINK_SOURCE_FETCHE
 - **Name resolution.** The default resolver is c-ares, which can be cancelled and cannot exhaust the thread pool. It reads no `/etc/hosts` and applies no search domains, so a name that only a hosts file or a search domain knows is not found.
 - **Containers.** An address inside a subnet of one of the machine's own interfaces is refused. Inside a container those are the container's interfaces, so the host's subnets, and any private network numbered from public space, go in `extraBlockedRanges`.
 - **NAT64.** On an IPv6-only network whose NAT64 uses a network-specific prefix, `<prefix>::<private IPv4>` passes the checks, so that prefix's forms of the private ranges go in `extraBlockedRanges` (for a /96 prefix, `<prefix>::10.0.0.0/104` covers 10.0.0.0/8).
-- **IPv4 ranges.** To block every form of an IPv4 address, write the IPv4 range: it covers the IPv4-mapped, NAT64 and IPv4-compatible forms. A range written as `::ffff:a.b.c.d/n` is read as the IPv4 range it maps to, but NAT64 and IPv4-compatible ranges stay IPv6.
+- **IPv4 ranges.** To block every form of an IPv4 address, write the IPv4 range: it covers the IPv4-mapped, NAT64 and IPv4-compatible forms. A range written as `::ffff:a.b.c.d/n`, with n of 96 or more, is read as the IPv4 range it maps to, but NAT64 and IPv4-compatible ranges stay IPv6.
 - **Encodings.** The request asks for `identity`. `gzip` and `deflate` are decoded under the 4 MiB cap, and `br` is refused (`UNSUPPORTED_ENCODING`).
 - **Untrusted text.** A page can contain text written to steer a model (prompt injection), and anyone can write a market's `sources`. An operator who passes fetched text to a model must treat it as data.
 - **Linkability.** See the last two limits below.

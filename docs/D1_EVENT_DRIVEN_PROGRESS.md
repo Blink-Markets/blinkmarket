@@ -36,7 +36,7 @@ Each task's section is filled at that task's checkpoint, in checkpoint order: th
 - `examples/agents/src/lib/fetcher.ts` adds the fetchers and the rules they share:
   - `httpsFetcher` reads a URL over https and nothing else. It judges the URL before any lookup, judges every address the name resolves to before any connection, connects to the judged address, checks that the socket ended there, and judges every redirect again (at most 3). One 10 s deadline covers the whole read, and the decoded body is capped at 4 MiB. It never throws once built; a failure is `{ status: "error", code }`.
   - `fixtureFetcher` serves the world file's source files with a media type from the file extension, and answers `NOT_IN_WORLD` for any other URL.
-  - The address rules (`isPublicAddress`, the local-subnet check and `extraBlockedRanges`) live in the file, so an outside developer who copies the example gets its own copy. A test compares them with the platform's.
+  - The address rules (`isPublicAddress`, the local-subnet check and `extraBlockedRanges`) live in the file, so an outside developer who copies the example gets its own copy. A test compares `isPublicAddress` with the platform's; the range helpers are tested on each side.
   - The shared URL and media-type rules: `isCanonicalHttpsUrl`, `jsonBytes`, `isMediaType`, `mediaTypeOf`, `isEtag` and `isLastModified`.
 - `examples/agents/src/lib/watch.ts` adds the cheap check:
   - `normalizeForFingerprint` and `fingerprint` turn a body into text that ignores noise, then into a keccak256 hash;
@@ -56,7 +56,7 @@ Each task's section is filled at that task's checkpoint, in checkpoint order: th
 - An empty body is `UNREACHABLE` (`EMPTY_BODY`).
 - JSON nested deeper than 256 levels, or with more than 100,000 structural tokens, is compared as whitespace-collapsed text. Numbers are kept as written.
 - A text body is decoded with its declared charset (UTF-8 when none). An unknown label or bytes that do not decode fall back to windows-1252. Only a type that is not text is hashed as `raw:` bytes.
-- The local-subnet refusal: an address inside a subnet of one of the machine's interfaces is refused, as is one in `extraBlockedRanges`. It covers the IPv4-mapped, NAT64 and IPv4-compatible forms of an IPv6 address. A range written as `::ffff:a.b.c.d/n` is converted to the IPv4 range it maps to.
+- The local-subnet refusal: an address inside a subnet of one of the machine's interfaces is refused, as is one in `extraBlockedRanges`. It covers the IPv4-mapped, NAT64 and IPv4-compatible forms of an IPv6 address. A range written as `::ffff:a.b.c.d/n`, with n of 96 or more, is converted to the IPv4 range it maps to.
 - No `User-Agent` and no cookie is sent.
 - Any of five proxy variables (`HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`, `NODE_USE_ENV_PROXY`) makes `httpsFetcher` throw `PROXY_CONFIGURED` at construction, unless `direct: true` is passed.
 - A source URL, a stored final URL and a world-file key are canonical (`new URL(u).href`) and take at most 2,048 bytes once JSON-encoded (`SOURCE_URL_NOT_CANONICAL`).
