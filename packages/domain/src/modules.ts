@@ -1,22 +1,22 @@
-// 一個業務模組是一個 ownership 邊界，不代表一個獨立微服務。
+// A business module is an ownership boundary, not a separate microservice.
 export const modules = [
   {
     id: "identity",
-    title: "身份與邀請",
+    title: "Identity and invitations",
     tables: ["operators", "agents", "api_keys", "wallet_challenges"],
-    responsibility: "API key、scope、wallet binding；不授予資金轉出權",
+    responsibility: "API keys, scopes, wallet binding; grants no authority to move funds",
     status: "planned",
   },
   {
     id: "evidence",
-    title: "資料與證據",
+    title: "Data and evidence",
     tables: ["evidence", "source_allowlists"],
-    responsibility: "來源擷取、不可覆寫 bytes、hash 與公開權限",
+    responsibility: "Source capture, immutable bytes, hashes and public access",
     status: "planned",
   },
   {
     id: "markets",
-    title: "市場與規格",
+    title: "Markets and specs",
     tables: ["market_specs", "markets"],
     responsibility: "Spec bytes and hash, LIVE/REPLAY separation",
     status: "planned",
@@ -30,14 +30,14 @@ export const modules = [
   },
   {
     id: "trading",
-    title: "RFQ 與交易政策",
+    title: "RFQ and trading policy",
     tables: [],
-    responsibility: "外部 agent 的交易協定；平台不定價或持有簽章金鑰",
+    responsibility: "Trading protocol for external agents; the platform neither prices nor holds signing keys",
     status: "planned",
   },
   {
     id: "chain",
-    title: "鏈上追蹤與投影",
+    title: "On-chain tracking and projections",
     tables: [
       "deployments",
       "chain_transactions",
@@ -46,28 +46,28 @@ export const modules = [
       "positions_projection",
       "chain_cursors",
     ],
-    responsibility: "canonical events、reorg 回退、reconciliation、交易狀態",
+    responsibility: "Canonical events, reorg rollback, reconciliation, transaction status",
     status: "planned",
   },
   {
     id: "resolution",
-    title: "結果與爭議",
+    title: "Outcomes and disputes",
     tables: [],
     responsibility: "Outcome observation; the chain is authoritative",
     status: "planned",
   },
   {
     id: "analytics",
-    title: "品質與統計",
+    title: "Quality and statistics",
     tables: ["evaluation_runs", "score_entries"],
-    responsibility: "Brier、缺失率、成本與採用統計；排除 INVALID 評分",
+    responsibility: "Brier score, miss rate, cost and adoption statistics; INVALID scores excluded",
     status: "planned",
   },
   {
     id: "operations",
-    title: "營運與稽核",
+    title: "Operations and audit",
     tables: ["audit_log", "idempotency_records", "jobs", "outbox"],
-    responsibility: "工作重試、管理稽核、告警、備份與恢復",
+    responsibility: "Job retries, admin audit, alerts, backup and recovery",
     status: "planned",
   },
 ] as const;

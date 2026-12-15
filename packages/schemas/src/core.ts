@@ -108,7 +108,7 @@ export const MarketSpecV011 = z
 export const MarketSpec = z.union([MarketSpecV01, MarketSpecV011]);
 export type MarketSpec = z.infer<typeof MarketSpec>;
 
-// 此 schema 是 wire shape；now、核准來源、公告污染與 cap 由 application policy 驗證。
+// This schema is the wire shape; now, approved sources, announcement contamination and the cap are validated by application policy.
 export const Quote = z
   .strictObject({
     marketId: Uint256,
