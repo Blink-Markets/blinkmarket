@@ -839,6 +839,65 @@ test("a timeout that ends a disputed market pays the keeper once", () => {
   assert.equal(f.ledger.balanceOf(KEEPER), KEEPER_REWARD);
 });
 
+test("an unfunded keeper escrow fails every finalizing call before anything changes; funding it lets the same call finalize and pay once", () => {
+  const scenarios: Array<{ name: string; setup: (f: Fixture) => () => unknown }> = [
+    {
+      name: "finalizeUnchallenged",
+      setup: (f) => {
+        const proposed = f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });
+        return () => f.res.finalizeUnchallenged({ marketId: MARKET, now: proposed.challengeEnd, keeper: KEEPER });
+      },
+    },
+    {
+      name: "finalizeTimeout on a proposal that stands after the deadline",
+      setup: (f) => {
+        f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });
+        return () => f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE, keeper: KEEPER });
+      },
+    },
+    {
+      name: "finalizeTimeout that ends the market INVALID with no proposal",
+      setup: (f) => () => f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE, keeper: KEEPER }),
+    },
+    {
+      name: "finalizeTimeout that ends a disputed market INVALID and returns the bonds",
+      setup: (f) => {
+        dispute(f);
+        return () => f.res.finalizeTimeout({ marketId: MARKET, now: HARD_DEADLINE, keeper: KEEPER });
+      },
+    },
+    {
+      name: "finalizeDispute",
+      setup: (f) => {
+        const { disputeId } = dispute(f);
+        const end = vote(f, disputeId, [[0, "YES"], [1, "YES"], [2, "YES"]]);
+        f.res.settleRound({ disputeId, now: end });
+        return () => f.res.finalizeDispute({ disputeId, now: f.res.roundOf(disputeId).appealEnd, keeper: KEEPER });
+      },
+    },
+  ];
+  for (const { name, setup } of scenarios) {
+    const f = fixture({ keeperReward: KEEPER_REWARD });
+    const call = setup(f);
+    const funded = f.ledger.balanceOf(KEEPER_ESCROW);
+    f.ledger.transfer(KEEPER_ESCROW, addr(0xdead), funded);
+    const phase = f.res.phaseOf(MARKET);
+    const held = f.ledger.balanceOf(RESOLUTION);
+    const proposer = f.ledger.balanceOf(PROPOSER);
+    assert.throws(call, InsufficientShares, name);
+    assert.equal(f.res.phaseOf(MARKET), phase, `${name}: the phase is unchanged`);
+    assert.equal(f.host.finalOf(MARKET), undefined, `${name}: the market is not finalized`);
+    assert.equal(f.ledger.balanceOf(RESOLUTION), held, `${name}: the bonds are still held`);
+    assert.equal(f.ledger.balanceOf(PROPOSER), proposer, `${name}: no bond moved`);
+    assert.equal(f.ledger.balanceOf(KEEPER), 0n, `${name}: nothing was paid`);
+    f.ledger.transfer(addr(0xdead), KEEPER_ESCROW, funded);
+    call();
+    assert.equal(f.res.phaseOf(MARKET), "FINAL", `${name}: the retry finalizes`);
+    assert.equal(f.ledger.balanceOf(KEEPER), KEEPER_REWARD, `${name}: the keeper is paid once`);
+    assert.equal(f.ledger.balanceOf(KEEPER_ESCROW), funded - KEEPER_REWARD, `${name}: the escrow is debited once`);
+  }
+});
+
 test("a zero keeper reward moves nothing and needs no keeper or escrow account", () => {
   const f = fixture();
   const proposed = f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });

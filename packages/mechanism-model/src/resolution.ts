@@ -54,7 +54,7 @@
 
 import { mulDiv } from "./arith.ts";
 import type { Account, Ledger } from "./bounty.ts";
-import { ClockWentBackwards } from "./errors.ts";
+import { ClockWentBackwards, InsufficientShares } from "./errors.ts";
 import type { Outcome } from "./events.ts";
 
 const BPS = 10_000n;
@@ -605,9 +605,16 @@ export class StylisedResolution {
     return bond;
   }
 
-  /** A call that finalizes needs its caller whenever the reward is not zero, so the escrow is never left behind. */
+  /**
+   * A call that finalizes needs its caller whenever the reward is not zero, so the escrow is never left behind. It also needs
+   * the escrow to hold the reward: the check runs before the call changes anything, so a short escrow fails like the payment
+   * would (`InsufficientShares`) and leaves the market open for a retry once the escrow is funded.
+   */
   private checkKeeper(keeper: Account | undefined): void {
-    if (this.params.keeperReward > 0n && keeper === undefined) throw new RangeError("a keeper reward needs the keeper");
+    if (this.params.keeperReward === 0n) return;
+    if (keeper === undefined) throw new RangeError("a keeper reward needs the keeper");
+    const escrow = this.accounts.keeperEscrowAccount!;
+    if (this.ledger.balanceOf(escrow) < this.params.keeperReward) throw new InsufficientShares(`${escrow} holds less than ${this.params.keeperReward}`);
   }
 
   private payKeeper(keeper: Account | undefined): void {
