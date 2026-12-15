@@ -9,6 +9,8 @@ const u32 = uint(0xffff_ffff);
 const u64 = uint(Number.MAX_SAFE_INTEGER);
 const perClass = z.tuple([u64, u64, u64]);
 const SHARE_DENOMINATOR = 10_000;
+// Upper bound on maxMarketDuration (2^32 seconds), as in BlinkRegistry.
+const MAX_MARKET_DURATION_CAP = 2 ** 32;
 
 // Every field of Solidity `Params` (contracts/src/protocol/BlinkTypes.sol), in declaration order.
 // Times are seconds; uint256 values are decimal strings.
@@ -73,6 +75,25 @@ export const ProtocolParams = z
       p.bountyShareBps;
     if (shares !== SHARE_DENOMINATOR)
       ctx.addIssue({ code: "custom", message: "Fee shares must sum to 10000" });
+    // Mirrors BlinkRegistry._validate. Absent only in the recorded p2-alpha-1 manifest.
+    p.maxMarketDuration?.forEach((duration, cls) => {
+      const shortest =
+        p.creationWindow[cls]! +
+        p.firstUseExtraWindow +
+        p.resultChallengeWindow[cls]! +
+        p.maxRounds * (p.commitSeconds + p.revealSeconds + p.appealSeconds) +
+        3;
+      if (duration > MAX_MARKET_DURATION_CAP)
+        ctx.addIssue({
+          code: "custom",
+          message: `maxMarketDuration[${cls}] exceeds ${MAX_MARKET_DURATION_CAP} seconds`,
+        });
+      else if (duration < shortest)
+        ctx.addIssue({
+          code: "custom",
+          message: `maxMarketDuration[${cls}] is below the shortest schedule (${shortest} seconds)`,
+        });
+    });
     p.minResultChallengeWindow.forEach((min, cls) => {
       if (min > p.resultChallengeWindow[cls]!)
         ctx.addIssue({

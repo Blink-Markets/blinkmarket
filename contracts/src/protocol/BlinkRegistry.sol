@@ -62,6 +62,8 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
     uint256 private constant BPS = 10_000;
     uint256 private constant ROLE_COUNT = 7;
     uint256 private constant MAX_DECAY_SHIFT = 32;
+    /// @dev Upper bound on `maxMarketDuration` (about 136 years): keeps every shifted schedule inside a uint64.
+    uint256 private constant MAX_MARKET_DURATION_CAP = 1 << 32;
 
     IERC20 private immutable collateral;
     address private immutable jurors;
@@ -130,7 +132,21 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
         for (uint256 i; i < 3; ++i) {
             if (p.creationWindow[i] == 0 || p.minResultChallengeWindow[i] == 0) revert InvalidParams();
             if (p.minResultChallengeWindow[i] > p.resultChallengeWindow[i]) revert InvalidParams();
+            // The longest a market may run: a zero entry blocks every createMarket of the class, one below the
+            // shortest schedule createMarket accepts does the same, and a huge one ("no bound") lets the schedule
+            // shift in BlinkMarkets.resolveCreation overflow, which would strand the bonds.
+            if (p.maxMarketDuration[i] > MAX_MARKET_DURATION_CAP || p.maxMarketDuration[i] < _minMarketDuration(p, i)) {
+                revert InvalidParams();
+            }
         }
+    }
+
+    /// @dev The shortest `hardDeadline - block.timestamp` createMarket accepts for a class, counting the first-use
+    /// extra window: the creation window, then one second each for the open-to-close and close-to-proposal gaps, then
+    /// the result-challenge window and every dispute round, and one second more because the gaps are strict.
+    function _minMarketDuration(Params memory p, uint256 i) private pure returns (uint256) {
+        return uint256(p.creationWindow[i]) + p.firstUseExtraWindow + p.resultChallengeWindow[i]
+            + uint256(p.maxRounds) * (uint256(p.commitSeconds) + p.revealSeconds + p.appealSeconds) + 3;
     }
 
     // identity

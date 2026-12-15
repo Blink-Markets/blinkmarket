@@ -107,9 +107,76 @@ contract MarketDurationTest is ProtocolScenario {
         uint256 cut = challengerBond * p.jurorBondCutBps / 10_000;
         eq(busd.balanceOf(creator), creatorBalance + bond + challengerBond - cut);
         eq(busd.balanceOf(address(markets)), marketsBefore - bond);
-        require(registry.creditOf(creator, Role.CREATOR) >= creditBefore, "creator credit lost");
+        // The rejected challenge counts as a win for the creator and the cancel costs none: the credit gain is
+        // maxPayout / creditUnitMicros, capped at creditGainCap, with no loss on top.
+        uint256 gain = uint256(100) * 1e6 / p.creditUnitMicros;
+        if (gain > p.creditGainCap) gain = p.creditGainCap;
+        eq(gain, 1);
+        eq(registry.creditOf(creator, Role.CREATOR), creditBefore + gain);
         // The role is unlocked again, so the creator can start leaving.
         vm.prank(creator); registry.requestRoleExit(Role.CREATOR);
+    }
+
+    // A market created `slack` seconds below the class limit, challenged and ruled on `slack` seconds after it was
+    // meant to open, so the shift is exactly `slack`. Returns the market and the dispute (not yet finalized).
+    function _createWithSlack(uint64 slack, bytes32 spec) internal returns (uint256 id, uint256 dispute, uint64 ruleAt) {
+        uint64 now_ = token.clock();
+        uint64 limit = p.maxMarketDuration[0];
+        vm.prank(creator);
+        id = markets.createMarket(IBlinkMarkets.CreateArgs(templateId, spec, "x://", false,
+            now_ + 3 hours, now_ + 4 hours, now_ + limit - slack, 100));
+        dispute = _challengeRejected(id);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        ruleAt = markets.getMarket(id).openAt + slack;
+        require(slack == 0 || ruleAt >= r.appealEnd, "slack too short to rule");
+    }
+
+    // A shift that lands exactly on createdAt + maxMarketDuration is within the bound: the market stays OPEN.
+    function test_shiftLandingOnTheBoundStaysOpen() public {
+        uint64 slack = 1 days;
+        (uint256 id, uint256 dispute, uint64 ruleAt) = _createWithSlack(slack, keccak256("exact"));
+        IBlinkMarkets.Market memory before_ = markets.getMarket(id);
+        vm.warp(ruleAt);
+        resolution.finalizeDispute(dispute);
+        IBlinkMarkets.Market memory m = markets.getMarket(id);
+        eq(uint256(m.state), uint256(MarketState.OPEN));
+        eq(m.openAt, ruleAt);
+        eq(m.hardDeadline, before_.hardDeadline + slack);
+        eq(m.hardDeadline, uint256(m.createdAt) + p.maxMarketDuration[0]);
+        eq(m.closeAt, before_.closeAt + slack);
+        eq(m.creationBond, before_.creationBond);
+    }
+
+    // One second less slack and the same ruling would pass the bound by a second: the market is cancelled.
+    function test_shiftOneSecondPastTheBoundCancels() public {
+        uint64 slack = 1 days - 1;
+        (uint256 id, uint256 dispute, uint64 ruleAt) = _createWithSlack(slack, keccak256("over"));
+        // The ruling comes one second later than the slack allows.
+        vm.warp(ruleAt + 1);
+        resolution.finalizeDispute(dispute);
+        IBlinkMarkets.Market memory m = markets.getMarket(id);
+        eq(uint256(m.state), uint256(MarketState.CANCELLED));
+        eq(m.creationBond, 0);
+        eq(markets.openPayoutTotal(), 0);
+    }
+
+    // With slack, the same ruling through finalizeTimeout shifts the schedule and then ends the market INVALID, with
+    // the credit loss any INVALID market carries.
+    function test_timeoutOnARejectedCreationChallengeWithSlackShiftsThenEndsInvalid() public {
+        uint64 now_ = token.clock();
+        vm.prank(creator);
+        uint256 id = markets.createMarket(IBlinkMarkets.CreateArgs(templateId, keccak256("timeout-slack"), "x://", false,
+            now_ + 3 hours, now_ + 4 hours, now_ + 2 days, 100));
+        uint256 dispute = _challengeRejected(id);
+        uint256 creditBefore = registry.creditOf(creator, Role.CREATOR);
+        (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
+        require(r.appealEnd < markets.getMarket(id).hardDeadline, "ruling before the deadline");
+        vm.warp(markets.getMarket(id).hardDeadline);
+        resolution.finalizeTimeout(id);
+        IBlinkMarkets.Market memory m = markets.getMarket(id);
+        eq(uint256(m.state), uint256(MarketState.FINAL));
+        eq(uint256(m.finalOutcome), uint256(Outcome.INVALID));
+        require(registry.creditOf(creator, Role.CREATOR) <= creditBefore, "no credit gained");
     }
 
     function test_openRefusedFromHardDeadline() public {

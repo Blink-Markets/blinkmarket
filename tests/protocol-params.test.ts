@@ -186,3 +186,27 @@ test("maxMarketDuration is 30, 60 and 90 days and a new deployment cannot omit i
     planProtocolDeployment({ deployer, nonce: 0, params: presets.baseSepolia, treasury }),
   );
 });
+
+// Mirrors BlinkRegistry._validate: a market duration that is zero, shorter than the shortest schedule
+// createMarket accepts, or beyond 2^32 seconds is refused.
+test("maxMarketDuration must be usable: above zero, a schedule fits, and at most 2^32 seconds", () => {
+  const base = presets.baseSepolia;
+  const minimum = (cls: number) =>
+    base.creationWindow[cls]! +
+    base.firstUseExtraWindow +
+    base.resultChallengeWindow[cls]! +
+    base.maxRounds * (base.commitSeconds + base.revealSeconds + base.appealSeconds) +
+    3;
+  const withDuration = (cls: number, value: number) => {
+    const durations: [number, number, number] = [...base.maxMarketDuration!] as [number, number, number];
+    durations[cls] = value;
+    return { ...base, maxMarketDuration: durations };
+  };
+  for (const cls of [0, 1, 2]) {
+    assert.throws(() => ProtocolParams.parse(withDuration(cls, 0)), /maxMarketDuration/);
+    assert.throws(() => ProtocolParams.parse(withDuration(cls, minimum(cls) - 1)), /maxMarketDuration/);
+    assert.doesNotThrow(() => ProtocolParams.parse(withDuration(cls, minimum(cls))));
+    assert.doesNotThrow(() => ProtocolParams.parse(withDuration(cls, 2 ** 32)));
+    assert.throws(() => ProtocolParams.parse(withDuration(cls, 2 ** 32 + 1)), /maxMarketDuration/);
+  }
+});
