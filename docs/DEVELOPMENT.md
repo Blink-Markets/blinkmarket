@@ -80,13 +80,13 @@ Removal deletes `protocol-abi-p2-alpha-1.ts` and its table entries drops any cli
 pnpm infra:up
 ```
 
-This starts only a local PostgreSQL. The credentials are for development, and data lives in a Docker named volume. Outside scaffold mode, the API connects to the DB with the dedicated `API_DATABASE_URL`. Compose does not enable it automatically. To stop, use `pnpm infra:down`, which keeps the volume. Name the database explicitly before running the migration runner:
+This starts only a local PostgreSQL. The credentials are for development, and data lives in a Docker named volume. Outside scaffold mode, the API connects to the DB with the dedicated `API_DATABASE_URL`. Compose does not enable it automatically. To stop, use `pnpm infra:down`, which keeps the volume. The migration runner has no default connection, so name the database explicitly:
 
 ```sh
 DATABASE_URL=postgresql://blink:local-only@127.0.0.1:5432/blink pnpm db:migrate
 ```
 
-It creates domains, group roles and every schema. It needs a migration account with permission to create schemas and roles. Migrations are forward-only: `packages/adapters/migrations/checksums.json` pins every shipped file, and `pnpm check` fails on an edit. `pnpm test` uses an isolated PGlite engine and does not connect to an existing database.
+It creates domains, group roles and every schema. It needs a migration account with permission to create schemas and roles. Runtime services get their own logins, each granted the matching NOLOGIN group role, and never share the migration account. Migrations are forward-only: `packages/adapters/migrations/checksums.json` pins every shipped file, and `pnpm check` fails on an edit. `pnpm test` uses an isolated PGlite engine and does not connect to an existing database.
 
 ## Directory layout
 

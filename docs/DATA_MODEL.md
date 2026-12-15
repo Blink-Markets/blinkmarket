@@ -1,6 +1,6 @@
 # Data Model Design
 
-This is the data model after P2, derived from migrations 0001–0034 (there is no 0021). P2 added migrations 0025–0034 and dropped the v0.1 tables for approval, candidates, budgets, signing, trading reservations, the trader, keeper, faucet and resolution reports; the dropped tables are listed at the end for history. Migrations are forward-only, and no applied file was edited. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md) for the migration list.
+This is the data model after P2, derived from migrations 0001–0034 (there is no 0021). P2 added migrations 0025–0034 and dropped the v0.1 tables for approval, candidates, budgets, signing, trading reservations, the trader, keeper, faucet and resolution reports; the dropped tables are listed at the end for history. No production database exists, so retired tables were dropped, not archived. Migrations are forward-only, and no applied file was edited. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md) for the migration list.
 
 ## Schemas and tables
 

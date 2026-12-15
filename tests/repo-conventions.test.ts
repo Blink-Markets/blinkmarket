@@ -210,7 +210,7 @@ test("every migration matches its pinned checksum; shipped migrations are forwar
   assert.deepEqual(Object.keys(locked), Object.keys(locked).sort(), "checksums.json is sorted");
 });
 
-// The migrations README states that every DROP names its objects, so no migration uses CASCADE.
+// Every DROP in a migration names its objects, so no migration uses CASCADE.
 function withoutSqlComments(sql: string): string {
   return sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\n]*/g, "");
 }
@@ -229,7 +229,84 @@ test("no migration uses CASCADE", () => {
   assert.deepEqual(
     offences,
     [],
-    "Every DROP in a migration names its objects (packages/adapters/migrations/README.md): list the dependent objects instead of CASCADE.",
+    "Every DROP in a migration names its objects: list the dependent objects instead of CASCADE.",
+  );
+});
+
+// --- The REPLAY market-spec fixture can never pass as a LIVE spec ---------------------------
+
+const replaySpecPath = "fixtures/replay/market-spec.json";
+
+// Why a market spec could be mistaken for a live one: not marked REPLAY, a deadline still ahead,
+// or a source or company that could exist.
+function replaySpecProblems(spec: Record<string, unknown>, nowSeconds: number): string[] {
+  const problems: string[] = [];
+  if (spec.mode !== "REPLAY") problems.push(`mode is ${String(spec.mode)}, not REPLAY`);
+  for (const field of ["closeAt", "proposalDeadline", "hardDeadline"]) {
+    const value = spec[field];
+    if (typeof value !== "string" || !/^\d+$/.test(value) || Number(value) >= nowSeconds) {
+      problems.push(`${field} is not a time in the past`);
+    }
+  }
+  const sources = Array.isArray(spec.sourceAllowlist) ? (spec.sourceAllowlist as unknown[]) : [];
+  if (sources.length === 0) problems.push("sourceAllowlist is empty");
+  for (const source of sources) {
+    let host = "";
+    try {
+      host = new URL(String(source)).hostname;
+    } catch {
+      // An unparsable source stays an offence below.
+    }
+    if (host !== "example.com") problems.push(`source ${String(source)} is not on example.com`);
+  }
+  if (typeof spec.entityId !== "string" || !/^fixture-.*-not-real$/.test(spec.entityId)) {
+    problems.push(`entityId ${String(spec.entityId)} is not a made-up fixture company`);
+  }
+  return problems;
+}
+
+const readReplaySpec = (): Record<string, unknown> =>
+  JSON.parse(readText(replaySpecPath)) as Record<string, unknown>;
+
+test("the REPLAY market-spec fixture is expired and names only example.com and a made-up company", () => {
+  assert.deepEqual(
+    replaySpecProblems(readReplaySpec(), Date.now() / 1000),
+    [],
+    `${replaySpecPath} must never pass as a LIVE market spec: keep it marked REPLAY, with every ` +
+      "deadline in the past, only example.com sources and a company that does not exist.",
+  );
+});
+
+test("the REPLAY fixture check rejects a spec that could pass as live", () => {
+  const spec = readReplaySpec();
+  const now = Date.now() / 1000;
+  const future = String(Math.floor(now) + 86_400);
+  const problems = (change: Record<string, unknown>) => replaySpecProblems({ ...spec, ...change }, now);
+  assert.ok(problems({ mode: "LIVE" }).length > 0, "mode LIVE");
+  for (const field of ["closeAt", "proposalDeadline", "hardDeadline"]) {
+    assert.ok(problems({ [field]: future }).length > 0, `${field} in the future`);
+  }
+  assert.ok(problems({ sourceAllowlist: ["https://sec.gov/x"] }).length > 0, "a real source");
+  assert.ok(problems({ sourceAllowlist: ["https://example.com.evil.test/x"] }).length > 0, "lookalike host");
+  assert.ok(problems({ sourceAllowlist: [] }).length > 0, "no sources");
+  assert.ok(problems({ entityId: "acme-corp" }).length > 0, "a company that could exist");
+});
+
+// --- The auto-loaded agent instructions stay small ------------------------------------------
+
+const agentInstructionBudgetBytes = 4000;
+
+test("the auto-loaded agent instructions stay within their budget", () => {
+  assert.equal(
+    readText("CLAUDE.md").trim(),
+    "@AGENTS.md",
+    "CLAUDE.md only imports AGENTS.md: put instructions in AGENTS.md, or better in docs/.",
+  );
+  const size = Buffer.byteLength(readText("AGENTS.md"), "utf8");
+  assert.ok(
+    size <= agentInstructionBudgetBytes,
+    `AGENTS.md is ${size} bytes, over its ${agentInstructionBudgetBytes}-byte budget. Every session loads it: ` +
+      "move process or reference text to docs/ (for example docs/AGENT_PROCESS.md) and link it; do not raise the budget.",
   );
 });
 
