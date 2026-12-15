@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {Vm} from "./ProtocolBase.sol";
 import {ProtocolScenario} from "./Lifecycle.t.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
+import {IBlinkMarkets} from "../../src/protocol/interfaces/IBlinkMarkets.sol";
 import {Params, MarketState, Outcome} from "../../src/protocol/BlinkTypes.sol";
 
 // The creator escrows `keeperReward` at creation. The call that finalizes or cancels the market is paid it, once.
@@ -115,6 +116,55 @@ contract KeeperRewardTest is ProtocolScenario {
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
         eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
         eq(busd.balanceOf(address(markets)), marketsBefore);
+    }
+
+    function test_timeoutOnADecidedUpheldCreationRoundCancelsAndPaysTheKeeperOnce() public {
+        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 id = _create(100);
+        vm.prank(challenger); uint256 dispute = resolution.challengeCreation(id, 1, EVIDENCE);
+        _round(dispute, 1, 1);
+        vm.warp(markets.getMarket(id).hardDeadline);
+        uint256 keeperBefore = busd.balanceOf(keeper);
+        vm.expectEmit(true, true, false, true);
+        emit KeeperRewarded(id, keeper, REWARD);
+        vm.prank(keeper); resolution.finalizeTimeout(id);
+        eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
+        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(busd.balanceOf(address(markets)), marketsBefore);
+        vm.expectRevert(BlinkResolution.InvalidState.selector);
+        vm.prank(keeper); resolution.finalizeTimeout(id);
+        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+    }
+
+    function test_timeoutAfterARejectedCreationChallengeEndsInvalidAndPaysTheKeeperOnce() public {
+        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 id = _create(100);
+        vm.prank(challenger); uint256 dispute = resolution.challengeCreation(id, 1, EVIDENCE);
+        _round(dispute, 0, 0);
+        vm.warp(markets.getMarket(id).hardDeadline);
+        uint256 keeperBefore = busd.balanceOf(keeper);
+        vm.expectEmit(true, true, false, true);
+        emit KeeperRewarded(id, keeper, REWARD);
+        vm.prank(keeper); resolution.finalizeTimeout(id);
+        eq(uint256(markets.getMarket(id).state), uint256(MarketState.FINAL));
+        eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.INVALID));
+        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(busd.balanceOf(address(markets)), marketsBefore);
+        vm.expectRevert(BlinkResolution.InvalidState.selector);
+        vm.prank(keeper); resolution.finalizeTimeout(id);
+        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+    }
+
+    function test_createMarketRevertsWhenOnlyTheBondIsApproved() public {
+        uint256 bond = markets.getMarket(_create(100)).creationBond;
+        vm.prank(creator); busd.approve(address(markets), bond);
+        uint64 now_ = token.clock();
+        IBlinkMarkets.CreateArgs memory args = IBlinkMarkets.CreateArgs(templateId, keccak256("bond only"),
+            "fixture://spec", false, now_ + 1 days, now_ + 2 days, now_ + 4 days, 100);
+        vm.expectRevert();
+        vm.prank(creator); markets.createMarket(args);
+        vm.prank(creator); busd.approve(address(markets), bond + REWARD);
+        _create(100);
     }
 
     function test_anUpheldCreationChallengeReadsTheParamsOnce() public {
