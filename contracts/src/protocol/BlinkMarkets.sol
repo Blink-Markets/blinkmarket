@@ -346,14 +346,15 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
             openPayoutByCreator[m.creator] -= payout;
             bond = m.creationBond;
             m.creationBond = 0;
-            cut = bond * registry.params().jurorBondCutBps / 10_000;
+            Params memory p = registry.params();
+            cut = bond * p.jurorBondCutBps / 10_000;
             registry.unlockRole(m.creator, Role.CREATOR);
             collateral.safeTransfer(challenger, bond - cut);
             if (cut != 0) {
                 collateral.safeTransfer(address(jurors), cut);
                 jurors.notifyReward(cut);
             }
-            _payKeeper(id, keeper);
+            _payKeeper(id, keeper, p.keeperReward);
         } else {
             m.state = MarketState.OPEN;
             if (block.timestamp > m.openAt) m.openAt = uint64(block.timestamp);
@@ -395,15 +396,15 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         }
         registry.unlockRole(m.creator, Role.CREATOR);
         collateral.safeTransfer(m.creator, bond);
-        _payKeeper(id, keeper);
+        _payKeeper(id, keeper, registry.params().keeperReward);
         emit MarketFinalized(id, outcome);
     }
 
     /// @dev The creator escrowed `keeperReward` at creation. Params never change within a generation, so the amount is
     /// the same now. A market ends once (FINAL or CANCELLED), so the escrow is paid once. A rejected creation challenge
-    /// reopens the market and pays nothing: the escrow stays for the call that ends it.
-    function _payKeeper(uint256 id, address keeper) private {
-        uint256 reward = registry.params().keeperReward;
+    /// reopens the market and pays nothing: the escrow stays for the call that ends it. The caller passes the amount
+    /// from the Params it already holds, so one call reads them once.
+    function _payKeeper(uint256 id, address keeper, uint256 reward) private {
         if (reward == 0) return;
         collateral.safeTransfer(keeper, reward);
         emit KeeperRewarded(id, keeper, reward);

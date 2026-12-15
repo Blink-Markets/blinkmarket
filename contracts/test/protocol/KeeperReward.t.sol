@@ -117,6 +117,14 @@ contract KeeperRewardTest is ProtocolScenario {
         eq(busd.balanceOf(address(markets)), marketsBefore);
     }
 
+    function test_anUpheldCreationChallengeReadsTheParamsOnce() public {
+        uint256 id = _create(100);
+        vm.prank(address(resolution)); markets.markCreationChallenged(id);
+        // The juror cut and the keeper reward come from one read of the registry's params.
+        vm.expectCall(address(registry), abi.encodeWithSignature("params()"), 1);
+        vm.prank(address(resolution)); markets.resolveCreation(id, true, challenger, keeper);
+    }
+
     function test_rejectedCreationChallengeKeepsTheEscrowForTheCallThatEndsTheMarket() public {
         uint256 id = _create(100);
         vm.prank(challenger); uint256 dispute = resolution.challengeCreation(id, 1, EVIDENCE);
