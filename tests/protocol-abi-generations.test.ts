@@ -13,6 +13,7 @@ import {
 } from "viem";
 import {
   parseProtocolDeployment,
+  presets,
   type ProtocolDeployment,
 } from "../packages/schemas/src/index.ts";
 import { foldProtocolEvents } from "../packages/domain/src/protocol-reducer.ts";
@@ -168,6 +169,172 @@ test("the log reader decodes p2-alpha-1 market events the reducer then projects"
   );
   assert.deepEqual(events[1]?.args, { marketId: "1", openAt: "1001" });
   assert.equal(foldProtocolEvents(events).markets.get("1")?.state, "OPEN");
+});
+
+test("the log reader decodes EligibilityChanged on a current-generation deployment and the reducer ignores it", async () => {
+  // A hash that is not frozen selects the current ABI, which has the event; the reducer then
+  // accepts it with no projection effect.
+  const manifest = withHashes(p2Alpha1(), { BlinkJurors: "0x" + "00".repeat(32) });
+  const blockHash = "0x" + "22".repeat(32);
+  const juror = "0x" + "11".repeat(20);
+  const client = {
+    getLogs: async () => [
+      {
+        address: manifest.generation.jurors,
+        removed: false,
+        blockHash,
+        blockNumber: 10n,
+        transactionHash: "0x" + "33".repeat(32),
+        transactionIndex: 0,
+        logIndex: 0,
+        topics: encodeEventTopics({
+          abi: protocolAbi.jurors,
+          eventName: "EligibilityChanged",
+          args: { juror },
+        } as never),
+        data: encodeAbiParameters([{ type: "uint8" }], [3]),
+      },
+    ],
+    getBlock: async () => ({
+      number: 10n,
+      hash: blockHash,
+      parentHash: "0x" + "21".repeat(32),
+      timestamp: 1000n,
+    }),
+  } as unknown as PublicClient;
+  const events = await protocolLogReader(client, manifest).logs("", 10n, 11n);
+  assert.deepEqual(
+    events.map((e) => [e.contract, e.name, e.args]),
+    [["JURORS", "EligibilityChanged", { juror, mask: "3" }]],
+  );
+  assert.equal(foldProtocolEvents(events).jurors.size, 0);
+});
+
+test("the log reader decodes CreditGateLifted on a current-generation deployment and the reducer sets that round's threshold to 0", async () => {
+  // The round the event names must exist when it folds, so the logs hold the dispute's whole path to it.
+  const manifest = withHashes(p2Alpha1(), { BlinkResolution: "0x" + "00".repeat(32) });
+  const blockHash = "0x" + "22".repeat(32);
+  const addr = (n: number) => "0x" + n.toString(16).padStart(40, "0");
+  const word = (n: number) => "0x" + n.toString(16).padStart(64, "0");
+  const specHash = word(0xaa) as Hex;
+  const templateId = word(0xbb) as Hex;
+  const log = (logIndex: number, address: string, topics: readonly unknown[], data: Hex) => ({
+    address,
+    removed: false,
+    blockHash,
+    blockNumber: 10n,
+    transactionHash: "0x" + "33".repeat(32),
+    transactionIndex: 0,
+    logIndex,
+    topics: topics as Hex[],
+    data,
+  });
+  const resolution = (
+    logIndex: number,
+    eventName: "Proposed" | "DisputeOpened" | "RoundSettled" | "Appealed" | "CreditGateLifted",
+    args: Record<string, unknown>,
+    data: Hex,
+  ) =>
+    log(
+      logIndex,
+      manifest.generation.resolution,
+      encodeEventTopics({ abi: protocolAbi.resolution, eventName, args } as never),
+      data,
+    );
+  const client = {
+    getLogs: async () => [
+      log(
+        0,
+        manifest.generation.markets,
+        encodeEventTopics({ abi: p2Alpha1Abi.markets, eventName: "MarketCreated", args: { marketId: 1n, creator: addr(1), specHash } } as never),
+        encodeAbiParameters(
+          [
+            { type: "string" },
+            { type: "bytes32" },
+            { type: "uint8" },
+            { type: "bool" },
+            { type: "uint64" },
+            { type: "uint64" },
+            { type: "uint64" },
+            { type: "uint64" },
+            { type: "uint64" },
+            { type: "uint256" },
+          ],
+          ["ipfs://spec", templateId, 0, true, 1000n, 2000n, 3000n, 4000n, 100n, 1000000n],
+        ),
+      ),
+      resolution(
+        1,
+        "Proposed",
+        { id: 1n, proposer: addr(5) },
+        encodeAbiParameters(
+          [{ type: "uint8" }, { type: "uint256" }, { type: "uint256" }, { type: "bytes32" }, { type: "string" }],
+          [0, 5000000n, 2160n, specHash, "ipfs://evidence"],
+        ),
+      ),
+      resolution(
+        2,
+        "DisputeOpened",
+        { disputeId: 1n, marketId: 1n, challenger: addr(6) },
+        encodeAbiParameters(
+          [{ type: "uint8" }, { type: "uint256" }, { type: "uint8" }, { type: "bytes32" }],
+          [1, 5000000n, 0, specHash],
+        ),
+      ),
+      resolution(
+        3,
+        "RoundSettled",
+        { disputeId: 1n, round: 0n },
+        encodeAbiParameters(
+          [{ type: "uint8" }, { type: "uint8" }, { type: "uint256" }],
+          [0, 1, 1100n],
+        ),
+      ),
+      resolution(
+        4,
+        "Appealed",
+        { disputeId: 1n, round: 1n, appellant: addr(5) },
+        encodeAbiParameters([{ type: "uint8" }, { type: "uint256" }], [1, 10000000n]),
+      ),
+      resolution(
+        5,
+        "CreditGateLifted",
+        { disputeId: 1n, round: 1n },
+        encodeAbiParameters([{ type: "uint8" }], [1]),
+      ),
+    ],
+    getBlock: async () => ({
+      number: 10n,
+      hash: blockHash,
+      parentHash: "0x" + "21".repeat(32),
+      timestamp: 1000n,
+    }),
+  } as unknown as PublicClient;
+  const events = await protocolLogReader(client, manifest).logs("", 10n, 11n);
+  assert.deepEqual(events.at(-1)?.args, { disputeId: "1", round: "1", appealRound: "1" });
+  assert.equal(events.at(-1)?.name, "CreditGateLifted");
+  const rules = { ...presets.alpha, phaseInFinalizedMarkets: 0 };
+  assert.equal(foldProtocolEvents(events.slice(0, -1), rules).rounds.get("1:1")?.creditThreshold, 5);
+  assert.equal(foldProtocolEvents(events, rules).rounds.get("1:1")?.creditThreshold, 0);
+});
+
+test("the current ABI adds the credit record read, the eligibility reads and CreditGateLifted; the frozen p2-alpha-1 ABI is unchanged", () => {
+  const names = (abi: readonly { type: string; name?: string }[]) =>
+    abi.flatMap((item) =>
+      (item.type === "function" || item.type === "event") && item.name ? [item.name] : [],
+    );
+  const added = {
+    registry: ["creditRecord"],
+    jurors: ["eligibleAt", "eligibleStakeAt", "syncEligibility", "EligibilityChanged"],
+    resolution: ["CreditGateLifted"],
+  } as const;
+  for (const [slot, items] of Object.entries(added)) {
+    const key = slot as keyof typeof added;
+    for (const name of items) {
+      assert.ok(names(protocolAbi[key]).includes(name), `current ${slot} has ${name}`);
+      assert.ok(!names(p2Alpha1Abi[key]).includes(name), `frozen ${slot} lacks ${name}`);
+    }
+  }
 });
 
 test("the receipt reader names a p2-alpha-1 call with the manifest's ABI", async () => {

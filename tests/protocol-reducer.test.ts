@@ -524,6 +524,82 @@ test("round credit threshold follows the finalized-market phase-in", () => {
   assert.equal(early.rounds.get("1:0")?.creditThreshold, 0);
 });
 
+// R-1: a credited round whose eligible stake cannot reach the level-0 quorum starts without the gate, and the contract
+// says so with CreditGateLifted, right after the event that created the round.
+test("CreditGateLifted sets the threshold of the round the contract started without its gate", () => {
+  const rules = { ...alpha, phaseInFinalizedMarkets: 0, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
+  const lead = [
+    ...base(),
+    ...proposed("0"),
+    ...dispute().map((e) => at(2110, e)),
+    at(2120, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
+    at(2150, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "1" })),
+    at(2175, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "2265" })),
+  ];
+  const appealed = res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000" });
+  const lifted = res("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "1" });
+  assert.equal(foldProtocolEvents([...lead, at(2250, appealed)], rules).rounds.get("1:1")?.creditThreshold, 5);
+  const p = foldProtocolEvents([...lead, at(2250, appealed), at(2250, lifted)], rules);
+  assert.equal(p.rounds.get("1:1")?.creditThreshold, 0);
+  assert.equal(p.rounds.get("1:0")?.creditThreshold, 3); // an earlier round keeps its own
+  assert.equal(p.rounds.get("1:1")?.level, 1);
+  // the event carries no other projection effect
+  assert.equal(p.disputes.get("1")?.currentRound, 1);
+  assert.equal(p.rounds.get("1:1")?.settled, false);
+});
+
+test("CreditGateLifted follows DisputeOpened and RoundRestarted for the first and a restarted round", () => {
+  const rules = { ...alpha, phaseInFinalizedMarkets: 0, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
+  const opened = foldProtocolEvents(
+    [...base(), ...proposed("0"), ...dispute(), res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" })],
+    rules,
+  );
+  assert.equal(opened.rounds.get("1:0")?.creditThreshold, 0);
+  const restarted = foldProtocolEvents(
+    [
+      ...base(),
+      ...proposed("0"),
+      ...dispute(),
+      at(2175, res("RoundRestarted", { disputeId: "1", round: "1", appealRound: "0", snapshotAt: "2174" })),
+      at(2175, res("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "0" })),
+    ],
+    rules,
+  );
+  assert.equal(restarted.rounds.get("1:0")?.creditThreshold, 3);
+  assert.equal(restarted.rounds.get("1:1")?.creditThreshold, 0);
+});
+
+test("CreditGateLifted that names no live gated round is an invariant break", () => {
+  const rules = { ...alpha, phaseInFinalizedMarkets: 0, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
+  const lead = [...base(), ...proposed("0"), ...dispute()];
+  const lift = (args: ProtocolEvent["args"]) => () =>
+    foldProtocolEvents([...lead, res("CreditGateLifted", args)], rules);
+  assert.throws(lift({ disputeId: "2", round: "0", appealRound: "0" }), /unknown dispute/);
+  assert.throws(lift({ disputeId: "1", round: "1", appealRound: "0" }), /not the current round/);
+  assert.throws(lift({ disputeId: "1", round: "0", appealRound: "1" }), /level/);
+  // a second lift, or one for a round that never had a gate, has nothing to lift
+  assert.throws(
+    () =>
+      foldProtocolEvents(
+        [
+          ...lead,
+          res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" }),
+          res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" }),
+        ],
+        rules,
+      ),
+    /no credit gate/,
+  );
+  assert.throws(
+    () =>
+      foldProtocolEvents([...lead, res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" })], {
+        ...rules,
+        phaseInFinalizedMarkets: 1,
+      }),
+    /no credit gate/,
+  );
+});
+
 // Pool 1001 leaves dust: creator 250, resolution 150 (tip 7), jurors 150, bounty 150, treasury 301.
 const feePool = (fee = "1001") =>
   event("QuoteFilled", {
@@ -683,6 +759,23 @@ test("fee breakdown refuses a keeper tip the parameters do not give", () => {
       ),
     /keeper tip/,
   );
+});
+
+test("an EligibilityChanged event has no projection effect", () => {
+  const events = [
+    at(1000, jur("Staked", { juror: a(7), amount: "100" })),
+    at(1100, jur("RewardNotified", { from: a(1), amount: "604800", rewardPerToken: "0" })),
+  ];
+  const before = foldProtocolEvents(events);
+  const after = foldProtocolEvents([
+    ...events,
+    at(1200, jur("EligibilityChanged", { juror: a(7), mask: "3" })),
+    // a juror that never staked gets no ledger from it either
+    at(1201, jur("EligibilityChanged", { juror: a(9), mask: "0" })),
+  ]);
+  assert.deepEqual(after.jurors, before.jurors);
+  assert.deepEqual(after.rewardPool, before.rewardPool);
+  assert.equal(after.jurors.has(a(9)), false);
 });
 
 test("juror unstake and rewards", () => {
