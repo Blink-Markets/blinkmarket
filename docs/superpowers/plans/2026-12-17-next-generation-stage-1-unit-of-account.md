@@ -29,9 +29,9 @@
 
 **Out of scope**
 - The juror stake in shares, and removing the house tokens, the price source and the governor: stage 2.
-- Who receives the fees, and when: stage 3. The rename of `bountyShareBps` and `bountyWinner` goes with it.
+- Who receives the fees, and when: stage 3. The renames of `bountyShareBps`, `bountyWinner` and `escrowMicros` in the `Market` struct go with it.
 - The parameters of `BlinkBounties` (`minAllowance`, `minEscrowAdd`, `minCommitDeposit`): stage 4.
-- New names for the API fields called `…Micros`, the website and the guides: stage 6. The website describes the deployed `p2-alpha-1` until the switch.
+- New names for the API fields called `…Micros`, the SDK's deposit helper (O-31), the website and the guides: stage 6. The website describes the deployed `p2-alpha-1` until the switch.
 - Any deployment.
 
 ## 2. What was measured first
@@ -42,12 +42,13 @@ A throwaway prototype of the contract changes ran before this plan was written. 
 | --- | --- |
 | Do the contract changes break anything while the collateral still has 6 decimals? | No: 329 of 329 contract tests pass. So the contracts can merge before any off-chain change. |
 | What breaks when the test collateral becomes an 18-decimal share? | 23 tests, all from amounts written as raw micros or from the test setup. No contract defect was found. |
-| Do the new sizes fit the 24,576-byte limit? | `BlinkMarkets` 18,633 to 18,691 bytes. `BlinkResolution` 22,973 to 22,932, after its unused `UNIT` is removed. `MockYieldVault` 4,885. |
+| Do the new sizes fit the 24,576-byte limit? | `BlinkMarkets` 18,633 to 18,691 bytes. `BlinkResolution` 22,973 to 22,932, after its unused `UNIT` is removed. `MockYieldVault` 4,710. |
 | Does the vault's price behave? | With 4% a year, one share is worth about 1.00329 of the asset after 30 days. A donation of 1,000 moves it by 0. |
 
-Two findings to keep in mind:
+Three findings to keep in mind:
 
 - **Fees no longer round at 18 decimals.** At the 1% fee the smallest fee is 10^12 base units, and every split of it is exact. The tests that cover rounding dust would pass without testing anything, so Task 3 keeps one small suite on a 6-decimal collateral.
+- **Interest must carry its fraction.** With 101 of the asset in the vault, 4% a year is about 0.13 base units a second. Rounding each booking down on its own would lose all interest whenever calls come a few seconds apart, as they do in the local stack. With the fraction carried over, 100 bookings one second apart earn the same as one booking.
 - **`block.timestamp` saved in a local variable is unreliable in these tests.** With the `viaIR` compiler setting, it can be read again after `vm.warp`. Read the time through a call, as the suites do with `token.clock()`.
 
 ## 3. Decisions made in this plan
@@ -55,10 +56,10 @@ Two findings to keep in mind:
 These follow from the spec or are small enough to settle here. The review should challenge them.
 
 1. **The unit belongs to the deployment, not to the code.** The hosted API and indexer serve `p2-alpha-1` from `main`, so no off-chain constant may simply change from 10^6 to 10^18. One helper, `collateralOf(deployment)`, gives the collateral's address, decimals and unit. A manifest without the new `collateral` field means 6-decimal bUSD.
-2. **No default unit.** Functions that need the unit take it as a required argument. A forgotten caller then fails to compile and cannot silently use the wrong scale.
+2. **No default unit.** Functions that need the unit take it as a required argument. A forgotten caller then fails to compile and cannot silently use the wrong scale. The event reducer also loses its default rules, `presets.baseSepolia`, because Task 5 changes the amounts in them.
 3. **`UNIT` is fixed in the constructor from `decimals()`**, and the constructor refuses fewer than 4 decimals (so that UNIT ÷ 10,000 is whole, spec §4.4) or more than 18.
 4. **`creditUnitMicros` becomes `creditUnit` now**, because the `Params` values change in this stage. The committed `p2-alpha-1` manifest keeps its old field, so the schema accepts exactly one of the two.
-5. **The API fields named `…Micros` keep their names until stage 6.** In a local deployment on shares they already carry 18-decimal values. Renaming them now would break the clients of the hosted `p2-alpha-1` API.
+5. **The API fields named `…Micros` keep their names until stage 6.** In a local deployment on shares they already carry 18-decimal values. That departs from O-31 for a while, and only locally: no 18-decimal generation is hosted before stage 6. Renaming them now would break the clients of the hosted `p2-alpha-1` API.
 6. **The local stack keeps bUSD from `BlinkFaucet` as the vault's asset.** It is the only 6-decimal token the stack can mint. Stage 2 replaces it when it removes the house tokens.
 7. **A reference agent deposits everything it holds of the asset** when it is short of shares. It needs no estimate of the share price, and the deposit can be redeemed at any time.
 
@@ -85,7 +86,7 @@ Tests only. Nothing may change in behaviour.
 **Files.** `contracts/test/protocol/*.sol`; `docs/NEXT_GENERATION_PROGRESS.md` (new, the progress record of all eight stages).
 
 - [ ] Add two file-level constants to `ProtocolBase.sol`: `ONE = 1e6` (one whole unit of collateral) and `MICRO = ONE / 1e6`. The name `UNIT` would shadow the contract's in the suites that inherit `BlinkMarkets`.
-- [ ] Convert the 283 `…e6` literals in 14 files: `10e6` becomes `10 * ONE`, and `0.6e6` becomes `600_000 * MICRO`. The script in section 8 does this.
+- [ ] Convert the `…e6` literals in every file but `Faucet.t.sol`, whose amounts are real 6-decimal bUSD. That is 278 literals in 13 files: `10e6` becomes `10 * ONE`, and `0.6e6` becomes `600_000 * MICRO`. The script in section 8 does this.
 - [ ] Convert by hand the amounts written without `e6`:
 
 | File | Amounts |
@@ -97,6 +98,7 @@ Tests only. Nothing may change in behaviour.
 | `ProtocolInvariant.t.sol` | `500000` twice, `keeperReward = 100_000` |
 | `ProtocolAdversarial.t.sol` | `50000` |
 | `KeeperReward.t.sol` | `REWARD` |
+| `ProtocolBase.sol` | `TOKEN_PRICE_MICROS` |
 | `Jurors.t.sol` | `R`, `504_500_000`, the streamed amounts |
 
 **Check.** 329 tests pass before and after, and the two invariant seeds pass. The diff touches no file under `contracts/src`.
@@ -124,7 +126,10 @@ Rules:
 - Built on OpenZeppelin's `ERC4626` with a decimals offset of 12. No owner, no pause, no upgrade. The constructor refuses any chain but 84532, a zero seed and a rate above 100%.
 - The constructor pulls the seed and the reserve from the deployer, which approves the predicted address first. The seed's shares go to `BURN`.
 - Interest due = managed × rate × elapsed time ÷ one year, at most the reserve. Deposits, withdrawals and `fundReserve` book it first.
-- Each booking moves `lastAccrualAt` to now, even when the interest rounds to 0. Holding the time back to keep the fraction would pay a later, larger deposit for time before it arrived. At most one base unit of the asset is lost per booking.
+- Each booking moves `lastAccrualAt` to now, even when the interest rounds to 0, and carries the fraction of a base unit to the next booking:
+  `due = managed * rateWad * elapsed + carry`, `interest = min(due / (1e18 * 365 days), reserve)`, `carry = due % (1e18 * 365 days)`.
+  Holding the time back instead would pay a later, larger deposit for time before it arrived.
+- When the reserve limits the interest, the carry becomes 0, so a later top-up pays nothing for the past.
 
 Tests, written first:
 
@@ -134,7 +139,8 @@ Tests, written first:
 - [ ] Funding an empty reserve pays nothing for the time it was empty.
 - [ ] A plain transfer of 1,000 does not move the price. `skim` sends exactly that amount to `BURN`, and reverts when there is nothing to send.
 - [ ] A large deposit after a long idle period with a tiny balance earns nothing for that period.
-- [ ] Fuzz: over random deposits, redemptions, top-ups, donations and time, the price never falls, never rises faster than the rate plus rounding, and the asset balance covers managed + reserve.
+- [ ] 100 bookings one second apart earn the same as one booking after 100 seconds, to within one base unit.
+- [ ] Fuzz: over random deposits, redemptions, top-ups, donations and time, the price never falls, never rises faster than the rate compounded, and the asset balance covers managed + reserve. Booked interest earns interest, so the bound is e^(rate × time), plus one base unit of rounding per call.
 - [ ] A blacklisted address can receive shares, and cannot redeem them to itself.
 - [ ] The constructor refuses a wrong chain, a zero seed and a rate above 100%.
 
@@ -143,7 +149,7 @@ Tests, written first:
 **Files.** `BlinkMarkets.sol`, `BlinkRegistry.sol`, `BlinkResolution.sol`, `BlinkTypes.sol`, `ProtocolBase.sol` and the suites below; `packages/adapters/src/protocol-abi.ts`, `packages/adapters/src/deployment-verifier.ts`, `packages/schemas/src/protocol-params.ts`; `tests/protocol-abi-generations.test.ts`, `tests/protocol-params.test.ts`; `docs/P1_PROTOCOL_CONTRACTS.md`.
 
 Contracts:
-- [ ] `BlinkMarkets.UNIT` becomes `uint256 public immutable`, set to 10^`decimals()` in the constructor. Fewer than 4 or more than 18 decimals revert `InvalidCollateral`.
+- [ ] `BlinkMarkets.UNIT` becomes `uint256 public immutable`, set to 10^`decimals()` in the constructor. Fewer than 4 or more than 18 decimals revert the new error `InvalidCollateral`.
 - [ ] `fillQuote`: `takerCost = quantity * priceBps * (UNIT / 10_000)`. Today it is `* 100`, which is right only at 6 decimals: at 18, a taker would pay 10^-12 of the price.
 - [ ] `creditUnitMicros` becomes `creditUnit`, in the same position of `Params`.
 - [ ] `BlinkResolution` drops its unused `UNIT`.
@@ -162,9 +168,9 @@ New tests, each failing before the change:
 - [ ] The juror reward stream with one base unit staked and 10^6 shares of reward does not overflow.
 
 Off-chain, only what the ABI change forces:
-- [ ] `protocol-abi.ts`: the new field name, and no `UNIT()` on the resolution contract.
-- [ ] The verifier expects the new immutable `BlinkMarkets.UNIT`.
-- [ ] `ProtocolParams` accepts exactly one of `creditUnit` and `creditUnitMicros`. The `p2-alpha-1` manifest still parses and its pinned hash does not change.
+- [ ] `protocol-abi.ts`: the new field name, the new error, and no `UNIT()` on the resolution contract.
+- [ ] The verifier expects the new immutable `BlinkMarkets.UNIT`, 10^6 for now. Task 4 takes it from `collateralOf`.
+- [ ] `ProtocolParams` accepts exactly one of `creditUnit` and `creditUnitMicros`. The `p2-alpha-1` manifest still parses and its pinned hash does not change. The presets use the new name and keep their value until Task 5.
 - [ ] The test that the `p2-alpha-1` `params()` tuple is a prefix of the current one compares types, and names except this one rename. The frozen ABI file does not change.
 
 **Check.** The local stack still uses 6-decimal bUSD after this task, and every off-chain test passes with no change of amounts.
@@ -178,16 +184,20 @@ No behaviour changes for `p2-alpha-1`.
 | File | Change |
 | --- | --- |
 | `packages/schemas/src/deployment.ts` | An optional `collateral` object in the manifest: `vault`, `asset`, `decimals` (18), `rateWad`. The helper `collateralOf(deployment)` returns the address, asset, decimals and unit. `tokenPriceMicros` also accepts a decimal string, because 10^18 is too large for a JSON number (stage 2 removes it). |
-| `packages/domain/src/protocol-reducer.ts` | `foldProtocolEvents` and `applyProtocolEvent` take the unit. It replaces `100n` and `1000000n` in `QuoteFilled`. |
+| `packages/domain/src/protocol-reducer.ts` | `foldProtocolEvents` and `applyProtocolEvent` take the unit and the rules, both required. The unit replaces `100n` and `1000000n` in `QuoteFilled`, and `1000000n` and `500000n` in `PositionRedeemed`. |
 | `packages/application/src/chain-indexer.ts`, `packages/adapters/src/protocol-index-store.ts`, `scripts/rebuild-chain-index.ts` | Read the unit from the stored manifest, together with the params. |
 | `packages/application/src/rfq-relay.ts`, `apps/api/src/main.ts`, `scripts/alpha/platform.ts` | The maker's balance check uses the deployment's unit. |
 | `packages/application/src/market-read.ts` | The payout of a final position uses the unit. |
 | `packages/client/src/verify-quote.ts` | `takerCostOf` and `approvalFor` take the unit. `verifySignedQuote` reads it from the deployment it is given. |
-| `packages/schemas/src/http.ts`, `apps/api/src/server.ts` | `GET /v1/config` describes the collateral of the deployment it serves. For `p2-alpha-1` the answer stays the same, byte for byte. |
+| `packages/adapters/src/deployment-verifier.ts` | The collateral address and `BlinkMarkets.UNIT` come from `collateralOf`. |
+| `packages/schemas/src/http.ts`, `apps/api/src/server.ts`, `apps/api/src/main.ts` | `GET /v1/config` describes the collateral of the deployment it serves. Today `main.ts` passes no `config`, so the answer is a fixed one; now it passes the collateral. For `p2-alpha-1` the answer stays the same, byte for byte. |
 | `examples/agents/src` (`lib/resolution.ts`, `lib/env.ts`, `roles/trader.ts`, `roles/creator.ts`, `roles/maker.ts`) | The `UNIT` constants and the uses of `shared.busd` as collateral go through `collateralOf`. The juror's claim threshold is converted once the deployment is known. |
+
+The required arguments also touch every test that calls the reducer (about 60 calls, most of them in `tests/protocol-reducer.test.ts`).
 
 Tests, written first:
 - [ ] The same fill folds in a 6-decimal and in an 18-decimal deployment. Each one refuses the other's amounts as an inconsistent fill.
+- [ ] A redemption after YES, NO and INVALID folds at both units.
 - [ ] The relay accepts a maker with exactly the required balance and refuses one base unit less, at both units.
 - [ ] `approvalFor` for 10 outcome shares at 4,000 bps and a 1% fee gives 4,040,000 at 6 decimals, as today, and 4.04 × 10^18 at 18.
 - [ ] A final position's payout is right for YES, NO and INVALID, at both units.
@@ -196,27 +206,29 @@ Tests, written first:
 
 ### Task 5. The local stack runs on vault shares
 
-**Files.** `packages/adapters/src/protocol-deployer.ts`, `packages/adapters/src/deployment-verifier.ts`, `packages/client/src/agent-abi.ts`, `examples/agents/src/lib/session.ts`, `examples/agents/src/roles/trader.ts`, `scripts/local-alpha.ts`, `scripts/alpha-autonomous.ts`, `tests/helpers/rfq-stack.ts`, `tests/deployment.test.ts`, and the suites in `tests/anvil`, `tests/alpha` and `tests/postgres` that state amounts.
+**Files.** `packages/schemas/src/protocol-params.ts`, `packages/adapters/src/protocol-deployer.ts`, `packages/adapters/src/deployment-verifier.ts`, `scripts/deploy-contracts.ts`, `scripts/alpha/platform.ts`, `scripts/images-smoke.ts`, `packages/client/src/agent-abi.ts`, `examples/agents/src/lib/session.ts`, `examples/agents/src/roles/trader.ts`, `scripts/local-alpha.ts`, `scripts/alpha-autonomous.ts`, `tests/helpers/rfq-stack.ts`, `tests/deployment.test.ts`, `docs/P2_OFFCHAIN_PROTOCOL.md` (it says a deployment sends eight transactions), and the suites in `tests/anvil`, `tests/alpha` and `tests/postgres` that state amounts.
 
-- [ ] **Deployer.** The plan can list calls as well as contract creations, and the dry run prints both. After the four shared contracts come three steps: claim bUSD from the faucet, approve the vault's predicted address, and create `MockYieldVault` with a rate of 4%, a seed of 1 and a reserve of 100. The generation follows, 7 nonces after the start instead of 4. Reusing the shared contracts also reuses the vault.
+- [ ] **The four amounts in the presets change here**, not in Task 6: `registrationFee`, `minRoleStake`, `creditUnit` and `keeperReward`, with the values of Task 6's table. With the old values, a creator's limit would be far below one share and every `createMarket` would revert `CreatorLimitExceeded`.
+- [ ] **Deployer.** The plan can list calls as well as contract creations, and the dry run prints both. After the four shared contracts come three steps: claim bUSD from the faucet, approve the vault's predicted address, and create `MockYieldVault` with a rate of 4%, a seed of 1 and a reserve of 100. The generation follows, 7 nonces after the start instead of 4.
+- [ ] **`--shared-from`.** If that manifest has a `collateral`, its vault is reused. If it has none, as `p2-alpha-1`, the plan adds the three vault steps on top of the reused bUSD. `deploy-contracts.ts` passes only `shared` to the planner today, so it must pass the collateral too.
 - [ ] **The claim uses up the deployer's faucet interval.** A test that lets the same account claim later gets another account.
-- [ ] **Price source.** Its value becomes 10^18 share base units per whole token. The bound then compares like with like until stage 2 removes the price source.
+- [ ] **Price source.** Its value becomes 10^18 share base units per whole token, so a token still counts as one unit of collateral. The bound then compares like with like until stage 2 removes the price source.
 - [ ] **Verifier.** The vault's code and immutables, its asset and 18 decimals, and `markets.UNIT()` against the manifest.
 - [ ] **Agents.** `agentAbi.vault` holds the vault's calls, checked against the compiled artifact. When an agent is short of shares, it claims if it is also short of the asset, then deposits its whole asset balance. On `p2-alpha-1` it behaves as today.
-- [ ] **Helpers.** `onboardingCalls` in `rfq-stack.ts` and `local-alpha.ts` approve and deposit after the claim.
+- [ ] **Helpers.** `onboardingCalls` in `rfq-stack.ts` and `local-alpha.ts` approve and deposit after the claim. The vault's price is above 1 within seconds, so tests read the share balance and do not assume 1,000.
 
 Tests, written first:
 - [ ] On Anvil: an account turns the asset into shares, buys 1 outcome share at 43%, and its share balance falls by exactly 0.4343 × 10^18. After settlement it redeems the position, then the vault shares, and ends with the asset.
 - [ ] An agent that holds the asset but no shares deposits and does not claim. An agent with enough shares does neither.
 - [ ] A deployment whose manifest names another vault, or the wrong decimals, fails verification.
 
-**Check.** `pnpm alpha:local`, `pnpm test:anvil`, `pnpm test:postgres`, and the autonomous drill test. The nightly drill stays "pending" in the progress record until a run after the merge passes.
+**Check.** `pnpm alpha:local`, `pnpm test:anvil`, `pnpm test:postgres`, and the autonomous drill test. The nightly drill stays "pending" in the progress record until a run after the merge passes. No CI job runs `pnpm images:smoke`; run it, or report it as not run.
 
 ### Task 6. The testnet amounts
 
 **Files.** `packages/schemas/src/protocol-params.ts`, `tests/protocol-params.test.ts`, the reference agents' trade sizes, `examples/agents/worlds/drill.json`, and the tests whose sizes exceed the new caps.
 
-- [ ] Set the presets. Both presets share the amounts; only the clocks differ.
+- [ ] Set the caps and the exposure limit in the presets. The first four rows are already in place since Task 5. Both presets share the amounts; only the clocks differ.
 
 | Parameter | Value | In shares | `p2-alpha-1`, in bUSD |
 | --- | --- | --- | --- |
@@ -256,8 +268,7 @@ Tests, written first:
 | 1 | `pnpm test:contracts`, `pnpm test:contracts:seeds`, `pnpm test:anvil` |
 | 2 | the same, and `pnpm alpha:local` |
 | 3 | the commands of Task 2; `pnpm build`, `pnpm test:browsers`, `pnpm build:pages && node scripts/check-pages-export.mjs`; `pnpm build:services`, `pnpm test:service-build`; `pnpm test:postgres`, `pnpm drill:restore:test` |
-| 4, 6 | the commands of Task 3, and `node --import tsx --test tests/alpha/autonomous.test.ts` |
-| 5 | the commands of Task 4 without the three web commands, unless `packages/schemas` changes too |
+| 4, 5, 6 | the commands of Task 3, and `node --import tsx --test tests/alpha/autonomous.test.ts` |
 
 ## 7. Risks and review focus
 
@@ -282,6 +293,8 @@ def convert(m):
     return f"{int(whole.replace('_', '')) * 10**6 + int(fraction.ljust(6, '0')):_} * MICRO"
 
 for path in sorted(pathlib.Path("contracts/test/protocol").glob("*.sol")):
+    if path.name == "Faucet.t.sol":
+        continue  # real 6-decimal bUSD
     text, count = literal.subn(convert, path.read_text())
     if count and path.name != "ProtocolBase.sol":
         text = text.replace("pragma solidity 0.8.30;\n",
