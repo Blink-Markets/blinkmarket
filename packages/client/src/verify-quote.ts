@@ -84,9 +84,13 @@ export type VerifiedQuote = {
 /** takerCost = quantity x priceBps x 100 micro-bUSD. */
 export const takerCostOf = (quote: Pick<QuoteFields, "quantity" | "priceBps">) =>
   BigInt(quote.quantity) * BigInt(quote.priceBps) * 100n;
-/** The fee is charged on top of the taker cost, rounded down, as fillQuote does. */
-export const feeOf = (takerCost: bigint, feeBps: number) =>
-  (takerCost * BigInt(feeBps)) / 10_000n;
+/** BlinkMarkets.MIN_TAKER_FEE: the least fee one fill pays, in micro-bUSD. */
+export const MIN_TAKER_FEE = 1_000n;
+/** The fee is charged on top of the taker cost, rounded down and never below the floor, as fillQuote does. */
+export const feeOf = (takerCost: bigint, feeBps: number) => {
+  const fee = (takerCost * BigInt(feeBps)) / 10_000n;
+  return fee > MIN_TAKER_FEE ? fee : MIN_TAKER_FEE;
+};
 
 /** What a taker must approve for this quote: the cost plus the fee, never less. */
 export function approvalFor(

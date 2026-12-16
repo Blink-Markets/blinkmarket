@@ -219,6 +219,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         uint256 first = _create(1); uint256 second = _create(1);
         uint256 creditMarket = _create(5); uint256 laterCreditMarket = _create(5);
         _open(first); _open(second); _open(creditMarket); _open(laterCreditMarket);
+        _traded(first); _traded(second); _traded(creditMarket); _traded(laterCreditMarket); // only traded markets count toward phase-in
         vm.warp(markets.getMarket(first).closeAt);
         _proposeNow(first); _proposeNow(second); _proposeNow(creditMarket); _proposeNow(laterCreditMarket);
         vm.prank(challenger); uint256 creditDispute = resolution.challengeResult(creditMarket, EVIDENCE);
@@ -317,6 +318,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         uint256 first = _create(1); uint256 second = _create(1); uint256 creditMarket = _create(5);
         uint256 target = _create(20);
         _open(first); _open(second); _open(creditMarket); _open(target);
+        _traded(first); _traded(second); _traded(creditMarket); // only markets that others traded in count toward phase-in
         vm.warp(markets.getMarket(first).closeAt);
         _proposeNow(first); _proposeNow(second); _proposeNow(creditMarket);
         vm.prank(challenger); uint256 creditDispute = resolution.challengeResult(creditMarket, EVIDENCE);

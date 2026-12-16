@@ -137,6 +137,34 @@ test("digest consumed and cancelled", () => {
   assert.equal(p.digests.get(h(5)), "CONSUMED");
   assert.equal(p.digests.get(h(9)), "CANCELLED");
 });
+test("a maker fee leaves the maker's free balance and joins the fee pool", () => {
+  const p = foldProtocolEvents([
+    created(),
+    event("MarketOpened", { marketId: "1", openAt: "1001" }),
+    event("MakerDeposited", { maker: a(2), amount: "10000000" }),
+    // BlinkMarkets emits the maker fee just before the fill's QuoteFilled.
+    event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "15000" }),
+    fill(),
+  ]);
+  assert.equal(p.makers.get(a(2))?.freeMicros, (10_000_000n - 15_000n - 4_000_000n).toString());
+  assert.equal(p.markets.get("1")?.feePoolMicros, (15_000n + 60_000n).toString());
+});
+test("a maker fee needs an open market and enough free balance", () => {
+  assert.throws(() =>
+    foldProtocolEvents([
+      created(),
+      event("MakerDeposited", { maker: a(2), amount: "10000000" }),
+      event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "1" }),
+    ]),
+  );
+  assert.throws(() =>
+    foldProtocolEvents([
+      created(),
+      event("MarketOpened", { marketId: "1", openAt: "1001" }),
+      event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "1" }),
+    ]),
+  );
+});
 test("maker epoch is per maker", () => {
   const p = foldProtocolEvents([
     event("MakerEpochIncremented", { maker: a(2), epoch: "1" }),

@@ -4,7 +4,9 @@ import { hashTypedData, verifyTypedData, type Hex } from "viem";
 import {
   DEFAULT_MIN_VALIDITY_SECONDS,
   QuoteVerificationError,
+  MIN_TAKER_FEE,
   approvalFor,
+  feeOf,
   verifySignedQuote,
   type QuoteVerificationCode,
   type QuoteVerificationContext,
@@ -203,4 +205,13 @@ test("verifySignedQuote is async so an un-awaited call cannot pass as verified",
   const pending = verifySignedQuote(baseQuote, signature, ctx());
   assert.ok(pending instanceof Promise);
   await pending;
+});
+
+test("the fee never falls below the per-fill floor", () => {
+  // 1 share at 1 bps costs 100 micros: the 1% rate would be 1, the floor is MIN_TAKER_FEE.
+  const tiny = { quantity: "1", priceBps: "1" };
+  assert.equal(feeOf(100n, FEE_BPS), MIN_TAKER_FEE);
+  assert.equal(approvalFor(tiny, FEE_BPS), 100n + MIN_TAKER_FEE);
+  // Above the floor the rate applies unchanged.
+  assert.equal(feeOf(4_000_000n, FEE_BPS), 40_000n);
 });
