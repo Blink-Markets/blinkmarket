@@ -36,9 +36,6 @@ export const ProtocolParams = z
     maxCreditMultiplierBps: u16,
     creatorExposureMultiple: u16,
     creationWindow: perClass,
-    // Absent from the recorded manifest of generation p2-alpha-1, which predates the bound; every new
-    // deployment sets it (the deployer refuses params without it).
-    maxMarketDuration: perClass.optional(),
     firstUseExtraWindow: u64,
     resultChallengeWindow: perClass,
     minResultChallengeWindow: perClass,
@@ -65,6 +62,12 @@ export const ProtocolParams = z
     phaseInFinalizedMarkets: u32,
     importDiscountBps: u16,
     replayAllowed: z.boolean(),
+    // Absent from the recorded manifest of generation p2-alpha-1, which predates the bound; every new
+    // deployment sets it (the deployer refuses params without it).
+    maxMarketDuration: perClass.optional(),
+    // bUSD micros the creator escrows at creation, paid to the call that ends the market. Absent in the
+    // p2-alpha-1 manifests, whose contracts have no such field.
+    keeperReward: Uint256.optional(),
   })
   .superRefine((p, ctx) => {
     const shares =
@@ -126,7 +129,6 @@ const baseSepolia: ProtocolParams = {
   maxCreditMultiplierBps: 40_000,
   creatorExposureMultiple: 50_000,
   creationWindow: [3600, 14_400, 86_400],
-  maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
   firstUseExtraWindow: 3600,
   resultChallengeWindow: [3600, 14_400, 86_400],
   minResultChallengeWindow: [600, 1800, 3600],
@@ -153,6 +155,8 @@ const baseSepolia: ProtocolParams = {
   phaseInFinalizedMarkets: 3,
   importDiscountBps: 5000,
   replayAllowed: false,
+  maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
+  keeperReward: "100000",
 };
 
 // Same thresholds, stakes, bonds and caps; only the clocks are short so a full arbitration fits in

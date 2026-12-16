@@ -76,6 +76,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     event MarketProposed(uint256 indexed marketId);
     event MarketDisputed(uint256 indexed marketId);
     event MarketFinalized(uint256 indexed marketId, Outcome outcome);
+    event KeeperRewarded(uint256 indexed marketId, address indexed keeper, uint256 amount);
     event FeesDistributed(uint256 indexed marketId, uint256 amount, address indexed keeper, uint256 keeperTip);
     event PositionRedeemed(uint256 indexed marketId, address indexed account, uint256 yes, uint256 no, uint256 payout);
     event MakerDeposited(address indexed maker, uint256 amount);
@@ -206,7 +207,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         openPayoutByCreator[msg.sender] = exposure;
         openPayoutTotal += payout;
         registry.lockRole(msg.sender, Role.CREATOR);
-        collateral.safeTransferFrom(msg.sender, address(this), bond);
+        collateral.safeTransferFrom(msg.sender, address(this), bond + p.keeperReward);
         emit MarketCreated(id, msg.sender, a.specHash, a.specURI, a.templateId, t.cls, a.replay, openAt,
             a.closeAt, a.proposalDeadline, a.hardDeadline, a.maxPairs, bond);
     }
@@ -333,29 +334,37 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         emit CreationChallenged(id);
     }
 
-    function resolveCreation(uint256 id, bool upheld, address challenger) external onlyResolution nonReentrant {
+    function resolveCreation(uint256 id, bool upheld, address challenger, address keeper)
+        external
+        onlyResolution
+        nonReentrant
+    {
         IBlinkMarkets.Market storage m = _market(id);
         if (m.state != MarketState.PENDING || !m.creationChallenged) revert InvalidState();
         m.creationChallenged = false;
         uint256 bond;
         uint256 cut;
+        Params memory p = registry.params();
         if (upheld) {
             if (challenger == address(0)) revert InvalidAddress();
             bond = _cancel(m, id);
-            cut = bond * registry.params().jurorBondCutBps / 10_000;
+            cut = bond * p.jurorBondCutBps / 10_000;
             collateral.safeTransfer(challenger, bond - cut);
             if (cut != 0) {
                 collateral.safeTransfer(address(jurors), cut);
                 jurors.notifyReward(cut);
             }
+            _payKeeper(id, keeper, p.keeperReward);
         } else {
             // The market lost its trading time to the dispute: it gets that time back, within the duration bound.
             uint256 lost = block.timestamp > m.openAt ? block.timestamp - m.openAt : 0;
-            if (lost != 0 && m.hardDeadline + lost > uint256(m.createdAt) + registry.params().maxMarketDuration[uint256(m.cls)]) {
+            if (lost != 0 && m.hardDeadline + lost > uint256(m.createdAt) + p.maxMarketDuration[uint256(m.cls)]) {
                 // No room to shift: cancel, with no credit loss. Resolution has already handed the creator the
-                // challenger's bond net of the juror cut; the creation bond comes back from here.
+                // challenger's bond net of the juror cut; the creation bond comes back from here. This call ends the
+                // market, so it takes the keeper reward: no later call could.
                 uint256 creationBond = _cancel(m, id);
                 collateral.safeTransfer(m.creator, creationBond);
+                _payKeeper(id, keeper, p.keeperReward);
                 emit MarketCancelled(id);
             } else {
                 m.state = MarketState.OPEN;
@@ -397,7 +406,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         emit MarketDisputed(id);
     }
 
-    function finalize(uint256 id, Outcome outcome) external onlyResolution nonReentrant {
+    function finalize(uint256 id, Outcome outcome, address keeper) external onlyResolution nonReentrant {
         IBlinkMarkets.Market storage m = _market(id);
         if (m.state == MarketState.FINAL || m.state == MarketState.CANCELLED) revert InvalidState();
         m.state = MarketState.FINAL;
@@ -416,7 +425,18 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         }
         registry.unlockRole(m.creator, Role.CREATOR);
         collateral.safeTransfer(m.creator, bond);
+        _payKeeper(id, keeper, registry.params().keeperReward);
         emit MarketFinalized(id, outcome);
+    }
+
+    /// @dev The creator escrowed `keeperReward` at creation. Params never change within a generation, so the amount is
+    /// the same now. A market ends once (FINAL or CANCELLED), so the escrow is paid once. A rejected creation challenge
+    /// that reopens the market pays nothing: the escrow stays for the call that ends it. The caller passes the amount
+    /// from the Params it already holds, so one call reads them once.
+    function _payKeeper(uint256 id, address keeper, uint256 reward) private {
+        if (reward == 0) return;
+        collateral.safeTransfer(keeper, reward);
+        emit KeeperRewarded(id, keeper, reward);
     }
 
     function distributeFees(uint256 id) external nonReentrant {

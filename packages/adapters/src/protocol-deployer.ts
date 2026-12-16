@@ -168,10 +168,13 @@ export function toChain(param: AbiParam, value: unknown): unknown {
   if (param.type === "tuple") {
     const record = value as Record<string, unknown>;
     return Object.fromEntries(
-      (param.components ?? []).map((c) => [
-        c.name,
-        toChain(c, record[c.name!]),
-      ]),
+      (param.components ?? []).map((c) => {
+        // A field the current ABI has and the manifest lacks (a field a later generation added, optional in the
+        // schema) must not reach BigInt(undefined).
+        if (record[c.name!] === undefined)
+          throw new Error("MISSING_PARAM: " + c.name);
+        return [c.name, toChain(c, record[c.name!])];
+      }),
     );
   }
   if (/\[\d*\]$/.test(param.type))

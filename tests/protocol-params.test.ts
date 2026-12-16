@@ -8,7 +8,8 @@ import {
 } from "../packages/schemas/src/index.ts";
 
 // Copied from contracts/test/protocol/ProtocolBase.sol defaultParams(), in declaration order.
-// replayAllowed is true there; the baseSepolia preset turns it off.
+// replayAllowed is true there and keeperReward is zero (so most suites keep exact balances); the baseSepolia preset
+// turns the first off and sets the second to 0.10 bUSD.
 const protocolBaseDefaults = {
   registrationFee: "10000000",
   minRoleStake: "100000000",
@@ -30,7 +31,6 @@ const protocolBaseDefaults = {
   maxCreditMultiplierBps: 40_000,
   creatorExposureMultiple: 50_000,
   creationWindow: [3600, 14_400, 86_400],
-  maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
   firstUseExtraWindow: 3600,
   resultChallengeWindow: [3600, 14_400, 86_400],
   minResultChallengeWindow: [600, 1800, 3600],
@@ -57,6 +57,8 @@ const protocolBaseDefaults = {
   phaseInFinalizedMarkets: 3,
   importDiscountBps: 5000,
   replayAllowed: true,
+  maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
+  keeperReward: "0",
 } as const;
 
 test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {
@@ -68,6 +70,7 @@ test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {
     const actual =
       presets.baseSepolia[field as keyof typeof presets.baseSepolia];
     if (field === "replayAllowed") assert.equal(actual, false, field);
+    else if (field === "keeperReward") assert.equal(actual, "100000", field);
     else assert.deepEqual(actual, value, field);
   }
   assert.deepEqual(
@@ -209,4 +212,11 @@ test("maxMarketDuration must be usable: above zero, a schedule fits, and at most
     assert.doesNotThrow(() => ProtocolParams.parse(withDuration(cls, 2 ** 32)));
     assert.throws(() => ProtocolParams.parse(withDuration(cls, 2 ** 32 + 1)), /maxMarketDuration/);
   }
+});
+
+test("keeperReward is 0.10 bUSD in both presets and optional for a generation that has none", () => {
+  assert.equal(presets.baseSepolia.keeperReward, "100000");
+  assert.equal(presets.alpha.keeperReward, "100000");
+  const { keeperReward: _omitted, ...p2Alpha1 } = presets.baseSepolia;
+  assert.equal(ProtocolParams.parse(p2Alpha1).keeperReward, undefined);
 });

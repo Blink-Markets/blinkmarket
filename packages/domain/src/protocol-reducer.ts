@@ -205,7 +205,7 @@ export const recordOnlyEvents: Record<
   RESOLUTION: ["UnchallengedFinalized"],
   FAUCET: ["Claimed"],
   ANCHOR: [],
-  MARKETS: ["EIP712DomainChanged"],
+  MARKETS: ["EIP712DomainChanged", "KeeperRewarded"],
   GOVERNOR: [
     "EIP712DomainChanged",
     "ProposalCanceled",

@@ -95,10 +95,10 @@ interface IBlinkMarkets {
 
     // hooks, resolution only
     function markCreationChallenged(uint256 id) external;
-    function resolveCreation(uint256 id, bool upheld, address challenger) external;
+    function resolveCreation(uint256 id, bool upheld, address challenger, address keeper) external;
     function setProposed(uint256 id) external;
     function setDisputed(uint256 id) external;
-    function finalize(uint256 id, Outcome outcome) external;
+    function finalize(uint256 id, Outcome outcome, address keeper) external;
 
     // trading
     function depositMaker(uint256 amount) external;

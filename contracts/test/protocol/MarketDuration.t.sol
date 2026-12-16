@@ -72,7 +72,7 @@ contract MarketDurationTest is ProtocolScenario {
         vm.prank(challenger); resolution.challengeCreation(id, 0, EVIDENCE);
         // Rule on the market directly while it is still inside its creation window.
         vm.prank(address(resolution));
-        markets.resolveCreation(id, false, address(0));
+        markets.resolveCreation(id, false, address(0), keeper);
         IBlinkMarkets.Market memory m = markets.getMarket(id);
         eq(m.openAt, before_.openAt);
         eq(m.closeAt, before_.closeAt);

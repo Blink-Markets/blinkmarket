@@ -26,7 +26,6 @@ struct Params {
     uint16 creditMultiplierStepBps; uint16 maxCreditMultiplierBps; // limit multiplier, starts at 10000
     uint16 creatorExposureMultiple; // open maxPayout per creator <= roleStake * multiplier * this / 10000
     uint64[3] creationWindow;       // per class
-    uint64[3] maxMarketDuration;    // per class: hardDeadline - creation time <= this
     uint64 firstUseExtraWindow;
     uint64[3] resultChallengeWindow; uint64[3] minResultChallengeWindow; uint64 challengeWindowStepSeconds;
     uint64 commitSeconds; uint64 revealSeconds; uint64 appealSeconds;
@@ -40,4 +39,7 @@ struct Params {
     uint32 classCCreditThreshold; uint32[4] roundCreditThreshold; uint32 phaseInFinalizedMarkets;
     uint16 importDiscountBps;
     bool replayAllowed;
+    // New fields go last, so the p2-alpha-1 params() tuple stays a prefix of this one and an older decode still reads it.
+    uint64[3] maxMarketDuration;    // per class: hardDeadline - creation time <= this
+    uint256 keeperReward;           // bUSD micros the creator escrows at creation, paid to the call that finalizes or cancels the market
 }
