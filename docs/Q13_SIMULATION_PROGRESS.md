@@ -18,6 +18,8 @@ The user decided the open questions of plan section 10 on 2026-11-28 with "是�
 - **SQ5, a source controller's gain from forecasting:** (a), disclose only. The simulation still measures the gain in every T-13a cell and reports it. The answer can be changed after the numbers are in.
 - **Model location (plan section 2.1):** option A, the TypeScript package `packages/mechanism-model` with the harness in `scripts/q13/`.
 
+On 2026-12-16 the user decided that Mechanism R enters the next testnet generation before the gate closes (spec O-39). The four kept FAILs of G1 are accepted there and disclosed, the scripted run is repeated with the testnet parameters of O-34 before the deployment, and Task 10 (gate G2) becomes a gate for mainnet. The gate itself is unchanged and still open.
+
 The pre-flight rulings of plan section 11 stand as decided:
 
 1. **Model location.** Option A, as above.
@@ -827,7 +829,7 @@ To Task 10:
 
 ## Task 10 — The LLM stages
 
-Not started. The user deferred it on 2026-12-05 until the testnet is live. It still needs `approval.json`, an API key and a spend limit.
+Not started. The user deferred it on 2026-12-05 until the testnet is live, and on 2026-12-16 made it a gate for mainnet (spec O-39). It still needs `approval.json`, an API key and a spend limit.
 
 ## Task 11 — The final report and the gate
 
