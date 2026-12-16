@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ProtocolBase} from "./ProtocolBase.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
@@ -141,11 +142,11 @@ contract MarketsTradingTest is ProtocolBase {
         _position(m1, 0, 100);
         _position(m2, 50, 0);
         _position(taker, 100, 50);
-        eq(markets.makerFree(m1), 560e6);
-        eq(markets.makerFree(m2), 565e6);
+        eq(markets.makerFree(m1), 559.75e6); // 100 pairs: cost 40 + maker fee 0.25 (0.25% of the notional)
+        eq(markets.makerFree(m2), 564.875e6); // 50 pairs: cost 35 + maker fee 0.125
         eq(markets.getMarket(id).totalMintedPairs, 150);
         eq(markets.getMarket(id).escrowMicros, 150e6);
-        eq(markets.feePool(id), 0.75e6);
+        eq(markets.feePool(id), 1.125e6); // taker fees 0.6 + 0.15, maker fees 0.25 + 0.125
         _solvent();
     }
 
@@ -158,7 +159,9 @@ contract MarketsTradingTest is ProtocolBase {
         vm.prank(taker);
         markets.fillQuote(q, sig);
         eq(beforeBalance - busd.balanceOf(taker), 60.6e6);
-        eq(markets.feePool(id), 0.6e6);
+        eq(markets.feePool(id), 0.85e6); // taker fee 0.6 + maker fee 0.25
+        eq(markets.feesPaidBy(id, taker), 0.6e6);
+        eq(markets.feesPaidBy(id, m1), 0.25e6);
         _solvent();
     }
 
@@ -381,7 +384,7 @@ contract MarketsTradingTest is ProtocolBase {
         vm.prank(m1);
         registry.withdrawRole(Role.MAKER);
         vm.prank(m1);
-        markets.withdrawMaker(60e6);
+        markets.withdrawMaker(59.75e6); // 100 deposited, minus cost 40 and maker fee 0.25
         eq(markets.makerFree(m1), 0);
         _position(m1, 0, 100);
         _solvent();
@@ -436,8 +439,11 @@ contract MarketsTradingTest is ProtocolBase {
         uint256 cost = uint256(quantity) * price * 100;
         uint256 beforeBalance = busd.balanceOf(taker);
         _fill(_quote(m1, noSide ? 1 : 0, quantity, price));
-        eq(beforeBalance - busd.balanceOf(taker), cost + cost * p.feeBps / 10000);
-        eq(600e6 - markets.makerFree(m1) + cost, uint256(quantity) * 1e6);
+        uint256 takerFee = Math.max(cost * p.feeBps / 10000, markets.MIN_TAKER_FEE());
+        uint256 makerFee = uint256(quantity) * 1e6 * p.feeBps * markets.MAKER_FEE_SHARE_BPS() / 100_000_000;
+        eq(beforeBalance - busd.balanceOf(taker), cost + takerFee);
+        eq(600e6 - markets.makerFree(m1) + cost, uint256(quantity) * 1e6 + makerFee);
+        eq(markets.feePool(id), takerFee + makerFee);
         eq(markets.getMarket(id).escrowMicros, uint256(quantity) * 1e6);
         _position(taker, noSide ? 0 : quantity, noSide ? quantity : 0);
         _position(m1, noSide ? quantity : 0, noSide ? 0 : quantity);

@@ -151,7 +151,7 @@ abstract contract ProtocolScenario is ProtocolBase {
         vm.prank(keeper); resolution.finalizeDispute(dispute);
     }
 
-    function _creatorFinal(uint256 id, Outcome outcome, uint256 before, uint256 expectedCredit) internal {
+    function _creatorFinal(uint256 id, Outcome outcome, uint256 before, uint256 expectedCredit, uint256 expectedCount) internal {
         IBlinkMarkets.Market memory m = markets.getMarket(id);
         eq(uint256(m.state), uint256(MarketState.FINAL));
         eq(uint256(m.finalOutcome), uint256(outcome));
@@ -159,14 +159,14 @@ abstract contract ProtocolScenario is ProtocolBase {
         eq(busd.balanceOf(creator) - before, uint256(m.maxPairs) * 1e6 * p.creationBondBps / 10000);
         eq(markets.openPayoutTotal(), 0);
         eq(markets.openPayoutByCreator(creator), 0);
-        eq(markets.finalizedCount(), 1);
+        eq(markets.finalizedCount(), expectedCount);
         eq(registry.creditOf(creator, Role.CREATOR), expectedCredit);
         vm.prank(creator); registry.requestRoleExit(Role.CREATOR);
         vm.warp(token.clock() + p.roleExitCooldown);
         vm.prank(creator); registry.withdrawRole(Role.CREATOR);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(keeper); resolution.finalizeTimeout(id);
-        eq(markets.finalizedCount(), 1);
+        eq(markets.finalizedCount(), expectedCount);
     }
 }
 
@@ -187,14 +187,14 @@ contract LifecycleTest is ProtocolScenario {
         vm.warp(token.clock() + 7 days);
         vm.prank(j1); jurors.claimRewards();
         vm.prank(j2); jurors.claimRewards();
-        eq(busd.balanceOf(creator), 890025000);
-        eq(busd.balanceOf(maker), 885e6);
-        eq(busd.balanceOf(maker2), 895e6);
+        eq(busd.balanceOf(creator), 890037500);
+        eq(busd.balanceOf(maker), 884.975e6); // pays 5e6 and a 25,000 maker fee
+        eq(busd.balanceOf(maker2), 894.975e6);
         eq(busd.balanceOf(taker), 889900000);
-        eq(busd.balanceOf(proposer), 890014250);
+        eq(busd.balanceOf(proposer), 890021375);
         eq(busd.balanceOf(challenger), 890e6);
-        eq(busd.balanceOf(keeper), 990000750);
-        eq(busd.balanceOf(treasury), 90030000);
+        eq(busd.balanceOf(keeper), 990001125);
+        eq(busd.balanceOf(treasury), 90045000);
         eq(busd.balanceOf(address(registry)), 600e6);
         eq(busd.balanceOf(address(markets)), 0);
         eq(busd.balanceOf(address(resolution)), 0);
@@ -205,9 +205,9 @@ contract LifecycleTest is ProtocolScenario {
             + busd.balanceOf(treasury) + busd.balanceOf(address(registry)) + busd.balanceOf(address(jurors));
         eq(total, 9 * faucet.CLAIM_BUSD());
         eq(total, busd.totalSupply());
-        // The 30,000-micro stream splits 51/49; rate and claim flooring retain two micros.
-        eq(busd.balanceOf(j1), 990e6 + 15299);
-        eq(busd.balanceOf(j2), 990e6 + 14699);
+        // The 45,000-micro stream splits 51/49; rate and claim flooring retain the dust.
+        eq(busd.balanceOf(j1), 990e6 + 22949);
+        eq(busd.balanceOf(j2), 990e6 + 22049);
         eq(busd.balanceOf(address(jurors)), 2);
         eq(busd.balanceOf(address(jurors)), jurors.rewardsOwed());
     }
@@ -276,7 +276,7 @@ contract LifecycleTest is ProtocolScenario {
         vm.prank(keeper); resolution.finalizeTimeout(id);
         vm.prank(keeper); resolution.settleVote(dispute, 0, j1);
         eq(jurors.openVotes(j1), 0);
-        _creatorFinal(id, Outcome.INVALID, before, 0);
+        _creatorFinal(id, Outcome.INVALID, before, 0, 0); // never opened, so no fees: not counted
         vm.prank(challenger); registry.requestRoleExit(Role.CHALLENGER);
         vm.warp(token.clock() + p.roleExitCooldown);
         vm.prank(challenger); registry.withdrawRole(Role.CHALLENGER);
@@ -289,13 +289,16 @@ contract LifecycleTest is ProtocolScenario {
         vm.prank(keeper); resolution.settleVote(dispute, 0, j1);
         vm.prank(keeper); resolution.settleVote(dispute, 0, j2);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.OPEN));
+        _fill(id, MAKER_KEY, taker, 0, 100); // fees 0.75e6 x 200 reach the maxPayout cap: one unit, plus one for the survived challenge
         uint256 before = busd.balanceOf(creator);
         _unchallenged(id);
-        _creatorFinal(id, Outcome.YES, before, 2);
+        _creatorFinal(id, Outcome.YES, before, 2, 1);
     }
 
     function test_generationTwoImportsCredit() public {
-        uint256 id = _create(200); _open(id); _unchallenged(id);
+        uint256 id = _create(200); _open(id);
+        _fill(id, MAKER_KEY, taker, 0, 100); _fill(id, MAKER_KEY, taker, 1, 100); // 1.5e6 of fees reach the 200e6 cap
+        _unchallenged(id);
         (BlinkRegistry next,,,) = deployGeneration(p, address(registry));
         vm.prank(creator); token.delegate(creator);
         vm.warp(token.clock() + 1);

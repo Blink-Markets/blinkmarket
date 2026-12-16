@@ -14,7 +14,7 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 
 contract ProtocolAdversarialTest is ProtocolScenario {
     function test_whitewashingCostsFeeAndResetsCredit() public {
-        uint256 id = _create(100); _open(id); _unchallenged(id);
+        uint256 id = _create(100); _open(id); _fill(id, MAKER_KEY, taker, 0, 100); _unchallenged(id);
         eq(registry.creditOf(creator, Role.CREATOR), 1);
         address fresh = actor("fresh sybil"); claimAs(fresh);
         approveBusdAs(fresh, address(registry));
@@ -263,7 +263,7 @@ contract ProtocolReentrancyTest is ProtocolScenario {
         eq(held - busd.balanceOf(address(markets)), 10e6);
         hostile.configure(address(markets), abi.encodeCall(markets.distributeFees, (id)), true);
         vm.expectRevert(); markets.distributeFees(id);
-        require(!markets.getMarket(id).feesDistributed, "fee rollback"); eq(markets.feePool(id), 50000);
+        require(!markets.getMarket(id).feesDistributed, "fee rollback"); eq(markets.feePool(id), 75000); // taker fee 50,000 + maker fee 25,000
         hostile.configure(address(markets), abi.encodeCall(markets.distributeFees, (id)), false);
         markets.distributeFees(id); _guarded(); eq(markets.feePool(id), 0);
         hostile.configure(address(0), "", false);

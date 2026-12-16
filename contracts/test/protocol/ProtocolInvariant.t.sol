@@ -97,12 +97,15 @@ contract ProtocolHandler is ProtocolScenario {
         if (m.state != MarketState.OPEN || token.clock() < m.openAt || token.clock() + 30 >= m.closeAt) return;
         address who = seller % 2 == 0 ? maker : maker2;
         uint64 qty = rawQty % 10 + 1;
-        if (m.totalMintedPairs + qty > m.maxPairs || free[who] < uint256(qty) * 500000) return;
+        if (m.totalMintedPairs + qty > m.maxPairs || free[who] < uint256(qty) * 500000 + uint256(qty) * 1e6 * p.feeBps / 10000) return;
         _fill(id, seller % 2 == 0 ? MAKER_KEY : MAKER2_KEY, taker, side % 2, qty);
         uint256 notional = uint256(qty) * 1e6;
         escrow[id] += notional;
-        fees[id] += (notional / 2) * p.feeBps / 10000;
-        free[who] -= notional / 2;
+        uint256 takerFee = (notional / 2) * p.feeBps / 10000;
+        if (takerFee < markets.MIN_TAKER_FEE()) takerFee = markets.MIN_TAKER_FEE();
+        uint256 makerFee = notional * p.feeBps * markets.MAKER_FEE_SHARE_BPS() / 100_000_000;
+        fees[id] += takerFee + makerFee;
+        free[who] -= notional / 2 + makerFee;
         if (side % 2 == 0) { yes[id][taker] += qty; no[id][who] += qty; }
         else { no[id][taker] += qty; yes[id][who] += qty; }
     }

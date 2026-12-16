@@ -16,7 +16,7 @@ struct Params {
     uint256 registrationFee;        // bUSD micros, paid to treasury, not refundable
     uint256 minRoleStake;           // bUSD micros per role (JUROR excluded: juror stake is the token)
     uint64 roleExitCooldown;
-    uint16 feeBps;                  // charged on the taker payment
+    uint16 feeBps;                  // charged on the taker payment, at least MIN_TAKER_FEE per fill; the maker pays a share of it on the notional
     uint16 treasuryShareBps; uint16 creatorShareBps; uint16 resolutionShareBps; uint16 jurorShareBps; uint16 bountyShareBps; // sum == 10000
     uint16 keeperTipBps;            // of the resolution share, to whoever distributes
     uint16 creationBondBps; uint16 proposerBondBps; uint16 challengeBondBps; // of maxPayout

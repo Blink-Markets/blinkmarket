@@ -209,7 +209,11 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         }
         if (block.timestamp < proposal.challengeEnd || block.timestamp >= m.hardDeadline) revert DeadlineViolation();
         uint256 bond = _returnProposalBond(id);
-        registry.reportGain(proposal.proposer, Role.PROPOSER, markets.maxPayout(id));
+        // One party that created and proposed the same market earns the creator credit only, and only for fees others paid.
+        if (proposal.proposer != m.creator) {
+            uint256 basis = markets.creditBasis(id);
+            if (basis != 0) registry.reportGain(proposal.proposer, Role.PROPOSER, basis);
+        }
         markets.finalize(id, proposal.outcome);
         emit UnchallengedFinalized(id, proposal.proposer, proposal.outcome, bond);
     }

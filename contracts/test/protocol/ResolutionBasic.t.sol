@@ -33,6 +33,11 @@ contract ResolutionMarketsStub {
         return uint256(_markets[id].maxPairs) * 1e6;
     }
 
+    // The stub treats every market as fully traded by others, so these tests keep exercising resolution only.
+    function creditBasis(uint256 id) external view returns (uint256) {
+        return uint256(_markets[id].maxPairs) * 1e6;
+    }
+
     function openPayoutTotal() external pure returns (uint256) {
         return 0;
     }

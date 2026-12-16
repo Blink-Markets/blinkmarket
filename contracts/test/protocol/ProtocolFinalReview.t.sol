@@ -139,6 +139,8 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
     }
 
+    function _traded(uint256 id) internal { _fill(id, MAKER_KEY, taker, 0, 1); }
+
     function _proposeNow(uint256 id) internal {
         vm.prank(proposer); resolution.propose(id, Outcome.YES, EVIDENCE, "fixture://evidence");
     }
@@ -147,6 +149,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         uint256 first = _create(1); uint256 second = _create(1); uint256 third = _create(1);
         uint256 target = _create(20); uint256 later = _create(20);
         _open(first); _open(second); _open(third); _open(target); _open(later);
+        _traded(first); _traded(second); _traded(third); // only markets that others traded in count toward phase-in
         vm.warp(markets.getMarket(first).closeAt);
         _proposeNow(first); _proposeNow(second); _proposeNow(third);
         vm.warp(token.clock() + p.resultChallengeWindow[0]);
@@ -178,6 +181,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         uint256 first = _create(1); uint256 second = _create(1); uint256 creditMarket = _create(5);
         uint256 target = _create(20);
         _open(first); _open(second); _open(creditMarket); _open(target);
+        _traded(first); _traded(second); _traded(creditMarket);
         vm.warp(markets.getMarket(first).closeAt);
         _proposeNow(first); _proposeNow(second); _proposeNow(creditMarket);
         vm.prank(challenger); uint256 creditDispute = resolution.challengeResult(creditMarket, EVIDENCE);

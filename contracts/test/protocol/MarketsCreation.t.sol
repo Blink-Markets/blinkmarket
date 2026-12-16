@@ -18,6 +18,11 @@ contract CreationMarketsHarness is BlinkMarkets {
     function finalizedCount() public view override returns (uint256) { return count; }
 }
 
+// The resolution slot in these tests is a pranked address; finalize asks it for the proposer, so it needs code.
+contract NoProposerResolution {
+    function proposerOf(uint256) external pure returns (address) { return address(0); }
+}
+
 contract MarketsCreationTest is ProtocolBase {
     BlinkRegistry private registry;
     BlinkJurors private jurors;
@@ -40,6 +45,7 @@ contract MarketsCreationTest is ProtocolBase {
         registry = new BlinkRegistry(p, generation);
         jurors = new BlinkJurors(generation);
         markets = new CreationMarketsHarness(generation);
+        vm.etch(generation.resolution, address(new NoProposerResolution()).code);
         creator = fundedActor("creator");
         juror = fundedActor("juror");
         challenger = fundedActor("challenger");
