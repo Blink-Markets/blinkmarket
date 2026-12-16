@@ -39,4 +39,6 @@ struct Params {
     uint32 classCCreditThreshold; uint32[4] roundCreditThreshold; uint32 phaseInFinalizedMarkets;
     uint16 importDiscountBps;
     bool replayAllowed;
+    // Declared last, so the p2-alpha-1 params() tuple stays a prefix of this one and an older decode still reads it.
+    uint256 keeperReward;           // bUSD micros the creator escrows at creation, paid to the call that finalizes or cancels the market
 }

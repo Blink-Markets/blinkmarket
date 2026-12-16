@@ -143,8 +143,7 @@ export async function loadProtocolArtifacts(
 // ---- Params and address tuples <-> chain values ----
 
 type AbiParam = AbiParameter & { components?: readonly AbiParam[] };
-const registryAbi = protocolAbi.registry as Abi;
-const outputOf = (name: string): AbiParam => {
+const registryOutputOf = (registryAbi: Abi, name: string): AbiParam => {
   const item = registryAbi.find(
     (i): i is AbiFunction => i.type === "function" && i.name === name,
   );
@@ -152,7 +151,13 @@ const outputOf = (name: string): AbiParam => {
     throw new Error("PROTOCOL_ABI_MISSING: registry." + name);
   return item.outputs[0] as AbiParam;
 };
+const registryAbi = protocolAbi.registry as Abi;
+const outputOf = (name: string): AbiParam =>
+  registryOutputOf(registryAbi, name);
 export const paramsTuple = outputOf("params");
+/** The params() tuple of a given registry ABI, e.g. a frozen generation's. */
+export const paramsTupleOf = (registryAbi: Abi): AbiParam =>
+  registryOutputOf(registryAbi, "params");
 const addressesTuple = outputOf("addresses");
 
 const arrayElement = (type: string) => type.replace(/\[\d*\]$/, "");
@@ -163,10 +168,13 @@ export function toChain(param: AbiParam, value: unknown): unknown {
   if (param.type === "tuple") {
     const record = value as Record<string, unknown>;
     return Object.fromEntries(
-      (param.components ?? []).map((c) => [
-        c.name,
-        toChain(c, record[c.name!]),
-      ]),
+      (param.components ?? []).map((c) => {
+        // A field the current ABI has and the manifest lacks (a field a later generation added, optional in the
+        // schema) must not reach BigInt(undefined).
+        if (record[c.name!] === undefined)
+          throw new Error("MISSING_PARAM: " + c.name);
+        return [c.name, toChain(c, record[c.name!])];
+      }),
     );
   }
   if (/\[\d*\]$/.test(param.type))

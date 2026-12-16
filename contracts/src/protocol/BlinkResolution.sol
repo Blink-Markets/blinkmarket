@@ -208,17 +208,25 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (m.state != MarketState.PROPOSED || proposal.proposer == address(0) || _marketDispute[id] != 0) {
             revert InvalidState();
         }
-        if (block.timestamp < proposal.challengeEnd || block.timestamp >= m.hardDeadline) revert DeadlineViolation();
+        if (block.timestamp < proposal.challengeEnd) revert DeadlineViolation();
+        _finalizeProposal(id);
+    }
+
+    /// @dev A proposal nobody challenged stands, whenever it is finalized: the hard deadline does not undo it.
+    function _finalizeProposal(uint256 id) internal {
+        Proposal storage proposal = _proposals[id];
         uint256 bond = _returnProposalBond(id);
         registry.reportGain(proposal.proposer, Role.PROPOSER, markets.maxPayout(id));
-        markets.finalize(id, proposal.outcome);
+        markets.finalize(id, proposal.outcome, msg.sender);
         emit UnchallengedFinalized(id, proposal.proposer, proposal.outcome, bond);
     }
 
     /// @dev From the hard deadline anyone can end the market. An open dispute with a decided round ends on that
     /// round's choice: an appeal still open at the deadline does not undo the result it appealed against. Its bond
     /// is forfeited with the losing side, unless its rounds restarted: then it was never judged and its bond is
-    /// returned. Every other unfinished market ends INVALID.
+    /// returned. A proposal nobody challenged ends the market on its outcome, as `finalizeUnchallenged` would: its
+    /// challenge window always ends before the hard deadline (`createMarket` requires the gap to exceed it). Every
+    /// other unfinished market ends INVALID.
     function finalizeTimeout(uint256 id) external nonReentrant {
         IBlinkMarkets.Market memory m = markets.getMarket(id);
         if (m.state == MarketState.FINAL || m.state == MarketState.CANCELLED) revert InvalidState();
@@ -236,9 +244,10 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             }
             // A rejected creation challenge reopens the market with no time left, so it ends INVALID below.
         } else if (_proposals[id].proposer != address(0)) {
-            returnedBond = _returnProposalBond(id);
+            _finalizeProposal(id);
+            return;
         }
-        markets.finalize(id, Outcome.INVALID);
+        markets.finalize(id, Outcome.INVALID, msg.sender);
         // forfeitedBonds is kept for the event ABI and is always zero.
         emit TimeoutFinalized(id, returnedBond, 0);
     }
@@ -464,9 +473,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         _settleBonds(disputeId, challengerWins);
         if (d.kind == DisputeKind.RESULT) {
             bountyWinner[d.marketId] = challengerWins ? d.challenger : _proposals[d.marketId].proposer;
-            markets.finalize(d.marketId, Outcome(choice));
+            markets.finalize(d.marketId, Outcome(choice), msg.sender);
         } else {
-            markets.resolveCreation(d.marketId, challengerWins, d.challenger);
+            markets.resolveCreation(d.marketId, challengerWins, d.challenger, msg.sender);
             // A rejected creation challenge must not block a later result challenge.
             delete _marketDispute[d.marketId];
             reopened = !challengerWins;

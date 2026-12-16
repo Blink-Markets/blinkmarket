@@ -151,7 +151,7 @@ contract MarketsCreationTest is ProtocolBase {
         uint256 before = busd.balanceOf(challenger);
         _challenge(id);
         vm.prank(generation.resolution);
-        markets.resolveCreation(id, true, challenger);
+        markets.resolveCreation(id, true, challenger, address(this));
         uint256 cut = bond * p.jurorBondCutBps / 10_000;
         eq(busd.balanceOf(challenger) - before, bond - cut);
         eq(busd.balanceOf(address(jurors)), cut);
@@ -178,7 +178,7 @@ contract MarketsCreationTest is ProtocolBase {
 
     function _finalize(uint256 id, Outcome outcome) private {
         vm.prank(generation.resolution);
-        markets.finalize(id, outcome);
+        markets.finalize(id, outcome, address(this));
     }
 
     function _extraWindowApplies() private returns (bool) {
@@ -241,7 +241,7 @@ contract MarketsCreationTest is ProtocolBase {
         uint256 first = _create(1);
         _challenge(first);
         vm.prank(generation.resolution);
-        markets.resolveCreation(first, true, challenger);
+        markets.resolveCreation(first, true, challenger, address(this));
         uint256 second = _create(1000);
         eq(markets.getMarket(second).openAt, token.clock() + p.creationWindow[0] + p.firstUseExtraWindow);
     }
@@ -250,7 +250,7 @@ contract MarketsCreationTest is ProtocolBase {
         uint256 first = _create(1);
         _challenge(first);
         vm.prank(generation.resolution);
-        markets.resolveCreation(first, false, challenger);
+        markets.resolveCreation(first, false, challenger, address(this));
         require(_extraWindowApplies(), "a rejected creation challenge reviewed the template");
     }
 
@@ -330,7 +330,7 @@ contract MarketsCreationTest is ProtocolBase {
         vm.expectRevert(BlinkMarkets.CreationChallengePending.selector);
         markets.open(id);
         vm.prank(generation.resolution);
-        markets.resolveCreation(id, false, challenger);
+        markets.resolveCreation(id, false, challenger, address(this));
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.OPEN));
         eq(markets.getMarket(id).openAt, openAt);
         require(!markets.getMarket(id).creationChallenged, "challenge not cleared");
@@ -343,7 +343,7 @@ contract MarketsCreationTest is ProtocolBase {
         _challenge(id);
         vm.warp(markets.getMarket(id).openAt + 10);
         vm.prank(generation.resolution);
-        markets.resolveCreation(id, false, challenger);
+        markets.resolveCreation(id, false, challenger, address(this));
         eq(markets.getMarket(id).openAt, token.clock());
     }
 
@@ -353,7 +353,7 @@ contract MarketsCreationTest is ProtocolBase {
         uint256 before = busd.balanceOf(challenger);
         _challenge(id);
         vm.prank(generation.resolution);
-        markets.resolveCreation(id, true, challenger);
+        markets.resolveCreation(id, true, challenger, address(this));
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
         eq(markets.getMarket(id).creationBond, 0);
         eq(markets.maxPayout(id), 1000e6);
@@ -374,7 +374,7 @@ contract MarketsCreationTest is ProtocolBase {
         require(paid <= 20e6 && paid >= 20e6 - 1, "streamed cut");
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
         vm.prank(generation.resolution);
-        markets.resolveCreation(id, true, challenger);
+        markets.resolveCreation(id, true, challenger, address(this));
     }
 
     function test_creatorStakeRemainsLockedUntilAllCreationsCancelled() public {
@@ -386,12 +386,12 @@ contract MarketsCreationTest is ProtocolBase {
         registry.requestRoleExit(Role.CREATOR);
         vm.warp(token.clock() + p.roleExitCooldown);
         vm.prank(generation.resolution);
-        markets.resolveCreation(first, true, challenger);
+        markets.resolveCreation(first, true, challenger, address(this));
         vm.expectRevert(BlinkRegistry.OpenObligations.selector);
         vm.prank(creator);
         registry.withdrawRole(Role.CREATOR);
         vm.prank(generation.resolution);
-        markets.resolveCreation(second, true, challenger);
+        markets.resolveCreation(second, true, challenger, address(this));
         vm.prank(creator);
         registry.withdrawRole(Role.CREATOR);
         eq(registry.roleStake(creator, Role.CREATOR), 0);
@@ -402,13 +402,13 @@ contract MarketsCreationTest is ProtocolBase {
         vm.expectRevert(BlinkMarkets.UnauthorizedCaller.selector);
         markets.markCreationChallenged(id);
         vm.expectRevert(BlinkMarkets.UnauthorizedCaller.selector);
-        markets.resolveCreation(id, true, challenger);
+        markets.resolveCreation(id, true, challenger, address(this));
         vm.expectRevert(BlinkMarkets.UnauthorizedCaller.selector);
         markets.setProposed(id);
         vm.expectRevert(BlinkMarkets.UnauthorizedCaller.selector);
         markets.setDisputed(id);
         vm.expectRevert(BlinkMarkets.UnauthorizedCaller.selector);
-        markets.finalize(id, Outcome.YES);
+        markets.finalize(id, Outcome.YES, address(this));
     }
 
     function test_resolutionStateHooks() public {
@@ -421,19 +421,19 @@ contract MarketsCreationTest is ProtocolBase {
         markets.setDisputed(id);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.DISPUTED));
         vm.prank(generation.resolution);
-        markets.finalize(id, Outcome.NO);
+        markets.finalize(id, Outcome.NO, address(this));
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.FINAL));
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.NO));
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
         vm.prank(generation.resolution);
-        markets.finalize(id, Outcome.YES);
+        markets.finalize(id, Outcome.YES, address(this));
     }
 
     function test_hooksRejectInvalidCreationAndResultTransitions() public {
         uint256 id = _create(1000);
         vm.startPrank(generation.resolution);
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
-        markets.resolveCreation(id, true, challenger);
+        markets.resolveCreation(id, true, challenger, address(this));
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
         markets.setProposed(id);
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
@@ -442,10 +442,10 @@ contract MarketsCreationTest is ProtocolBase {
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
         markets.markCreationChallenged(id);
         vm.expectRevert(BlinkMarkets.InvalidAddress.selector);
-        markets.resolveCreation(id, true, address(0));
-        markets.resolveCreation(id, true, challenger);
+        markets.resolveCreation(id, true, address(0), address(this));
+        markets.resolveCreation(id, true, challenger, address(this));
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
-        markets.finalize(id, Outcome.NO);
+        markets.finalize(id, Outcome.NO, address(this));
         vm.stopPrank();
     }
 
@@ -480,7 +480,7 @@ contract MarketsCreationTest is ProtocolBase {
         require(markets.usedSpecHashes(keccak256(abi.encode(creator, a.specHash))), "creator spec missing");
         _challenge(hostile);
         vm.prank(generation.resolution);
-        markets.resolveCreation(hostile, true, challenger);
+        markets.resolveCreation(hostile, true, challenger, address(this));
         _expectCreateError(a, BlinkMarkets.DuplicateSpec.selector);
         vm.expectRevert(BlinkMarkets.DuplicateSpec.selector);
         vm.prank(other);

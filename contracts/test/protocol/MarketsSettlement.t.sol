@@ -177,6 +177,7 @@ contract MarketsSettlementTest is ProtocolBase {
     function test_timeoutWithProposalSendsResolutionShareToJurors() public {
         _fill(taker, 0, 100, 6000);
         _propose(Outcome.YES);
+        vm.prank(challenger); resolution.challengeResult(id, EVIDENCE); // an unchallenged proposal would stand
         _timeout();
         _distribute(0, 0, 0, 348000);
     }
@@ -271,7 +272,7 @@ contract MarketsSettlementTest is ProtocolBase {
         eq(registry.creditOf(creator, Role.CREATOR), p.creditGainCap);
         vm.prank(creator); registry.withdrawRole(Role.CREATOR);
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
-        vm.prank(address(resolution)); markets.finalize(id, Outcome.YES);
+        vm.prank(address(resolution)); markets.finalize(id, Outcome.YES, address(this));
         eq(markets.finalizedCount(), 1);
     }
 

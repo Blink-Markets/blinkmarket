@@ -60,6 +60,9 @@ export const ProtocolParams = z
     phaseInFinalizedMarkets: u32,
     importDiscountBps: u16,
     replayAllowed: z.boolean(),
+    // bUSD micros the creator escrows at creation, paid to the call that ends the market. Absent in the
+    // p2-alpha-1 manifests, whose contracts have no such field.
+    keeperReward: Uint256.optional(),
   })
   .superRefine((p, ctx) => {
     const shares =
@@ -128,6 +131,7 @@ const baseSepolia: ProtocolParams = {
   phaseInFinalizedMarkets: 3,
   importDiscountBps: 5000,
   replayAllowed: false,
+  keeperReward: "100000",
 };
 
 // Same thresholds, stakes, bonds and caps; only the clocks are short so a full arbitration fits in
