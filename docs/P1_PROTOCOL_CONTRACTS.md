@@ -145,7 +145,7 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
   - BlinkToken slashed from a reopened round before a timeout that found no decided round;
   - the pool of a round in which nobody revealed the final option;
   - distribution rounding remainders.
-  - Defining a recovery rule is an open question for the next generation (OQ-30 of the next-generation design spec); it also covers the pool slashes that #31's review found stuck. #78 fixed the slashes settled after a decided timeout (they now go to the treasury); the slashes of an undecided restarted round that were settled before the timeout still go to pool[0] and stay in `undistributedSlashed`.
+  - The recovery rule for the next generation is decided but not built: these assets go to the treasury (OQ-30 and O-36 of the next-generation design spec); it also covers the pool slashes that #31's review found stuck. #78 fixed the slashes settled after a decided timeout (they now go to the treasury); the slashes of an undecided restarted round that were settled before the timeout still go to pool[0] and stay in `undistributedSlashed`.
 - Each vote's slash, reward, credit and unlock, and each market's fee distribution, needs a permissionless keeper transaction. No privileged platform keeper does this automatically.
   - After finalization, all losers of a level are settled first, then coherent claims.
   - Non-revealers of the last round who were settled early must have their credit settled again after finalization.
