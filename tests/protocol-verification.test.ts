@@ -421,3 +421,120 @@ test("a dispute finalized at the hard deadline agrees with the chain while its a
   winner = proposer;
   assert.equal(await reader.agrees(hash, p, resolutionEvents), false);
 });
+
+test("a credited appeal round that the contract started without its gate agrees with the chain only once CreditGateLifted is folded", async () => {
+  const manifest = protocolManifest();
+  const rules = { ...presets.alpha, phaseInFinalizedMarkets: 0 };
+  const proposer = address(5),
+    challenger = address(6);
+  const hash = "0x" + "b".repeat(64);
+  let logIndex = 0;
+  const event = (
+    name: string,
+    args: Record<string, string | boolean>,
+    contract: "MARKETS" | "RESOLUTION" = "RESOLUTION",
+  ) => ({
+    contract,
+    emitter: address(99),
+    name,
+    args,
+    blockNumber: 100n,
+    blockHash: hash,
+    blockTimestamp: 1000n,
+    txHash: hash,
+    txIndex: 0,
+    logIndex: logIndex++,
+  });
+  const lead = [
+    event(
+      "MarketCreated",
+      {
+        marketId: "1",
+        creator: address(1),
+        specHash: hash,
+        specURI: "ipfs://spec",
+        templateId: hash,
+        cls: "0",
+        replay: true,
+        openAt: "1000",
+        closeAt: "2000",
+        proposalDeadline: "3000",
+        hardDeadline: "4000",
+        maxPairs: "100",
+        creationBond: "1000000",
+      },
+      "MARKETS",
+    ),
+    event("Proposed", {
+      id: "1",
+      proposer,
+      outcome: "0",
+      bond: "5000000",
+      challengeEnd: "2160",
+      evidenceHash: hash,
+      evidenceURI: "ipfs://evidence",
+    }),
+    event("DisputeOpened", {
+      disputeId: "1",
+      marketId: "1",
+      challenger,
+      kind: "1",
+      bond: "5000000",
+      ground: "0",
+      evidenceHash: hash,
+    }),
+    event("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "1100" }),
+    event("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: proposer, bond: "10000000" }),
+  ];
+  const lifted = event("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "1" });
+  const without = foldProtocolEvents(lead, rules);
+  const withLift = foldProtocolEvents([...lead, lifted], rules);
+  // Without the event the reducer rebuilds the level-1 threshold from the parameters alone.
+  assert.equal(without.rounds.get("1:1")?.creditThreshold, rules.roundCreditThreshold[1]);
+  assert.equal(withLift.rounds.get("1:1")?.creditThreshold, 0);
+  const client = {
+    getBlock: async () => ({ number: 100n, hash, parentHash: hash, timestamp: 5000n }),
+    request: async ({ params }: any) => {
+      const abi = protocolAbi.resolution as unknown as Abi;
+      const { functionName: fn } = decodeFunctionData({ abi, data: params[0].data });
+      const open = withLift.rounds.get("1:1")!;
+      const result =
+        fn === "proposerOf"
+          ? proposer
+          : fn === "proposedOutcome"
+            ? 0
+            : [
+                {
+                  marketId: 1n,
+                  challenger,
+                  bond: 0n,
+                  kind: 1,
+                  ground: 0,
+                  evidenceHash: hash,
+                  settled: false,
+                  timedOut: false,
+                  currentRound: 1n,
+                  appealRound: 1,
+                  lastBond: 10000000n,
+                },
+                {
+                  ...open, // the chain stores creditThreshold 0 for this round
+                  snapshotAt: BigInt(open.snapshotAt),
+                  commitEnd: BigInt(open.commitEnd),
+                  revealEnd: BigInt(open.revealEnd),
+                  appealEnd: BigInt(open.appealEnd),
+                  committedWeight: 0n,
+                  revealedWeight: [0n, 0n, 0n],
+                  committers: 0n,
+                  revealers: 0n,
+                  revealersByChoice: [0n, 0n, 0n],
+                },
+              ];
+      return encodeFunctionResult({ abi, functionName: fn, result } as any);
+    },
+  } as unknown as PublicClient;
+  const reader = protocolLogReader(client, manifest);
+  const resolutionEvents = [...lead, lifted].filter((e) => e.contract === "RESOLUTION");
+  assert.equal(await reader.agrees(hash, withLift, resolutionEvents), true);
+  assert.equal(await reader.agrees(hash, without, resolutionEvents), false);
+});

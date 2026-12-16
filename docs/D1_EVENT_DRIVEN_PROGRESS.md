@@ -112,7 +112,7 @@ No Critical, High or Medium finding remains.
   - `PRUNES_PER_TICK = 2`. A market whose windows cannot be read goes to the back of the order, so failing markets cannot starve the rest.
 - An idle market (everything open is answered, given up or without a view) is listed at most every `WINDOW_RECHECK_SECONDS` (30 s) and at least 5 s apart. A platform time (the next `openAt`, or the deadline) is trusted only within that horizon, and an empty window list counts as 30 s, so a skewed local clock or a short window is never missed. A clock that went back voids the skip.
 - The windows read does not stop at a page that ends with an `OPEN` window while a `nextCursor` exists: it stops at a page with an `UPCOMING` window, at the last page, or after two pages. The saved cursor moves only past pages that are wholly `CLOSED`.
-- A 4xx other than 408 and 429 from the note upload or the submit is final for the window: `forecast_refused` with the code, the window is marked, the intent and its snapshots are dropped in one save. An intent whose submit may have reached the platform (`sent`) is kept instead and settled after the window closes, so a lost response does not lose the record of the answer.
+- A 4xx other than 408 and 429 from the note upload or the submit is final for the window: `forecast_refused` with the code, the window is marked, the intent and its snapshots are dropped in one save. An intent whose submit may have reached the platform (`sent`) is kept instead and settled after the window closes, so a lost response does not lose the record of the answer. Since 2026-12-15 (#102) such an intent is moved to a separate list, `kept` (by window id), so it no longer holds the market's one intent slot.
 - A resumed submit commits the intent's saved fingerprints in the same save as `prior`, so the next window sees a carry-forward or a heartbeat, not a second analysis of the same change. The settle-after-close path stays uncommitted, as the plan says.
 - Errors are caught per market and logged with a stable code (`forecaster_market_error`). A code is an API error's code, one of an allowlist of this agent's own codes, or the error's name; a message is never logged. A 429 or a 503 `INDEX_STALE` is not a market's failure and is left to the loop's wait.
 - A URL that the note schema refuses (a backslash survives in the query or the fragment of a canonical URL) is never watched: `isCanonicalHttpsUrl` also requires the schema's exported `isHttpsUrl`, and so do `watchableUrl`, `loadState` and the world-file keys. `buildNote` drops a non-`CHANGED` item that fails `ForecastNoteItem` and throws for a `CHANGED` one.
@@ -131,7 +131,7 @@ No Critical, High or Medium finding remains.
 - One agent per state directory is the supported setup, and the directory itself is not flushed.
 - Idle state is in memory, so a restart lists every market once.
 - A long `PRE_CLOSE` window that sorts after a `DAILY` window can be picked up late, never missed.
-- One intent is saved per market, so a kept sent intent can block an overlapping window of the same market until it is settled.
+- One intent is saved per market (`intent`). A sent intent kept for settlement was removed from this limit on 2026-12-15 (#102): it moves to `kept`, keyed by window id, so the next window of the market, which may open before the kept one closes, gets its own intent. An intent that is not kept (not yet sent, for example one whose upload failed, or sent and still being retried) still holds the slot, and its window is resumed first. While an intent is kept, the next window's note names the earlier `prior`, which does not yet include the kept answer; the kept answer becomes the `prior` only if no later answer is newer.
 - A forward jump of the local clock can make a snapshot give up before the 24 hours have passed.
 - A 401 or 403 loses that window, as any other final refusal does: the model has already been paid for it, and the next window runs again.
 
@@ -153,7 +153,7 @@ No Critical, High or Medium finding remains.
 
 **Follow-ups outside this task.**
 - The content store linked an uploaded page that is a valid MarketSpec naming a `suggestionId` to that suggestion, so a fetched page that an agent archives could link itself to a suggestion. Closed 2026-12-15 (#102): a link needs an `application/json` upload and a claim by the uploader on that suggestion. The platform was not changed in this task.
-- Optionally, a separate list for intents kept for settlement, so that a kept sent intent no longer blocks an overlapping window of its market.
+- Done (2026-12-15, #102): a separate list (`kept`) for intents kept for settlement, so that a kept sent intent no longer blocks an overlapping window of its market. A state file of the earlier version, with such an intent in the per-market slot, is moved to the list on the first tick. See [P3 agents progress](P3_AGENTS_PROGRESS.md).
 
 ## Task 4 — reading freshness from the public routes
 
@@ -241,7 +241,7 @@ All five were fixed and approved on re-review. No Critical, High or Medium findi
 
 **Rulings during the task.**
 - The forecaster page's example evidence item uses `github.com`, a host that the host test allows.
-- The progress record's follow-ups are carried into the delivery record unchanged: the platform fetcher's `br` decoder and its other gaps (closed 2026-12-15, issue #102), the content store's `suggestionId` link (closed 2026-12-15, #102), and a separate list for intents kept for settlement.
+- The progress record's follow-ups are carried into the delivery record unchanged: the platform fetcher's `br` decoder and its other gaps (closed 2026-12-15, issue #102), the content store's `suggestionId` link (closed 2026-12-15, #102), and a separate list for intents kept for settlement (closed 2026-12-15, #102).
 - The test "the forecaster page names getMarketFreshness and client.md has its subsection" passed before the docs were written, because Task 4 had already added both. It stays as a guard.
 
 **Verification**, with the pinned Node and pnpm:
@@ -259,7 +259,7 @@ Tasks 1 to 6 are implemented. Direction 1 changes no contract and no signed type
 - **Nightly drill:** `autonomous.yml` on `main` passed on 2026-12-07 and 2026-12-08, after this delivery. CI for the pushed commit has not been read yet.
 - **Not run locally:** `pnpm test:browsers`, `pnpm test:contracts`, `pnpm test:anvil`, `pnpm test:contracts:seeds`, `pnpm alpha:local` and `pnpm test:postgres`. CI runs them for the pushed commit. The new browser tests of Task 5 and the docs pages (`docs.spec.ts`, `routes.spec.ts`) first run in CI.
 - **Not built:** a live data path for the website, freshness on the market list, a platform check of notes, between-window polling, and the event-driven behaviour in the drill's scenarios.
-- **Follow-ups outside direction 1:** a separate list for intents kept for settlement. The platform fetcher's gaps and the content store's `suggestionId` link were closed on 2026-12-15 (#102).
+- **Follow-ups outside direction 1:** none open. The platform fetcher's gaps, the content store's `suggestionId` link and the separate list for intents kept for settlement were closed on 2026-12-15 (#102).
 
 ## Live freshness stage (plan 2026-12-08)
 

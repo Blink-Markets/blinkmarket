@@ -98,6 +98,13 @@ export function applyJurorEvent(p: JurorProjection, e: ProtocolEvent): void {
     pool.periodFinish = at + Number(STREAM_SECONDS);
     return;
   }
+  // The eligibility mask only feeds the on-chain quorum of a credited round; the read model keeps
+  // stakes and rewards, so the event changes nothing here.
+  if (e.name === "EligibilityChanged") {
+    addr(e, "juror");
+    uint(e, "mask");
+    return;
+  }
   const address = addr(e, "juror");
   const j = p.jurors.get(address) ?? emptyJuror(address);
   p.jurors.set(address, j);
