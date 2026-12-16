@@ -191,7 +191,7 @@ No behaviour changes for `p2-alpha-1`.
 | `packages/client/src/verify-quote.ts` | `takerCostOf` and `approvalFor` take the unit. `verifySignedQuote` reads it from the deployment it is given. |
 | `packages/adapters/src/deployment-verifier.ts` | The collateral address and `BlinkMarkets.UNIT` come from `collateralOf`. |
 | `packages/schemas/src/http.ts`, `apps/api/src/server.ts`, `apps/api/src/main.ts` | `GET /v1/config` describes the collateral of the deployment it serves. Today `main.ts` passes no `config`, so the answer is a fixed one; now it passes the collateral. For `p2-alpha-1` the answer stays the same, byte for byte. |
-| `examples/agents/src` (`lib/resolution.ts`, `lib/env.ts`, `roles/trader.ts`, `roles/creator.ts`, `roles/maker.ts`) | The `UNIT` constants and the uses of `shared.busd` as collateral go through `collateralOf`. The juror's claim threshold is converted once the deployment is known. |
+| `examples/agents/src` (`lib/resolution.ts`, `lib/env.ts`, `roles/trader.ts`, `roles/creator.ts`, `roles/maker.ts`) | The `UNIT` constants and the uses of `shared.busd` as collateral go through `collateralOf`. The maker's working balance, 100,000,000 micros today, becomes 100 × the unit, and the juror's claim threshold 1 × the unit, both once the deployment is known. |
 
 The required arguments also touch every test that calls the reducer (about 60 calls, most of them in `tests/protocol-reducer.test.ts`).
 
@@ -200,27 +200,30 @@ Tests, written first:
 - [ ] A redemption after YES, NO and INVALID folds at both units.
 - [ ] The relay accepts a maker with exactly the required balance and refuses one base unit less, at both units.
 - [ ] `approvalFor` for 10 outcome shares at 4,000 bps and a 1% fee gives 4,040,000 at 6 decimals, as today, and 4.04 × 10^18 at 18.
+- [ ] The maker deposits 100 whole units and the juror's threshold is 1 whole unit, at both units: 100,000,000 and 1,000,000 base units on `p2-alpha-1`, as today.
 - [ ] A final position's payout is right for YES, NO and INVALID, at both units.
 - [ ] A replay of recorded `p2-alpha-1` events gives the same projection as before.
 - [ ] `GET /v1/config` and the OpenAPI document, for both kinds of deployment.
 
 ### Task 5. The local stack runs on vault shares
 
-**Files.** `packages/schemas/src/protocol-params.ts`, `packages/adapters/src/protocol-deployer.ts`, `packages/adapters/src/deployment-verifier.ts`, `scripts/deploy-contracts.ts`, `scripts/alpha/platform.ts`, `scripts/images-smoke.ts`, `packages/client/src/agent-abi.ts`, `examples/agents/src/lib/session.ts`, `examples/agents/src/roles/trader.ts`, `scripts/local-alpha.ts`, `scripts/alpha-autonomous.ts`, `tests/helpers/rfq-stack.ts`, `tests/deployment.test.ts`, `docs/P2_OFFCHAIN_PROTOCOL.md` (it says a deployment sends eight transactions), and the suites in `tests/anvil`, `tests/alpha` and `tests/postgres` that state amounts.
+**Files.** `packages/schemas/src/protocol-params.ts`, `packages/adapters/src/protocol-deployer.ts`, `packages/adapters/src/deployment-verifier.ts`, `scripts/deploy-contracts.ts`, `scripts/alpha/platform.ts`, `scripts/images-smoke.ts`, `packages/client/src/agent-abi.ts`, `examples/agents/src/lib/session.ts`, `examples/agents/src/roles/trader.ts`, `scripts/local-alpha.ts`, `scripts/alpha-autonomous.ts`, `tests/helpers/rfq-stack.ts`, `tests/deployment.test.ts`, `tests/protocol-params.test.ts`, `docs/P2_OFFCHAIN_PROTOCOL.md` (it says a deployment sends eight transactions), and the suites in `tests/anvil`, `tests/alpha` and `tests/postgres` that state amounts.
 
 - [ ] **The four amounts in the presets change here**, not in Task 6: `registrationFee`, `minRoleStake`, `creditUnit` and `keeperReward`, with the values of Task 6's table. With the old values, a creator's limit would be far below one share and every `createMarket` would revert `CreatorLimitExceeded`.
+- [ ] **Credit comes faster from here on.** With a `creditUnit` of 5, a finalized 20-pair market earns 4 credits. Today it earns none. Check in `tests/alpha` and the autonomous drill that the steps which depend on credit still test what they should, and explain every changed expectation in the pull request.
 - [ ] **Deployer.** The plan can list calls as well as contract creations, and the dry run prints both. After the four shared contracts come three steps: claim bUSD from the faucet, approve the vault's predicted address, and create `MockYieldVault` with a rate of 4%, a seed of 1 and a reserve of 100. The generation follows, 7 nonces after the start instead of 4.
-- [ ] **`--shared-from`.** If that manifest has a `collateral`, its vault is reused. If it has none, as `p2-alpha-1`, the plan adds the three vault steps on top of the reused bUSD. `deploy-contracts.ts` passes only `shared` to the planner today, so it must pass the collateral too.
+- [ ] **`--shared-from`.** If that manifest has a `collateral`, its vault is reused. If it has none, as `p2-alpha-1`, the run is refused before it sends anything: the reused price source is immutable and counts in 6 decimals, so the bound would be 10^12 times too small and no market could open. `deploy-contracts.ts` passes only `shared` to the planner today, so it must pass the collateral too.
 - [ ] **The claim uses up the deployer's faucet interval.** A test that lets the same account claim later gets another account.
 - [ ] **Price source.** Its value becomes 10^18 share base units per whole token, so a token still counts as one unit of collateral. The bound then compares like with like until stage 2 removes the price source.
 - [ ] **Verifier.** The vault's code and immutables, its asset and 18 decimals, and `markets.UNIT()` against the manifest.
-- [ ] **Agents.** `agentAbi.vault` holds the vault's calls, checked against the compiled artifact. When an agent is short of shares, it claims if it is also short of the asset, then deposits its whole asset balance. On `p2-alpha-1` it behaves as today.
+- [ ] **Agents.** `agentAbi.vault` holds the vault's calls, checked against the compiled artifact. When an agent is short of shares, it claims if it is also short of the asset, then deposits its whole asset balance. On `p2-alpha-1` it behaves as today. Trade sizes stay as they are until Task 6: 10 outcome shares per trade and 100 shares of maker balance, which fit the old caps.
 - [ ] **Helpers.** `onboardingCalls` in `rfq-stack.ts` and `local-alpha.ts` approve and deposit after the claim. The vault's price is above 1 within seconds, so tests read the share balance and do not assume 1,000.
 
 Tests, written first:
 - [ ] On Anvil: an account turns the asset into shares, buys 1 outcome share at 43%, and its share balance falls by exactly 0.4343 × 10^18. After settlement it redeems the position, then the vault shares, and ends with the asset.
 - [ ] An agent that holds the asset but no shares deposits and does not claim. An agent with enough shares does neither.
 - [ ] A deployment whose manifest names another vault, or the wrong decimals, fails verification.
+- [ ] `--shared-from` with the `p2-alpha-1` manifest is refused. With a manifest that has a vault, the second generation reuses the vault and can open a market.
 
 **Check.** `pnpm alpha:local`, `pnpm test:anvil`, `pnpm test:postgres`, and the autonomous drill test. The nightly drill stays "pending" in the progress record until a run after the merge passes. No CI job runs `pnpm images:smoke`; run it, or report it as not run.
 
