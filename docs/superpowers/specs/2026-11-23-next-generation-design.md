@@ -1,6 +1,6 @@
 # Next contract generation: design spec
 
-Date: 2026-11-23. Status: reviewed design (2026-11-27); the user decided the open questions of §10 on 2026-11-26, and on 2026-12-16 settled issues #81 and #93 for the testnet generation (O-31 to O-40 in §2.2, which override the sections that carry a *Changed on 2026-12-16* note). No part of Mechanism R or of the vault accounting is implemented, and the website will not describe it until it is built [User U24].
+Date: 2026-11-23. Status: reviewed design (2026-11-27); the user decided the open questions of §10 on 2026-11-26, and on 2026-12-16 settled issues #81 and #93 for the testnet generation (O-31 to O-40 in §2.2, which override any text of this spec that they contradict; the main places carry a *Changed on 2026-12-16* note). No part of Mechanism R or of the vault accounting is implemented, and the website will not describe it until it is built [User U24].
 
 This spec turns the confirmed long-horizon decisions into a design for Blink's next contract generation, together with the off-chain changes that go with it. Blink's contracts have no admin and cannot be upgraded, so a change ships as a new deployment generation (record §10).
 
@@ -124,7 +124,7 @@ The spec makes these choices where the sources are silent and the choice has lit
 - **A-14. Even-count median.** The median of an even number of forecasts is the mean of the two middle ones, rounded half up to a basis point.
 - **A-15. A second reveal of the same commit reverts.**
 - **A-16. Testnet burn address.** On the testnet, burned shares go to a fixed address that nobody controls. The mainnet destination is OQ-1.
-- **A-17. Price rounding.** The share price used for the bound is rounded up: `convertToAssets` of one whole share, plus one base unit of the asset. The high-water mark paired with it is OQ-11 (ii).
+- **A-17. Price rounding.** The share price used for the bound is rounded up: `convertToAssets` of one whole share, plus one base unit of the asset. The high-water mark paired with it is OQ-11 (ii). *Changed on 2026-12-16: the testnet generation's bound uses no price (O-32).*
 
 ## 2. Decision trace
 
@@ -221,7 +221,7 @@ The spec makes these choices where the sources are silent and the choice has lit
 - **O-31. One generation, with USDC under the vault share.** #81 and #93 ship in one generation. #81 wrote that USDC replaces bUSD as the collateral, while A-1 and §4.1 account in a vault share. Decided: Circle's testnet USDC is the *asset* of `MockYieldVault`, and the vault's 18-decimal share (OQ-23 (a)) is the collateral and the unit of every amount in A-1.
   - "bUSD" in §4.11, OQ-23 and OQ-27 therefore reads USDC. `BlinkTestUSD`, `BlinkFaucet`, `BlinkToken`, `BlinkGovernor` and `FixedPriceSource` are not part of the generation.
   - The mock vault keeps OQ-27 (b): 4% a year, paid from a reserve of 100 USDC at deployment, which lasts about half a year with 5,000 USDC in the vault. When the reserve is empty the price stops rising; it never falls. The interest stays so that an agent or a page that assumes 1 share = 1 USDC is found on the testnet.
-  - A participant deposits USDC for shares through a helper in the client SDK; there is no router contract. The API and the website show shares, with the value in USDC next to them. API fields named `…Micros` mean 6 decimals, so the new generation's fields get other names.
+  - A participant deposits USDC for shares through a helper in the client SDK; there is no router contract. The API and the website show shares, with the approximate value in USDC next to them. API fields named `…Micros` mean 6 decimals, so the new generation's fields get other names.
 - **O-32. The juror stake is the same vault share, and the bound compares shares.** This overrides OQ-11 (the reserve, its rate and the high-water mark) and OQ-12 (a), and the part of record 12.12 that they implement. Both existed because payouts in shares grow with the vault's interest while the jurors' stake did not. With both in the same share, interest and losses move both sides alike.
   - The attack cost is floor(totalStaked × `quorumBps[0]` ÷ (10,000 × 2)) in shares, and the check is S1 × `securityMultipleBps` ≤ attack cost × 10,000, at `createMarket`, `commit` and `requestUnstake` as before. Worked: 4,000 shares staked give an attack cost of 400 and room for 200 open bound shares, at any share price.
   - S2, `reserveRateWad`, `hwm`, `pokePrice()`, the price in the bound's value and the price source are not built. T-35 (a donation that tightens the bound) and T-38 (interest drift that blocks unstakes) no longer apply to the bound.
@@ -253,8 +253,8 @@ The spec makes these choices where the sources are silent and the choice has lit
   - Payments stay direct transfers. #81 asked for pull payments because USDC can blacklist an address. The generation moves vault shares, which Circle's list does not reach: a blacklisted address can still receive them and only cannot redeem them for USDC. For mainnet, the deployment checks of §4.1 must show that the vault's transfer gates are closed for good.
 - **O-36. Slashed stake that nobody can claim goes to the treasury.** This decides OQ-30, with the rule #78 already applies after a decided timeout. The stake is now backed by USDC, so it must not stay locked in `undistributedSlashed`.
 - **O-37. Nothing is imported from p2-alpha-1.** `previousRegistry` is the zero address. The old generation's faucet stays on chain, so anyone could register there for free and skip the new registration fee. Its credit can also be farmed for free up to the cap of 50 (#28, item 5), and half of that, 25, is above every credit threshold (at most 20). *Cost:* testers start again with no credit, and the public testnet does not exercise the import.
-- **O-38. A multisig declaration replaces on-chain governance on the testnet.** A 2-of-3 Safe of the three maintainers signs the hash of the deployment manifest. The signature is kept in the repository next to the manifest, and the docs' deployment page shows it. No contract is added, since nothing reads `successor()`. The same Safe is the treasury, apart from the deployer, as the [roadmap](../../ROADMAP.md) asks. *To disclose:* at first the treasury, which receives the amounts of O-35 and O-36, and the main jurors are the same people. Mainnet governance still needs its own design (U18).
-- **O-39. Mechanism R enters the testnet generation before the Q13 gate closes.** This overrides O-18's staging for the testnet only. The four kept FAILs of gate G1 (T-13b, T-29, T-30 and T-46) are accepted there and disclosed in the docs. The scripted simulation runs again with the parameters of O-34 before the deployment, because those do not all shrink by the same factor. The LLM stage (gate G2, at most 900 USD) becomes a gate for mainnet.
+- **O-38. A multisig declaration replaces on-chain governance on the testnet.** A 2-of-3 Safe of the three maintainers signs the hash of the deployment manifest. The signature is kept in the repository next to the manifest, and the docs' deployment page shows it. No contract is added, since nothing reads `successor()`. The same Safe is the treasury, apart from the deployer, as the [roadmap](../../ROADMAP.md) asks. *To disclose:* at first the treasury, which receives the amounts of O-35 and O-36, and the main jurors are the same people. Mainnet governance still needs its own design (U18 of the [governing design](2026-10-23-autonomous-market-design.md)).
+- **O-39. Mechanism R enters the testnet generation before the Q13 gate closes.** For the testnet only, this overrides the staging rule of §9.7 and record §8, under which Mechanism R enters a generation only after the simulation passes. The four kept FAILs of gate G1 (T-13b, T-29, T-30 and T-46) are accepted there and disclosed in the docs. The scripted simulation runs again with the parameters of O-34 before the deployment, because those do not all shrink by the same factor. The LLM stage (gate G2, at most 900 USD) becomes a gate for mainnet.
 - **O-40. What is ready when the testnet opens.** Every contract function ships at once, `manipulationCost` (§4.10) included, since the contracts cannot change later.
   - *Before it opens:* the indexer and the API serve bounties, windows and the baseline; the SDK covers commit, reveal and claims; the sponsor, forecaster and keeper reference agents run; the market page shows the paid baseline; the guides are written.
   - *Later, with no new generation:* credit by relative score (§4.9), whose thresholds are not set, and the reference maker's depth rule (§5.4).
@@ -278,7 +278,7 @@ Each item ends with a ruling. *Settled by the spec* means that the dated sources
   The total is unchanged. Forecaster A gets back 162.50, then 35.00, which is the 197.50 of worked example step 3.4.
 - **C-4. Where the bound is checked.** Record 12.12 (line 372) says the contract checks the bound when a market is created and when a juror requests to unstake. Rule 11 (line 113) also checks each commit. *Settled by the spec:* all three. 12.12 describes the checks that exist today and does not withdraw rule 11.
 - **C-5. Co-sponsors.** Record 12.5 Q16 (b) lets anyone add before the first window, while 12.7 Q24 describes a single sponsor that states b₀ and the schedule. Nothing says how an addition changes the schedule. *User decision: OQ-4,* together with OQ-25.
-- **C-6. The unit of the bound.** Proposals Q7 (line 342) want the juror token's price quoted in shares. Record 12.12 (line 366) asks for one unit without naming it. *User decision: OQ-12.*
+- **C-6. The unit of the bound.** Proposals Q7 (line 342) want the juror token's price quoted in shares. Record 12.12 (line 366) asks for one unit without naming it. *User decision: OQ-12.* *Changed on 2026-12-16: O-32 overrides OQ-12; the bound is in shares.*
 - **C-7. Forfeits on INVALID.** Rule 9 puts a forfeit into the pool. Rule 10 refunds deposits and escrow in full and sends the fees to the treasury. Nothing says what happens to a forfeit. *User decision: OQ-7.*
 - **C-8. Several missed reveals in one window.** Rule 9's "the part that would have filled" is ambiguous when more than one commit in the window misses its reveal. *User decision: OQ-6,* with OQ-26 for dust commits.
 - **C-9. The bucket label.** Record 12.5 Q10 (c) does not mention it, while record §5 Q10 (d) and the proposals' recommendation (line 299) keep it. *Settled by the spec:* kept, since nothing withdrew Q10 (d).
@@ -303,6 +303,8 @@ Each item ends with a ruling. *Settled by the spec* means that the dated sources
 ## 3. Overview
 
 ### 3.1 Components
+
+*Changed on 2026-12-16: in the testnet generation `BlinkMarkets` has no interest reserve, no high-water mark and no breaker, and reads nothing from the vault (O-32, O-33).*
 
 | Component | New or changed | What it does in this generation |
 | --- | --- | --- |
@@ -512,6 +514,8 @@ The logical layout follows; the implementation plan fixes the actual layout.
 - **Per market:** `hasStake[account]` (A-8).
 
 #### 4.2.3 Opening a bounty: `openBounty`, `addEscrow`
+
+*Changed on 2026-12-16: the testnet generation does not check a vault circuit breaker here (O-33).*
 
 ```solidity
 struct OpenArgs {
@@ -1047,7 +1051,7 @@ Worked:
   - `commitVote` (`contracts/src/protocol/BlinkResolution.sol:282–290`) today rejects the creator, the proposer, the challenger, appellants, and holders of a trading position (`:287–290`).
   - It adds: `if (bounties.hasStake(d.marketId, msg.sender)) revert ConflictedJuror();`.
   - `hasStake` is true for any address that has committed a forecast on the market or deposited escrow for it (A-8). Positions cannot be transferred (Q8 (a)), so the check follows the position. As rule 12 itself says, nothing stops a juror from using another address. That is accepted and recorded as a known limit (O-26).
-- **Unchallenged proposals and the keeper reward** (issue 62). `finalizeUnchallenged` drops its `hardDeadline` check and works whenever `challengeEnd` has passed with no challenge, and `finalizeTimeout` applies such a proposal instead of ending the market INVALID. A proposal's window always ends before `hardDeadline`, because creation requires `hardDeadline - proposalDeadline` to exceed the class's result-challenge window and the whole arbitration (R39); a market with no proposal still ends INVALID, and disputed markets keep the timeout rules. The call that finalizes or cancels the market receives the creator's `keeperReward` (§4.4): `finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`, and the `finalizeDispute` that upholds a creation challenge. `open` and `settleRound` stay unpaid, since the bonded parties already have a reason to call them. A no-op call reverts and earns nothing. The fee-share tip (`keeperTipBps`) is unchanged.
+- **Unchallenged proposals and the keeper reward** (issue 62). `finalizeUnchallenged` drops its `hardDeadline` check and works whenever `challengeEnd` has passed with no challenge, and `finalizeTimeout` applies such a proposal instead of ending the market INVALID. A proposal's window always ends before `hardDeadline`, because creation requires `hardDeadline - proposalDeadline` to exceed the class's result-challenge window and the whole arbitration (R39); a market with no proposal still ends INVALID, and disputed markets keep the timeout rules. The call that finalizes or cancels the market receives the creator's `keeperReward` (§4.4): `finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`, and the `finalizeDispute` that upholds a creation challenge. `open` and `settleRound` stay unpaid, since the bonded parties already have a reason to call them. A no-op call reverts and earns nothing. The fee-share tip (`keeperTipBps`) is unchanged by issue 62 and removed by O-35.
 - **No new creation ground.** The ground that Q23 (c) added was withdrawn (record 12.6 item 1). `challengeCreation` keeps its three grounds and still rejects `ground >= 3` (`contracts/src/protocol/BlinkResolution.sol:163`).
 - **Bonds** (OQ-14 (b)). `propose` and `challenge` (`contracts/src/protocol/BlinkResolution.sol:133`, `:178`) take the base bond as a share of the market's bound shares at that moment, from a new view `BlinkMarkets.boundSharesOf(id)` (§4.4), instead of `maxPayout(id)`; `bondFor`'s credit discount (`contracts/src/protocol/BlinkRegistry.sol:210–214`) is unchanged. The creation bond keeps maxPayout (`contracts/src/protocol/BlinkMarkets.sol:184`), which equals the bound shares at creation. The credit reports (`contracts/src/protocol/BlinkResolution.sol:210`, `:425`, `:508`) keep maxPayout too. The bond rates stay in `proposerBondBps` and `challengeBondBps` (`contracts/src/protocol/BlinkTypes.sol:22`), now "of the bound shares".
   - A window that has ended but is not closed still counts its pre-close sum (§4.3), so a proposer may close due windows first to lower its bond.
@@ -1236,6 +1240,8 @@ function breakerTripped() external view returns (bool); // BlinkMarkets: conditi
 
 ### 5.1 Indexer and reducer
 
+*Changed on 2026-12-16: the testnet generation has no breaker parameters to verify (O-33), and its finalize calls split the fees (O-35).*
+
 - **ABIs.** The new events of §4.2.11 and `BoundChanged` (§4.4) join the ABIs: `packages/adapters/src/protocol-abi.ts`, where the market events are at `:131–146`, and `packages/client/src/agent-abi.ts`, with market events at `:35–41`. The log reader decodes each contract's events with that contract's ABI (`packages/adapters/src/protocol-log-reader.ts:24–28`), so `BlinkBounties` joins the contracts it reads.
 - **The reducer** (`packages/domain/src/protocol-reducer.ts`) gains one handler per new event, next to the existing ones: `MarketCreated` at `:307`, `QuoteFilled` at `:385`, `FeesDistributed` at `:438` and `PositionRedeemed` at `:461`. `SolvencyGuardTriggered` also raises an alert, since it should never happen.
 - **New read tables** hold bounties, windows, commits, sponsor escrows and the bound ledger. The indexer joins each bounty to its market's `specURI` from `MarketCreated` and to the spec's resolution `sources`, which the Q19 query cannot return itself (§4.10). These are migrations, so the PostgreSQL row of the verification table applies (§9.10).
@@ -1275,6 +1281,8 @@ Worked: record 12.9's example. An unfunded question gets forecasts of 62%, 58% a
 On a funded question, unstaked off-chain forecasts may still be listed, apart from the paid baseline and marked as unstaked.
 
 ### 5.4 Reference agents
+
+*Changed on 2026-12-16: there is no `pokePrice()` for the keeper to call (O-32). The maker's depth rule comes after the testnet opens (O-40).*
 
 **The sponsor (new role in `examples/agents`).**
 
@@ -1324,7 +1332,7 @@ On a funded question, unstaked off-chain forecasts may still be listed, apart fr
 
 ## 6. Parameters
 
-*Changed on 2026-12-16: O-34 sets the testnet amounts. `reserveRateWad` (O-32) and the breaker parameters (O-33) are not part of the testnet generation.*
+*Changed on 2026-12-16: O-34 sets the testnet amounts, with the Q13 picks for the rows marked "set by simulation" that it names. `reserveRateWad` (O-32) and the breaker parameters (O-33) are not part of the testnet generation.*
 
 "Set by simulation" means the Q13 simulation (§9.7) proposes the value before deployment. Values marked "example" come from the worked examples and are not decisions.
 
@@ -1427,6 +1435,8 @@ Each invariant is written so that a Foundry invariant handler can assert it afte
 
 ### 8.2 Named attacks
 
+*Changed on 2026-12-16: T-35 and T-38 do not apply to a bound in shares (O-32). For T-43 and T-47, the INVALID fee shares go to the treasury in this generation, not with P5's proposal; for T-46, a reveal withheld until the timeout is already slashed (O-35).*
+
 "Checked by" says which test can establish the expected outcome:
 
 - **Unit or invariant:** Foundry tests, as described in §9;
@@ -1493,6 +1503,8 @@ Each invariant is written so that a Foundry invariant handler can assert it afte
 The implementation plan turns every function table in §4.2, every invariant in §7, and every threat in §8.2 marked "unit", "invariant" or "both" into a failing test before writing the code that makes it pass. That is the project's definition of done ([AGENTS.md](../../../AGENTS.md), item 1).
 
 ### 9.2 Foundry unit tests
+
+*Changed on 2026-12-16: the tests of the share price in the bound, the high-water mark, `pokePrice()`, `reserveRateWad` and the breaker parameters do not apply to the testnet generation (O-32, O-33).*
 
 - **Errors and effects.** Every precondition error, and every effect and event of §4.2–4.7.
 - **The worked example**, replayed end to end in 18-decimal shares:
@@ -1582,7 +1594,7 @@ Tests read the chosen vault on a local fork of the chain, to check the deploymen
 
 ### 9.7 The Q13 attack simulation
 
-*Changed on 2026-12-16: Mechanism R enters the testnet generation before the gate closes; the LLM stage is a gate for mainnet (O-39).*
+*Changed on 2026-12-16: Mechanism R enters the testnet generation before the gate closes; the LLM stage is a gate for mainnet (O-39). That generation has no Blink faucet: its funds come from Circle's faucet, 20 USDC per address every 2 hours, so fees and stakes are scarce but still not a sybil test (O-34).*
 
 **The decision** (record §8, Q13, note of 2026-11-23): the simulation uses both scripted strategies and LLM participants that look for profitable strategies within the rules. The simulation plan estimates the cost of the LLM runs, and the user approves it before they run. Mechanism R enters the generation only after it passes (record §8, Q13).
 
@@ -1609,6 +1621,8 @@ P5 runs after the generation is written and before the testnet launch, under the
 - **Mechanism changes** that P5 proposes, such as a circuit breaker, are gathered into one proposal. The user approves it before any of it is built (P5 R5).
 
 ### 9.9 Off-chain tests
+
+*Changed on 2026-12-16: there is no `pokePrice()` to test (O-32).*
 
 - **Indexer and API.** Reducer tests for each new event, and API tests for each changed or new route. The renamed `overturnShareBps` and `overturnWinner` (OQ-17 (a), §5.1) are decoded by the indexer and served by the API, and the old names are gone from both.
 - **Display.** Unit tests for each display kind, including record 12.9's numbers (§5.3).
@@ -2023,6 +2037,8 @@ Ways to get there:
 **Recommendation:** one breaker that fires when condition (b) or condition (c) holds, with effect (i), as a live precondition that `createMarket`, `openBounty` and `addEscrow` check themselves, so no trigger call is needed. This follows the shape of P5's first candidate (P5 design, line 98). *Cost:* the vault-specific getters, which the mock implements too; a false trigger stops new markets and bounties until the condition clears, about eight months after a 3.5% loss on V1.0; it misses the owner's instant powers and losses not yet realized; and on V1.1 condition (c) needs its `lostAssets` variant, which works as a latch. L and the minimum timelocks are set when the vault is chosen. The design is §4.12.
 
 ### OQ-23. The mock vault's decimals *Decided on 2026-11-26: (a).*
+
+*Changed on 2026-12-16: (a) stays, with USDC as the asset (O-31).*
 
 **Options.**
 

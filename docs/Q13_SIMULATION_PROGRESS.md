@@ -829,7 +829,7 @@ To Task 10:
 
 ## Task 10 — The LLM stages
 
-Not started. The user deferred it on 2026-12-05 until the testnet is live. It still needs `approval.json`, an API key and a spend limit.
+Not started. The user deferred it on 2026-12-05 until the testnet is live, and on 2026-12-16 made it a gate for mainnet (spec O-39). It still needs `approval.json`, an API key and a spend limit.
 
 ## Task 11 — The final report and the gate
 
