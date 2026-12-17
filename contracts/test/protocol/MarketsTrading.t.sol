@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase} from "./ProtocolBase.sol";
+import {ProtocolBase, ONE, MICRO} from "./ProtocolBase.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
@@ -66,9 +66,9 @@ contract MarketsTradingTest is ProtocolBase {
         jurors.stake(4000e18);
         vm.stopPrank();
         vm.prank(m1);
-        markets.depositMaker(600e6);
+        markets.depositMaker(600 * ONE);
         vm.prank(m2);
-        markets.depositMaker(600e6);
+        markets.depositMaker(600 * ONE);
         templateId = markets.registerTemplate(QuestionClass.A_COMPUTABLE, keccak256("parser"), "fixture://template");
         id = _create(600);
         vm.warp(markets.getMarket(id).openAt);
@@ -141,11 +141,11 @@ contract MarketsTradingTest is ProtocolBase {
         _position(m1, 0, 100);
         _position(m2, 50, 0);
         _position(taker, 100, 50);
-        eq(markets.makerFree(m1), 560e6);
-        eq(markets.makerFree(m2), 565e6);
+        eq(markets.makerFree(m1), 560 * ONE);
+        eq(markets.makerFree(m2), 565 * ONE);
         eq(markets.getMarket(id).totalMintedPairs, 150);
-        eq(markets.getMarket(id).escrowMicros, 150e6);
-        eq(markets.feePool(id), 0.75e6);
+        eq(markets.getMarket(id).escrowMicros, 150 * ONE);
+        eq(markets.feePool(id), 750_000 * MICRO);
         _solvent();
     }
 
@@ -154,11 +154,11 @@ contract MarketsTradingTest is ProtocolBase {
         uint256 beforeBalance = busd.balanceOf(taker);
         bytes memory sig = _sign(q);
         vm.expectEmit(true, true, true, true);
-        emit QuoteFilled(id, _digest(q), m1, taker, 0, 100, 6000, 60e6, 40e6, 0.6e6);
+        emit QuoteFilled(id, _digest(q), m1, taker, 0, 100, 6000, 60 * ONE, 40 * ONE, 600_000 * MICRO);
         vm.prank(taker);
         markets.fillQuote(q, sig);
-        eq(beforeBalance - busd.balanceOf(taker), 60.6e6);
-        eq(markets.feePool(id), 0.6e6);
+        eq(beforeBalance - busd.balanceOf(taker), 60_600_000 * MICRO);
+        eq(markets.feePool(id), 600_000 * MICRO);
         _solvent();
     }
 
@@ -360,13 +360,13 @@ contract MarketsTradingTest is ProtocolBase {
     function test_makerFundsAreIndependentAndExitCanRecoverFreeCollateral() public {
         uint256 beforeBalance = busd.balanceOf(m1);
         vm.prank(m1);
-        markets.withdrawMaker(600e6);
-        eq(busd.balanceOf(m1) - beforeBalance, 600e6);
+        markets.withdrawMaker(600 * ONE);
+        eq(busd.balanceOf(m1) - beforeBalance, 600 * ONE);
         eq(markets.makerFree(m1), 0);
-        eq(markets.makerFree(m2), 600e6);
+        eq(markets.makerFree(m2), 600 * ONE);
         _fail(_quote(m1, 0, 1, 6000), "InsufficientMakerBalance()");
         vm.prank(m1);
-        markets.depositMaker(100e6);
+        markets.depositMaker(100 * ONE);
         _fill(_quote(m1, 0, 100, 6000));
         vm.prank(m1);
         registry.requestRoleExit(Role.MAKER);
@@ -381,7 +381,7 @@ contract MarketsTradingTest is ProtocolBase {
         vm.prank(m1);
         registry.withdrawRole(Role.MAKER);
         vm.prank(m1);
-        markets.withdrawMaker(60e6);
+        markets.withdrawMaker(60 * ONE);
         eq(markets.makerFree(m1), 0);
         _position(m1, 0, 100);
         _solvent();
@@ -396,7 +396,7 @@ contract MarketsTradingTest is ProtocolBase {
         markets.withdrawMaker(0);
         vm.expectRevert(bytes4(keccak256("InsufficientMakerBalance()")));
         vm.prank(m1);
-        markets.withdrawMaker(600e6 + 1);
+        markets.withdrawMaker(600 * ONE + 1);
         vm.expectRevert(bytes4(keccak256("InsufficientMakerBalance()")));
         vm.prank(taker);
         markets.withdrawMaker(1);
@@ -414,12 +414,12 @@ contract MarketsTradingTest is ProtocolBase {
         IBlinkMarkets.Quote memory q = _quote(m1, 0, 100, 6000);
         bytes memory sig = _sign(q);
         vm.prank(taker);
-        busd.approve(address(markets), 60e6); // covers cost, but not the fee
+        busd.approve(address(markets), 60 * ONE); // covers cost, but not the fee
         vm.expectRevert();
         vm.prank(taker);
         markets.fillQuote(q, sig);
         require(!markets.consumed(_digest(q)), "failed quote consumed");
-        eq(markets.makerFree(m1), 600e6);
+        eq(markets.makerFree(m1), 600 * ONE);
         eq(markets.getMarket(id).escrowMicros, 0);
         eq(markets.getMarket(id).totalMintedPairs, 0);
         eq(markets.feePool(id), 0);
@@ -433,12 +433,12 @@ contract MarketsTradingTest is ProtocolBase {
     function testFuzz_completeSetsAndFees(uint64 rawQuantity, uint16 rawPrice, bool noSide) public {
         uint64 quantity = rawQuantity % p.maxFillShares + 1;
         uint16 price = rawPrice % 9999 + 1;
-        uint256 cost = uint256(quantity) * price * 100;
+        uint256 cost = uint256(quantity) * price * ONE / 10_000;
         uint256 beforeBalance = busd.balanceOf(taker);
         _fill(_quote(m1, noSide ? 1 : 0, quantity, price));
         eq(beforeBalance - busd.balanceOf(taker), cost + cost * p.feeBps / 10000);
-        eq(600e6 - markets.makerFree(m1) + cost, uint256(quantity) * 1e6);
-        eq(markets.getMarket(id).escrowMicros, uint256(quantity) * 1e6);
+        eq(600 * ONE - markets.makerFree(m1) + cost, uint256(quantity) * ONE);
+        eq(markets.getMarket(id).escrowMicros, uint256(quantity) * ONE);
         _position(taker, noSide ? 0 : quantity, noSide ? quantity : 0);
         _position(m1, noSide ? quantity : 0, noSide ? 0 : quantity);
         _solvent();
