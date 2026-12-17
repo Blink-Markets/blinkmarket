@@ -63,15 +63,15 @@ These follow from the spec or are small enough to settle here. The review should
 6. **The local stack keeps bUSD from `BlinkFaucet` as the vault's asset.** It is the only 6-decimal token the stack can mint. Stage 2 replaces it when it removes the house tokens.
 7. **A reference agent deposits everything it holds of the asset** when it is short of shares. It needs no estimate of the share price, and the deposit can be redeemed at any time.
 
-## 4. Open question for the user
+## 4. Decided question
 
-**OQ1. The creator's exposure limit.** It blocks only part of Task 6.
+**OQ1. The creator's exposure limit.** The user chose (a) on 2026-12-17: `creatorExposureMultiple` is 5. Task 6 sets it.
 
 A creator's open payouts may not exceed stake × credit multiplier × `creatorExposureMultiple` ÷ 10,000. The credit multiplier starts at 10,000, so it already cancels the division, and the value 50,000 means 50,000 *times* the stake. A stake of 5 shares would allow 250,000 shares of open payouts, so there is no real limit. This was noted before ([participant review](../specs/2026-11-17-long-horizon-review/participant-review-report.md)) and mattered little then.
 
 It matters now, because the whole testnet has room for 200 open shares (O-34). One creator with the minimum stake could take all of it for a 10-share bond, which comes back if nobody challenges.
 
-- (a) Set it to 5 (recommended). A 5-share stake then allows 25 open pairs, and more stake or credit allows more. Taking all 200 needs 40 shares of stake. The value 50,000 reads like "5 times" written in basis points.
+- (a) Set it to 5 (**chosen**). A 5-share stake then allows 25 open pairs, and more stake or credit allows more. Taking all 200 needs 40 shares of stake. The value 50,000 reads like "5 times" written in basis points.
 - (b) Set it to 10: 50 open pairs for a 5-share stake, and 20 shares of stake to take all 200.
 - (c) Keep 50,000: no limit per creator.
 
@@ -191,7 +191,7 @@ No behaviour changes for `p2-alpha-1`.
 | `packages/client/src/verify-quote.ts` | `takerCostOf` and `approvalFor` take the unit. `verifySignedQuote` reads it from the deployment it is given. |
 | `packages/adapters/src/deployment-verifier.ts` | The collateral address and `BlinkMarkets.UNIT` come from `collateralOf`. |
 | `packages/schemas/src/http.ts`, `apps/api/src/server.ts`, `apps/api/src/main.ts` | `GET /v1/config` describes the collateral of the deployment it serves. Today `main.ts` passes no `config`, so the answer is a fixed one; now it passes the collateral. For `p2-alpha-1` the answer stays the same, byte for byte. |
-| `examples/agents/src` (`lib/resolution.ts`, `lib/env.ts`, `roles/trader.ts`, `roles/creator.ts`, `roles/maker.ts`) | The `UNIT` constants and the uses of `shared.busd` as collateral go through `collateralOf`. The maker's working balance, 100,000,000 micros today, becomes 100 × the unit, and the juror's claim threshold 1 × the unit, both once the deployment is known. |
+| `examples/agents/src` (`lib/resolution.ts`, `lib/env.ts`, `roles/trader.ts`, `roles/creator.ts`, `roles/maker.ts`) | The `UNIT` constants and the uses of `shared.busd` as collateral go through `collateralOf`. The maker's working balance, 100,000,000 micros today, becomes 100 × the unit, and the juror's claim threshold 1 × the unit, both once the deployment is known. `BLINK_JUROR_MIN_CLAIM_BUSD`, which `env.ts` parses to 6 decimals today, stays in whole units until then. |
 
 The required arguments also touch every test that calls the reducer (about 60 calls, most of them in `tests/protocol-reducer.test.ts`).
 
@@ -217,6 +217,7 @@ Tests, written first:
 - [ ] **Price source.** Its value becomes 10^18 share base units per whole token, so a token still counts as one unit of collateral. The bound then compares like with like until stage 2 removes the price source.
 - [ ] **Verifier.** The vault's code and immutables, its asset and 18 decimals, and `markets.UNIT()` against the manifest.
 - [ ] **Agents.** `agentAbi.vault` holds the vault's calls, checked against the compiled artifact. When an agent is short of shares, it claims if it is also short of the asset, then deposits its whole asset balance. On `p2-alpha-1` it behaves as today. Trade sizes stay as they are until Task 6: 10 outcome shares per trade and 100 shares of maker balance, which fit the old caps.
+- [ ] **Drill.** The payout check and the `transfers` helper in `scripts/alpha-autonomous.ts` read the unit and the collateral address from `collateralOf`.
 - [ ] **Helpers.** `onboardingCalls` in `rfq-stack.ts` and `local-alpha.ts` approve and deposit after the claim. The vault's price is above 1 within seconds, so tests read the share balance and do not assume 1,000.
 
 Tests, written first:
@@ -242,7 +243,7 @@ Tests, written first:
 | `maxMarketPairs` | 500 | | 10,000 |
 | `maxTakerShares` | 25 | | 500 |
 | `maxFillShares` | 5 | | 100 |
-| `creatorExposureMultiple` | OQ1 | | 50,000 |
+| `creatorExposureMultiple` | 5 | | 50,000 |
 
 - [ ] **Agent sizes follow the parameters**, so that one claim of 20 USDC funds one role and nothing changes on `p2-alpha-1`:
 
@@ -252,7 +253,7 @@ Tests, written first:
 | Maker's working balance | 10 × the trader's quantity | 100 | 10 |
 | Juror's smallest claim | `minRoleStake` ÷ 100 | 1 | 0.05 |
 
-- [ ] Reduce the test and drill sizes above the caps. Many tests trade 10 outcome shares at once, and the cap is now 5. If OQ1 is (a) or (b), the drill's market sizes must also fit its creator's limit: its five markets hold 81 pairs together today.
+- [ ] Reduce the test and drill sizes above the caps. Many tests trade 10 outcome shares at once, and the cap is now 5. The drill's market sizes must also fit its creator's limit of 25 open pairs at the minimum stake: its five markets hold 81 pairs together today.
 - [ ] The drill's `creation` market has `maxPairs` 1. Today's trader skips it, because it trades 10 at a time. With a quantity of 1 it can fill it, so check that the scenario still tests what it should.
 
 Tests, written first:
