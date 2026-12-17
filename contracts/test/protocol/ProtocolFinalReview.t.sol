@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase, Vm} from "./ProtocolBase.sol";
+import {ProtocolBase, Vm, ONE} from "./ProtocolBase.sol";
 import {ProtocolScenario} from "./Lifecycle.t.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
@@ -13,7 +13,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
     function setUp() public override {
         ProtocolBase.setUp();
         Params memory params = defaultParams();
-        params.creditUnitMicros = 1e6;
+        params.creditUnitMicros = ONE;
         _setupGeneration(params);
     }
 
@@ -153,7 +153,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         vm.prank(challenger); uint256 firstDispute = resolution.challengeResult(first, EVIDENCE);
         _round(firstDispute, 0, 0); _finalize(firstDispute);
         resolution.settleVote(firstDispute, 0, j1);
-        vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10e6);
+        vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10 * ONE);
         vm.warp(token.clock() + p.resultChallengeWindow[0]);
         resolution.finalizeUnchallenged(second);
         eq(markets.finalizedCount(), 2);
@@ -192,7 +192,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         // j1 earns its credit before the round starts, so the credited stake (510 of 1000) keeps the gate; j2 earns its
         // credit only after the round's snapshot.
         resolution.settleVote(creditDispute, 0, j1);
-        vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10e6);
+        vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10 * ONE);
         _proposeNow(target);
         vm.prank(challenger); uint256 dispute = resolution.challengeResult(target, EVIDENCE);
         _round(dispute, 1, 1);
@@ -237,7 +237,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         eq(registry.creditOf(j2, Role.JUROR), p.roundCreditThreshold[1]);
         require(jurors.eligibleAt(j2, 1, token.clock()), "eligible with credit 5");
         vm.warp(token.clock() + halfLives * p.creditHalfLife);
-        vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 20e6); // two lost disputes slashed the role
+        vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 20 * ONE); // two lost disputes slashed the role
         uint256 target = _create(20);
         _open(target);
         vm.warp(markets.getMarket(target).closeAt);
@@ -325,7 +325,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
             resolution.settleVote(creditDispute, 0, j1);
             eq(registry.creditOf(j1, Role.JUROR), p.roundCreditThreshold[1]);
         }
-        vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10e6);
+        vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10 * ONE);
         _proposeNow(target);
         vm.prank(challenger); dispute = resolution.challengeResult(target, EVIDENCE);
         _round(dispute, 1, 1);
@@ -533,7 +533,7 @@ contract ProtocolGateLiftedAtOpenTest is ProtocolScenario {
     function setUp() public override {
         ProtocolBase.setUp();
         Params memory params = defaultParams();
-        params.creditUnitMicros = 1e6;
+        params.creditUnitMicros = ONE;
         params.roundCreditThreshold = [uint32(1), 5, 10, 20];
         params.phaseInFinalizedMarkets = 0;
         _setupGeneration(params);

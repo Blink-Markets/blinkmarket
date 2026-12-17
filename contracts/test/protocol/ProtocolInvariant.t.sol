@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {ONE, MICRO} from "./ProtocolBase.sol";
 import {ProtocolScenario} from "./Lifecycle.t.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
@@ -39,12 +40,12 @@ contract ProtocolHandler is ProtocolScenario {
 
     function _params() internal pure override returns (Params memory q) {
         q = defaultParams();
-        q.keeperReward = 100_000;
+        q.keeperReward = 100_000 * MICRO;
     }
 
     function setUp() public override {
         super.setUp();
-        free[maker] = 300e6; free[maker2] = 300e6;
+        free[maker] = 300 * ONE; free[maker2] = 300 * ONE;
         create(99);
         _open(1);
         fill(0, 0, 0, 9);
@@ -55,7 +56,7 @@ contract ProtocolHandler is ProtocolScenario {
         if (count == 2 || !registry.hasRole(creator, Role.CREATOR)) return;
         uint64 pairs = rawPairs % 300 + 1;
         uint64 now_ = token.clock();
-        uint256 payout = uint256(pairs) * 1e6;
+        uint256 payout = uint256(pairs) * ONE;
         uint256 bond = registry.bondFor(creator, Role.CREATOR, payout * p.creationBondBps / 10000);
         vm.prank(creator);
         try markets.createMarket(IBlinkMarkets.CreateArgs(templateId, keccak256(abi.encode(++serial)),
@@ -108,9 +109,9 @@ contract ProtocolHandler is ProtocolScenario {
         if (m.state != MarketState.OPEN || token.clock() < m.openAt || token.clock() + 30 >= m.closeAt) return;
         address who = seller % 2 == 0 ? maker : maker2;
         uint64 qty = rawQty % 10 + 1;
-        if (m.totalMintedPairs + qty > m.maxPairs || free[who] < uint256(qty) * 500000) return;
+        if (m.totalMintedPairs + qty > m.maxPairs || free[who] < uint256(qty) * ONE / 2) return;
         _fill(id, seller % 2 == 0 ? MAKER_KEY : MAKER2_KEY, taker, side % 2, qty);
-        uint256 notional = uint256(qty) * 1e6;
+        uint256 notional = uint256(qty) * ONE;
         escrow[id] += notional;
         fees[id] += (notional / 2) * p.feeBps / 10000;
         free[who] -= notional / 2;
@@ -261,8 +262,8 @@ contract ProtocolHandler is ProtocolScenario {
         address who = actorSeed % 3 == 0 ? taker : actorSeed % 3 == 1 ? maker : maker2;
         IBlinkMarkets.Market memory m = markets.getMarket(id);
         if (m.state != MarketState.FINAL || yes[id][who] + no[id][who] == 0) return;
-        uint256 payout = m.finalOutcome == Outcome.YES ? yes[id][who] * 1e6
-            : m.finalOutcome == Outcome.NO ? no[id][who] * 1e6 : (yes[id][who] + no[id][who]) * 500000;
+        uint256 payout = m.finalOutcome == Outcome.YES ? yes[id][who] * ONE
+            : m.finalOutcome == Outcome.NO ? no[id][who] * ONE : (yes[id][who] + no[id][who]) * ONE / 2;
         uint256 before = busd.balanceOf(who);
         vm.prank(who); markets.redeem(id);
         require(busd.balanceOf(who) == before + payout, "redemption differs from ghost positions");
