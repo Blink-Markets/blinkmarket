@@ -12,3 +12,16 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 ## Stage 1. Unit of account
 
 Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/2026-12-17-next-generation-stage-1-unit-of-account.md).
+
+### Task 1. Contract tests count in units
+
+**Status.** Implemented, in a draft pull request.
+
+**Scope.** Every collateral amount in 14 files of `contracts/test/protocol` is a multiple of `ONE` (one whole unit) or `MICRO` (a millionth of it), both defined in `ProtocolBase.sol`. The script of the plan converted 278 literals in 13 files; the rest was converted by hand. `Faucet.t.sol` keeps its real 6-decimal amounts. Nothing under `contracts/src` changed.
+
+**Verification.**
+- `pnpm test:contracts`: 329 passed, 0 failed, the same as before the change. `pnpm test:contracts:seeds`: both seeds pass. `pnpm test:anvil`: 79 passed, 0 failed. `pnpm check:changed`: passed.
+- A script replaced the constants by their values and compared every changed line with the old one. Five lines differ in form, and all five have the same value, for example `* ONE / 2` for `* 500000`.
+- Rehearsal of Task 3: with the prototype's contract changes and an 18-decimal vault share as collateral, 9 tests fail. Each belongs to an item that Task 3 already lists, and none is an amount this task missed.
+
+**For Task 3.** The 9 failures are the three `Faucet.t.sol` tests that read `busd` from the base, the contract wallet's `setUp` (it must deposit into the vault), the two attack-cost rounding tests, `test_feeRoundingConservesPool` (it moves to the 6-decimal suite), the juror dust in `test_normalPath`, and the 6-decimal hostile token.

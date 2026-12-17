@@ -284,7 +284,7 @@ Tests, written first:
 
 ## 8. The conversion script for Task 1
 
-Not committed. Run it from the repository root, then convert the amounts in Task 1's table by hand.
+Not committed. Run it from the repository root before the two constants are added (it would rewrite their `1e6`), then convert the amounts in Task 1's table by hand and trim the imports. After a merge from `main` that brings new tests, run it on those files only, because it adds its import line every time.
 
 ```python
 import pathlib, re
@@ -302,7 +302,7 @@ for path in sorted(pathlib.Path("contracts/test/protocol").glob("*.sol")):
     text, count = literal.subn(convert, path.read_text())
     if count and path.name != "ProtocolBase.sol":
         text = text.replace("pragma solidity 0.8.30;\n",
-            'pragma solidity 0.8.30;\n\nimport {ONE, MICRO} from "./ProtocolBase.sol";', 1)
+            'pragma solidity 0.8.30;\n\nimport {ONE, MICRO} from "./ProtocolBase.sol";\n', 1)
     path.write_text(text)
     print(count, path.name)
 ```
