@@ -24,4 +24,6 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - A script replaced the constants by their values and compared every changed line with the old one. Five lines differ in form, and all five have the same value, for example `* ONE / 2` for `* 500000`.
 - Rehearsal of Task 3: with the prototype's contract changes and an 18-decimal vault share as collateral, 9 tests fail. Each belongs to an item that Task 3 already lists, and none is an amount this task missed.
 
+**Review.** Approved in the first round, with no Critical, High or Medium finding. Its two Low findings are now in the plan: run the script before the constants are added, and check the juror suite's rounding bounds in Task 3.
+
 **For Task 3.** The 9 failures are the three `Faucet.t.sol` tests that read `busd` from the base, the contract wallet's `setUp` (it must deposit into the vault), the two attack-cost rounding tests, `test_feeRoundingConservesPool` (it moves to the 6-decimal suite), the juror dust in `test_normalPath`, and the 6-decimal hostile token.

@@ -86,7 +86,7 @@ Tests only. Nothing may change in behaviour.
 **Files.** `contracts/test/protocol/*.sol`; `docs/NEXT_GENERATION_PROGRESS.md` (new, the progress record of all eight stages).
 
 - [ ] Add two file-level constants to `ProtocolBase.sol`: `ONE = 1e6` (one whole unit of collateral) and `MICRO = ONE / 1e6`. The name `UNIT` would shadow the contract's in the suites that inherit `BlinkMarkets`.
-- [ ] Convert the `…e6` literals in every file but `Faucet.t.sol`, whose amounts are real 6-decimal bUSD. That is 278 literals in 13 files: `10e6` becomes `10 * ONE`, and `0.6e6` becomes `600_000 * MICRO`. The script in section 8 does this.
+- [ ] Convert the `…e6` literals in every file but `Faucet.t.sol`, whose amounts are real 6-decimal bUSD. That is 278 literals in 13 files: `10e6` becomes `10 * ONE`, and `0.6e6` becomes `600_000 * MICRO`. The script in section 8 does this; run it before the constants are added.
 - [ ] Convert by hand the amounts written without `e6`:
 
 | File | Amounts |
@@ -158,6 +158,7 @@ Test base:
 - [ ] `ONE` becomes `1e18`. The collateral becomes a `MockYieldVault` over `MockUSDC` with a rate of 0, so that share balances stay exact. An actor gets 1,000 of the asset, deposits it, and claims the faucet for the juror token.
 - [ ] The variable `busd` becomes `shares`, since it now names the vault share. `Faucet.t.sol` keeps testing the real bUSD.
 - [ ] Fix what the prototype found: the contract wallet must deposit too; `ProtocolHostileToken` needs 18 decimals; the dust left in `BlinkJurors` changes; the two attack-cost rounding tests need new inputs.
+- [ ] Check again the rounding bounds written as a few base units in `Jurors.t.sol` (`near(..., 1)` to `near(..., 6)`, and `<= 6` for what stays stranded). They pass at 18 decimals, so make sure each still tests something.
 
 New tests, each failing before the change:
 - [ ] **The stage's acceptance test.** One outcome share at 4,300 bps costs the taker 0.43 × 10^18 and the maker 0.57 × 10^18. The fee at 1% is 0.0043 × 10^18.
