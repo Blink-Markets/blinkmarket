@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase} from "./ProtocolBase.sol";
+import {ProtocolBase, ONE, MICRO} from "./ProtocolBase.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
@@ -83,8 +83,8 @@ abstract contract ProtocolScenario is ProtocolBase {
         token.approve(address(jurors), type(uint256).max);
         jurors.stake(490e18);
         vm.stopPrank();
-        vm.prank(maker); markets.depositMaker(300e6);
-        vm.prank(maker2); markets.depositMaker(300e6);
+        vm.prank(maker); markets.depositMaker(300 * ONE);
+        vm.prank(maker2); markets.depositMaker(300 * ONE);
         vm.prank(creator);
         templateId = markets.registerTemplate(QuestionClass.A_COMPUTABLE, EVIDENCE, "fixture://template");
         vm.warp(token.clock() + 1);
@@ -161,7 +161,7 @@ abstract contract ProtocolScenario is ProtocolBase {
         eq(uint256(m.state), uint256(MarketState.FINAL));
         eq(uint256(m.finalOutcome), uint256(outcome));
         eq(m.creationBond, 0);
-        eq(busd.balanceOf(creator) - before, uint256(m.maxPairs) * 1e6 * p.creationBondBps / 10000);
+        eq(busd.balanceOf(creator) - before, uint256(m.maxPairs) * ONE * p.creationBondBps / 10000);
         eq(markets.openPayoutTotal(), 0);
         eq(markets.openPayoutByCreator(creator), 0);
         eq(markets.finalizedCount(), 1);
@@ -192,15 +192,15 @@ contract LifecycleTest is ProtocolScenario {
         vm.warp(token.clock() + 7 days);
         vm.prank(j1); jurors.claimRewards();
         vm.prank(j2); jurors.claimRewards();
-        eq(busd.balanceOf(creator), 890025000);
-        eq(busd.balanceOf(maker), 885e6);
-        eq(busd.balanceOf(maker2), 895e6);
-        eq(busd.balanceOf(taker), 889900000);
-        eq(busd.balanceOf(proposer), 890014250);
-        eq(busd.balanceOf(challenger), 890e6);
-        eq(busd.balanceOf(keeper), 990000750);
-        eq(busd.balanceOf(treasury), 90030000);
-        eq(busd.balanceOf(address(registry)), 600e6);
+        eq(busd.balanceOf(creator), 890_025_000 * MICRO);
+        eq(busd.balanceOf(maker), 885 * ONE);
+        eq(busd.balanceOf(maker2), 895 * ONE);
+        eq(busd.balanceOf(taker), 889_900_000 * MICRO);
+        eq(busd.balanceOf(proposer), 890_014_250 * MICRO);
+        eq(busd.balanceOf(challenger), 890 * ONE);
+        eq(busd.balanceOf(keeper), 990_000_750 * MICRO);
+        eq(busd.balanceOf(treasury), 90_030_000 * MICRO);
+        eq(busd.balanceOf(address(registry)), 600 * ONE);
         eq(busd.balanceOf(address(markets)), 0);
         eq(busd.balanceOf(address(resolution)), 0);
         eq(markets.getMarket(id).escrowMicros, 0);
@@ -211,8 +211,8 @@ contract LifecycleTest is ProtocolScenario {
         eq(total, 9 * faucet.CLAIM_BUSD());
         eq(total, busd.totalSupply());
         // The 30,000-micro stream splits 51/49; rate and claim flooring retain two micros.
-        eq(busd.balanceOf(j1), 990e6 + 15299);
-        eq(busd.balanceOf(j2), 990e6 + 14699);
+        eq(busd.balanceOf(j1), 990 * ONE + 15_299 * MICRO);
+        eq(busd.balanceOf(j2), 990 * ONE + 14_699 * MICRO);
         eq(busd.balanceOf(address(jurors)), 2);
         eq(busd.balanceOf(address(jurors)), jurors.rewardsOwed());
     }
@@ -223,7 +223,7 @@ contract LifecycleTest is ProtocolScenario {
         _round(dispute, 1, 1);
         vm.prank(proposer); resolution.appeal(dispute);
         (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
-        eq(d.currentRound, 1); eq(d.appealRound, 1); eq(d.lastBond, 10e6);
+        eq(d.currentRound, 1); eq(d.appealRound, 1); eq(d.lastBond, 10 * ONE);
         _round(dispute, 0, 0); _finalize(dispute);
         vm.prank(keeper); resolution.settleVote(dispute, 0, j1);
         vm.prank(keeper); resolution.settleVote(dispute, 0, j2);
@@ -266,7 +266,7 @@ contract LifecycleTest is ProtocolScenario {
         vm.prank(keeper); resolution.finalizeTimeout(id);
         uint256 before = busd.balanceOf(taker);
         vm.prank(taker); markets.redeem(id);
-        eq(busd.balanceOf(taker) - before, 5e6);
+        eq(busd.balanceOf(taker) - before, 5 * ONE);
         vm.prank(maker); markets.redeem(id);
         eq(markets.getMarket(id).escrowMicros, 0);
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.INVALID));

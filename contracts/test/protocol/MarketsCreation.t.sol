@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase} from "./ProtocolBase.sol";
+import {ProtocolBase, ONE} from "./ProtocolBase.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
@@ -50,13 +50,13 @@ contract MarketsCreationTest is ProtocolBase {
             token.transfer(juror, 1000e18);
             if (i == 0) {
                 vm.prank(donor);
-                busd.transfer(creator, 1000e6);
+                busd.transfer(creator, 1000 * ONE);
             }
         }
         _register(creator);
         _register(juror);
         vm.prank(creator);
-        registry.joinRole(Role.CREATOR, 500e6);
+        registry.joinRole(Role.CREATOR, 500 * ONE);
         approveBusdAs(creator, address(markets));
         vm.startPrank(juror);
         token.approve(address(jurors), type(uint256).max);
@@ -100,12 +100,12 @@ contract MarketsCreationTest is ProtocolBase {
     function test_createTakesBondScaledByMaxPayout() public {
         uint256 before = busd.balanceOf(creator);
         uint256 id = _create(1000);
-        eq(before - busd.balanceOf(creator), 100e6);
-        eq(busd.balanceOf(address(markets)), 100e6);
-        eq(markets.maxPayout(id), 1000e6);
-        eq(markets.getMarket(id).creationBond, 100e6);
-        eq(markets.openPayoutTotal(), 1000e6);
-        eq(markets.openPayoutByCreator(creator), 1000e6);
+        eq(before - busd.balanceOf(creator), 100 * ONE);
+        eq(busd.balanceOf(address(markets)), 100 * ONE);
+        eq(markets.maxPayout(id), 1000 * ONE);
+        eq(markets.getMarket(id).creationBond, 100 * ONE);
+        eq(markets.openPayoutTotal(), 1000 * ONE);
+        eq(markets.openPayoutByCreator(creator), 1000 * ONE);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.PENDING));
         require(keccak256(bytes(markets.specURI(id))) == keccak256("fixture://spec"), "URI");
     }
@@ -115,7 +115,7 @@ contract MarketsCreationTest is ProtocolBase {
         uint64 openAt = uint64(token.clock()) + p.creationWindow[0] + p.firstUseExtraWindow;
         vm.expectEmit(true, true, true, true);
         emit IBlinkMarkets.MarketCreated(1, creator, a.specHash, a.specURI, a.templateId,
-            QuestionClass.A_COMPUTABLE, false, openAt, a.closeAt, a.proposalDeadline, a.hardDeadline, a.maxPairs, 100e6);
+            QuestionClass.A_COMPUTABLE, false, openAt, a.closeAt, a.proposalDeadline, a.hardDeadline, a.maxPairs, 100 * ONE);
         vm.prank(creator);
         markets.createMarket(a);
     }
@@ -137,7 +137,7 @@ contract MarketsCreationTest is ProtocolBase {
         vm.prank(creator);
         registry.withdrawRole(Role.CREATOR);
         vm.prank(creator);
-        registry.joinRole(Role.CREATOR, 500e6);
+        registry.joinRole(Role.CREATOR, 500 * ONE);
         approveBusdAs(creator, address(markets));
         vm.prank(creator);
         uint256 id = markets.createMarket(a);
@@ -159,7 +159,7 @@ contract MarketsCreationTest is ProtocolBase {
         eq(busd.balanceOf(address(markets)), 0);
         eq(markets.openPayoutTotal(), 0);
         eq(markets.openPayoutByCreator(creator), 0);
-        eq(markets.maxPayout(id), uint256(pairs) * 1e6);
+        eq(markets.maxPayout(id), uint256(pairs) * ONE);
     }
 
     function test_onlyCreatorsCreate() public {
@@ -263,7 +263,7 @@ contract MarketsCreationTest is ProtocolBase {
         vm.prank(creator);
         markets.createMarket(a);
         vm.prank(generation.resolution);
-        registry.reportGain(creator, Role.CREATOR, 1000e6);
+        registry.reportGain(creator, Role.CREATOR, 1000 * ONE);
         vm.prank(creator);
         markets.createMarket(a);
     }
@@ -274,12 +274,12 @@ contract MarketsCreationTest is ProtocolBase {
     }
 
     function test_createRefusedAboveGlobalSecurityBound() public {
-        eq(jurors.attackCostMicros(), 10_000e6);
+        eq(jurors.attackCostMicros(), 10_000 * ONE);
         _create(5000);
         address other = fundedActor("other-creator");
         _register(other);
         vm.prank(other);
-        registry.joinRole(Role.CREATOR, 100e6);
+        registry.joinRole(Role.CREATOR, 100 * ONE);
         IBlinkMarkets.CreateArgs memory a = _args(1);
         vm.expectRevert(BlinkMarkets.SecurityBoundExceeded.selector);
         vm.prank(other);
@@ -290,18 +290,18 @@ contract MarketsCreationTest is ProtocolBase {
         address other = fundedActor("small-creator");
         _register(other);
         vm.prank(other);
-        registry.joinRole(Role.CREATOR, 100e6);
+        registry.joinRole(Role.CREATOR, 100 * ONE);
         approveBusdAs(other, address(markets));
         IBlinkMarkets.CreateArgs memory a = _args(1001);
         vm.expectRevert(BlinkMarkets.CreatorLimitExceeded.selector);
         vm.prank(other);
         markets.createMarket(a);
         vm.prank(generation.resolution);
-        registry.reportGain(other, Role.CREATOR, 1000e6);
+        registry.reportGain(other, Role.CREATOR, 1000 * ONE);
         vm.prank(other);
         uint256 id = markets.createMarket(a);
-        eq(markets.maxPayout(id), 1001e6);
-        eq(markets.getMarket(id).creationBond, registry.bondFor(other, Role.CREATOR, 100_100_000));
+        eq(markets.maxPayout(id), 1001 * ONE);
+        eq(markets.getMarket(id).creationBond, registry.bondFor(other, Role.CREATOR, 1001 * ONE / 10));
     }
 
     function test_replayRejectedUnlessAllowed() public {
@@ -334,8 +334,8 @@ contract MarketsCreationTest is ProtocolBase {
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.OPEN));
         eq(markets.getMarket(id).openAt, openAt);
         require(!markets.getMarket(id).creationChallenged, "challenge not cleared");
-        eq(markets.getMarket(id).creationBond, 100e6);
-        eq(markets.openPayoutTotal(), 1000e6);
+        eq(markets.getMarket(id).creationBond, 100 * ONE);
+        eq(markets.openPayoutTotal(), 1000 * ONE);
     }
 
     function test_rejectedChallengeAfterWindowUsesNow() public {
@@ -356,13 +356,13 @@ contract MarketsCreationTest is ProtocolBase {
         markets.resolveCreation(id, true, challenger, address(this));
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
         eq(markets.getMarket(id).creationBond, 0);
-        eq(markets.maxPayout(id), 1000e6);
+        eq(markets.maxPayout(id), 1000 * ONE);
         eq(markets.openPayoutTotal(), markets.maxPayout(other));
-        eq(markets.openPayoutByCreator(creator), 500e6);
-        eq(busd.balanceOf(challenger) - before, 80e6);
-        eq(busd.balanceOf(address(markets)), 50e6);
-        eq(jurors.rewardsOwed(), 20e6);
-        eq(busd.balanceOf(address(jurors)), 20e6);
+        eq(markets.openPayoutByCreator(creator), 500 * ONE);
+        eq(busd.balanceOf(challenger) - before, 80 * ONE);
+        eq(busd.balanceOf(address(markets)), 50 * ONE);
+        eq(jurors.rewardsOwed(), 20 * ONE);
+        eq(busd.balanceOf(address(jurors)), 20 * ONE);
         uint256 jurorBefore = busd.balanceOf(juror);
         vm.prank(juror);
         jurors.claimRewards();
@@ -371,7 +371,7 @@ contract MarketsCreationTest is ProtocolBase {
         vm.prank(juror);
         jurors.claimRewards();
         uint256 paid = busd.balanceOf(juror) - jurorBefore;
-        require(paid <= 20e6 && paid >= 20e6 - 1, "streamed cut");
+        require(paid <= 20 * ONE && paid >= 20 * ONE - 1, "streamed cut");
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
         vm.prank(generation.resolution);
         markets.resolveCreation(id, true, challenger, address(this));
@@ -467,7 +467,7 @@ contract MarketsCreationTest is ProtocolBase {
         address other = fundedActor("front-runner");
         _register(other);
         vm.prank(other);
-        registry.joinRole(Role.CREATOR, 100e6);
+        registry.joinRole(Role.CREATOR, 100 * ONE);
         approveBusdAs(other, address(markets));
         IBlinkMarkets.CreateArgs memory a = _args(1);
         vm.prank(other);
@@ -475,7 +475,7 @@ contract MarketsCreationTest is ProtocolBase {
         a.maxPairs = 1000;
         vm.prank(creator);
         uint256 intended = markets.createMarket(a);
-        eq(markets.maxPayout(intended), 1000e6);
+        eq(markets.maxPayout(intended), 1000 * ONE);
         require(markets.usedSpecHashes(keccak256(abi.encode(other, a.specHash))), "other creator spec missing");
         require(markets.usedSpecHashes(keccak256(abi.encode(creator, a.specHash))), "creator spec missing");
         _challenge(hostile);

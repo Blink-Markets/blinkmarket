@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase} from "./ProtocolBase.sol";
+import {ProtocolBase, ONE, MICRO} from "./ProtocolBase.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
@@ -32,7 +32,7 @@ contract MarketsSettlementTest is ProtocolBase {
 
     function setUp() public override { _setUp(100); }
 
-    function _setUp(uint16 feeBps) private { _setUp(feeBps, 1e6, 50); }
+    function _setUp(uint16 feeBps) private { _setUp(feeBps, ONE, 50); }
 
     function _setUp(uint16 feeBps, uint256 creditUnit, uint32 creditCap) private {
         super.setUp();
@@ -63,7 +63,7 @@ contract MarketsSettlementTest is ProtocolBase {
         token.approve(address(jurors), type(uint256).max);
         jurors.stake(1000e18);
         vm.stopPrank();
-        vm.prank(maker); markets.depositMaker(600e6);
+        vm.prank(maker); markets.depositMaker(600 * ONE);
         templateId = markets.registerTemplate(QuestionClass.A_COMPUTABLE, EVIDENCE, "fixture://template");
         id = _create(100);
         vm.warp(markets.getMarket(id).openAt);
@@ -160,18 +160,18 @@ contract MarketsSettlementTest is ProtocolBase {
     function test_feeSplitMatchesParams() public {
         _fill(taker, 0, 100, 6000); // fee pool = 600,000 micros
         _unchallenged(Outcome.YES);
-        _distribute(120000, 108000, 0, 120000);
+        _distribute(120_000 * MICRO, 108_000 * MICRO, 0, 120_000 * MICRO);
         uint256 before = busd.balanceOf(juror);
         vm.warp(token.clock() + 7 days);
         vm.prank(juror); jurors.claimRewards();
         uint256 claimed = busd.balanceOf(juror) - before;
-        require(claimed >= 119999 && claimed <= 120000, "streamed fees");
+        require(claimed >= 119_999 * MICRO && claimed <= 120_000 * MICRO, "streamed fees");
     }
 
     function test_invalidSendsCreatorShareToJurors() public {
         _fill(taker, 0, 100, 6000);
         _timeout();
-        _distribute(0, 0, 0, 348000);
+        _distribute(0, 0, 0, 348_000 * MICRO);
     }
 
     function test_timeoutWithProposalSendsResolutionShareToJurors() public {
@@ -179,14 +179,14 @@ contract MarketsSettlementTest is ProtocolBase {
         _propose(Outcome.YES);
         vm.prank(challenger); resolution.challengeResult(id, EVIDENCE); // an unchallenged proposal would stand
         _timeout();
-        _distribute(0, 0, 0, 348000);
+        _distribute(0, 0, 0, 348_000 * MICRO);
     }
 
     function test_bountyPaidOnlyOnSuccessfulChallenge() public {
         _fill(taker, 0, 100, 6000);
         _dispute(true);
         require(resolution.bountyWinner(id) == challenger, "successful challenger");
-        _distribute(120000, 0, 30000, 198000);
+        _distribute(120_000 * MICRO, 0, 30_000 * MICRO, 198_000 * MICRO);
         _assertFinal(Outcome.NO);
     }
 
@@ -194,7 +194,7 @@ contract MarketsSettlementTest is ProtocolBase {
         _fill(taker, 0, 100, 6000);
         _dispute(false);
         require(resolution.bountyWinner(id) == proposer, "resolution records winning proposer");
-        _distribute(120000, 108000, 0, 120000);
+        _distribute(120_000 * MICRO, 108_000 * MICRO, 0, 120_000 * MICRO);
         _assertFinal(Outcome.YES);
     }
 
@@ -202,7 +202,7 @@ contract MarketsSettlementTest is ProtocolBase {
         _setUp(1);
         uint256 before = busd.balanceOf(taker);
         _fill(taker, 0, 1, 101);
-        eq(before - busd.balanceOf(taker), 10101);
+        eq(before - busd.balanceOf(taker), 10_101 * MICRO);
         eq(markets.feePool(id), 1);
         _unchallenged(Outcome.YES);
         _distribute(0, 0, 0, 0); // All five shares floor to zero; treasury receives the one micro.
@@ -210,7 +210,7 @@ contract MarketsSettlementTest is ProtocolBase {
 
     function _redeem(address who, Outcome outcome) private returns (uint256 payout) {
         (uint256 yes, uint256 no) = markets.getPosition(id, who);
-        payout = outcome == Outcome.YES ? yes * 1e6 : outcome == Outcome.NO ? no * 1e6 : (yes + no) * 500000;
+        payout = outcome == Outcome.YES ? yes * ONE : outcome == Outcome.NO ? no * ONE : (yes + no) * ONE / 2;
         uint256 before = busd.balanceOf(who);
         vm.prank(who); markets.redeem(id);
         eq(busd.balanceOf(who) - before, payout);
@@ -237,7 +237,7 @@ contract MarketsSettlementTest is ProtocolBase {
         paid += _redeem(otherTaker, outcome);
         if (outcome != Outcome.NO) markets.distributeFees(id);
         eq(markets.getMarket(id).escrowMicros, 0);
-        eq(paid, 21e6);
+        eq(paid, 21 * ONE);
         eq(held, paid + fees + bond + markets.makerFree(maker));
         eq(busd.balanceOf(address(markets)), markets.makerFree(maker));
         uint256 free = markets.makerFree(maker);
@@ -277,7 +277,7 @@ contract MarketsSettlementTest is ProtocolBase {
     }
 
     function test_timeoutPendingAndOpenReturnBondAndReportLoss() public {
-        vm.prank(address(markets)); registry.reportGain(creator, Role.CREATOR, 100e6);
+        vm.prank(address(markets)); registry.reportGain(creator, Role.CREATOR, 100 * ONE);
         uint256 before = busd.balanceOf(creator);
         uint256 bond = markets.getMarket(id).creationBond;
         _timeout();
@@ -296,7 +296,7 @@ contract MarketsSettlementTest is ProtocolBase {
 
     function test_finalReleasesSecurityCapacity() public {
         _create(150);
-        eq(markets.openPayoutTotal(), 250e6);
+        eq(markets.openPayoutTotal(), 250 * ONE);
         IBlinkMarkets.CreateArgs memory args = IBlinkMarkets.CreateArgs(
             templateId, keccak256("over capacity"), "fixture://spec", false,
             token.clock() + 4 days, token.clock() + 5 days, token.clock() + 7 days, 1
@@ -304,15 +304,15 @@ contract MarketsSettlementTest is ProtocolBase {
         vm.expectRevert(BlinkMarkets.SecurityBoundExceeded.selector);
         vm.prank(creator); markets.createMarket(args);
         _unchallenged(Outcome.YES);
-        eq(markets.openPayoutTotal(), 150e6);
-        eq(markets.openPayoutByCreator(creator), 150e6);
+        eq(markets.openPayoutTotal(), 150 * ONE);
+        eq(markets.openPayoutByCreator(creator), 150 * ONE);
         vm.prank(creator); markets.createMarket(args);
         _create(99);
-        eq(markets.openPayoutTotal(), 250e6);
+        eq(markets.openPayoutTotal(), 250 * ONE);
     }
 
     function test_washTradingEarnsNoCredit() public {
-        _setUp(100, 10e6, 1000);
+        _setUp(100, 10 * ONE, 1000);
         uint256 empty = _create(100);
         for (uint256 i; i < 100; ++i) _fill(taker, uint8(i % 2), 1, 5000);
         _unchallenged(Outcome.YES);

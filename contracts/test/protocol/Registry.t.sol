@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase} from "./ProtocolBase.sol";
+import {ProtocolBase, ONE} from "./ProtocolBase.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {IBlinkRegistry} from "../../src/protocol/interfaces/IBlinkRegistry.sol";
 import {Role, Params, GenerationAddresses} from "../../src/protocol/BlinkTypes.sol";
@@ -347,17 +347,17 @@ contract RegistryTest is ProtocolBase {
 
     function test_roleInExitCannotTopUpRejoinOrReExit() public {
         _register(alice);
-        _join(alice, Role.MAKER, 100e6);
+        _join(alice, Role.MAKER, 100 * ONE);
 
         vm.expectRevert(BlinkRegistry.RoleAlreadyJoined.selector);
-        _join(alice, Role.MAKER, 100e6);
+        _join(alice, Role.MAKER, 100 * ONE);
         vm.expectRevert(BlinkRegistry.NotExiting.selector);
         vm.prank(alice);
         registry.withdrawRole(Role.MAKER);
 
         vm.prank(alice);
-        registry.addRoleStake(Role.MAKER, 50e6);
-        eq(registry.roleStake(alice, Role.MAKER), 150e6);
+        registry.addRoleStake(Role.MAKER, 50 * ONE);
+        eq(registry.roleStake(alice, Role.MAKER), 150 * ONE);
         vm.expectRevert(BlinkRegistry.InvalidAmount.selector);
         vm.prank(alice);
         registry.addRoleStake(Role.MAKER, 0);
@@ -374,12 +374,12 @@ contract RegistryTest is ProtocolBase {
         vm.prank(alice);
         registry.requestRoleExit(Role.MAKER);
         vm.expectRevert(BlinkRegistry.RoleAlreadyJoined.selector);
-        _join(alice, Role.MAKER, 100e6);
+        _join(alice, Role.MAKER, 100 * ONE);
 
         vm.warp(token.clock() + registry.params().roleExitCooldown);
         vm.prank(alice);
         registry.withdrawRole(Role.MAKER);
-        _join(alice, Role.MAKER, 100e6); // a withdrawn role can be joined again
+        _join(alice, Role.MAKER, 100 * ONE); // a withdrawn role can be joined again
         require(registry.hasRole(alice, Role.MAKER), "rejoined");
     }
 
@@ -390,7 +390,7 @@ contract RegistryTest is ProtocolBase {
         eq(registry.roleStake(alice, Role.JUROR), 0);
 
         vm.expectRevert(BlinkRegistry.JurorUsesToken.selector);
-        _join(alice, Role.JUROR, 100e6);
+        _join(alice, Role.JUROR, 100 * ONE);
         vm.expectRevert(BlinkRegistry.JurorUsesToken.selector);
         vm.prank(alice);
         registry.addRoleStake(Role.JUROR, 1);
@@ -405,10 +405,10 @@ contract RegistryTest is ProtocolBase {
     function test_onlyReportersChangeCredit() public {
         vm.expectRevert(BlinkRegistry.UnauthorizedReporter.selector);
         vm.prank(alice);
-        registry.reportGain(alice, Role.CREATOR, 1_000e6);
+        registry.reportGain(alice, Role.CREATOR, 1_000 * ONE);
         vm.expectRevert(BlinkRegistry.UnauthorizedReporter.selector);
         vm.prank(alice);
-        registry.reportLoss(alice, Role.CREATOR, 1_000e6);
+        registry.reportLoss(alice, Role.CREATOR, 1_000 * ONE);
         vm.expectRevert(BlinkRegistry.UnauthorizedReporter.selector);
         vm.prank(alice);
         registry.slashRole(alice, Role.CREATOR);
@@ -422,13 +422,13 @@ contract RegistryTest is ProtocolBase {
         StubReporter stranger = new StubReporter(); // a contract from outside the generation
         IBlinkRegistry r = registry;
         vm.expectRevert(BlinkRegistry.UnauthorizedReporter.selector);
-        stranger.gain(r, alice, Role.CREATOR, 1_000e6);
+        stranger.gain(r, alice, Role.CREATOR, 1_000 * ONE);
         vm.expectRevert(BlinkRegistry.UnauthorizedReporter.selector);
         stranger.lock(r, alice, Role.CREATOR);
 
-        markets.gain(r, alice, Role.CREATOR, 1_000e6);
-        resolution.gain(r, alice, Role.PROPOSER, 1_000e6);
-        jurors.gain(r, alice, Role.JUROR, 1_000e6);
+        markets.gain(r, alice, Role.CREATOR, 1_000 * ONE);
+        resolution.gain(r, alice, Role.PROPOSER, 1_000 * ONE);
+        jurors.gain(r, alice, Role.JUROR, 1_000 * ONE);
         eq(registry.creditOf(alice, Role.CREATOR), 10);
         eq(registry.creditOf(alice, Role.PROPOSER), 10);
         eq(registry.creditOf(alice, Role.JUROR), 10);
@@ -439,14 +439,14 @@ contract RegistryTest is ProtocolBase {
     // Zero-decayed losses must leave the event-reconstructed credit clock intact.
     function test_indexerZeroDecayedLossLeavesClockUnchanged() public {
         uint256 half = registry.params().creditHalfLife;
-        markets.gain(registry, alice, Role.CREATOR, 100e6);
-        markets.gain(registry, bob, Role.CREATOR, 100e6);
+        markets.gain(registry, alice, Role.CREATOR, 100 * ONE);
+        markets.gain(registry, bob, Role.CREATOR, 100 * ONE);
         uint256 t0 = token.clock();
         vm.warp(t0 + half);
-        markets.loss(registry, bob, Role.CREATOR, 100e6);
+        markets.loss(registry, bob, Role.CREATOR, 100 * ONE);
         vm.warp(t0 + half * 3 / 2);
-        markets.gain(registry, alice, Role.CREATOR, 100e6);
-        markets.gain(registry, bob, Role.CREATOR, 100e6);
+        markets.gain(registry, alice, Role.CREATOR, 100 * ONE);
+        markets.gain(registry, bob, Role.CREATOR, 100 * ONE);
         eq(registry.creditOf(alice, Role.CREATOR), 1);
         eq(registry.creditOf(bob, Role.CREATOR), 1);
         vm.warp(t0 + half * 2);
@@ -455,19 +455,19 @@ contract RegistryTest is ProtocolBase {
     }
 
     function test_indexerZeroDecayedLossWritesNothingAndEmitsNothing() public {
-        markets.gain(registry, bob, Role.CREATOR, 100e6);
+        markets.gain(registry, bob, Role.CREATOR, 100 * ONE);
         vm.warp(token.clock() + registry.params().creditHalfLife);
         vm.record();
         vm.recordLogs();
-        markets.loss(registry, bob, Role.CREATOR, 100e6);
+        markets.loss(registry, bob, Role.CREATOR, 100 * ONE);
         (, bytes32[] memory writes) = vm.accesses(address(registry));
         eq(writes.length, 0);
         eq(vm.getRecordedLogs().length, 0);
     }
 
     function test_indexerCreditDecayVectors() public {
-        markets.gain(registry, alice, Role.CREATOR, 5_000e6);
-        markets.gain(registry, alice, Role.CREATOR, 5_000e6);
+        markets.gain(registry, alice, Role.CREATOR, 5_000 * ONE);
+        markets.gain(registry, alice, Role.CREATOR, 5_000 * ONE);
         uint256 t0 = token.clock();
         uint256 half = registry.params().creditHalfLife;
         eq(registry.creditOf(alice, Role.CREATOR), 100);
@@ -486,27 +486,27 @@ contract RegistryTest is ProtocolBase {
         (uint256 value, uint64 updatedAt) = registry.creditRecord(alice, Role.JUROR);
         eq(value, 0); eq(updatedAt, 0);
         uint256 t0 = token.clock();
-        jurors.gain(registry, alice, Role.JUROR, 4_000e6); // 40
+        jurors.gain(registry, alice, Role.JUROR, 4_000 * ONE); // 40
         (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
         eq(value, 40); eq(updatedAt, t0);
         vm.warp(t0 + half + half / 2);
         eq(registry.creditOf(alice, Role.JUROR), 20);
         (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
         eq(value, 40); eq(updatedAt, t0); // decay writes nothing
-        jurors.gain(registry, alice, Role.JUROR, 1_000e6); // 10 more: the 40 halves once, and the half period elapsed stays
+        jurors.gain(registry, alice, Role.JUROR, 1_000 * ONE); // 10 more: the 40 halves once, and the half period elapsed stays
         (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
         eq(value, 30); eq(updatedAt, t0 + half);
         eq(registry.creditOf(alice, Role.JUROR), 30);
         vm.warp(t0 + half + half / 2 + 1);
-        resolution.loss(registry, alice, Role.JUROR, 100e6); // 1 unit * 3
+        resolution.loss(registry, alice, Role.JUROR, 100 * ONE); // 1 unit * 3
         (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
         eq(value, 27); eq(updatedAt, t0 + half);
         vm.warp(t0 + 50 * half);
-        jurors.gain(registry, alice, Role.JUROR, 1_000e6); // everything decayed away
+        jurors.gain(registry, alice, Role.JUROR, 1_000 * ONE); // everything decayed away
         (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
         eq(value, 10); eq(updatedAt, t0 + 50 * half);
         eq(jurors.synced(alice), 4);
-        markets.gain(registry, alice, Role.PROPOSER, 1_000e6);
+        markets.gain(registry, alice, Role.PROPOSER, 1_000 * ONE);
         (value, updatedAt) = registry.creditRecord(alice, Role.PROPOSER);
         eq(value, 10);
         (value,) = registry.creditRecord(alice, Role.JUROR);
@@ -516,25 +516,25 @@ contract RegistryTest is ProtocolBase {
     function test_creditGainLossAndDecay() public {
         IBlinkRegistry r = registry;
         uint256 half = registry.params().creditHalfLife;
-        eq(registry.params().creditUnitMicros, 100e6);
+        eq(registry.params().creditUnitMicros, 100 * ONE);
         eq(registry.params().creditGainCap, 50);
         eq(registry.params().creditLossMultiplier, 3);
 
-        markets.gain(r, alice, Role.CREATOR, 1_000e6);
+        markets.gain(r, alice, Role.CREATOR, 1_000 * ONE);
         eq(registry.creditOf(alice, Role.CREATOR), 10);
-        resolution.loss(r, alice, Role.CREATOR, 1_000e6); // 30 > 10: floored, not negative
+        resolution.loss(r, alice, Role.CREATOR, 1_000 * ONE); // 30 > 10: floored, not negative
         eq(registry.creditOf(alice, Role.CREATOR), 0);
 
-        markets.gain(r, alice, Role.CREATOR, 100_000e6); // 1000 units, capped at 50
+        markets.gain(r, alice, Role.CREATOR, 100_000 * ONE); // 1000 units, capped at 50
         eq(registry.creditOf(alice, Role.CREATOR), 50);
-        resolution.loss(r, alice, Role.CREATOR, 100e6); // 1 unit * 3
+        resolution.loss(r, alice, Role.CREATOR, 100 * ONE); // 1 unit * 3
         eq(registry.creditOf(alice, Role.CREATOR), 47);
-        markets.gain(r, alice, Role.CREATOR, 99e6); // below one unit: no credit
+        markets.gain(r, alice, Role.CREATOR, 99 * ONE); // below one unit: no credit
         eq(registry.creditOf(alice, Role.CREATOR), 47);
 
-        resolution.loss(r, alice, Role.CREATOR, 100_000e6); // capped unit 50 * 3 = 150
+        resolution.loss(r, alice, Role.CREATOR, 100_000 * ONE); // capped unit 50 * 3 = 150
         eq(registry.creditOf(alice, Role.CREATOR), 0);
-        markets.gain(r, alice, Role.CREATOR, 4_000e6);
+        markets.gain(r, alice, Role.CREATOR, 4_000 * ONE);
         eq(registry.creditOf(alice, Role.CREATOR), 40);
 
         uint256 t0 = token.clock();
@@ -555,12 +555,12 @@ contract RegistryTest is ProtocolBase {
     function test_decayKeepsThePartialPeriod() public {
         IBlinkRegistry r = registry;
         uint256 half = registry.params().creditHalfLife;
-        markets.gain(r, alice, Role.CREATOR, 4_000e6);
+        markets.gain(r, alice, Role.CREATOR, 4_000 * ONE);
         uint256 t0 = token.clock();
 
         vm.warp(t0 + half + half / 2);
         eq(registry.creditOf(alice, Role.CREATOR), 20);
-        markets.gain(r, alice, Role.CREATOR, 100e6); // materialises 40 -> 20, then +1
+        markets.gain(r, alice, Role.CREATOR, 100 * ONE); // materialises 40 -> 20, then +1
         eq(registry.creditOf(alice, Role.CREATOR), 21);
 
         vm.warp(t0 + 2 * half); // one period after the materialised point, not after the write
@@ -569,24 +569,24 @@ contract RegistryTest is ProtocolBase {
 
     function test_bondDiscountHasFloor() public {
         IBlinkRegistry r = registry;
-        uint256 base = 1_000e6;
+        uint256 base = 1_000 * ONE;
         eq(registry.bondFor(alice, Role.PROPOSER, base), base);
 
-        resolution.gain(r, alice, Role.PROPOSER, 1_000e6); // credit 10 -> 10% off
-        eq(registry.bondFor(alice, Role.PROPOSER, base), 900e6);
+        resolution.gain(r, alice, Role.PROPOSER, 1_000 * ONE); // credit 10 -> 10% off
+        eq(registry.bondFor(alice, Role.PROPOSER, base), 900 * ONE);
         eq(registry.bondFor(alice, Role.CHALLENGER, base), base); // other role, no discount
 
-        resolution.gain(r, alice, Role.PROPOSER, 100_000e6);
+        resolution.gain(r, alice, Role.PROPOSER, 100_000 * ONE);
         eq(registry.creditOf(alice, Role.PROPOSER), 60);
-        eq(registry.bondFor(alice, Role.PROPOSER, base), 500e6); // 60% requested, floor at 50%
-        resolution.gain(r, alice, Role.PROPOSER, 100_000e6);
-        eq(registry.bondFor(alice, Role.PROPOSER, base), 500e6);
+        eq(registry.bondFor(alice, Role.PROPOSER, base), 500 * ONE); // 60% requested, floor at 50%
+        resolution.gain(r, alice, Role.PROPOSER, 100_000 * ONE);
+        eq(registry.bondFor(alice, Role.PROPOSER, base), 500 * ONE);
         eq(registry.bondFor(alice, Role.PROPOSER, 3), 2); // rounds up, never under half
     }
 
     function test_bondNeverBelowFloorFuzz(uint128 base, uint8 gains) public {
         for (uint256 i; i < gains % 6; ++i) {
-            resolution.gain(registry, alice, Role.CREATOR, 100_000e6);
+            resolution.gain(registry, alice, Role.CREATOR, 100_000 * ONE);
         }
         uint256 bond = registry.bondFor(alice, Role.CREATOR, base);
         require(bond <= base, "never above base");
@@ -596,13 +596,13 @@ contract RegistryTest is ProtocolBase {
     function test_limitMultiplier() public {
         IBlinkRegistry r = registry;
         eq(registry.limitMultiplierBps(alice, Role.CREATOR), 10_000);
-        markets.gain(r, alice, Role.CREATOR, 1_000e6); // credit 10, +500 bps each
+        markets.gain(r, alice, Role.CREATOR, 1_000 * ONE); // credit 10, +500 bps each
         eq(registry.limitMultiplierBps(alice, Role.CREATOR), 15_000);
         eq(registry.limitMultiplierBps(alice, Role.MAKER), 10_000);
-        markets.gain(r, alice, Role.CREATOR, 100_000e6);
+        markets.gain(r, alice, Role.CREATOR, 100_000 * ONE);
         eq(registry.creditOf(alice, Role.CREATOR), 60);
         eq(registry.limitMultiplierBps(alice, Role.CREATOR), 40_000); // 10_000 + 60 * 500 lands exactly on the cap
-        markets.gain(r, alice, Role.CREATOR, 100_000e6);
+        markets.gain(r, alice, Role.CREATOR, 100_000 * ONE);
         eq(registry.limitMultiplierBps(alice, Role.CREATOR), 40_000);
     }
 
@@ -616,7 +616,7 @@ contract RegistryTest is ProtocolBase {
         require(!registry.meetsThreshold(alice, Role.JUROR, 10), "closed after phase-in");
         require(registry.meetsThreshold(alice, Role.JUROR, 0), "zero threshold");
 
-        jurors.gain(r, alice, Role.JUROR, 1_000e6); // credit 10
+        jurors.gain(r, alice, Role.JUROR, 1_000 * ONE); // credit 10
         require(registry.meetsThreshold(alice, Role.JUROR, 10), "meets");
         require(!registry.meetsThreshold(alice, Role.JUROR, 11), "does not meet");
         require(!registry.meetsThreshold(bob, Role.JUROR, 10), "other identity");
@@ -624,25 +624,25 @@ contract RegistryTest is ProtocolBase {
 
     function test_slashRoleMovesStakeToTreasury() public {
         _register(alice);
-        _join(alice, Role.PROPOSER, 100e6);
+        _join(alice, Role.PROPOSER, 100 * ONE);
         uint256 treasuryBefore = busd.balanceOf(treasury);
 
         uint256 slashed = resolution.slash(registry, alice, Role.PROPOSER); // roleSlashBps = 10%
-        eq(slashed, 10e6);
-        eq(busd.balanceOf(treasury), treasuryBefore + 10e6);
-        eq(registry.roleStake(alice, Role.PROPOSER), 90e6);
-        eq(busd.balanceOf(address(registry)), 90e6);
+        eq(slashed, 10 * ONE);
+        eq(busd.balanceOf(treasury), treasuryBefore + 10 * ONE);
+        eq(registry.roleStake(alice, Role.PROPOSER), 90 * ONE);
+        eq(busd.balanceOf(address(registry)), 90 * ONE);
 
         vm.prank(alice);
         registry.requestRoleExit(Role.PROPOSER);
-        eq(markets.slash(registry, alice, Role.PROPOSER), 9e6); // still slashable during the cooldown
-        eq(registry.roleStake(alice, Role.PROPOSER), 81e6);
+        eq(markets.slash(registry, alice, Role.PROPOSER), 9 * ONE); // still slashable during the cooldown
+        eq(registry.roleStake(alice, Role.PROPOSER), 81 * ONE);
 
         uint256 before = busd.balanceOf(alice);
         vm.warp(token.clock() + registry.params().roleExitCooldown);
         vm.prank(alice);
         registry.withdrawRole(Role.PROPOSER);
-        eq(busd.balanceOf(alice), before + 81e6);
+        eq(busd.balanceOf(alice), before + 81 * ONE);
         eq(busd.balanceOf(address(registry)), 0);
 
         eq(jurors.slash(registry, alice, Role.PROPOSER), 0); // nothing left
@@ -681,7 +681,7 @@ contract RegistryTest is ProtocolBase {
     function test_openObligationsBlockWithdrawal() public {
         IBlinkRegistry r = registry;
         _register(alice);
-        _join(alice, Role.CREATOR, 100e6);
+        _join(alice, Role.CREATOR, 100 * ONE);
 
         vm.expectRevert(BlinkRegistry.NoObligation.selector);
         markets.unlock(r, alice, Role.CREATOR);
@@ -697,7 +697,7 @@ contract RegistryTest is ProtocolBase {
         vm.prank(alice);
         registry.withdrawRole(Role.CREATOR);
 
-        eq(markets.slash(registry, alice, Role.CREATOR), 10e6); // the stake stays slashable meanwhile
+        eq(markets.slash(registry, alice, Role.CREATOR), 10 * ONE); // the stake stays slashable meanwhile
         markets.unlock(r, alice, Role.CREATOR);
         vm.expectRevert(BlinkRegistry.OpenObligations.selector);
         vm.prank(alice);
@@ -709,11 +709,11 @@ contract RegistryTest is ProtocolBase {
         resolution.unlock(r, alice, Role.CREATOR);
         vm.prank(alice);
         registry.withdrawRole(Role.CREATOR);
-        eq(busd.balanceOf(alice), before + 90e6);
+        eq(busd.balanceOf(alice), before + 90 * ONE);
 
         // locks are per (account, role)
         markets.lock(r, alice, Role.CREATOR);
-        _join(alice, Role.MAKER, 100e6);
+        _join(alice, Role.MAKER, 100 * ONE);
         vm.prank(alice);
         registry.requestRoleExit(Role.MAKER);
         vm.warp(token.clock() + registry.params().roleExitCooldown);
@@ -724,8 +724,8 @@ contract RegistryTest is ProtocolBase {
     function test_importFromPreviousGeneration() public {
         IBlinkRegistry r = registry;
         _register(alice);
-        markets.gain(r, alice, Role.CREATOR, 4_000e6); // 40
-        jurors.gain(r, alice, Role.JUROR, 2_000e6); // 20
+        markets.gain(r, alice, Role.CREATOR, 4_000 * ONE); // 40
+        jurors.gain(r, alice, Role.JUROR, 2_000 * ONE); // 20
 
         Gen memory g2 = _deploy(defaultParams(), address(registry));
         BlinkRegistry second = g2.registry;
@@ -780,11 +780,11 @@ contract RegistryTest is ProtocolBase {
     function test_importUsesDecayedCreditAndKeepsEarnedCredit() public {
         IBlinkRegistry r = registry;
         _register(alice);
-        markets.gain(r, alice, Role.CREATOR, 4_000e6); // 40
+        markets.gain(r, alice, Role.CREATOR, 4_000 * ONE); // 40
         vm.warp(token.clock() + registry.params().creditHalfLife); // previous credit is now 20
 
         Gen memory g2 = _deploy(defaultParams(), address(registry));
-        g2.markets.gain(g2.registry, alice, Role.CREATOR, 1_000e6); // earned 10 here first
+        g2.markets.gain(g2.registry, alice, Role.CREATOR, 1_000 * ONE); // earned 10 here first
         approveBusdAs(alice, address(g2.registry));
         vm.prank(alice);
         g2.registry.register();
@@ -795,21 +795,21 @@ contract RegistryTest is ProtocolBase {
 
     function test_jurorCreditChangesPushAnEligibilitySync() public {
         IBlinkRegistry r = registry;
-        markets.gain(r, alice, Role.JUROR, 1_000e6); // 10
+        markets.gain(r, alice, Role.JUROR, 1_000 * ONE); // 10
         eq(jurors.synced(alice), 1);
-        resolution.loss(r, alice, Role.JUROR, 100e6); // 1 unit * 3
+        resolution.loss(r, alice, Role.JUROR, 100 * ONE); // 1 unit * 3
         eq(jurors.synced(alice), 2);
         eq(registry.creditOf(alice, Role.JUROR), 7);
-        markets.gain(r, alice, Role.JUROR, 99e6); // below one unit: no change, no sync
-        resolution.loss(r, bob, Role.JUROR, 100e6); // no credit to lose: no change, no sync
+        markets.gain(r, alice, Role.JUROR, 99 * ONE); // below one unit: no change, no sync
+        resolution.loss(r, bob, Role.JUROR, 100 * ONE); // no credit to lose: no change, no sync
         eq(jurors.synced(alice), 2);
         eq(jurors.synced(bob), 0);
     }
 
     function test_otherRolesAreNotSynced() public {
-        markets.gain(registry, alice, Role.PROPOSER, 1_000e6);
-        markets.gain(registry, alice, Role.CREATOR, 1_000e6);
-        resolution.loss(registry, alice, Role.CREATOR, 100e6);
+        markets.gain(registry, alice, Role.PROPOSER, 1_000 * ONE);
+        markets.gain(registry, alice, Role.CREATOR, 1_000 * ONE);
+        resolution.loss(registry, alice, Role.CREATOR, 100 * ONE);
         eq(jurors.synced(alice), 0);
     }
 
@@ -817,8 +817,8 @@ contract RegistryTest is ProtocolBase {
         IBlinkRegistry r = registry;
         _register(alice);
         _register(bob);
-        jurors.gain(r, alice, Role.JUROR, 2_000e6); // 20
-        markets.gain(r, bob, Role.CREATOR, 2_000e6); // no juror credit
+        jurors.gain(r, alice, Role.JUROR, 2_000 * ONE); // 20
+        markets.gain(r, bob, Role.CREATOR, 2_000 * ONE); // no juror credit
         Gen memory g2 = _deploy(defaultParams(), address(registry));
         approveBusdAs(alice, address(g2.registry));
         approveBusdAs(bob, address(g2.registry));
