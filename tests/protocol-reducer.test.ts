@@ -549,7 +549,8 @@ test("a timeout after a decided round projects as a finalized dispute, and its a
   assert.equal(p.markets.get("1")?.finalOutcome, "NO");
 });
 
-test("a rejected creation challenge finalized at the timeout reopens the market and ends it INVALID", () => {
+// The timeout stops after the ruling: no MarketFinalized and no TimeoutFinalized follow in that transaction.
+test("a rejected creation challenge finalized at the timeout reopens the market on its shifted schedule", () => {
   const p = foldProtocolEvents(
     [
       created(),
@@ -558,18 +559,17 @@ test("a rejected creation challenge finalized at the timeout reopens the market 
       at(1040, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
       at(1070, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "0" })),
       at(1100, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "0", appealEnd: "1125" })),
-      at(4000, event("MarketOpened", { marketId: "1", openAt: "4000" })),
+      at(4000, opened({ openAt: "4000", closeAt: "5000", proposalDeadline: "6000", hardDeadline: "7000" })),
       at(4000, event("CreationResolved", { marketId: "1", upheld: false, challenger: a(6), bond: "0", jurorCut: "0" })),
       at(4000, res("DisputeFinalized", { disputeId: "1", choice: "0" })),
-      at(4000, event("MarketFinalized", { marketId: "1", outcome: "2" })),
-      at(4000, res("TimeoutFinalized", { id: "1", returnedBond: "0", forfeitedBonds: "0" })),
     ],
     alpha,
   );
   const d = p.disputes.get("1")!;
   assert.deepEqual([d.settled, d.timedOut, d.finalChoice], [true, false, 0]);
   const m = p.markets.get("1")!;
-  assert.deepEqual([m.state, m.finalOutcome, m.creationChallenged], ["FINAL", "INVALID", false]);
+  assert.deepEqual([m.state, m.finalOutcome, m.creationChallenged], ["OPEN", null, false]);
+  assert.deepEqual([m.openAt, m.closeAt, m.proposalDeadline, m.hardDeadline], [4000, 5000, 6000, 7000]);
 });
 
 test("CreationResolved(false) opens a market that is still PENDING and leaves a market MarketOpened already opened", () => {
