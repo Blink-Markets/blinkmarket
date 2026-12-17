@@ -8,7 +8,8 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 /// @notice Testnet stand-in for an interest-bearing vault. No owner, no pause, no upgrade.
-/// The price only rises, at a fixed rate, paid from a reserve. Transfers into the vault never move it.
+/// The price only rises, at a fixed rate plus at most one base unit of rounding per call, paid from a reserve.
+/// Transfers into the vault never move it.
 contract MockYieldVault is ERC4626 {
     using SafeERC20 for IERC20;
 
@@ -23,10 +24,10 @@ contract MockYieldVault is ERC4626 {
     uint256 private constant WAD = 1e18;
     uint256 private constant YEAR = 365 days;
 
-    uint256 public immutable rateWad; // simple interest per year on the managed assets
-    uint256 public reserve; // pays the interest; when it is empty the price stops rising
+    uint256 public immutable rateWad; // interest per year on the managed assets; it compounds at each booking
     uint256 public lastAccrualAt;
     uint256 private _managed;
+    uint256 private _reserve; // as of lastAccrualAt; reserve() takes off the interest due since
     // The part of a base unit that the last booking left over, scaled by WAD * YEAR. Without it, interest that is
     // below one base unit per call would never be paid.
     uint256 private _carry;
@@ -42,7 +43,8 @@ contract MockYieldVault is ERC4626 {
         asset_.safeTransferFrom(msg.sender, address(this), seedAssets + reserveAssets);
         _mint(BURN, _convertToShares(seedAssets, Math.Rounding.Floor));
         _managed = seedAssets;
-        reserve = reserveAssets;
+        _reserve = reserveAssets;
+        emit ReserveFunded(msg.sender, reserveAssets);
     }
 
     /// @dev The managed assets plus the interest due, never the token balance.
@@ -50,17 +52,23 @@ contract MockYieldVault is ERC4626 {
         return _managed + _pending();
     }
 
+    /// @notice What is left to pay interest with; when it is empty the price stops rising. The balance of the
+    /// token is totalAssets() + reserve() + whatever arrived outside this accounting.
+    function reserve() public view returns (uint256) {
+        return _reserve - _pending();
+    }
+
     /// @notice Anyone may add to the reserve. It does not move the price.
     function fundReserve(uint256 assets) external {
         _accrue(); // first, so that the time the reserve was empty is not paid for after the top-up
         IERC20(asset()).safeTransferFrom(msg.sender, address(this), assets);
-        reserve += assets;
+        _reserve += assets;
         emit ReserveFunded(msg.sender, assets);
     }
 
     /// @notice Sends assets that arrived outside this accounting to the burn address.
     function skim() external {
-        uint256 stray = IERC20(asset()).balanceOf(address(this)) - _managed - reserve;
+        uint256 stray = IERC20(asset()).balanceOf(address(this)) - _managed - _reserve;
         if (stray == 0) revert NothingToSkim();
         IERC20(asset()).safeTransfer(BURN, stray);
         emit Skimmed(stray);
@@ -71,16 +79,16 @@ contract MockYieldVault is ERC4626 {
     }
 
     function _pending() private view returns (uint256) {
-        return Math.min(_due() / (WAD * YEAR), reserve);
+        return Math.min(_due() / (WAD * YEAR), _reserve);
     }
 
     function _accrue() private {
         uint256 due = _due();
-        uint256 interest = Math.min(due / (WAD * YEAR), reserve);
+        uint256 interest = Math.min(due / (WAD * YEAR), _reserve);
         // An empty reserve pays nothing for the past, so no fraction is kept for a later top-up.
-        _carry = interest == reserve ? 0 : due % (WAD * YEAR);
+        _carry = interest == _reserve ? 0 : due % (WAD * YEAR);
         lastAccrualAt = block.timestamp; // also when the interest is 0: the time must not be paid for twice
-        reserve -= interest;
+        _reserve -= interest;
         _managed += interest;
     }
 

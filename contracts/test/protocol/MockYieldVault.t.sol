@@ -235,6 +235,22 @@ contract MockYieldVaultTest {
         eq(v.balanceOf(BURN), 3 * SHARE);
     }
 
+    function test_theConstructorEmitsTheReserveFundingSoTheEventsAddUp() public {
+        usdc.mint(address(this), 7 * USDC);
+        _approveNext(7 * USDC);
+        vm.expectEmit(true, false, false, true);
+        emit ReserveFunded(address(this), 4 * USDC);
+        new MockYieldVault(usdc, RATE, 3 * USDC, 4 * USDC);
+    }
+
+    function test_theReserveAndTheTotalAssetsAddUpToTheBalanceBeforeAnyoneBooks() public {
+        _deposit(vault, alice, 5_000 * USDC); // 5,001 managed
+        _warp(200 days); // 4% of 5,001 for 200 days is about 109.6: more than the 100 in the reserve
+        eq(vault.totalAssets(), 5_101 * USDC);
+        eq(vault.reserve(), 0); // nothing is booked yet, and the 100 is already paid out
+        eq(vault.totalAssets() + vault.reserve(), usdc.balanceOf(address(vault)));
+    }
+
     function test_theReserveFundingEmitsAndDoesNotMoveThePrice() public {
         _deposit(vault, alice, 5_000 * USDC);
         _warp(10 days);
@@ -405,7 +421,7 @@ contract MockYieldVaultTest {
         uint256 balance = usdc.balanceOf(address(v));
         // The balance covers the assets and what is left of the reserve, and nothing else is in it but strays.
         require(int256(balance) == int256(total) + int256(left) + int256(g.stray), "balance");
-        require(v.reserve() >= left && v.reserve() <= g.reserveIn, "the reserve does not match what is left");
+        eq(v.reserve(), left);
 
         uint256 claims = v.convertToAssets(v.balanceOf(BURN));
         for (uint256 i; i < 2; ++i) {
