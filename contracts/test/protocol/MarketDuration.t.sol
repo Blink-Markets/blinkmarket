@@ -3,6 +3,7 @@ pragma solidity 0.8.30;
 
 import {ProtocolScenario} from "./Lifecycle.t.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
+import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
 import {IBlinkMarkets} from "../../src/protocol/interfaces/IBlinkMarkets.sol";
 import {IBlinkResolution} from "../../src/protocol/interfaces/IBlinkResolution.sol";
 import {Role, MarketState, Outcome} from "../../src/protocol/BlinkTypes.sol";
@@ -184,23 +185,50 @@ contract MarketDurationTest is ProtocolScenario {
         vm.prank(creator); registry.requestRoleExit(Role.CREATOR);
     }
 
-    // With slack, the same ruling through finalizeTimeout shifts the schedule and then ends the market INVALID, with
-    // the credit loss any INVALID market carries.
-    function test_timeoutOnARejectedCreationChallengeWithSlackShiftsThenEndsInvalid() public {
-        uint64 now_ = token.clock();
-        vm.prank(creator);
-        uint256 id = markets.createMarket(IBlinkMarkets.CreateArgs(templateId, keccak256("timeout-slack"), "x://", false,
-            now_ + 3 hours, now_ + 4 hours, now_ + 2 days, 100));
+    // With slack, the same ruling through finalizeTimeout gives the market its trading time back, exactly as
+    // finalizeDispute would: the market is open on the shifted schedule, the creator keeps the credit of the win, and
+    // the normal flow ends the market.
+    function test_timeoutOnARejectedCreationChallengeWithSlackReopensTheMarket() public {
+        uint256 id = _createShort();
         uint256 dispute = _challengeRejected(id);
         uint256 creditBefore = registry.creditOf(creator, Role.CREATOR);
+        IBlinkMarkets.Market memory before_ = markets.getMarket(id);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
-        require(r.appealEnd < markets.getMarket(id).hardDeadline, "ruling before the deadline");
-        vm.warp(markets.getMarket(id).hardDeadline);
+        require(r.appealEnd < before_.hardDeadline, "ruling before the deadline");
+        vm.warp(before_.hardDeadline);
+        uint64 lost = before_.hardDeadline - before_.openAt;
         resolution.finalizeTimeout(id);
         IBlinkMarkets.Market memory m = markets.getMarket(id);
-        eq(uint256(m.state), uint256(MarketState.FINAL));
-        eq(uint256(m.finalOutcome), uint256(Outcome.INVALID));
-        require(registry.creditOf(creator, Role.CREATOR) <= creditBefore, "no credit gained");
+        eq(uint256(m.state), uint256(MarketState.OPEN));
+        eq(m.openAt, block.timestamp);
+        eq(m.closeAt, before_.closeAt + lost);
+        eq(m.proposalDeadline, before_.proposalDeadline + lost);
+        eq(m.hardDeadline, before_.hardDeadline + lost);
+        eq(m.creationBond, before_.creationBond);
+        eq(markets.openPayoutTotal(), 100e6); // the market still holds its capacity
+        // The win's gain, maxPayout / creditUnitMicros, and no INVALID loss on top.
+        eq(registry.creditOf(creator, Role.CREATOR), creditBefore + uint256(100) * 1e6 / p.creditUnitMicros);
+        (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
+        require(d.settled && !d.timedOut, "the dispute ended on its ruling");
+        // The timeout waits for the shifted hard deadline, and a proposal decides the market before it.
+        vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
+        resolution.finalizeTimeout(id);
+        _unchallenged(id);
+        eq(uint256(markets.getMarket(id).state), uint256(MarketState.FINAL));
+        eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.YES));
+    }
+
+    // A market reopened that way and then abandoned still ends: at the shifted hard deadline it times out INVALID.
+    function test_aMarketReopenedByATimeoutTimesOutAtItsShiftedDeadline() public {
+        uint256 id = _createShort();
+        _challengeRejected(id);
+        vm.warp(markets.getMarket(id).hardDeadline);
+        resolution.finalizeTimeout(id);
+        vm.warp(markets.getMarket(id).hardDeadline);
+        resolution.finalizeTimeout(id);
+        eq(uint256(markets.getMarket(id).state), uint256(MarketState.FINAL));
+        eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.INVALID));
+        eq(markets.openPayoutTotal(), 0);
     }
 
     function test_openRefusedFromHardDeadline() public {

@@ -136,13 +136,19 @@ contract KeeperRewardTest is ProtocolScenario {
         eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
     }
 
-    function test_timeoutAfterARejectedCreationChallengeEndsInvalidAndPaysTheKeeperOnce() public {
+    function test_timeoutThatReopensAMarketKeepsTheEscrowForTheCallThatEndsIt() public {
         uint256 marketsBefore = busd.balanceOf(address(markets));
         uint256 id = _create(100);
+        uint256 bond = markets.getMarket(id).creationBond;
         vm.prank(challenger); uint256 dispute = resolution.challengeCreation(id, 1, EVIDENCE);
         _round(dispute, 0, 0);
         vm.warp(markets.getMarket(id).hardDeadline);
         uint256 keeperBefore = busd.balanceOf(keeper);
+        vm.prank(keeper); resolution.finalizeTimeout(id);
+        eq(uint256(markets.getMarket(id).state), uint256(MarketState.OPEN));
+        eq(busd.balanceOf(keeper), keeperBefore); // reopening ends nothing
+        eq(busd.balanceOf(address(markets)), marketsBefore + bond + REWARD);
+        vm.warp(markets.getMarket(id).hardDeadline);
         vm.expectEmit(true, true, false, true);
         emit KeeperRewarded(id, keeper, REWARD);
         vm.prank(keeper); resolution.finalizeTimeout(id);
