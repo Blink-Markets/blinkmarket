@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import {
   decodeFunctionResult,
   encodeFunctionResult,
+  numberToHex,
+  pad,
   type Abi,
   type AbiFunction,
   type PublicClient,
@@ -13,7 +15,7 @@ import {
   presets,
   type ProtocolDeployment,
 } from "../packages/schemas/src/index.ts";
-import { verifyProtocolDeployment } from "../packages/adapters/src/deployment-verifier.ts";
+import { expectedImmutables, verifyProtocolDeployment } from "../packages/adapters/src/deployment-verifier.ts";
 import { protocolAbi } from "../packages/adapters/src/protocol-abi.ts";
 import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.ts";
 import {
@@ -161,4 +163,35 @@ test("a manifest that names the unit creditUnit does not verify against a regist
   assert.equal(result?.ok, false);
   assert.match(result?.detail ?? "", /creditUnitMicros/);
   assert.match(result?.detail ?? "", /creditUnit(?!Micros)/);
+});
+
+test("the verifier expects the collateral address and BlinkMarkets.UNIT of the deployment's collateral", () => {
+  const frozen = p2Alpha1();
+  const word = (value: bigint) => numberToHex(value, { size: 32 });
+  const immutablesOf = (manifest: ProtocolDeployment) => ({
+    markets: expectedImmutables("BlinkMarkets", manifest.generation.markets, manifest),
+    registry: expectedImmutables("BlinkRegistry", manifest.generation.registry, manifest),
+    resolution: expectedImmutables("BlinkResolution", manifest.generation.resolution, manifest),
+  });
+  const bUsd = immutablesOf(frozen);
+  assert.equal(bUsd.markets["BlinkMarkets.UNIT"], word(10n ** 6n));
+  assert.equal(bUsd.markets["BlinkMarkets.collateral"], pad(frozen.shared.busd.toLowerCase() as `0x${string}`));
+  const vault = "0x" + "5a".repeat(20);
+  const shares: ProtocolDeployment = {
+    ...frozen,
+    collateral: { vault, asset: frozen.shared.busd, decimals: 18, rateWad: "40000000000000000" },
+  };
+  const inShares = immutablesOf(shares);
+  assert.equal(inShares.markets["BlinkMarkets.UNIT"], word(10n ** 18n));
+  for (const [what, value] of [
+    [inShares.markets["BlinkMarkets.collateral"], "markets"],
+    [inShares.registry["BlinkRegistry.collateral"], "registry"],
+    [inShares.resolution["BlinkResolution.collateral"], "resolution"],
+  ] as const)
+    assert.equal(what, pad(vault as `0x${string}`), value);
+  // The faucet keeps minting the asset, not the shares.
+  assert.equal(
+    expectedImmutables("BlinkFaucet", frozen.shared.faucet, shares)["BlinkFaucet.busd"],
+    pad(frozen.shared.busd.toLowerCase() as `0x${string}`),
+  );
 });

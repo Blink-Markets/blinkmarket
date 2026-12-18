@@ -1,3 +1,4 @@
+import { collateralOf } from "@blink/schemas";
 import type {
   ProtocolAccount,
   ProtocolMarket,
@@ -312,8 +313,9 @@ async function advance(
 export function postgresProtocolIndexStore(pool: Pool): ChainIndexStore {
   const uow = createUnitOfWork(pool);
   return {
-    async protocolParams(deploymentId) {
-      return (await loadProtocolDeployment(pool, deploymentId)).params;
+    async protocolRules(deploymentId) {
+      const deployment = await loadProtocolDeployment(pool, deploymentId);
+      return { params: deployment.params, unit: collateralOf(deployment).unit };
     },
     async loadCursor(deploymentId) {
       return readCursor(pool, deploymentId);

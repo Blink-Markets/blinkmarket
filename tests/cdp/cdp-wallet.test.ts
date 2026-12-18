@@ -21,7 +21,7 @@ import {
   type LocalAccount,
 } from "viem";
 import { toAccount } from "viem/accounts";
-import { ROLE, agentAbi, createBlinkClient } from "../../packages/client/src/index.ts";
+import { ROLE, agentAbi, collateralOf, createBlinkClient } from "../../packages/client/src/index.ts";
 import type { AgentContext, RoleName } from "../../examples/agents/src/lib/env.ts";
 import { createLogger } from "../../examples/agents/src/lib/log.ts";
 import { runAgent, type RoleTick } from "../../examples/agents/src/lib/loop.ts";
@@ -91,6 +91,7 @@ async function startAgent(
   const client = createBlinkClient(platform.apiUrl);
   const data = await loadState(stateDir);
   const lines: Line[] = [];
+  const { deployment } = await client.getDeployment();
   const ctx: AgentContext = {
     name: who.name,
     roles: who.roles,
@@ -99,10 +100,12 @@ async function startAgent(
     publicClient: createPublicClient({ chain, transport, pollingInterval: 100, cacheTime: 0 }),
     walletClient: createWalletClient({ account: who.account, chain, transport }),
     account: who.account,
-    deployment: (await client.getDeployment()).deployment,
+    deployment,
     model: fixtureModel(world, who.name),
     fetcher: fixtureFetcher(world),
     heartbeatSeconds: 336 * 3600,
+    // One whole unit of the deployment's collateral, the default of the reference agents.
+    jurorMinClaim: collateralOf(deployment).unit,
     stateDir,
     state: { data, save: () => saveState(stateDir, data) },
     log: createLogger(who.name, [], (line) => lines.push(JSON.parse(line) as Line)),

@@ -10,6 +10,7 @@ import {
 } from "viem";
 import {
   CHAIN_ID,
+  collateralOf,
   quoteTypes,
   type ProtocolDeployment,
   type ProtocolMarket,
@@ -52,8 +53,14 @@ const lower = (value: string) => value.toLowerCase();
 export type QuoteVerificationContext = {
   /** The node the taker trusts (chain 84532). Reads the maker's code and checks the signature. */
   publicClient: Pick<PublicClient, "getCode" | "verifyTypedData">;
-  /** The generation the taker trusts: from `getDeployment()`, never from the quote itself. */
-  deployment: Pick<ProtocolDeployment, "chainId" | "generation">;
+  /**
+   * The generation the taker trusts: from `getDeployment()`, never from the quote itself. Its
+   * collateral decides the unit the costs are counted in.
+   */
+  deployment: Pick<
+    ProtocolDeployment,
+    "chainId" | "generation" | "shared" | "collateral"
+  >;
   /** The market as the indexer reports it; the quote must name its spec hash and end before it closes. */
   market: Pick<ProtocolMarket, "marketId" | "specHash" | "closeAt">;
   /** What the taker asked for, and its own address, the only account the quote may name. */
@@ -81,9 +88,14 @@ export type VerifiedQuote = {
   maxCost: bigint;
 };
 
-/** takerCost = quantity x priceBps x 100 micro-bUSD. */
-export const takerCostOf = (quote: Pick<QuoteFields, "quantity" | "priceBps">) =>
-  BigInt(quote.quantity) * BigInt(quote.priceBps) * 100n;
+/**
+ * takerCost = quantity x priceBps x (unit / 10,000) base units, as fillQuote charges it. `unit` is the
+ * base units of one whole collateral token, `collateralOf(deployment).unit`; there is no default.
+ */
+export const takerCostOf = (
+  quote: Pick<QuoteFields, "quantity" | "priceBps">,
+  unit: bigint,
+) => BigInt(quote.quantity) * BigInt(quote.priceBps) * (unit / 10_000n);
 /** The fee is charged on top of the taker cost, rounded down, as fillQuote does. */
 export const feeOf = (takerCost: bigint, feeBps: number) =>
   (takerCost * BigInt(feeBps)) / 10_000n;
@@ -92,8 +104,9 @@ export const feeOf = (takerCost: bigint, feeBps: number) =>
 export function approvalFor(
   quote: Pick<QuoteFields, "quantity" | "priceBps">,
   feeBps: number,
+  unit: bigint,
 ): bigint {
-  const takerCost = takerCostOf(quote);
+  const takerCost = takerCostOf(quote, unit);
   return takerCost + feeOf(takerCost, feeBps);
 }
 
@@ -201,7 +214,7 @@ export async function verifySignedQuote(
   });
   if (!valid) return fail("SIGNATURE_INVALID");
 
-  const takerCost = takerCostOf(quote);
+  const takerCost = takerCostOf(quote, collateralOf(deployment).unit);
   const fee = feeOf(takerCost, ctx.feeBps);
   return {
     digest: hashTypedData(typed),

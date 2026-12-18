@@ -20,13 +20,13 @@ import { fakeProtocolReader } from "./helpers/protocol-reader.js";
 import { testAccounts } from "./helpers/protocol-fixture.js";
 import { hash, seedProtocolDeployment } from "./helpers/protocol-index.js";
 import { fakeSignatureVerifier } from "./helpers/signature-verifier.js";
+import { UNIT_18, UNIT_6 } from "./helpers/units.ts";
 
 const NOW = 1_000_000;
 const CLOSE_AT = NOW + 600;
 const MARKETS = "0x" + "11".repeat(20);
 const SPEC_HASH = hash(77);
 const WALLET_MAKER = "0x00000000000000000000000000000000000c0de1";
-const E6 = 1_000_000n;
 const ERC6492_MAGIC = "6492".repeat(16);
 
 const roleHolder = (address: string, roles: RoleName[]): ProtocolAccount => ({
@@ -68,7 +68,7 @@ const market = (patch: Partial<ProtocolMarket> = {}): ProtocolMarket => ({
   ...patch,
 });
 
-async function fixture() {
+async function fixture(unit: bigint = UNIT_6) {
   const t = await createTestDatabase();
   const { taker, taker2, maker, proposer, trader } = testAccounts;
   const keyed = async (name: string, address: string, scopes = ["rfq:write"]) => {
@@ -128,7 +128,7 @@ async function fixture() {
         ),
         reader,
         verifier: slowVerifier,
-        deployment: { markets: MARKETS, maxFillShares: 100 },
+        deployment: { markets: MARKETS, maxFillShares: 100, unit },
         now: () => clock,
       }),
     ],
@@ -521,26 +521,31 @@ test("a consumed or cancelled digest is refused", async () => {
   }
 });
 
-test("insufficient maker free balance rejected", async () => {
-  const f = await fixture();
-  try {
-    const { rfqId } = await f.openRfq();
-    // 10 shares at 6000 bps: the maker covers 10 x 1e6 - 6e6 = 4e6.
-    const need = 10n * E6 - 10n * 6000n * 100n;
-    const free = (micros: bigint) =>
-      f.reader.set({
-        makers: [{ address: maker.address.toLowerCase(), freeMicros: micros.toString(), epoch: "0" }],
-      });
-    free(need - 1n);
-    const short = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker);
-    assert.deepEqual([short.statusCode, short.json().code], [409, "INSUFFICIENT_MAKER_BALANCE"]);
-    await nothingStored(f);
-    free(need);
-    assert.equal((await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker)).statusCode, 201);
-  } finally {
-    await f.close();
-  }
-});
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`insufficient maker free balance rejected, with ${label}`, async () => {
+    const f = await fixture(unit);
+    try {
+      const { rfqId } = await f.openRfq();
+      // 10 shares at 6000 bps: the maker covers 10 units less the taker's 6 units.
+      const need = 10n * unit - 10n * 6000n * (unit / 10_000n);
+      assert.equal(need, 4n * unit);
+      const free = (base: bigint) =>
+        f.reader.set({
+          makers: [{ address: maker.address.toLowerCase(), freeMicros: base.toString(), epoch: "0" }],
+        });
+      free(need - 1n);
+      const short = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker);
+      assert.deepEqual([short.statusCode, short.json().code], [409, "INSUFFICIENT_MAKER_BALANCE"]);
+      await nothingStored(f);
+      free(need);
+      assert.equal((await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker)).statusCode, 201);
+    } finally {
+      await f.close();
+    }
+  });
 
 test("lifetime over 60s rejected", async () => {
   const f = await fixture();

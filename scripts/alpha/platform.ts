@@ -57,7 +57,7 @@ import {
   startChainIndexer,
 } from "../../packages/application/src/index.ts";
 import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
-import { presets, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
+import { collateralOf, presets, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
 import { startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
 import { createTestDatabase } from "../../tests/helpers/database.ts";
 
@@ -636,7 +636,11 @@ async function startPglitePlatform(
           identity,
           reader,
           verifier,
-          deployment: { markets: deployment.generation.markets, maxFillShares: deployment.params.maxFillShares },
+          deployment: {
+            markets: deployment.generation.markets,
+            maxFillShares: deployment.params.maxFillShares,
+            unit: collateralOf(deployment).unit,
+          },
         }),
         createTxTrackingService({
           store: postgresTxTrackingStore(pool),

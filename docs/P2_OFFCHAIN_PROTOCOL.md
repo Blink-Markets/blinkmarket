@@ -79,7 +79,7 @@ The relay stores and returns maker-signed quote fields and signature bytes uncha
 - Every refusal happens before anything is stored. Writes answer `503 INDEX_STALE` while the index lags more than 30 seconds.
 - Quotes go only to the RFQ's taker, cheapest first. The relay may refuse to relay (censorship); it cannot forge or modify a quote.
 - ERC-6492 wrappers and high-s signatures are refused for quotes, because `BlinkMarkets.fillQuote` rejects them: a wrapped quote could never fill.
-- `@blink/client` `verifySignedQuote` is how the taker checks a quote itself. `approvalFor(quote, feeBps)` gives the fee-inclusive allowance.
+- `@blink/client` `verifySignedQuote` is how the taker checks a quote itself. `approvalFor(quote, feeBps, unit)` gives the fee-inclusive allowance, with `unit` from `collateralOf(deployment)` (1,000,000 for a deployment without a `collateral` field).
 - `POST /v1/transactions` and `GET /v1/transactions/:txHash` track a transaction for the protocol generation: the sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor. Statuses are UNKNOWN, INCLUDED, FINALIZED, REVERTED and REORGED.
 
 ### Maker-stats decision
@@ -144,7 +144,7 @@ The index is stale when the indexed block's timestamp trails the chain head by m
 ## Deploy tooling
 
 - `pnpm contracts:deploy -- --params alpha|base-sepolia --treasury <address> --deployment-id <id> [--shared-from] [--previous-registry] [--deployer] [--out] [--allow-dirty] [--allow-shared-treasury] [--broadcast]` plans eight transactions (the four shared contracts, then registry, jurors, markets, resolution, each with its predicted CREATE address and nonce). The default is a dry run that needs `--deployer` and no key; the key is read only under `--broadcast`. Chain 8453 is refused (`MAINNET_REFUSED`). On every chain it refuses a deployer that is also the treasury (`SHARED_DEPLOYER_TREASURY`, compared case-insensitively, before anything is planned or sent); `--allow-shared-treasury` is the only override. It writes a manifest v2 after verifying it.
-- `pnpm manifest:validate`, `pnpm manifest:verify` and `pnpm deployment:register` handle manifest v2 (`parseProtocolDeployment`; the v0.1 `alpha-2` manifest answers `HISTORICAL_V1_MANIFEST`). Verification checks the ABI and runtime hashes, immutables, params, cross-links, minters and governor settings at one head block. Registration writes the immutable `markets.protocol_deployments` row.
+- `pnpm manifest:validate`, `pnpm manifest:verify` and `pnpm deployment:register` handle manifest v2 (`parseProtocolDeployment`; the v0.1 `alpha-2` manifest answers `HISTORICAL_V1_MANIFEST`). A manifest may carry a `collateral` object (`vault`, `asset`, `decimals`, `rateWad`) when the generation counts in a vault's shares; without it the collateral is the 6-decimal bUSD at `shared.busd`, and `collateralOf(manifest)` gives the collateral address, its decimals and the unit (the base units of one whole token) that the reducer, the relay, the SDK and the agents count in. Verification checks the ABI and runtime hashes, immutables, params, cross-links, minters and governor settings at one head block. Registration writes the immutable `markets.protocol_deployments` row.
 - A new generation can reuse the shared contracts (`--shared-from`) and imports the previous registry read-only (`--previous-registry`).
 - The operator tool is not a running process. No platform process holds a deployer or role key.
 

@@ -91,6 +91,7 @@ export interface ProtocolProjection {
   /** By market id; present once FeesDistributed was folded. */
   fees: Map<string, FeeBreakdown>;
 }
+const BPS = 10_000n;
 export const emptyProtocolProjection = (): ProtocolProjection => ({
   accounts: new Map(),
   templates: new Map(),
@@ -109,7 +110,10 @@ export const emptyProtocolProjection = (): ProtocolProjection => ({
   rewardPool: new Map(),
   fees: new Map(),
 });
-/** What the fold needs from the generation Params; a bare number overrides only the credit half-life. */
+/**
+ * What the fold needs from the generation Params. A bare number is a credit half-life on top of the
+ * baseSepolia preset: only for a fold that reads nothing but credit. The unit is a separate required argument.
+ */
 export type ProtocolRules = number | ProtocolParams;
 const rulesOf = (rules: ProtocolRules): ProtocolParams =>
   typeof rules === "number"
@@ -224,6 +228,7 @@ function apply(
   p: ProtocolProjection,
   e: ProtocolEvent,
   rules: ProtocolParams,
+  unit: bigint,
 ): void {
   const halfLife = rules.creditHalfLife;
   if (recordOnlyEvents[e.contract]?.includes(e.name)) return;
@@ -399,14 +404,14 @@ function apply(
         q === 0n ||
         price === 0n ||
         price >= 10000n ||
-        tc !== q * price * 100n ||
-        tc + mc !== q * 1000000n ||
+        tc !== q * price * (unit / BPS) ||
+        tc + mc !== q * unit ||
         BigInt(m.mintedPairs) + q > BigInt(m.maxPairs)
       )
         fail(e, "inconsistent fill");
       mm.freeMicros = add(mm.freeMicros, -mc, e);
       m.mintedPairs = add(m.mintedPairs, q, e);
-      m.escrowMicros = add(m.escrowMicros, q * 1000000n, e);
+      m.escrowMicros = add(m.escrowMicros, q * unit, e);
       m.feePoolMicros = add(m.feePoolMicros, fee, e);
       const bought = position(p, m.marketId, taker),
         sold = position(p, m.marketId, mm.address);
@@ -474,10 +479,10 @@ function apply(
         fail(e, "position mismatch");
       const expected =
         m.finalOutcome === "YES"
-          ? yes * 1000000n
+          ? yes * unit
           : m.finalOutcome === "NO"
-            ? no * 1000000n
-            : (yes + no) * 500000n;
+            ? no * unit
+            : (yes + no) * (unit / 2n);
       if (payout !== expected) fail(e, "payout mismatch");
       m.escrowMicros = add(m.escrowMicros, -payout, e);
       v!.yesShares = "0";
@@ -489,14 +494,18 @@ function apply(
       fail(e, "unhandled event");
   }
 }
-/** Pure single-event fold: callers keep their input even when validation fails. */
+/**
+ * Pure single-event fold: callers keep their input even when validation fails. `unit` is the base
+ * units of one whole collateral token of the deployment (`collateralOf(deployment).unit`); there is no default.
+ */
 export function applyProtocolEvent(
   p: ProtocolProjection,
   e: ProtocolEvent,
-  rules: ProtocolRules = presets.baseSepolia,
+  rules: ProtocolRules,
+  unit: bigint,
 ): ProtocolProjection {
   const next = structuredClone(p);
-  apply(next, e, rulesOf(rules));
+  apply(next, e, rulesOf(rules), unit);
   return next;
 }
 export const compareEvents = (a: ProtocolEvent, b: ProtocolEvent) =>
@@ -507,11 +516,12 @@ export const compareEvents = (a: ProtocolEvent, b: ProtocolEvent) =>
       : a.logIndex - b.logIndex;
 export function foldProtocolEvents(
   events: readonly ProtocolEvent[],
-  rules: ProtocolRules = presets.baseSepolia,
+  rules: ProtocolRules,
+  unit: bigint,
 ): ProtocolProjection {
   const p = emptyProtocolProjection(),
     resolved = rulesOf(rules);
-  for (const e of [...events].sort(compareEvents)) apply(p, e, resolved);
+  for (const e of [...events].sort(compareEvents)) apply(p, e, resolved, unit);
   return p;
 }
 export type ProjectionChanges = {

@@ -1,4 +1,5 @@
 import {
+  collateralOf,
   parseMarketSpec,
   RoleName,
   type ProtocolDeployment,
@@ -50,14 +51,15 @@ async function handleTransaction(deps: TransactionDeps, req: ServiceRequest) {
 }
 // --- end of the tracked-transaction group ---
 
-const payout = (m: ProtocolMarket, yes: bigint, no: bigint) =>
+// BlinkMarkets.redeem: a winning share pays one unit of the deployment's collateral, an INVALID one half.
+const payout = (m: ProtocolMarket, yes: bigint, no: bigint, unit: bigint) =>
   m.state !== "FINAL"
     ? null
     : (m.finalOutcome === "YES"
-        ? yes * 1_000_000n
+        ? yes * unit
         : m.finalOutcome === "NO"
-          ? no * 1_000_000n
-          : (yes + no) * 500_000n
+          ? no * unit
+          : (yes + no) * (unit / 2n)
       ).toString();
 
 export function createMarketReadService(
@@ -196,6 +198,7 @@ export function createMarketReadService(
       }
       case "/v1/accounts/:address/positions": {
         const { items, next } = await reader.positions(address!, page(req));
+        const { unit } = collateralOf(await found(deps.deployment()));
         return {
           items: await Promise.all(
             items.map(async (p) => {
@@ -204,7 +207,7 @@ export function createMarketReadService(
                 ...p,
                 marketState: market.state,
                 finalOutcome: market.finalOutcome,
-                payoutMicros: payout(market, BigInt(p.yesShares), BigInt(p.noShares)),
+                payoutMicros: payout(market, BigInt(p.yesShares), BigInt(p.noShares), unit),
               };
             }),
           ),

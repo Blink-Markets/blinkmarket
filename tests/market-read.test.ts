@@ -5,6 +5,7 @@ import { createMarketReadService } from "../packages/application/src/market-read
 import {
   apiContracts,
   presets,
+  type ProtocolDeployment,
   type ProtocolMarket,
   type ProtocolVote,
 } from "../packages/schemas/src/index.js";
@@ -13,6 +14,7 @@ import { fakeProtocolReader } from "./helpers/protocol-reader.js";
 import { readerContractState } from "./helpers/protocol-reader-contract.js";
 import { address, hash, protocolManifest, readMarket } from "./helpers/protocol-index.js";
 import { fixture } from "./helpers/market-read.js";
+import { UNIT_18, UNIT_6 } from "./helpers/units.ts";
 
 const encode = (value: unknown) =>
   new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value));
@@ -45,13 +47,17 @@ function content(): Pick<ContentStore, "get"> {
 const markets = () =>
   [1, 2, 3, 4, 5].map((id) => readMarket(id, { state: id === 5 ? "FINAL" : "OPEN" })) as ProtocolMarket[];
 
-function api(reader: ProtocolReader, options: Parameters<typeof buildApi>[0] = {}) {
+function api(
+  reader: ProtocolReader,
+  options: Parameters<typeof buildApi>[0] = {},
+  manifest: ProtocolDeployment = protocolManifest(),
+) {
   return buildApi({
     services: [
       createMarketReadService({
         reader,
         content: content(),
-        deployment: async () => protocolManifest(),
+        deployment: async () => manifest,
         now: () => NOW,
         store: {
           async transaction() {
@@ -284,6 +290,52 @@ test("account and position read models decay credit and compute payouts at reque
     await app.close();
   }
 });
+
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`a final position pays out in the unit of the deployment, with ${label}`, async () => {
+    const manifest: ProtocolDeployment =
+      unit === UNIT_6
+        ? protocolManifest()
+        : {
+            ...protocolManifest(),
+            collateral: { vault: address(30), asset: address(4), decimals: 18, rateWad: "0" },
+          };
+    const outcomes = ["YES", "NO", "INVALID"] as const;
+    const reader = fakeProtocolReader({
+      ...seeded(),
+      markets: outcomes.map((finalOutcome, i) =>
+        readMarket(i + 1, { state: "FINAL", finalOutcome }),
+      ) as ProtocolMarket[],
+      positions: outcomes.map((_, i) => ({
+        marketId: String(i + 1),
+        account: address(1),
+        yesShares: "5",
+        noShares: "2",
+        takerBoughtShares: "0",
+        redeemedPayoutMicros: "0",
+      })),
+    });
+    const app = api(reader, {}, manifest);
+    try {
+      const positions = parse(
+        "/v1/accounts/:address/positions",
+        (await app.inject(`/v1/accounts/${address(1)}/positions`)).json(),
+      );
+      assert.deepEqual(
+        positions.items.map((p: any) => [p.finalOutcome, p.payoutMicros]),
+        [
+          ["YES", String(5n * unit)],
+          ["NO", String(2n * unit)],
+          ["INVALID", String((7n * unit) / 2n)],
+        ],
+      );
+    } finally {
+      await app.close();
+    }
+  });
 
 test("public GET rate limit covers every read route", async () => {
   const app = api(fakeProtocolReader(seeded()), {

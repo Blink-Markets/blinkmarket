@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Address, DeploymentId, Hash } from "./core.ts";
+import { Address, DeploymentId, Hash, PositiveUint256, Uint256 } from "./core.ts";
 import { GovernorSettings, ProtocolParams } from "./protocol-params.ts";
 
 // Manifest v2: shared contracts plus one generation of the P1 protocol. The v0.1 manifest
@@ -12,6 +12,16 @@ const ContractRecord = z.strictObject({
   runtimeHash: Hash,
   deployTx: Hash,
   block: z.number().int().min(0),
+});
+
+// The collateral of a generation that counts in a vault's shares: the vault, the token inside it, the
+// shares' decimals and the vault's yearly interest (a wad, 10^18 = 100%). A manifest without it counts in
+// the 6-decimal bUSD at `shared.busd`. BlinkMarkets refuses a collateral with fewer than 4 or more than 18 decimals.
+const Collateral = z.strictObject({
+  vault: NonZeroAddress,
+  asset: NonZeroAddress,
+  decimals: z.number().int().min(4).max(18),
+  rateWad: Uint256,
 });
 
 export const ProtocolDeployment = z
@@ -39,7 +49,9 @@ export const ProtocolDeployment = z
     }),
     params: ProtocolParams,
     governor: GovernorSettings,
-    tokenPriceMicros: z.number().int().positive(),
+    collateral: Collateral.optional(),
+    // A JSON number up to 2^53; a decimal string above it (10^18 does not fit a number).
+    tokenPriceMicros: z.union([z.number().int().positive(), PositiveUint256]),
     contracts: z.record(z.string().min(1), ContractRecord),
     startBlock: z.number().int().min(0),
     releaseCommit: z.string().regex(/^[0-9a-f]{40}$/),
@@ -47,6 +59,7 @@ export const ProtocolDeployment = z
   .superRefine((m, ctx) => {
     const slots = [
       ...Object.values(m.shared),
+      ...(m.collateral ? [m.collateral.vault] : []),
       m.generation.registry,
       m.generation.jurors,
       m.generation.markets,
@@ -69,6 +82,33 @@ export const ProtocolDeployment = z
       });
   });
 export type ProtocolDeployment = z.infer<typeof ProtocolDeployment>;
+
+/** What the deployment counts in: its address, decimals, and `unit`, the base units of one whole collateral token. */
+export type CollateralInfo = {
+  address: string;
+  decimals: number;
+  unit: bigint;
+  /** The token inside the vault; present only when the collateral is a vault's share. */
+  asset?: string;
+};
+
+/**
+ * The collateral of a deployment. A manifest without `collateral` is 6-decimal bUSD (every generation
+ * until the vault), so the answer for those never changes. No caller has a default unit: it comes from here.
+ */
+export function collateralOf(
+  deployment: Pick<ProtocolDeployment, "shared" | "collateral">,
+): CollateralInfo {
+  const { collateral } = deployment;
+  if (!collateral)
+    return { address: deployment.shared.busd, decimals: 6, unit: 10n ** 6n };
+  return {
+    address: collateral.vault,
+    asset: collateral.asset,
+    decimals: collateral.decimals,
+    unit: 10n ** BigInt(collateral.decimals),
+  };
+}
 
 export type ParsedProtocolDeployment =
   { ok: true; manifest: ProtocolDeployment } | { ok: false; reason: string };

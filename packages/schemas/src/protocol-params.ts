@@ -81,6 +81,12 @@ export const ProtocolParams = z
         code: "custom",
         message: "Params need exactly one of creditUnit and creditUnitMicros",
       });
+    if (p.creditUnitMicros !== undefined && p.keeperReward !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "creditUnitMicros is the p2-alpha-1 name and has no keeperReward: a current generation names its credit unit creditUnit",
+      });
     p.minResultChallengeWindow.forEach((min, cls) => {
       if (min > p.resultChallengeWindow[cls]!)
         ctx.addIssue({
@@ -90,6 +96,11 @@ export const ProtocolParams = z
     });
   });
 export type ProtocolParams = z.infer<typeof ProtocolParams>;
+
+/** The credit unit in collateral base units, whichever name the generation uses (the parse accepts exactly one). */
+export const creditUnitOf = (
+  params: Pick<ProtocolParams, "creditUnit" | "creditUnitMicros">,
+): bigint => BigInt((params.creditUnit ?? params.creditUnitMicros)!);
 
 // ProtocolBase.defaultParams() with REPLAY off: the Base Sepolia generation parameters.
 const baseSepolia: ProtocolParams = {

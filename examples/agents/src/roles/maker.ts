@@ -4,14 +4,15 @@
 // On shutdown `makerStop` raises the maker epoch, which voids every quote still out.
 import { randomBytes } from "node:crypto";
 import { type Hex } from "viem";
-import { BlinkApiError, agentAbi, quoteTypedData } from "@blink/client";
-import type { AgentContext } from "../lib/env.ts";
+import { BlinkApiError, agentAbi, collateralOf, quoteTypedData } from "@blink/client";
+import type { AgentContext, AgentDeployment } from "../lib/env.ts";
 import { confirmedHead, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import { send } from "../lib/session.ts";
 import { redeemFinal } from "./trader.ts";
 
-const WORKING_BALANCE_MICROS = 100_000_000n;
+/** The working balance, in whole units of the deployment's collateral. */
+const WORKING_BALANCE_UNITS = 100n;
 const HALF_SPREAD_BPS = 300;
 const QUOTE_LIFETIME_SECONDS = 30n;
 /** A quote with less than this left before the market closes is not worth posting. */
@@ -19,6 +20,10 @@ const MIN_LIFETIME_SECONDS = 10n;
 const DEPOSITED = "maker.deposited";
 /** The RFQs this process has dealt with: the relay holds one quote per maker per RFQ. */
 const answered = new WeakMap<AgentContext, Set<string>>();
+
+/** What the maker deposits: 100 whole units of the collateral, 100,000,000 base units on p2-alpha-1. */
+export const workingBalanceOf = (deployment: Pick<AgentDeployment, "shared" | "collateral">): bigint =>
+  WORKING_BALANCE_UNITS * collateralOf(deployment).unit;
 
 const actedOn = (ctx: AgentContext, action: string) => (ctx.state.data.acted[action] ??= []);
 const markets = (ctx: AgentContext) => ctx.deployment.generation.markets as Hex;
@@ -105,7 +110,7 @@ async function ensureDeposit(ctx: AgentContext): Promise<boolean> {
   const onChain = await depositOnChain(ctx, upTo);
   if (onChain === undefined) return false;
   if (onChain) {
-    deposited.push(WORKING_BALANCE_MICROS.toString());
+    deposited.push(workingBalanceOf(ctx.deployment).toString());
     await saveAttempt(ctx, undefined);
     ctx.log("deposit_reconciled", { attempted: attempt !== undefined });
     return true;
@@ -119,10 +124,10 @@ async function ensureDeposit(ctx: AgentContext): Promise<boolean> {
   if (!attempt) {
     // The approval is mined before the nonce is read, so it can never take the deposit's nonce.
     await send(ctx, "APPROVE_DEPOSIT", {
-      address: ctx.deployment.shared.busd as Hex,
+      address: collateralOf(ctx.deployment).address as Hex,
       abi: agentAbi.usd,
       functionName: "approve",
-      args: [markets(ctx), WORKING_BALANCE_MICROS],
+      args: [markets(ctx), workingBalanceOf(ctx.deployment)],
     });
     attempt = { nonce: await nonceAt(ctx, "pending") };
     await saveAttempt(ctx, attempt);
@@ -132,7 +137,7 @@ async function ensureDeposit(ctx: AgentContext): Promise<boolean> {
       address: markets(ctx),
       abi: agentAbi.markets,
       functionName: "depositMaker",
-      args: [WORKING_BALANCE_MICROS],
+      args: [workingBalanceOf(ctx.deployment)],
       nonce: attempt.nonce,
       // Fixed, so that no estimate is made: against the pool, a repeat would be simulated after the
       // deposit it repeats (the allowance already spent) and refused before it could be matched by nonce.
@@ -159,9 +164,9 @@ async function ensureDeposit(ctx: AgentContext): Promise<boolean> {
     await saveAttempt(ctx, undefined);
     throw new Error("DEPOSIT_FAILED");
   }
-  deposited.push(WORKING_BALANCE_MICROS.toString());
+  deposited.push(workingBalanceOf(ctx.deployment).toString());
   await saveAttempt(ctx, undefined);
-  ctx.log("deposited", { micros: WORKING_BALANCE_MICROS.toString(), ...(attempt.hash ? { txHash: attempt.hash } : {}) });
+  ctx.log("deposited", { micros: workingBalanceOf(ctx.deployment).toString(), ...(attempt.hash ? { txHash: attempt.hash } : {}) });
   return true;
 }
 
