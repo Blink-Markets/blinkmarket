@@ -301,6 +301,10 @@ test("rfq enforces scope, role and quantity", async () => {
       const res = await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), quantity });
       assert.equal(res.statusCode, 400, quantity);
     }
+    const noSide = await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), side: undefined });
+    assert.equal(noSide.json().details.issues[0].path, "body.side");
+    const noQuote = await f.call("POST", `/v1/rfqs/${crypto.randomUUID()}/quotes`, f.agents.maker, {});
+    assert.equal(noQuote.json().details.issues[0].path, "body.quote");
     assert.equal(
       (await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), quantity: "100" })).statusCode,
       201,

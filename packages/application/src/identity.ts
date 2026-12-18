@@ -33,6 +33,47 @@ export class IdentityError extends Error {
     this.retryAfterSeconds = options.retryAfterSeconds;
   }
 }
+/** What `safeParse` returns, as far as an INVALID_REQUEST answer needs it (no zod dependency here). */
+type ParseResult =
+  | { success: true }
+  | {
+      success: false;
+      error: {
+        issues: readonly {
+          path: readonly PropertyKey[];
+          message: string;
+        }[];
+      };
+    };
+export type InvalidRequestParts = Partial<
+  Record<"params" | "query" | "headers" | "body", ParseResult | undefined>
+>;
+const MAX_REPORTED_ISSUES = 10;
+const MAX_ISSUE_TEXT = 200;
+
+/**
+ * The 400 INVALID_REQUEST for a request that fails its schema, naming each place and reason in
+ * `details.issues`. Only the path and zod's message are copied: the message names the expected
+ * shape, the received type and unknown key names, never a submitted value (a body can hold a
+ * signature), so no other issue field is passed on.
+ */
+export function invalidRequest(parts: InvalidRequestParts): IdentityError {
+  const issues: { path: string; message: string }[] = [];
+  for (const part of ["params", "query", "headers", "body"] as const) {
+    const result = parts[part];
+    if (!result || result.success) continue;
+    for (const issue of result.error.issues) {
+      if (issues.length >= MAX_REPORTED_ISSUES) break;
+      issues.push({
+        path: [part, ...issue.path.map(String)]
+          .join(".")
+          .slice(0, MAX_ISSUE_TEXT),
+        message: String(issue.message).slice(0, MAX_ISSUE_TEXT),
+      });
+    }
+  }
+  return new IdentityError(400, "INVALID_REQUEST", { details: { issues } });
+}
 export const identityPaths = [
   "/v1/auth/wallet-challenges",
   "/v1/auth/wallet-verifications",
@@ -140,7 +181,7 @@ export function createIdentityService(
     clientIp: string,
   ): Promise<IdentityResponse> {
     const input = WalletChallengeRequest.safeParse(body);
-    if (!input.success) return fail(400, "INVALID_REQUEST");
+    if (!input.success) throw invalidRequest({ body: input });
     const address = input.data.address.toLowerCase();
     const keyId = input.data.keyId?.toLowerCase() ?? null;
     return store.run(async (tx) => {
@@ -227,7 +268,7 @@ export function createIdentityService(
     requestId: string,
   ): Promise<IdentityResponse> {
     const input = WalletVerificationRequest.safeParse(body);
-    if (!input.success) return fail(400, "INVALID_REQUEST");
+    if (!input.success) throw invalidRequest({ body: input });
     const wallet = proof!;
     // The signature check calls the chain, so no database transaction stays open across it. The
     // SQL functions re-check use and expiry under the challenge row lock. One attempt is spent

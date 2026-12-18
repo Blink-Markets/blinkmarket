@@ -5,7 +5,10 @@ import {
   createTokenBucket,
   createWindowLimiter,
 } from "../apps/api/src/rate-limit.js";
-import { IdentityError } from "../packages/application/src/identity.js";
+import {
+  IdentityError,
+  invalidRequest,
+} from "../packages/application/src/identity.js";
 import type { IdentityService } from "../packages/application/src/identity.js";
 import type {
   RouteService,
@@ -149,10 +152,10 @@ test("invalid params or query are rejected with 400 before the service runs", as
     assert.equal(badParam.json().code, "INVALID_REQUEST");
     assert.equal(badParam.json().retryable, false);
     assert.equal(typeof badParam.json().requestId, "string");
-    assert.equal(
-      (await app.inject("/v1/markets/1/forecast-windows?limit=0")).statusCode,
-      400,
-    );
+    assert.equal(badParam.json().details.issues[0].path, "params.id");
+    const badQuery = await app.inject("/v1/markets/1/forecast-windows?limit=0");
+    assert.equal(badQuery.statusCode, 400);
+    assert.equal(badQuery.json().details.issues[0].path, "query.limit");
     assert.equal(
       (await app.inject("/v1/markets/1/forecast-windows?extra=1")).statusCode,
       400,
@@ -193,6 +196,10 @@ test("POST needs a valid Idempotency-Key and passes the raw body through", async
         400,
         JSON.stringify(headers),
       );
+    assert.equal(
+      (await send({})).json().details.issues[0].path,
+      "headers.idempotency-key",
+    );
     assert.equal(calls.length, 0);
     const ok = await send(key, { not: "validated here" });
     assert.equal(ok.statusCode, 200);
@@ -726,4 +733,29 @@ test("PublicDeployment keeps the public manifest fields and rejects private ones
     PublicDeployment.safeParse({ ...publicView, chainId: 8453 }).success,
     false,
   );
+});
+
+test("the issues of a refused request are limited in number and length", () => {
+  const error = invalidRequest({
+    params: { success: true },
+    body: {
+      success: false,
+      error: {
+        issues: Array.from({ length: 50 }, (_, i) => ({
+          path: ["items", i, "k".repeat(1000)],
+          message: "m".repeat(1000),
+        })),
+      },
+    },
+  });
+  assert.deepEqual([error.status, error.code], [400, "INVALID_REQUEST"]);
+  const { issues } = error.details as {
+    issues: { path: string; message: string }[];
+  };
+  assert.equal(issues.length, 10);
+  assert.ok(issues[0]!.path.startsWith("body.items.0.k"));
+  for (const issue of issues) {
+    assert.equal(issue.path.length, 200);
+    assert.equal(issue.message.length, 200);
+  }
 });
