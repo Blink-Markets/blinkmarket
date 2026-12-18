@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { erc20Abi, type Abi, type Hex, type LocalAccount } from "viem";
-import { createBlinkClient } from "../packages/client/src/index.ts";
+import { erc20Abi, type Abi, type Address, type Hex, type LocalAccount } from "viem";
+import { collateralOf, createBlinkClient } from "../packages/client/src/index.ts";
 import { protocolAbi as typedAbi, type ProtocolContractName } from "../packages/adapters/src/protocol-abi.ts";
 import {
   ALPHA_FORECAST_SCHEDULE,
@@ -11,6 +11,7 @@ import {
   type PlatformName,
   type PlatformProcess,
 } from "./alpha/platform.ts";
+import { claimAsSharesCalls } from "../tests/helpers/shares.ts";
 
 // What used to live here stays importable from here.
 export { ALPHA_FORECAST_SCHEDULE, runCleanup, waitFor, type PlatformName, type PlatformProcess };
@@ -73,16 +74,17 @@ export async function startLocalAlpha(
   };
   const markets = deployment.generation.markets as Hex;
   /**
-   * The calls an account makes to join the protocol as `role`: faucet claim, approvals, register
-   * and the role stake. Sent by the account itself.
+   * The calls an account makes to join the protocol as `role`, sent by the account itself (`holder`): faucet
+   * claim, all of the claimed bUSD turned into vault shares, approvals of the shares, register and the role stake.
    */
-  const onboardingCalls = (role: number | null) => {
-    const { generation, shared, params } = deployment;
+  const onboardingCalls = (role: number | null, holder: Address) => {
+    const { generation, params } = deployment;
+    const vault = collateralOf(deployment).address;
     const calls: [string, Abi, string, readonly unknown[]][] = [
-      [shared.faucet, protocolAbi.faucet, "claim", []],
+      ...claimAsSharesCalls(deployment, holder),
       ...[generation.registry, markets, generation.resolution].map(
         (spender): [string, Abi, string, readonly unknown[]] => [
-          shared.busd,
+          vault,
           erc20Abi as Abi,
           "approve",
           [spender, 2n ** 256n - 1n],
@@ -125,7 +127,7 @@ export async function startLocalAlpha(
     onboardingCalls,
     /** An EOA joins the protocol; further roles need `joinRole` only. */
     async onboard(who: LocalAccount, role: number | null) {
-      for (const [address, abi, fn, args] of onboardingCalls(role))
+      for (const [address, abi, fn, args] of onboardingCalls(role, who.address))
         await write(who, address, abi, fn, args);
     },
     /**

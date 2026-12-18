@@ -8,6 +8,8 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   bytesToHex,
+  erc20Abi,
+  getContractAddress,
   hexToBytes,
   keccak256,
   type Abi,
@@ -18,6 +20,7 @@ import { protocolAbi } from "../../packages/adapters/src/protocol-abi.js";
 import {
   deployProtocol,
   fromChain,
+  loadProtocolArtifacts,
   paramsTuple,
   planProtocolDeployment,
   ProtocolDeployError,
@@ -138,7 +141,12 @@ test("dry run plans without a key", async () => {
   const printed = JSON.parse(result.stdout);
   assert.equal(printed.mode, "DRY_RUN");
   assert.deepEqual(printed.plan, JSON.parse(JSON.stringify(await planAt())));
-  assert.equal(printed.plan.transactions.length, 8);
+  // Four shared contracts, the claim, the approval and the vault, then the four generation contracts.
+  assert.equal(printed.plan.transactions.length, 11);
+  assert.deepEqual(
+    printed.plan.transactions.map((t: { kind: string }) => t.kind),
+    ["create", "create", "create", "create", "call", "call", "create", "create", "create", "create", "create"],
+  );
   assert.ok(!result.output.includes(deployerKey().slice(2)));
   assert.equal(await nonceOf(deployerAddress), 0);
   assert.equal(await client.getBlockNumber(), head);
@@ -183,8 +191,8 @@ test("nonce drift after the shared contracts aborts before the first generation 
       ...real,
       async deployContract(args: Parameters<typeof real.deployContract>[0]) {
         const hash = await real.deployContract(args);
-        // After the anchor (the fourth shared transaction) something else spends a nonce.
-        if (++deploys === 4)
+        // After the vault (the fifth creation, the last shared transaction) something else spends a nonce.
+        if (++deploys === 5)
           await real.sendTransaction({ to: treasury, value: 1n });
         return hash;
       },
@@ -204,14 +212,15 @@ test("nonce drift after the shared contracts aborts before the first generation 
           "BlinkTestUSD",
           "BlinkToken",
           "FixedPriceSource",
+          "MockYieldVault",
         ]);
         return true;
       },
     );
     for (const [name, address] of Object.entries(caught!.deployed))
       assert.ok(await client.getCode({ address }), name + " has code");
-    // Four shared contracts and the drifting transaction: no generation transaction was sent.
-    assert.equal(await nonceOf(deployerAddress), 5);
+    // Seven shared transactions and the drifting one: no generation transaction was sent.
+    assert.equal(await nonceOf(deployerAddress), 8);
   } finally {
     await anvil.revert(snapshot);
   }
@@ -240,7 +249,7 @@ test("deploys shared contracts and generation 1 with alpha params", async () => 
     generation1Plan.generation.registry,
   );
   assert.deepEqual(generation1.shared, generation1Plan.shared);
-  for (const tx of generation1Plan.transactions) {
+  for (const tx of generation1Plan.transactions.filter((t) => t.kind === "create")) {
     const record = generation1.contracts[tx.name]!;
     assert.equal(record.address, tx.address);
     assert.ok(
@@ -251,7 +260,12 @@ test("deploys shared contracts and generation 1 with alpha params", async () => 
       ).status === "success",
     );
   }
-  assert.equal(await nonceOf(deployerAddress), 8);
+  assert.equal(await nonceOf(deployerAddress), 11);
+  // The manifest names the vault the plan predicted, over the shared bUSD, in 18 decimals.
+  assert.deepEqual(generation1.collateral, generation1Plan.collateral);
+  assert.equal(generation1.collateral!.asset, generation1.shared.busd);
+  assert.equal(generation1.collateral!.vault, generation1.contracts.MockYieldVault!.address);
+  assert.equal(generation1.tokenPriceMicros, "1000000000000000000");
 
   const report = await verifyProtocolDeployment(client, generation1);
   assert.deepEqual(failedChecks(report), []);
@@ -374,6 +388,26 @@ test("verification reports every kind of mismatch", async () => {
       "priceSource",
     ],
     [
+      "another vault",
+      (m) => ({ ...m, collateral: { ...m.collateral!, vault: m.shared.token } }),
+      "collateral",
+    ],
+    [
+      "a wrong asset",
+      (m) => ({ ...m, collateral: { ...m.collateral!, asset: m.shared.token } }),
+      "collateral",
+    ],
+    [
+      "a wrong rate",
+      (m) => ({ ...m, collateral: { ...m.collateral!, rateWad: "1" } }),
+      "collateral",
+    ],
+    [
+      "a wrong rate in the vault's code",
+      (m) => ({ ...m, collateral: { ...m.collateral!, rateWad: "1" } }),
+      "code:MockYieldVault",
+    ],
+    [
       "a wrong generation index",
       (m) => ({ ...m, generation: { ...m.generation, index: 2 } }),
       "generation.index",
@@ -399,6 +433,29 @@ test("verification reports every kind of mismatch", async () => {
   assert.equal(missing.ok, false);
   assert.ok(failedChecks(missing).includes("code:BlinkAnchor"));
   assert.ok(failedChecks(missing).includes("anchor"));
+});
+
+test("verification names a vault whose shares do not have 18 decimals", async () => {
+  const snapshot = await anvil.snapshot();
+  try {
+    const { MockYieldVault: artifact } = await loadProtocolArtifacts();
+    const trader = anvil.wallet(anvil.accounts.trader);
+    const send = async (hash: Promise<`0x${string}`>) =>
+      assert.equal((await client.waitForTransactionReceipt({ hash: await hash })).status, "success");
+    // The platform token has 18 decimals, so a vault over it has 30.
+    await send(trader.writeContract({ address: generation1.shared.faucet as Address, abi: protocolAbi.faucet as Abi, functionName: "claim" }));
+    const vault = getContractAddress({ from: anvil.accounts.trader.address, nonce: BigInt(await nonceOf(anvil.accounts.trader.address)) + 1n });
+    await send(trader.writeContract({ address: generation1.shared.token as Address, abi: erc20Abi, functionName: "approve", args: [vault, 2n] }));
+    await send(trader.deployContract({ abi: artifact.abi, bytecode: artifact.bytecode, args: [generation1.shared.token, 0n, 1n, 1n] }));
+    const report = await verifyProtocolDeployment(client, {
+      ...generation1,
+      collateral: { ...generation1.collateral!, vault, asset: generation1.shared.token },
+    });
+    assert.ok(failedChecks(report).includes("collateral"), failedChecks(report).join(","));
+    assert.match(report.checks.find((c) => c.name === "collateral")!.detail!, /decimals\(\) is 30/);
+  } finally {
+    await anvil.revert(snapshot);
+  }
 });
 
 test("verification rejects one patched immutable occurrence even when the manifest hash follows", async () => {
@@ -448,6 +505,7 @@ test("deploys generation 2 reusing shared contracts", async () => {
   const before = await nonceOf(deployerAddress);
   const plan = await planAt({
     shared: generation1.shared,
+    collateral: generation1.collateral!,
     previousRegistry: generation1.generation.registry as Address,
   });
   assert.equal(plan.transactions.length, 4);
@@ -477,6 +535,7 @@ test("deploys generation 2 reusing shared contracts", async () => {
     "FixedPriceSource",
     "BlinkGovernor",
     "BlinkAnchor",
+    "MockYieldVault",
   ])
     assert.deepEqual(
       generation2.contracts[name],
@@ -484,6 +543,8 @@ test("deploys generation 2 reusing shared contracts", async () => {
       name,
     );
   assert.equal(generation2.startBlock, generation1.startBlock);
+  // The second generation counts in the same vault and the same unit.
+  assert.deepEqual(generation2.collateral, generation1.collateral);
   const addresses = (await client.readContract({
     address: generation2.generation.registry as Address,
     abi: protocolAbi.registry as Abi,
@@ -498,6 +559,7 @@ test("deploys generation 2 reusing shared contracts", async () => {
   // Generation 2 cannot be planned on other shared contracts than its predecessor's.
   const other = await planAt({
     shared: { ...generation1.shared, token: generation1.shared.busd },
+    collateral: generation1.collateral!,
     previousRegistry: generation1.generation.registry as Address,
   });
   const used = await nonceOf(deployerAddress);
@@ -513,6 +575,7 @@ test("reusing shared contracts does not depend on the key order of the shared ma
   try {
     const plan = await planAt({
       shared: generation1.shared,
+      collateral: generation1.collateral!,
       previousRegistry: generation1.generation.registry as Address,
     });
     const reordered = {
@@ -526,6 +589,55 @@ test("reusing shared contracts does not depend on the key order of the shared ma
       meta("gen-reordered", reordered),
     );
     assert.equal(manifest.generation.index, 2);
+  } finally {
+    await anvil.revert(snapshot);
+  }
+});
+
+test("shared contracts without a vault are refused before anything is sent", async () => {
+  const node = await startAnvil({ chainId: 84532 });
+  const dir = await mkdtemp(join(tmpdir(), "blink-deploy-"));
+  try {
+    const key = deployerKey();
+    // The committed p2-alpha-1 manifest has no collateral: its price source is immutable and counts in 6 decimals.
+    const frozen = join(repoRoot, "deployments/base-sepolia/p2-alpha-1.manifest.json");
+    for (const extra of [[], ["--broadcast"]]) {
+      const result = cli({ DEPLOY_RPC_URL: node.url, DEPLOYER_PRIVATE_KEY: key }, [
+        "--deployment-id",
+        "from-p2",
+        "--deployer",
+        deployerAddress,
+        "--shared-from",
+        frozen,
+        ...extra,
+      ]);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /SHARED_WITHOUT_VAULT/);
+      assert.ok(!result.output.includes(key.slice(2)));
+      assert.equal(await node.publicClient.getTransactionCount({ address: deployerAddress }), 0);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await node.stop();
+  }
+});
+
+test("a reused price source must count one token as one unit of the vault's shares", async () => {
+  const snapshot = await anvil.snapshot();
+  try {
+    // A price source that counts in 6 decimals, as the one of p2-alpha-1 does.
+    const { FixedPriceSource: artifact } = await loadProtocolArtifacts();
+    const six = await client.waitForTransactionReceipt({
+      hash: await wallet().deployContract({ abi: artifact.abi, bytecode: artifact.bytecode, args: [1_000_000n] }),
+    });
+    const shared = { ...generation1.shared, priceSource: six.contractAddress! };
+    const plan = await planAt({ shared, collateral: generation1.collateral! });
+    const used = await nonceOf(deployerAddress);
+    await assert.rejects(
+      deployProtocol(wallet(), client, plan, meta("gen-six", { ...generation1, shared })),
+      /PRICE_SOURCE_UNIT_MISMATCH/,
+    );
+    assert.equal(await nonceOf(deployerAddress), used);
   } finally {
     await anvil.revert(snapshot);
   }
@@ -749,8 +861,8 @@ test("CLI broadcast deploys generation 1 then generation 2 and writes each manif
 test("CLI keeps the manifest when verification throws after a successful deployment", async () => {
   const node = await startAnvil({ chainId: 84532 });
   const dir = await mkdtemp(join(tmpdir(), "blink-deploy-"));
-  // Forwards every call to Anvil, except that once the eighth deployment transaction is sent the
-  // head block can no longer be read: the first read of verification fails.
+  // Forwards every call to Anvil, except that once the last (eleventh) deployment transaction is sent
+  // the head block can no longer be read: the first read of verification fails.
   let sent = 0;
   const proxy = createServer((request, response) => {
     let body = "";
@@ -762,7 +874,7 @@ test("CLI keeps the manifest when verification throws after a successful deploym
         params?: unknown[];
       };
       if (call.method === "eth_sendRawTransaction") sent++;
-      if (sent >= 8 && call.method === "eth_getBlockByNumber") {
+      if (sent >= 11 && call.method === "eth_getBlockByNumber") {
         response.end(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -791,7 +903,7 @@ test("CLI keeps the manifest when verification throws after a successful deploym
       },
       ["--deployment-id", "kept", "--broadcast", "--out", out],
     );
-    assert.equal(sent, 8, result.stderr);
+    assert.equal(sent, 11, result.stderr);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /DEPLOYMENT_VERIFICATION_ERROR/);
     const manifest = ProtocolDeployment.parse(
@@ -894,7 +1006,7 @@ test("CLI refuses a shared deployer and treasury unless --allow-shared-treasury 
   const printed = JSON.parse(allowed.stdout);
   assert.equal(printed.mode, "DRY_RUN");
   assert.equal(printed.plan.deployer, treasury);
-  assert.equal(printed.plan.transactions.length, 8);
+  assert.equal(printed.plan.transactions.length, 11);
 
   // --broadcast with a key that derives to the treasury: refused before any transaction.
   const treasuryKey = bytesToHex(anvil.accounts.maker.getHdKey().privateKey!);

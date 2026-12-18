@@ -6,6 +6,7 @@ import {
   keccak256,
   numberToHex,
   pad,
+  parseAbi,
   parseAbiParameters,
   toBytes,
   zeroAddress,
@@ -28,6 +29,8 @@ import {
   loadProtocolArtifacts,
   paramsTupleOf,
   SHARED_SLOT_CONTRACTS,
+  VAULT_CONTRACT,
+  VAULT_DECIMALS_OFFSET,
   type ProtocolArtifact,
   type ProtocolArtifactName,
   type ProtocolArtifacts,
@@ -169,6 +172,13 @@ export const manifestDigest = (manifest: ProtocolDeployment): Hex =>
 const sameAddress = (a: string, b: string) =>
   a.toLowerCase() === b.toLowerCase();
 
+// The vault's own getters; the share's decimals are the asset's plus VAULT_DECIMALS_OFFSET.
+const vaultReads = parseAbi([
+  "function asset() view returns (address)",
+  "function decimals() view returns (uint8)",
+  "function rateWad() view returns (uint256)",
+]);
+
 // ---- expected immutables ----
 
 const word = (value: bigint | number) =>
@@ -258,6 +268,17 @@ export function expectedImmutables(
       };
     case "BlinkAnchor":
       return {};
+    case "MockYieldVault": {
+      const vault = manifest.collateral;
+      if (!vault) throw new Error("NO_VAULT_IN_MANIFEST");
+      return {
+        "MockYieldVault.rateWad": word(BigInt(vault.rateWad)),
+        "ERC4626._asset": a(vault.asset),
+        "ERC4626._underlyingDecimals": word(
+          vault.decimals - VAULT_DECIMALS_OFFSET,
+        ),
+      };
+    }
     case "BlinkRegistry":
       return {
         "BlinkRegistry.collateral": links.collateral,
@@ -460,6 +481,9 @@ export async function verifyProtocolDeployment(
             manifest.generation[slot as keyof typeof GENERATION_SLOT_CONTRACTS],
           ] as const,
       ),
+      ...(manifest.collateral
+        ? [[VAULT_CONTRACT, manifest.collateral.vault] as const]
+        : []),
     ].filter(
       ([name, address]) =>
         !manifest.contracts[name] ||
@@ -570,6 +594,39 @@ export async function verifyProtocolDeployment(
         ),
       ),
     );
+  const { collateral: vault } = manifest;
+  if (vault)
+    await check("collateral", async () => {
+      // A read that fails is a finding, not a reason to skip the others.
+      const readOrUndefined = (
+        address: string,
+        abi: Abi,
+        functionName: string,
+      ) =>
+        read(address, abi, functionName).catch(() => undefined) as Promise<
+          unknown
+        >;
+      const issues: string[] = [];
+      const asset = await readOrUndefined(vault.vault, vaultReads, "asset");
+      if (typeof asset !== "string" || !sameAddress(asset, vault.asset))
+        issues.push("asset() is " + asset + ", expected " + vault.asset);
+      if (!sameAddress(vault.asset, shared.busd))
+        issues.push("the asset is not shared.busd");
+      const decimals = await readOrUndefined(vault.vault, vaultReads, "decimals");
+      if (decimals !== vault.decimals)
+        issues.push("decimals() is " + decimals + ", expected " + vault.decimals);
+      const rate = await readOrUndefined(vault.vault, vaultReads, "rateWad");
+      if (typeof rate !== "bigint" || rate.toString() !== vault.rateWad)
+        issues.push("rateWad() is " + rate + ", expected " + vault.rateWad);
+      const unit = await readOrUndefined(
+        generation.markets,
+        generationAbi.markets,
+        "UNIT",
+      );
+      if (unit !== collateral.unit)
+        issues.push("markets.UNIT() is " + unit + ", expected " + collateral.unit);
+      if (issues.length) return issues.join("; ");
+    });
   await check("faucet", async () =>
     firstFailure([
       expectAddress(

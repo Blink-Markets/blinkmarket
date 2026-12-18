@@ -10,6 +10,7 @@ import {
   NO_CONTENT_HASH,
   ROLE,
   agentAbi,
+  collateralOf,
   createBlinkClient,
   forecastDigest,
   forecastTypedData,
@@ -29,6 +30,7 @@ import { creator } from "../../examples/agents/src/roles/creator.ts";
 import { forecaster } from "../../examples/agents/src/roles/forecaster.ts";
 import { maker, makerStop } from "../../examples/agents/src/roles/maker.ts";
 import { createTrader } from "../../examples/agents/src/roles/trader.ts";
+import { claimAsSharesCalls } from "../helpers/shares.ts";
 import { HEARTBEAT_MS, startAlphaPlatform, waitFor, type AlphaPlatform } from "../../scripts/alpha/platform.ts";
 import type { RoleTick } from "../../examples/agents/src/lib/loop.ts";
 
@@ -37,7 +39,8 @@ import type { RoleTick } from "../../examples/agents/src/lib/loop.ts";
 // challenge) are waited out, never skipped. The chain is not moved ahead because the API and the
 // indexer would not follow. Wallet challenges spent: 7, one per onboarded agent (a fresh state
 // directory has no earlier key to revoke); the API allows 30 per IP per hour.
-const UNIT = 1_000_000n;
+// One vault share: the unit of the platform's deployment.
+const UNIT = 10n ** 18n;
 const TEXT_S1 = "Will the sample company report a GAAP gross margin below 40 percent?";
 const TEXT_S2 = "Will the sample company report a GAAP gross margin below 45 percent?";
 
@@ -205,8 +208,8 @@ async function stakeJurors(tokens: bigint) {
     if (left === 0n) break;
     const juror = name === "arbiter" ? accounts.arbiter : platform.anvil.account(Number(name));
     if (!unstaked.has(name)) {
-      await write(juror, shared.faucet, agentAbi.faucet as Abi, "claim");
-      await write(juror, shared.busd, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee)]);
+      for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, juror.address)) await write(juror, address, abi, fn, [...args]);
+      await write(juror, collateralOf(platform.deployment).address, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee)]);
       await write(juror, generation.registry, agentAbi.registry as Abi, "register");
       unstaked.set(name, FAUCET_TOKENS);
     }
@@ -477,12 +480,12 @@ test("a maker whose deposit is still unmined sends it again with the same nonce,
   }
   assert.deepEqual(nonces, [nonces[0], nonces[0]], "the second send reuses the nonce");
   assert.equal(await depositsOf(accounts.maker.address), 1, "exactly one deposit");
-  assert.equal(await chainRead<bigint>(markets(), agentAbi.markets as Abi, "makerFree", [accounts.maker.address]), 100_000_000n);
+  assert.equal(await chainRead<bigint>(markets(), agentAbi.markets as Abi, "makerFree", [accounts.maker.address]), 100n * UNIT);
   // The deposit is confirmed a few blocks after it is mined; the saved attempt waits until then.
   await tickUntil(maker, makerA.ctx, () => (makerA.ctx.state.data.acted["maker.deposited"] ?? []).length > 0);
   assert.equal(await depositsOf(accounts.maker.address), 1);
   const done = await loadState(makerA.stateDir);
-  assert.deepEqual(done.acted["maker.deposited"], ["100000000"]);
+  assert.deepEqual(done.acted["maker.deposited"], [String(100n * UNIT)]);
   assert.deepEqual(done.acted["maker.deposit-attempt"], []);
 });
 
@@ -615,13 +618,14 @@ test("forecaster submits one signed forecast per window and the API verifies it"
 });
 
 test("trader redeems after FINAL and the payout equals getPosition", { timeout: 900_000 }, async () => {
-  const { shared, generation, params } = platform.deployment;
+  const { generation, params } = platform.deployment;
   const proposer = accounts.proposer;
-  await write(proposer, shared.faucet, agentAbi.faucet as Abi, "claim");
-  await write(proposer, shared.busd, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee) + BigInt(params.minRoleStake)]);
+  const collateral = collateralOf(platform.deployment).address;
+  for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, proposer.address)) await write(proposer, address, abi, fn, [...args]);
+  await write(proposer, collateral, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee) + BigInt(params.minRoleStake)]);
   await write(proposer, generation.registry, agentAbi.registry as Abi, "register");
   await write(proposer, generation.registry, agentAbi.registry as Abi, "joinRole", [ROLE.PROPOSER, BigInt(params.minRoleStake)]);
-  await write(proposer, shared.busd, agentAbi.usd as Abi, "approve", [generation.resolution, 10n * UNIT]);
+  await write(proposer, collateral, agentAbi.usd as Abi, "approve", [generation.resolution, 10n * UNIT]);
 
   // The market closes, the proposer says YES, nobody challenges, a keeper finalizes.
   await untilChainTime((await chainMarket(ids.gm!)).closeAt);
@@ -645,7 +649,7 @@ test("trader redeems after FINAL and the payout equals getPosition", { timeout: 
   const [yes, no] = await chainRead<[bigint, bigint]>(markets(), agentAbi.markets as Abi, "getPosition", [BigInt(ids.gm!), accounts.taker.address]);
   assert.equal(yes, 10n);
   assert.equal(no, 0n);
-  const balance = () => chainRead<bigint>(shared.busd, agentAbi.usd as Abi, "balanceOf", [accounts.taker.address]);
+  const balance = () => chainRead<bigint>(collateral, agentAbi.usd as Abi, "balanceOf", [accounts.taker.address]);
   const balanceBefore = await balance();
 
   const stop = new AbortController();
@@ -659,7 +663,7 @@ test("trader redeems after FINAL and the payout equals getPosition", { timeout: 
   const redeemed = eventsOf(trader, "redeemed")[0]!;
   assert.equal(redeemed.marketId, ids.gm);
   assert.equal(redeemed.finalOutcome, "YES");
-  // A YES share pays one bUSD; the log, the chain balance and the position all agree.
+  // A YES share pays one whole unit of the collateral; the log, the chain balance and the position all agree.
   assert.equal(redeemed.payoutMicros, String(yes * UNIT));
   assert.equal((await balance()) - balanceBefore, yes * UNIT);
   assert.deepEqual(await chainRead(markets(), agentAbi.markets as Abi, "getPosition", [BigInt(ids.gm!), accounts.taker.address]), [0n, 0n]);

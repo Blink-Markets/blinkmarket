@@ -23,6 +23,7 @@ import {
   QUESTION_CLASS,
   ROLE,
   agentAbi,
+  collateralOf,
   createBlinkClient,
   quoteTypedData,
   templateIdFor,
@@ -202,7 +203,7 @@ async function startAgent(
   };
   const lines: Line[] = [];
   const log = createLogger(name, [key], (line) => lines.push(JSON.parse(line) as Line));
-  // A juror claims what its reward stream has accrued once that reaches this minimum (1 micro-bUSD: any
+  // A juror claims what its reward stream has accrued once that reaches this minimum (1 base unit of a share: any
   // accrual is worth a claim here; the scenarios that test the minimum itself set another).
   const ctx = await createContext(env, {
     model: options.model ?? fixtureModel(world, name),
@@ -307,13 +308,19 @@ async function chainDispute(disputeId: bigint) {
   });
   return { dispute, round };
 }
-const busd = (address: Hex) =>
+/** One vault share: the unit of the platform's deployment. */
+const UNIT = 10n ** 18n;
+const collateral = () => collateralOf(platform.deployment).address as Hex;
+/** What `address` holds of the deployment's collateral (vault shares). */
+const held = (address: Hex) =>
   chain().readContract({
-    address: platform.deployment.shared.busd as Hex,
+    address: collateral(),
     abi: agentAbi.usd,
     functionName: "balanceOf",
     args: [address],
   });
+/** A claim minimum above anything a stream of these scenarios pays: 10^6 shares. */
+const MINIMUM_NEVER_REACHED = 1_000_000n * UNIT;
 const STATE = { PENDING: 0, OPEN: 1, PROPOSED: 2, DISPUTED: 3, FINAL: 4, CANCELLED: 5 } as const;
 const OUTCOME_CODE = { YES: 0, NO: 1, INVALID: 2 } as const;
 
@@ -387,7 +394,7 @@ async function restoreRole(account: LocalAccount, role: number) {
   if (await chain().readContract({ address: registry, abi: agentAbi.registry, functionName: "hasRole", args })) return;
   const stake = await chain().readContract({ address: registry, abi: agentAbi.registry, functionName: "roleStake", args });
   const missing = BigInt(platform.deployment.params.minRoleStake) - stake;
-  await write(account, platform.deployment.shared.busd as Hex, agentAbi.usd as Abi, "approve", [registry, missing]);
+  await write(account, collateral(), agentAbi.usd as Abi, "approve", [registry, missing]);
   await write(account, registry, agentAbi.registry, "addRoleStake", [role, missing]);
   assert.equal(await chain().readContract({ address: registry, abi: agentAbi.registry, functionName: "hasRole", args }), true);
 }
@@ -450,23 +457,23 @@ const jurorsAddress = () => platform.deployment.generation.jurors as Hex;
 const streamEnd = () =>
   chain().readContract({ address: jurorsAddress(), abi: agentAbi.jurors, functionName: "periodFinish" }) as Promise<bigint>;
 
-/** One juror tick; returns the amounts it claimed and checks that its bUSD rose by exactly that. */
+/** One juror tick; returns the amounts it claimed and checks that its shares rose by exactly that. */
 async function claimTick(agent: Agent) {
   const logged = lines(agent, "claimed_rewards").length;
-  const before = await busd(agent.account.address);
+  const before = await held(agent.account.address);
   await run(agent, juror);
   const amounts = lines(agent, "claimed_rewards").slice(logged).map((l) => BigInt(l.amount as string));
   assert.equal(
-    (await busd(agent.account.address)) - before,
+    (await held(agent.account.address)) - before,
     amounts.reduce((sum, amount) => sum + amount, 0n),
-    agent.name + ": bUSD rose by what the claim logged",
+    agent.name + ": its shares rose by what the claim logged",
   );
   return amounts;
 }
 
 /**
  * Lets the reward stream run for an hour of chain time. The streams of these scenarios are a few
- * micro-bUSD a second, so a juror has accrued nothing worth a claim a few seconds after its last one.
+ * base units a second, so a juror has accrued nothing worth a claim a few seconds after its last one.
  */
 async function accrue() {
   await warpTo((await chainNow()) + 3600n);
@@ -548,7 +555,7 @@ before(async () => {
   agents.keeper1 = await startAgent("keeper-1", ["keeper"], a.keeper, { join: false });
   agents.keeper2 = await startAgent("keeper-2", ["keeper"], a.taker2, { join: false });
   // The creator's bond comes out of its wallet; the test creates markets for it, so it approves once.
-  await write(a.admin, platform.deployment.shared.busd as Hex, agentAbi.usd as Abi, "approve", [markets(), maxUint256]);
+  await write(a.admin, collateral(), agentAbi.usd as Abi, "approve", [markets(), maxUint256]);
 });
 
 after(async () => {
@@ -639,7 +646,7 @@ test(
     const [proposed] = await resolutionEvents("Proposed", { id: m.marketId });
     assert.equal(proposed!.args.outcome, OUTCOME_CODE.YES);
 
-    const before = await busd(agents.challenger.account.address);
+    const before = await held(agents.challenger.account.address);
     await run(agents.challenger, challenger);
     const disputeId = await disputeOf(m.marketId);
     assert.equal(lines(agents.challenger, "challenged").length, 1);
@@ -699,7 +706,7 @@ test(
     const [appealed] = await resolutionEvents("Appealed", { disputeId });
     const losing = [proposed!.args.bond as bigint, appealed!.args.bond as bigint];
     const prize = losing.reduce((sum, bond) => sum + bond - (bond * BigInt(platform.deployment.params.jurorBondCutBps)) / 10_000n, 0n);
-    assert.equal((await busd(agents.challenger.account.address)) - before, prize);
+    assert.equal((await held(agents.challenger.account.address)) - before, prize);
     assert.ok(prize > 0n);
 
     // The proposer lost: its role stake was slashed below the minimum.
@@ -725,7 +732,7 @@ test("upheld creation challenge cancels the market and pays the creator bond to 
   const m = await createMarket("ambiguous");
   await indexed();
   const creationBond = (await chainMarket(m.marketId)).creationBond;
-  const before = await busd(agents.challenger.account.address);
+  const before = await held(agents.challenger.account.address);
   await run(agents.challenger, challenger);
   const disputeId = await disputeOf(m.marketId);
   const [opened] = await resolutionEvents("DisputeOpened", { disputeId });
@@ -740,7 +747,7 @@ test("upheld creation challenge cancels the market and pays the creator bond to 
   assert.equal(finalized!.args.choice, 1);
   assert.equal((await chainMarket(m.marketId)).state, STATE.CANCELLED);
   const cut = (creationBond * BigInt(platform.deployment.params.jurorBondCutBps)) / 10_000n;
-  assert.equal((await busd(agents.challenger.account.address)) - before, creationBond - cut);
+  assert.equal((await held(agents.challenger.account.address)) - before, creationBond - cut);
   // The creator's bond is not returned: the challenger got it, less the jurors' cut.
   assert.equal((await chainMarket(m.marketId)).creationBond, 0n);
   // The creator lost: its role stake was slashed below the minimum.
@@ -862,7 +869,7 @@ test(
     assert.deepEqual(lines(third, "claim_blocked"), [], "a transient failure is not a refusal");
     assert.deepEqual(third.ctx.state.data.acted["juror.rewardsBlocked"] ?? [], []);
     assert.equal((await claimTick(third)).length, 1, "the claim is sent again on the next tick");
-    third.ctx.jurorMinClaim = 10n ** 18n;
+    third.ctx.jurorMinClaim = MINIMUM_NEVER_REACHED;
     const sent = claimsSent(third);
     await run(third, juror);
     assert.equal(sent.count(), 0, "below the minimum, with the stream running, no claim is sent");
@@ -1055,9 +1062,9 @@ test("juror votes against a proposal whose evidence bytes are missing", { timeou
   await warpTo(m.closeAt);
   // A proposal for YES whose evidence hash names bytes nobody ever stored.
   const evidenceHash = keccak256(toBytes("evidence that was never uploaded"));
-  const bond = (50n * 1_000_000n * BigInt(platform.deployment.params.proposerBondBps)) / 10_000n;
+  const bond = (50n * UNIT * BigInt(platform.deployment.params.proposerBondBps)) / 10_000n;
   const { proposer: account } = platform.accounts;
-  await write(account, platform.deployment.shared.busd as Hex, agentAbi.usd as Abi, "approve", [resolution(), bond]);
+  await write(account, collateral(), agentAbi.usd as Abi, "approve", [resolution(), bond]);
   await write(account, resolution(), agentAbi.resolution as Abi, "propose", [
     m.marketId,
     OUTCOME_CODE.YES,
@@ -1148,9 +1155,9 @@ test("conflicted juror never commits", { timeout: 900_000 }, async () => {
 
   // Juror C takes a position: the maker quotes, juror C fills as a taker.
   const { maker, taker } = platform.accounts;
-  const usd = platform.deployment.shared.busd as Hex;
+  const usd = collateral();
   await write(maker, usd, agentAbi.usd as Abi, "approve", [markets(), maxUint256]);
-  await write(maker, markets(), agentAbi.markets, "depositMaker", [20_000_000n]);
+  await write(maker, markets(), agentAbi.markets, "depositMaker", [20n * UNIT]);
   await write(taker, usd, agentAbi.usd as Abi, "approve", [platform.deployment.generation.registry as Hex, maxUint256]);
   await write(taker, platform.deployment.generation.registry as Hex, agentAbi.registry, "joinRole", [
     ROLE.TAKER,
@@ -1344,8 +1351,8 @@ test(
     assert.equal(lines(a, "claim_blocked").length, blockedBefore);
     assert.equal(lines(a, "tick_error").length, 0);
 
-    // Only what accrues next is owed, and it is below a minimum of 10,000 bUSD: no transaction.
-    a.ctx.jurorMinClaim = 1_000_000n * 10_000n;
+    // Only what accrues next is owed, and it is below a minimum of 10,000 shares: no transaction.
+    a.ctx.jurorMinClaim = 10_000n * UNIT;
     const sent = claimsSent(a);
     try {
       await run(a, juror);
@@ -1381,7 +1388,7 @@ test(
   { timeout: 300_000 },
   async () => {
     const b = agents.jurorB;
-    const minimum = 10n ** 18n;
+    const minimum = MINIMUM_NEVER_REACHED;
     b.ctx.jurorMinClaim = minimum;
     const sent = claimsSent(b);
     try {

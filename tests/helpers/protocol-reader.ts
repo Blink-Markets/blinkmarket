@@ -4,7 +4,6 @@ import type {
   ProtocolTemplate,
 } from "../../packages/ports/src/index.ts";
 import {
-  presets,
   type Anchor,
   type DigestStatus,
   type FeeBreakdown,
@@ -18,6 +17,7 @@ import {
   type ProtocolRound,
   type ProtocolVote,
 } from "../../packages/schemas/src/index.ts";
+import { PARAMS_6 } from "./units.ts";
 
 // BlinkRegistry decays credit by value >> floor(elapsed / halfLife) and zeroes it from 32 halvings.
 const MAX_DECAY_SHIFT = 32;
@@ -51,8 +51,9 @@ export function fakeProtocolReader(
   let state: FakeProtocolState = {
     health: { headBlock: 0, indexedBlock: 0, lagSeconds: 0, stale: false },
     params: {
-      minRoleStake: presets.baseSepolia.minRoleStake,
-      creditHalfLife: presets.baseSepolia.creditHalfLife,
+      // The fixtures of the reader contract write stakes in bUSD micros: 100 bUSD is the minimum.
+      minRoleStake: PARAMS_6.minRoleStake,
+      creditHalfLife: PARAMS_6.creditHalfLife,
     },
     accounts: [],
     markets: [],
