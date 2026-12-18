@@ -42,6 +42,15 @@ export const created = () =>
     maxPairs: "100",
     creationBond: "1000000",
   });
+export const opened = (schedule: Record<string, string> = {}) =>
+  event("MarketOpened", {
+    marketId: "1",
+    openAt: "1001",
+    closeAt: "2000",
+    proposalDeadline: "3000",
+    hardDeadline: "4000",
+    ...schedule,
+  });
 export const fill = (maker = a(2), digest = h(5)) =>
   event("QuoteFilled", {
     marketId: "1",
@@ -70,7 +79,7 @@ test("normal lifecycle projection", () => {
       uri: "ipfs://template",
     }),
     created(),
-    event("MarketOpened", { marketId: "1", openAt: "1001" }),
+    opened(),
     event("MakerDeposited", { maker: a(2), amount: "10000000" }),
     event("MakerDeposited", { maker: a(3), amount: "10000000" }),
     fill(),
@@ -128,10 +137,60 @@ test("status of PENDING and CANCELLED markets is not tradable", () => {
   assert.equal(tradable({ ...m, state: "OPEN" }, 1999), true);
   assert.equal(tradable({ ...m, state: "OPEN" }, 2000), false);
 });
+test("a rejected creation challenge shifts the schedule MarketOpened reports", () => {
+  const p = foldProtocolEvents([
+    created(),
+    event("CreationChallenged", { marketId: "1" }),
+    opened({
+      openAt: "1500",
+      closeAt: "2500",
+      proposalDeadline: "3500",
+      hardDeadline: "4500",
+    }),
+    event("CreationResolved", {
+      marketId: "1",
+      upheld: false,
+      challenger: a(5),
+      bond: "0",
+      jurorCut: "0",
+    }),
+  ]);
+  const m = p.markets.get("1")!;
+  assert.equal(m.state, "OPEN");
+  assert.equal(m.creationChallenged, false);
+  assert.deepEqual(
+    [m.openAt, m.closeAt, m.proposalDeadline, m.hardDeadline],
+    [1500, 2500, 3500, 4500],
+  );
+});
+test("a rejected creation challenge can cancel a market that has no room to shift", () => {
+  const p = foldProtocolEvents([
+    created(),
+    event("CreationChallenged", { marketId: "1" }),
+    event("MarketCancelled", { marketId: "1" }),
+    event("CreationResolved", {
+      marketId: "1",
+      upheld: false,
+      challenger: a(5),
+      bond: "0",
+      jurorCut: "0",
+    }),
+  ]);
+  const m = p.markets.get("1")!;
+  assert.equal(m.state, "CANCELLED");
+  assert.equal(m.creationChallenged, false);
+  assert.throws(() =>
+    foldProtocolEvents([
+      created(),
+      opened(),
+      event("MarketCancelled", { marketId: "1" }),
+    ]),
+  );
+});
 test("digest consumed and cancelled", () => {
   const p = foldProtocolEvents([
     created(),
-    event("MarketOpened", { marketId: "1", openAt: "1001" }),
+    opened(),
     event("MakerDeposited", { maker: a(2), amount: "10000000" }),
     fill(),
     event("QuoteCancelled", { digest: h(9) }),
@@ -347,7 +406,7 @@ const dispute = (id = "1", kind = "1") => [
 ];
 const base = () => [
   created(),
-  event("MarketOpened", { marketId: "1", openAt: "1001" }),
+  opened(),
 ];
 
 test("dispute with appeal projection", () => {
@@ -518,7 +577,8 @@ test("a timeout after a decided round projects as a finalized dispute, and its a
   assert.equal(p.markets.get("1")?.finalOutcome, "NO");
 });
 
-test("a rejected creation challenge finalized at the timeout reopens the market and ends it INVALID", () => {
+// The timeout stops after the ruling: no MarketFinalized and no TimeoutFinalized follow in that transaction.
+test("a rejected creation challenge finalized at the timeout reopens the market on its shifted schedule", () => {
   const p = foldProtocolEvents(
     [
       created(),
@@ -527,18 +587,28 @@ test("a rejected creation challenge finalized at the timeout reopens the market 
       at(1040, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
       at(1070, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "0" })),
       at(1100, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "0", appealEnd: "1125" })),
-      at(4000, event("MarketOpened", { marketId: "1", openAt: "4000" })),
+      at(4000, opened({ openAt: "4000", closeAt: "5000", proposalDeadline: "6000", hardDeadline: "7000" })),
       at(4000, event("CreationResolved", { marketId: "1", upheld: false, challenger: a(6), bond: "0", jurorCut: "0" })),
       at(4000, res("DisputeFinalized", { disputeId: "1", choice: "0" })),
-      at(4000, event("MarketFinalized", { marketId: "1", outcome: "2" })),
-      at(4000, res("TimeoutFinalized", { id: "1", returnedBond: "0", forfeitedBonds: "0" })),
     ],
     alpha,
   );
   const d = p.disputes.get("1")!;
   assert.deepEqual([d.settled, d.timedOut, d.finalChoice], [true, false, 0]);
   const m = p.markets.get("1")!;
-  assert.deepEqual([m.state, m.finalOutcome, m.creationChallenged], ["FINAL", "INVALID", false]);
+  assert.deepEqual([m.state, m.finalOutcome, m.creationChallenged], ["OPEN", null, false]);
+  assert.deepEqual([m.openAt, m.closeAt, m.proposalDeadline, m.hardDeadline], [4000, 5000, 6000, 7000]);
+});
+
+test("CreationResolved(false) opens a market that is still PENDING and leaves a market MarketOpened already opened", () => {
+  const resolved = at(1100, event("CreationResolved", { marketId: "1", upheld: false, challenger: a(6), bond: "0", jurorCut: "0" }));
+  const pending = foldProtocolEvents([created(), event("CreationChallenged", { marketId: "1" }), resolved], alpha);
+  assert.deepEqual([pending.markets.get("1")?.state, pending.markets.get("1")?.creationChallenged], ["OPEN", false]);
+  const opened = foldProtocolEvents(
+    [created(), event("CreationChallenged", { marketId: "1" }), at(1090, event("MarketOpened", { marketId: "1", openAt: "1090" })), resolved],
+    alpha,
+  );
+  assert.equal(opened.markets.get("1")?.state, "OPEN");
 });
 
 test("round credit threshold follows the finalized-market phase-in", () => {

@@ -47,6 +47,8 @@ interface IBlinkMarkets {
         uint256 totalMintedPairs;
         uint256 escrowMicros;
         uint256 creationBond; // held by markets; zero once returned or paid out
+        // Keep new fields last: the p2-alpha-1 getMarket tuple must stay an exact prefix of this one.
+        uint64 createdAt; // creation time; bounds how far a rejected creation challenge may shift the schedule
     }
 
     event MarketCreated(

@@ -229,8 +229,10 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
     /// round's choice: an appeal still open at the deadline does not undo the result it appealed against. Its bond
     /// is forfeited with the losing side, unless its rounds restarted: then it was never judged and its bond is
     /// returned. A proposal nobody challenged ends the market on its outcome, as `finalizeUnchallenged` would: its
-    /// challenge window always ends before the hard deadline (`createMarket` requires the gap to exceed it). Every
-    /// other unfinished market ends INVALID.
+    /// challenge window always ends before the hard deadline (`createMarket` requires the gap to exceed it). A decided
+    /// round that rejected a creation challenge gives the market its trading time back, as `finalizeDispute` would: it
+    /// reopens on the shifted schedule, or is cancelled with no room under the duration bound. Every other unfinished
+    /// market ends INVALID.
     function finalizeTimeout(uint256 id) external nonReentrant {
         IBlinkMarkets.Market memory m = markets.getMarket(id);
         if (m.state == MarketState.FINAL || m.state == MarketState.CANCELLED) revert InvalidState();
@@ -244,9 +246,10 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             } else {
                 // `decided` is an index + 1: a current round beyond it means a round of the latest appeal restarted.
                 if (_disputes[disputeId].currentRound > decided) returnedBond = _returnLatestAppealBond(disputeId);
-                if (!_finalizeDecided(disputeId, _rounds[disputeId][decided - 1].leadingChoice)) return;
+                // The ruling decides what the market is now (FINAL, CANCELLED or reopened); nothing is left to end.
+                _finalizeDecided(disputeId, _rounds[disputeId][decided - 1].leadingChoice);
+                return;
             }
-            // A rejected creation challenge reopens the market with no time left, so it ends INVALID below.
         } else if (_proposals[id].proposer != address(0)) {
             _finalizeProposal(id);
             return;
@@ -466,9 +469,9 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         _finalizeDecided(disputeId, r.leadingChoice);
     }
 
-    /// @dev Settles the bonds on a decided round's choice and applies it to the market. Returns true when that
-    /// reopened the market (a rejected creation challenge); otherwise the market is now FINAL or CANCELLED.
-    function _finalizeDecided(uint256 disputeId, uint8 choice) internal returns (bool reopened) {
+    /// @dev Settles the bonds on a decided round's choice and applies it to the market, which is then FINAL, CANCELLED,
+    /// or OPEN again (a rejected creation challenge that fit the duration bound).
+    function _finalizeDecided(uint256 disputeId, uint8 choice) internal {
         Dispute storage d = _disputes[disputeId];
         d.settled = true;
         d.bond = 0;
@@ -482,7 +485,6 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             markets.resolveCreation(d.marketId, challengerWins, d.challenger, msg.sender);
             // A rejected creation challenge must not block a later result challenge.
             delete _marketDispute[d.marketId];
-            reopened = !challengerWins;
         }
         emit DisputeFinalized(disputeId, choice);
     }

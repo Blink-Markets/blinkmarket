@@ -491,6 +491,9 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.warp(token.clock() + 1 hours); _reveal(id, j1, 0);
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id);
         vm.warp(token.clock() + 1 hours); resolution.finalizeDispute(id);
+        // The rejected challenge gave the market its lost trading time back, so closeAt moved later: wait for it.
+        uint64 closeAt = markets.getMarket(marketId).closeAt;
+        if (block.timestamp < closeAt) vm.warp(closeAt);
         vm.prank(proposer); resolution.propose(marketId, Outcome.YES, EVIDENCE, "ipfs://evidence");
         vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10e6);
         vm.prank(challenger); uint256 resultId = resolution.challengeResult(marketId, EVIDENCE);
@@ -737,15 +740,13 @@ contract ResolutionDisputeTest is ProtocolBase {
         address appellant = _role("appellant", Role.CHALLENGER);
         uint256 appellantBefore = busd.balanceOf(appellant);
         _stalledAppeal(id, appellant);
-        vm.warp(markets.getMarket(marketId).hardDeadline);
-        vm.expectEmit(true, false, false, true);
-        emit TimeoutFinalized(marketId, 2 * BOND, 0);
-        resolution.finalizeTimeout(marketId);
-        _assertFinal(Outcome.INVALID);
+        _timeout();
+        eq(uint256(markets.getMarket(marketId).state), uint256(MarketState.OPEN));
         eq(busd.balanceOf(appellant), appellantBefore);
         eq(registry.roleStake(appellant, Role.CHALLENGER), 100e6);
         eq(registry.roleStake(challenger, Role.CHALLENGER), 90e6);
-        eq(busd.balanceOf(creator), creatorBefore + BOND * 8000 / 10000 + BOND);
+        // The challenge bond less the jurors' cut; the creation bond stays with the reopened market.
+        eq(busd.balanceOf(creator), creatorBefore + BOND * 8000 / 10000);
         eq(busd.balanceOf(address(resolution)), 0);
         _exitRole(appellant, Role.CHALLENGER);
     }
@@ -823,7 +824,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.finalizeTimeout(marketId);
     }
 
-    function test_timeoutSettlesARejectedCreationChallengeThenEndsInvalid() public {
+    function test_timeoutSettlesARejectedCreationChallengeAndReopensTheMarket() public {
         uint256 creatorBefore = busd.balanceOf(creator); // already holds the creation bond in markets
         uint256 id = _creation(); uint256 challengerBefore = busd.balanceOf(challenger);
         _commit(id, 0, j1, 0);
@@ -835,21 +836,19 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.warp(markets.getMarket(marketId).hardDeadline);
         vm.expectEmit(true, false, false, true);
         emit DisputeFinalized(id, 0);
-        vm.expectEmit(true, false, false, true);
-        emit TimeoutFinalized(marketId, 0, 0);
         resolution.finalizeTimeout(marketId);
-        _assertFinal(Outcome.INVALID);
-        // The creator wins the challenge bonds and gets the creation bond back.
-        eq(busd.balanceOf(creator), creatorBefore + 3 * BOND * 8000 / 10000 + BOND);
+        eq(uint256(markets.getMarket(marketId).state), uint256(MarketState.OPEN));
+        // The creator wins the challenge bonds; the creation bond stays with the reopened market.
+        eq(busd.balanceOf(creator), creatorBefore + 3 * BOND * 8000 / 10000);
         eq(busd.balanceOf(challenger), challengerBefore);
         eq(busd.balanceOf(appellant), appellantBefore - 2 * BOND);
         eq(registry.roleStake(challenger, Role.CHALLENGER), 90e6);
         eq(registry.roleStake(appellant, Role.CHALLENGER), 90e6);
-        eq(markets.openPayoutTotal(), 0);
+        require(markets.openPayoutTotal() != 0, "the reopened market keeps its capacity");
         eq(busd.balanceOf(address(resolution)), 0);
         resolution.settleVote(id, 0, j1);
         _noOpenVotes();
-        vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.finalizeTimeout(marketId);
+        vm.expectRevert(BlinkResolution.DeadlineViolation.selector); resolution.finalizeTimeout(marketId);
     }
 
     function test_timeoutReportsTheCappedTreasurySlash() public {
