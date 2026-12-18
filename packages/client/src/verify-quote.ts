@@ -10,7 +10,6 @@ import {
 } from "viem";
 import {
   CHAIN_ID,
-  collateralOf,
   quoteTypes,
   type ProtocolDeployment,
   type ProtocolMarket,
@@ -53,14 +52,13 @@ const lower = (value: string) => value.toLowerCase();
 export type QuoteVerificationContext = {
   /** The node the taker trusts (chain 84532). Reads the maker's code and checks the signature. */
   publicClient: Pick<PublicClient, "getCode" | "verifyTypedData">;
+  /** The generation the taker trusts: from `getDeployment()`, never from the quote itself. */
+  deployment: Pick<ProtocolDeployment, "chainId" | "generation">;
   /**
-   * The generation the taker trusts: from `getDeployment()`, never from the quote itself. Its
-   * collateral decides the unit the costs are counted in.
+   * The base units of one whole collateral token of that deployment: `collateralOf(deployment).unit`.
+   * Required, with no default, so that a vault deployment is never counted at 6 decimals.
    */
-  deployment: Pick<
-    ProtocolDeployment,
-    "chainId" | "generation" | "shared" | "collateral"
-  >;
+  unit: bigint;
   /** The market as the indexer reports it; the quote must name its spec hash and end before it closes. */
   market: Pick<ProtocolMarket, "marketId" | "specHash" | "closeAt">;
   /** What the taker asked for, and its own address, the only account the quote may name. */
@@ -214,7 +212,7 @@ export async function verifySignedQuote(
   });
   if (!valid) return fail("SIGNATURE_INVALID");
 
-  const takerCost = takerCostOf(quote, collateralOf(deployment).unit);
+  const takerCost = takerCostOf(quote, ctx.unit);
   const fee = feeOf(takerCost, ctx.feeBps);
   return {
     digest: hashTypedData(typed),

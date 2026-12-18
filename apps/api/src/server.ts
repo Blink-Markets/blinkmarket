@@ -208,7 +208,7 @@ export function buildApi(
   });
   app.get(
     "/v1/config",
-    async () => options.config?.() ?? configResponse(stage, {}),
+    async () => options.config?.() ?? configResponse(stage, { decimals: 6 }),
   );
   app.get("/v1/health", async (request, reply) => {
     reply.header("Cache-Control", "no-store");

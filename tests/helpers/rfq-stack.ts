@@ -152,6 +152,7 @@ export async function startRfqStack() {
       reader: publicReader,
       content: contentStore,
       deployment: () => loadProtocolDeployment(t.pool, d.deploymentId),
+      unit: collateralOf(d).unit,
     });
     const api = buildApi({ identity, services: [rfq, reads] });
     api.log.level = "silent";

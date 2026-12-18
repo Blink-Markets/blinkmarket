@@ -404,6 +404,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
             ...(await verifySignedQuote(quote, signature as Hex, {
               publicClient,
               deployment: ctx.deployment,
+              unit: collateralOf(ctx.deployment).unit,
               market,
               rfq: { marketId, side, quantity: s.quantity, taker: address },
               now: blockTime,

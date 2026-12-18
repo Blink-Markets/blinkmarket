@@ -16,7 +16,7 @@ const FIXED_ANSWER =
   '"asset":{"name":"Blink Test USD","symbol":"bUSD","decimals":6,"hasValue":false}}';
 const withVault = () => ({
   ...protocolManifest(),
-  collateral: { vault: address(30), asset: address(4), decimals: 18, rateWad: "40000000000000000" },
+  collateral: { vault: address(30), asset: address(4), decimals: 18 as const, rateWad: "40000000000000000" },
 });
 
 const served = async (options: Parameters<typeof buildApi>[0]) => {

@@ -1,5 +1,4 @@
 import {
-  collateralOf,
   parseMarketSpec,
   RoleName,
   type ProtocolDeployment,
@@ -68,6 +67,11 @@ export function createMarketReadService(
     content: Pick<ContentStore, "get">;
     /** The registered manifest of the one deployment this API serves. */
     deployment: () => Promise<ProtocolDeployment | null>;
+    /**
+     * The base units of one whole collateral token of that deployment (`collateralOf(...).unit`),
+     * given once at startup. Positions use it and never read the deployment per request.
+     */
+    unit: bigint;
     /** Unix seconds; credit is decayed to this. */
     now?: () => number;
   },
@@ -198,7 +202,6 @@ export function createMarketReadService(
       }
       case "/v1/accounts/:address/positions": {
         const { items, next } = await reader.positions(address!, page(req));
-        const { unit } = collateralOf(await found(deps.deployment()));
         return {
           items: await Promise.all(
             items.map(async (p) => {
@@ -207,7 +210,7 @@ export function createMarketReadService(
                 ...p,
                 marketState: market.state,
                 finalOutcome: market.finalOutcome,
-                payoutMicros: payout(market, BigInt(p.yesShares), BigInt(p.noShares), unit),
+                payoutMicros: payout(market, BigInt(p.yesShares), BigInt(p.noShares), deps.unit),
               };
             }),
           ),

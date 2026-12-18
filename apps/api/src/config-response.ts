@@ -6,15 +6,16 @@ import { CHAIN_ID, type CollateralInfo, type ConfigResponse } from "@blink/schem
  */
 export function configResponse(
   stage: ConfigResponse["stage"],
-  collateral: Pick<CollateralInfo, "asset">,
+  collateral: Pick<CollateralInfo, "decimals">,
 ): ConfigResponse {
   return {
     chainId: CHAIN_ID,
     stage,
     tradingEnabled: false,
     deployment: null,
-    asset: collateral.asset
-      ? { name: "Blink Test USDC Vault", symbol: "tvUSDC", decimals: 18, hasValue: false }
-      : { name: "Blink Test USD", symbol: "bUSD", decimals: 6, hasValue: false },
+    asset:
+      collateral.decimals === 18
+        ? { name: "Blink Test USDC Vault", symbol: "tvUSDC", decimals: collateral.decimals, hasValue: false }
+        : { name: "Blink Test USD", symbol: "bUSD", decimals: collateral.decimals, hasValue: false },
   };
 }

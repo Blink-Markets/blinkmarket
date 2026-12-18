@@ -16,11 +16,12 @@ const ContractRecord = z.strictObject({
 
 // The collateral of a generation that counts in a vault's shares: the vault, the token inside it, the
 // shares' decimals and the vault's yearly interest (a wad, 10^18 = 100%). A manifest without it counts in
-// the 6-decimal bUSD at `shared.busd`. BlinkMarkets refuses a collateral with fewer than 4 or more than 18 decimals.
+// the 6-decimal bUSD at `shared.busd`. The shares of the testnet vault have 18 decimals, the only vault
+// there is, so any other value is refused here rather than counted in the wrong unit.
 const Collateral = z.strictObject({
   vault: NonZeroAddress,
   asset: NonZeroAddress,
-  decimals: z.number().int().min(4).max(18),
+  decimals: z.literal(18),
   rateWad: Uint256,
 });
 
@@ -71,6 +72,25 @@ export const ProtocolDeployment = z
         code: "custom",
         message: "Duplicate contract address across slots",
       });
+    // The token inside the vault may be a shared contract (the local case wraps the test bUSD), but it is
+    // neither the vault nor a contract of the generation.
+    if (m.collateral) {
+      const asset = m.collateral.asset.toLowerCase();
+      const own = [
+        m.collateral.vault,
+        m.generation.registry,
+        m.generation.jurors,
+        m.generation.markets,
+        m.generation.resolution,
+        ...(m.generation.previousRegistry ? [m.generation.previousRegistry] : []),
+      ];
+      if (own.some((v) => v.toLowerCase() === asset))
+        ctx.addIssue({
+          code: "custom",
+          path: ["collateral", "asset"],
+          message: "The asset is the vault or a contract of the generation",
+        });
+    }
     const recorded = Object.values(m.contracts).map((c) =>
       c.address.toLowerCase(),
     );
@@ -84,13 +104,15 @@ export const ProtocolDeployment = z
 export type ProtocolDeployment = z.infer<typeof ProtocolDeployment>;
 
 /** What the deployment counts in: its address, decimals, and `unit`, the base units of one whole collateral token. */
-export type CollateralInfo = {
-  address: string;
-  decimals: number;
-  unit: bigint;
-  /** The token inside the vault; present only when the collateral is a vault's share. */
-  asset?: string;
-};
+export type CollateralInfo =
+  | { address: string; decimals: 6; unit: bigint; asset?: undefined }
+  | {
+      address: string;
+      decimals: 18;
+      unit: bigint;
+      /** The token inside the vault; present only when the collateral is a vault's share. */
+      asset: string;
+    };
 
 /**
  * The collateral of a deployment. A manifest without `collateral` is 6-decimal bUSD (every generation

@@ -4,6 +4,7 @@ import { buildApi } from "../apps/api/src/server.js";
 import { createMarketReadService } from "../packages/application/src/market-read.js";
 import {
   apiContracts,
+  collateralOf,
   presets,
   type ProtocolDeployment,
   type ProtocolMarket,
@@ -51,13 +52,15 @@ function api(
   reader: ProtocolReader,
   options: Parameters<typeof buildApi>[0] = {},
   manifest: ProtocolDeployment = protocolManifest(),
+  readDeployment: () => Promise<ProtocolDeployment | null> = async () => manifest,
 ) {
   return buildApi({
     services: [
       createMarketReadService({
         reader,
         content: content(),
-        deployment: async () => manifest,
+        deployment: readDeployment,
+        unit: collateralOf(manifest).unit,
         now: () => NOW,
         store: {
           async transaction() {
@@ -332,6 +335,36 @@ for (const [label, unit] of [
           ["INVALID", String((7n * unit) / 2n)],
         ],
       );
+    } finally {
+      await app.close();
+    }
+  });
+
+for (const [label, readDeployment] of [
+  ["is not registered", async () => null],
+  ["cannot be read", async (): Promise<ProtocolDeployment | null> => { throw new Error("DB_DOWN"); }],
+] as const)
+  test(`positions answer as before when the deployment ${label}`, async () => {
+    const reader = fakeProtocolReader({
+      ...seeded(),
+      markets: [readMarket(1, { state: "FINAL", finalOutcome: "YES" })] as ProtocolMarket[],
+      positions: [
+        {
+          marketId: "1",
+          account: address(1),
+          yesShares: "5",
+          noShares: "2",
+          takerBoughtShares: "0",
+          redeemedPayoutMicros: "0",
+        },
+      ],
+    });
+    // The unit was given at startup: a failed read of the manifest no longer reaches this route.
+    const app = api(reader, {}, protocolManifest(), readDeployment);
+    try {
+      const res = await app.inject(`/v1/accounts/${address(1)}/positions`);
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(res.json().items.map((p: any) => p.payoutMicros), [String(5n * UNIT_6)]);
     } finally {
       await app.close();
     }

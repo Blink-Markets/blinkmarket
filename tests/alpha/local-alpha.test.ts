@@ -16,6 +16,7 @@ import { verifyProof, merkleRoot } from "../../packages/domain/src/forecast-merk
 import {
   BlinkApiError,
   NO_CONTENT_HASH,
+  collateralOf,
   createBlinkClient,
   forecastDigest,
   forecastLeaf,
@@ -361,6 +362,7 @@ async function scenario(alpha: LocalAlpha) {
     const verified = await verifySignedQuote(best.quote, best.signature as Hex, {
       publicClient: anvil.publicClient,
       deployment: trusted,
+      unit: collateralOf(trusted).unit,
       market: (await takerApi.getMarket(ref)).market,
       rfq: { marketId: ref.marketId, side: "YES", quantity, taker: taker.address },
       now: await alpha.chainNow(),

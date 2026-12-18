@@ -79,6 +79,7 @@ const ctx = (
 ): QuoteVerificationContext => ({
   publicClient: eoaClient,
   deployment,
+  unit: UNIT_6,
   market: { marketId: "1", specHash: SPEC_HASH, closeAt: 2000 },
   rfq: { marketId: "1", side: "YES", quantity: "10", taker },
   now: NOW,
@@ -125,17 +126,23 @@ for (const [label, unit] of [
     assert.equal(approvalFor(baseQuote, FEE_BPS, unit), (404n * unit) / 100n);
     if (unit === UNIT_6) assert.equal(approvalFor(baseQuote, FEE_BPS, unit), 4_040_000n);
     else assert.equal(approvalFor(baseQuote, FEE_BPS, unit), 4_040_000_000_000_000_000n);
-    // The deployment decides the unit of a verified quote.
-    const counted =
-      unit === UNIT_6
-        ? deployment
-        : { ...deployment, collateral: { vault: address(30), asset: deployment.shared.busd, decimals: 18, rateWad: "0" } };
-    const verified = await verifySignedQuote(baseQuote, await sign(baseQuote), ctx({ deployment: counted }));
+    // The caller's unit decides the unit of a verified quote.
+    const verified = await verifySignedQuote(baseQuote, await sign(baseQuote), ctx({ unit }));
     assert.deepEqual(
       [verified.takerCost, verified.fee, verified.maxCost],
       [4n * unit, (4n * unit) / 100n, (404n * unit) / 100n],
     );
   });
+
+test("a context without a unit does not compile, so a vault deployment is never counted at 6 decimals", () => {
+  const { unit: _unit, ...withoutUnit } = ctx();
+  // @ts-expect-error `unit` is required: there is no default
+  const missing: QuoteVerificationContext = withoutUnit;
+  assert.equal(missing.unit, undefined);
+  // The deployment of the context needs only the chain and the generation.
+  const lean: QuoteVerificationContext = { ...ctx(), deployment: { chainId: deployment.chainId, generation: deployment.generation } };
+  assert.equal(lean.unit, UNIT_6);
+});
 
 test("rejects domain 0.1", async () => {
   // A signature over the retired 0.1 domain, or over another contract's domain, is not a quote.

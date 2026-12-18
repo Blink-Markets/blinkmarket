@@ -153,13 +153,33 @@ test("a manifest with a vault counts in its share, with 18 decimals", () => {
   });
 });
 
-test("the unit follows the declared decimals", () => {
-  const parsed = parseProtocolDeployment({
-    ...withVault(),
-    collateral: { ...withVault().collateral, decimals: 4 },
-  });
-  assert.ok(parsed.ok);
-  assert.equal(collateralOf(parsed.manifest).unit, 10_000n);
+test("a vault manifest with other than 18 decimals is refused", () => {
+  // 18 is the only vault there is: a share of any other decimals would be counted in the wrong unit.
+  for (const decimals of [4, 6, 17, 19])
+    assert.equal(
+      parseProtocolDeployment({ ...withVault(), collateral: { ...withVault().collateral, decimals } }).ok,
+      false,
+      `decimals ${decimals}`,
+    );
+});
+
+test("the asset of a vault is not the vault or a contract of the generation", () => {
+  const withAsset = (asset: string, previousRegistry: string | null = null) => {
+    const manifest = withVault();
+    manifest.collateral.asset = asset;
+    manifest.generation.previousRegistry = previousRegistry as never;
+    return parseProtocolDeployment(manifest).ok;
+  };
+  const { vault } = withVault().collateral;
+  const { registry, jurors, markets, resolution } = v2().generation;
+  assert.equal(withAsset(vault), false, "the vault itself");
+  assert.equal(withAsset(vault.toUpperCase().replace("0X", "0x")), false, "the vault in another case");
+  for (const [label, asset] of [["registry", registry], ["jurors", jurors], ["markets", markets], ["resolution", resolution]] as const)
+    assert.equal(withAsset(asset), false, label);
+  assert.equal(withAsset(address(24), address(24)), false, "the previous registry");
+  // The local case: the vault wraps the test bUSD, which is a shared contract.
+  assert.equal(withAsset(v2().shared.busd), true, "shared.busd");
+  assert.equal(withAsset(address(40)), true, "an address outside the manifest");
 });
 
 test("a malformed collateral is refused", () => {

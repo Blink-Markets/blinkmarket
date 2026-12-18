@@ -194,6 +194,8 @@ try {
                     loadProtocolDeployment(pool, config.deploymentId!).catch(
                       () => null,
                     ),
+                  // Markets mode requires a deployment id, so the generation was loaded above.
+                  unit: collateralOf(generation!).unit,
                 }),
               ]
             : [],

@@ -545,7 +545,7 @@ type CreatorControl = {
   pool?: number | undefined;
 };
 const CREATE_NONCE = 6;
-async function creatorWithRoom(chain: FakeLogChain, control: CreatorControl, dir?: string) {
+async function creatorWithRoom(chain: FakeLogChain, control: CreatorControl, dir?: string, room = 10n ** 12n) {
   const cls = QUESTION_CLASS.B_VERIFIABLE;
   const agent = await fakeAgent(chain, {
     range: RANGE,
@@ -555,7 +555,7 @@ async function creatorWithRoom(chain: FakeLogChain, control: CreatorControl, dir
     ...(dir === undefined ? {} : { dir }),
     readContract: ({ functionName }) => {
       if (functionName === "bondFor") return 5n;
-      if (functionName === "attackCostMicros" || functionName === "roleStake") return 10n ** 12n;
+      if (functionName === "attackCostMicros" || functionName === "roleStake") return room;
       if (functionName === "limitMultiplierBps") return 10_000n;
       return 0n;
     },
@@ -634,6 +634,39 @@ const watchUploads = (agent: FakeAgent) => {
   });
   return uploads;
 };
+
+// The room is read in base units of the deployment's collateral, and the pairs are whole units of it.
+for (const [label, room, expected] of [
+  ["2.5 whole units leave room for 2 pairs", 25n * 10n ** 17n, 2],
+  ["half a unit leaves room for none", 5n * 10n ** 17n, 0],
+] as const)
+  test(`on an 18-decimal vault the creator counts the room in its unit: ${label}`, async () => {
+    const chain = new FakeLogChain();
+    startNonce(chain);
+    const agent = await creatorWithRoom(chain, quietCreate(), undefined, room);
+    Object.assign(agent.ctx.deployment as object, {
+      collateral: { vault: "0x" + "5a".repeat(20), asset: agent.ctx.deployment.shared.busd, decimals: 18, rateWad: "0" },
+    });
+    // The creator wants 3 pairs: only the room can hold it below that.
+    Object.assign(agent.ctx as object, { model: { questions: async () => [{ ...DRAFT, maxPairs: 3 }] } });
+    const requests: { functionName: string; args?: unknown[] }[] = [];
+    const send = agent.ctx.walletClient.writeContract as unknown as (r: { functionName: string; args?: unknown[] }) => Promise<unknown>;
+    Object.assign(agent.ctx.walletClient as object, {
+      writeContract: async (request: { functionName: string; args?: unknown[] }) => {
+        requests.push(request);
+        return send(request);
+      },
+    });
+    await creator(agent.ctx);
+    const created = requests.filter((r) => r.functionName === "createMarket");
+    if (expected === 0) {
+      assert.deepEqual(created, []);
+      assert.equal(events(agent, "cap_exhausted").length, 1);
+    } else {
+      assert.equal(created.length, 1);
+      assert.equal((created[0]!.args![0] as { maxPairs: bigint }).maxPairs, BigInt(expected));
+    }
+  });
 
 test("the creator approves the creation bond and the keeper reward the contract escrows with it", async () => {
   const chain = new FakeLogChain();

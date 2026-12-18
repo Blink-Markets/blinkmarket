@@ -661,6 +661,7 @@ async function startPglitePlatform(
           reader,
           content,
           deployment: () => loadProtocolDeployment(pool, DEPLOYMENT_ID).catch(() => null),
+          unit: collateralOf(deployment).unit,
         }),
       ],
     });
