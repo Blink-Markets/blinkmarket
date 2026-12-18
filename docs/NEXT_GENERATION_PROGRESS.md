@@ -42,3 +42,30 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 **Review.** Adversarial, two rounds, both approved. The four Low findings of the first round are fixed. In 20,000 fuzz runs the reviewer found no way to profit from the vault or to make another holder lose.
 
 **Known and accepted.** While the vault holds only its seed of 1 USDC, 10,000 one-wei mints cost 0.01 USDC and raise the price by 1%. The money goes to the holders. With 5,001 USDC in the vault the same calls raise it by 0.0002%.
+
+### Task 3. The contracts take their unit from the collateral
+
+**Status.** Implemented, in a draft pull request.
+
+**Scope.**
+- `BlinkMarkets.UNIT` is `10 ** decimals()` of the collateral, refused below 4 and above 18 decimals (`InvalidCollateral`). A taker pays `quantity × priceBps × (UNIT / 10_000)`. `creditUnitMicros` is now `creditUnit`, and `BlinkResolution` has no `UNIT`. `BlinkJurors` needed no change.
+- The contract suites count in shares of `MockYieldVault` (rate 0). New suites: `VaultCollateral.t.sol` (the stage's acceptance test, credit in credit units, a whole market on a vault that pays 4%), `CollateralUnit.t.sol` (4 to 18 decimals), `SixDecimalCollateral.t.sol` (fee rounding, which never happens at 18 decimals).
+- Off chain only what the ABI forces: the ABI module, the verifier's `BlinkMarkets.UNIT` (10^6 for now), and a params schema that takes exactly one of `creditUnit` and `creditUnitMicros`. The `p2-alpha-1` manifest, its pinned hash and its frozen ABI do not change; its verification report is the same as before.
+
+**Changed expectations.** Nothing was loosened.
+- `Faucet.t.sol` reads the real bUSD from the faucet.
+- The contract wallet in `ContractWalletMaker.t.sol` deposits into the vault itself.
+- `Lifecycle.t.sol`: each juror's rounding loss is now one base unit instead of one micro, so the two jurors end at `990 * ONE + 15_300 * MICRO - 1` and `990 * ONE + 14_700 * MICRO - 1`. The total supply also counts the vault's burned seed.
+- The hostile token in `ProtocolAdversarial.t.sol` has 18 decimals.
+- `Jurors.t.sol`: the two attack-cost rounding tests have new inputs that still tell the two orders of rounding apart (a stake of `9e18 + 1` gives `504 * ONE + ONE / 2`; a price of `ONE / 10` and 69 tokens). 22 `near` assertions became exact or tighter, to what they measure. They are exact because of the fixture (the stream pays exactly 10^15 a second, and its half divides by 3), not because of the code. The reward precision is still tested: setting it to 1e18 makes 12 tests fail.
+- `test_feeRoundingConservesPool` moved to the 6-decimal suite.
+
+**Verification.**
+- The contract change alone, with the old 6-decimal test base: the 350 earlier tests pass, plus 7 new ones.
+- After the flip: `pnpm test:contracts` 364 passed, 0 failed; both invariant seeds pass; `pnpm typecheck` passed; `check-changed` against the branch of Task 2 passed (1,205 tests); `pnpm test:anvil` 79 passed.
+- Sizes: `BlinkMarkets` 18,633 to 18,691 bytes, `BlinkResolution` 22,973 to 22,932.
+- 13 faults were put into the contracts, 7 by the implementer and 6 by the reviewer, and each makes tests fail.
+- The web, service, PostgreSQL and local-alpha commands were not run locally; CI runs them.
+
+**Review.** Adversarial, one round, approved with no Critical, High or Medium finding. Of its four Low findings, the unit statements in `docs/P1_PROTOCOL_CONTRACTS.md` and the missing list of changed expectations are fixed; the exact juror values are explained above; and the reading of the renamed field goes to Task 4: a helper `creditUnitOf(params)`, and a check that `creditUnitMicros` comes only without `keeperReward`.
+
