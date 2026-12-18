@@ -52,6 +52,28 @@ test("the public OpenAPI description does not say that trading is off", async ()
     await app.close();
   }
 });
+test("/architecture lists the nine modules and puts no status on them", async () => {
+  const app = buildApi();
+  app.log.level = "silent";
+  try {
+    const answer = (await app.inject("/architecture")).json();
+    assert.equal(answer.modules.length, 9);
+    for (const module of answer.modules) {
+      assert.deepEqual(Object.keys(module).sort(), [
+        "id",
+        "responsibility",
+        "tables",
+        "title",
+      ]);
+      assert.equal(typeof module.id, "string");
+      assert.equal(typeof module.title, "string");
+      assert.ok(Array.isArray(module.tables));
+      assert.equal(typeof module.responsibility, "string");
+    }
+  } finally {
+    await app.close();
+  }
+});
 test("schemas enforce integer wire amounts and isolate LIVE challenge periods", () => {
   const spec = JSON.parse(
     readFileSync("fixtures/replay/market-spec.json", "utf8"),
