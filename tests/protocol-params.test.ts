@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import {
   ProtocolParams,
   TEST_TOKEN_PRICE_MICROS,
@@ -7,7 +8,8 @@ import {
   presets,
 } from "../packages/schemas/src/index.ts";
 
-// Copied from contracts/test/protocol/ProtocolBase.sol defaultParams(), in declaration order.
+// Copied from contracts/test/protocol/ProtocolBase.sol defaultParams(), in declaration order, with its amounts
+// counted in the 6-decimal bUSD of the deployed generation (the contract suites count in the unit of their collateral).
 // replayAllowed is true there and keeperReward is zero (so most suites keep exact balances); the baseSepolia preset
 // turns the first off and sets the second to 0.10 bUSD.
 const protocolBaseDefaults = {
@@ -49,7 +51,7 @@ const protocolBaseDefaults = {
   maxTakerShares: 500,
   maxFillShares: 100,
   creditHalfLife: 2_592_000,
-  creditUnitMicros: "100000000",
+  creditUnit: "100000000",
   creditGainCap: 50,
   creditLossMultiplier: 3,
   classCCreditThreshold: 10,
@@ -176,4 +178,34 @@ test("keeperReward is 0.10 bUSD in both presets and optional for a generation th
   assert.equal(presets.alpha.keeperReward, "100000");
   const { keeperReward: _omitted, ...p2Alpha1 } = presets.baseSepolia;
   assert.equal(ProtocolParams.parse(p2Alpha1).keeperReward, undefined);
+});
+
+test("Params take exactly one of creditUnit and creditUnitMicros", () => {
+  const { creditUnit, ...withoutUnit } = presets.alpha;
+  assert.equal(creditUnit, "100000000");
+  const oldName = { ...withoutUnit, creditUnitMicros: creditUnit };
+  assert.deepEqual(ProtocolParams.parse(oldName).creditUnitMicros, "100000000");
+  assert.equal(ProtocolParams.parse(oldName).creditUnit, undefined);
+  assert.equal(ProtocolParams.parse(presets.alpha).creditUnitMicros, undefined);
+  for (const [label, params] of [
+    ["both", { ...presets.alpha, creditUnitMicros: "100000000" }],
+    ["neither", withoutUnit],
+  ] as const) {
+    const result = ProtocolParams.safeParse(params);
+    assert.equal(result.success, false, label);
+    assert.match(
+      result.error?.issues.map((i) => i.message).join() ?? "",
+      /exactly one of creditUnit and creditUnitMicros/,
+      label,
+    );
+  }
+});
+
+test("the committed p2-alpha-1 manifest keeps its creditUnitMicros", () => {
+  const manifest = JSON.parse(
+    readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"),
+  );
+  const params = ProtocolParams.parse(manifest.params);
+  assert.equal(params.creditUnitMicros, "100000000");
+  assert.equal(params.creditUnit, undefined);
 });

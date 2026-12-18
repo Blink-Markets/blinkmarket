@@ -26,8 +26,8 @@ For each generation, the four CREATE addresses of the same deployer are predicte
 
 | Order | Contract | Responsibility |
 | --- | --- | --- |
-| n | `BlinkRegistry` | identity, bUSD role stakes, exit locks, credit and import from the previous generation, Params fixed at deployment |
-| n+1 | `BlinkJurors` | platform-token stake snapshots, cooldown exits, vote locks, slash/reward, the seven-day bUSD stream |
+| n | `BlinkRegistry` | identity, role stakes in the collateral, exit locks, credit and import from the previous generation, Params fixed at deployment |
+| n+1 | `BlinkJurors` | platform-token stake snapshots, cooldown exits, vote locks, slash/reward, the seven-day stream of collateral rewards |
 | n+2 | `BlinkMarkets` | question templates, creation windows and bonds, maker collateral, EIP-712 RFQ, fees, positions and redemption |
 | n+3 | `BlinkResolution` | proposals, creation and result challenges, commit/reveal, appeals, per-vote settlement and the hard deadline |
 
@@ -44,29 +44,30 @@ Each constructor checks its own predicted address, and cross-contract permission
 The test values are in `ProtocolBase.defaultParams()` and are not the production parameters.
 
 Units:
-- bUSD has 6 decimals. Each complete YES/NO pair is fully collateralized with `UNIT = 1_000_000`.
+- `UNIT` is the number of base units in one whole unit of the collateral, and each complete YES/NO pair is fully collateralized with `UNIT`. The collateral's own decimals set it: `BlinkMarkets.UNIT` is an immutable that the constructor fixes at `10 ** decimals()`, and the constructor reverts `InvalidCollateral` for a collateral with fewer than 4 or more than 18 decimals, so that `UNIT / 10,000` is whole. In `fillQuote` the taker pays `quantity × priceBps × (UNIT / 10,000)`, the maker pays the rest of `quantity × UNIT`, and the fee is a share of the taker's payment. This is the code in this repository. The next contract generation counts in an 18-decimal vault share (stage 1 of the next generation), so its `UNIT` is 10^18.
+- The generation deployed as `p2-alpha-1` counts in 6-decimal bUSD: its `UNIT` is the constant `1_000_000`, its `Params` name the credit unit `creditUnitMicros`, and its `BlinkResolution` still has an unused `UNIT()`. Its manifest, its frozen ABI and its addresses do not change. Amounts below are in the collateral, which is bUSD on that deployment.
 - BlinkToken, the test token jurors stake on this deployment, has 18 decimals. It will be replaced by a stablecoin.
 - The BPS denominator is 10,000.
 
 | Parameter group | Meaning |
 | --- | --- |
-| `registrationFee`, `minRoleStake`, `roleExitCooldown` | Non-refundable registration fee, the minimum bUSD stake for each business role, and the exit cooldown. Withdrawal is blocked while obligations are outstanding. |
+| `registrationFee`, `minRoleStake`, `roleExitCooldown` | Non-refundable registration fee, the minimum collateral stake for each business role, and the exit cooldown. Withdrawal is blocked while obligations are outstanding. |
 | `feeBps`, the five `*ShareBps`, `keeperTipBps` | Fee on the taker's payment. The treasury, creator, resolution, juror and bounty shares sum to 10,000. The keeper tip is deducted from the resolution share. Distribution rounding remainders go to the treasury. |
-| `keeperReward` | A fixed bUSD amount the creator escrows in `createMarket`, next to the creation bond. The call that finalizes or cancels the market receives it, once: `finalizeUnchallenged`, `finalizeDispute` or `finalizeTimeout`; the market ends FINAL, or CANCELLED when a creation challenge is upheld (by `finalizeDispute` or by `finalizeTimeout` on a decided round). Reopening a market after a rejected creation challenge pays nothing; the escrow stays for the call that ends it. `open` and `settleRound` are unpaid. 0 pays nothing; the testnet presets use 100,000 (0.10 bUSD). Independent of the keeper tip. |
-| `creationBondBps`, `proposerBondBps`, `challengeBondBps`, `jurorBondCutBps` | Bonds are computed on the fixed `maxPairs × UNIT`. They do not fall with fills or open interest. The juror cut of a losing bond is paid in bUSD. The appeal bond doubles with each appeal. |
+| `keeperReward` | A fixed collateral amount the creator escrows in `createMarket`, next to the creation bond. The call that finalizes or cancels the market receives it, once: `finalizeUnchallenged`, `finalizeDispute` or `finalizeTimeout`; the market ends FINAL, or CANCELLED when a creation challenge is upheld (by `finalizeDispute` or by `finalizeTimeout` on a decided round). Reopening a market after a rejected creation challenge pays nothing; the escrow stays for the call that ends it. `open` and `settleRound` are unpaid. 0 pays nothing; the testnet presets use 100,000 base units (0.10 bUSD). `p2-alpha-1` has no such field. Independent of the keeper tip. |
+| `creationBondBps`, `proposerBondBps`, `challengeBondBps`, `jurorBondCutBps` | Bonds are computed on the fixed `maxPairs × UNIT`. They do not fall with fills or open interest. The juror cut of a losing bond is paid in the collateral. The appeal bond doubles with each appeal. |
 | `maxCreditDiscountBps`, `creditDiscountStepBps`, `creditMultiplierStepBps`, `maxCreditMultiplierBps`, `creatorExposureMultiple` | The credit discount has a floor and relaxes creator exposure. Credit neither amplifies voting weight nor pays money directly. |
 | `creationWindow`, `firstUseExtraWindow`, `resultChallengeWindow`, `minResultChallengeWindow`, `challengeWindowStepSeconds` | Creation and result-challenge windows for the three question classes. A template that has not been reviewed adds an extra window to every market created on it; a template is reviewed once a market on it has finalized YES or NO (not INVALID, and not merely opened; O-28). None of the three creation windows or the three minimum result windows may be 0. At proposal time, credit sets that proposal's result window. |
 | `commitSeconds`, `revealSeconds`, `appealSeconds`, `maxRounds`, `quorumBps` | Commit, reveal and appeal deadlines, and at most four appeal levels. A tie or a missing quorum reopens the same level. The three durations may not be 0, every `quorumBps` entry must be above 0 and no lower than the level below it, and `roundCreditThreshold` may not fall from one level to the next (O-30). `currentRound` counts reopenings; `appealRound` counts only appeals. |
 | `nonRevealSlashBps`, `incoherentSlashBps`, `roleSlashBps`, `jurorUnstakeCooldown` | Penalties for not revealing, for incoherent votes and for the losing side's business stake. The juror exit cooldown and vote-unlock conditions. |
 | `securityMultipleBps`, `maxMarketPairs`, `maxTakerShares`, `maxFillShares` | The global security multiple checked at creation and exit, and the per-market, per-taker and per-fill limits: `openPayoutTotal × securityMultipleBps <= attackCostMicros × 10000`. |
-| `creditHalfLife`, `creditUnitMicros`, `creditGainCap`, `creditLossMultiplier` | Credit is computed on the maximum payout of finalized markets. Each gain is capped, credit halves every period, and losses weigh more. Fill volume does not score. |
+| `creditHalfLife`, `creditUnit`, `creditGainCap`, `creditLossMultiplier` | Credit is computed on the maximum payout of finalized markets: the payout divided by `creditUnit`, in collateral base units. Each gain is capped, credit halves every period, and losses weigh more. Fill volume does not score. `creditUnit` was `creditUnitMicros` in `p2-alpha-1`, with the same type and position; a manifest names the field one way or the other, never both. |
 | `classCCreditThreshold`, `roundCreditThreshold`, `phaseInFinalizedMarkets` | Credit thresholds for class-C market creation and for each appeal level. They switch on after the generation has finalized the given number of markets. |
 | `importDiscountBps`, `replayAllowed` | Discounted credit import from the previous generation, and the deployment-level REPLAY switch. |
 
-`attackCostMicros` is the cost of the stake that can carry a level-0 round: the total active juror stake converted to bUSD at the price source, times `quorumBps[0]`, over 10,000, over 2 (just over half of the level-0 quorum). In integers it is `totalStaked × price × quorumBps[0] / (1e18 × 10,000 × 2)`: multiplied first and rounded down. Until 2026-12-12 it was half of all the stake (O-24 of the next-generation design spec); the live p2-alpha-1 generation still computes that.
+`attackCostMicros` is the cost of the stake that can carry a level-0 round: the total active juror stake converted to the collateral at the price source, times `quorumBps[0]`, over 10,000, over 2 (just over half of the level-0 quorum). In integers it is `totalStaked × price × quorumBps[0] / (1e18 × 10,000 × 2)`: multiplied first and rounded down. Until 2026-12-12 it was half of all the stake (O-24 of the next-generation design spec); the live p2-alpha-1 generation still computes that.
 
 Example:
-- the price is 1 bUSD per BlinkToken (the Foundry fixtures use 5 bUSD so that their stake literals keep the capacity they had), the level-0 quorum is 20% and the security multiple is 20,000;
+- the price is 1 bUSD per BlinkToken (the Foundry fixtures use 5 shares so that their stake literals keep the capacity they had), the level-0 quorum is 20% and the security multiple is 20,000;
 - a stake of 1,000 tokens gives an attack cost of 100 bUSD;
 - so the global open payout is capped at 50 bUSD at that moment. More stake is how capacity grows.
 
@@ -188,14 +189,14 @@ The lifecycle covers:
 - the fixed-threshold and current-credit boundary when a real third market finalizes during an appeal's commit period.
 
 `ProtocolInvariantTest` uses an independent ghost ledger.
-- It tracks, for two markets: escrow, maker free balance, fees, creation/proposal/challenge/appeal bonds and every address's positions. It also checks the solvency of juror tokens and bUSD rewards.
+- It tracks, for two markets: escrow, maker free balance, fees, creation/proposal/challenge/appeal bonds and every address's positions. It also checks the solvency of juror tokens and of the rewards paid in the collateral.
 - Its random calls include registration, stake/unstake, market creation, fills, proposals, challenges, commit/reveal, reopening, per-vote settlement, appeals, time warps, finalization, fee distribution, redemption and reward claims.
 - Each run ends by forcing finalization, redemption and vote unlocks, so it does not test only unsettled state.
 
 The adversarial tests cover:
 - five token-callback paths and transfer-failure rollback;
 - identity laundering;
-- the net bUSD profit bound of a 51% stake attack;
+- the net profit bound, in the collateral, of a 51% stake attack;
 - the Task 7 minors #1–#7 listed above.
 
 The ABI test scans privileged function names per R6. The existing Governor tests already reject proposals that change its own settings, such as `setVotingDelay`.

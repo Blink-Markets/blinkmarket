@@ -16,7 +16,11 @@ import {
 import { verifyProtocolDeployment } from "../packages/adapters/src/deployment-verifier.ts";
 import { protocolAbi } from "../packages/adapters/src/protocol-abi.ts";
 import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.ts";
-import { toChain } from "../packages/adapters/src/protocol-deployer.ts";
+import {
+  paramsTuple,
+  paramsTupleOf,
+  toChain,
+} from "../packages/adapters/src/protocol-deployer.ts";
 
 const p2Alpha1 = (): ProtocolDeployment => {
   const parsed = parseProtocolDeployment(
@@ -86,6 +90,8 @@ test("a p2-alpha-1 deployment verifies its registry params with the frozen param
 
 test("a current-generation deployment verifies its registry params with the current tuple", async () => {
   const base = p2Alpha1();
+  // creditUnitMicros is the frozen generation's name for creditUnit, which the current preset has.
+  const { creditUnitMicros: _renamed, ...frozenFields } = base.params;
   const manifest: ProtocolDeployment = {
     ...base,
     // Every params() field the frozen manifest lacks comes from the current preset, so the test
@@ -93,10 +99,10 @@ test("a current-generation deployment verifies its registry params with the curr
     params: {
       ...Object.fromEntries(
         Object.entries(presets.baseSepolia).filter(
-          ([field]) => !(field in base.params),
+          ([field]) => !(field in frozenFields),
         ),
       ),
-      ...base.params,
+      ...frozenFields,
     } as ProtocolDeployment["params"],
     contracts: Object.fromEntries(
       Object.entries(base.contracts).map(([name, record]) => [
@@ -123,4 +129,36 @@ test("a params value that differs from the manifest is still reported", async ()
   );
   assert.equal(result?.ok, false);
   assert.match(result?.detail ?? "", /feeBps/);
+});
+
+// The one renamed field: a params object carries one name, and the tuple it is encoded with must ask for that name.
+const { creditUnit, ...presetWithoutUnit } = presets.alpha;
+const oldNamed = { ...presetWithoutUnit, creditUnitMicros: creditUnit };
+
+test("params with only the old name are refused by the current tuple, not encoded as undefined or 0", () => {
+  assert.throws(() => toChain(paramsTuple, oldNamed), /MISSING_PARAM: creditUnit$/);
+  assert.doesNotThrow(() => toChain(paramsTuple, presets.alpha));
+});
+
+test("params with only the new name are refused by the frozen p2-alpha-1 tuple", () => {
+  const frozen = paramsTupleOf(p2Alpha1Abi.registry as Abi);
+  assert.throws(() => toChain(frozen, presets.alpha), /MISSING_PARAM: creditUnitMicros$/);
+  const { keeperReward: _absent, ...withoutKeeper } = oldNamed;
+  assert.doesNotThrow(() => toChain(frozen, withoutKeeper));
+});
+
+test("a manifest that names the unit creditUnit does not verify against a registry built from the frozen ABI", async () => {
+  const manifest = p2Alpha1();
+  const { creditUnitMicros, ...rest } = manifest.params;
+  const renamed = {
+    ...manifest,
+    params: { ...rest, creditUnit: creditUnitMicros },
+  } as ProtocolDeployment;
+  const result = await paramsCheck(
+    clientWith(manifest, p2Alpha1Abi.registry as Abi, manifest.params),
+    renamed,
+  );
+  assert.equal(result?.ok, false);
+  assert.match(result?.detail ?? "", /creditUnitMicros/);
+  assert.match(result?.detail ?? "", /creditUnit(?!Micros)/);
 });

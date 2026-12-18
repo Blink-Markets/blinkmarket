@@ -52,7 +52,10 @@ export const ProtocolParams = z
     maxTakerShares: u64,
     maxFillShares: u64,
     creditHalfLife: u64,
-    creditUnitMicros: Uint256,
+    // The credit unit in collateral base units. The p2-alpha-1 manifest and its contracts call it
+    // creditUnitMicros; exactly one of the two names is present, and every later generation uses creditUnit.
+    creditUnit: Uint256.optional(),
+    creditUnitMicros: Uint256.optional(),
     creditGainCap: u32,
     creditLossMultiplier: u8,
     classCCreditThreshold: u32,
@@ -73,6 +76,11 @@ export const ProtocolParams = z
       p.bountyShareBps;
     if (shares !== SHARE_DENOMINATOR)
       ctx.addIssue({ code: "custom", message: "Fee shares must sum to 10000" });
+    if ((p.creditUnit === undefined) === (p.creditUnitMicros === undefined))
+      ctx.addIssue({
+        code: "custom",
+        message: "Params need exactly one of creditUnit and creditUnitMicros",
+      });
     p.minResultChallengeWindow.forEach((min, cls) => {
       if (min > p.resultChallengeWindow[cls]!)
         ctx.addIssue({
@@ -123,7 +131,7 @@ const baseSepolia: ProtocolParams = {
   maxTakerShares: 500,
   maxFillShares: 100,
   creditHalfLife: 2_592_000,
-  creditUnitMicros: "100000000",
+  creditUnit: "100000000",
   creditGainCap: 50,
   creditLossMultiplier: 3,
   classCCreditThreshold: 10,

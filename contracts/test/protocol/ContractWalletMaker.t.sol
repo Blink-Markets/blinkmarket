@@ -31,11 +31,14 @@ contract ContractWalletMakerTest is ProtocolBase {
         (registry, jurors, markets,) = deployGeneration(defaultParams(), address(0));
         owner = vm.addr(OWNER_KEY);
         wallet = new MockErc1271Wallet(owner);
-        _execute(address(faucet), abi.encodeCall(faucet.claim, ()));
-        _execute(address(busd), abi.encodeCall(busd.approve, (address(registry), type(uint256).max)));
+        // The wallet turns 1,000 of the asset into shares itself: it is a contract, and acts only through execute.
+        asset.mint(address(wallet), 1_000e6);
+        _execute(address(asset), abi.encodeCall(asset.approve, (address(vault), type(uint256).max)));
+        _execute(address(vault), abi.encodeCall(vault.deposit, (1_000e6, address(wallet))));
+        _execute(address(shares), abi.encodeCall(shares.approve, (address(registry), type(uint256).max)));
         _execute(address(registry), abi.encodeCall(registry.register, ()));
         _execute(address(registry), abi.encodeCall(registry.joinRole, (Role.MAKER, 100 * ONE)));
-        _execute(address(busd), abi.encodeCall(busd.approve, (address(markets), type(uint256).max)));
+        _execute(address(shares), abi.encodeCall(shares.approve, (address(markets), type(uint256).max)));
         _execute(address(markets), abi.encodeCall(markets.depositMaker, (600 * ONE)));
 
         claimAs(owner);
@@ -47,7 +50,7 @@ contract ContractWalletMakerTest is ProtocolBase {
         address creator = fundedActor("creator");
         _join(creator, Role.CREATOR);
         address juror = fundedActor("juror");
-        approveBusdAs(juror, address(registry));
+        approveSharesAs(juror, address(registry));
         vm.startPrank(juror);
         registry.register();
         token.approve(address(jurors), type(uint256).max);
@@ -65,12 +68,12 @@ contract ContractWalletMakerTest is ProtocolBase {
     }
 
     function _join(address who, Role role) private {
-        approveBusdAs(who, address(registry));
+        approveSharesAs(who, address(registry));
         vm.startPrank(who);
         registry.register();
         registry.joinRole(role, 100 * ONE);
         vm.stopPrank();
-        approveBusdAs(who, address(markets));
+        approveSharesAs(who, address(markets));
     }
 
     function _execute(address target, bytes memory data) private returns (bytes memory) {
@@ -109,9 +112,9 @@ contract ContractWalletMakerTest is ProtocolBase {
 
     function test_contractWalletMakerQuoteFills() public {
         IBlinkMarkets.Quote memory q = _quote(address(wallet));
-        uint256 beforeBalance = busd.balanceOf(taker);
+        uint256 beforeBalance = shares.balanceOf(taker);
         _expectFill(q);
-        eq(beforeBalance - busd.balanceOf(taker), 60_600_000 * MICRO);
+        eq(beforeBalance - shares.balanceOf(taker), 60_600_000 * MICRO);
         eq(markets.feePool(id), 600_000 * MICRO);
         eq(markets.makerFree(address(wallet)), 560 * ONE);
         (uint256 walletYes, uint256 walletNo) = markets.getPosition(id, address(wallet));
