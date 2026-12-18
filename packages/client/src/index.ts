@@ -183,12 +183,13 @@ export function createBlinkClient(
     // --- config and protocol reads (public) ---
     getConfig: async () => {
       // An API not yet redeployed still sends the retired `tradingEnabled` and `deployment: null`.
-      // Keep only the keys of the contract and read null as absent, so both answers parse to one shape.
-      const answer = json(await send("/v1/config")) as Record<string, unknown>;
-      const known = Object.entries(answer).filter(
-        ([key, value]) => key in ConfigResponse.shape && value !== null,
-      );
-      return ConfigResponse.parse(Object.fromEntries(known));
+      // Drop only those two, so both answers parse to one shape; anything else is checked as before.
+      const answer = json(await send("/v1/config"));
+      if (typeof answer !== "object" || answer === null || Array.isArray(answer))
+        return ConfigResponse.parse(answer);
+      const { tradingEnabled: _retired, ...rest } = answer as Record<string, unknown>;
+      if (rest.deployment === null) delete rest.deployment;
+      return ConfigResponse.parse(rest);
     },
     /** The current generation's manifest and the index health it was read at. */
     getDeployment: () => call("GET", "/v1/deployment"),

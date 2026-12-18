@@ -42,6 +42,16 @@ test("scaffold never advertises deployment or transaction readiness", async () =
     await app.close();
   }
 });
+test("the public OpenAPI description does not say that trading is off", async () => {
+  const app = buildApi();
+  app.log.level = "silent";
+  try {
+    const openapi = (await app.inject("/openapi.json")).json();
+    assert.doesNotMatch(openapi.info.description, /trading/i);
+  } finally {
+    await app.close();
+  }
+});
 test("schemas enforce integer wire amounts and isolate LIVE challenge periods", () => {
   const spec = JSON.parse(
     readFileSync("fixtures/replay/market-spec.json", "utf8"),

@@ -673,7 +673,7 @@ export function generateOpenApi(enabledPaths: readonly string[] = []) {
       title: "Blink v0.1 contracts",
       version: "0.1.1",
       description:
-        "Shared API contracts. Enabled operations depend on configured adapters; x-status records availability. Trading remains disabled. Refinements and ownership checks are enforced in application code.",
+        "Shared API contracts. Enabled operations depend on configured adapters; x-status records availability. Refinements and ownership checks are enforced in application code.",
     },
     paths,
     components: {

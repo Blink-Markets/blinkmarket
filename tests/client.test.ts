@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { keccak256 } from "viem";
-import { RoleName } from "../packages/schemas/src/index.js";
+import { PublicDeployment, RoleName } from "../packages/schemas/src/index.js";
+import { deploymentFixture } from "./helpers/deployment-fixture.js";
 import {
   BlinkApiError,
   createBlinkClient,
@@ -1098,6 +1099,38 @@ test("getConfig reads the answer of an older API and the current one into the sa
     // Tolerance stops at the two retired fields: the chain is still checked.
     served = { chainId: 8453, stage: "m2-markets", tradingEnabled: false, asset };
     await assert.rejects(client.getConfig());
+    // Any other unknown key is contract drift and is still refused.
+    served = { chainId: 84532, stage: "m2-markets", asset, surprise: 1 };
+    await assert.rejects(client.getConfig());
+    // An answer that is not an object fails the contract parse, not with a TypeError.
+    for (const bad of [null, [], "text", 7]) {
+      served = bad;
+      await assert.rejects(client.getConfig(), (error: unknown) => {
+        assert.equal(error instanceof TypeError, false);
+        return true;
+      });
+    }
+    // A real deployment is kept.
+    const { manifest } = deploymentFixture();
+    const deployment = PublicDeployment.parse({
+      deploymentId: manifest.deploymentId,
+      chainId: manifest.chainId,
+      deploymentBlock: manifest.deploymentBlock,
+      contracts: manifest.contracts,
+      artifacts: {
+        abiHashes: manifest.artifacts.abiHashes,
+        bytecodeHashes: manifest.artifacts.bytecodeHashes,
+      },
+      roles: manifest.roles,
+      parameters: manifest.parameters,
+    });
+    served = { chainId: 84532, stage: "m2-markets", tradingEnabled: false, deployment, asset };
+    assert.deepEqual(await client.getConfig(), {
+      chainId: 84532,
+      stage: "m2-markets",
+      deployment,
+      asset,
+    });
   } finally {
     await server.close();
   }
