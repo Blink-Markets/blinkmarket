@@ -8,7 +8,7 @@ const MAX_DOC = 200_000;
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,128}$/;
 type ChainInput = { address: string; signature: string; args: unknown[] };
 type TypedInput = { domain: Record<string, unknown>; types: Record<string, { name: string; type: string }[]>; primaryType: string; message: Record<string, unknown> };
-type Options = { webUrl: string; apiUrl: string; rpcUrl: string; privateKey: Hex; maxTxs: number; fetch?: typeof fetch; chainId?: () => Promise<number>; write?: () => Promise<string> };
+type Options = { webUrl: string; apiUrl: string; rpcUrl: string; privateKey: Hex; maxTxs: number; fetch?: typeof fetch; chainId?: () => Promise<number>; write?: () => Promise<string>; receipt?: (hash: Hex) => Promise<{ status: string; transactionHash?: Hex }> };
 export function redact(text: string, secrets: readonly string[]): string {
   return secrets.filter(Boolean).reduce((s, secret) => s.replaceAll(secret, '[REDACTED]'), text);
 }
@@ -19,8 +19,12 @@ export function createTools(options: Options) {
   const wallet = createWalletClient({ account, chain: baseSepolia, transport: http(options.rpcUrl) });
   let apiKey = '';
   let txs = 0;
+  let lastWrite: Promise<unknown> = Promise.resolve();
   const challenges = new Set<string>();
   const secrets: string[] = [options.privateKey];
+  // viem puts `URL: <rpcUrl>` in HTTP errors. A provider key rides in the path, the query or the credentials; a plain origin is public.
+  const rpc = new URL(options.rpcUrl);
+  if (rpc.pathname !== '/' || rpc.search || rpc.username || rpc.password) secrets.push(options.rpcUrl, rpc.href, `${rpc.pathname}${rpc.search}`, rpc.username, rpc.password);
   async function fetchDoc({ path }: { path: string }) {
     const base = new URL(options.webUrl);
     // A relative path resolves under the site's base path (GitHub Pages); a root-absolute llms.txt link keeps its own.
@@ -98,13 +102,24 @@ export function createTools(options: Options) {
     const item = abi(input);
     return publicClient.readContract({ address: input.address as Address, abi: [item], functionName: item.name, args: input.args });
   }
-  async function chainWrite(input: ChainInput) {
+  // One at a time, each after the last receipt: a model calls tools in parallel, and two sends would take the same nonce.
+  function chainWrite(input: ChainInput) {
+    const write = lastWrite.then(() => writeOnce(input));
+    lastWrite = write.catch(() => undefined);
+    return write;
+  }
+  async function writeOnce(input: ChainInput) {
     await guard(input.address);
     const item = abi(input);
     if (txs >= options.maxTxs) throw new Error('TX_LIMIT');
     txs++;
-    if (options.write) return options.write();
-    return wallet.writeContract({ address: input.address as Address, abi: [item], functionName: item.name, args: input.args });
+    const hash = (options.write ? await options.write() : await wallet.writeContract({ address: input.address as Address, abi: [item], functionName: item.name, args: input.args })) as Hex;
+    // After the send, a failed wait is not a failed transaction: report `unknown` so the model looks the hash up and does not send again.
+    const receipt = await (options.receipt ?? ((sent: Hex) => publicClient.waitForTransactionReceipt({ hash: sent })))(hash).catch(() => undefined);
+    if (!receipt) return { hash, status: 'unknown' };
+    // viem resolves with the receipt of a replacement (speed-up, cancel) when the sent hash was replaced.
+    if (receipt.transactionHash && receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) return { hash: receipt.transactionHash, status: 'replaced' };
+    return { hash, status: receipt.status };
   }
   async function signTypedData(input: TypedInput) {
     if (typeof input.domain.chainId !== 'number' || input.domain.chainId !== CHAIN) throw new Error('WRONG_CHAIN');

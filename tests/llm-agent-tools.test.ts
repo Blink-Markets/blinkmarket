@@ -1,13 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { Hex } from 'viem';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { createTools, redact } from '../examples/llm-agent/src/tools.ts';
+import { createToolDefinitions } from '../examples/llm-agent/src/main.ts';
 
 const key = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 const address = '0x0000000000000000000000000000000000000001';
 function setup(chain = 84532, maxTxs = 50) {
   return createTools({ webUrl: 'http://localhost:3000', apiUrl: 'http://localhost:3001', rpcUrl: 'http://localhost:8545', privateKey: key, maxTxs,
     fetch: async (input) => String(input).includes('/v1/deployment') ? Response.json({ deployment: { chainId: 84532, shared: { busd: address }, generation: {} } }) : new Response('x'.repeat(210_000)),
-    chainId: async () => chain, write: async () => '0xabc' });
+    chainId: async () => chain, write: async () => '0xabc', receipt: async () => ({ status: 'success' }) });
 }
 test('fetch_doc refuses another origin and truncates at 200 KB', async () => {
   const tools = setup();
@@ -87,4 +91,78 @@ test('personal signing only consumes an outstanding wallet challenge once', asyn
   await tools.apiRequest({ method: 'POST', path: '/v1/auth/wallet-challenges', body: { address: account.toUpperCase(), action: 'issue' } });
   assert.match(await tools.signMessage({ message }), /^0x/);
   await assert.rejects(tools.signMessage({ message }), /CHALLENGE/);
+});
+test('parallel chain_write calls are sent one at a time, each after the last receipt', async () => {
+  const input = { address, signature: 'function claim()', args: [] };
+  const events: string[] = [];
+  let sends = 0;
+  const tools = createTools({ webUrl: 'http://localhost:3000', apiUrl: 'http://localhost:3001', rpcUrl: 'http://localhost:8545', privateKey: key, maxTxs: 3,
+    fetch: async () => Response.json({ deployment: { chainId: 84532, shared: { busd: input.address } } }), chainId: async () => 84532,
+    write: async () => { sends++; events.push(`send ${sends}`); if (sends === 2) throw new Error('REVERTED'); return `0x${sends}`; },
+    receipt: async (hash) => { await new Promise((resolve) => setTimeout(resolve, 5)); events.push(`mined ${hash}`); return { status: 'success' }; } });
+  const results = await Promise.allSettled([tools.chainWrite(input), tools.chainWrite(input), tools.chainWrite(input)]);
+  assert.deepEqual(events, ['send 1', 'mined 0x1', 'send 2', 'send 3', 'mined 0x3']);
+  assert.deepEqual(results.map((result) => result.status), ['fulfilled', 'rejected', 'fulfilled']);
+  assert.deepEqual((results[0] as PromiseFulfilledResult<unknown>).value, { hash: '0x1', status: 'success' });
+});
+test('a reverted receipt is returned with status reverted', async () => {
+  const tools = createTools({ webUrl: 'http://localhost:3000', apiUrl: 'http://localhost:3001', rpcUrl: 'http://localhost:8545', privateKey: key, maxTxs: 1,
+    fetch: async () => Response.json({ deployment: { chainId: 84532, shared: { busd: address }, generation: {} } }), chainId: async () => 84532, write: async () => '0xabc', receipt: async () => ({ status: 'reverted' }) });
+  assert.deepEqual(await tools.chainWrite({ address, signature: 'function claim()', args: [] }), { hash: '0xabc', status: 'reverted' });
+});
+// A stub RPC that refuses every call with 401. viem puts `URL: <rpcUrl>` in the error text, which reaches the transcript and the model.
+async function refusingRpc(path: string, run: (rpcUrl: string, hits: () => number) => Promise<void>) {
+  let hits = 0;
+  const server = createServer((_request, response) => { hits++; response.writeHead(401).end('unauthorized'); });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try { await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, () => hits); } finally { server.close(); }
+}
+async function failingChainCall(rpcUrl: string, name: 'chain_read' | 'chain_write') {
+  const transcript: string[] = [];
+  const tools = createTools({ webUrl: 'http://localhost:3000', apiUrl: 'http://localhost:3001', rpcUrl, privateKey: key, maxTxs: 1,
+    fetch: async () => Response.json({ deployment: { chainId: 84532, shared: { busd: address }, generation: {} } }), chainId: async () => 84532 });
+  const tool = createToolDefinitions(tools, async (entry) => { transcript.push(JSON.stringify(entry)); }, () => tools.secrets).find((definition) => definition.name === name);
+  assert.ok(tool);
+  const signature = name === 'chain_read' ? 'function balanceOf(address) view returns (uint256)' : 'function approve(address, uint256) returns (bool)';
+  const args = name === 'chain_read' ? [address] : [address, 1];
+  let thrown = '';
+  await assert.rejects(async () => tool.run({ address, signature, args }), (error: Error) => { thrown = error.message; return true; });
+  return { thrown, log: transcript.join('\n') };
+}
+for (const name of ['chain_read', 'chain_write'] as const) {
+  test(`${name} keeps a keyed RPC URL out of the error and the log`, async () => {
+    for (const path of ['/v2/KEYSECRET1', '/?apikey=KEYSECRET1']) await refusingRpc(path, async (rpcUrl, hits) => {
+      const { thrown, log } = await failingChainCall(rpcUrl, name);
+      assert.ok(hits() > 0);
+      assert.match(thrown, /401/);
+      for (const text of [thrown, log]) { assert.doesNotMatch(text, /KEYSECRET1/); assert.doesNotMatch(text, /apikey=/); }
+    });
+  });
+}
+test('a plain public RPC origin is not redacted from an error', async () => {
+  await refusingRpc('', async (rpcUrl) => {
+    const { thrown } = await failingChainCall(rpcUrl, 'chain_read');
+    assert.match(thrown, /401/);
+    assert.ok(thrown.includes(rpcUrl), 'origin stays visible');
+  });
+});
+function receiptTools(receipt: (hash: Hex) => Promise<{ status: string; transactionHash?: Hex }>, write: () => Promise<string> = async () => '0xabc') {
+  return createTools({ webUrl: 'http://localhost:3000', apiUrl: 'http://localhost:3001', rpcUrl: 'http://localhost:8545', privateKey: key, maxTxs: 3,
+    fetch: async () => Response.json({ deployment: { chainId: 84532, shared: { busd: address }, generation: {} } }), chainId: async () => 84532, write, receipt });
+}
+const claim = { address, signature: 'function claim()', args: [] };
+test('a sent transaction whose receipt wait fails is reported as unknown, and the next write still runs', async () => {
+  let waits = 0;
+  const tools = receiptTools(async () => { if (++waits === 1) throw new Error('RPC_DOWN'); return { status: 'success' }; });
+  assert.deepEqual(await tools.chainWrite(claim), { hash: '0xabc', status: 'unknown' });
+  assert.deepEqual(await tools.chainWrite(claim), { hash: '0xabc', status: 'success' });
+});
+test('an error from the send itself still throws', async () => {
+  const tools = receiptTools(async () => ({ status: 'success' }), async () => { throw new Error('SEND_FAILED'); });
+  await assert.rejects(tools.chainWrite(claim), /SEND_FAILED/);
+});
+test('a replacement receipt is returned with the mined hash and status replaced', async () => {
+  const tools = receiptTools(async () => ({ status: 'success', transactionHash: '0xdef' }));
+  assert.deepEqual(await tools.chainWrite(claim), { hash: '0xdef', status: 'replaced' });
+  assert.deepEqual(await receiptTools(async () => ({ status: 'success', transactionHash: '0xABC' })).chainWrite(claim), { hash: '0xabc', status: 'success' });
 });
