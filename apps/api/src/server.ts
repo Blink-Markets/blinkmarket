@@ -16,6 +16,7 @@ import { isDatabaseUnavailable } from "./database-errors.js";
 import {
   IdentityError,
   identityPaths,
+  invalidRequest,
   type IdentityService,
   type RouteService,
   type HealthService,
@@ -289,14 +290,16 @@ export function buildApi(
           try {
             const params = contract.params.safeParse(request.params);
             const query = contract.query.safeParse(request.query);
+            const headers =
+              contract.method === "POST" && contract.idempotencyKey !== false
+                ? IdempotencyHeaders.safeParse(request.headers)
+                : undefined;
             if (
               !params.success ||
               !query.success ||
-              (contract.method === "POST" &&
-                contract.idempotencyKey !== false &&
-                !IdempotencyHeaders.safeParse(request.headers).success)
+              (headers && !headers.success)
             )
-              throw new IdentityError(400, "INVALID_REQUEST");
+              throw invalidRequest({ params, query, headers });
             const key = request.headers["idempotency-key"];
             const result = await service.handle({
               method: contract.method,
@@ -356,11 +359,10 @@ export function buildApi(
               contract.path === identityPaths[0] ||
               contract.path === identityPaths[1]
             ) {
-              if (
-                !contract.params.safeParse(request.params).success ||
-                !contract.query.safeParse(request.query).success
-              )
-                throw new IdentityError(400, "INVALID_REQUEST");
+              const params = contract.params.safeParse(request.params);
+              const query = contract.query.safeParse(request.query);
+              if (!params.success || !query.success)
+                throw invalidRequest({ params, query });
               if (contract.path === identityPaths[0]) {
                 // The client IP is charged first and stops the request; only an IP-approved request
                 // spends an address token. The address allowance is per (client IP, address): no
@@ -423,20 +425,22 @@ export function buildApi(
             return sendIdentityError(request, reply, databaseUnavailable());
           }
         }
-        const valid =
-          contract.params.safeParse(request.params).success &&
-          contract.query.safeParse(request.query).success &&
-          (contract.method !== "POST" ||
-            contract.idempotencyKey === false ||
-            IdempotencyHeaders.safeParse(request.headers).success) &&
-          (!contract.body || contract.body.safeParse(request.body).success);
-        if (!valid)
+        const parts = {
+          params: contract.params.safeParse(request.params),
+          query: contract.query.safeParse(request.query),
+          headers:
+            contract.method === "POST" && contract.idempotencyKey !== false
+              ? IdempotencyHeaders.safeParse(request.headers)
+              : undefined,
+          body: contract.body?.safeParse(request.body),
+        };
+        if (Object.values(parts).some((part) => part && !part.success))
           return reply.code(400).send({
             code: "INVALID_REQUEST",
             message: "Request does not match the API contract",
             requestId: request.id,
             retryable: false,
-            details: {},
+            details: invalidRequest(parts).details,
           });
         return reply.code(501).send({
           code: "NOT_IMPLEMENTED",

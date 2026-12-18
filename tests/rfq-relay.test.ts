@@ -301,6 +301,10 @@ test("rfq enforces scope, role and quantity", async () => {
       const res = await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), quantity });
       assert.equal(res.statusCode, 400, quantity);
     }
+    const noSide = await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), side: undefined });
+    assert.equal(noSide.json().details.issues[0].path, "body.side");
+    const noQuote = await f.call("POST", `/v1/rfqs/${crypto.randomUUID()}/quotes`, f.agents.maker, {});
+    assert.equal(noQuote.json().details.issues[0].path, "body.quote");
     assert.equal(
       (await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), quantity: "100" })).statusCode,
       201,
@@ -561,6 +565,23 @@ test("lifetime over 60s rejected", async () => {
     // Exactly 60 seconds is the longest a quote may live.
     const sixty = f.quoteFields(maker.address, { validAfter: String(NOW), expiresAt: String(NOW + 60) });
     assert.equal((await f.post(rfqId, f.agents.maker, sixty, maker)).statusCode, 201);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a quote price that is not an integer or is over uint16 is a 400 naming the field", async () => {
+  const f = await fixture();
+  try {
+    const { rfqId } = await f.openRfq();
+    const signature = await f.sign(maker, f.quoteFields(maker.address));
+    for (const priceBps of ["0.55", "abc", "", "-1", "65536"]) {
+      const quote = f.quoteFields(maker.address, { priceBps });
+      const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote, signature });
+      assert.deepEqual([res.statusCode, res.json().code], [400, "INVALID_REQUEST"], priceBps);
+      assert.equal(res.json().details.issues[0].path, "body.quote.priceBps", priceBps);
+    }
+    await nothingStored(f);
   } finally {
     await f.close();
   }

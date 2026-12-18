@@ -90,7 +90,7 @@ GET spec returns the stored original bytes with Content-Type application/json an
 
 ## Error mapping
 
-Common shape {code,message,requestId,retryable,details}. details holds only public data, and never a stack or provider credentials.
+Common shape {code,message,requestId,retryable,details}. details holds only public data, and never a stack or provider credentials. An INVALID_REQUEST from a schema check lists up to 10 `{path,message}` issues in `details.issues`, where `path` starts with params, query, headers or body and no submitted value is echoed.
 
 | HTTP | code category | Client behavior |
 | --- | --- | --- |
