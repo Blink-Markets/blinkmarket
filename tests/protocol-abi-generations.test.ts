@@ -357,7 +357,7 @@ test("the p2-alpha-1 params() tuple is a prefix of the current one, so an older 
   );
   assert.deepEqual(
     current.components.slice(frozen.components.length).map((c) => c.name),
-    ["keeperReward", "minTakerFee", "makerFeeShareBps"],
+    ["maxMarketDuration", "keeperReward", "minTakerFee", "makerFeeShareBps"],
   );
   // The bytes of a current params() decode with the frozen tuple to the same values of the shared fields.
   const value = Object.fromEntries(
