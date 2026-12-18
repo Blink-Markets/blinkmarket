@@ -302,11 +302,11 @@ test(
         "incrementMakerEpoch",
       );
       const filled = await check();
-      // The maker pays MAKER_FEE_SHARE_BPS of the taker rate on the notional (10 shares of 1 bUSD).
+      // The maker pays Params.makerFeeShareBps of the taker rate on the notional (10 shares of 1 bUSD).
       const makerFee =
         (10_000_000n *
           BigInt(d.params.feeBps) *
-          BigInt(await mread("MAKER_FEE_SHARE_BPS"))) /
+          BigInt(d.params.makerFeeShareBps ?? 0)) /
         100_000_000n;
       assert.ok(makerFee > 0n);
       assert.equal(filled.markets.get("1")?.escrowMicros, "20000000");

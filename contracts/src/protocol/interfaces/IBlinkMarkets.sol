@@ -90,8 +90,6 @@ interface IBlinkMarkets {
     function openPayoutTotal() external view returns (uint256);
     function openPayoutByCreator(address creator) external view returns (uint256);
     function finalizedCount() external view returns (uint256);
-    function MIN_TAKER_FEE() external view returns (uint256);
-    function MAKER_FEE_SHARE_BPS() external view returns (uint256);
     function CREDIT_FEE_MULTIPLE() external view returns (uint256);
     function feesPaidTotal(uint256 id) external view returns (uint256);
     function feesPaidBy(uint256 id, address account) external view returns (uint256);
@@ -100,10 +98,10 @@ interface IBlinkMarkets {
 
     // hooks, resolution only
     function markCreationChallenged(uint256 id) external;
-    function resolveCreation(uint256 id, bool upheld, address challenger) external;
+    function resolveCreation(uint256 id, bool upheld, address challenger, address keeper) external;
     function setProposed(uint256 id) external;
     function setDisputed(uint256 id) external;
-    function finalize(uint256 id, Outcome outcome) external;
+    function finalize(uint256 id, Outcome outcome, address keeper) external;
 
     // trading
     function depositMaker(uint256 amount) external;

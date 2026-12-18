@@ -15,6 +15,7 @@ contract ResolutionMarketsStub {
     uint256 public disputedCalls;
     uint256 public creationChallengeCalls;
     uint256 public finalizeCalls;
+    address public lastKeeper;
 
     constructor(address resolution_) {
         resolution = resolution_;
@@ -64,11 +65,12 @@ contract ResolutionMarketsStub {
         disputedCalls++;
     }
 
-    function finalize(uint256 id, Outcome outcome) external {
+    function finalize(uint256 id, Outcome outcome, address keeper) external {
         require(msg.sender == resolution, "resolution only");
         require(_markets[id].state != MarketState.FINAL && _markets[id].state != MarketState.CANCELLED, "terminal");
         _markets[id].state = MarketState.FINAL;
         _markets[id].finalOutcome = outcome;
+        lastKeeper = keeper;
         finalizeCalls++;
     }
 }
@@ -410,15 +412,37 @@ contract ResolutionBasicTest is ProtocolBase {
         resolution.challengeCreation(2, 0, EVIDENCE);
     }
 
-    function test_unchallengedAtHardDeadlineMustUseTimeout() public {
+    function test_unchallengedFinalizesAfterHardDeadline() public {
         _propose(1);
         vm.warp(markets.getMarket(1).hardDeadline);
-        vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
-        resolution.finalizeUnchallenged(1);
         uint256 before = busd.balanceOf(proposer);
-        resolution.finalizeTimeout(1);
+        address keeperAddr = actor("keeper");
+        vm.prank(keeperAddr);
+        resolution.finalizeUnchallenged(1);
         eq(busd.balanceOf(proposer), before + BOND);
-        _assertFinal(1, Outcome.INVALID);
+        require(markets.lastKeeper() == keeperAddr, "the caller is the keeper");
+        _assertFinal(1, Outcome.YES);
+        vm.expectRevert(BlinkResolution.InvalidState.selector);
+        resolution.finalizeUnchallenged(1);
+        vm.expectRevert(BlinkResolution.InvalidState.selector);
+        resolution.finalizeTimeout(1);
+    }
+
+    function test_timeoutAppliesAnUnchallengedProposal() public {
+        _propose(1);
+        uint256 before = busd.balanceOf(proposer);
+        uint256 creditBefore = registry.creditOf(proposer, Role.PROPOSER);
+        vm.warp(markets.getMarket(1).hardDeadline);
+        address keeperAddr = actor("keeper");
+        vm.prank(keeperAddr);
+        resolution.finalizeTimeout(1);
+        _assertFinal(1, Outcome.YES);
+        eq(busd.balanceOf(proposer), before + BOND);
+        eq(busd.balanceOf(address(resolution)), 0);
+        require(registry.creditOf(proposer, Role.PROPOSER) > creditBefore, "the proposal counts as correct");
+        require(markets.lastKeeper() == keeperAddr, "the caller is the keeper");
+        vm.expectRevert(BlinkResolution.InvalidState.selector);
+        resolution.finalizeTimeout(1);
     }
 
     function test_timeoutRejectsCancelledAndAllowsPendingWithoutProposal() public {

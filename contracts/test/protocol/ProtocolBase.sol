@@ -30,6 +30,7 @@ interface Vm {
     function expectRevert(bytes4) external;
     function expectRevert(bytes calldata) external;
     function expectEmit(bool, bool, bool, bool) external;
+    function expectCall(address, bytes calldata, uint64) external;
     function getNonce(address) external view returns (uint64);
     function computeCreateAddress(address, uint256) external pure returns (address);
 }
@@ -104,6 +105,10 @@ abstract contract ProtocolBase {
         p.phaseInFinalizedMarkets = 3;
         p.importDiscountBps = 5000;
         p.replayAllowed = true;
+        // Zero so the balance assertions of most suites stay exact; KeeperReward.t.sol and the invariant handler set it.
+        p.keeperReward = 0;
+        p.minTakerFee = 1_000;
+        p.makerFeeShareBps = 2_500;
     }
 
     // Addresses of a generation whose four contracts the deployer creates next, in order

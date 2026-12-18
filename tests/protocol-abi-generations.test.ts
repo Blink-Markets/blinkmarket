@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
+  decodeAbiParameters,
   decodeFunctionData,
   encodeAbiParameters,
   encodeEventTopics,
@@ -335,6 +336,44 @@ test("the current ABI adds the credit record read, the eligibility reads and Cre
       assert.ok(!names(p2Alpha1Abi[key]).includes(name), `frozen ${slot} lacks ${name}`);
     }
   }
+});
+
+test("the p2-alpha-1 params() tuple is a prefix of the current one, so an older decode reads a newer generation's params", () => {
+  type Component = { name: string; type: string; components?: Component[] };
+  const paramsOf = (abi: readonly unknown[]) => {
+    const fn = (abi as { type: string; name?: string; outputs?: { components: Component[] }[] }[]).find(
+      (item) => item.type === "function" && item.name === "params",
+    );
+    assert.ok(fn?.outputs?.[0], "registry.params()");
+    return fn.outputs[0] as unknown as { type: "tuple"; components: Component[] };
+  };
+  const frozen = paramsOf(p2Alpha1Abi.registry);
+  const current = paramsOf(protocolAbi.registry);
+  const shape = (c: Component) => [c.name, c.type];
+  assert.deepEqual(
+    current.components.slice(0, frozen.components.length).map(shape),
+    frozen.components.map(shape),
+    "new Params fields go after the last field of the frozen generation",
+  );
+  assert.deepEqual(
+    current.components.slice(frozen.components.length).map((c) => c.name),
+    ["keeperReward", "minTakerFee", "makerFeeShareBps"],
+  );
+  // The bytes of a current params() decode with the frozen tuple to the same values of the shared fields.
+  const value = Object.fromEntries(
+    current.components.map((c) => [c.name, (presets.alpha as Record<string, unknown>)[c.name]]),
+  );
+  const chain = (c: Component, v: unknown): unknown =>
+    c.type.endsWith("]")
+      ? (v as unknown[]).map((e) => chain({ ...c, type: c.type.replace(/\[\d*\]$/, "") }, e))
+      : /^uint(\d+)$/.test(c.type) && Number(/^uint(\d+)$/.exec(c.type)![1]) > 32
+        ? BigInt(v as string | number)
+        : v;
+  const tuple = Object.fromEntries(current.components.map((c) => [c.name, chain(c, value[c.name])]));
+  const encoded = encodeAbiParameters([current as never], [tuple] as never);
+  const [decoded] = decodeAbiParameters([frozen as never], encoded) as [Record<string, unknown>];
+  for (const c of frozen.components)
+    assert.deepEqual(decoded[c.name], tuple[c.name], `${c.name} decodes the same`);
 });
 
 test("the receipt reader names a p2-alpha-1 call with the manifest's ABI", async () => {

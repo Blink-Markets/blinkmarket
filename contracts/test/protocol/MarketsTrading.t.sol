@@ -214,7 +214,7 @@ contract MarketsTradingTest is ProtocolBase {
         id = _create(10);
         vm.startPrank(generation.resolution);
         markets.markCreationChallenged(id);
-        markets.resolveCreation(id, false, address(0));
+        markets.resolveCreation(id, false, address(0), address(this));
         vm.stopPrank();
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.OPEN));
         _fail(_quote(m1, 0, 1, 6000), "MarketNotOpen()");
@@ -237,12 +237,12 @@ contract MarketsTradingTest is ProtocolBase {
         markets.setDisputed(id);
         _fail(_quote(m1, 0, 1, 6000), "MarketNotOpen()");
         vm.prank(generation.resolution);
-        markets.finalize(id, Outcome.YES);
+        markets.finalize(id, Outcome.YES, address(this));
         _fail(_quote(m1, 0, 1, 6000), "MarketNotOpen()");
         id = _create(10);
         vm.startPrank(generation.resolution);
         markets.markCreationChallenged(id);
-        markets.resolveCreation(id, true, taker);
+        markets.resolveCreation(id, true, taker, address(this));
         vm.stopPrank();
         _fail(_quote(m1, 0, 1, 6000), "MarketNotOpen()");
     }
@@ -439,8 +439,8 @@ contract MarketsTradingTest is ProtocolBase {
         uint256 cost = uint256(quantity) * price * 100;
         uint256 beforeBalance = busd.balanceOf(taker);
         _fill(_quote(m1, noSide ? 1 : 0, quantity, price));
-        uint256 takerFee = Math.max(cost * p.feeBps / 10000, markets.MIN_TAKER_FEE());
-        uint256 makerFee = uint256(quantity) * 1e6 * p.feeBps * markets.MAKER_FEE_SHARE_BPS() / 100_000_000;
+        uint256 takerFee = Math.max(cost * p.feeBps / 10000, p.minTakerFee);
+        uint256 makerFee = uint256(quantity) * 1e6 * p.feeBps * p.makerFeeShareBps / 100_000_000;
         eq(beforeBalance - busd.balanceOf(taker), cost + takerFee);
         eq(600e6 - markets.makerFree(m1) + cost, uint256(quantity) * 1e6 + makerFee);
         eq(markets.feePool(id), takerFee + makerFee);

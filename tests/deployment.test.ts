@@ -292,6 +292,15 @@ test("a plan refuses bad input before anything is listed", () => {
   );
 });
 
+test("a plan whose params lack a field of the current ABI names the field", () => {
+  // A p2-alpha-1 manifest has no keeperReward: it must not reach BigInt(undefined).
+  const { keeperReward: _omitted, ...withoutReward } = presets.alpha;
+  assert.throws(
+    () => planProtocolDeployment({ ...planInput, params: withoutReward }),
+    { message: "MISSING_PARAM: keeperReward" },
+  );
+});
+
 test("a shared deployer and treasury are refused unless explicitly allowed", () => {
   // One key that both deploys and receives the treasury share is a single point of failure.
   const shared = { name: "Error", message: "SHARED_DEPLOYER_TREASURY" };

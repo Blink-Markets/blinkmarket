@@ -177,6 +177,7 @@ contract MarketsSettlementTest is ProtocolBase {
     function test_timeoutWithProposalSendsResolutionShareToJurors() public {
         _fill(taker, 0, 100, 6000);
         _propose(Outcome.YES);
+        vm.prank(challenger); resolution.challengeResult(id, EVIDENCE); // an unchallenged proposal would stand
         _timeout();
         _distribute(0, 0, 0, 493000);
     }
@@ -273,7 +274,7 @@ contract MarketsSettlementTest is ProtocolBase {
         eq(registry.creditOf(creator, Role.CREATOR), p.creditGainCap);
         vm.prank(creator); registry.withdrawRole(Role.CREATOR);
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
-        vm.prank(address(resolution)); markets.finalize(id, Outcome.YES);
+        vm.prank(address(resolution)); markets.finalize(id, Outcome.YES, address(this));
         eq(markets.finalizedCount(), 1);
     }
 
@@ -365,11 +366,63 @@ contract MarketsSettlementTest is ProtocolBase {
         eq(registry.creditOf(creator, Role.PROPOSER), 0); // one party in both roles earns the creator credit only
     }
 
+    function test_proposersOwnFeesAreNotOutsideFees() public {
+        _setUp(100, 10e6, 1000);
+        // A proposer distinct from the creator that also trades: the fees it pays as a taker are not outside fees.
+        vm.prank(proposer); registry.joinRole(Role.TAKER, p.minRoleStake);
+        _fill(proposer, 0, 50, 6000); // taker fee 0.3e6 is the proposer's own; the maker's 0.125e6 is not
+        _fill(taker, 1, 50, 5000); // taker fee 0.25e6 and maker fee 0.125e6, both outside
+        eq(markets.feesPaidTotal(id), 0.8e6);
+        // Before it proposes, nothing says who the proposer is, so its fee still counts as outside.
+        eq(markets.outsideFees(id), 0.8e6);
+        _propose(Outcome.YES);
+        eq(markets.outsideFees(id), 0.5e6); // without the exclusion this stays 0.8e6
+        eq(markets.creditBasis(id), 100e6);
+        vm.warp(token.clock() + p.resultChallengeWindow[0]);
+        resolution.finalizeUnchallenged(id);
+        eq(registry.creditOf(proposer, Role.PROPOSER), 10); // maxPayout 100e6 / 10e6
+    }
+
+    function test_dustTradingDoesNotAdvanceThePhaseIn() public {
+        _setUp(100, 100e6, 1000);
+        // One 1-share fill at 1 bps by another address: the floor 1,000 plus the maker fee 2,500 is all it pays.
+        _fill(otherTaker, 0, 1, 1);
+        eq(markets.outsideFees(id), 3_500);
+        eq(markets.creditBasis(id), 700_000); // below one credit unit of 100e6
+        _unchallenged(Outcome.YES);
+        eq(markets.finalizedCount(), 0);
+        eq(registry.creditOf(creator, Role.CREATOR), 0);
+    }
+
+    function test_marketCountsWhenItsBasisBuysOneCreditPoint() public {
+        // 50 shares at 6000: outside fees 0.425e6, basis 85e6.
+        _setUp(100, 85e6, 1000);
+        _fill(taker, 0, 50, 6000);
+        eq(markets.creditBasis(id), 85e6);
+        _unchallenged(Outcome.YES);
+        eq(markets.finalizedCount(), 1); // basis == creditUnitMicros
+        eq(registry.creditOf(creator, Role.CREATOR), 1);
+
+        _setUp(100, 85e6 + 1, 1000);
+        _fill(taker, 0, 50, 6000);
+        _unchallenged(Outcome.YES);
+        eq(markets.finalizedCount(), 0); // one micro short of a credit point
+        eq(registry.creditOf(creator, Role.CREATOR), 0);
+    }
+
+    function test_lateUnchallengedProposalOnAnUntradedMarketEarnsNoGain() public {
+        _propose(Outcome.YES);
+        _timeout(); // finalizeTimeout ends an unchallenged proposal through the same path as finalizeUnchallenged
+        eq(registry.creditOf(proposer, Role.PROPOSER), 0);
+        eq(registry.creditOf(creator, Role.CREATOR), 0);
+        eq(markets.finalizedCount(), 0);
+    }
+
     function test_feeFloorAppliesAtAnExtremePrice() public {
         uint256 before = busd.balanceOf(taker);
         _fill(taker, 0, 1, 1); // 1 bps: the cost is 100 micros and a 1% fee would be 1
-        eq(before - busd.balanceOf(taker), 100 + markets.MIN_TAKER_FEE());
-        eq(markets.feesPaidBy(id, taker), markets.MIN_TAKER_FEE());
+        eq(before - busd.balanceOf(taker), 100 + registry.params().minTakerFee);
+        eq(markets.feesPaidBy(id, taker), registry.params().minTakerFee);
     }
 
     function test_washTradingBetweenOwnAddressesCostsFees() public {

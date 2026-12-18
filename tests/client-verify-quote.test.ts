@@ -4,7 +4,7 @@ import { hashTypedData, verifyTypedData, type Hex } from "viem";
 import {
   DEFAULT_MIN_VALIDITY_SECONDS,
   QuoteVerificationError,
-  MIN_TAKER_FEE,
+  minTakerFeeOf,
   approvalFor,
   feeOf,
   verifySignedQuote,
@@ -207,11 +207,36 @@ test("verifySignedQuote is async so an un-awaited call cannot pass as verified",
   await pending;
 });
 
-test("the fee never falls below the per-fill floor", () => {
-  // 1 share at 1 bps costs 100 micros: the 1% rate would be 1, the floor is MIN_TAKER_FEE.
+test("the fee never falls below the generation's per-fill floor", () => {
+  const FLOOR = 1_000n;
+  // 1 share at 1 bps costs 100 micros: the 1% rate would be 1, the floor is Params.minTakerFee.
   const tiny = { quantity: "1", priceBps: "1" };
-  assert.equal(feeOf(100n, FEE_BPS), MIN_TAKER_FEE);
-  assert.equal(approvalFor(tiny, FEE_BPS), 100n + MIN_TAKER_FEE);
+  assert.equal(feeOf(100n, FEE_BPS, FLOOR), FLOOR);
+  assert.equal(approvalFor(tiny, FEE_BPS, FLOOR), 100n + FLOOR);
   // Above the floor the rate applies unchanged.
-  assert.equal(feeOf(4_000_000n, FEE_BPS), 40_000n);
+  assert.equal(feeOf(4_000_000n, FEE_BPS, FLOOR), 40_000n);
+});
+
+test("a generation without minTakerFee (p2-alpha-1) keeps the rate-only fee", () => {
+  // Its contract charges 1 micro here; a floor would make fee and maxCost too high for live quotes.
+  assert.equal(minTakerFeeOf({}), 0n);
+  assert.equal(minTakerFeeOf({ minTakerFee: "1000" }), 1_000n);
+  assert.equal(feeOf(100n, FEE_BPS), 1n);
+  assert.equal(approvalFor({ quantity: "1", priceBps: "1" }, FEE_BPS), 101n);
+});
+
+test("verifySignedQuote applies the floor only when the context carries one", async () => {
+  // 1 share at 1 bps, taker cost 100.
+  const tiny = { ...baseQuote, quantity: "1", priceBps: "1" };
+  const signature = await sign(tiny);
+  const old = await verifySignedQuote(tiny, signature, ctx({ rfq: { marketId: "1", side: "YES", quantity: "1", taker } }));
+  assert.equal(old.fee, 1n);
+  assert.equal(old.maxCost, 101n);
+  const floored = await verifySignedQuote(
+    tiny,
+    signature,
+    ctx({ rfq: { marketId: "1", side: "YES", quantity: "1", taker }, minTakerFee: 1_000n }),
+  );
+  assert.equal(floored.fee, 1_000n);
+  assert.equal(floored.maxCost, 1_100n);
 });

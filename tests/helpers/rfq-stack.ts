@@ -139,6 +139,8 @@ export async function startRfqStack() {
       deployment: {
         markets: d.generation.markets,
         maxFillShares: d.params.maxFillShares,
+        feeBps: d.params.feeBps,
+        makerFeeShareBps: d.params.makerFeeShareBps,
       },
       // Chain time as of the last sync: quotes expire by block timestamp.
       now: () => clock.seconds,

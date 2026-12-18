@@ -74,6 +74,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     event MarketProposed(uint256 indexed marketId);
     event MarketDisputed(uint256 indexed marketId);
     event MarketFinalized(uint256 indexed marketId, Outcome outcome);
+    event KeeperRewarded(uint256 indexed marketId, address indexed keeper, uint256 amount);
     event FeesDistributed(uint256 indexed marketId, uint256 amount, address indexed keeper, uint256 keeperTip);
     event PositionRedeemed(uint256 indexed marketId, address indexed account, uint256 yes, uint256 no, uint256 payout);
     event MakerDeposited(address indexed maker, uint256 amount);
@@ -109,11 +110,9 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     bytes32 public constant QUOTE_TYPEHASH = keccak256(
         "Quote(uint256 marketId,bytes32 specHash,address maker,address taker,uint8 side,uint64 quantity,uint16 priceBps,uint64 validAfter,uint64 expiresAt,uint256 nonce,uint256 epoch)"
     );
-    // Fee floor and maker fee (issue #28 item 11). The floor makes every fill cost real money, so faking volume is
-    // not free at a 1 bps price. The per-taker share cap (maxTakerShares) is a sizing limit, not a security limit:
-    // one party can use more addresses.
-    uint256 public constant MIN_TAKER_FEE = 1_000; // bUSD micros per fill
-    uint256 public constant MAKER_FEE_SHARE_BPS = 2_500; // maker pays this share of the taker rate, on the notional
+    // The fee floor (Params.minTakerFee) and the maker fee (Params.makerFeeShareBps) are issue #28 item 11. The floor
+    // makes every fill cost real money, so faking volume is not free at a 1 bps price. The per-taker share cap
+    // (maxTakerShares) is a sizing limit, not a security limit: one party can use more addresses.
     // Credit is sized by fees paid by others, not by maxPayout (issue #28 item 5): a market earns the credit of
     // fees * CREDIT_FEE_MULTIPLE of payout, capped at its maxPayout. A market that fills completely at a 50% price pays
     // 0.75% of its maxPayout in fees, so it earns its full credit; earning it takes fees of at least 0.5% of maxPayout.
@@ -214,7 +213,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         openPayoutByCreator[msg.sender] = exposure;
         openPayoutTotal += payout;
         registry.lockRole(msg.sender, Role.CREATOR);
-        collateral.safeTransferFrom(msg.sender, address(this), bond);
+        collateral.safeTransferFrom(msg.sender, address(this), bond + p.keeperReward);
         emit MarketCreated(id, msg.sender, a.specHash, a.specURI, a.templateId, t.cls, a.replay, openAt,
             a.closeAt, a.proposalDeadline, a.hardDeadline, a.maxPairs, bond);
     }
@@ -298,8 +297,8 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         uint256 notional = uint256(q.quantity) * UNIT;
         uint256 takerCost = uint256(q.quantity) * q.priceBps * 100;
         uint256 makerCost = notional - takerCost;
-        uint256 fee = Math.max(takerCost * p.feeBps / 10_000, MIN_TAKER_FEE);
-        uint256 makerFee = notional * p.feeBps * MAKER_FEE_SHARE_BPS / 100_000_000;
+        uint256 fee = Math.max(takerCost * p.feeBps / 10_000, p.minTakerFee);
+        uint256 makerFee = notional * p.feeBps * p.makerFeeShareBps / 100_000_000;
         if (makerFree[q.maker] < makerCost + makerFee) revert InsufficientMakerBalance();
         consumed[digest] = true;
         makerFree[q.maker] -= makerCost + makerFee;
@@ -360,7 +359,11 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         emit CreationChallenged(id);
     }
 
-    function resolveCreation(uint256 id, bool upheld, address challenger) external onlyResolution nonReentrant {
+    function resolveCreation(uint256 id, bool upheld, address challenger, address keeper)
+        external
+        onlyResolution
+        nonReentrant
+    {
         IBlinkMarkets.Market storage m = _market(id);
         if (m.state != MarketState.PENDING || !m.creationChallenged) revert InvalidState();
         m.creationChallenged = false;
@@ -374,13 +377,15 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
             openPayoutByCreator[m.creator] -= payout;
             bond = m.creationBond;
             m.creationBond = 0;
-            cut = bond * registry.params().jurorBondCutBps / 10_000;
+            Params memory p = registry.params();
+            cut = bond * p.jurorBondCutBps / 10_000;
             registry.unlockRole(m.creator, Role.CREATOR);
             collateral.safeTransfer(challenger, bond - cut);
             if (cut != 0) {
                 collateral.safeTransfer(address(jurors), cut);
                 jurors.notifyReward(cut);
             }
+            _payKeeper(id, keeper, p.keeperReward);
         } else {
             m.state = MarketState.OPEN;
             if (block.timestamp > m.openAt) m.openAt = uint64(block.timestamp);
@@ -403,7 +408,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         emit MarketDisputed(id);
     }
 
-    function finalize(uint256 id, Outcome outcome) external onlyResolution nonReentrant {
+    function finalize(uint256 id, Outcome outcome, address keeper) external onlyResolution nonReentrant {
         IBlinkMarkets.Market storage m = _market(id);
         if (m.state == MarketState.FINAL || m.state == MarketState.CANCELLED) revert InvalidState();
         m.state = MarketState.FINAL;
@@ -411,9 +416,11 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         uint256 payout = maxPayout(id);
         openPayoutTotal -= payout;
         openPayoutByCreator[m.creator] -= payout;
-        // Credit and phase-in count only markets that others paid fees in; a self-dealt, untraded market counts for neither.
+        // Credit and phase-in count only markets whose outside fees buy at least one credit point (a basis of one
+        // creditUnitMicros): a self-dealt, untraded or dust-traded market counts for neither.
         uint256 basis = creditBasis(id);
-        if (outsideFees(id) != 0) ++_finalizedCount;
+        Params memory p = registry.params();
+        if (basis >= p.creditUnitMicros) ++_finalizedCount;
         uint256 bond = m.creationBond;
         m.creationBond = 0;
         if (outcome == Outcome.INVALID) registry.reportLoss(m.creator, Role.CREATOR, payout);
@@ -424,7 +431,18 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         }
         registry.unlockRole(m.creator, Role.CREATOR);
         collateral.safeTransfer(m.creator, bond);
+        _payKeeper(id, keeper, p.keeperReward);
         emit MarketFinalized(id, outcome);
+    }
+
+    /// @dev The creator escrowed `keeperReward` at creation. Params never change within a generation, so the amount is
+    /// the same now. A market ends once (FINAL or CANCELLED), so the escrow is paid once. A rejected creation challenge
+    /// reopens the market and pays nothing: the escrow stays for the call that ends it. The caller passes the amount
+    /// from the Params it already holds, so one call reads them once.
+    function _payKeeper(uint256 id, address keeper, uint256 reward) private {
+        if (reward == 0) return;
+        collateral.safeTransfer(keeper, reward);
+        emit KeeperRewarded(id, keeper, reward);
     }
 
     function distributeFees(uint256 id) external nonReentrant {

@@ -68,7 +68,7 @@ const market = (patch: Partial<ProtocolMarket> = {}): ProtocolMarket => ({
   ...patch,
 });
 
-async function fixture() {
+async function fixture(feeRules: { feeBps?: number; makerFeeShareBps?: number } = {}) {
   const t = await createTestDatabase();
   const { taker, taker2, maker, proposer, trader } = testAccounts;
   const keyed = async (name: string, address: string, scopes = ["rfq:write"]) => {
@@ -128,7 +128,7 @@ async function fixture() {
         ),
         reader,
         verifier: slowVerifier,
-        deployment: { markets: MARKETS, maxFillShares: 100 },
+        deployment: { markets: MARKETS, maxFillShares: 100, ...feeRules },
         now: () => clock,
       }),
     ],
@@ -516,6 +516,27 @@ test("a consumed or cancelled digest is refused", async () => {
       assert.deepEqual([res.statusCode, res.json().code], [409, code]);
     }
     await nothingStored(f);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a generation with a maker fee needs the fee in the free balance too", async () => {
+  // 10 shares of 1 bUSD at 100 bps and a 2,500 bps share: the maker fee is 10e6 x 100 x 2500 / 1e8 = 25,000.
+  const f = await fixture({ feeBps: 100, makerFeeShareBps: 2500 });
+  try {
+    const { rfqId } = await f.openRfq();
+    const need = 10n * E6 - 10n * 6000n * 100n + 25_000n;
+    const free = (micros: bigint) =>
+      f.reader.set({
+        makers: [{ address: maker.address.toLowerCase(), freeMicros: micros.toString(), epoch: "0" }],
+      });
+    free(need - 1n);
+    const short = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker);
+    assert.deepEqual([short.statusCode, short.json().code], [409, "INSUFFICIENT_MAKER_BALANCE"]);
+    await nothingStored(f);
+    free(need);
+    assert.equal((await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker)).statusCode, 201);
   } finally {
     await f.close();
   }

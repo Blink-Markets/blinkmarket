@@ -18,6 +18,8 @@ The user decided the open questions of plan section 10 on 2026-11-28 with "是�
 - **SQ5, a source controller's gain from forecasting:** (a), disclose only. The simulation still measures the gain in every T-13a cell and reports it. The answer can be changed after the numbers are in.
 - **Model location (plan section 2.1):** option A, the TypeScript package `packages/mechanism-model` with the harness in `scripts/q13/`.
 
+On 2026-12-16 the user decided that Mechanism R enters the next testnet generation before the gate closes (spec O-39). The four kept FAILs of G1 are accepted there and disclosed, the scripted run is repeated with the testnet parameters of O-34 before the deployment, and Task 10 (gate G2) becomes a gate for mainnet. The gate itself is unchanged and still open.
+
 The pre-flight rulings of plan section 11 stand as decided:
 
 1. **Model location.** Option A, as above.
@@ -464,7 +466,7 @@ T-45 prices: a dust commit costs 2 base units of outlay and loses 1 (its forfeit
 - T-45: the price is read as the capital put up. The honest jurors all vote (the defender's best case).
 - T-29: no flip cost is computed (it is Task 7's measurement, so the excess is the stall's profit against 0). OQ-29 (d) is not played, and OQ-29 (b) is not modelled.
 - `g1-arena.ts` gained additive parameters and an observer. `g4-arena.ts` is new, with the dispute helpers.
-- Timeout rules (issue 28, finding 2). At a timeout the contract now finalizes an open dispute on its latest decided round, if it has one, with bonds and slashes as a normal finalization. With no decided round it returns every bond, and it slashes a vote that was never revealed to the treasury. The stylised resolution carries those rules by default, and keeps generation p2-alpha-1's rules behind `P2_ALPHA_1_TIMEOUT_RULES`, which `g4-arena.ts` still applies. The same set keeps p2-alpha-1's appeal deadline: the contract now also requires `appealSeconds` after a new appeal round's reveal phase, before the hard deadline. The T-29, T-45, T-46 and T-47 figures above were measured on the p2-alpha-1 rules and are not yet re-run on the new ones. Expect a stall that never gets a decided round to cost the challenger's bond less (T-45, T-29), a stall after a decided round to no longer reach INVALID, and the OQ-29 (c) and (e) rows of T-46 to coincide with today's rules. Re-judge them from a fresh run; do not edit the figures by hand.
+- Timeout rules (issue 28, finding 2). At a timeout the contract now finalizes an open dispute on its latest decided round, if it has one, with bonds and slashes as a normal finalization. With no decided round it returns every bond, and it slashes a vote that was never revealed to the treasury. The stylised resolution carries those rules by default, and keeps generation p2-alpha-1's rules behind `P2_ALPHA_1_TIMEOUT_RULES`, which `g4-arena.ts` still applies. The same set also keeps p2-alpha-1's rule that an unchallenged proposal finalized from the hard deadline on is refused, and a timeout ends such a market INVALID. The same set keeps p2-alpha-1's appeal deadline: the contract now also requires `appealSeconds` after a new appeal round's reveal phase, before the hard deadline. The T-29, T-45, T-46 and T-47 figures above were measured on the p2-alpha-1 rules and are not yet re-run on the new ones. Expect a stall that never gets a decided round to cost the challenger's bond less (T-45, T-29), a stall after a decided round to no longer reach INVALID, and the OQ-29 (c) and (e) rows of T-46 to coincide with today's rules. Re-judge them from a fresh run; do not edit the figures by hand.
 
 **Recorded Lows, not fixed.**
 - The comparison `>=` mutated to `>` survives in `chooseMinAllowance` and `chooseMinCommitDeposit` (`t-44.ts`, `t-48.ts`).
@@ -827,7 +829,7 @@ To Task 10:
 
 ## Task 10 — The LLM stages
 
-Not started. The user deferred it on 2026-12-05 until the testnet is live. It still needs `approval.json`, an API key and a spend limit.
+Not started. The user deferred it on 2026-12-05 until the testnet is live, and on 2026-12-16 made it a gate for mainnet (spec O-39). It still needs `approval.json`, an API key and a spend limit.
 
 ## Task 11 — The final report and the gate
 

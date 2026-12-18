@@ -395,7 +395,7 @@ export {
   DEFAULT_MIN_VALIDITY_SECONDS,
   QuoteVerificationError,
   approvalFor,
-  MIN_TAKER_FEE,
+  minTakerFeeOf,
   feeOf,
   takerCostOf,
   quoteTypedData,

@@ -21,6 +21,7 @@ import {
   ROLE,
   agentAbi,
   feeOf,
+  minTakerFeeOf,
   verifySignedQuote,
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
@@ -152,7 +153,7 @@ async function ensureFunds(ctx: AgentContext, quantity: string) {
   const { shared, params } = ctx.deployment;
   // All shares at nearly a dollar, plus the fee.
   const shares = BigInt(quantity) * UNIT;
-  const worstFill = shares + feeOf(shares, params.feeBps);
+  const worstFill = shares + feeOf(shares, params.feeBps, minTakerFeeOf(params));
   const balance = await ctx.publicClient.readContract({
     address: shared.busd as Hex,
     abi: agentAbi.usd,
@@ -408,6 +409,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
               rfq: { marketId, side, quantity: s.quantity, taker: address },
               now: blockTime,
               feeBps: params.feeBps,
+              minTakerFee: minTakerFeeOf(params),
               minValiditySeconds,
             })),
           });
