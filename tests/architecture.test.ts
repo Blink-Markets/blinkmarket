@@ -19,8 +19,8 @@ test("scaffold never advertises deployment or transaction readiness", async () =
     assert.equal((await app.inject("/health/ready")).statusCode, 503);
     const config = (await app.inject("/v1/config")).json();
     assert.equal(config.chainId, 84532);
-    assert.equal(config.deployment, null);
-    assert.equal(config.tradingEnabled, false);
+    assert.equal("deployment" in config, false);
+    assert.equal("tradingEnabled" in config, false);
     const write = await app.inject({
       method: "POST",
       url: "/v1/rfqs",

@@ -45,14 +45,12 @@ export function createHealthService(deps: {
         const reasons = snapshot.reasons;
         return HealthResponse.parse({
           status: reasons.length ? "not-ready" : "ready",
-          tradingEnabled: false,
           reasons: [...new Set(reasons)],
           ...(authorization !== undefined ? { details: snapshot.details } : {}),
         });
       } catch {
         return {
           status: "not-ready",
-          tradingEnabled: false,
           reasons: ["SERVICE_NOT_READY"],
         };
       }

@@ -169,8 +169,7 @@ const AfterQuery = z.strictObject({
 export const ConfigResponse = z.strictObject({
   chainId: z.literal(84532),
   stage: z.enum(["architecture", "m2-identity", "m2-markets", "m2-trading"]),
-  tradingEnabled: z.boolean(),
-  deployment: z.union([z.null(), PublicDeployment]),
+  deployment: PublicDeployment.optional(),
   asset: z.strictObject({
     name: z.literal("Blink Test USD"),
     symbol: z.literal("bUSD"),

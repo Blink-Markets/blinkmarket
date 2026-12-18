@@ -276,8 +276,6 @@ const cases: Case[] = [
     answer: {
       chainId: 84532,
       stage: "m2-trading",
-      tradingEnabled: false,
-      deployment: null,
       asset: {
         name: "Blink Test USD",
         symbol: "bUSD",
@@ -1068,6 +1066,38 @@ test("the read methods accept only the answer shapes of the read API", async () 
     );
     served = { ...manifest, index };
     await assert.rejects(client.getDeployment());
+  } finally {
+    await server.close();
+  }
+});
+
+test("getConfig reads the answer of an older API and the current one into the same shape", async () => {
+  const asset = {
+    name: "Blink Test USD",
+    symbol: "bUSD",
+    decimals: 6,
+    hasValue: false,
+  };
+  let served: unknown = {
+    chainId: 84532,
+    stage: "m2-markets",
+    tradingEnabled: false,
+    deployment: null,
+    asset,
+  };
+  const server = await scripted(() => ({ body: served }));
+  try {
+    const client = createBlinkClient(server.origin, API_KEY);
+    // An API that has not been redeployed still sends the retired switch and `deployment: null`.
+    const older = await client.getConfig();
+    assert.deepEqual(older, { chainId: 84532, stage: "m2-markets", asset });
+    assert.equal("tradingEnabled" in older, false);
+    assert.equal("deployment" in older, false);
+    served = { chainId: 84532, stage: "m2-markets", asset };
+    assert.deepEqual(await client.getConfig(), older);
+    // Tolerance stops at the two retired fields: the chain is still checked.
+    served = { chainId: 8453, stage: "m2-markets", tradingEnabled: false, asset };
+    await assert.rejects(client.getConfig());
   } finally {
     await server.close();
   }

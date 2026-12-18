@@ -652,7 +652,6 @@ test("/v1/config can be supplied, with a public deployment and an explicit stage
   const config = ConfigResponse.parse({
     chainId: 84532,
     stage: "m2-markets",
-    tradingEnabled: true,
     deployment: PublicDeployment.parse({
       deploymentId: manifest.deploymentId,
       chainId: manifest.chainId,
@@ -682,9 +681,19 @@ test("/v1/config can be supplied, with a public deployment and an explicit stage
   const scaffold = buildApi();
   try {
     const body = (await scaffold.inject("/v1/config")).json();
-    assert.equal(body.tradingEnabled, false);
-    assert.equal(body.deployment, null);
+    assert.equal("tradingEnabled" in body, false);
+    assert.equal("deployment" in body, false);
     assert.equal(ConfigResponse.safeParse(body).success, true);
+    assert.equal(
+      ConfigResponse.safeParse({ ...body, tradingEnabled: false }).success,
+      false,
+      "the public config has no trading switch",
+    );
+    assert.equal(
+      ConfigResponse.safeParse({ ...body, deployment: null }).success,
+      false,
+      "an absent deployment is left out, never sent as null",
+    );
   } finally {
     await scaffold.close();
   }
