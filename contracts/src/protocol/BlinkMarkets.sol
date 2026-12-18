@@ -25,6 +25,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     error InvalidSpec();
     error DuplicateSpec();
     error InvalidSchedule();
+    error MarketExpired();
     error InvalidCap();
     error ReplayNotAllowed();
     error InsufficientCredit();
@@ -67,7 +68,9 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         uint64 maxPairs,
         uint256 creationBond
     );
-    event MarketOpened(uint256 indexed marketId, uint64 openAt);
+    // The schedule is the one in force once the market opens; a rejected creation challenge may have shifted it.
+    event MarketOpened(uint256 indexed marketId, uint64 openAt, uint64 closeAt, uint64 proposalDeadline, uint64 hardDeadline);
+    event MarketCancelled(uint256 indexed marketId);
     event CreationChallenged(uint256 indexed marketId);
     event CreationResolved(uint256 indexed marketId, bool upheld, address indexed challenger, uint256 bond, uint256 jurorCut);
     event MarketProposed(uint256 indexed marketId);
@@ -169,6 +172,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
             !(openAt < a.closeAt && a.closeAt < a.proposalDeadline && a.proposalDeadline < a.hardDeadline)
                 || a.hardDeadline - a.proposalDeadline <= uint256(p.resultChallengeWindow[uint256(t.cls)])
                     + uint256(p.maxRounds) * (uint256(p.commitSeconds) + p.revealSeconds + p.appealSeconds)
+                || a.hardDeadline - block.timestamp > p.maxMarketDuration[uint256(t.cls)]
         ) revert InvalidSchedule();
         if (a.maxPairs == 0 || a.maxPairs > p.maxMarketPairs) revert InvalidCap();
         if (t.cls == QuestionClass.C_JUDGMENT && !registry.meetsThreshold(msg.sender, Role.CREATOR, p.classCCreditThreshold)) {
@@ -198,6 +202,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         m.proposalDeadline = a.proposalDeadline;
         m.hardDeadline = a.hardDeadline;
         m.maxPairs = a.maxPairs;
+        m.createdAt = uint64(block.timestamp);
         m.creationBond = bond;
         openPayoutByCreator[msg.sender] = exposure;
         openPayoutTotal += payout;
@@ -317,8 +322,9 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         if (m.state != MarketState.PENDING) revert InvalidState();
         if (m.creationChallenged) revert CreationChallengePending();
         if (block.timestamp < m.openAt) revert CreationWindowActive();
+        if (block.timestamp >= m.hardDeadline) revert MarketExpired();
         m.state = MarketState.OPEN;
-        emit MarketOpened(id, m.openAt);
+        emit MarketOpened(id, m.openAt, m.closeAt, m.proposalDeadline, m.hardDeadline);
     }
 
     function markCreationChallenged(uint256 id) external onlyResolution {
@@ -338,17 +344,11 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         m.creationChallenged = false;
         uint256 bond;
         uint256 cut;
+        Params memory p = registry.params();
         if (upheld) {
             if (challenger == address(0)) revert InvalidAddress();
-            m.state = MarketState.CANCELLED;
-            uint256 payout = maxPayout(id);
-            openPayoutTotal -= payout;
-            openPayoutByCreator[m.creator] -= payout;
-            bond = m.creationBond;
-            m.creationBond = 0;
-            Params memory p = registry.params();
+            bond = _cancel(m, id);
             cut = bond * p.jurorBondCutBps / 10_000;
-            registry.unlockRole(m.creator, Role.CREATOR);
             collateral.safeTransfer(challenger, bond - cut);
             if (cut != 0) {
                 collateral.safeTransfer(address(jurors), cut);
@@ -356,11 +356,40 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
             }
             _payKeeper(id, keeper, p.keeperReward);
         } else {
-            m.state = MarketState.OPEN;
-            if (block.timestamp > m.openAt) m.openAt = uint64(block.timestamp);
-            emit MarketOpened(id, m.openAt);
+            // The market lost its trading time to the dispute: it gets that time back, within the duration bound.
+            uint256 lost = block.timestamp > m.openAt ? block.timestamp - m.openAt : 0;
+            if (lost != 0 && m.hardDeadline + lost > uint256(m.createdAt) + p.maxMarketDuration[uint256(m.cls)]) {
+                // No room to shift: cancel, with no credit loss. Resolution has already handed the creator the
+                // challenger's bond net of the juror cut; the creation bond comes back from here. This call ends the
+                // market, so it takes the keeper reward: no later call could.
+                uint256 creationBond = _cancel(m, id);
+                collateral.safeTransfer(m.creator, creationBond);
+                _payKeeper(id, keeper, p.keeperReward);
+                emit MarketCancelled(id);
+            } else {
+                m.state = MarketState.OPEN;
+                if (lost != 0) {
+                    m.openAt = uint64(block.timestamp);
+                    m.closeAt += uint64(lost);
+                    m.proposalDeadline += uint64(lost);
+                    m.hardDeadline += uint64(lost);
+                }
+                emit MarketOpened(id, m.openAt, m.closeAt, m.proposalDeadline, m.hardDeadline);
+            }
         }
         emit CreationResolved(id, upheld, challenger, bond, cut);
+    }
+
+    // Cancels a pending market: releases its capacity and the creator's role lock, and returns the creation bond
+    // it held for the caller to pay out. No credit is reported.
+    function _cancel(IBlinkMarkets.Market storage m, uint256 id) private returns (uint256 bond) {
+        m.state = MarketState.CANCELLED;
+        uint256 payout = maxPayout(id);
+        openPayoutTotal -= payout;
+        openPayoutByCreator[m.creator] -= payout;
+        bond = m.creationBond;
+        m.creationBond = 0;
+        registry.unlockRole(m.creator, Role.CREATOR);
     }
 
     function setProposed(uint256 id) external onlyResolution {
@@ -402,7 +431,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
 
     /// @dev The creator escrowed `keeperReward` at creation. Params never change within a generation, so the amount is
     /// the same now. A market ends once (FINAL or CANCELLED), so the escrow is paid once. A rejected creation challenge
-    /// reopens the market and pays nothing: the escrow stays for the call that ends it. The caller passes the amount
+    /// that reopens the market pays nothing: the escrow stays for the call that ends it. The caller passes the amount
     /// from the Params it already holds, so one call reads them once.
     function _payKeeper(uint256 id, address keeper, uint256 reward) private {
         if (reward == 0) return;
