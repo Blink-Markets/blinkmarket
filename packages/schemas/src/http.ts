@@ -136,7 +136,9 @@ export const QuoteFields = z.strictObject({
   taker: Address,
   side: z.enum(["0", "1"]),
   quantity: Uint64,
-  priceBps: DecimalInteger.refine((v) => BigInt(v) <= 65535n, "uint16 overflow"),
+  priceBps: DecimalInteger.pipe(
+    z.string().refine((v) => BigInt(v) <= 65535n, "uint16 overflow"),
+  ),
   validAfter: Uint64,
   expiresAt: Uint64,
   nonce: Uint256,

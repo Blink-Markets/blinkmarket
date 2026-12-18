@@ -171,6 +171,50 @@ test("invalid params or query are rejected with 400 before the service runs", as
   }
 });
 
+test("a route without a service answers 400 for a malformed request and 501 for a good one", async () => {
+  const app = buildApi({});
+  try {
+    const post = (url: string, payload: object) =>
+      app.inject({ method: "POST", url, headers: key, payload });
+    const quote = {
+      marketId: "1",
+      specHash: "0x" + "11".repeat(32),
+      maker: "0x" + "22".repeat(20),
+      taker: "0x" + "33".repeat(20),
+      side: "0",
+      quantity: "10",
+      priceBps: "6000",
+      validAfter: "1",
+      expiresAt: "2",
+      nonce: "1",
+      epoch: "0",
+    };
+    const body = (priceBps: string) => ({
+      quote: { ...quote, priceBps },
+      signature: "0x" + "44".repeat(65),
+    });
+    const url = "/v1/rfqs/00000000-0000-4000-8000-000000000000/quotes";
+    for (const priceBps of ["0.55", "abc", "65536"]) {
+      const res = await post(url, body(priceBps));
+      assert.equal(res.statusCode, 400, priceBps);
+      assert.equal(res.json().code, "INVALID_REQUEST");
+      assert.equal(res.json().details.issues[0].path, "body.quote.priceBps");
+    }
+    const bad = await post("/v1/rfqs/not-an-id/quotes", body("6000"));
+    assert.equal(bad.statusCode, 400);
+    assert.equal(bad.json().details.issues[0].path, "params.id");
+    assert.equal((await post(url, body("6000"))).statusCode, 501);
+    const query = await app.inject("/v1/markets?limit=0&extra=1");
+    assert.equal(query.statusCode, 400);
+    assert.deepEqual(
+      query.json().details.issues.map((issue: { path: string }) => issue.path),
+      ["query.limit", "query"],
+    );
+  } finally {
+    await app.close();
+  }
+});
+
 test("POST needs a valid Idempotency-Key and passes the raw body through", async () => {
   const { service, calls } = fakeService(["/v1/markets/:id/forecasts"], () => ({
     status: 200,
@@ -450,6 +494,60 @@ test("the identity routes map an unreachable database the same way, and keep an 
     const other = await post();
     assert.equal(other.statusCode, 500);
     assert.equal(other.json().retryable, false);
+  } finally {
+    await app.close();
+  }
+});
+
+test("the identity routes check params and query first, and name the unknown key", async () => {
+  const calls: unknown[] = [];
+  const app = buildApi({
+    identity: {
+      async mutate(request: unknown) {
+        calls.push(request);
+        throw new Error("not reached");
+      },
+    } as unknown as IdentityService,
+  });
+  app.log.level = "silent";
+  try {
+    for (const url of [
+      "/v1/auth/wallet-challenges",
+      "/v1/auth/wallet-verifications",
+    ]) {
+      const res = await app.inject({
+        method: "POST",
+        url: `${url}?extra=1`,
+        headers: key,
+        payload: {},
+      });
+      assert.equal(res.statusCode, 400, url);
+      assert.equal(res.json().code, "INVALID_REQUEST");
+      assert.deepEqual(res.json().details.issues, [
+        { path: "query", message: 'Unrecognized key: "extra"' },
+      ]);
+    }
+    assert.equal(calls.length, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a body that is not JSON, or is empty, is a 400 INVALID_REQUEST with no issues", async () => {
+  const app = buildApi({});
+  app.log.level = "silent";
+  try {
+    for (const payload of ["{not json", "", null]) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/rfqs",
+        headers: { ...key, "content-type": "application/json" },
+        ...(payload === null ? {} : { payload }),
+      });
+      assert.equal(res.statusCode, 400, String(payload));
+      assert.equal(res.json().code, "INVALID_REQUEST");
+      assert.deepEqual(res.json().details, {});
+    }
   } finally {
     await app.close();
   }
