@@ -86,3 +86,19 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 **Review.** Adversarial, two rounds. The first requested changes: a hand-built quote-check context without `collateral` counted a vault deployment at 6 decimals (Medium), plus five Low findings. All are fixed, and the second round approved with no open finding.
 
 **Left for later.** The trader's funding check and the session's approvals get their 18-decimal tests in Task 5, which rewrites them. The website's trader guide still says `quantity x priceBps x 100` micro-bUSD, which is true for `p2-alpha-1`; it changes with the guides in stage 6.
+
+### Task 5. The local stack runs on vault shares
+
+**Status.** Implemented, in a draft pull request.
+
+**Scope.**
+- **Deployer.** After the four shared contracts: claim bUSD from the faucet, approve the vault's predicted address, create `MockYieldVault` (4% a year, seed 1 bUSD, reserve 100 bUSD). The generation follows at nonce 7. Plan rows are `create` or `call`. The manifest records `collateral`.
+- **`--shared-from`** reuses the vault of a manifest that has one, after reading the vault's `asset()` and `decimals()`. It refuses a manifest without a vault, such as `p2-alpha-1`, and a price source whose value is not one whole share, before sending anything.
+- **Presets** carry the four O-34 amounts in shares: `registrationFee` 0.5, `minRoleStake` 5, `creditUnit` 5, `keeperReward` 0.1. The price source values a platform token at one share (10^18).
+- **Verifier** checks the vault's code and immutables, its asset (`shared.busd`), 18 decimals, its rate, `markets.UNIT()`, and that the token price is one whole share. Nothing new for a manifest without `collateral`.
+- **Agents** deposit their asset when they are short of shares and claim first only if they lack the asset. The drill and the test helpers read the unit and the collateral from the deployment.
+- The docs-coverage test leaves out `agentAbi.vault` until the website follows (stage 6). The local Anvil fixture funds one more account, which deploys, because the deployment uses up its faucet claim.
+
+**Verification.** `pnpm typecheck` passed; `pnpm test` 2,342 passed; `pnpm test:anvil` 90 passed; `pnpm test:contracts` 364 passed; `check-changed` against the branch of Task 4 passed; `pnpm build:services` and `pnpm test:service-build` passed. The autonomous drill with the PGlite backend passed all five scenarios. `pnpm alpha:local`, `pnpm test:postgres`, `pnpm drill:restore:test` and the autonomous drill test were not run locally (no dedicated PostgreSQL); CI runs the first three. `pnpm images:smoke` needs Docker and has no CI job: not run.
+
+**Review.** Adversarial, two rounds. The first requested changes: no test showed that a second generation on a reused vault can open a market (Medium), plus four Low findings: the verifier did not tie the token price to the unit, two guards had no test, the agents' top-up was tested only at a share price of 1, and a reused vault was not read before deploying. All are fixed, and the second round approved with no open finding.
