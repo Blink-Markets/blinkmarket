@@ -108,7 +108,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
         uint256 shares =
             uint256(p.treasuryShareBps) + p.creatorShareBps + p.resolutionShareBps + p.jurorShareBps + p.bountyShareBps;
         if (shares != BPS || p.maxRounds == 0 || p.maxRounds > 4) revert InvalidParams();
-        if (p.creditHalfLife == 0 || p.creditUnitMicros == 0) revert InvalidParams();
+        if (p.creditHalfLife == 0 || p.creditUnit == 0) revert InvalidParams();
         if (p.maxCreditMultiplierBps < BPS) revert InvalidParams(); // the multiplier starts at 10000
         if (
             p.creationBondBps == 0 || p.proposerBondBps == 0 || p.challengeBondBps == 0 || p.securityMultipleBps == 0
@@ -292,7 +292,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
 
     function _creditUnits(uint256 maxPayout) private view returns (uint256) {
         Params storage p = _params;
-        return Math.min(maxPayout / p.creditUnitMicros, p.creditGainCap);
+        return Math.min(maxPayout / p.creditUnit, p.creditGainCap);
     }
 
     // Applies pending decay, keeping the part of the current period that has already elapsed.

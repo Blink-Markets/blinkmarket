@@ -154,7 +154,7 @@ contract ProtocolHandler is ProtocolScenario {
             } else {
                 if (token.clock() < challengeEnd[id]) vm.warp(challengeEnd[id]);
                 if (token.clock() >= m.hardDeadline) { _timeout(id); return; }
-                uint256 keeperBefore = busd.balanceOf(address(this));
+                uint256 keeperBefore = shares.balanceOf(address(this));
                 resolution.finalizeUnchallenged(id); _paidOnce(id, keeperBefore); _recordFinal(id);
             }
         } else _arbitrate(id, action);
@@ -174,11 +174,11 @@ contract ProtocolHandler is ProtocolScenario {
             } else {
                 if (token.clock() < r.appealEnd) vm.warp(r.appealEnd);
                 if (token.clock() >= markets.getMarket(id).hardDeadline) { _timeout(id); return; }
-                uint256 keeperBefore = busd.balanceOf(address(this));
+                uint256 keeperBefore = shares.balanceOf(address(this));
                 resolution.finalizeDispute(dispute); resolutionBonds[id] = 0;
                 if (creationDispute[id]) {
                     if (r.leadingChoice == 1) { creationBonds[id] = 0; _paidOnce(id, keeperBefore); }
-                    else require(busd.balanceOf(address(this)) == keeperBefore, "a reopened market pays no keeper");
+                    else require(shares.balanceOf(address(this)) == keeperBefore, "a reopened market pays no keeper");
                     disputeOf[id] = 0; creationDispute[id] = false;
                 } else { _paidOnce(id, keeperBefore); _recordFinal(id); }
             }
@@ -226,7 +226,7 @@ contract ProtocolHandler is ProtocolScenario {
         IBlinkMarkets.Market memory m = markets.getMarket(id);
         if (m.state != MarketState.PROPOSED) return;
         if (token.clock() < m.hardDeadline) vm.warp(m.hardDeadline);
-        uint256 keeperBefore = busd.balanceOf(address(this));
+        uint256 keeperBefore = shares.balanceOf(address(this));
         resolution.finalizeUnchallenged(id); _paidOnce(id, keeperBefore); _recordFinal(id);
         lateUnchallenged[id] = true; ++lateFinalizations;
         require(markets.getMarket(id).finalOutcome == Outcome.YES, "a late unchallenged proposal ended INVALID");
@@ -239,14 +239,14 @@ contract ProtocolHandler is ProtocolScenario {
     }
 
     function _timeout(uint256 id) private {
-        uint256 keeperBefore = busd.balanceOf(address(this));
+        uint256 keeperBefore = shares.balanceOf(address(this));
         resolution.finalizeTimeout(id); _paidOnce(id, keeperBefore); _recordFinal(id);
     }
 
     // The call that ended the market received the escrow, exactly once.
     function _paidOnce(uint256 id, uint256 keeperBefore) private {
         require(keeperEscrow[id] == p.keeperReward, "escrow paid twice");
-        require(busd.balanceOf(address(this)) - keeperBefore == p.keeperReward, "keeper not paid the escrow");
+        require(shares.balanceOf(address(this)) - keeperBefore == p.keeperReward, "keeper not paid the escrow");
         keeperEscrow[id] = 0;
     }
 
@@ -264,9 +264,9 @@ contract ProtocolHandler is ProtocolScenario {
         if (m.state != MarketState.FINAL || yes[id][who] + no[id][who] == 0) return;
         uint256 payout = m.finalOutcome == Outcome.YES ? yes[id][who] * ONE
             : m.finalOutcome == Outcome.NO ? no[id][who] * ONE : (yes[id][who] + no[id][who]) * ONE / 2;
-        uint256 before = busd.balanceOf(who);
+        uint256 before = shares.balanceOf(who);
         vm.prank(who); markets.redeem(id);
-        require(busd.balanceOf(who) == before + payout, "redemption differs from ghost positions");
+        require(shares.balanceOf(who) == before + payout, "redemption differs from ghost positions");
         escrow[id] -= payout; yes[id][who] = 0; no[id][who] = 0; ++redemptions;
     }
 
@@ -290,11 +290,11 @@ contract ProtocolHandler is ProtocolScenario {
             }
         }
         require(markets.makerFree(maker) == free[maker] && markets.makerFree(maker2) == free[maker2], "ghost free mismatch");
-        require(busd.balanceOf(address(markets)) >= marketLiability, "markets insolvent");
-        require(busd.balanceOf(address(resolution)) >= resolutionLiability, "resolution insolvent");
+        require(shares.balanceOf(address(markets)) >= marketLiability, "markets insolvent");
+        require(shares.balanceOf(address(resolution)) >= resolutionLiability, "resolution insolvent");
         require(token.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed(),
             "juror token insolvent");
-        require(busd.balanceOf(address(jurors)) >= jurors.rewardsOwed(), "juror rewards insolvent");
+        require(shares.balanceOf(address(jurors)) >= jurors.rewardsOwed(), "juror rewards insolvent");
     }
 
     // The per-level eligible stake counts every juror whose credit now meets the level's threshold (a bit is set whenever a

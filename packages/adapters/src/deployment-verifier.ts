@@ -213,6 +213,9 @@ const eip712Immutables = (
   };
 };
 
+// Every deployment so far has the 6-decimal bUSD as its collateral, so BlinkMarkets.UNIT is 10^6.
+const BUSD_UNIT = 1_000_000n;
+
 // The value each constructor writes into each immutable, from the manifest alone. Names follow
 // scripts/check-contracts.mjs ("DeclaringContract.variable").
 function expectedImmutables(
@@ -283,6 +286,7 @@ function expectedImmutables(
         "BlinkMarkets.jurors": links.jurors,
         "BlinkMarkets.collateral": links.collateral,
         "BlinkMarkets.resolution": links.resolution,
+        "BlinkMarkets.UNIT": word(BUSD_UNIT),
         ...eip712Immutables("Blink RFQ", "0.2", chainId, self),
       };
     case "BlinkResolution":

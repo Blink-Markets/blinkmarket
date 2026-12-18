@@ -98,7 +98,7 @@ contract ResolutionBasicTest is ProtocolBase {
         _join(proposer, Role.PROPOSER);
         _join(challenger, Role.CHALLENGER);
         _join(creator, Role.CHALLENGER);
-        approveBusdAs(juror, address(registry));
+        approveSharesAs(juror, address(registry));
         vm.prank(juror);
         registry.register();
         vm.prank(juror);
@@ -109,14 +109,14 @@ contract ResolutionBasicTest is ProtocolBase {
     }
 
     function _join(address who, Role role) internal {
-        approveBusdAs(who, address(registry));
+        approveSharesAs(who, address(registry));
         if (!registry.isRegistered(who)) {
             vm.prank(who);
             registry.register();
         }
         vm.prank(who);
         registry.joinRole(role, 100 * ONE);
-        approveBusdAs(who, address(resolution));
+        approveSharesAs(who, address(resolution));
     }
 
     function _seed(uint256 id, MarketState state, QuestionClass cls) internal {
@@ -155,10 +155,10 @@ contract ResolutionBasicTest is ProtocolBase {
 
     function test_proposeTakesBondAndWindowShrinksWithCredit() public {
         uint256 start = token.clock();
-        uint256 before = busd.balanceOf(proposer);
+        uint256 before = shares.balanceOf(proposer);
         _propose(1);
-        eq(busd.balanceOf(proposer), before - BOND);
-        eq(busd.balanceOf(address(resolution)), BOND);
+        eq(shares.balanceOf(proposer), before - BOND);
+        eq(shares.balanceOf(address(resolution)), BOND);
         require(resolution.proposerOf(1) == proposer, "proposer");
         eq(uint256(resolution.proposedOutcome(1)), uint256(Outcome.YES));
         eq(markets.proposedCalls(), 1);
@@ -173,7 +173,7 @@ contract ResolutionBasicTest is ProtocolBase {
         uint256 credit = registry.creditOf(proposer, Role.PROPOSER);
         uint256 discountedBond = registry.bondFor(proposer, Role.PROPOSER, BOND);
         _propose(2);
-        eq(busd.balanceOf(address(resolution)), discountedBond);
+        eq(shares.balanceOf(address(resolution)), discountedBond);
         vm.warp(start + 1 hours - credit * 60 - 1);
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
         resolution.finalizeUnchallenged(2);
@@ -192,15 +192,15 @@ contract ResolutionBasicTest is ProtocolBase {
     }
 
     function test_unchallengedFinalizeReturnsBondAndRaisesCredit() public {
-        uint256 before = busd.balanceOf(proposer);
+        uint256 before = shares.balanceOf(proposer);
         uint256 start = token.clock();
         _propose(1);
         vm.warp(start + 1 hours);
         vm.prank(actor("keeper"));
         resolution.finalizeUnchallenged(1);
-        eq(busd.balanceOf(proposer), before);
-        eq(busd.balanceOf(address(resolution)), 0);
-        eq(registry.creditOf(proposer, Role.PROPOSER), PAYOUT / defaultParams().creditUnitMicros);
+        eq(shares.balanceOf(proposer), before);
+        eq(shares.balanceOf(address(resolution)), 0);
+        eq(registry.creditOf(proposer, Role.PROPOSER), PAYOUT / defaultParams().creditUnit);
         _assertFinal(1, Outcome.YES);
         require(resolution.bountyWinner(1) == address(0), "no bounty");
         vm.expectRevert(BlinkResolution.InvalidState.selector);
@@ -220,12 +220,12 @@ contract ResolutionBasicTest is ProtocolBase {
         vm.prank(challenger);
         resolution.challengeCreation(1, 0, EVIDENCE);
         _seed(2, MarketState.PENDING, QuestionClass.A_COMPUTABLE);
-        uint256 before = busd.balanceOf(challenger);
+        uint256 before = shares.balanceOf(challenger);
         vm.prank(challenger);
         uint256 disputeId = resolution.challengeCreation(2, 1, EVIDENCE);
         require(disputeId != 0 && markets.getMarket(2).creationChallenged, "creation dispute");
         eq(markets.creationChallengeCalls(), 1);
-        eq(busd.balanceOf(challenger), before - BOND);
+        eq(shares.balanceOf(challenger), before - BOND);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(challenger);
         resolution.challengeCreation(2, 0, EVIDENCE);
@@ -252,21 +252,21 @@ contract ResolutionBasicTest is ProtocolBase {
     }
 
     function test_timeoutDuringDisputeReturnsBothBonds() public {
-        uint256 before = busd.balanceOf(proposer);
-        uint256 challengerBefore = busd.balanceOf(challenger);
-        uint256 jurorsBefore = busd.balanceOf(address(jurors));
+        uint256 before = shares.balanceOf(proposer);
+        uint256 challengerBefore = shares.balanceOf(challenger);
+        uint256 jurorsBefore = shares.balanceOf(address(jurors));
         _propose(1);
         require(_challengeResult(1) != 0, "dispute id");
         eq(markets.disputedCalls(), 1);
-        eq(busd.balanceOf(address(resolution)), 2 * BOND);
+        eq(shares.balanceOf(address(resolution)), 2 * BOND);
         uint256 deadline = markets.getMarket(1).hardDeadline;
         vm.warp(deadline);
         resolution.finalizeTimeout(1);
         _assertFinal(1, Outcome.INVALID);
-        eq(busd.balanceOf(proposer), before);
-        eq(busd.balanceOf(challenger), challengerBefore);
-        eq(busd.balanceOf(address(resolution)), 0);
-        eq(busd.balanceOf(address(jurors)), jurorsBefore);
+        eq(shares.balanceOf(proposer), before);
+        eq(shares.balanceOf(challenger), challengerBefore);
+        eq(shares.balanceOf(address(resolution)), 0);
+        eq(shares.balanceOf(address(jurors)), jurorsBefore);
         eq(jurors.rewardsOwed(), 0);
         eq(registry.creditOf(proposer, Role.PROPOSER), 0);
         eq(registry.creditOf(challenger, Role.CHALLENGER), 0);
@@ -307,7 +307,7 @@ contract ResolutionBasicTest is ProtocolBase {
 
     function test_creationTimeoutReturnsChallengerBondAndUnlocksChallenger() public {
         _seed(2, MarketState.PENDING, QuestionClass.A_COMPUTABLE);
-        uint256 challengerBefore = busd.balanceOf(challenger);
+        uint256 challengerBefore = shares.balanceOf(challenger);
         vm.prank(challenger);
         resolution.challengeCreation(2, 2, EVIDENCE);
         vm.prank(challenger);
@@ -315,10 +315,10 @@ contract ResolutionBasicTest is ProtocolBase {
         vm.warp(markets.getMarket(2).hardDeadline);
         resolution.finalizeTimeout(2);
         _assertFinal(2, Outcome.INVALID);
-        eq(busd.balanceOf(challenger), challengerBefore);
-        eq(busd.balanceOf(address(jurors)), 0);
+        eq(shares.balanceOf(challenger), challengerBefore);
+        eq(shares.balanceOf(address(jurors)), 0);
         eq(jurors.rewardsOwed(), 0);
-        eq(busd.balanceOf(address(resolution)), 0);
+        eq(shares.balanceOf(address(resolution)), 0);
         vm.prank(challenger);
         registry.withdrawRole(Role.CHALLENGER);
     }
@@ -410,11 +410,11 @@ contract ResolutionBasicTest is ProtocolBase {
     function test_unchallengedFinalizesAfterHardDeadline() public {
         _propose(1);
         vm.warp(markets.getMarket(1).hardDeadline);
-        uint256 before = busd.balanceOf(proposer);
+        uint256 before = shares.balanceOf(proposer);
         address keeperAddr = actor("keeper");
         vm.prank(keeperAddr);
         resolution.finalizeUnchallenged(1);
-        eq(busd.balanceOf(proposer), before + BOND);
+        eq(shares.balanceOf(proposer), before + BOND);
         require(markets.lastKeeper() == keeperAddr, "the caller is the keeper");
         _assertFinal(1, Outcome.YES);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
@@ -425,15 +425,15 @@ contract ResolutionBasicTest is ProtocolBase {
 
     function test_timeoutAppliesAnUnchallengedProposal() public {
         _propose(1);
-        uint256 before = busd.balanceOf(proposer);
+        uint256 before = shares.balanceOf(proposer);
         uint256 creditBefore = registry.creditOf(proposer, Role.PROPOSER);
         vm.warp(markets.getMarket(1).hardDeadline);
         address keeperAddr = actor("keeper");
         vm.prank(keeperAddr);
         resolution.finalizeTimeout(1);
         _assertFinal(1, Outcome.YES);
-        eq(busd.balanceOf(proposer), before + BOND);
-        eq(busd.balanceOf(address(resolution)), 0);
+        eq(shares.balanceOf(proposer), before + BOND);
+        eq(shares.balanceOf(address(resolution)), 0);
         require(registry.creditOf(proposer, Role.PROPOSER) > creditBefore, "the proposal counts as correct");
         require(markets.lastKeeper() == keeperAddr, "the caller is the keeper");
         vm.expectRevert(BlinkResolution.InvalidState.selector);
@@ -456,18 +456,18 @@ contract ResolutionBasicTest is ProtocolBase {
         _propose(1);
         _propose(2);
         _challengeResult(2);
-        eq(busd.balanceOf(address(resolution)), 3 * BOND);
+        eq(shares.balanceOf(address(resolution)), 3 * BOND);
         vm.prank(proposer);
         registry.requestRoleExit(Role.PROPOSER);
         vm.warp(start + 1 days);
         resolution.finalizeUnchallenged(1);
-        eq(busd.balanceOf(address(resolution)), 2 * BOND);
+        eq(shares.balanceOf(address(resolution)), 2 * BOND);
         vm.expectRevert(BlinkRegistry.OpenObligations.selector);
         vm.prank(proposer);
         registry.withdrawRole(Role.PROPOSER);
         vm.warp(markets.getMarket(2).hardDeadline);
         resolution.finalizeTimeout(2);
-        eq(busd.balanceOf(address(resolution)), 0);
+        eq(shares.balanceOf(address(resolution)), 0);
         vm.prank(proposer);
         registry.withdrawRole(Role.PROPOSER);
     }
@@ -513,20 +513,20 @@ contract ResolutionBasicTest is ProtocolBase {
 
     function test_failedBondTransferRollsBackProposalAndChallenge() public {
         vm.prank(proposer);
-        busd.approve(address(resolution), 0);
+        shares.approve(address(resolution), 0);
         vm.expectRevert();
         _propose(1);
         require(resolution.proposerOf(1) == address(0), "proposal rolled back");
         eq(uint256(markets.getMarket(1).state), uint256(MarketState.OPEN));
-        approveBusdAs(proposer, address(resolution));
+        approveSharesAs(proposer, address(resolution));
         _propose(1);
         vm.prank(challenger);
-        busd.approve(address(resolution), 0);
+        shares.approve(address(resolution), 0);
         vm.expectRevert();
         _challengeResult(1);
         eq(uint256(markets.getMarket(1).state), uint256(MarketState.PROPOSED));
-        eq(busd.balanceOf(address(resolution)), BOND);
-        approveBusdAs(challenger, address(resolution));
+        eq(shares.balanceOf(address(resolution)), BOND);
+        approveSharesAs(challenger, address(resolution));
         _challengeResult(1);
         vm.prank(proposer);
         registry.requestRoleExit(Role.PROPOSER);
@@ -545,33 +545,33 @@ contract ResolutionBasicTest is ProtocolBase {
         registry.reportGain(challenger, Role.CHALLENGER, PAYOUT);
         uint256 discounted = registry.bondFor(challenger, Role.CHALLENGER, BOND);
         require(discounted < BOND, "discount applied");
-        uint256 before = busd.balanceOf(challenger);
+        uint256 before = shares.balanceOf(challenger);
         _propose(1);
         _challengeResult(1);
-        eq(busd.balanceOf(challenger), before - discounted);
-        eq(busd.balanceOf(address(resolution)), BOND + discounted);
+        eq(shares.balanceOf(challenger), before - discounted);
+        eq(shares.balanceOf(address(resolution)), BOND + discounted);
         vm.warp(markets.getMarket(1).hardDeadline);
         resolution.finalizeTimeout(1);
-        eq(busd.balanceOf(challenger), before);
+        eq(shares.balanceOf(challenger), before);
         eq(jurors.rewardsOwed(), 0);
-        eq(busd.balanceOf(address(jurors)), 0);
-        eq(busd.balanceOf(address(resolution)), 0);
+        eq(shares.balanceOf(address(jurors)), 0);
+        eq(shares.balanceOf(address(resolution)), 0);
     }
 
     function test_timeoutWithNoJurorStakeSendsNothingToTreasury() public {
         vm.prank(juror);
         jurors.requestUnstake(100e18);
         eq(jurors.totalStaked(), 0);
-        uint256 before = busd.balanceOf(treasury);
-        uint256 challengerBefore = busd.balanceOf(challenger);
+        uint256 before = shares.balanceOf(treasury);
+        uint256 challengerBefore = shares.balanceOf(challenger);
         _propose(1);
         _challengeResult(1);
         vm.warp(markets.getMarket(1).hardDeadline);
         resolution.finalizeTimeout(1);
-        eq(busd.balanceOf(treasury), before);
-        eq(busd.balanceOf(challenger), challengerBefore);
+        eq(shares.balanceOf(treasury), before);
+        eq(shares.balanceOf(challenger), challengerBefore);
         eq(jurors.rewardsOwed(), 0);
-        eq(busd.balanceOf(address(resolution)), 0);
+        eq(shares.balanceOf(address(resolution)), 0);
     }
 
     function test_disputeRoundEntryPointsEnforcePhaseAndConflictChecks() public {

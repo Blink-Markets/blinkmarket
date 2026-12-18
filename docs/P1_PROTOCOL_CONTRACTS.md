@@ -44,7 +44,8 @@ Each constructor checks its own predicted address, and cross-contract permission
 The test values are in `ProtocolBase.defaultParams()` and are not the production parameters.
 
 Units:
-- bUSD has 6 decimals. Each complete YES/NO pair is fully collateralized with `UNIT = 1_000_000`.
+- `UNIT` is the number of base units in one whole unit of the collateral, and each complete YES/NO pair is fully collateralized with `UNIT`. The collateral's own decimals set it: `BlinkMarkets.UNIT` is an immutable that the constructor fixes at `10 ** decimals()`, and the constructor reverts `InvalidCollateral` for a collateral with fewer than 4 or more than 18 decimals, so that `UNIT / 10,000` is whole. In `fillQuote` the taker pays `quantity × priceBps × (UNIT / 10,000)`, the maker pays the rest of `quantity × UNIT`, and the fee is a share of the taker's payment. This is the code in this repository. The next contract generation counts in an 18-decimal vault share (stage 1 of the next generation), so its `UNIT` is 10^18.
+- The generation deployed as `p2-alpha-1` counts in 6-decimal bUSD: its `UNIT` is the constant `1_000_000`, its `Params` name the credit unit `creditUnitMicros`, and its `BlinkResolution` still has an unused `UNIT()`. Its manifest, its frozen ABI and its addresses do not change. Everything below that says bUSD describes that deployment.
 - BlinkToken, the test token jurors stake on this deployment, has 18 decimals. It will be replaced by a stablecoin.
 - The BPS denominator is 10,000.
 
@@ -59,7 +60,7 @@ Units:
 | `commitSeconds`, `revealSeconds`, `appealSeconds`, `maxRounds`, `quorumBps` | Commit, reveal and appeal deadlines, and at most four appeal levels. A tie or a missing quorum reopens the same level. The three durations may not be 0, every `quorumBps` entry must be above 0 and no lower than the level below it, and `roundCreditThreshold` may not fall from one level to the next (O-30). `currentRound` counts reopenings; `appealRound` counts only appeals. |
 | `nonRevealSlashBps`, `incoherentSlashBps`, `roleSlashBps`, `jurorUnstakeCooldown` | Penalties for not revealing, for incoherent votes and for the losing side's business stake. The juror exit cooldown and vote-unlock conditions. |
 | `securityMultipleBps`, `maxMarketPairs`, `maxTakerShares`, `maxFillShares` | The global security multiple checked at creation and exit, and the per-market, per-taker and per-fill limits: `openPayoutTotal × securityMultipleBps <= attackCostMicros × 10000`. |
-| `creditHalfLife`, `creditUnitMicros`, `creditGainCap`, `creditLossMultiplier` | Credit is computed on the maximum payout of finalized markets. Each gain is capped, credit halves every period, and losses weigh more. Fill volume does not score. |
+| `creditHalfLife`, `creditUnit`, `creditGainCap`, `creditLossMultiplier` | Credit is computed on the maximum payout of finalized markets: the payout divided by `creditUnit`, in collateral base units. Each gain is capped, credit halves every period, and losses weigh more. Fill volume does not score. `creditUnit` was `creditUnitMicros` in `p2-alpha-1`, with the same type and position; a manifest names the field one way or the other, never both. |
 | `classCCreditThreshold`, `roundCreditThreshold`, `phaseInFinalizedMarkets` | Credit thresholds for class-C market creation and for each appeal level. They switch on after the generation has finalized the given number of markets. |
 | `importDiscountBps`, `replayAllowed` | Discounted credit import from the previous generation, and the deployment-level REPLAY switch. |
 
