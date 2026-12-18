@@ -332,3 +332,9 @@ The optional demo (`examples/llm-agent`) ran for the first time, against generat
 - `GET /architecture` marked every module `planned`, although markets, trading and forecasts run on the testnet. Fixed in the code since: the `status` field is gone and nothing replaces it. The public API changes with its next deployment.
 
 **Verified.** `pnpm check:changed` passed; the counts are in the pull request. **Not covered:** forecasting, quoting, trading, proposing and voting by a live model.
+
+**Run 3 and the wait tool — 2026-12-18.** Run 3 (60 turns) used the fixed demo against the redeployed API. The model proposed NO on market 10 about two minutes before the deadline, created market 11, deposited as a maker and joined CHALLENGER (8 transactions, all succeeded). It did not forecast, quote or trade, because no market was open and the `wait` tool used up the turns: `wait` took at most 120 seconds per call, and five waits sent in one message ran at the same time, so they waited 120 seconds, not 600.
+
+- **Fix.** `wait` takes `seconds` or `until` (a Unix time in seconds), returns `waited`, `now` and `left`, runs the waits of one message one after another, and has one limit for the whole run, `BLINK_LLM_MAX_WAIT_SECONDS` (default 21600). A wait that does not fit in what is left is refused with `WAIT_LIMIT` before it starts. It sleeps in steps of at most 60 seconds against the clock.
+- **Tests.** `tests/llm-agent-tools.test.ts`, with a fake clock; they failed before the change and pass after it.
+- **Not covered:** no live run has used the new tool yet.
