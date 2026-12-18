@@ -68,4 +68,3 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - The web, service, PostgreSQL and local-alpha commands were not run locally; CI runs them.
 
 **Review.** Adversarial, one round, approved with no Critical, High or Medium finding. Of its four Low findings, the unit statements in `docs/P1_PROTOCOL_CONTRACTS.md` and the missing list of changed expectations are fixed; the exact juror values are explained above; and the reading of the renamed field goes to Task 4: a helper `creditUnitOf(params)`, and a check that `creditUnitMicros` comes only without `keeperReward`.
-
