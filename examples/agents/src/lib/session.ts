@@ -25,7 +25,10 @@ const GAS_HEADROOM_PERCENT = 25n;
 // its cold writes. 25% of the cheaper estimate does not cover it. Measured on the anvil suite's stake,
 // a same-second estimate of 39_706 later costs 136_529, and one of 64_776 later costs 119_429. The
 // limit adds 120_000 on top of the percentage headroom, which covers both.
-const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n };
+// A vault deposit books interest first. In the second of the last booking that writes nothing new; some seconds
+// later it writes the carry, the reserve and the time of the booking. Measured: an estimate of 74_892 later
+// costs 100_554, more than 25% above it. The limit adds 40_000, and the gas not used is refunded.
+const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n, deposit: 40_000n };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
