@@ -5,13 +5,15 @@ import {
   DEFAULT_MIN_VALIDITY_SECONDS,
   QuoteVerificationError,
   approvalFor,
+  takerCostOf,
   verifySignedQuote,
   type QuoteVerificationCode,
   type QuoteVerificationContext,
 } from "../packages/client/src/index.js";
 import { quoteTypes, type QuoteFields } from "../packages/schemas/src/index.js";
 import { testAccounts } from "./helpers/protocol-fixture.js";
-import { hash, protocolManifest } from "./helpers/protocol-index.js";
+import { address, hash, protocolManifest } from "./helpers/protocol-index.js";
+import { UNIT_18, UNIT_6 } from "./helpers/units.ts";
 
 // Every quote here is signed offline with a public Anvil development key.
 const deployment = protocolManifest("client-verify");
@@ -77,6 +79,7 @@ const ctx = (
 ): QuoteVerificationContext => ({
   publicClient: eoaClient,
   deployment,
+  unit: UNIT_6,
   market: { marketId: "1", specHash: SPEC_HASH, closeAt: 2000 },
   rfq: { marketId: "1", side: "YES", quantity: "10", taker },
   now: NOW,
@@ -104,13 +107,41 @@ test("verifySignedQuote requires fee-inclusive maxCost", async () => {
   assert.equal(verified.takerCost, 4_000_000n);
   assert.equal(verified.fee, 40_000n);
   assert.equal(verified.maxCost, 4_040_000n);
-  assert.equal(approvalFor(baseQuote, FEE_BPS), 4_040_000n);
+  assert.equal(approvalFor(baseQuote, FEE_BPS, UNIT_6), 4_040_000n);
   // The digest is the EIP-712 hash BlinkMarkets records.
   assert.equal(verified.digest, hashTypedData(typed(baseQuote)));
   // The fee rounds down, as the contract does; an approval of the cost alone is never enough.
   const odd = { ...baseQuote, quantity: "3", priceBps: "3333" };
-  assert.equal(approvalFor(odd, FEE_BPS), 999_900n + 9_999n);
-  assert.ok(approvalFor(baseQuote, 0) < approvalFor(baseQuote, FEE_BPS));
+  assert.equal(approvalFor(odd, FEE_BPS, UNIT_6), 999_900n + 9_999n);
+  assert.ok(approvalFor(baseQuote, 0, UNIT_6) < approvalFor(baseQuote, FEE_BPS, UNIT_6));
+});
+
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`the cost and the approval count in the unit of the deployment, with ${label}`, async () => {
+    // 10 outcome shares at 4000 bps and a 1% fee: 4 units, plus 0.04 units.
+    assert.equal(takerCostOf(baseQuote, unit), 4n * unit);
+    assert.equal(approvalFor(baseQuote, FEE_BPS, unit), (404n * unit) / 100n);
+    if (unit === UNIT_6) assert.equal(approvalFor(baseQuote, FEE_BPS, unit), 4_040_000n);
+    else assert.equal(approvalFor(baseQuote, FEE_BPS, unit), 4_040_000_000_000_000_000n);
+    // The caller's unit decides the unit of a verified quote.
+    const verified = await verifySignedQuote(baseQuote, await sign(baseQuote), ctx({ unit }));
+    assert.deepEqual(
+      [verified.takerCost, verified.fee, verified.maxCost],
+      [4n * unit, (4n * unit) / 100n, (404n * unit) / 100n],
+    );
+  });
+
+test("a context without a unit does not compile, so a vault deployment is never counted at 6 decimals", () => {
+  const { unit: _unit, ...withoutUnit } = ctx();
+  // @ts-expect-error `unit` is required: there is no default
+  const missing: QuoteVerificationContext = withoutUnit;
+  assert.equal(missing.unit, undefined);
+  // The deployment of the context needs only the chain and the generation.
+  const lean: QuoteVerificationContext = { ...ctx(), deployment: { chainId: deployment.chainId, generation: deployment.generation } };
+  assert.equal(lean.unit, UNIT_6);
 });
 
 test("rejects domain 0.1", async () => {

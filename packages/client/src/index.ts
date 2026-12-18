@@ -422,4 +422,6 @@ export {
 } from "./templates/index.ts";
 /** Re-exported so that an agent reads a MarketSpec without importing the schemas package. */
 export { parseMarketSpec, type MarketSpecV02 } from "@blink/schemas";
+/** Re-exported so that an agent reads the collateral and unit of the deployment it serves (there is no default unit). */
+export { collateralOf, type CollateralInfo } from "@blink/schemas";
 export { parseMarketReference, referenceIsPast, type ChainHead, type MarketReference } from "./market-reference.ts";

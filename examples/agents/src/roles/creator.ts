@@ -40,6 +40,7 @@ import {
   QUESTION_CLASS,
   ROLE,
   agentAbi,
+  collateralOf,
   parseMarketReference,
   referenceIsPast,
   templateIdFor,
@@ -56,7 +57,6 @@ import type { CreateAttempt, CreateIntent } from "../lib/state.ts";
 /** The template of every class B and C market: no parser, one per class, shared by every creator. */
 export const GENERIC_TEMPLATE_URI = "blink:generic-v1";
 const ZERO_HASH = ("0x" + "00".repeat(32)) as Hex;
-const UNIT = 1_000_000n;
 /** How long after close a proposer has to propose. */
 const PROPOSAL_WINDOW_SECONDS = 120;
 /** Slack on top of the contract's minimum gap between the proposal and the hard deadline. */
@@ -169,7 +169,8 @@ async function pairsAvailable(ctx: AgentContext, wanted: number): Promise<{ pair
   ]);
   const securityRoom = (attackCost * 10_000n) / BigInt(params.securityMultipleBps) - openTotal;
   const exposureRoom = (stake * multiplier * BigInt(params.creatorExposureMultiple)) / 10_000n - openByMe;
-  const pairs = minOf([BigInt(wanted), BigInt(params.maxMarketPairs), securityRoom / UNIT, exposureRoom / UNIT]);
+  const { unit } = collateralOf(ctx.deployment);
+  const pairs = minOf([BigInt(wanted), BigInt(params.maxMarketPairs), securityRoom / unit, exposureRoom / unit]);
   return { pairs: pairs > 0n ? pairs : 0n, roomMicros: minOf([securityRoom, exposureRoom]) };
 }
 
@@ -355,10 +356,10 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
   const bond = await readChain<bigint>(ctx, generation.registry, agentAbi.registry, "bondFor", [
     ctx.account.address,
     ROLE.CREATOR,
-    (pairs * UNIT * BigInt(params.creationBondBps)) / 10_000n,
+    (pairs * collateralOf(ctx.deployment).unit * BigInt(params.creationBondBps)) / 10_000n,
   ]);
   await send(ctx, "APPROVE_BOND", {
-    address: ctx.deployment.shared.busd as Hex,
+    address: collateralOf(ctx.deployment).address as Hex,
     abi: agentAbi.usd,
     functionName: "approve",
     // The creator escrows the keeper reward next to the bond (absent in a generation without one).

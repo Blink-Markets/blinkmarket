@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { encodeFunctionData, erc20Abi, type Address, type Hex } from "viem";
 import {
   BlinkApiError,
+  collateralOf,
   createBlinkClient,
   verifySignedQuote,
 } from "../../packages/client/src/index.ts";
@@ -99,6 +100,7 @@ test(
       const verified = await verifySignedQuote(best.quote, best.signature as Hex, {
         publicClient: stack.anvil.publicClient,
         deployment: stack.d,
+        unit: collateralOf(stack.d).unit,
         market: (await stack.publicReader.market(String(market.marketId)))!,
         rfq: { marketId: String(market.marketId), side: "YES", quantity: QUANTITY, taker: accounts.taker.address },
         now: (await stack.anvil.publicClient.getBlock()).timestamp,

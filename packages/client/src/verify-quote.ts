@@ -54,6 +54,11 @@ export type QuoteVerificationContext = {
   publicClient: Pick<PublicClient, "getCode" | "verifyTypedData">;
   /** The generation the taker trusts: from `getDeployment()`, never from the quote itself. */
   deployment: Pick<ProtocolDeployment, "chainId" | "generation">;
+  /**
+   * The base units of one whole collateral token of that deployment: `collateralOf(deployment).unit`.
+   * Required, with no default, so that a vault deployment is never counted at 6 decimals.
+   */
+  unit: bigint;
   /** The market as the indexer reports it; the quote must name its spec hash and end before it closes. */
   market: Pick<ProtocolMarket, "marketId" | "specHash" | "closeAt">;
   /** What the taker asked for, and its own address, the only account the quote may name. */
@@ -81,9 +86,14 @@ export type VerifiedQuote = {
   maxCost: bigint;
 };
 
-/** takerCost = quantity x priceBps x 100 micro-bUSD. */
-export const takerCostOf = (quote: Pick<QuoteFields, "quantity" | "priceBps">) =>
-  BigInt(quote.quantity) * BigInt(quote.priceBps) * 100n;
+/**
+ * takerCost = quantity x priceBps x (unit / 10,000) base units, as fillQuote charges it. `unit` is the
+ * base units of one whole collateral token, `collateralOf(deployment).unit`; there is no default.
+ */
+export const takerCostOf = (
+  quote: Pick<QuoteFields, "quantity" | "priceBps">,
+  unit: bigint,
+) => BigInt(quote.quantity) * BigInt(quote.priceBps) * (unit / 10_000n);
 /** The fee is charged on top of the taker cost, rounded down, as fillQuote does. */
 export const feeOf = (takerCost: bigint, feeBps: number) =>
   (takerCost * BigInt(feeBps)) / 10_000n;
@@ -92,8 +102,9 @@ export const feeOf = (takerCost: bigint, feeBps: number) =>
 export function approvalFor(
   quote: Pick<QuoteFields, "quantity" | "priceBps">,
   feeBps: number,
+  unit: bigint,
 ): bigint {
-  const takerCost = takerCostOf(quote);
+  const takerCost = takerCostOf(quote, unit);
   return takerCost + feeOf(takerCost, feeBps);
 }
 
@@ -201,7 +212,7 @@ export async function verifySignedQuote(
   });
   if (!valid) return fail("SIGNATURE_INVALID");
 
-  const takerCost = takerCostOf(quote);
+  const takerCost = takerCostOf(quote, ctx.unit);
   const fee = feeOf(takerCost, ctx.feeBps);
   return {
     digest: hashTypedData(typed),

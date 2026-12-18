@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import {
+  creditUnitOf,
   ProtocolParams,
   TEST_TOKEN_PRICE_MICROS,
   governorDefaults,
@@ -181,7 +182,7 @@ test("keeperReward is 0.10 bUSD in both presets and optional for a generation th
 });
 
 test("Params take exactly one of creditUnit and creditUnitMicros", () => {
-  const { creditUnit, ...withoutUnit } = presets.alpha;
+  const { creditUnit, keeperReward: _none, ...withoutUnit } = presets.alpha;
   assert.equal(creditUnit, "100000000");
   const oldName = { ...withoutUnit, creditUnitMicros: creditUnit };
   assert.deepEqual(ProtocolParams.parse(oldName).creditUnitMicros, "100000000");
@@ -208,4 +209,28 @@ test("the committed p2-alpha-1 manifest keeps its creditUnitMicros", () => {
   const params = ProtocolParams.parse(manifest.params);
   assert.equal(params.creditUnitMicros, "100000000");
   assert.equal(params.creditUnit, undefined);
+});
+
+test("creditUnitOf reads the credit unit under either name", () => {
+  const { creditUnit, keeperReward: _none, ...withoutUnit } = presets.alpha;
+  const oldName = ProtocolParams.parse({ ...withoutUnit, creditUnitMicros: creditUnit });
+  assert.equal(oldName.creditUnit, undefined);
+  assert.equal(creditUnitOf(oldName), 100_000_000n);
+  assert.equal(creditUnitOf(ProtocolParams.parse(presets.alpha)), BigInt(creditUnit!));
+  assert.equal(
+    creditUnitOf(ProtocolParams.parse({ ...presets.alpha, creditUnit: "5000000000000000000" })),
+    5_000_000_000_000_000_000n,
+  );
+});
+
+test("a manifest that names creditUnitMicros has no keeperReward", () => {
+  const { creditUnit, ...withoutUnit } = presets.alpha;
+  const result = ProtocolParams.safeParse({ ...withoutUnit, creditUnitMicros: creditUnit });
+  assert.equal(result.success, false);
+  assert.match(
+    result.error?.issues.map((i) => i.message).join() ?? "",
+    /creditUnitMicros.*keeperReward/,
+  );
+  const { keeperReward: _omitted, ...frozen } = withoutUnit;
+  assert.equal(ProtocolParams.safeParse({ ...frozen, creditUnitMicros: creditUnit }).success, true);
 });

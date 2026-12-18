@@ -1,4 +1,4 @@
-import { BlinkApiError, ROLE, agentAbi, createBlinkClient, checkWalletChallenge } from "@blink/client";
+import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge } from "@blink/client";
 import type { Hex } from "viem";
 import type { AgentContext, RoleName } from "./env.ts";
 
@@ -80,7 +80,9 @@ export async function onboard(ctx: AgentContext): Promise<void> {
   const { shared, generation, params } = ctx.deployment;
   const owner = ctx.account.address;
   const registry = generation.registry as Hex;
+  // The faucet pays the asset (bUSD); the registry takes the collateral. They are one token until the vault.
   const busd = shared.busd as Hex;
+  const collateral = collateralOf(ctx.deployment).address as Hex;
   const stake = BigInt(params.minRoleStake);
   const fee = BigInt(params.registrationFee);
 
@@ -103,7 +105,7 @@ export async function onboard(ctx: AgentContext): Promise<void> {
   });
   if (!registered) {
     await send(ctx, "APPROVE_FEE", {
-      address: busd,
+      address: collateral,
       abi: agentAbi.usd,
       functionName: "approve",
       args: [registry, fee],
@@ -123,7 +125,7 @@ export async function onboard(ctx: AgentContext): Promise<void> {
     });
     if (held) continue;
     await send(ctx, "APPROVE_STAKE", {
-      address: busd,
+      address: collateral,
       abi: agentAbi.usd,
       functionName: "approve",
       args: [registry, stake],

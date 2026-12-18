@@ -33,7 +33,9 @@ import {
   postgresHealthReader,
   postgresOperatorStatusStore,
 } from "@blink/adapters";
+import { collateralOf } from "@blink/schemas";
 import { apiConfig, modeAtLeast } from "./config.js";
+import { configResponse } from "./config-response.js";
 
 const config = apiConfig(process.env);
 const pool =
@@ -151,6 +153,7 @@ try {
                         deployment: {
                           markets: generation.generation.markets,
                           maxFillShares: generation.params.maxFillShares,
+                          unit: collateralOf(generation).unit,
                         },
                       }),
                       createTxTrackingService({
@@ -191,6 +194,8 @@ try {
                     loadProtocolDeployment(pool, config.deploymentId!).catch(
                       () => null,
                     ),
+                  // Markets mode requires a deployment id, so the generation was loaded above.
+                  unit: collateralOf(generation!).unit,
                 }),
               ]
             : [],
@@ -198,6 +203,12 @@ try {
             ? {
                 stage: `m2-${config.mode}` as const,
                 publicReadLimit: config.publicReadLimit ?? { capacity: 60, refillPerSecond: 1 },
+                // The asset follows the served deployment; p2-alpha-1 keeps the answer it always had.
+                ...(generation
+                  ? {
+                      config: async () => configResponse("m2-markets", collateralOf(generation)),
+                    }
+                  : {}),
               }
             : {}),
         }

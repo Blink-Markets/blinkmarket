@@ -20,6 +20,7 @@ import {
   marketCreated,
   quoteFilled,
 } from "../helpers/fake-chain.js";
+import { UNIT_6 } from "../helpers/units.ts";
 
 const adminUrl = process.env.TEST_POSTGRES_ADMIN_URL;
 if (!adminUrl)
@@ -123,7 +124,7 @@ test(
       assert.equal(snapshot.events.length, chain.allEvents().length);
       assert.deepEqual(
         snapshot.projection,
-        foldProtocolEvents(chain.allEvents(), presets.alpha),
+        foldProtocolEvents(chain.allEvents(), presets.alpha, UNIT_6),
       );
       const versions = await owner.query<{ event_version: string }>(
         "SELECT event_version::text AS event_version FROM operations.outbox WHERE event_type='chain.synced' ORDER BY event_version::numeric",
@@ -173,7 +174,7 @@ test(
             parentHash: chain.at(9n)!.parentHash,
             timestamp: 1n,
           },
-          projection: foldProtocolEvents([]),
+          projection: foldProtocolEvents([], presets.baseSepolia, UNIT_6),
           headNumber: cursor.headNumber,
           finalizedNumber: null,
         }),
@@ -221,7 +222,7 @@ test(
       );
       assert.deepEqual(
         await storeA.loadProjection("d1"),
-        foldProtocolEvents(chain.allEvents(), presets.alpha),
+        foldProtocolEvents(chain.allEvents(), presets.alpha, UNIT_6),
       );
     } finally {
       const ended = await Promise.allSettled([

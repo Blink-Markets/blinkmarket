@@ -196,7 +196,7 @@ export async function fakeAgent(chain: FakeLogChain, options: FakeAgentOptions =
     walletClient,
     client: {},
     model: {},
-    jurorMinClaimMicros: 1_000_000n,
+    jurorMinClaim: 1_000_000n,
     stateDir: dir,
     state: { data, save: () => saveState(dir, data) },
     log,

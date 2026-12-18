@@ -68,3 +68,21 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - The web, service, PostgreSQL and local-alpha commands were not run locally; CI runs them.
 
 **Review.** Adversarial, one round, approved with no Critical, High or Medium finding. Of its four Low findings, the unit statements in `docs/P1_PROTOCOL_CONTRACTS.md` and the missing list of changed expectations are fixed; the exact juror values are explained above; and the reading of the renamed field goes to Task 4: a helper `creditUnitOf(params)`, and a check that `creditUnitMicros` comes only without `keeperReward`.
+
+### Task 4. The unit per deployment, off chain
+
+**Status.** Implemented, in a draft pull request.
+
+**Scope.**
+- `collateralOf(deployment)` in `@blink/schemas` (re-exported by `@blink/client`) reads the manifest's new optional `collateral` (`vault`, `asset`, `decimals`, which must be 18, and `rateWad`). Without it a deployment counts in 6-decimal bUSD at `shared.busd`. A vault's asset may not be the vault or a generation contract.
+- No default unit anywhere. The reducer is `foldProtocolEvents(events, rules, unit)`; the indexer's store answers `protocolRules` with the params and the unit of the registered manifest. The relay and the read service get the unit at startup. `takerCostOf`, `approvalFor` and `verifySignedQuote` (its context has a required `unit`) take it from the caller. The verifier, `/v1/config` and the reference agents use `collateralOf`.
+- The agents: the maker's working balance is 100 units and the juror's smallest claim 1 unit, in the deployment's unit. `BLINK_JUROR_MIN_CLAIM_BUSD` stays in whole units until the deployment is known.
+- `creditUnitOf(params)` reads the credit unit under either name, and a manifest with `keeperReward` must use `creditUnit`. `tokenPriceMicros` may be a decimal string.
+
+**`p2-alpha-1` unchanged.** Its manifest's hash and parse result, the answers of `/v1/deployment` and `/v1/config` (the same bytes), and the projection of a fixed journal of its events (the same digest with the old and the new reducer) are tested.
+
+**Verification.** `pnpm typecheck` passed; `pnpm test` 2,329 passed, 0 failed; `check-changed` against the branch of Task 3 passed; `pnpm build`, the pages export check and `pnpm build:services` passed; `pnpm test:service-build` 4 passed; `pnpm test:anvil` 79 passed (one run had a receipt-wait timeout in `client-agent.test.ts`, which passed alone and in a full rerun). `pnpm test:browsers`, `pnpm test:postgres`, `pnpm drill:restore:test`, `pnpm alpha:local` and the autonomous drill test were not run locally, because no browser and no dedicated PostgreSQL were set up; CI runs the first four.
+
+**Review.** Adversarial, two rounds. The first requested changes: a hand-built quote-check context without `collateral` counted a vault deployment at 6 decimals (Medium), plus five Low findings. All are fixed, and the second round approved with no open finding.
+
+**Left for later.** The trader's funding check and the session's approvals get their 18-decimal tests in Task 5, which rewrites them. The website's trader guide still says `quantity x priceBps x 100` micro-bUSD, which is true for `p2-alpha-1`; it changes with the guides in stage 6.

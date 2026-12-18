@@ -28,7 +28,7 @@ export const rfqPaths = [
   "/v1/makers/:address/stats",
 ] as const;
 
-const UNIT = 1_000_000n;
+const BPS = 10_000n;
 const lower = (value: string) => value.toLowerCase();
 const refuse = (
   status: number,
@@ -55,8 +55,11 @@ export function createRfqService(deps: {
     "health" | "hasRole" | "market" | "maker" | "digest"
   >;
   verifier: SignatureVerifier;
-  /** The generation's BlinkMarkets (the EIP-712 verifying contract) and Params.maxFillShares. */
-  deployment: { markets: string; maxFillShares: number };
+  /**
+   * The generation's BlinkMarkets (the EIP-712 verifying contract), Params.maxFillShares and the unit:
+   * the base units of one whole collateral token (`collateralOf(deployment).unit`), with no default.
+   */
+  deployment: { markets: string; maxFillShares: number; unit: bigint };
   /** Unix seconds; the host clock unless a test or harness supplies chain time. */
   now?: () => number | Promise<number>;
   newId?: () => string;
@@ -256,8 +259,10 @@ export function createRfqService(deps: {
         throw refuse(409, "STALE_EPOCH", { epoch: state.epoch });
       if (status === "CONSUMED") throw new IdentityError(409, "QUOTE_CONSUMED");
       if (status === "CANCELLED") throw new IdentityError(409, "QUOTE_CANCELLED");
+      const { unit } = deps.deployment;
       const makerCost =
-        BigInt(quote.quantity) * UNIT - BigInt(quote.quantity) * BigInt(quote.priceBps) * 100n;
+        BigInt(quote.quantity) * unit -
+        BigInt(quote.quantity) * BigInt(quote.priceBps) * (unit / BPS);
       if (BigInt(state.freeMicros) < makerCost)
         throw new IdentityError(409, "INSUFFICIENT_MAKER_BALANCE");
       return now;

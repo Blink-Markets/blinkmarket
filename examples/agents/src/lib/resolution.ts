@@ -2,7 +2,7 @@
 // lists of the API, evidence bytes, bonds and a transaction that may lose a race. The wallet,
 // registration and API key are the runtime's (`onboard`).
 import { BaseError, ContractFunctionRevertedError, type Hex } from "viem";
-import { BlinkApiError, ROLE, agentAbi } from "@blink/client";
+import { BlinkApiError, ROLE, agentAbi, collateralOf } from "@blink/client";
 import type { AgentContext, BlinkClient } from "./env.ts";
 import type { MarketView } from "./model.ts";
 import { send } from "./session.ts";
@@ -11,8 +11,6 @@ import { send } from "./session.ts";
 export type MarketItem = Awaited<ReturnType<BlinkClient["listMarkets"]>>["items"][number];
 export type MarketState = NonNullable<NonNullable<Parameters<BlinkClient["listMarkets"]>[0]>["state"]>;
 
-/** BlinkMarkets.UNIT: one share pays one bUSD, so a market's maximum payout is maxPairs times this. */
-const UNIT = 1_000_000n;
 const BPS = 10_000n;
 const PAGE = 100;
 // ponytail: 10 pages of 100 per state per tick; an index with more markets in one state needs a cursor kept in state.
@@ -94,14 +92,14 @@ export async function bondOf(
     address: ctx.deployment.generation.registry as Hex,
     abi: agentAbi.registry,
     functionName: "bondFor",
-    args: [ctx.account.address, role, (BigInt(maxPairs) * UNIT * BigInt(bondBps)) / BPS],
+    args: [ctx.account.address, role, (BigInt(maxPairs) * collateralOf(ctx.deployment).unit * BigInt(bondBps)) / BPS],
   });
 }
 
-/** Approves exactly `amount` of bUSD to the resolution contract, never more. */
+/** Approves exactly `amount` of the collateral to the resolution contract, never more. */
 export async function approveBond(ctx: AgentContext, amount: bigint) {
   await send(ctx, "APPROVE_BOND", {
-    address: ctx.deployment.shared.busd as Hex,
+    address: collateralOf(ctx.deployment).address as Hex,
     abi: agentAbi.usd,
     functionName: "approve",
     args: [resolutionAddress(ctx), amount],

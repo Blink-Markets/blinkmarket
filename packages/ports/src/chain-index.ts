@@ -101,8 +101,11 @@ export interface ChainSnapshot {
  * CHAIN_LEASE_LOST or CHAIN_VERSION_CONFLICT when either is stale.
  */
 export interface ChainIndexStore {
-  /** The generation Params the fold needs: credit half-life, round clocks and fee shares. */
-  protocolParams(deploymentId: string): Promise<ProtocolParams>;
+  /**
+   * What the fold needs from the registered manifest: the generation Params (credit half-life, round
+   * clocks, fee shares) and the unit, the base units of one whole collateral token.
+   */
+  protocolRules(deploymentId: string): Promise<{ params: ProtocolParams; unit: bigint }>;
   loadCursor(deploymentId: string): Promise<IndexCursor | null>;
   /** Database business clock (blink.now()). */
   now(): Promise<Date>;

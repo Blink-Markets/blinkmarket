@@ -14,7 +14,11 @@ import {
   type Hex,
   type PublicClient,
 } from "viem";
-import { requireDeployment, type ProtocolDeployment } from "@blink/schemas";
+import {
+  collateralOf,
+  requireDeployment,
+  type ProtocolDeployment,
+} from "@blink/schemas";
 import { protocolAbi } from "./protocol-abi.js";
 import { protocolAbiFor } from "./protocol-abi-generations.js";
 import {
@@ -213,12 +217,9 @@ const eip712Immutables = (
   };
 };
 
-// Every deployment so far has the 6-decimal bUSD as its collateral, so BlinkMarkets.UNIT is 10^6.
-const BUSD_UNIT = 1_000_000n;
-
 // The value each constructor writes into each immutable, from the manifest alone. Names follow
 // scripts/check-contracts.mjs ("DeclaringContract.variable").
-function expectedImmutables(
+export function expectedImmutables(
   name: ProtocolArtifactName,
   self: string,
   manifest: ProtocolDeployment,
@@ -230,7 +231,7 @@ function expectedImmutables(
     jurors: a(generation.jurors),
     markets: a(generation.markets),
     resolution: a(generation.resolution),
-    collateral: a(shared.busd),
+    collateral: a(collateralOf(manifest).address),
   };
   switch (name) {
     case "BlinkFaucet":
@@ -247,7 +248,7 @@ function expectedImmutables(
       };
     case "FixedPriceSource":
       return {
-        "FixedPriceSource.tokenPriceMicros": word(manifest.tokenPriceMicros),
+        "FixedPriceSource.tokenPriceMicros": word(BigInt(manifest.tokenPriceMicros)),
       };
     case "BlinkGovernor":
       return {
@@ -286,7 +287,7 @@ function expectedImmutables(
         "BlinkMarkets.jurors": links.jurors,
         "BlinkMarkets.collateral": links.collateral,
         "BlinkMarkets.resolution": links.resolution,
-        "BlinkMarkets.UNIT": word(BUSD_UNIT),
+        "BlinkMarkets.UNIT": word(collateralOf(manifest).unit),
         ...eip712Immutables("Blink RFQ", "0.2", chainId, self),
       };
     case "BlinkResolution":
@@ -469,6 +470,7 @@ export async function verifyProtocolDeployment(
   });
 
   const { shared, generation } = manifest;
+  const collateral = collateralOf(manifest);
   // The generation contracts are read with the ABIs of this deployment, not the current ones.
   const generationAbi = protocolAbiFor(manifest);
   await check("registry.params", async () => {
@@ -507,7 +509,7 @@ export async function verifyProtocolDeployment(
       ["jurors", a.jurors, generation.jurors],
       ["markets", a.markets, generation.markets],
       ["resolution", a.resolution, generation.resolution],
-      ["collateral", a.collateral, shared.busd],
+      ["collateral", a.collateral, collateral.address],
       ["token", a.token, shared.token],
       ["priceSource", a.priceSource, shared.priceSource],
       ["treasury", a.treasury, manifest.treasury],
@@ -532,7 +534,7 @@ export async function verifyProtocolDeployment(
         ["markets", generation.markets],
         ["resolution", generation.resolution],
         ["token", shared.token],
-        ["collateral", shared.busd],
+        ["collateral", collateral.address],
         ["priceSource", shared.priceSource],
         ["treasury", manifest.treasury],
       ],
@@ -545,7 +547,7 @@ export async function verifyProtocolDeployment(
         ["registry", generation.registry],
         ["jurors", generation.jurors],
         ["resolution", generation.resolution],
-        ["collateral", shared.busd],
+        ["collateral", collateral.address],
       ],
     ],
     [
@@ -556,7 +558,7 @@ export async function verifyProtocolDeployment(
         ["registry", generation.registry],
         ["markets", generation.markets],
         ["jurors", generation.jurors],
-        ["collateral", shared.busd],
+        ["collateral", collateral.address],
       ],
     ],
   ];
