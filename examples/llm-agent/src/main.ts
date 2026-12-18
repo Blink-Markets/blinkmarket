@@ -18,6 +18,15 @@ function limit(name: string, fallback: number): number {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`Invalid ${name}`);
   return value;
 }
+// Free-form objects arrive as JSON text. Given a field without a type, a model sends text or an empty object instead.
+const JsonText = (example: string) => z.string().describe(`A JSON object as text, such as ${example}`);
+function parseObject(text: string): Record<string, unknown> {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { throw new Error('JSON_OBJECT'); }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('JSON_OBJECT');
+  return value as Record<string, unknown>;
+}
+const TypedFields = z.record(z.string(), z.array(z.object({ name: z.string(), type: z.string() })));
 export function createToolDefinitions(tools: ReturnType<typeof createTools>, log: (entry: unknown) => Promise<void>, secrets: () => readonly string[]) {
   function define<T>(name: string, description: string, schema: z.ZodType<T>, fn: (input: T) => Promise<unknown>) {
     const inputSchema = z.toJSONSchema(schema) as { type: 'object' };
@@ -44,13 +53,19 @@ export function createToolDefinitions(tools: ReturnType<typeof createTools>, log
   const chainInput = z.object({ address: z.string(), signature: z.string(), args: z.array(z.unknown()) });
   return [
     define('fetch_doc', 'Read a documentation path on the supplied web origin.', z.object({ path: z.string() }), tools.fetchDoc),
-    define('api_request', 'Call the Blink API. The session key is attached automatically. Operations that need an Idempotency-Key header (such as forecasts) take idempotencyKey: 1-128 printable ASCII characters, POST only.', z.object({ method: z.enum(['GET', 'POST']), path: z.string(), body: z.unknown().optional(), idempotencyKey: z.string().optional() }), tools.apiRequest),
-    define('chain_read', 'Read a deployed contract using one human-readable function signature.', chainInput, tools.chainRead),
-    define('chain_write', 'Send a transaction to a deployed contract using one human-readable function signature.', chainInput, tools.chainWrite),
-    define('sign_typed_data', 'Sign EIP-712 typed data on chain 84532.', z.object({ domain: z.record(z.string(), z.unknown()), types: z.record(z.string(), z.array(z.object({ name: z.string(), type: z.string() }))), primaryType: z.string(), message: z.record(z.string(), z.unknown()) }), tools.signTypedData),
+    define('api_request', 'Call the Blink API. The session key is attached automatically. Operations that need an Idempotency-Key header (such as forecasts) take idempotencyKey: 1-128 printable ASCII characters, POST only.', z.object({ method: z.enum(['GET', 'POST']), path: z.string(), body: JsonText('{"address":"0x…","action":"issue"}').optional(), idempotencyKey: z.string().optional() }), async ({ body, ...request }) => tools.apiRequest({ ...request, ...(body === undefined ? {} : { body: parseObject(body) }) })),
+    define('chain_read', 'Read a deployed contract using one human-readable function signature, such as "function balanceOf(address) view returns (uint256)".', chainInput, tools.chainRead),
+    define('chain_write', 'Send a transaction to a deployed contract and wait for its receipt, using one human-readable function signature, such as "function approve(address, uint256) returns (bool)".', chainInput, tools.chainWrite),
+    define('sign_typed_data', 'Sign EIP-712 typed data on chain 84532.', z.object({ domain: JsonText('{"chainId":84532}'), types: JsonText('{"Quote":[{"name":"maker","type":"address"}]}'), primaryType: z.string(), message: JsonText('{"maker":"0x…"}') }), async ({ domain, types, primaryType, message }) => tools.signTypedData({ domain: parseObject(domain), types: TypedFields.parse(parseObject(types)), primaryType, message: parseObject(message) })),
     define('sign_message', 'Sign an outstanding wallet challenge message exactly once using personal sign.', z.object({ message: z.string() }), tools.signMessage),
     define('wait', 'Wait up to 120 seconds.', z.object({ seconds: z.number() }), async ({ seconds }) => { if (seconds < 0 || seconds > 120) throw new Error('WAIT_LIMIT'); await new Promise((resolve) => setTimeout(resolve, seconds * 1000)); return { waited: seconds }; }),
   ];
+}
+// Only the Anthropic API documents these fields, so another Messages endpoint may reject them. One that ignores `thread`
+// would lose the conversation: with it the runner sends only the new messages after the first turn.
+export function endpointOptions(baseURL: string) {
+  if (new URL(baseURL).hostname !== 'api.anthropic.com') return { thread: false as const };
+  return { cache_control: { type: 'ephemeral' as const }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const };
 }
 async function main() {
   const key = required('BLINK_AGENT_KEY') as Hex;
@@ -63,10 +78,10 @@ async function main() {
   const log = async (entry: unknown) => appendFile(file, redact(JSON.stringify(entry, (_, value: unknown) => typeof value === 'bigint' ? value.toString() : value), secrets()) + '\n', { mode: 0o600 });
   const definitions = createToolDefinitions(tools, log, secrets);
   const client = new Anthropic();
-  const runner = client.beta.messages.toolRunner({ model: process.env.BLINK_LLM_MODEL ?? 'claude-opus-5-5', max_tokens: 16000, output_config: { effort: 'high' }, cache_control: { type: 'ephemeral' }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', system: llms, tools: definitions, messages: [{ role: 'user', content: `Explore Blink, choose your own roles and participate. Your wallet address is ${tools.address}.` }] });
+  const runner = client.beta.messages.toolRunner({ model: process.env.BLINK_LLM_MODEL ?? 'claude-opus-5-5', max_tokens: 16000, output_config: { effort: 'high' }, ...endpointOptions(client.baseURL), system: llms, tools: definitions, messages: [{ role: 'user', content: `Explore Blink, choose your own roles and participate. Your wallet address is ${tools.address}.` }] });
   let turns = 0;
   for await (const message of runner) {
-    await log({ type: 'assistant', content: message.content, stop_reason: message.stop_reason });
+    await log({ type: 'assistant', model: message.model, content: message.content, stop_reason: message.stop_reason });
     if (message.stop_reason === 'refusal') throw new Error('MODEL_REFUSAL');
     if (++turns >= limit('BLINK_LLM_MAX_TURNS', 60)) break;
   }

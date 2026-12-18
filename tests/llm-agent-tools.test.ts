@@ -7,7 +7,7 @@ const address = '0x0000000000000000000000000000000000000001';
 function setup(chain = 84532, maxTxs = 50) {
   return createTools({ webUrl: 'http://localhost:3000', apiUrl: 'http://localhost:3001', rpcUrl: 'http://localhost:8545', privateKey: key, maxTxs,
     fetch: async (input) => String(input).includes('/v1/deployment') ? Response.json({ deployment: { chainId: 84532, shared: { busd: address }, generation: {} } }) : new Response('x'.repeat(210_000)),
-    chainId: async () => chain, write: async () => '0xabc' });
+    chainId: async () => chain, write: async () => '0xabc', receipt: async () => ({ status: 'success' }) });
 }
 test('fetch_doc refuses another origin and truncates at 200 KB', async () => {
   const tools = setup();
@@ -87,4 +87,17 @@ test('personal signing only consumes an outstanding wallet challenge once', asyn
   await tools.apiRequest({ method: 'POST', path: '/v1/auth/wallet-challenges', body: { address: account.toUpperCase(), action: 'issue' } });
   assert.match(await tools.signMessage({ message }), /^0x/);
   await assert.rejects(tools.signMessage({ message }), /CHALLENGE/);
+});
+test('parallel chain_write calls are sent one at a time, each after the last receipt', async () => {
+  const input = { address, signature: 'function claim()', args: [] };
+  const events: string[] = [];
+  let sends = 0;
+  const tools = createTools({ webUrl: 'http://localhost:3000', apiUrl: 'http://localhost:3001', rpcUrl: 'http://localhost:8545', privateKey: key, maxTxs: 3,
+    fetch: async () => Response.json({ deployment: { chainId: 84532, shared: { busd: input.address } } }), chainId: async () => 84532,
+    write: async () => { sends++; events.push(`send ${sends}`); if (sends === 2) throw new Error('REVERTED'); return `0x${sends}`; },
+    receipt: async (hash) => { await new Promise((resolve) => setTimeout(resolve, 5)); events.push(`mined ${hash}`); return { status: 'success' }; } });
+  const results = await Promise.allSettled([tools.chainWrite(input), tools.chainWrite(input), tools.chainWrite(input)]);
+  assert.deepEqual(events, ['send 1', 'mined 0x1', 'send 2', 'send 3', 'mined 0x3']);
+  assert.deepEqual(results.map((result) => result.status), ['fulfilled', 'rejected', 'fulfilled']);
+  assert.deepEqual((results[0] as PromiseFulfilledResult<unknown>).value, { hash: '0x1', status: 'success' });
 });
