@@ -129,7 +129,7 @@ test(
     assert.equal(run.fills, 1);
     assert.equal(run.rfqs, 1);
     assert.equal(run.result.fillTxHash, "");
-    assert.equal(run.result.payoutMicros, String(10n * UNIT_18));
+    assert.equal(run.result.payoutMicros, String(UNIT_18));
   },
 );
 

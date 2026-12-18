@@ -63,7 +63,7 @@ test(
         }
       })();
       const open = async (readable: boolean) => {
-        const market = await stack.createOpenMarket(600n, readable, 50n);
+        const market = await stack.createOpenMarket(600n, readable, 5n);
         known.set(String(market.marketId), market);
         await stack.sync();
         return market;

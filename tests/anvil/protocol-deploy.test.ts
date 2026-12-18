@@ -718,7 +718,7 @@ async function createMarketOn(d: ProtocolDeployment) {
       closeAt: now + 600n,
       proposalDeadline: now + 700n,
       hardDeadline: now + 1200n,
-      maxPairs: 100n,
+      maxPairs: 10n,
     },
   ];
   // Simulated first, so that a revert is reported with the name of its error.

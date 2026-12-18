@@ -190,7 +190,8 @@ export async function fakeAgent(chain: FakeLogChain, options: FakeAgentOptions =
       startBlock: options.startBlock ?? START_BLOCK,
       generation: { markets: MARKETS, resolution: RESOLUTION, jurors: ME, registry: ME },
       shared: { busd: ME, faucet: ME },
-      params: {},
+      // p2-alpha-1's cap on a fill, so a maker deposits 100 units and a trader trades 10 (6-decimal collateral).
+      params: { maxFillShares: 100 },
     },
     publicClient,
     walletClient,

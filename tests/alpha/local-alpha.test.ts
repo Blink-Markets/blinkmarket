@@ -258,7 +258,7 @@ async function scenario(alpha: LocalAlpha) {
       closeAt,
       proposalDeadline,
       hardDeadline: proposalDeadline + 400n,
-      maxPairs: 100n,
+      maxPairs: 10n,
     },
   ]);
   const marketId = events(created, protocolAbi.markets, "MarketCreated")[0]!.args.marketId as bigint;
@@ -384,9 +384,9 @@ async function scenario(alpha: LocalAlpha) {
   };
 
   await requireRemaining(alpha, "first RFQ creation", closeAt, RFQ_FLOW_SECONDS);
-  const rfq = await takerApi.createRfq({ marketId: ref.marketId, side: "YES", quantity: "10" });
-  const eoaQuote = await quoteFrom(makerEoa.address, "10", "4500");
-  const walletQuote = await quoteFrom(walletMaker, "10", "4000");
+  const rfq = await takerApi.createRfq({ marketId: ref.marketId, side: "YES", quantity: "5" });
+  const eoaQuote = await quoteFrom(makerEoa.address, "5", "4500");
+  const walletQuote = await quoteFrom(walletMaker, "5", "4000");
   const eoaPosted = await as(key.maker).postQuote(rfq.rfqId, { quote: eoaQuote, signature: await sign(makerEoa, eoaQuote) });
   const walletPosted = await as(key.wallet).postQuote(rfq.rfqId, {
     quote: walletQuote,
@@ -395,7 +395,7 @@ async function scenario(alpha: LocalAlpha) {
   assert.deepEqual((await as(key.maker).listRfqs()).items.map((r) => r.rfqId), [rfq.rfqId]);
   const quotes = (await takerApi.listQuotes(rfq.rfqId)).items;
   assert.deepEqual(quotes.map((q) => q.quote.priceBps), ["4000", "4500"]);
-  const first = await fill("first fill", "10", quotes[0]!);
+  const first = await fill("first fill", "5", quotes[0]!);
   assert.equal(first.verified.digest, walletPosted.digest);
   assert.notEqual(first.verified.digest, eoaPosted.digest);
   // The platform follows the fill through the transaction hash the taker registered.
@@ -408,10 +408,10 @@ async function scenario(alpha: LocalAlpha) {
   assert.equal(tracking.rejectReason, null);
   // A second RFQ filled from the EOA maker, so both signature paths settle on chain.
   await requireRemaining(alpha, "second RFQ creation", closeAt, RFQ_FLOW_SECONDS);
-  const rfq2 = await takerApi.createRfq({ marketId: ref.marketId, side: "YES", quantity: "5" });
-  const eoaQuote2 = await quoteFrom(makerEoa.address, "5", "5000");
+  const rfq2 = await takerApi.createRfq({ marketId: ref.marketId, side: "YES", quantity: "3" });
+  const eoaQuote2 = await quoteFrom(makerEoa.address, "3", "5000");
   await as(key.maker).postQuote(rfq2.rfqId, { quote: eoaQuote2, signature: await sign(makerEoa, eoaQuote2) });
-  await fill("second fill", "5", (await takerApi.listQuotes(rfq2.rfqId)).items[0]!);
+  await fill("second fill", "3", (await takerApi.listQuotes(rfq2.rfqId)).items[0]!);
   await wait("maker stats show both fills", async () => {
     const wallet = await anonymous.getMakerStats(walletMaker);
     const eoa = await anonymous.getMakerStats(makerEoa.address);
@@ -420,7 +420,7 @@ async function scenario(alpha: LocalAlpha) {
   const position = await wait("taker position", async () => {
     const page = await anonymous.getPositions({ address: taker.address });
     const found = page.items.find((p) => p.marketId === ref.marketId);
-    return found?.yesShares === "15" ? found : null;
+    return found?.yesShares === "8" ? found : null;
   });
   assert.equal(position.marketState, "OPEN");
 

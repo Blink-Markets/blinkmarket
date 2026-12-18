@@ -102,9 +102,10 @@ export const creditUnitOf = (
   params: Pick<ProtocolParams, "creditUnit" | "creditUnitMicros">,
 ): bigint => BigInt((params.creditUnit ?? params.creditUnitMicros)!);
 
-// The Base Sepolia generation parameters. The four amounts (registrationFee, minRoleStake, creditUnit and
-// keeperReward) count in 18-decimal vault shares: 0.5, 5, 5 and 0.1. The rest follows ProtocolBase.defaultParams()
-// with REPLAY off, and the caps and the exposure limit change in a later task.
+// The Base Sepolia generation parameters (spec O-34). The four amounts (registrationFee, minRoleStake, creditUnit and
+// keeperReward) count in 18-decimal vault shares: 0.5, 5, 5 and 0.1. The caps are 500 pairs a market, 25 shares a
+// taker and 5 a fill, and a creator's open payouts stay within 5 times its stake at the starting credit multiplier
+// (OQ1). The rest follows ProtocolBase.defaultParams() with REPLAY off.
 const baseSepolia: ProtocolParams = {
   registrationFee: "500000000000000000",
   minRoleStake: "5000000000000000000",
@@ -124,7 +125,7 @@ const baseSepolia: ProtocolParams = {
   creditDiscountStepBps: 100,
   creditMultiplierStepBps: 500,
   maxCreditMultiplierBps: 40_000,
-  creatorExposureMultiple: 50_000,
+  creatorExposureMultiple: 5,
   creationWindow: [3600, 14_400, 86_400],
   firstUseExtraWindow: 3600,
   resultChallengeWindow: [3600, 14_400, 86_400],
@@ -140,9 +141,9 @@ const baseSepolia: ProtocolParams = {
   roleSlashBps: 1000,
   jurorUnstakeCooldown: 172_800,
   securityMultipleBps: 20_000,
-  maxMarketPairs: 10_000,
-  maxTakerShares: 500,
-  maxFillShares: 100,
+  maxMarketPairs: 500,
+  maxTakerShares: 25,
+  maxFillShares: 5,
   creditHalfLife: 2_592_000,
   creditUnit: "5000000000000000000",
   creditGainCap: 50,

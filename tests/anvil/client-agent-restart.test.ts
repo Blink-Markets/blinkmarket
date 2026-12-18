@@ -158,7 +158,7 @@ for (const [checkpoint, rfqs] of [
       const run = await scenario(checkpoint);
       assert.equal(run.fills, 1);
       assert.equal(run.rfqs, rfqs);
-      assert.equal(run.result.payoutMicros, String(10n * UNIT_18));
+      assert.equal(run.result.payoutMicros, String(UNIT_18));
       assert.equal(run.result.finalOutcome, "YES");
     },
   );
