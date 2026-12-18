@@ -689,6 +689,18 @@ export async function verifyProtocolDeployment(
       )) !== BigInt(manifest.tokenPriceMicros)
     )
       return "tokenPriceMicros differs from the manifest";
+    // With a vault the price must count one token as one unit of its shares, or the security bound compares
+    // amounts of different scale.
+    if (
+      manifest.collateral &&
+      BigInt(manifest.tokenPriceMicros) !== collateralOf(manifest).unit
+    )
+      return (
+        "tokenPriceMicros is " +
+        manifest.tokenPriceMicros +
+        ", the collateral's unit is " +
+        collateralOf(manifest).unit
+      );
   });
   await check("anchor", async () => {
     const code = await client.getCode({

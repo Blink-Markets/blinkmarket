@@ -19,7 +19,8 @@ const legacyParams = { registrationFee: "10000000", minRoleStake: "100000000", f
 const shared = { busd: ASSET, faucet: FAUCET };
 const vaultCollateral = { vault: VAULT, asset: ASSET, decimals: 18, rateWad: "0" };
 
-type Setup = { assets?: bigint; shares?: bigint; registered?: boolean; held?: boolean };
+/** `cents` is what one share is worth in cents of the asset: 100 is a price of exactly 1, 105 is 1.05. */
+type Setup = { assets?: bigint; shares?: bigint; registered?: boolean; held?: boolean; cents?: bigint };
 
 function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string[] = []) {
   const balances = new Map<string, bigint>();
@@ -28,11 +29,13 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
   if (kind === "shares") balances.set(VAULT, setup.shares ?? 0n);
   const calls: { to: string; fn: string; args: readonly unknown[] }[] = [];
   const events: string[] = [];
-  const price = 1_000_000_000_000n; // shares per base unit of the asset: one share is worth one bUSD
+  const cents = setup.cents ?? 100n;
+  const scale = 100n * 1_000_000_000_000n; // a price of 1: one share (18 decimals) is worth one bUSD (6)
   const publicClient = {
     readContract: async ({ address, functionName, args }: { address: string; functionName: string; args: readonly unknown[] }) => {
       if (functionName === "balanceOf") return balances.get(address) ?? 0n;
-      if (functionName === "previewMint") return ((args[0] as bigint) + price - 1n) / price;
+      // ERC-4626 rounds the assets that a mint costs up.
+      if (functionName === "previewMint") return ((args[0] as bigint) * cents + scale - 1n) / scale;
       if (functionName === "isRegistered") return setup.registered ?? false;
       if (functionName === "hasRole") return setup.held ?? false;
       throw new Error("unexpected read " + functionName);
@@ -47,7 +50,7 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
       if (functionName === "deposit") {
         const assets = args[0] as bigint;
         balances.set(ASSET, (balances.get(ASSET) ?? 0n) - assets);
-        balances.set(VAULT, (balances.get(VAULT) ?? 0n) + assets * price);
+        balances.set(VAULT, (balances.get(VAULT) ?? 0n) + (assets * scale) / cents);
       }
       return "0x" + "01".repeat(32);
     },
@@ -81,6 +84,25 @@ test("ensureFunds counts the worst fill in shares: 10 outcome shares and the fee
   await ensureFunds(short.ctx, "10");
   assert.deepEqual(names(short.calls), ["approve", "deposit"]);
   assert.equal(short.events.includes("faucet_claimed"), false);
+});
+
+test("ensureFunds claims exactly when the asset is below previewMint of what is missing, at a share price above 1", async () => {
+  // One share is worth 1.05 bUSD. The agent holds 1 share and needs 10.1, so 9.1 shares are missing: 9.555 bUSD, rounded up.
+  const held = 10n ** 18n;
+  const cost = 9_555_000n;
+  const atCost = fakeAgent("shares", { shares: held, assets: cost, cents: 105n });
+  await ensureFunds(atCost.ctx, "10");
+  assert.deepEqual(names(atCost.calls), ["approve", "deposit"], "exactly previewMint is enough");
+  assert.equal(atCost.events.includes("faucet_claimed"), false);
+  const below = fakeAgent("shares", { shares: held, assets: cost - 1n, cents: 105n });
+  await ensureFunds(below.ctx, "10");
+  assert.deepEqual(names(below.calls), ["claim", "approve", "deposit"], "one base unit below previewMint claims");
+  // The claim is deposited whole: the shares it buys cover what was missing.
+  assert.ok(below.balances.get(VAULT)! >= 101n * 10n ** 17n);
+  // A 1:1 comparison would count 9.1 bUSD and let this agent skip the claim.
+  const between = fakeAgent("shares", { shares: held, assets: 9_300_000n, cents: 105n });
+  await ensureFunds(between.ctx, "10");
+  assert.equal(names(between.calls)[0], "claim");
 });
 
 test("ensureFunds on a 6-decimal deployment claims once the balance is below 10.1 bUSD", async () => {

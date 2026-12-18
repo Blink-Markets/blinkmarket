@@ -11,6 +11,7 @@ import {
   getContractAddress,
   isAddress,
   keccak256,
+  parseAbi,
   parseAbiParameters,
   toBytes,
   zeroAddress,
@@ -278,6 +279,10 @@ const generationAddresses = (
   previousRegistry: plan.previousRegistry ?? zeroAddress,
 });
 
+const VAULT_READS = parseAbi([
+  "function asset() view returns (address)",
+  "function decimals() view returns (uint8)",
+]);
 const VAULT_ARGS = parseAbiParameters(
   "address asset, uint256 rateWad, uint256 seedAssets, uint256 reserveAssets",
 );
@@ -711,6 +716,39 @@ async function run(
     ])
       if (!(await client.getCode({ address: address as Address })))
         throw new Error("SHARED_NOT_DEPLOYED: " + address);
+    // A vault with code is not yet the vault the plan names: it must hold the shared bUSD and count its shares
+    // in 18 decimals, or every generation on it would be built over a different collateral.
+    const readVault = (functionName: "asset" | "decimals") =>
+      client
+        .readContract({
+          address: plan.collateral.vault as Address,
+          abi: VAULT_READS,
+          functionName,
+        })
+        .catch(() => undefined);
+    const vaultAsset = await readVault("asset");
+    if (
+      typeof vaultAsset !== "string" ||
+      vaultAsset.toLowerCase() !== plan.shared.busd.toLowerCase()
+    )
+      throw new Error(
+        "VAULT_ASSET_MISMATCH: the vault " +
+          plan.collateral.vault +
+          " holds " +
+          vaultAsset +
+          ", not the shared bUSD " +
+          plan.shared.busd,
+      );
+    const vaultDecimals = await readVault("decimals");
+    if (vaultDecimals !== VAULT_DECIMALS)
+      throw new Error(
+        "VAULT_DECIMALS_MISMATCH: the vault " +
+          plan.collateral.vault +
+          " counts in " +
+          vaultDecimals +
+          " decimals, not " +
+          VAULT_DECIMALS,
+      );
     // The price source is immutable. It must count one token as one whole unit of the vault's shares, or
     // the security bound compares amounts of different scale and no market can open.
     const price = await client.readContract({
