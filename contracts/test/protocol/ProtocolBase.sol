@@ -79,6 +79,7 @@ abstract contract ProtocolBase {
         p.maxCreditMultiplierBps = 40_000;
         p.creatorExposureMultiple = 50_000;
         p.creationWindow = [uint64(1 hours), 4 hours, 1 days];
+        p.maxMarketDuration = [uint64(30 days), 60 days, 90 days];
         p.firstUseExtraWindow = 1 hours;
         p.resultChallengeWindow = [uint64(1 hours), 4 hours, 1 days];
         p.minResultChallengeWindow = [uint64(10 minutes), 30 minutes, 1 hours];

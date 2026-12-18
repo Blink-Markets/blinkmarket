@@ -242,7 +242,15 @@ contract ProtocolHandler is ProtocolScenario {
 
     function _timeout(uint256 id) private {
         uint256 keeperBefore = busd.balanceOf(address(this));
-        resolution.finalizeTimeout(id); _paidOnce(id, keeperBefore); _recordFinal(id);
+        resolution.finalizeTimeout(id);
+        if (creationDispute[id] && markets.getMarket(id).state == MarketState.OPEN) {
+            // A rejected creation challenge reopened the market: nothing ended, so nobody is paid yet.
+            require(busd.balanceOf(address(this)) == keeperBefore, "a reopened market pays no keeper");
+            require(token.clock() < markets.getMarket(id).hardDeadline, "reopened past its deadline");
+            resolutionBonds[id] = 0; disputeOf[id] = 0; creationDispute[id] = false;
+            return;
+        }
+        _paidOnce(id, keeperBefore); _recordFinal(id);
     }
 
     // The call that ended the market received the escrow, exactly once.
@@ -346,8 +354,10 @@ contract ProtocolHandler is ProtocolScenario {
 
     function finish() external {
         for (uint256 id = 1; id <= count; ++id) {
-            IBlinkMarkets.Market memory m = markets.getMarket(id);
-            if (m.state != MarketState.FINAL && m.state != MarketState.CANCELLED) {
+            // A timeout can reopen a market once (a rejected creation challenge), so a second one always ends it.
+            for (uint256 tries; tries < 2; ++tries) {
+                IBlinkMarkets.Market memory m = markets.getMarket(id);
+                if (m.state == MarketState.FINAL || m.state == MarketState.CANCELLED) break;
                 if (token.clock() < m.hardDeadline) vm.warp(m.hardDeadline);
                 _timeout(id);
             }

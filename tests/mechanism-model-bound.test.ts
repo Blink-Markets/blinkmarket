@@ -14,6 +14,9 @@ import {
   UnstakeBreaksSecurity,
   WAD,
   attackCostOf,
+  canOpen,
+  checkDuration,
+  rejectedCreationRuling,
   type Algebra,
   type BoundParams,
   type BountyEngine,
@@ -507,4 +510,55 @@ test("the bound's record of finalized markets is snapshotted: a restore after a 
   assert.equal(bound.s1(), units("10"), "restoring to before the finalize brings the entry back");
   bound.increase(MARKET, 1n);
   assert.equal(bound.s1(), units("10") + 1n);
+});
+
+// ------------------------------------------------------------------------------------------------ market duration and schedule shift (issue #61)
+
+test("issue #61: createMarket refuses a hard deadline beyond the class duration by one second, and takes one exactly at it", () => {
+  const clock = new ModelClock();
+  clock.advanceTo(T0);
+  const bound = boundOf(new IntegerAlgebra(), new FakeVault(PAR), { value: units("1000000") }, BOUND_PARAMS, clock);
+  const limit = 30n * DAY;
+  expectRevert(() => bound.createMarket(1n, units("1"), T0 + limit + 1n, limit), "InvalidSchedule");
+  assert.equal(bound.boundSharesOf(1n), 0n, "a refused createMarket leaves no entry");
+  bound.createMarket(1n, units("1"), T0 + limit, limit);
+  assert.equal(bound.boundSharesOf(1n), units("1"));
+  expectRevert(() => checkDuration(T0, T0 + limit + 1n, limit), "InvalidSchedule");
+  checkDuration(T0, T0 + limit, limit);
+});
+
+test("issue #61: open is refused from the hard deadline on", () => {
+  assert.equal(canOpen(999n, 1_000n), true);
+  assert.equal(canOpen(1_000n, 1_000n), false);
+  assert.equal(canOpen(2_000n, 1_000n), false);
+});
+
+test("issue #61: a rejected creation challenge shifts the schedule by the trading time lost, or cancels when the bound is passed", () => {
+  const market = { openAt: 1_000n, closeAt: 5_000n, proposalDeadline: 6_000n, hardDeadline: 20_000n };
+  // Before openAt, and exactly at it, nothing is lost.
+  assert.deepEqual(rejectedCreationRuling(market, 0n, 900n, 20_000n), { kind: "open", schedule: market });
+  assert.deepEqual(rejectedCreationRuling(market, 0n, 1_000n, 20_000n), { kind: "open", schedule: market });
+  // 300 s late: everything moves 300 s later and the market opens now.
+  assert.deepEqual(rejectedCreationRuling(market, 0n, 1_300n, 20_300n), {
+    kind: "open",
+    schedule: { openAt: 1_300n, closeAt: 5_300n, proposalDeadline: 6_300n, hardDeadline: 20_300n },
+  });
+  // One second short of the bound still shifts; at the bound plus one second the market is cancelled.
+  assert.equal(rejectedCreationRuling(market, 0n, 1_300n, 20_300n).kind, "open");
+  assert.deepEqual(rejectedCreationRuling(market, 0n, 1_300n, 20_299n), { kind: "cancel" });
+});
+
+test("issue #61: a shift adds the entry's shares x shift to S2 and checks nothing", () => {
+  const bound = boundOf(new IntegerAlgebra(), new FakeVault(PAR), { value: units("1000000") });
+  bound.createMarket(1n, units("100"), 1_000n);
+  bound.increase(1n, units("10"));
+  bound.shiftHardDeadline(1n, 300n);
+  assert.equal(bound.s1(), units("110"));
+  assert.equal(bound.s2(), units("110") * 1_300n);
+  bound.decrease(1n, units("10"));
+  assert.equal(bound.s2(), units("100") * 1_300n, "later calls use the shifted deadline");
+  bound.finalize(1n);
+  assert.equal(bound.s2(), 0n, "a cancelled or finalized market leaves with its shifted share-seconds");
+  bound.shiftHardDeadline(1n, 5n);
+  assert.equal(bound.s2(), 0n, "a shift for a market that has left does nothing");
 });

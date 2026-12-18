@@ -37,7 +37,7 @@ export async function setup(
   if (!options.empty) {
     chain.mine([
       marketCreated(1),
-      { name: "MarketOpened", args: { marketId: "1", openAt: "1020" } },
+      { name: "MarketOpened", args: { marketId: "1", openAt: "1020", closeAt: "5000", proposalDeadline: "6000", hardDeadline: "7000" } },
       makerDeposited(100000000n),
     ]);
     chain.mine([quoteFilled(1)]);
