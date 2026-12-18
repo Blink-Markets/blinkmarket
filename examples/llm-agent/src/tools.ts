@@ -8,7 +8,7 @@ const MAX_DOC = 200_000;
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,128}$/;
 type ChainInput = { address: string; signature: string; args: unknown[] };
 type TypedInput = { domain: Record<string, unknown>; types: Record<string, { name: string; type: string }[]>; primaryType: string; message: Record<string, unknown> };
-type Options = { webUrl: string; apiUrl: string; rpcUrl: string; privateKey: Hex; maxTxs: number; fetch?: typeof fetch; chainId?: () => Promise<number>; write?: () => Promise<string>; receipt?: (hash: Hex) => Promise<{ status: string }> };
+type Options = { webUrl: string; apiUrl: string; rpcUrl: string; privateKey: Hex; maxTxs: number; fetch?: typeof fetch; chainId?: () => Promise<number>; write?: () => Promise<string>; receipt?: (hash: Hex) => Promise<{ status: string; transactionHash?: Hex }> };
 export function redact(text: string, secrets: readonly string[]): string {
   return secrets.filter(Boolean).reduce((s, secret) => s.replaceAll(secret, '[REDACTED]'), text);
 }
@@ -22,6 +22,9 @@ export function createTools(options: Options) {
   let lastWrite: Promise<unknown> = Promise.resolve();
   const challenges = new Set<string>();
   const secrets: string[] = [options.privateKey];
+  // viem puts `URL: <rpcUrl>` in HTTP errors. A provider key rides in the path, the query or the credentials; a plain origin is public.
+  const rpc = new URL(options.rpcUrl);
+  if (rpc.pathname !== '/' || rpc.search || rpc.username || rpc.password) secrets.push(options.rpcUrl, rpc.href, `${rpc.pathname}${rpc.search}`, rpc.username, rpc.password);
   async function fetchDoc({ path }: { path: string }) {
     const base = new URL(options.webUrl);
     // A relative path resolves under the site's base path (GitHub Pages); a root-absolute llms.txt link keeps its own.
@@ -111,7 +114,11 @@ export function createTools(options: Options) {
     if (txs >= options.maxTxs) throw new Error('TX_LIMIT');
     txs++;
     const hash = (options.write ? await options.write() : await wallet.writeContract({ address: input.address as Address, abi: [item], functionName: item.name, args: input.args })) as Hex;
-    const receipt = await (options.receipt ?? ((sent: Hex) => publicClient.waitForTransactionReceipt({ hash: sent })))(hash);
+    // After the send, a failed wait is not a failed transaction: report `unknown` so the model looks the hash up and does not send again.
+    const receipt = await (options.receipt ?? ((sent: Hex) => publicClient.waitForTransactionReceipt({ hash: sent })))(hash).catch(() => undefined);
+    if (!receipt) return { hash, status: 'unknown' };
+    // viem resolves with the receipt of a replacement (speed-up, cancel) when the sent hash was replaced.
+    if (receipt.transactionHash && receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) return { hash: receipt.transactionHash, status: 'replaced' };
     return { hash, status: receipt.status };
   }
   async function signTypedData(input: TypedInput) {

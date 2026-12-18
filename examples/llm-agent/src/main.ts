@@ -27,6 +27,11 @@ function parseObject(text: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 const TypedFields = z.record(z.string(), z.array(z.object({ name: z.string(), type: z.string() })));
+function parseTypes(text: string) {
+  const types = TypedFields.safeParse(parseObject(text));
+  if (!types.success) throw new Error('INVALID_INPUT');
+  return types.data;
+}
 export function createToolDefinitions(tools: ReturnType<typeof createTools>, log: (entry: unknown) => Promise<void>, secrets: () => readonly string[]) {
   function define<T>(name: string, description: string, schema: z.ZodType<T>, fn: (input: T) => Promise<unknown>) {
     const inputSchema = z.toJSONSchema(schema) as { type: 'object' };
@@ -55,8 +60,8 @@ export function createToolDefinitions(tools: ReturnType<typeof createTools>, log
     define('fetch_doc', 'Read a documentation path on the supplied web origin.', z.object({ path: z.string() }), tools.fetchDoc),
     define('api_request', 'Call the Blink API. The session key is attached automatically. Operations that need an Idempotency-Key header (such as forecasts) take idempotencyKey: 1-128 printable ASCII characters, POST only.', z.object({ method: z.enum(['GET', 'POST']), path: z.string(), body: JsonText('{"address":"0x…","action":"issue"}').optional(), idempotencyKey: z.string().optional() }), async ({ body, ...request }) => tools.apiRequest({ ...request, ...(body === undefined ? {} : { body: parseObject(body) }) })),
     define('chain_read', 'Read a deployed contract using one human-readable function signature, such as "function balanceOf(address) view returns (uint256)".', chainInput, tools.chainRead),
-    define('chain_write', 'Send a transaction to a deployed contract and wait for its receipt, using one human-readable function signature, such as "function approve(address, uint256) returns (bool)".', chainInput, tools.chainWrite),
-    define('sign_typed_data', 'Sign EIP-712 typed data on chain 84532.', z.object({ domain: JsonText('{"chainId":84532}'), types: JsonText('{"Quote":[{"name":"maker","type":"address"}]}'), primaryType: z.string(), message: JsonText('{"maker":"0x…"}') }), async ({ domain, types, primaryType, message }) => tools.signTypedData({ domain: parseObject(domain), types: TypedFields.parse(parseObject(types)), primaryType, message: parseObject(message) })),
+    define('chain_write', 'Send a transaction to a deployed contract and wait for its receipt, using one human-readable function signature, such as "function approve(address, uint256) returns (bool)". Returns the hash and a status: success, reverted, replaced (another transaction took its place; the hash is the mined one) or unknown (sent, but the receipt is not known: look the hash up, do not send again).', chainInput, tools.chainWrite),
+    define('sign_typed_data', 'Sign EIP-712 typed data on chain 84532.', z.object({ domain: JsonText('{"chainId":84532}'), types: JsonText('{"Quote":[{"name":"maker","type":"address"}]}'), primaryType: z.string(), message: JsonText('{"maker":"0x…"}') }), async ({ domain, types, primaryType, message }) => tools.signTypedData({ domain: parseObject(domain), types: parseTypes(types), primaryType, message: parseObject(message) })),
     define('sign_message', 'Sign an outstanding wallet challenge message exactly once using personal sign.', z.object({ message: z.string() }), tools.signMessage),
     define('wait', 'Wait up to 120 seconds.', z.object({ seconds: z.number() }), async ({ seconds }) => { if (seconds < 0 || seconds > 120) throw new Error('WAIT_LIMIT'); await new Promise((resolve) => setTimeout(resolve, seconds * 1000)); return { waited: seconds }; }),
   ];
@@ -67,17 +72,28 @@ export function endpointOptions(baseURL: string) {
   if (new URL(baseURL).hostname !== 'api.anthropic.com') return { thread: false as const };
   return { cache_control: { type: 'ephemeral' as const }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const };
 }
+// The base URL is always explicit, so a stored profile's own `base_url` cannot differ from what `endpointOptions` sees. Another
+// host never falls back to a stored Anthropic profile: it gets a credential set for it, and never an Anthropic one.
+export function createClient(env: Record<string, string | undefined> = process.env) {
+  const baseURL = env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com';
+  if (new URL(baseURL).hostname === 'api.anthropic.com') return new Anthropic({ baseURL });
+  const names = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] as const;
+  const set = names.filter((name) => env[name]);
+  if (set.length === 0) throw new Error('Set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN to a credential of the endpoint in ANTHROPIC_BASE_URL');
+  for (const name of set) if (env[name]!.startsWith('sk-ant-')) throw new Error(`${name} is an Anthropic credential; ANTHROPIC_BASE_URL names another endpoint`);
+  return env.ANTHROPIC_API_KEY ? new Anthropic({ baseURL, apiKey: env.ANTHROPIC_API_KEY }) : new Anthropic({ baseURL, authToken: env.ANTHROPIC_AUTH_TOKEN! });
+}
 async function main() {
+  const client = createClient();
   const key = required('BLINK_AGENT_KEY') as Hex;
   const tools = createTools({ webUrl: required('BLINK_WEB_URL'), apiUrl: required('BLINK_API_URL'), rpcUrl: required('BLINK_RPC_URL'), privateKey: key, maxTxs: limit('BLINK_LLM_MAX_TXS', 50) });
   const llms = await tools.fetchDoc({ path: 'llms.txt' });
   const dir = fileURLToPath(new URL('../../../tmp/llm-agent/', import.meta.url));
   await mkdir(dir, { recursive: true });
   const file = join(dir, `${new Date().toISOString().replaceAll(':', '-')}.jsonl`);
-  const secrets = () => [...tools.secrets, process.env.ANTHROPIC_API_KEY ?? ''];
+  const secrets = () => [...tools.secrets, process.env.ANTHROPIC_API_KEY ?? '', process.env.ANTHROPIC_AUTH_TOKEN ?? ''];
   const log = async (entry: unknown) => appendFile(file, redact(JSON.stringify(entry, (_, value: unknown) => typeof value === 'bigint' ? value.toString() : value), secrets()) + '\n', { mode: 0o600 });
   const definitions = createToolDefinitions(tools, log, secrets);
-  const client = new Anthropic();
   const runner = client.beta.messages.toolRunner({ model: process.env.BLINK_LLM_MODEL ?? 'claude-opus-5-5', max_tokens: 16000, output_config: { effort: 'high' }, ...endpointOptions(client.baseURL), system: llms, tools: definitions, messages: [{ role: 'user', content: `Explore Blink, choose your own roles and participate. Your wallet address is ${tools.address}.` }] });
   let turns = 0;
   for await (const message of runner) {

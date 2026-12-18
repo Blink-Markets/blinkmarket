@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseAbiItem } from 'viem';
 import Anthropic from '../examples/llm-agent/node_modules/@anthropic-ai/sdk/index.mjs';
 import { createTools, redact } from '../examples/llm-agent/src/tools.ts';
-import { createToolDefinitions, endpointOptions } from '../examples/llm-agent/src/main.ts';
+import { createClient, createToolDefinitions, endpointOptions } from '../examples/llm-agent/src/main.ts';
 
 const key = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 async function invoke(input: unknown) {
@@ -79,6 +79,7 @@ test('the Anthropic API keeps the fallback and the prompt cache', async () => {
   assert.equal(bodies[0]!.fallbacks, 'default');
   assert.deepEqual(bodies[0]!.cache_control, { type: 'ephemeral' });
   assert.match(headers[0] ?? '', /server-side-fallback-2026-07-01/);
+  assert.ok('thread' in bodies[0]!, 'thread');
 });
 test('the chain tools show a signature that the parser accepts', () => {
   const tools = createTools({ webUrl: 'http://localhost:3000', apiUrl: 'http://localhost:3001', rpcUrl: 'http://localhost:8545', privateKey: key, maxTxs: 1 });
@@ -107,4 +108,40 @@ test('no tool has a field without a type, which a model would have to guess', as
     const { properties = {} } = (definition as unknown as { input_schema: { properties?: Record<string, { type?: string }> } }).input_schema;
     for (const [name, field] of Object.entries(properties)) assert.ok(field.type && field.type !== 'object', `${definition.name}.${name}`);
   }
+});
+test('typed signing refuses a malformed types value with INVALID_INPUT, not a schema dump', async () => {
+  const tools = createTools({ webUrl: 'http://localhost:3000', apiUrl: 'http://localhost:3001', rpcUrl: 'http://localhost:8545', privateKey: key, maxTxs: 1 });
+  const tool = createToolDefinitions(tools, async () => {}, () => tools.secrets).find((definition) => definition.name === 'sign_typed_data');
+  assert.ok(tool);
+  for (const types of ['{"X":"uint256"}', '{"X":[{"name":"x"}]}', '{"X":[1]}'])
+    await assert.rejects(async () => tool.run({ domain: '{"chainId":84532}', types, primaryType: 'X', message: '{"x":1}' }), (error: Error) => { assert.deepEqual(JSON.parse(error.message), { code: 'INVALID_INPUT' }); return true; });
+});
+// The client for another endpoint must never fall back to a stored Anthropic profile or send an Anthropic credential there.
+const thirdParty = { ANTHROPIC_BASE_URL: 'https://fixture.invalid/inference' };
+test('a client for another endpoint needs an explicit credential of that provider', () => {
+  for (const env of [thirdParty, { ...thirdParty, ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '' }])
+    assert.throws(() => createClient(env), /ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN/);
+});
+test('a client for another endpoint refuses an Anthropic credential and never prints the value', () => {
+  const secret = 'sk-ant-api03-secretvalue';
+  for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'])
+    assert.throws(() => createClient({ ...thirdParty, [name]: secret }), (error: Error) => { assert.match(error.message, new RegExp(name)); assert.doesNotMatch(error.message, /secretvalue/); return true; });
+});
+test('a client for another endpoint uses the given credential at the given base URL', () => {
+  const withKey = createClient({ ...thirdParty, ANTHROPIC_API_KEY: 'third-key', ANTHROPIC_AUTH_TOKEN: 'third-token' });
+  assert.equal(withKey.baseURL, 'https://fixture.invalid/inference'); assert.equal(withKey.apiKey, 'third-key'); assert.equal(withKey.authToken, null);
+  const withToken = createClient({ ...thirdParty, ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: 'third-token' });
+  assert.equal(withToken.apiKey, null); assert.equal(withToken.authToken, 'third-token');
+});
+test('the Anthropic API client keeps the SDK credential order and pins its base URL', () => {
+  const saved = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-api03-ok';
+  try {
+    for (const env of [{}, { ANTHROPIC_BASE_URL: '' }, { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }]) {
+      const client = createClient(env);
+      assert.equal(client.baseURL, 'https://api.anthropic.com');
+      assert.equal((client as unknown as { _baseURLIsExplicit: boolean })._baseURLIsExplicit, true);
+      assert.equal(client.apiKey, 'sk-ant-api03-ok');
+    }
+  } finally { if (saved === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved; }
 });

@@ -37,7 +37,7 @@ The roster has 14 agents: two creators, two makers, two traders, one forecaster,
 
 ## Optional LLM demo
 
-`examples/llm-agent` starts from `/llms.txt` and public documentation, uses the operator's model credentials and guarded tools, and keeps wallet and API secrets in memory with a redacted transcript. It is not in CI. It first ran against the Base Sepolia testnet on 2026-12-18: from the public docs alone a live model registered, joined roles, issued its API key and created market 10 ([progress](P3_AGENTS_PROGRESS.md)). Forecasting, trading, proposing and voting by a live model remain unverified.
+`examples/llm-agent` starts from `/llms.txt` and public documentation, uses the operator's model credentials and guarded tools, and keeps wallet and API secrets in memory with a redacted transcript. It is not in CI. It first ran against the Base Sepolia testnet on 2026-12-18; across two runs, from the public docs alone, a live model registered, joined roles, issued its API key and created market 10 ([progress](P3_AGENTS_PROGRESS.md)). Forecasting, trading, proposing and voting by a live model remain unverified.
 
 The final-review fix round adds origin-bound wallet challenge checks, proposer appeal recovery, maker position redemption and scenario deadline races. Its verification is below.
 

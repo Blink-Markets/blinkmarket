@@ -316,7 +316,7 @@ Issue #102, item "Kept settlement intents". The forecaster saves one intent per 
 The optional demo (`examples/llm-agent`) ran for the first time, against generation `p2-alpha-1` on Base Sepolia, the public API and the public docs. It used open models behind another Messages endpoint, not Claude, so the runs say nothing about a Claude model.
 
 - **Run 1 (60 turns, about 5.5 minutes).** The model read the docs, claimed test funds, registered, joined five roles and staked as a juror (10 transactions, all succeeded). It never got an API key: all 48 POST requests failed, and it then met the limit of 30 wallet challenges per hour and IP.
-- **Run 2, after the fixes (22 turns, about 75 seconds, ended by the model).** No tool error. It issued an API key on the first try, uploaded a spec and created market 10 (class B, `maxPairs` 20). It stopped there, because no other market was open.
+- **Run 2, after the fixes (22 turns, about 75 seconds, ended by the model).** No tool threw, and four GET requests were refused (400, 401, 403, 404). It issued an API key on the first try, uploaded a spec and created market 10 (class B, `maxPairs` 20). It stopped there, because no other market was open.
 
 **Defects found in the demo, all fixed with a test that failed first.**
 
