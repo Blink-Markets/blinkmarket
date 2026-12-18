@@ -47,8 +47,9 @@ export async function startAnvil(
       String(port),
       "--chain-id",
       String(chainId),
+      // One more than the named ones: the deployer, which claims from the faucet during the deployment.
       "--accounts",
-      String(options.accountCount ?? 10),
+      String((options.accountCount ?? 10) + 1),
       ...(options.baseFee === undefined
         ? []
         : ["--base-fee", String(options.baseFee), "--gas-price", "1"]),
@@ -137,6 +138,11 @@ export async function startAnvil(
     chainId,
     publicClient,
     accounts,
+    /**
+     * The account that deploys. The deployment claims from the faucet with it (the vault's seed and reserve), and
+     * a claim uses up the account's 24-hour interval, so no actor of a test is this account.
+     */
+    deployer: account(options.accountCount ?? 10),
     /** The funded account at `addressIndex`, also beyond the ten named ones when `accountCount` asks for more. */
     account,
     wallet: (account: LocalAccount) =>
@@ -171,11 +177,11 @@ export async function startAnvil(
 }
 
 export async function deployAlphaProtocol(anvil: Anvil) {
-  const wallet = anvil.wallet(anvil.accounts.admin);
+  const wallet = anvil.wallet(anvil.deployer);
   const plan = await planProtocolDeployment({
-    deployer: anvil.accounts.admin.address,
+    deployer: anvil.deployer.address,
     nonce: await anvil.publicClient.getTransactionCount({
-      address: anvil.accounts.admin.address,
+      address: anvil.deployer.address,
     }),
     params: presets.alpha,
     treasury: anvil.accounts.keeper.address,

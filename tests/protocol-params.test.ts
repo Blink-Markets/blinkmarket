@@ -12,7 +12,8 @@ import {
 // Copied from contracts/test/protocol/ProtocolBase.sol defaultParams(), in declaration order, with its amounts
 // counted in the 6-decimal bUSD of the deployed generation (the contract suites count in the unit of their collateral).
 // replayAllowed is true there and keeperReward is zero (so most suites keep exact balances); the baseSepolia preset
-// turns the first off and sets the second to 0.10 bUSD.
+// turns the first off. The preset's four amounts (registrationFee, minRoleStake, creditUnit, keeperReward) count
+// in vault shares and have their own test below.
 const protocolBaseDefaults = {
   registrationFee: "10000000",
   minRoleStake: "100000000",
@@ -63,6 +64,8 @@ const protocolBaseDefaults = {
   keeperReward: "0",
 } as const;
 
+const SHARE_AMOUNTS = ["registrationFee", "minRoleStake", "creditUnit", "keeperReward"];
+
 test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {
   assert.deepEqual(
     Object.keys(presets.baseSepolia),
@@ -72,7 +75,7 @@ test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {
     const actual =
       presets.baseSepolia[field as keyof typeof presets.baseSepolia];
     if (field === "replayAllowed") assert.equal(actual, false, field);
-    else if (field === "keeperReward") assert.equal(actual, "100000", field);
+    else if (SHARE_AMOUNTS.includes(field)) continue;
     else assert.deepEqual(actual, value, field);
   }
   assert.deepEqual(
@@ -171,20 +174,37 @@ test("governor defaults and test token price are fixed", () => {
     quorumFraction: 4,
     adoptionDelay: 172_800,
   });
-  assert.equal(TEST_TOKEN_PRICE_MICROS, 1_000_000);
+  // One whole platform token is worth one unit of an 18-decimal collateral (a decimal string: it exceeds 2^53).
+  assert.equal(TEST_TOKEN_PRICE_MICROS, "1000000000000000000");
 });
 
-test("keeperReward is 0.10 bUSD in both presets and optional for a generation that has none", () => {
-  assert.equal(presets.baseSepolia.keeperReward, "100000");
-  assert.equal(presets.alpha.keeperReward, "100000");
+test("the four amounts of the next generation are in vault shares in both presets", () => {
+  for (const [name, preset] of Object.entries(presets)) {
+    assert.equal(preset.registrationFee, "500000000000000000", name + " registrationFee is 0.5 share");
+    assert.equal(preset.minRoleStake, "5000000000000000000", name + " minRoleStake is 5 shares");
+    assert.equal(preset.creditUnit, "5000000000000000000", name + " creditUnit is 5 shares");
+    assert.equal(preset.keeperReward, "100000000000000000", name + " keeperReward is 0.1 share");
+  }
+});
+
+test("the caps, the exposure limit and the clocks wait for Task 6", () => {
+  for (const preset of Object.values(presets)) {
+    assert.equal(preset.maxMarketPairs, 10_000);
+    assert.equal(preset.maxTakerShares, 500);
+    assert.equal(preset.maxFillShares, 100);
+    assert.equal(preset.creatorExposureMultiple, 50_000);
+  }
+});
+
+test("keeperReward is optional for a generation that has none", () => {
   const { keeperReward: _omitted, ...p2Alpha1 } = presets.baseSepolia;
   assert.equal(ProtocolParams.parse(p2Alpha1).keeperReward, undefined);
 });
 
 test("Params take exactly one of creditUnit and creditUnitMicros", () => {
   const { creditUnit, keeperReward: _none, ...withoutUnit } = presets.alpha;
-  assert.equal(creditUnit, "100000000");
-  const oldName = { ...withoutUnit, creditUnitMicros: creditUnit };
+  assert.equal(creditUnit, "5000000000000000000");
+  const oldName = { ...withoutUnit, creditUnitMicros: "100000000" };
   assert.deepEqual(ProtocolParams.parse(oldName).creditUnitMicros, "100000000");
   assert.equal(ProtocolParams.parse(oldName).creditUnit, undefined);
   assert.equal(ProtocolParams.parse(presets.alpha).creditUnitMicros, undefined);
@@ -213,7 +233,7 @@ test("the committed p2-alpha-1 manifest keeps its creditUnitMicros", () => {
 
 test("creditUnitOf reads the credit unit under either name", () => {
   const { creditUnit, keeperReward: _none, ...withoutUnit } = presets.alpha;
-  const oldName = ProtocolParams.parse({ ...withoutUnit, creditUnitMicros: creditUnit });
+  const oldName = ProtocolParams.parse({ ...withoutUnit, creditUnitMicros: "100000000" });
   assert.equal(oldName.creditUnit, undefined);
   assert.equal(creditUnitOf(oldName), 100_000_000n);
   assert.equal(creditUnitOf(ProtocolParams.parse(presets.alpha)), BigInt(creditUnit!));

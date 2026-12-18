@@ -56,7 +56,8 @@ const skip = adminUrl
   : "TEST_POSTGRES_ADMIN_URL is not set: the local alpha needs a dedicated PostgreSQL with CREATEDB and CREATEROLE";
 if (skip) console.error("local-alpha test skipped: " + skip);
 
-const MAKER_DEPOSIT = 100_000_000n;
+// 100 vault shares.
+const MAKER_DEPOSIT = 100n * 10n ** 18n;
 /**
  * The deadline budget, in seconds. Every deadline-bound step is guarded by `requireRemaining` right
  * before it runs, and the market's lifetime after opening is the explicit sum of these budgets, so a
@@ -201,7 +202,7 @@ async function scenario(alpha: LocalAlpha) {
   const walletMaker = await deployWallet(alpha, walletOwner);
   const walletAbi = contractWalletArtifacts().wallet.abi;
   for (const [address, abi, fn, args] of [
-    ...alpha.onboardingCalls(ROLE.MAKER),
+    ...alpha.onboardingCalls(ROLE.MAKER, walletMaker),
     [markets, protocolAbi.markets, "depositMaker", [MAKER_DEPOSIT]] as [string, Abi, string, readonly unknown[]],
   ])
     await write(walletOwner, walletMaker, walletAbi, "execute", [
@@ -370,7 +371,7 @@ async function scenario(alpha: LocalAlpha) {
     });
     await requireRemaining(alpha, `${label} approval: quote expiry`, expiresAt, RFQ_APPROVE_SECONDS);
     await requireRemaining(alpha, `${label} approval: market close`, closeAt, RFQ_APPROVE_SECONDS);
-    await write(taker, d.shared.busd, erc20Abi as Abi, "approve", [markets, verified.maxCost]);
+    await write(taker, collateralOf(d).address, erc20Abi as Abi, "approve", [markets, verified.maxCost]);
     await requireRemaining(alpha, `${label} fill: quote expiry`, expiresAt, RFQ_FILL_SECONDS);
     await requireRemaining(alpha, `${label} fill: market close`, closeAt, RFQ_FILL_SECONDS);
     const receipt = await write(taker, markets, protocolAbi.markets, "fillQuote", [

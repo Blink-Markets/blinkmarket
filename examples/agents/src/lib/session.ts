@@ -71,31 +71,70 @@ const read = (ctx: AgentContext, request: Record<string, unknown>) =>
   ctx.publicClient.readContract(request as never) as Promise<never>;
 
 /**
- * Brings the agent to a working state, and can be run again at any time: each step first looks at
- * the chain and does only what is missing. Claim test bUSD, register, join every role except the
- * trader (which joins TAKER when it first trades), stake a juror's BlinkToken, and get an API
- * key by proving the wallet. A key from an earlier run is revoked once the new one works.
+ * Makes sure the agent holds `needed` base units of the deployment's collateral. A deployment that counts in
+ * a vault's shares: when the agent is short of shares, it claims from the faucet if it is also short of the
+ * asset that would buy them, then deposits its whole asset balance (no estimate of the share price is needed, and
+ * the deposit can be redeemed at any time). Without a vault the faucet pays the collateral itself, and the
+ * agent claims when it is short.
  */
-export async function onboard(ctx: AgentContext): Promise<void> {
-  const { shared, generation, params } = ctx.deployment;
+export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
+  const collateral = collateralOf(ctx.deployment);
   const owner = ctx.account.address;
-  const registry = generation.registry as Hex;
-  // The faucet pays the asset (bUSD); the registry takes the collateral. They are one token until the vault.
-  const busd = shared.busd as Hex;
-  const collateral = collateralOf(ctx.deployment).address as Hex;
-  const stake = BigInt(params.minRoleStake);
-  const fee = BigInt(params.registrationFee);
-
-  const busdBalance = () =>
-    read(ctx, { address: busd, abi: agentAbi.usd, functionName: "balanceOf", args: [owner] }) as Promise<bigint>;
-  if ((await busdBalance()) < stake + fee) {
+  const balanceOf = (token: string) =>
+    read(ctx, { address: token, abi: agentAbi.usd, functionName: "balanceOf", args: [owner] }) as Promise<bigint>;
+  const claim = async () => {
     await send(ctx, "FAUCET_CLAIM", {
-      address: shared.faucet as Hex,
+      address: ctx.deployment.shared.faucet as Hex,
       abi: agentAbi.faucet,
       functionName: "claim",
     });
     ctx.log("faucet_claimed");
+  };
+  const held = await balanceOf(collateral.address);
+  if (held >= needed) return;
+  if (collateral.asset === undefined) return claim();
+  const vault = collateral.address as Hex;
+  const asset = collateral.asset as Hex;
+  let assets = await balanceOf(asset);
+  const buys = (await read(ctx, {
+    address: vault,
+    abi: agentAbi.vault,
+    functionName: "previewMint",
+    args: [needed - held],
+  })) as bigint;
+  if (assets < buys) {
+    await claim();
+    assets = await balanceOf(asset);
   }
+  await send(ctx, "APPROVE_DEPOSIT", {
+    address: asset,
+    abi: agentAbi.usd,
+    functionName: "approve",
+    args: [vault, assets],
+  });
+  await send(ctx, "DEPOSIT_ASSETS", {
+    address: vault,
+    abi: agentAbi.vault,
+    functionName: "deposit",
+    args: [assets, owner],
+  });
+  ctx.log("shares_deposited", { assets: assets.toString() });
+}
+
+/**
+ * The chain steps of `onboard`, each only when it is missing: hold enough collateral for the fee and a stake,
+ * register, join every role except the trader (which joins TAKER when it first trades), and stake a juror's
+ * BlinkToken.
+ */
+export async function joinOnChain(ctx: AgentContext): Promise<void> {
+  const { generation, params } = ctx.deployment;
+  const owner = ctx.account.address;
+  const registry = generation.registry as Hex;
+  const collateral = collateralOf(ctx.deployment).address as Hex;
+  const stake = BigInt(params.minRoleStake);
+  const fee = BigInt(params.registrationFee);
+
+  await ensureShares(ctx, stake + fee);
 
   const registered = await read(ctx, {
     address: registry,
@@ -140,7 +179,15 @@ export async function onboard(ctx: AgentContext): Promise<void> {
   }
 
   if (ctx.roles.includes("juror")) await stakeAllTokens(ctx);
+}
 
+/**
+ * Brings the agent to a working state, and can be run again at any time: each step first looks at
+ * the chain and does only what is missing (see `joinOnChain`). Then it gets an API key by proving
+ * the wallet. A key from an earlier run is revoked once the new one works.
+ */
+export async function onboard(ctx: AgentContext): Promise<void> {
+  await joinOnChain(ctx);
   await issueApiKey(ctx);
 }
 

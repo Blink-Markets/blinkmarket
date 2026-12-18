@@ -63,7 +63,7 @@ export const ProtocolParams = z
     phaseInFinalizedMarkets: u32,
     importDiscountBps: u16,
     replayAllowed: z.boolean(),
-    // bUSD micros the creator escrows at creation, paid to the call that ends the market. Absent in the
+    // Collateral base units the creator escrows at creation, paid to the call that ends the market. Absent in the
     // p2-alpha-1 manifests, whose contracts have no such field.
     keeperReward: Uint256.optional(),
   })
@@ -102,10 +102,12 @@ export const creditUnitOf = (
   params: Pick<ProtocolParams, "creditUnit" | "creditUnitMicros">,
 ): bigint => BigInt((params.creditUnit ?? params.creditUnitMicros)!);
 
-// ProtocolBase.defaultParams() with REPLAY off: the Base Sepolia generation parameters.
+// The Base Sepolia generation parameters. The four amounts (registrationFee, minRoleStake, creditUnit and
+// keeperReward) count in 18-decimal vault shares: 0.5, 5, 5 and 0.1. The rest follows ProtocolBase.defaultParams()
+// with REPLAY off, and the caps and the exposure limit change in a later task.
 const baseSepolia: ProtocolParams = {
-  registrationFee: "10000000",
-  minRoleStake: "100000000",
+  registrationFee: "500000000000000000",
+  minRoleStake: "5000000000000000000",
   roleExitCooldown: 86_400,
   feeBps: 100,
   treasuryShareBps: 3000,
@@ -142,7 +144,7 @@ const baseSepolia: ProtocolParams = {
   maxTakerShares: 500,
   maxFillShares: 100,
   creditHalfLife: 2_592_000,
-  creditUnit: "100000000",
+  creditUnit: "5000000000000000000",
   creditGainCap: 50,
   creditLossMultiplier: 3,
   classCCreditThreshold: 10,
@@ -150,7 +152,7 @@ const baseSepolia: ProtocolParams = {
   phaseInFinalizedMarkets: 3,
   importDiscountBps: 5000,
   replayAllowed: false,
-  keeperReward: "100000",
+  keeperReward: "100000000000000000",
 };
 
 // Same thresholds, stakes, bonds and caps; only the clocks are short so a full arbitration fits in
@@ -189,5 +191,9 @@ export const governorDefaults: GovernorSettings = {
   adoptionDelay: 172_800,
 };
 
-/** bUSD micros per whole platform token for the immutable FixedPriceSource. */
-export const TEST_TOKEN_PRICE_MICROS = 1_000_000;
+/**
+ * Collateral base units per whole platform token for the immutable FixedPriceSource: one token is worth one
+ * whole share of the 18-decimal vault, so the security bound compares like with like. A decimal string,
+ * because 10^18 does not fit a JSON number.
+ */
+export const TEST_TOKEN_PRICE_MICROS = "1000000000000000000";

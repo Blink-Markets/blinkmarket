@@ -5,6 +5,7 @@ import { createBlinkClient } from "../../packages/client/src/index.ts";
 import { quoteTypes, type QuoteFields } from "../../packages/schemas/src/index.ts";
 import { quoteStruct, startRfqStack } from "../helpers/rfq-stack.ts";
 import { runTrader } from "../helpers/trader-agent.ts";
+import { UNIT_18 } from "../helpers/units.ts";
 
 const QUANTITY = "10";
 const PRICE_BPS = "4000";
@@ -21,7 +22,7 @@ test(
       await stack.onboard("admin", 0);
       await stack.onboard("maker", 1);
       await stack.onboard("proposer", 4);
-      await stack.depositMaker("maker", 100_000_000n);
+      await stack.depositMaker("maker", 100n * UNIT_18);
       await stack.stakeJurors();
       const market = await stack.createOpenMarket();
       await stack.sync();
@@ -90,8 +91,8 @@ test(
       assert.equal(result.finalOutcome, "YES");
       assert.match(result.fillTxHash, /^0x[0-9a-f]{64}$/);
       assert.match(result.redeemTxHash, /^0x[0-9a-f]{64}$/);
-      // 10 YES shares bought at 40% pay one bUSD each when YES wins.
-      assert.equal(result.payoutMicros, "10000000");
+      // 10 YES shares bought at 40% pay one whole share each when YES wins.
+      assert.equal(result.payoutMicros, String(10n * UNIT_18));
 
       // The index agrees: the digest is consumed and the maker's stats show one relayed, filled quote.
       await stack.sync();
