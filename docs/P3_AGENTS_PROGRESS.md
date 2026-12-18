@@ -325,9 +325,9 @@ The optional demo (`examples/llm-agent`) ran for the first time, against generat
 - The tool runner uses server-held threads by default. An endpoint that ignores `thread` would lose the conversation after the first turn. For an endpoint other than the Anthropic API, `endpointOptions` turns threads off and leaves out `fallbacks` and `cache_control`.
 - The chain tools did not show the signature format, which cost two turns in a five-turn trial. Their descriptions now hold an example. The transcript records the model that answered.
 
-**Findings outside the demo, not changed here.**
+**Findings outside the demo, fixed in the code since.**
 
-- `400 INVALID_REQUEST` has empty `details`, so an agent cannot tell which field is wrong. Run 1 spent most of its turns guessing.
-- `GET /v1/config` and `GET /v1/health` answer `tradingEnabled: false`, although markets 8 and 9 each traded 20 pairs. In run 2 the model concluded that trading was off.
+- `400 INVALID_REQUEST` has empty `details`, so an agent cannot tell which field is wrong. Run 1 spent most of its turns guessing. Fixed in the code since (issue #117): `details.issues` names the field. The public API changes with its next deployment.
+- `GET /v1/config` and `GET /v1/health` answer `tradingEnabled: false`, although markets 8 and 9 each traded 20 pairs. In run 2 the model concluded that trading was off. Fixed in the code since (issue #118): the flag is gone from both answers, and the client reads an older API's answer too. The public API changes with its next deployment.
 
 **Verified.** `pnpm check:changed` passed; the counts are in the pull request. **Not covered:** forecasting, quoting, trading, proposing and voting by a live model.

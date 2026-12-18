@@ -43,7 +43,6 @@ test("pause CLI prints unsigned ADMIN drafts and only makes authenticated GETs",
               markets: [],
               health: {
                 status: "not-ready",
-                tradingEnabled: false,
                 reasons: ["INDEXER_LAG"],
               },
             },
@@ -113,6 +112,22 @@ test("pause CLI prints unsigned ADMIN drafts and only makes authenticated GETs",
   );
 });
 
+test("a pause draft is refused when the public config carries no deployment", async () => {
+  for (const config of [
+    { chainId: 84532 },
+    { chainId: 84532, deployment: null },
+  ])
+    await assert.rejects(
+      opsStatusCommand(["--pause"], {
+        apiUrl: "http://127.0.0.1",
+        adminKey: "test-admin-key",
+        request: async () => new Response(JSON.stringify(config)),
+      }),
+      /INVALID_CONFIGURATION/,
+      JSON.stringify(config),
+    );
+});
+
 test("status CLI fails closed when its API cannot supply status", async () => {
   await assert.rejects(
     opsStatusCommand([], {
@@ -140,7 +155,6 @@ test("status summary says when a list shows only the newest 100 rows", async () 
                 markets: [],
                 health: {
                   status: "not-ready",
-                  tradingEnabled: false,
                   reasons: [],
                 },
               }

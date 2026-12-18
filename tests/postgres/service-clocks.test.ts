@@ -148,7 +148,6 @@ test("real PostgreSQL: both API readiness routes check the clock despite a cache
       health: {
         read: async () => ({
           status: "ready",
-          tradingEnabled: true,
           reasons: [],
         }),
       },

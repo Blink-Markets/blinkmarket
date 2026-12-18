@@ -4,7 +4,7 @@
 
 ## Delivered scope
 
-- `GET /v1/health` returns exactly `{status, tradingEnabled, reasons}` publicly,
+- `GET /v1/health` returns exactly `{status, reasons}` publicly (issue #118 removed `tradingEnabled`: a market trades whenever it is OPEN, so no public answer carries a trading switch),
   with HTTP 200 for ready and 503 otherwise. An authenticated admin bearer key
   adds `details`: queue counts, chain cursor freshness, signer readiness,
   daily/question budget gates, and maker pool/reconciliation gates.

@@ -213,8 +213,6 @@ export function buildApi(
       options.config?.() ?? {
         chainId: CHAIN_ID,
         stage,
-        tradingEnabled: false,
-        deployment: null,
         asset: {
           name: "Blink Test USD",
           symbol: "bUSD",
@@ -231,7 +229,6 @@ export function buildApi(
         ? await options.health.read(request.headers.authorization)
         : {
             status: "not-ready",
-            tradingEnabled: false,
             reasons: ["SERVICE_NOT_READY"],
           };
       return reply.code(body.status === "ready" ? 200 : 503).send(body);
@@ -240,7 +237,6 @@ export function buildApi(
         return sendIdentityError(request, reply, error);
       return reply.code(503).send({
         status: "not-ready",
-        tradingEnabled: false,
         reasons: ["SERVICE_NOT_READY"],
       });
     }

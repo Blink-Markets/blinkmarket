@@ -19,8 +19,8 @@ test("scaffold never advertises deployment or transaction readiness", async () =
     assert.equal((await app.inject("/health/ready")).statusCode, 503);
     const config = (await app.inject("/v1/config")).json();
     assert.equal(config.chainId, 84532);
-    assert.equal(config.deployment, null);
-    assert.equal(config.tradingEnabled, false);
+    assert.equal("deployment" in config, false);
+    assert.equal("tradingEnabled" in config, false);
     const write = await app.inject({
       method: "POST",
       url: "/v1/rfqs",
@@ -38,6 +38,16 @@ test("scaffold never advertises deployment or transaction readiness", async () =
       openapi.paths["/v1/markets/{id}"].get["x-status"],
       "not-implemented",
     );
+  } finally {
+    await app.close();
+  }
+});
+test("the public OpenAPI description does not say that trading is off", async () => {
+  const app = buildApi();
+  app.log.level = "silent";
+  try {
+    const openapi = (await app.inject("/openapi.json")).json();
+    assert.doesNotMatch(openapi.info.description, /trading/i);
   } finally {
     await app.close();
   }
