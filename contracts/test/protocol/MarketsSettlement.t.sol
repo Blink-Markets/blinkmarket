@@ -118,7 +118,7 @@ contract MarketsSettlementTest is ProtocolBase {
 
     function _dispute(bool succeeds) private {
         _propose(Outcome.YES);
-        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, EVIDENCE);
+        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, Outcome.NO, EVIDENCE);
         uint8 choice = succeeds ? 1 : 0;
         vm.prank(juror);
         resolution.commitVote(dispute, keccak256(abi.encode(dispute, uint256(0), juror, choice, EVIDENCE)));
@@ -168,18 +168,18 @@ contract MarketsSettlementTest is ProtocolBase {
         require(claimed >= 119999 && claimed <= 120000, "streamed fees");
     }
 
-    function test_invalidSendsCreatorShareToJurors() public {
+    function test_undecidedInvalidSendsCreatorShareToTheTreasury() public {
         _fill(taker, 0, 100, 6000);
         _timeout();
-        _distribute(0, 0, 0, 348000);
+        _distribute(0, 0, 0, 90000);
     }
 
-    function test_timeoutWithProposalSendsResolutionShareToJurors() public {
+    function test_undecidedTimeoutWithProposalSendsResolutionShareToTheTreasury() public {
         _fill(taker, 0, 100, 6000);
         _propose(Outcome.YES);
-        vm.prank(challenger); resolution.challengeResult(id, EVIDENCE); // an unchallenged proposal would stand
+        vm.prank(challenger); resolution.challengeResult(id, Outcome.NO, EVIDENCE); // an unchallenged proposal would stand
         _timeout();
-        _distribute(0, 0, 0, 348000);
+        _distribute(0, 0, 0, 90000);
     }
 
     function test_bountyPaidOnlyOnSuccessfulChallenge() public {
@@ -210,7 +210,7 @@ contract MarketsSettlementTest is ProtocolBase {
 
     function _redeem(address who, Outcome outcome) private returns (uint256 payout) {
         (uint256 yes, uint256 no) = markets.getPosition(id, who);
-        payout = outcome == Outcome.YES ? yes * 1e6 : outcome == Outcome.NO ? no * 1e6 : (yes + no) * 500000;
+        payout = outcome == Outcome.YES ? yes * 1e6 : outcome == Outcome.NO ? no * 1e6 : markets.positionCost(id, who);
         uint256 before = busd.balanceOf(who);
         vm.prank(who); markets.redeem(id);
         eq(busd.balanceOf(who) - before, payout);
@@ -237,6 +237,7 @@ contract MarketsSettlementTest is ProtocolBase {
         paid += _redeem(otherTaker, outcome);
         if (outcome != Outcome.NO) markets.distributeFees(id);
         eq(markets.getMarket(id).escrowMicros, 0);
+        // Each pair pays one share to the winning side; INVALID returns the whole escrow at cost.
         eq(paid, 21e6);
         eq(held, paid + fees + bond + markets.makerFree(maker));
         eq(busd.balanceOf(address(markets)), markets.makerFree(maker));

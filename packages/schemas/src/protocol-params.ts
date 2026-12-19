@@ -197,3 +197,13 @@ export const governorDefaults: GovernorSettings = {
 
 /** bUSD micros per whole platform token for the immutable FixedPriceSource. */
 export const TEST_TOKEN_PRICE_MICROS = 1_000_000;
+
+/**
+ * Which resolution and payout rules a deployment's contracts apply. p2-alpha-1 votes between two
+ * choices and pays half for a share of an INVALID market; the current generation can propose and
+ * vote INVALID and refunds it at cost. Absent means current.
+ */
+export type ResolutionRules = "p2-alpha-1" | "current";
+export type FoldParams = z.infer<typeof ProtocolParams> & {
+  resolutionRules?: ResolutionRules;
+};

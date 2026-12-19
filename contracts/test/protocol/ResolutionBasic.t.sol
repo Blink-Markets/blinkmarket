@@ -144,7 +144,7 @@ contract ResolutionBasicTest is ProtocolBase {
 
     function _challengeResult(uint256 id) internal returns (uint256) {
         vm.prank(challenger);
-        return resolution.challengeResult(id, EVIDENCE);
+        return resolution.challengeResult(id, Outcome.NO, EVIDENCE);
     }
 
     function _assertFinal(uint256 id, Outcome outcome) internal view {
@@ -212,7 +212,7 @@ contract ResolutionBasicTest is ProtocolBase {
         _propose(1);
         vm.expectRevert(BlinkResolution.SelfChallenge.selector);
         vm.prank(proposer);
-        resolution.challengeResult(1, EVIDENCE);
+        resolution.challengeResult(1, Outcome.NO, EVIDENCE);
     }
 
     function test_challengeCreationOnlyWhilePending() public {
@@ -323,7 +323,7 @@ contract ResolutionBasicTest is ProtocolBase {
         registry.withdrawRole(Role.CHALLENGER);
     }
 
-    function test_proposalRequiresRoleEvidenceAndYesOrNo() public {
+    function test_proposalRequiresRoleAndEvidence() public {
         vm.expectRevert(BlinkResolution.MissingRole.selector);
         vm.prank(challenger);
         resolution.propose(1, Outcome.YES, EVIDENCE, "ipfs://evidence");
@@ -333,9 +333,6 @@ contract ResolutionBasicTest is ProtocolBase {
         vm.expectRevert(BlinkResolution.MissingEvidence.selector);
         vm.prank(proposer);
         resolution.propose(1, Outcome.YES, EVIDENCE, "");
-        vm.expectRevert(BlinkResolution.InvalidOutcome.selector);
-        vm.prank(proposer);
-        resolution.propose(1, Outcome.INVALID, EVIDENCE, "ipfs://evidence");
     }
 
     function test_proposalOnlyInWindowAndOpenState() public {
@@ -361,10 +358,10 @@ contract ResolutionBasicTest is ProtocolBase {
         _propose(1);
         vm.expectRevert(BlinkResolution.MissingRole.selector);
         vm.prank(proposer);
-        resolution.challengeResult(1, EVIDENCE);
+        resolution.challengeResult(1, Outcome.NO, EVIDENCE);
         vm.expectRevert(BlinkResolution.MissingEvidence.selector);
         vm.prank(challenger);
-        resolution.challengeResult(1, bytes32(0));
+        resolution.challengeResult(1, Outcome.NO, bytes32(0));
         _seed(2, MarketState.PENDING, QuestionClass.A_COMPUTABLE);
         vm.expectRevert(BlinkResolution.SelfChallenge.selector);
         vm.prank(creator);
@@ -585,7 +582,7 @@ contract ResolutionBasicTest is ProtocolBase {
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
         resolution.settleRound(disputeId);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
-        resolution.appeal(disputeId);
+        resolution.appeal(disputeId, uint8(Outcome.NO));
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         resolution.finalizeDispute(disputeId);
     }

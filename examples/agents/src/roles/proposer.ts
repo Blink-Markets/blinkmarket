@@ -5,7 +5,7 @@
 //
 // The platform only stores the evidence; it never proposes. An agent outside this repository
 // imports the same names from "@blink/client".
-import { OUTCOME, ROLE, agentAbi } from "@blink/client";
+import { OUTCOME, ROLE, resolutionAbiFor, resolutionRulesOf } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import { confirmedHead, scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
@@ -15,6 +15,7 @@ import {
   attempt,
   bondOf,
   chainSeconds,
+  choiceFor,
   listAll,
   readDispute,
   resolutionAddress,
@@ -38,6 +39,8 @@ async function proposeDue(ctx: AgentContext, now: number) {
     const view = viewOf(item);
     const answer = view && (await ctx.model.outcome(view));
     if (!answer) continue;
+    const choice = choiceFor(ctx, answer.outcome);
+    if (choice === undefined) continue;
     const evidenceHash = await uploadEvidence(ctx, answer.evidence);
     await approveBond(ctx, await bondOf(ctx, ROLE.PROPOSER, ctx.deployment.params.proposerBondBps, market.maxPairs));
     const fields = { marketId: market.marketId };
@@ -46,9 +49,9 @@ async function proposeDue(ctx: AgentContext, now: number) {
       "PROPOSE",
       {
         address: resolutionAddress(ctx),
-        abi: agentAbi.resolution,
+        abi: resolutionAbiFor(ctx.deployment),
         functionName: "propose",
-        args: [BigInt(market.marketId), OUTCOME[answer.outcome], evidenceHash, `/v1/content/${evidenceHash}`],
+        args: [BigInt(market.marketId), choice, evidenceHash, `/v1/content/${evidenceHash}`],
       },
       ["InvalidState"],
       fields,
@@ -64,7 +67,7 @@ async function proposeDue(ctx: AgentContext, now: number) {
 const appealsSpec = (ctx: AgentContext) => ({
   key: APPEAL_SCAN,
   address: resolutionAddress(ctx),
-  abi: agentAbi.resolution,
+  abi: resolutionAbiFor(ctx.deployment),
   eventName: "Appealed",
   args: { appellant: ctx.account.address },
   fact: (args: Record<string, unknown>) => String(args.disputeId),
@@ -85,6 +88,11 @@ async function appealLost(ctx: AgentContext, now: number) {
     const view = viewOf(item);
     for (const dispute of (await ctx.client.listDisputes({ marketId: market.marketId }, { limit: 100 })).items) {
       if (dispute.kind !== "RESULT" || dispute.settled || appealed.includes(dispute.disputeId)) continue;
+      // The appeal backs the proposal's own outcome, which the round did not lead with.
+      const args =
+        resolutionRulesOf(ctx.deployment) === "p2-alpha-1"
+          ? [BigInt(dispute.disputeId)]
+          : [BigInt(dispute.disputeId), OUTCOME[proposal.outcome]];
       const intents = actedOn(ctx, APPEAL_INTENT);
       const existing = intents.map((value) => JSON.parse(value) as { disputeId: string; nonce: number }).find((value) => value.disputeId === dispute.disputeId);
       // The nonce and the events are read as of the same confirmed block: an appeal that is mined above
@@ -102,8 +110,8 @@ async function appealLost(ctx: AgentContext, now: number) {
       if (!appeals.complete) continue;
       if (existing && nonce! <= existing.nonce) {
         try {
-          await ctx.walletClient.writeContract({ address: resolutionAddress(ctx), abi: agentAbi.resolution,
-            functionName: "appeal", args: [BigInt(dispute.disputeId)], nonce: existing.nonce, gas: 1_000_000n });
+          await ctx.walletClient.writeContract({ address: resolutionAddress(ctx), abi: resolutionAbiFor(ctx.deployment),
+            functionName: "appeal", args, nonce: existing.nonce, gas: 1_000_000n });
         } catch (error) {
           if (!/already known|underpriced|nonce too low|nonce provided .* is lower/i.test(String(error))) throw error;
         }
@@ -131,9 +139,9 @@ async function appealLost(ctx: AgentContext, now: number) {
         "APPEAL",
         {
           address: resolutionAddress(ctx),
-          abi: agentAbi.resolution,
+          abi: resolutionAbiFor(ctx.deployment),
           functionName: "appeal",
-          args: [BigInt(dispute.disputeId)],
+          args,
           nonce: appealNonce,
         },
         ["InvalidState", "DeadlineViolation"],

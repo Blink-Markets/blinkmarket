@@ -106,8 +106,14 @@ abstract contract ProtocolScenario is ProtocolBase {
     function _quote(uint256 id, uint256 key, address buyer, uint8 side, uint64 qty)
         internal returns (IBlinkMarkets.Quote memory q, bytes memory signature)
     {
+        return _quoteAt(id, key, buyer, side, qty, 5000);
+    }
+
+    function _quoteAt(uint256 id, uint256 key, address buyer, uint8 side, uint64 qty, uint16 price)
+        internal returns (IBlinkMarkets.Quote memory q, bytes memory signature)
+    {
         address seller = vm.addr(key);
-        q = IBlinkMarkets.Quote(id, markets.getMarket(id).specHash, seller, buyer, side, qty, 5000,
+        q = IBlinkMarkets.Quote(id, markets.getMarket(id).specHash, seller, buyer, side, qty, price,
             token.clock(), token.clock() + 30, ++serial, markets.makerEpoch(seller));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, markets.hashQuote(q));
         signature = abi.encodePacked(r, s, v);
@@ -131,7 +137,7 @@ abstract contract ProtocolScenario is ProtocolBase {
 
     function _resultDispute(uint256 id) internal returns (uint256 dispute) {
         _open(id); _propose(id);
-        vm.prank(challenger); dispute = resolution.challengeResult(id, EVIDENCE);
+        vm.prank(challenger); dispute = resolution.challengeResult(id, Outcome.NO, EVIDENCE);
     }
 
     function _commit(uint256 dispute, address who, uint8 choice) internal {
@@ -221,7 +227,7 @@ contract LifecycleTest is ProtocolScenario {
         uint256 id = _create(100);
         uint256 dispute = _resultDispute(id);
         _round(dispute, 1, 1);
-        vm.prank(proposer); resolution.appeal(dispute);
+        vm.prank(proposer); resolution.appeal(dispute, uint8(Outcome.YES));
         (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
         eq(d.currentRound, 1); eq(d.appealRound, 1); eq(d.lastBond, 10e6);
         _round(dispute, 0, 0); _finalize(dispute);

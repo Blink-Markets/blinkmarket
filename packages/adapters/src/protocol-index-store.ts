@@ -17,6 +17,7 @@ import {
   emptyProtocolProjection,
 } from "@blink/ports";
 import { loadProtocolDeployment } from "./deployment-registry.js";
+import { resolutionRulesOf } from "./protocol-abi-generations.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type {
@@ -313,7 +314,11 @@ export function postgresProtocolIndexStore(pool: Pool): ChainIndexStore {
   const uow = createUnitOfWork(pool);
   return {
     async protocolParams(deploymentId) {
-      return (await loadProtocolDeployment(pool, deploymentId)).params;
+      const deployment = await loadProtocolDeployment(pool, deploymentId);
+      return {
+        ...deployment.params,
+        resolutionRules: resolutionRulesOf(deployment),
+      };
     },
     async loadCursor(deploymentId) {
       return readCursor(pool, deploymentId);

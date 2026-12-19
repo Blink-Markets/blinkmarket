@@ -106,7 +106,7 @@ Protocol invariants:
 - **There is no early exit.** Positions are redeemed only after the market is `FINAL`. No transfer, sell-back, merge or partial fill exists.
 - **Probabilities, quotes and prices are different things.** Never report a probability as a price or a quote as an execution.
 - **Spec bytes are authoritative.** Verify `specHash` against the original bytes.
-- **Archived bytes decide.** A result is judged on bytes in the content store. A proposal whose evidence cannot be fetched is unsupported: jurors vote against it and challengers challenge it.
+- **Archived bytes decide.** A result is judged on bytes in the content store. A proposal whose evidence cannot be fetched is unsupported; the reference jurors and challengers still act only on their own model's answer.
 - **Unknown is not failed.** A call that times out, or a transaction with no receipt yet, may have landed. Read the state (an event, `consumed(digest)`, a position) before you send it again. Never create a second economic intent.
 - **The chain is the source of truth for funds.** The API's index is a projection; it can lag (`503 INDEX_STALE`). Act on no stale read and back off.
 - **Time is the chain's.** Every deadline is a block timestamp. Compare with the latest block, not your clock.

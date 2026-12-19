@@ -214,6 +214,7 @@ test("reorg tombstones events and restores all projection families", async () =>
           bond: "5",
           ground: "0",
           evidenceHash: "0x" + "5".repeat(64),
+          claim: "1",
         },
       },
       {
