@@ -27,6 +27,11 @@ export interface ResolutionProjection {
   disputes: Map<string, ProtocolDispute>;
   rounds: Map<string, ProtocolRound>;
   votes: Map<string, ProtocolVote>;
+  /** The fills of every market, by digest: the fees each address paid are read from them. */
+  fills: Map<
+    string,
+    { marketId: string; maker: string; taker: string; quantity: string; fee: string }
+  >;
 }
 export const roundKey = (disputeId: string, round: number) =>
   `${disputeId}:${round}`;
@@ -51,6 +56,43 @@ function openRound(p: ResolutionProjection, e: ProtocolEvent) {
     r: p.rounds.get(roundKey(d.disputeId, round)) ?? fail(e, "unknown round"),
   };
 }
+/** BlinkMarkets.CREDIT_FEE_MULTIPLE: payout that each micro of outside fees earns credit on. */
+const CREDIT_FEE_MULTIPLE = 200n;
+const UNIT = 1_000_000n;
+
+/**
+ * Whether a FINAL market counts toward the phase-in, as BlinkMarkets.finalize decides it.
+ *
+ * A generation whose manifest has `minTakerFee` (the next generation) counts a market only when
+ * `creditBasis(id) >= creditUnitMicros`: the fees paid by addresses other than the creator and the proposer, times
+ * 200, capped at maxPayout, must buy at least one credit point. A p2-alpha-1 manifest has no such field: its
+ * contract counts every FINAL market.
+ */
+function finalizedCount(p: ResolutionProjection, rules: ProtocolParams): number {
+  const final = [...p.markets.values()].filter((m) => m.state === "FINAL");
+  if (rules.minTakerFee === undefined) return final.length;
+  const outside = new Map<string, bigint>();
+  const feeBps = BigInt(rules.feeBps),
+    share = BigInt(rules.makerFeeShareBps ?? 0);
+  for (const f of p.fills.values()) {
+    const m = p.markets.get(f.marketId);
+    if (m?.state !== "FINAL") continue;
+    const proposer = p.proposals.get(f.marketId)?.proposer;
+    const excluded = (a: string) => a === m.creator || a === proposer;
+    // fillQuote charges the maker notional * feeBps * share / 1e8, rounded down, on top of the taker fee.
+    const makerFee = (BigInt(f.quantity) * UNIT * feeBps * share) / 100_000_000n;
+    const paid =
+      (excluded(f.taker) ? 0n : BigInt(f.fee)) + (excluded(f.maker) ? 0n : makerFee);
+    outside.set(f.marketId, (outside.get(f.marketId) ?? 0n) + paid);
+  }
+  const unit = BigInt(rules.creditUnitMicros);
+  return final.filter((m) => {
+    const maxPayout = BigInt(m.maxPairs) * UNIT;
+    const fees = (outside.get(m.marketId) ?? 0n) * CREDIT_FEE_MULTIPLE;
+    return (fees < maxPayout ? fees : maxPayout) >= unit;
+  }).length;
+}
+
 function startRound(
   p: ResolutionProjection,
   e: ProtocolEvent,
@@ -61,7 +103,7 @@ function startRound(
   const at = Number(e.blockTimestamp),
     commitEnd = at + rules.commitSeconds,
     revealEnd = commitEnd + rules.revealSeconds,
-    finalized = [...p.markets.values()].filter((m) => m.state === "FINAL").length;
+    finalized = finalizedCount(p, rules);
   p.rounds.set(roundKey(d.disputeId, d.currentRound), {
     disputeId: d.disputeId,
     round: d.currentRound,

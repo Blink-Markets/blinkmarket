@@ -302,11 +302,19 @@ test(
         "incrementMakerEpoch",
       );
       const filled = await check();
+      // The maker pays Params.makerFeeShareBps of the taker rate on the notional (10 shares of 1 bUSD).
+      const makerFee =
+        (10_000_000n *
+          BigInt(d.params.feeBps) *
+          BigInt(d.params.makerFeeShareBps ?? 0)) /
+        100_000_000n;
+      assert.ok(makerFee > 0n);
       assert.equal(filled.markets.get("1")?.escrowMicros, "20000000");
       assert.equal(
         filled.makers.get(anvil.accounts.maker.address.toLowerCase())
           ?.freeMicros,
-        "96000000",
+        // 100 bUSD deposited, less the maker's cost of its one fill (4) and the maker fee on that fill's notional.
+        String(100_000_000n - 4_000_000n - makerFee),
       );
       await anvil.setNextTimestamp(m.closeAt);
       await write(

@@ -55,8 +55,17 @@ export function createRfqService(deps: {
     "health" | "hasRole" | "market" | "maker" | "digest"
   >;
   verifier: SignatureVerifier;
-  /** The generation's BlinkMarkets (the EIP-712 verifying contract) and Params.maxFillShares. */
-  deployment: { markets: string; maxFillShares: number };
+  /**
+   * The generation's BlinkMarkets (the EIP-712 verifying contract), Params.maxFillShares, and, for a generation that
+   * charges a maker fee, Params.feeBps and Params.makerFeeShareBps. A manifest without makerFeeShareBps (p2-alpha-1)
+   * charges none.
+   */
+  deployment: {
+    markets: string;
+    maxFillShares: number;
+    feeBps?: number | undefined;
+    makerFeeShareBps?: number | undefined;
+  };
   /** Unix seconds; the host clock unless a test or harness supplies chain time. */
   now?: () => number | Promise<number>;
   newId?: () => string;
@@ -258,7 +267,11 @@ export function createRfqService(deps: {
       if (status === "CANCELLED") throw new IdentityError(409, "QUOTE_CANCELLED");
       const makerCost =
         BigInt(quote.quantity) * UNIT - BigInt(quote.quantity) * BigInt(quote.priceBps) * 100n;
-      if (BigInt(state.freeMicros) < makerCost)
+      // fillQuote takes the maker fee from the same free balance, on top of the cost.
+      const { feeBps = 0, makerFeeShareBps = 0 } = deps.deployment;
+      const makerFee =
+        (BigInt(quote.quantity) * UNIT * BigInt(feeBps) * BigInt(makerFeeShareBps)) / 100_000_000n;
+      if (BigInt(state.freeMicros) < makerCost + makerFee)
         throw new IdentityError(409, "INSUFFICIENT_MAKER_BALANCE");
       return now;
     };

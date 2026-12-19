@@ -636,7 +636,12 @@ async function startPglitePlatform(
           identity,
           reader,
           verifier,
-          deployment: { markets: deployment.generation.markets, maxFillShares: deployment.params.maxFillShares },
+          deployment: {
+            markets: deployment.generation.markets,
+            maxFillShares: deployment.params.maxFillShares,
+            feeBps: deployment.params.feeBps,
+            makerFeeShareBps: deployment.params.makerFeeShareBps,
+          },
         }),
         createTxTrackingService({
           store: postgresTxTrackingStore(pool),

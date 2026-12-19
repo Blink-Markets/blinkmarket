@@ -348,6 +348,16 @@ function apply(
       m.epoch = epoch.toString();
       return;
     }
+    case "MakerFeeCharged": {
+      // Emitted just before the fill's QuoteFilled: the maker's fee comes out of its free balance and joins the pool.
+      const m = market(p, e),
+        mm = maker(p, e),
+        fee = uint(e, "fee");
+      if (m.state !== "OPEN") fail(e, "maker fee on a market that is not open");
+      mm.freeMicros = add(mm.freeMicros, -fee, e);
+      m.feePoolMicros = add(m.feePoolMicros, fee, e);
+      return;
+    }
     case "QuoteCancelled": {
       const digest = hash(e, "digest");
       if (p.digests.get(digest) === "CONSUMED") fail(e, "consumed digest");

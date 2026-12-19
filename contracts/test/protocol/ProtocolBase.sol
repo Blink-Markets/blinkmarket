@@ -25,6 +25,7 @@ interface Vm {
     function warp(uint256) external;
     function roll(uint256) external;
     function chainId(uint256) external;
+    function etch(address, bytes calldata) external;
     function expectRevert() external;
     function expectRevert(bytes4) external;
     function expectRevert(bytes calldata) external;
@@ -107,6 +108,8 @@ abstract contract ProtocolBase {
         p.replayAllowed = true;
         // Zero so the balance assertions of most suites stay exact; KeeperReward.t.sol and the invariant handler set it.
         p.keeperReward = 0;
+        p.minTakerFee = 1_000;
+        p.makerFeeShareBps = 2_500;
     }
 
     // Addresses of a generation whose four contracts the deployer creates next, in order

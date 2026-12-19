@@ -1,6 +1,6 @@
 # Next contract generation: design spec
 
-Date: 2026-11-23. Status: reviewed design (2026-11-27); the user decided the open questions of §10 on 2026-11-26, and on 2026-12-16 settled issues #81 and #93 for the testnet generation (O-31 to O-40 in §2.2, which override any text of this spec that they contradict; the main places carry a *Changed on 2026-12-16* note). No part of Mechanism R or of the vault accounting is implemented, and the website will not describe it until it is built [User U24].
+Date: 2026-11-23. Status: reviewed design (2026-11-27); the user decided the open questions of §10 on 2026-11-26, and on 2026-12-16 settled issues #81 and #93 for the testnet generation (O-31 to O-40 in §2.2, and O-41 to O-45 of 2026-12-17 on credit and the fee floor, which override any text of this spec that they contradict; the main places carry a *Changed on 2026-12-16* note). No part of Mechanism R or of the vault accounting is implemented, and the website will not describe it until it is built [User U24].
 
 This spec turns the confirmed long-horizon decisions into a design for Blink's next contract generation, together with the off-chain changes that go with it. Blink's contracts have no admin and cannot be upgraded, so a change ships as a new deployment generation (record §10).
 
@@ -259,6 +259,14 @@ The spec makes these choices where the sources are silent and the choice has lit
   - *Before it opens:* the indexer and the API serve bounties, windows and the baseline; the SDK covers commit, reveal and claims; the sponsor, forecaster and keeper reference agents run; the market page shows the paid baseline; the guides are written.
   - *Later, with no new generation:* credit by relative score (§4.9), whose thresholds are not set, and the reference maker's depth rule (§5.4).
   - The hosted API and website then switch to the new generation. p2-alpha-1 stays on chain and runs to its end under its own rules, and the docs keep its addresses. A notice goes out before the switch, so that testers can redeem on their own.
+
+**Credit farming and the fee floor (issue #28 items 5 and 11; decided in #63, 2026-12-17).** Five decisions for the next testnet generation. O-41 to O-45 apply to it only; p2-alpha-1 keeps its rules.
+
+- **O-41. Credit follows fees that others paid.** The creator's and the proposer's credit gain is sized by `creditBasis(id)` = `min(maxPayout, outsideFees × 200)`, where `outsideFees` leaves out the fees the market's creator and its proposer paid. An untraded market earns no credit. Credit from disputes (bond posters and jurors) stays sized by `maxPayout`: bonds and stake back it.
+- **O-42. Different creator and proposer addresses both gain; one address in both roles earns the creator gain only.** Different addresses cannot be seen as related on chain, and the fee-scaled basis makes faking them cost money.
+- **O-43. The phase-in counts a market only when `creditBasis(id) >= creditUnitMicros`.** This replaces "any market with fees from others", under which one 1-share fill (3,500 micros in all) advanced the phase-in. Reducers follow the same rule for a manifest with `minTakerFee`.
+- **O-44. A fee floor and a maker fee, as `Params` fields.** `minTakerFee` (1,000 micros in the testnet presets) is the least taker fee per fill; `makerFeeShareBps` (2,500) is the maker's share of the `feeBps` rate on the notional. Both come after `keeperReward` and are optional in the manifest, so p2-alpha-1 stays as it is. O-34's request to derive the floor from `UNIT` is still open and has its own step in the stage 1 plan. The per-taker share cap is a sizing limit, not a security limit.
+- **O-45. No fixed gain for a survived challenge, and the farming cost is accepted.** A fixed gain would reopen a self-challenge path that costs only the juror cut. A full gain costs fees of 0.5% of `maxPayout`; the party that holds the creator and the proposer roles gets the creator share, the resolution share and the keeper tip back, so both roles together cost it about 0.3% net (0.3015 bUSD on a 100 bUSD market with the preset shares). The testnet accepts this.
 
 ### 2.3 Conflicts and gaps that the dates do not settle
 
