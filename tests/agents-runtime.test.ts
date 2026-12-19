@@ -17,6 +17,7 @@ import { fixtureModel, type MarketView } from "../examples/agents/src/lib/model.
 import { emptyState, loadState, saveState, type AgentState } from "../examples/agents/src/lib/state.ts";
 import { parseWorld } from "../examples/agents/src/lib/world.ts";
 import { createTrader } from "../examples/agents/src/roles/trader.ts";
+import { jurorMinClaimDefaultOf } from "../examples/agents/src/lib/sizes.ts";
 import { workingBalanceOf } from "../examples/agents/src/roles/maker.ts";
 import { bondOf } from "../examples/agents/src/lib/resolution.ts";
 
@@ -324,7 +325,7 @@ function traderContext(overrides: {
     deployment: {
       generation: { markets: "0x" + "bb".repeat(20), registry: "0x" + "cc".repeat(20) },
       shared: { busd: "0x" + "dd".repeat(20), faucet: "0x" + "ee".repeat(20) },
-      params: { feeBps: "100", minRoleStake: "1000000", registrationFee: "1000000" },
+      params: { feeBps: "100", minRoleStake: "1000000", registrationFee: "1000000", maxFillShares: 100 },
     },
     state: overrides.state ?? { data: emptyState(), save: async () => undefined },
     client: overrides.client,
@@ -801,25 +802,28 @@ test("BLINK_JUROR_MIN_CLAIM_BUSD is unset by default and must be a plain decimal
   }
 });
 
-// The collateral of p2-alpha-1 (6-decimal bUSD) and of a deployment that counts in an 18-decimal vault share.
-const alphaDeployment = { shared: { busd: "0x" + "dd".repeat(20) } };
+// The collateral and the parameters of p2-alpha-1 (6-decimal bUSD, a cap of 100 on a fill) and of a deployment that
+// counts in an 18-decimal vault share with the testnet caps (a cap of 5).
+const alphaDeployment = { shared: { busd: "0x" + "dd".repeat(20) }, params: { maxFillShares: 100, minRoleStake: "100000000", feeBps: 100 } };
 const shareDeployment = {
   shared: { busd: "0x" + "dd".repeat(20) },
   collateral: { vault: "0x" + "ee".repeat(20), asset: "0x" + "dd".repeat(20), decimals: 18, rateWad: "0" },
+  params: { maxFillShares: 5, minRoleStake: "5000000000000000000", feeBps: 100 },
 };
+// [label, deployment, unit, the maker's working balance in whole units, the juror's default claim in base units]
 const deployments = [
-  ["6 decimals", alphaDeployment, 10n ** 6n],
-  ["18 decimals", shareDeployment, 10n ** 18n],
+  ["6 decimals", alphaDeployment, 10n ** 6n, 100n, 1_000_000n],
+  ["18 decimals", shareDeployment, 10n ** 18n, 10n, 5n * 10n ** 16n],
 ] as const;
 
-for (const [label, deployment, unit] of deployments) {
-  test(`the maker deposits 100 whole units and the juror's smallest claim is 1 whole unit, with ${label}`, () => {
-    assert.equal(workingBalanceOf(deployment as never), 100n * unit);
-    assert.equal(jurorMinClaimOf(undefined, collateralOf(deployment as never).unit), unit);
-    assert.equal(jurorMinClaimOf("1", unit), unit);
-    assert.equal(jurorMinClaimOf("0.5", unit), unit / 2n);
-    assert.equal(jurorMinClaimOf("25.000001", unit), (25_000_001n * unit) / 1_000_000n);
-    assert.equal(jurorMinClaimOf("0.000001", unit), unit / 1_000_000n);
+for (const [label, deployment, unit, workingUnits, defaultClaim] of deployments) {
+  test(`the maker deposits ${workingUnits} whole units and the juror's default claim is ${defaultClaim} base units, with ${label}`, () => {
+    assert.equal(workingBalanceOf(deployment as never), workingUnits * unit);
+    assert.equal(jurorMinClaimOf(undefined, collateralOf(deployment as never).unit, jurorMinClaimDefaultOf(deployment.params)), defaultClaim);
+    assert.equal(jurorMinClaimOf("1", unit, defaultClaim), unit);
+    assert.equal(jurorMinClaimOf("0.5", unit, defaultClaim), unit / 2n);
+    assert.equal(jurorMinClaimOf("25.000001", unit, defaultClaim), (25_000_001n * unit) / 1_000_000n);
+    assert.equal(jurorMinClaimOf("0.000001", unit, defaultClaim), unit / 1_000_000n);
   });
 
   test(`a bond is counted on the maximum payout in the unit of the deployment, with ${label}`, async () => {
@@ -838,8 +842,8 @@ for (const [label, deployment, unit] of deployments) {
 }
 
 test("the smallest claim of a 4-decimal collateral never rounds to zero", () => {
-  assert.equal(jurorMinClaimOf("0.000001", 10_000n), 1n);
-  assert.equal(jurorMinClaimOf("0.5", 10_000n), 5_000n);
+  assert.equal(jurorMinClaimOf("0.000001", 10_000n, 0n), 1n);
+  assert.equal(jurorMinClaimOf("0.5", 10_000n, 0n), 5_000n);
 });
 
 test("main.ts takes the loop period from env.tickMs and keeps 2000 by default", async () => {

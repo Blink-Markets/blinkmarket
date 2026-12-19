@@ -415,7 +415,7 @@ async function replayRefusal(ctx: AgentContext, request: Parameters<typeof send>
 
 /**
  * Claims what the reward stream has accrued for this juror, whatever it voted in: when it reaches
- * the minimum (`ctx.jurorMinClaim`, default one whole unit of the collateral), or, once the stream has ended, whatever is left, so that
+ * the minimum (`ctx.jurorMinClaim`, default minRoleStake / 100), or, once the stream has ended, whatever is left, so that
  * nothing stays behind and a transaction is not sent every tick. A claim counts only when the
  * receipt carries this juror's `RewardsClaimed`; a success without it is logged as `claim_empty`.
  * A transient failure is tried again on the next tick. A claim the chain refuses is logged once as

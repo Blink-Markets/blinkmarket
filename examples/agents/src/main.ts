@@ -17,7 +17,7 @@
 // defaults. With `https` the process makes requests outside the API: read "Where the pages come from" in
 // examples/agents/README.md first. The process stops at start with PROXY_CONFIGURED if a proxy variable is set.
 //
-// BLINK_JUROR_MIN_CLAIM_BUSD (optional, default 1) is the least, in whole units of the collateral, that the juror claims while the reward
+// BLINK_JUROR_MIN_CLAIM_BUSD (optional, default minRoleStake / 100: 1 on p2-alpha-1) is the least, in whole units of the collateral, that the juror claims while the reward
 // stream runs; once the stream has ended it claims whatever is left.
 //
 // BLINK_AGENT_TICK_MS (optional, default 2000, from 500 to 3600000) is the pause between rounds of ticks;

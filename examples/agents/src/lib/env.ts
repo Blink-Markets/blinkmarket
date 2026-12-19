@@ -26,6 +26,7 @@ import {
   initChainState,
   rolesScan,
 } from "./events.ts";
+import { jurorMinClaimDefaultOf } from "./sizes.ts";
 import { loadStateFile, saveState, type AgentState } from "./state.ts";
 
 export const CHAIN_ID = 84532;
@@ -49,11 +50,11 @@ const MIN_CLAIM_SCALE = 1_000_000n;
 
 /**
  * The juror's smallest claim in base units of the deployment's collateral: `whole` units (the text of
- * BLINK_JUROR_MIN_CLAIM_BUSD), or one whole unit when it is unset. `unit` is `collateralOf(deployment).unit`.
+ * BLINK_JUROR_MIN_CLAIM_BUSD), or `fallback` (base units; `jurorMinClaimDefaultOf`) when it is unset. `unit` is `collateralOf(deployment).unit`.
  * A fraction the unit cannot show rounds up, so a set minimum never becomes zero.
  */
-export function jurorMinClaimOf(whole: string | undefined, unit: bigint): bigint {
-  if (whole === undefined) return unit;
+export function jurorMinClaimOf(whole: string | undefined, unit: bigint, fallback: bigint): bigint {
+  if (whole === undefined) return fallback;
   const match = MIN_CLAIM_PATTERN.exec(whole);
   if (!match) throw new Error("INVALID_ENV:BLINK_JUROR_MIN_CLAIM_BUSD");
   const scaled = BigInt(match[1]! + (match[2] ?? "").padEnd(6, "0"));
@@ -103,7 +104,7 @@ export type AgentEnv = {
   /**
    * BLINK_JUROR_MIN_CLAIM_BUSD in whole units, as written: the juror claims its streamed rewards once
    * they reach this (or once the stream has ended). Set by `loadAgentEnv` only when the variable is;
-   * `createContext` scales it to the deployment's unit, or takes one whole unit when it is absent.
+   * `createContext` scales it to the deployment's unit, or takes minRoleStake / 100 when it is absent.
    */
   jurorMinClaimBusd?: string;
   /**
@@ -257,7 +258,7 @@ export async function loadAgentEnv(
   if (minClaimRaw) {
     // Plain decimal digits only, at most six of them after the point: no sign, exponent or hex, and above zero.
     // It stays in whole units here; `createContext` scales it once the deployment's unit is known.
-    if (jurorMinClaimOf(minClaimRaw, MIN_CLAIM_SCALE) <= 0n) throw new Error("INVALID_ENV:BLINK_JUROR_MIN_CLAIM_BUSD");
+    if (jurorMinClaimOf(minClaimRaw, MIN_CLAIM_SCALE, 0n) <= 0n) throw new Error("INVALID_ENV:BLINK_JUROR_MIN_CLAIM_BUSD");
     jurorMinClaimBusd = minClaimRaw;
   }
   const sourceFetcherRaw = env["BLINK_SOURCE_FETCHER"]?.trim();
@@ -384,7 +385,7 @@ export async function createContext(
     model: options.model,
     fetcher: options.fetcher,
     heartbeatSeconds: options.heartbeatSeconds ?? env.heartbeatSeconds ?? DEFAULT_HEARTBEAT_HOURS * 3600,
-    jurorMinClaim: options.jurorMinClaim ?? jurorMinClaimOf(env.jurorMinClaimBusd, collateralOf(deployment).unit),
+    jurorMinClaim: options.jurorMinClaim ?? jurorMinClaimOf(env.jurorMinClaimBusd, collateralOf(deployment).unit, jurorMinClaimDefaultOf(deployment.params)),
     logBlockRange: options.logBlockRange ?? env.logBlockRange ?? DEFAULT_LOG_BLOCK_RANGE,
     logChunksPerTick: options.logChunksPerTick ?? env.logChunksPerTick ?? DEFAULT_LOG_CHUNKS_PER_TICK,
     logConfirmations: options.logConfirmations ?? env.logConfirmations ?? DEFAULT_LOG_CONFIRMATIONS,
