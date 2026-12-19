@@ -39,7 +39,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         uint256 before = busd.balanceOf(taker) + busd.balanceOf(challenger) + busd.balanceOf(j1);
         _open(id); _fill(id, MAKER_KEY, taker, 1, 100);
         _propose(id);
-        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, EVIDENCE);
+        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, Outcome.NO, EVIDENCE);
         _round(dispute, 1, 0); _finalize(dispute);
         resolution.settleVote(dispute, 0, j2); resolution.settleVote(dispute, 0, j1);
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.NO));
@@ -126,7 +126,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         _round(dispute, 0, 0);
         address appellant = _role(actor("challenger appellant"), Role.CHALLENGER);
         uint256 challengerBefore = busd.balanceOf(challenger);
-        vm.prank(appellant); resolution.appeal(dispute);
+        vm.prank(appellant); resolution.appeal(dispute, 1);
         uint256 appellantBefore = busd.balanceOf(appellant);
         _round(dispute, 1, 1); _finalize(dispute);
         resolution.settleVote(dispute, 0, j1); resolution.settleVote(dispute, 0, j2);
@@ -154,7 +154,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
         vm.prank(j1); markets.redeem(id);
         _propose(id);
-        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, EVIDENCE);
+        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, Outcome.NO, EVIDENCE);
         vm.expectRevert(BlinkResolution.ConflictedJuror.selector);
         vm.prank(j1); resolution.commitVote(dispute, keccak256(abi.encode(dispute, uint256(0), j1, uint8(0), EVIDENCE)));
         (IBlinkMarkets.Quote memory q, bytes memory sig) = _quote(id, MAKER_KEY, taker, 0, 1);

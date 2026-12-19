@@ -50,14 +50,17 @@ async function handleTransaction(deps: TransactionDeps, req: ServiceRequest) {
 }
 // --- end of the tracked-transaction group ---
 
-const payout = (m: ProtocolMarket, yes: bigint, no: bigint) =>
+// INVALID refunds what the position cost; a p2-alpha-1 position carries no cost and gets half a unit a share.
+const payout = (m: ProtocolMarket, yes: bigint, no: bigint, cost?: string) =>
   m.state !== "FINAL"
     ? null
     : (m.finalOutcome === "YES"
         ? yes * 1_000_000n
         : m.finalOutcome === "NO"
           ? no * 1_000_000n
-          : (yes + no) * 500_000n
+          : cost === undefined
+            ? (yes + no) * 500_000n
+            : BigInt(cost)
       ).toString();
 
 export function createMarketReadService(
@@ -204,7 +207,12 @@ export function createMarketReadService(
                 ...p,
                 marketState: market.state,
                 finalOutcome: market.finalOutcome,
-                payoutMicros: payout(market, BigInt(p.yesShares), BigInt(p.noShares)),
+                payoutMicros: payout(
+                  market,
+                  BigInt(p.yesShares),
+                  BigInt(p.noShares),
+                  p.costMicros,
+                ),
               };
             }),
           ),

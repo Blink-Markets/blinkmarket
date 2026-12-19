@@ -112,6 +112,7 @@ interface IBlinkMarkets {
     function consumed(bytes32 digest) external view returns (bool);
     function cancelled(bytes32 digest) external view returns (bool);
     function getPosition(uint256 id, address account) external view returns (uint256 yesShares, uint256 noShares);
+    function positionCost(uint256 id, address account) external view returns (uint256);
 
     // settlement
     function feePool(uint256 id) external view returns (uint256);

@@ -99,8 +99,11 @@ export type Anchor = z.infer<typeof Anchor>;
 
 // ---- Resolution, jurors and fees (read models of BlinkResolution, BlinkJurors, BlinkMarkets) ----
 
-/** A dispute choice as the contract stores it: 0 is YES and 1 is NO; in a creation dispute 1 upholds the challenge. */
-export const Choice = z.union([z.literal(0), z.literal(1)]);
+/**
+ * A dispute choice as the contract stores it: 0 is YES, 1 is NO and 2 is INVALID (a p2-alpha-1
+ * deployment has no 2); in a creation dispute 1 upholds the challenge and 0 rejects it.
+ */
+export const Choice = z.union([z.literal(0), z.literal(1), z.literal(2)]);
 export type Choice = z.infer<typeof Choice>;
 export const DisputeKindName = z.enum(["CREATION", "RESULT"]);
 export type DisputeKindName = z.infer<typeof DisputeKindName>;
@@ -130,6 +133,10 @@ export const ProtocolDispute = z.object({
   settled: z.boolean(),
   /** The hard deadline passed before any round decided the dispute. False when a decided round was finalized, even at the deadline. */
   timedOut: z.boolean(),
+  /** The answer the challenger claimed. Absent in a p2-alpha-1 deployment, whose events carry none. */
+  claim: Choice.optional(),
+  /** Each appeal's poster and the answer its bond backs, in order. Absent like `claim`. */
+  appeals: z.array(z.object({ appellant: Address, choice: Choice })).optional(),
   /** The latest decided round's leading choice, once the dispute is settled; null while open and when `timedOut`. */
   finalChoice: Choice.nullable(),
 });
@@ -144,8 +151,8 @@ export const ProtocolRound = z.object({
   revealEnd: z.number(),
   appealEnd: z.number(),
   committedWeight: Uint,
-  /** Revealed weight per choice: [YES, NO]. */
-  revealedWeight: z.tuple([Uint, Uint]),
+  /** Revealed weight per choice: [YES, NO, INVALID]; a p2-alpha-1 deployment has [YES, NO]. */
+  revealedWeight: z.union([z.tuple([Uint, Uint, Uint]), z.tuple([Uint, Uint])]),
   committers: z.number(),
   revealers: z.number(),
   /** Meaningful once `settled` and not `restarted`; 0 before that, as in the contract. */
@@ -193,11 +200,14 @@ export const FeeBreakdown = z.object({
   treasury: Uint,
   /** Paid to the market creator; 0 when the market ended INVALID. */
   creator: Uint,
-  /** Paid to the proposer, after the keeper tip; 0 when the proposal did not win. */
+  /** Paid to the proposer, after the keeper tip; 0 when the proposal did not win or nothing was decided. */
   resolution: Uint,
   keeperTip: Uint,
   keeper: Address,
-  /** Juror share plus every share redirected to jurors; 0 when no juror stake existed. */
+  /**
+   * Juror share plus every share redirected to jurors; 0 when no juror stake existed. In the current
+   * generation an INVALID market redirects nothing to jurors: it goes to the treasury.
+   */
   jurors: Uint,
   bounty: Uint,
   /** The bounty recipient; null when no bounty was paid. */

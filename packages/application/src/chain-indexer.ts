@@ -7,7 +7,7 @@ import {
   type ProtocolProjection,
   type ProtocolEvent,
 } from "@blink/domain";
-import type { ProtocolParams } from "@blink/schemas";
+import type { FoldParams } from "@blink/schemas";
 import type {
   ChainBlock,
   ChainGateReason,
@@ -85,7 +85,7 @@ const eventKey = (e: ProtocolEvent) =>
 // A contradiction between events and projection is a gate condition, not a crash.
 function tryFold(
   events: readonly ProtocolEvent[],
-  rules: ProtocolParams,
+  rules: FoldParams,
 ): ProtocolProjection | null {
   try {
     return foldProtocolEvents(events, rules);
@@ -97,7 +97,7 @@ function tryFold(
 function tryAdvance(
   base: ProtocolProjection,
   events: readonly ProtocolEvent[],
-  rules: ProtocolParams,
+  rules: FoldParams,
 ): ProtocolProjection | null {
   let next = base;
   try {
@@ -129,7 +129,7 @@ export function createChainIndexer(deps: {
     throw new Error("INVALID_CHAIN_INDEXER_DEPLOYMENT_BLOCK");
   const baselineNumber = deps.deploymentBlock - 1n;
   let chainVerified = false;
-  let rules: ProtocolParams;
+  let rules: FoldParams;
 
   const result = (
     gateReason: string | null,

@@ -32,6 +32,9 @@ contract ProtocolHandler is ProtocolScenario {
     uint256 public redemptions;
     uint256 public voteSettlements;
     mapping(uint256 => uint256) public finalizedAt;
+    mapping(uint256 => mapping(address => uint256)) public cost;
+    mapping(uint256 => bool) public redemptionStarted;
+    mapping(uint256 => Outcome) public proposed;
     // The markets a call finalized from the hard deadline on, as an unchallenged proposal.
     mapping(uint256 => bool) public lateUnchallenged;
     uint256 public lateFinalizations;
@@ -108,12 +111,19 @@ contract ProtocolHandler is ProtocolScenario {
         if (m.state != MarketState.OPEN || token.clock() < m.openAt || token.clock() + 30 >= m.closeAt) return;
         address who = seller % 2 == 0 ? maker : maker2;
         uint64 qty = rawQty % 10 + 1;
-        if (m.totalMintedPairs + qty > m.maxPairs || free[who] < uint256(qty) * 500000) return;
-        _fill(id, seller % 2 == 0 ? MAKER_KEY : MAKER2_KEY, taker, side % 2, qty);
+        if (m.totalMintedPairs + qty > m.maxPairs) return;
+        uint16 price = uint16(1000 + seed % 8001);
         uint256 notional = uint256(qty) * 1e6;
+        uint256 takerCost = uint256(qty) * price * 100;
+        if (free[who] < notional - takerCost) return;
+        (IBlinkMarkets.Quote memory q, bytes memory sig) =
+            _quoteAt(id, seller % 2 == 0 ? MAKER_KEY : MAKER2_KEY, taker, side % 2, qty, price);
+        vm.prank(taker); markets.fillQuote(q, sig);
         escrow[id] += notional;
-        fees[id] += (notional / 2) * p.feeBps / 10000;
-        free[who] -= notional / 2;
+        fees[id] += takerCost * p.feeBps / 10000;
+        free[who] -= notional - takerCost;
+        cost[id][taker] += takerCost;
+        cost[id][who] += notional - takerCost;
         if (side % 2 == 0) { yes[id][taker] += qty; no[id][who] += qty; }
         else { no[id][taker] += qty; yes[id][who] += qty; }
     }
@@ -139,7 +149,8 @@ contract ProtocolHandler is ProtocolScenario {
             if (!registry.hasRole(proposer, Role.PROPOSER) || token.clock() >= m.proposalDeadline) return;
             if (token.clock() < m.closeAt) vm.warp(m.closeAt);
             uint256 bond = registry.bondFor(proposer, Role.PROPOSER, markets.maxPayout(id) * p.proposerBondBps / 10000);
-            vm.prank(proposer); resolution.propose(id, Outcome.YES, EVIDENCE, "fixture://evidence");
+            proposed[id] = Outcome(action % 3);
+            vm.prank(proposer); resolution.propose(id, proposed[id], EVIDENCE, "fixture://evidence");
             resolutionBonds[id] += bond;
             uint256 window = p.resultChallengeWindow[0];
             uint256 reduction = registry.creditOf(proposer, Role.PROPOSER) * p.challengeWindowStepSeconds;
@@ -148,7 +159,7 @@ contract ProtocolHandler is ProtocolScenario {
         } else if (m.state == MarketState.PROPOSED) {
             if (token.clock() < challengeEnd[id] && action % 3 != 0 && registry.hasRole(challenger, Role.CHALLENGER)) {
                 uint256 bond = registry.bondFor(challenger, Role.CHALLENGER, markets.maxPayout(id) * p.challengeBondBps / 10000);
-                vm.prank(challenger); disputeOf[id] = resolution.challengeResult(id, EVIDENCE);
+                vm.prank(challenger); disputeOf[id] = resolution.challengeResult(id, Outcome((uint8(proposed[id]) + 1) % 3), EVIDENCE);
                 resolutionBonds[id] += bond;
             } else {
                 if (token.clock() < challengeEnd[id]) vm.warp(challengeEnd[id]);
@@ -166,9 +177,13 @@ contract ProtocolHandler is ProtocolScenario {
             if (token.clock() < r.appealEnd && action % 3 == 0 && d.appealRound + 1 < p.maxRounds
                 && uint256(token.clock()) + p.commitSeconds + p.revealSeconds + p.appealSeconds
                     < markets.getMarket(id).hardDeadline) {
-                bool challengerWon = r.leadingChoice == 1;
-                address appellant = challengerWon ? (creationDispute[id] ? creator : proposer) : challenger;
-                vm.prank(appellant); resolution.appeal(dispute); ++appeals;
+                // the proposer (or creator) and the challenger each back their own answer, when it is not leading
+                address first = creationDispute[id] ? creator : proposer;
+                uint8 firstBacks = creationDispute[id] ? 0 : uint8(proposed[id]);
+                uint8 secondBacks = creationDispute[id] ? 1 : (firstBacks + 1) % 3;
+                address appellant = r.leadingChoice != firstBacks ? first : challenger;
+                uint8 backs = r.leadingChoice != firstBacks ? firstBacks : secondBacks;
+                vm.prank(appellant); resolution.appeal(dispute, backs); ++appeals;
                 resolutionBonds[id] += d.lastBond * 2;
             } else {
                 if (token.clock() < r.appealEnd) vm.warp(r.appealEnd);
@@ -188,7 +203,7 @@ contract ProtocolHandler is ProtocolScenario {
                 && jurors.stakeAt(who, r.snapshotAt) != 0 && jurors.slashableStake(who) != 0
                 && registry.creditOf(who, Role.JUROR) >= r.creditThreshold
                 && (r.creditThreshold == 0 || jurors.eligibleAt(who, r.level, r.snapshotAt))) {
-                uint8 choice = (action / 2) % 2;
+                uint8 choice = (action / 2) % (creationDispute[id] ? 2 : 3);
                 _commit(dispute, who, choice);
                 committed[dispute][d.currentRound][who] = true;
                 choices[dispute][d.currentRound][who] = choice;
@@ -218,7 +233,7 @@ contract ProtocolHandler is ProtocolScenario {
     }
 
     // A proposal nobody challenged stands from the hard deadline on: the call that finalizes it late is paid the
-    // escrow once and ends the market on the proposal (always YES here), where it used to end INVALID.
+    // escrow once and ends the market on the proposal, where it used to end INVALID.
     function finalizeLate(uint256 seed) external {
         if (count == 0) return;
         uint256 id = seed % count + 1;
@@ -228,7 +243,7 @@ contract ProtocolHandler is ProtocolScenario {
         uint256 keeperBefore = busd.balanceOf(address(this));
         resolution.finalizeUnchallenged(id); _paidOnce(id, keeperBefore); _recordFinal(id);
         lateUnchallenged[id] = true; ++lateFinalizations;
-        require(markets.getMarket(id).finalOutcome == Outcome.YES, "a late unchallenged proposal ended INVALID");
+        require(markets.getMarket(id).finalOutcome == proposed[id], "a late unchallenged proposal was undone");
     }
 
     function tick(uint32 delta) external { vm.warp(token.clock() + uint256(delta) % 6 hours); }
@@ -270,11 +285,12 @@ contract ProtocolHandler is ProtocolScenario {
         IBlinkMarkets.Market memory m = markets.getMarket(id);
         if (m.state != MarketState.FINAL || yes[id][who] + no[id][who] == 0) return;
         uint256 payout = m.finalOutcome == Outcome.YES ? yes[id][who] * 1e6
-            : m.finalOutcome == Outcome.NO ? no[id][who] * 1e6 : (yes[id][who] + no[id][who]) * 500000;
+            : m.finalOutcome == Outcome.NO ? no[id][who] * 1e6 : cost[id][who];
         uint256 before = busd.balanceOf(who);
         vm.prank(who); markets.redeem(id);
         require(busd.balanceOf(who) == before + payout, "redemption differs from ghost positions");
-        escrow[id] -= payout; yes[id][who] = 0; no[id][who] = 0; ++redemptions;
+        escrow[id] -= payout; yes[id][who] = 0; no[id][who] = 0; cost[id][who] = 0; redemptionStarted[id] = true;
+        ++redemptions;
     }
 
     function claim(uint256 seed) external {
@@ -294,7 +310,11 @@ contract ProtocolHandler is ProtocolScenario {
             for (uint256 a; a < accounts.length; ++a) {
                 (uint256 y, uint256 n) = markets.getPosition(id, accounts[a]);
                 require(y == yes[id][accounts[a]] && n == no[id][accounts[a]], "ghost position mismatch");
+                require(markets.positionCost(id, accounts[a]) == cost[id][accounts[a]], "ghost cost mismatch");
             }
+            // Until someone redeems, the open positions' costs add up to the market's escrow.
+            require(redemptionStarted[id] || cost[id][taker] + cost[id][maker] + cost[id][maker2] == m.escrowMicros,
+                "costs differ from escrow");
         }
         require(markets.makerFree(maker) == free[maker] && markets.makerFree(maker2) == free[maker2], "ghost free mismatch");
         require(busd.balanceOf(address(markets)) >= marketLiability, "markets insolvent");
@@ -335,8 +355,9 @@ contract ProtocolHandler is ProtocolScenario {
     function assertDeadline() external view {
         for (uint256 id = 1; id <= count; ++id) {
             IBlinkMarkets.Market memory m = markets.getMarket(id);
-            if (m.state == MarketState.FINAL && m.finalOutcome == Outcome.INVALID) {
-                require(finalizedAt[id] >= m.hardDeadline, "INVALID finalized early");
+            // A proposal or a jury can say INVALID before the deadline; only the undecided end has to wait for it.
+            if (m.state == MarketState.FINAL && resolution.undecided(id)) {
+                require(finalizedAt[id] >= m.hardDeadline, "undecided INVALID finalized early");
             }
         }
     }
@@ -345,7 +366,7 @@ contract ProtocolHandler is ProtocolScenario {
         for (uint256 id = 1; id <= count; ++id) {
             if (!lateUnchallenged[id]) continue;
             IBlinkMarkets.Market memory m = markets.getMarket(id);
-            require(m.state == MarketState.FINAL && m.finalOutcome == Outcome.YES, "late unchallenged proposal undone");
+            require(m.state == MarketState.FINAL && m.finalOutcome == proposed[id], "late unchallenged proposal undone");
         }
     }
 

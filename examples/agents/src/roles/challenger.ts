@@ -1,10 +1,9 @@
 // The challenger. It objects to a market in its creation window when its model finds a ground, and
-// challenges a proposed result when its model computes a different outcome or when the proposal's
-// evidence bytes cannot be fetched from `/v1/content` (an unsupported proposal). The CHALLENGER
-// role is joined by `onboard`. Safety does not depend on this agent being online.
+// challenges a proposed result only when its model has a different answer, which it claims. The
+// CHALLENGER role is joined by `onboard`. Safety does not depend on this agent being online.
 //
 // An agent outside this repository imports the same names from "@blink/client".
-import { CREATION_GROUND, OUTCOME, ROLE, agentAbi } from "@blink/client";
+import { CREATION_GROUND, OUTCOME, ROLE, resolutionAbiFor, resolutionRulesOf } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import {
@@ -13,7 +12,7 @@ import {
   attempt,
   bondOf,
   chainSeconds,
-  evidenceAvailable,
+  choiceFor,
   listAll,
   resolutionAddress,
   uploadEvidence,
@@ -29,8 +28,6 @@ const RESULT_DONE = "challenger.result";
 /** Another challenger got there first, or the window closed between the read and the send. */
 const LOST = ["InvalidState", "DeadlineViolation"];
 
-const utf8 = (text: string) => new TextEncoder().encode(text);
-
 async function challenge(
   ctx: AgentContext,
   marketId: string,
@@ -43,7 +40,7 @@ async function challenge(
   const done = await attempt(
     ctx,
     functionName === "challengeCreation" ? "CHALLENGE_CREATION" : "CHALLENGE_RESULT",
-    { address: resolutionAddress(ctx), abi: agentAbi.resolution, functionName, args } as never,
+    { address: resolutionAddress(ctx), abi: resolutionAbiFor(ctx.deployment), functionName, args } as never,
     LOST,
     fields,
   );
@@ -78,19 +75,21 @@ async function challengeResults(ctx: AgentContext, now: number) {
     const { proposal } = await ctx.client.getMarket({ marketId: market.marketId });
     if (!proposal || now >= proposal.challengeEnd) continue;
     if (proposal.proposer.toLowerCase() === ctx.account.address.toLowerCase()) continue;
-    let evidence: Uint8Array | null = null;
-    if (!(await evidenceAvailable(ctx, proposal.evidenceHash))) {
-      evidence = utf8(JSON.stringify({ reason: "EVIDENCE_UNAVAILABLE", evidenceHash: proposal.evidenceHash }));
-    } else {
-      const view = viewOf(item);
-      const answer = view && (await ctx.model.outcome(view));
-      if (answer && OUTCOME[answer.outcome] !== OUTCOME[proposal.outcome as "YES" | "NO"]) evidence = answer.evidence;
-    }
-    if (evidence === null) continue;
-    await challenge(ctx, market.marketId, market.maxPairs, "challengeResult", [
-      BigInt(market.marketId),
-      await uploadEvidence(ctx, evidence),
-    ]);
+    const view = viewOf(item);
+    const answer = view && (await ctx.model.outcome(view));
+    if (!answer) continue;
+    const claim = choiceFor(ctx, answer.outcome);
+    if (claim === undefined || claim === OUTCOME[proposal.outcome]) continue;
+    const id = BigInt(market.marketId);
+    const evidenceHash = await uploadEvidence(ctx, answer.evidence);
+    // p2-alpha-1 takes no claim: its challenge is for the other of YES and NO.
+    await challenge(
+      ctx,
+      market.marketId,
+      market.maxPairs,
+      "challengeResult",
+      resolutionRulesOf(ctx.deployment) === "p2-alpha-1" ? [id, evidenceHash] : [id, claim, evidenceHash],
+    );
   }
 }
 

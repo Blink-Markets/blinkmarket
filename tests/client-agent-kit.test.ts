@@ -20,6 +20,7 @@ import {
   ROLE,
   agentAbi,
   parseMarketSpec,
+  resolutionAbiFor,
   quoteTypedData,
   templateIdFor,
   voteCommitment,
@@ -98,6 +99,23 @@ test("agentAbi matches the frozen p2-alpha-1 ABIs and the compiled shared artifa
       const match = generated.get(keyOf(item));
       assert.ok(match, `${key}: ${keyOf(item)} exists in ${artifact}`);
       assert.deepEqual(shape(item), shape(match), `${key}: ${keyOf(item)}`);
+    }
+  }
+});
+
+test("resolutionAbiFor follows the deployment: frozen for p2-alpha-1, compiled for the current generation", () => {
+  const pinned = (abiHash: string) => ({ contracts: { BlinkResolution: { abiHash } } });
+  for (const [hash, source] of [
+    ["0xababaf21042111812347a572e80b79f8ce8cce01f4905bc93291457382f57f7e", p2Alpha1Abi.resolution as Abi],
+    [`0x${"01".repeat(32)}`, compiled("BlinkResolution")],
+  ] as const) {
+    const generated = new Map(source.map((i) => [keyOf(i), i]));
+    const own = resolutionAbiFor(pinned(hash));
+    assert.equal(new Set(own.map(keyOf)).size, own.length, "no duplicates");
+    for (const item of own) {
+      const match = generated.get(keyOf(item));
+      assert.ok(match, `${keyOf(item)} exists`);
+      assert.deepEqual(shape(item), shape(match), keyOf(item));
     }
   }
 });
