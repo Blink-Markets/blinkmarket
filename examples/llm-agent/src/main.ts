@@ -6,7 +6,7 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import type { Hex } from 'viem';
-import { createTools, redact } from './tools.ts';
+import { createTools, DEFAULT_MAX_WAIT_SECONDS, redact } from './tools.ts';
 
 function required(name: string): string {
   const value = process.env[name];
@@ -63,7 +63,7 @@ export function createToolDefinitions(tools: ReturnType<typeof createTools>, log
     define('chain_write', 'Send a transaction to a deployed contract and wait for its receipt, using one human-readable function signature, such as "function approve(address, uint256) returns (bool)". Returns the hash and a status: success, reverted, replaced (another transaction took its place; the hash is the mined one) or unknown (sent, but the receipt is not known: look the hash up, do not send again).', chainInput, tools.chainWrite),
     define('sign_typed_data', 'Sign EIP-712 typed data on chain 84532.', z.object({ domain: JsonText('{"chainId":84532}'), types: JsonText('{"Quote":[{"name":"maker","type":"address"}]}'), primaryType: z.string(), message: JsonText('{"maker":"0x…"}') }), async ({ domain, types, primaryType, message }) => tools.signTypedData({ domain: parseObject(domain), types: parseTypes(types), primaryType, message: parseObject(message) })),
     define('sign_message', 'Sign an outstanding wallet challenge message exactly once using personal sign.', z.object({ message: z.string() }), tools.signMessage),
-    define('wait', 'Wait up to 120 seconds.', z.object({ seconds: z.number() }), async ({ seconds }) => { if (seconds < 0 || seconds > 120) throw new Error('WAIT_LIMIT'); await new Promise((resolve) => setTimeout(resolve, seconds * 1000)); return { waited: seconds }; }),
+    define('wait', `Wait without sending anything, with exactly one of seconds (how long, 0 or more) or until (a Unix time in seconds, such as the openAt, closeAt or challengeEnd the API and the contracts give; a time already past returns at once). Waits sent in the same message run one after another, not at the same time, so five waits of 120 seconds take 600. The whole run may wait ${tools.maxWaitSeconds} seconds in total; a wait that does not fit in what is left is refused and nothing is waited. Returns waited (whole seconds), now (the Unix time now) and left (the seconds of waiting left in the run).`, z.object({ seconds: z.number().optional().describe('Seconds to wait, 0 or more'), until: z.number().optional().describe('Unix time in seconds to wait until') }), tools.wait),
   ];
 }
 // Only the Anthropic API documents these fields, so another Messages endpoint may reject them. One that ignores `thread`
@@ -86,7 +86,8 @@ export function createClient(env: Record<string, string | undefined> = process.e
 async function main() {
   const client = createClient();
   const key = required('BLINK_AGENT_KEY') as Hex;
-  const tools = createTools({ webUrl: required('BLINK_WEB_URL'), apiUrl: required('BLINK_API_URL'), rpcUrl: required('BLINK_RPC_URL'), privateKey: key, maxTxs: limit('BLINK_LLM_MAX_TXS', 50) });
+  const maxWaitSeconds = limit('BLINK_LLM_MAX_WAIT_SECONDS', DEFAULT_MAX_WAIT_SECONDS);
+  const tools = createTools({ webUrl: required('BLINK_WEB_URL'), apiUrl: required('BLINK_API_URL'), rpcUrl: required('BLINK_RPC_URL'), privateKey: key, maxTxs: limit('BLINK_LLM_MAX_TXS', 50), maxWaitSeconds });
   const llms = await tools.fetchDoc({ path: 'llms.txt' });
   const dir = fileURLToPath(new URL('../../../tmp/llm-agent/', import.meta.url));
   await mkdir(dir, { recursive: true });
