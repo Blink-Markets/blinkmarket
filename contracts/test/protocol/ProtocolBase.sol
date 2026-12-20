@@ -11,6 +11,11 @@ import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
 import {Params, GenerationAddresses} from "../../src/protocol/BlinkTypes.sol";
 
+// One whole unit of collateral.
+uint256 constant ONE = 1e6;
+// The smallest collateral amount that tests write, a millionth of ONE.
+uint256 constant MICRO = ONE / 1e6;
+
 interface Vm {
     struct Log { bytes32[] topics; bytes data; address emitter; }
     function record() external;
@@ -40,7 +45,7 @@ abstract contract ProtocolBase {
     // The attack cost is the stake that carries a level-0 round: a tenth of the stake's value at the 20% level-0 quorum.
     // At 5 bUSD per token that is half the stake in tokens, what the cost was when it was half of all stake at 1 bUSD
     // per token, so the fixtures keep their security capacity without changing the stake literals that carry vote weights.
-    uint256 internal constant TOKEN_PRICE_MICROS = 5_000_000;
+    uint256 internal constant TOKEN_PRICE_MICROS = 5 * ONE;
     BlinkFaucet internal faucet;
     BlinkTestUSD internal busd;
     BlinkToken internal token;
@@ -59,8 +64,8 @@ abstract contract ProtocolBase {
 
     // Test values satisfying every Params invariant (shares sum 10000, maxRounds <= 4, min windows <= windows).
     function defaultParams() internal pure returns (Params memory p) {
-        p.registrationFee = 10e6;
-        p.minRoleStake = 100e6;
+        p.registrationFee = 10 * ONE;
+        p.minRoleStake = 100 * ONE;
         p.roleExitCooldown = 1 days;
         p.feeBps = 100;
         p.treasuryShareBps = 3000;
@@ -98,7 +103,7 @@ abstract contract ProtocolBase {
         p.maxTakerShares = 500;
         p.maxFillShares = 100;
         p.creditHalfLife = 30 days;
-        p.creditUnitMicros = 100e6;
+        p.creditUnitMicros = 100 * ONE;
         p.creditGainCap = 50;
         p.creditLossMultiplier = 3;
         p.classCCreditThreshold = 10;
@@ -108,7 +113,7 @@ abstract contract ProtocolBase {
         p.replayAllowed = true;
         // Zero so the balance assertions of most suites stay exact; KeeperReward.t.sol and the invariant handler set it.
         p.keeperReward = 0;
-        p.minTakerFee = 1_000;
+        p.minTakerFee = 1_000 * MICRO;
         p.makerFeeShareBps = 2_500;
     }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase} from "./ProtocolBase.sol";
+import {ProtocolBase, ONE, MICRO} from "./ProtocolBase.sol";
 import {MockErc1271Wallet} from "./MockErc1271Wallet.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
@@ -34,14 +34,14 @@ contract ContractWalletMakerTest is ProtocolBase {
         _execute(address(faucet), abi.encodeCall(faucet.claim, ()));
         _execute(address(busd), abi.encodeCall(busd.approve, (address(registry), type(uint256).max)));
         _execute(address(registry), abi.encodeCall(registry.register, ()));
-        _execute(address(registry), abi.encodeCall(registry.joinRole, (Role.MAKER, 100e6)));
+        _execute(address(registry), abi.encodeCall(registry.joinRole, (Role.MAKER, 100 * ONE)));
         _execute(address(busd), abi.encodeCall(busd.approve, (address(markets), type(uint256).max)));
-        _execute(address(markets), abi.encodeCall(markets.depositMaker, (600e6)));
+        _execute(address(markets), abi.encodeCall(markets.depositMaker, (600 * ONE)));
 
         claimAs(owner);
         _join(owner, Role.MAKER);
         vm.prank(owner);
-        markets.depositMaker(600e6);
+        markets.depositMaker(600 * ONE);
         taker = fundedActor("taker");
         _join(taker, Role.TAKER);
         address creator = fundedActor("creator");
@@ -68,7 +68,7 @@ contract ContractWalletMakerTest is ProtocolBase {
         approveBusdAs(who, address(registry));
         vm.startPrank(who);
         registry.register();
-        registry.joinRole(role, 100e6);
+        registry.joinRole(role, 100 * ONE);
         vm.stopPrank();
         approveBusdAs(who, address(markets));
     }
@@ -93,7 +93,7 @@ contract ContractWalletMakerTest is ProtocolBase {
     function _expectFill(IBlinkMarkets.Quote memory q) private {
         bytes memory sig = _sign(q, OWNER_KEY);
         vm.expectEmit(true, true, true, true);
-        emit QuoteFilled(id, markets.hashQuote(q), q.maker, taker, 0, 100, 6000, 60e6, 40e6, 0.6e6);
+        emit QuoteFilled(id, markets.hashQuote(q), q.maker, taker, 0, 100, 6000, 60 * ONE, 40 * ONE, 600_000 * MICRO);
         vm.prank(taker);
         markets.fillQuote(q, sig);
         require(markets.consumed(markets.hashQuote(q)), "quote not consumed");
@@ -111,9 +111,9 @@ contract ContractWalletMakerTest is ProtocolBase {
         IBlinkMarkets.Quote memory q = _quote(address(wallet));
         uint256 beforeBalance = busd.balanceOf(taker);
         _expectFill(q);
-        eq(beforeBalance - busd.balanceOf(taker), 60.6e6);
-        eq(markets.feePool(id), 0.85e6); // taker fee 0.6 + maker fee 0.25
-        eq(markets.makerFree(address(wallet)), 559.75e6); // cost 40 + maker fee 0.25
+        eq(beforeBalance - busd.balanceOf(taker), 60_600_000 * MICRO);
+        eq(markets.feePool(id), 850_000 * MICRO); // taker fee 0.6 + maker fee 0.25
+        eq(markets.makerFree(address(wallet)), 559_750_000 * MICRO); // cost 40 + maker fee 0.25
         (uint256 walletYes, uint256 walletNo) = markets.getPosition(id, address(wallet));
         eq(walletYes, 0);
         eq(walletNo, 100);
@@ -127,8 +127,8 @@ contract ContractWalletMakerTest is ProtocolBase {
         (uint256 eoaYes, uint256 eoaNo) = markets.getPosition(id, owner);
         eq(eoaYes, walletYes);
         eq(eoaNo, walletNo);
-        eq(markets.feePool(id), 1.7e6);
-        eq(markets.getMarket(id).escrowMicros, 200e6);
+        eq(markets.feePool(id), 1_700_000 * MICRO);
+        eq(markets.getMarket(id).escrowMicros, 200 * ONE);
     }
 
     function test_contractWalletWrongSignerReverts() public {

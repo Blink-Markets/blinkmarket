@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase} from "./ProtocolBase.sol";
+import {ProtocolBase, ONE} from "./ProtocolBase.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
@@ -31,12 +31,12 @@ contract ResolutionMarketsStub {
     }
 
     function maxPayout(uint256 id) external view returns (uint256) {
-        return uint256(_markets[id].maxPairs) * 1e6;
+        return uint256(_markets[id].maxPairs) * ONE;
     }
 
     // The stub treats every market as fully traded by others, so these tests keep exercising resolution only.
     function creditBasis(uint256 id) external view returns (uint256) {
-        return uint256(_markets[id].maxPairs) * 1e6;
+        return uint256(_markets[id].maxPairs) * ONE;
     }
 
     function openPayoutTotal() external pure returns (uint256) {
@@ -85,8 +85,8 @@ contract ResolutionBasicTest is ProtocolBase {
     address internal creator;
     address internal juror;
     bytes32 internal constant EVIDENCE = keccak256("archived bytes");
-    uint256 internal constant PAYOUT = 1_000e6;
-    uint256 internal constant BOND = 50e6;
+    uint256 internal constant PAYOUT = 1_000 * ONE;
+    uint256 internal constant BOND = 50 * ONE;
 
     function setUp() public override {
         super.setUp();
@@ -120,7 +120,7 @@ contract ResolutionBasicTest is ProtocolBase {
             registry.register();
         }
         vm.prank(who);
-        registry.joinRole(role, 100e6);
+        registry.joinRole(role, 100 * ONE);
         approveBusdAs(who, address(resolution));
     }
 
@@ -185,7 +185,7 @@ contract ResolutionBasicTest is ProtocolBase {
         vm.warp(start + 1 hours - credit * 60);
         resolution.finalizeUnchallenged(2);
 
-        _gain(5_000e6);
+        _gain(5_000 * ONE);
         _seed(3, MarketState.OPEN, QuestionClass.A_COMPUTABLE);
         start = token.clock();
         _propose(3);
