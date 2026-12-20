@@ -107,6 +107,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     struct Position {
         uint256 yes;
         uint256 no;
+        uint256 cost; // what the account paid for its shares, fees not included; what an INVALID market refunds
     }
 
     uint256 public constant UNIT = 1_000_000;
@@ -316,6 +317,8 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         feesPaidBy[q.marketId][q.maker] += makerFee;
         Position storage t = positions[q.marketId][msg.sender];
         Position storage makerPosition = positions[q.marketId][q.maker];
+        t.cost += takerCost;
+        makerPosition.cost += makerCost;
         if (q.side == 0) {
             t.yes += q.quantity;
             makerPosition.no += q.quantity;
@@ -346,6 +349,11 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         _market(id);
         Position storage p = positions[id][account];
         return (p.yes, p.no);
+    }
+
+    function positionCost(uint256 id, address account) external view returns (uint256) {
+        _market(id);
+        return positions[id][account].cost;
     }
 
     function open(uint256 id) external {
@@ -492,17 +500,24 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         resolutionShare -= tip;
         IBlinkResolution resolver = IBlinkResolution(resolution);
         address proposer = resolver.proposerOf(id);
-        bool proposalWon = proposer != address(0) && m.finalOutcome == resolver.proposedOutcome(id);
+        bool invalid = m.finalOutcome == Outcome.INVALID;
+        // An INVALID market that nothing decided pays nobody for a result, even when its proposal said INVALID.
+        bool proposalWon =
+            proposer != address(0) && m.finalOutcome == resolver.proposedOutcome(id) && !resolver.undecided(id);
+        // Resolution records the first bond that backed the final answer; it is the proposer's when the proposal stood,
+        // and only an overturn earns this bounty. What an INVALID market pays to nobody goes to the treasury, so the
+        // jurors gain nothing extra from it.
         address winner = resolver.bountyWinner(id);
-        if (m.finalOutcome == Outcome.INVALID) jurorShare += creatorShare;
+        if (invalid) treasuryShare += creatorShare;
         else if (creatorShare != 0) collateral.safeTransfer(m.creator, creatorShare);
         if (proposalWon) {
             if (resolutionShare != 0) collateral.safeTransfer(proposer, resolutionShare);
-        } else jurorShare += resolutionShare;
-        // Resolution also records the proposer on a failed challenge; only an overturn earns this bounty.
-        if (winner != address(0) && !proposalWon && m.finalOutcome != Outcome.INVALID) {
+        } else if (invalid) treasuryShare += resolutionShare;
+        else jurorShare += resolutionShare;
+        if (winner != address(0) && !proposalWon) {
             if (bountyShare != 0) collateral.safeTransfer(winner, bountyShare);
-        } else jurorShare += bountyShare;
+        } else if (invalid) treasuryShare += bountyShare;
+        else jurorShare += bountyShare;
         if (treasuryShare != 0) collateral.safeTransfer(registry.addresses().treasury, treasuryShare);
         if (tip != 0) collateral.safeTransfer(msg.sender, tip);
         if (jurorShare != 0) {
@@ -520,7 +535,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         delete positions[id][msg.sender];
         uint256 payout = m.finalOutcome == Outcome.YES
             ? p.yes * UNIT
-            : m.finalOutcome == Outcome.NO ? p.no * UNIT : (p.yes + p.no) * (UNIT / 2);
+            : m.finalOutcome == Outcome.NO ? p.no * UNIT : p.cost;
         m.escrowMicros -= payout;
         if (payout != 0) collateral.safeTransfer(msg.sender, payout);
         emit PositionRedeemed(id, msg.sender, p.yes, p.no, payout);

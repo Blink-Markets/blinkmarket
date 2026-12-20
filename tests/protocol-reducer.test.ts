@@ -6,7 +6,7 @@ import {
   creditAt,
   type ProtocolEvent,
 } from "../packages/domain/src/protocol-reducer.ts";
-import { presets, type ProtocolParams } from "../packages/schemas/src/index.ts";
+import { presets, type FoldParams } from "../packages/schemas/src/index.ts";
 const a = (n: number) => "0x" + n.toString(16).padStart(40, "0");
 const h = (n: number) => "0x" + n.toString(16).padStart(64, "0");
 let index = 0;
@@ -400,7 +400,7 @@ const dispute = (id = "1", kind = "1") => [
     kind,
     bond: "5000000",
     ground: "0",
-    evidenceHash: h(12),
+    evidenceHash: h(12), claim: "1",
   }),
   event("MarketDisputed", { marketId: "1" }),
 ];
@@ -425,7 +425,7 @@ test("dispute with appeal projection", () => {
       at(2210, res("VoteRevealed", { disputeId: "1", round: "1", juror: a(7), choice: "1" })),
       at(2210, res("VoteRevealed", { disputeId: "1", round: "1", juror: a(8), choice: "1" })),
       at(2240, res("RoundSettled", { disputeId: "1", round: "1", appealRound: "0", choice: "1", appealEnd: "2265" })),
-      at(2250, res("Appealed", { disputeId: "1", round: "2", appealRound: "1", appellant: a(5), bond: "10000000" })),
+      at(2250, res("Appealed", { disputeId: "1", round: "2", appealRound: "1", appellant: a(5), bond: "10000000", choice: "0" })),
       at(2255, res("VoteCommitted", { disputeId: "1", round: "2", juror: a(7), weight: "100" })),
       at(2285, res("VoteRevealed", { disputeId: "1", round: "2", juror: a(7), choice: "0" })),
       at(2320, res("RoundSettled", { disputeId: "1", round: "2", appealRound: "1", choice: "0", appealEnd: "2370" })),
@@ -456,6 +456,8 @@ test("dispute with appeal projection", () => {
     ground: 0,
     challenger: a(6),
     evidenceHash: h(12),
+    claim: 1,
+    appeals: [{ appellant: a(5), choice: 0 }],
     currentRound: 2,
     appealRound: 1,
     settled: true,
@@ -473,7 +475,7 @@ test("dispute with appeal projection", () => {
     appealEnd:
       2110 + alpha.commitSeconds + alpha.revealSeconds + alpha.appealSeconds,
     committedWeight: "150",
-    revealedWeight: ["0", "100"],
+    revealedWeight: ["0", "100", "0"],
     committers: 2,
     revealers: 1,
     leadingChoice: 0,
@@ -484,14 +486,14 @@ test("dispute with appeal projection", () => {
   const second = p.rounds.get("1:1")!;
   assert.equal(second.snapshotAt, 2174);
   assert.equal(second.level, 0);
-  assert.deepEqual(second.revealedWeight, ["0", "150"]);
+  assert.deepEqual(second.revealedWeight, ["0", "150", "0"]);
   assert.equal(second.leadingChoice, 1);
   assert.equal(second.restarted, false);
   assert.equal(second.settled, true);
   const third = p.rounds.get("1:2")!;
   assert.equal(third.level, 1);
   assert.equal(third.leadingChoice, 0);
-  assert.deepEqual(third.revealedWeight, ["100", "0"]);
+  assert.deepEqual(third.revealedWeight, ["100", "0", "0"]);
   assert.equal(third.appealEnd, 2370);
   // a vote's choice stays null until its reveal event
   assert.equal(p.votes.get(`1:0:${a(7)}`)?.choice, 1);
@@ -561,7 +563,7 @@ test("a timeout after a decided round projects as a finalized dispute, and its a
       at(2120, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
       at(2150, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "1" })),
       at(2180, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "2205" })),
-      at(2190, res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000" })),
+      at(2190, res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000", choice: "0" })),
       at(2195, res("VoteCommitted", { disputeId: "1", round: "1", juror: a(8), weight: "50" })),
       at(4000, event("MarketFinalized", { marketId: "1", outcome: "1" })),
       at(4000, res("DisputeFinalized", { disputeId: "1", choice: "1" })),
@@ -583,7 +585,7 @@ test("a rejected creation challenge finalized at the timeout reopens the market 
     [
       created(),
       event("CreationChallenged", { marketId: "1" }),
-      at(1010, res("DisputeOpened", { disputeId: "1", marketId: "1", challenger: a(6), kind: "0", bond: "5000000", ground: "0", evidenceHash: h(12) })),
+      at(1010, res("DisputeOpened", { disputeId: "1", marketId: "1", challenger: a(6), kind: "0", bond: "5000000", ground: "0", evidenceHash: h(12), claim: "1" })),
       at(1040, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
       at(1070, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "0" })),
       at(1100, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "0", appealEnd: "1125" })),
@@ -630,7 +632,7 @@ test("round credit threshold follows the finalized-market phase-in", () => {
 describe("phase-in counts markets as the contract does", () => {
   const p2Alpha1 = (() => {
     const { keeperReward: _k, minTakerFee: _f, makerFeeShareBps: _m, ...old } = presets.alpha;
-    return old;
+    return { ...old, resolutionRules: "p2-alpha-1" as const };
   })();
   const gated = { phaseInFinalizedMarkets: 1, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
   const next = { ...alpha, ...gated, creditUnitMicros: "10000000" };
@@ -655,7 +657,7 @@ describe("phase-in counts markets as the contract does", () => {
     }),
   ];
   // market1 is a thunk: events take their log index when built, and the base must come first.
-  const roundThreshold = (market1: () => ProtocolEvent[], rules: ProtocolParams) =>
+  const roundThreshold = (market1: () => ProtocolEvent[], rules: FoldParams) =>
     foldProtocolEvents(
       [
         ...base(),
@@ -666,7 +668,7 @@ describe("phase-in counts markets as the contract does", () => {
         event("MarketOpened", { marketId: "2", openAt: "1001" }),
         res("Proposed", { id: "2", proposer: a(5), outcome: "0", bond: "5000000", challengeEnd: "2160", evidenceHash: h(11), evidenceURI: "ipfs://evidence" }),
         event("MarketProposed", { marketId: "2" }),
-        res("DisputeOpened", { disputeId: "1", marketId: "2", challenger: a(6), kind: "1", bond: "5000000", ground: "0", evidenceHash: h(12) }),
+        res("DisputeOpened", { disputeId: "1", marketId: "2", challenger: a(6), kind: "1", bond: "5000000", ground: "0", evidenceHash: h(12), claim: "1" }),
         event("MarketDisputed", { marketId: "2" }),
       ],
       rules,
@@ -714,7 +716,7 @@ test("CreditGateLifted sets the threshold of the round the contract started with
     at(2150, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "1" })),
     at(2175, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "2265" })),
   ];
-  const appealed = res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000" });
+  const appealed = res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000", choice: "0" });
   const lifted = res("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "1" });
   assert.equal(foldProtocolEvents([...lead, at(2250, appealed)], rules).rounds.get("1:1")?.creditThreshold, 5);
   const p = foldProtocolEvents([...lead, at(2250, appealed), at(2250, lifted)], rules);
@@ -856,7 +858,7 @@ test("fee breakdown recomputes FeesDistributed: proposal lost sends the resoluti
   assert.equal(total(f), 1001n);
 });
 
-test("fee breakdown recomputes FeesDistributed: INVALID sends the creator share to jurors", () => {
+test("fee breakdown of a p2-alpha-1 deployment: INVALID sends the creator share to jurors", () => {
   const f = foldProtocolEvents(
     withFees(() => [
       ...proposed("0"),
@@ -864,7 +866,7 @@ test("fee breakdown recomputes FeesDistributed: INVALID sends the creator share 
       res("TimeoutFinalized", { id: "1", returnedBond: "0", forfeitedBonds: "0" }),
       event("MarketFinalized", { marketId: "1", outcome: "2" }),
     ]),
-    alpha,
+    { ...alpha, resolutionRules: "p2-alpha-1" },
   ).fees.get("1")!;
   assert.equal(f.creator, "0");
   assert.equal(f.resolution, "0");

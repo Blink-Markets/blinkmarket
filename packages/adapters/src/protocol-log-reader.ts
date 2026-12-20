@@ -14,6 +14,7 @@ import {
   type ProtocolDeployment,
 } from "@blink/schemas";
 import {
+  bountyWinnerOf,
   creditAt,
   hasRole,
   type ChainBlock,
@@ -22,7 +23,10 @@ import {
   type ProtocolProjection,
 } from "@blink/ports";
 import { type ProtocolContractName } from "./protocol-abi.js";
-import { protocolAbiFor } from "./protocol-abi-generations.js";
+import {
+  protocolAbiFor,
+  resolutionRulesOf,
+} from "./protocol-abi-generations.js";
 const causes = (error: unknown): unknown[] => {
   const list: unknown[] = [];
   for (
@@ -59,6 +63,7 @@ export function protocolLogReader(
   deployment: ProtocolDeployment,
 ): ChainLogReader {
   const abiByContract = protocolAbiFor(deployment);
+  const rules = { resolutionRules: resolutionRulesOf(deployment) };
   const addresses = new Map<
     string,
     { contract: ProtocolEvent["contract"]; abi: Abi }
@@ -190,7 +195,7 @@ export function protocolLogReader(
           String(c.committedWeight) !== r.committedWeight ||
           String(c.revealedWeight[0]) !== r.revealedWeight[0] ||
           String(c.revealedWeight[1]) !== r.revealedWeight[1] ||
-          Number(c.revealedWeight[2] ?? 0) !== 0 ||
+          String(c.revealedWeight[2] ?? 0) !== (r.revealedWeight[2] ?? "0") ||
           Number(c.committers) !== r.committers ||
           Number(c.revealers) !== r.revealers ||
           Number(c.leadingChoice) !== r.leadingChoice ||
@@ -213,11 +218,10 @@ export function protocolLogReader(
         if (d.kind !== "RESULT" || !d.settled || d.timedOut) return true;
         const proposal = p.proposals.get(d.marketId);
         if (!proposal) return false;
-        const challengerWins =
-          d.finalChoice !== OutcomeName.options.indexOf(proposal.outcome);
+        const winner = bountyWinnerOf(rules, proposal, d);
         return (
           String(await rread("bountyWinner", [BigInt(d.marketId)])).toLowerCase() ===
-          (challengerWins ? d.challenger : proposal.proposer)
+          (winner ?? "0x" + "0".repeat(40))
         );
       });
     }
@@ -454,7 +458,14 @@ export function protocolLogReader(
                 BigInt(pos.marketId),
                 pos.account,
               ]),
-            ) !== pos.takerBoughtShares
+            ) !== pos.takerBoughtShares ||
+            (pos.costMicros !== undefined &&
+              String(
+                await mread("positionCost", [
+                  BigInt(pos.marketId),
+                  pos.account,
+                ]),
+              ) !== pos.costMicros)
           )
             return false;
           return true;

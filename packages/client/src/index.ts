@@ -413,7 +413,11 @@ export {
   type QuoteVerificationContext,
   type VerifiedQuote,
 } from "./verify-quote.ts";
-export { agentAbi } from "./agent-abi.ts";
+export {
+  agentAbi,
+  resolutionAbiFor,
+  resolutionRulesOf,
+} from "./agent-abi.ts";
 export { checkWalletChallenge } from "./wallet-challenge.ts";
 export {
   CREATION_GROUND,

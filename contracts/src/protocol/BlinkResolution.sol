@@ -20,7 +20,6 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
     error InvalidState();
     error DeadlineViolation();
     error MissingEvidence();
-    error InvalidOutcome();
     error SelfChallenge();
     error UnknownGround();
     error ConflictedJuror();
@@ -48,7 +47,8 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         DisputeKind kind,
         uint256 bond,
         uint8 ground,
-        bytes32 evidenceHash
+        bytes32 evidenceHash,
+        uint8 claim
     );
     event UnchallengedFinalized(uint256 indexed id, address indexed proposer, Outcome outcome, uint256 returnedBond);
     event TimeoutFinalized(uint256 indexed id, uint256 returnedBond, uint256 forfeitedBonds);
@@ -69,11 +69,12 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         bool creditSettled;
     }
 
+    // `backs` is the choice the bond stands on: an outcome in a result dispute; 0 (reject) or 1 (uphold) in a creation one.
     struct Bond {
         address poster;
         uint256 amount;
         Role role;
-        bool challengerSide;
+        uint8 backs;
         bool locked;
     }
 
@@ -87,7 +88,14 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
     event VoteCommitted(uint256 indexed disputeId, uint256 indexed round, address indexed juror, uint256 weight);
     event VoteRevealed(uint256 indexed disputeId, uint256 indexed round, address indexed juror, uint8 choice);
     event RoundSettled(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound, uint8 choice, uint256 appealEnd);
-    event Appealed(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound, address indexed appellant, uint256 bond);
+    event Appealed(
+        uint256 indexed disputeId,
+        uint256 indexed round,
+        uint8 appealRound,
+        address indexed appellant,
+        uint256 bond,
+        uint8 choice
+    );
     event VoteSettled(uint256 indexed disputeId, uint256 indexed round, address indexed juror, uint256 slash, uint256 reward);
     event DisputeFinalized(uint256 indexed disputeId, uint8 choice);
 
@@ -102,6 +110,8 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
     mapping(uint256 => Dispute) internal _disputes;
     mapping(uint256 => uint256) internal _marketDispute;
     mapping(uint256 => address) public bountyWinner;
+    /// @dev Set when the hard deadline ended the market INVALID with nothing decided: no proposal, or no decided round.
+    mapping(uint256 => bool) public undecided;
     mapping(uint256 => mapping(uint256 => Round)) internal _rounds;
     mapping(uint256 => mapping(uint256 => mapping(address => Vote))) internal _votes;
     mapping(uint256 => mapping(uint8 => Pool)) internal _pools;
@@ -129,7 +139,6 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (m.state != MarketState.OPEN || _proposals[id].proposer != address(0)) revert InvalidState();
         if (block.timestamp < m.closeAt || block.timestamp >= m.proposalDeadline) revert DeadlineViolation();
         if (evidenceHash == bytes32(0) || bytes(evidenceURI).length == 0) revert MissingEvidence();
-        if (o == Outcome.INVALID) revert InvalidOutcome();
 
         Params memory p = registry.params();
         uint256 bond = registry.bondFor(msg.sender, Role.PROPOSER, markets.maxPayout(id) * p.proposerBondBps / BPS);
@@ -145,14 +154,20 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         emit Proposed(id, msg.sender, o, bond, challengeEnd, evidenceHash, evidenceURI);
     }
 
-    function challengeResult(uint256 id, bytes32 evidenceHash) external nonReentrant returns (uint256 disputeId) {
+    /// @param claim the outcome the challenger says is right; it must differ from the proposed one.
+    function challengeResult(uint256 id, Outcome claim, bytes32 evidenceHash)
+        external
+        nonReentrant
+        returns (uint256 disputeId)
+    {
         if (!registry.hasRole(msg.sender, Role.CHALLENGER)) revert MissingRole();
         IBlinkMarkets.Market memory m = markets.getMarket(id);
         if (m.state != MarketState.PROPOSED || _marketDispute[id] != 0) revert InvalidState();
         Proposal storage proposal = _proposals[id];
         if (msg.sender == proposal.proposer) revert SelfChallenge();
         if (block.timestamp >= proposal.challengeEnd || block.timestamp >= m.hardDeadline) revert DeadlineViolation();
-        disputeId = _openDispute(id, DisputeKind.RESULT, 0, evidenceHash);
+        if (claim == proposal.outcome) revert InvalidChoice();
+        disputeId = _openDispute(id, DisputeKind.RESULT, 0, evidenceHash, uint8(claim));
         markets.setDisputed(id);
     }
 
@@ -167,11 +182,11 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (m.state != MarketState.PENDING || m.creationChallenged || _marketDispute[id] != 0) revert InvalidState();
         if (msg.sender == m.creator) revert SelfChallenge();
         if (block.timestamp >= m.openAt || block.timestamp >= m.hardDeadline) revert DeadlineViolation();
-        disputeId = _openDispute(id, DisputeKind.CREATION, ground, evidenceHash);
+        disputeId = _openDispute(id, DisputeKind.CREATION, ground, evidenceHash, 1);
         markets.markCreationChallenged(id);
     }
 
-    function _openDispute(uint256 id, DisputeKind kind, uint8 ground, bytes32 evidenceHash)
+    function _openDispute(uint256 id, DisputeKind kind, uint8 ground, bytes32 evidenceHash, uint8 claim)
         internal
         returns (uint256 disputeId)
     {
@@ -189,16 +204,16 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         d.lastBond = bond;
         if (kind == DisputeKind.RESULT) {
             Proposal storage proposal = _proposals[id];
-            _bonds[disputeId].push(Bond(proposal.proposer, proposal.bond, Role.PROPOSER, false, true));
+            _bonds[disputeId].push(Bond(proposal.proposer, proposal.bond, Role.PROPOSER, uint8(proposal.outcome), true));
         } else {
-            _bonds[disputeId].push(Bond(markets.getMarket(id).creator, 0, Role.CREATOR, false, false));
+            _bonds[disputeId].push(Bond(markets.getMarket(id).creator, 0, Role.CREATOR, 0, false));
         }
-        _bonds[disputeId].push(Bond(msg.sender, bond, Role.CHALLENGER, true, true));
+        _bonds[disputeId].push(Bond(msg.sender, bond, Role.CHALLENGER, claim, true));
         bool gateLifted = _startRound(disputeId, p);
         _marketDispute[id] = disputeId;
         registry.lockRole(msg.sender, Role.CHALLENGER);
         collateral.safeTransferFrom(msg.sender, address(this), bond);
-        emit DisputeOpened(disputeId, id, msg.sender, kind, bond, ground, evidenceHash);
+        emit DisputeOpened(disputeId, id, msg.sender, kind, bond, ground, evidenceHash, claim);
         if (gateLifted) emit CreditGateLifted(disputeId, 0, 0);
     }
 
@@ -254,6 +269,7 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             _finalizeProposal(id);
             return;
         }
+        undecided[id] = true;
         markets.finalize(id, Outcome.INVALID, msg.sender);
         // forfeitedBonds is kept for the event ABI and is always zero.
         emit TimeoutFinalized(id, returnedBond, 0);
@@ -368,7 +384,7 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         Dispute storage d = _activeDispute(disputeId);
         Round storage r = _rounds[disputeId][d.currentRound];
         if (r.settled || block.timestamp < r.commitEnd || block.timestamp >= r.revealEnd) revert DeadlineViolation();
-        if (choice > 1) revert InvalidChoice();
+        if (choice > _lastChoice(d.kind)) revert InvalidChoice();
         Vote storage v = _votes[disputeId][d.currentRound][msg.sender];
         if (v.weight == 0 || v.revealed
             || v.commitment != keccak256(abi.encode(disputeId, d.currentRound, msg.sender, choice, salt))) {
@@ -388,12 +404,10 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (r.settled) revert AlreadySettled();
         if (block.timestamp < r.revealEnd) revert DeadlineViolation();
         Params memory p = registry.params();
-        uint8 choice;
-        if (r.revealedWeight[1] > r.revealedWeight[choice]) choice = 1;
-        bool tied = r.revealedWeight[0] == r.revealedWeight[1];
+        (uint8 choice, bool majority) = _majorityChoice(r);
         r.settled = true;
         _pools[disputeId][r.level].pendingLosers += r.committers - r.revealers;
-        if (r.committedWeight < _quorum(r, p) || tied) {
+        if (r.committedWeight < _quorum(r, p) || !majority) {
             r.restarted = true;
             ++d.currentRound;
             bool gateLifted = _startRound(disputeId, p);
@@ -404,6 +418,19 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             _decidedRound[disputeId] = d.currentRound + 1;
             emit RoundSettled(disputeId, d.currentRound, d.appealRound, choice, r.appealEnd);
         }
+    }
+
+    /// @dev A choice leads only with more than half of the revealed weight. A plurality, a tie and a round with no reveal
+    /// decide nothing: with honest votes split between two answers, a plurality would let a little over a third win.
+    function _majorityChoice(Round storage r) internal view returns (uint8 choice, bool majority) {
+        uint256 total = r.revealedWeight[0] + r.revealedWeight[1] + r.revealedWeight[2];
+        for (uint8 i; i < 3; ++i) {
+            if (2 * r.revealedWeight[i] > total) return (i, true);
+        }
+    }
+
+    function _lastChoice(DisputeKind kind) internal pure returns (uint8) {
+        return kind == DisputeKind.CREATION ? 1 : uint8(Outcome.INVALID);
     }
 
     /// @dev A round without a credit threshold takes its quorum on all the stake at the snapshot. A round with one admits
@@ -417,7 +444,8 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         );
     }
 
-    function appeal(uint256 disputeId) external nonReentrant {
+    /// @param choice the answer the appellant backs; it must differ from the leading choice of the round appealed.
+    function appeal(uint256 disputeId, uint8 choice) external nonReentrant {
         Dispute storage d = _activeDispute(disputeId);
         Round storage r = _rounds[disputeId][d.currentRound];
         if (!r.settled || r.restarted) revert InvalidState();
@@ -430,13 +458,15 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             >= markets.getMarket(d.marketId).hardDeadline) {
             revert DeadlineViolation();
         }
-        bool challengerSide = !_challengerWins(d, r.leadingChoice);
-        Role role = challengerSide ? Role.CHALLENGER : (d.kind == DisputeKind.CREATION ? Role.CREATOR : Role.PROPOSER);
+        if (choice > _lastChoice(d.kind) || choice == r.leadingChoice) revert InvalidChoice();
+        Role role = d.kind == DisputeKind.CREATION
+            ? (choice == 0 ? Role.CREATOR : Role.CHALLENGER)
+            : (choice == uint8(_proposals[d.marketId].outcome) ? Role.PROPOSER : Role.CHALLENGER);
         bool existingPoster;
         Bond[] storage bonds = _bonds[disputeId];
         for (uint256 i; i < bonds.length; ++i) {
             if (bonds[i].poster == msg.sender) {
-                if (bonds[i].challengerSide != challengerSide) revert SelfChallenge();
+                if (bonds[i].backs != choice) revert SelfChallenge();
                 role = bonds[i].role;
                 existingPoster = true;
             }
@@ -446,19 +476,15 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (_votes[disputeId][d.currentRound][msg.sender].weight != 0) revert ConflictedJuror();
         uint256 bond = d.lastBond * 2;
         d.lastBond = bond;
-        _bonds[disputeId].push(Bond(msg.sender, bond, role, challengerSide, true));
+        _bonds[disputeId].push(Bond(msg.sender, bond, role, choice, true));
         _appellants[disputeId][msg.sender] = true;
         registry.lockRole(msg.sender, role);
         collateral.safeTransferFrom(msg.sender, address(this), bond);
         ++d.appealRound;
         ++d.currentRound;
         bool gateLifted = _startRound(disputeId, p);
-        emit Appealed(disputeId, d.currentRound, d.appealRound, msg.sender, bond);
+        emit Appealed(disputeId, d.currentRound, d.appealRound, msg.sender, bond, choice);
         if (gateLifted) emit CreditGateLifted(disputeId, d.currentRound, d.appealRound);
-    }
-
-    function _challengerWins(Dispute storage d, uint8 choice) internal view returns (bool) {
-        return d.kind == DisputeKind.CREATION ? choice == 1 : choice != uint8(_proposals[d.marketId].outcome);
     }
 
     function finalizeDispute(uint256 disputeId) external nonReentrant {
@@ -476,29 +502,46 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         d.settled = true;
         d.bond = 0;
         _proposals[d.marketId].bond = 0;
-        bool challengerWins = _challengerWins(d, choice);
-        _settleBonds(disputeId, challengerWins);
+        _settleBonds(disputeId, choice);
         if (d.kind == DisputeKind.RESULT) {
-            bountyWinner[d.marketId] = challengerWins ? d.challenger : _proposals[d.marketId].proposer;
+            bountyWinner[d.marketId] = _firstBacker(disputeId, choice);
             markets.finalize(d.marketId, Outcome(choice), msg.sender);
         } else {
-            markets.resolveCreation(d.marketId, challengerWins, d.challenger, msg.sender);
+            markets.resolveCreation(d.marketId, choice == 1, d.challenger, msg.sender);
             // A rejected creation challenge must not block a later result challenge.
             delete _marketDispute[d.marketId];
         }
         emit DisputeFinalized(disputeId, choice);
     }
 
-    function _settleBonds(uint256 disputeId, bool challengerWins) internal {
+    /// @dev The first bond that backed the final answer: the proposer's when the proposal stands, else the challenger's
+    /// when it claimed that answer, else the first appellant's that did; none when nobody backed it.
+    function _firstBacker(uint256 disputeId, uint8 choice) internal view returns (address) {
+        Bond[] storage bonds = _bonds[disputeId];
+        for (uint256 i; i < bonds.length; ++i) {
+            if (bonds[i].backs == choice) return bonds[i].poster;
+        }
+        return address(0);
+    }
+
+    /// @dev A bond that backs the final choice wins. The challenger's opening bond is returned, and judged neither way,
+    /// when the proposal was overturned to an answer it did not claim: it was right that the proposal was wrong. Every
+    /// other bond is lost, and the winners share the lost bonds less the juror cut; with no winner they go to the treasury.
+    function _settleBonds(uint256 disputeId, uint8 choice) internal {
         Dispute storage d = _disputes[disputeId];
         Bond[] storage bonds = _bonds[disputeId];
+        // The opening bonds are at 0 (proposer) and 1 (challenger); 0 marks no returned bond.
+        uint256 returned = d.kind == DisputeKind.RESULT && bonds[0].backs != choice && bonds[1].backs != choice ? 1 : 0;
         uint256 winningBonds;
         uint256 losingBonds;
         uint256 cut;
+        bool anyWinner;
         uint256 cutBps = registry.params().jurorBondCutBps;
         for (uint256 i; i < bonds.length; ++i) {
-            if (bonds[i].challengerSide == challengerWins) winningBonds += bonds[i].amount;
-            else {
+            if (bonds[i].backs == choice) {
+                winningBonds += bonds[i].amount;
+                anyWinner = true;
+            } else if (i == 0 || i != returned) {
                 losingBonds += bonds[i].amount;
                 cut += bonds[i].amount * cutBps / BPS;
             }
@@ -512,12 +555,19 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
             uint256 amount = b.amount;
             b.amount = 0;
             if (b.locked) registry.unlockRole(b.poster, b.role);
-            bool first = true;
-            // Credit and role slashes apply once per party/role, even after repeated appeals.
-            for (uint256 j; j < i; ++j) {
-                if (bonds[j].poster == b.poster && bonds[j].role == b.role) first = false;
+            if (returned != 0 && i == returned) {
+                collateral.safeTransfer(b.poster, amount);
+                continue;
             }
-            if (b.challengerSide == challengerWins) {
+            bool first = true;
+            // Credit and role slashes apply once per party/role, even after repeated appeals. A returned bond does not
+            // count: the same address's lost appeal bond still makes it a loser.
+            for (uint256 j; j < i; ++j) {
+                if ((returned == 0 || j != returned) && bonds[j].poster == b.poster && bonds[j].role == b.role) {
+                    first = false;
+                }
+            }
+            if (b.backs == choice) {
                 if (first) registry.reportGain(b.poster, b.role, payout);
                 uint256 prize;
                 if (winningBonds == 0) {
@@ -533,6 +583,7 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
                 registry.slashRole(b.poster, b.role);
             }
         }
+        if (!anyWinner && prizes != 0) collateral.safeTransfer(registry.addresses().treasury, prizes);
         _notifyJurors(cut);
     }
 

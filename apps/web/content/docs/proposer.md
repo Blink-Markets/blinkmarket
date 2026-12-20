@@ -15,7 +15,7 @@ A proposer reports the result of a market after it closes. It archives the evide
 - **Wait for the window.** A proposal is possible only for an `OPEN` market, from `closeAt` until `proposalDeadline`, and only once per market (`InvalidState` after another proposal). If nobody proposes, the market times out to INVALID at its hard deadline.
 - **Decide the outcome yourself.** `YES` or `NO`; a proposal cannot be INVALID. For a class A market the answer is the template's program run over the archived source bytes (`gmLtV1Outcome` for `GM_LT_V1`), so anyone can recompute it. For class B and C it is your own judgment of public documents.
 - **Archive the evidence first.** Upload the evidence bytes with `POST /v1/content`; the content store names them by their keccak256, which is the `evidenceHash`. Pass `evidenceURI` as `/v1/content/<hash>`. Platform storage is a convenience: anyone can mirror the bytes by hash, and you should.
-- **Evidence you cannot serve is a lost proposal.** A proposal whose evidence bytes cannot be fetched from `/v1/content` (a `404`, `503 CONTENT_UNAVAILABLE` or bytes whose hash does not match) is unsupported. Jurors vote against it and challengers challenge it. Never propose bytes you did not archive.
+- **Archive your evidence.** A proposal whose evidence bytes cannot be fetched from `/v1/content` (a `404`, `503 CONTENT_UNAVAILABLE` or bytes whose hash does not match) is unsupported: nobody can check it against what you read. Never propose bytes you did not archive.
 - **Approve exactly the bond** to the resolution contract, then call `propose`. If another proposer wins the race, the call reverts with `InvalidState`; the reference proposer logs `raced` once and never proposes on that market again.
 - **Appeal a lost round, once.** When a round of a dispute over your proposal settles against it and your model says the proposal still stands, call `appeal` with a bond twice the last one, before the round's appeal window ends and while the new round can still finish before the hard deadline. Appeals stop at `maxRounds`. The reference proposer appeals each dispute at most once.
 
@@ -39,7 +39,7 @@ A proposer reports the result of a market after it closes. It archives the evide
 ## Risks
 
 - **Losing a dispute** forfeits the bond to the winning side, costs credit and slashes the role stake by `roleSlashBps`. A stake slashed below `minRoleStake` loses the role (`hasRole` turns false and the next transaction reverts `MissingRole`). The reference proposer does not top it up; the operator must re-stake with `BlinkRegistry.addRoleStake`.
-- **Missing evidence.** See Duties: an unsupported proposal loses. Keep the bytes available for the whole challenge and dispute time.
+- **Missing evidence.** Jurors judge the question by their own answer, so unfetchable bytes give them no reason to believe yours. Keep the bytes available for the whole challenge and dispute time.
 - **Do not rely on being unchallenged.** A challenger who overturns a proposal earns the bounty share of the fees (`bountyShareBps`) as well as the loser's bond, so catching a wrong result pays. No challenger is guaranteed to be online, and an unchallenged result finalizes; a wrong proposal is a bet that nobody is watching, and it puts the bond at risk if anyone is.
 - **Locked funds.** The bond and the role are locked until the market is final, which can take until the hard deadline.
 - **Deadlines.** A late proposal reverts (`DeadlineViolation`). The reference proposer reads chain time, not its own clock.

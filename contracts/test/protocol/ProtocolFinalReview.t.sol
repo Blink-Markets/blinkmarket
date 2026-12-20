@@ -46,14 +46,14 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         vm.warp(a.proposalDeadline - 1);
         vm.prank(proposer); resolution.propose(id, Outcome.YES, EVIDENCE, "fixture://evidence");
         vm.warp(uint256(a.proposalDeadline) + p.resultChallengeWindow[0] - 2);
-        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, EVIDENCE);
+        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, Outcome.NO, EVIDENCE);
         for (uint256 level; level < p.maxRounds; ++level) {
             _round(dispute, 0, 0);
             (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
             eq(r.appealEnd, r.revealEnd + p.appealSeconds);
             if (level + 1 < p.maxRounds) {
                 vm.warp(r.appealEnd - 1);
-                vm.prank(challenger); resolution.appeal(dispute);
+                vm.prank(challenger); resolution.appeal(dispute, uint8(Outcome.NO));
             }
         }
         _finalize(dispute);
@@ -86,10 +86,10 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         resolution.settleRound(dispute);
         _round(dispute, 0, 0);
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
-        vm.prank(challenger); resolution.appeal(dispute);
+        vm.prank(challenger); resolution.appeal(dispute, uint8(Outcome.NO));
         vm.warp(token.clock() + 1);
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
-        vm.prank(challenger); resolution.appeal(dispute);
+        vm.prank(challenger); resolution.appeal(dispute, uint8(Outcome.NO));
         (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
         eq(d.currentRound, 1); eq(d.appealRound, 0);
         _finalize(dispute);
@@ -104,7 +104,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         _round(dispute, 1, 0); // NO majority, honest YES minority
         vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.settleVote(dispute, 0, j2);
         vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.settleVote(dispute, 0, j1);
-        vm.prank(proposer); resolution.appeal(dispute);
+        vm.prank(proposer); resolution.appeal(dispute, uint8(Outcome.YES));
         vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.settleVote(dispute, 0, j2);
         eq(jurors.openVotes(j1), 1); eq(jurors.openVotes(j2), 1);
         eq(jurors.slashableStake(j1), 510e18); eq(jurors.slashableStake(j2), 490e18);
@@ -130,7 +130,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
     function test_roundWithNoFinalChoiceVotersRetainsPool() public {
         uint256 id = _create(100); uint256 dispute = _resultDispute(id);
         _round(dispute, 1, 1);
-        vm.prank(proposer); resolution.appeal(dispute);
+        vm.prank(proposer); resolution.appeal(dispute, uint8(Outcome.YES));
         _round(dispute, 0, 0); _finalize(dispute);
         resolution.settleVote(dispute, 0, j1); resolution.settleVote(dispute, 0, j2);
         eq(jurors.undistributedSlashed(), 50e18);
@@ -153,7 +153,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         vm.warp(markets.getMarket(first).closeAt);
         _proposeNow(first); _proposeNow(second); _proposeNow(third);
         // j1 earns credit 5 on a disputed market, so the credited stake (510 of 1000) keeps a later round's gate.
-        vm.prank(challenger); uint256 firstDispute = resolution.challengeResult(first, EVIDENCE);
+        vm.prank(challenger); uint256 firstDispute = resolution.challengeResult(first, Outcome.NO, EVIDENCE);
         _round(firstDispute, 0, 0); _finalize(firstDispute);
         resolution.settleVote(firstDispute, 0, j1);
         vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10e6);
@@ -161,17 +161,17 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         resolution.finalizeUnchallenged(second);
         eq(markets.finalizedCount(), 2);
         _proposeNow(target);
-        vm.prank(challenger); uint256 dispute = resolution.challengeResult(target, EVIDENCE);
+        vm.prank(challenger); uint256 dispute = resolution.challengeResult(target, Outcome.NO, EVIDENCE);
         _round(dispute, 1, 1);
-        vm.prank(proposer); resolution.appeal(dispute);
+        vm.prank(proposer); resolution.appeal(dispute, uint8(Outcome.YES));
         _commit(dispute, j1, 0);
         resolution.finalizeUnchallenged(third);
         eq(markets.finalizedCount(), 3); eq(registry.creditOf(j2, Role.JUROR), 0);
         _commit(dispute, j2, 0); // still admitted after another market crosses phase-in
         _proposeNow(later);
-        vm.prank(challenger); uint256 nextDispute = resolution.challengeResult(later, EVIDENCE);
+        vm.prank(challenger); uint256 nextDispute = resolution.challengeResult(later, Outcome.NO, EVIDENCE);
         _round(nextDispute, 1, 1);
-        vm.prank(proposer); resolution.appeal(nextDispute);
+        vm.prank(proposer); resolution.appeal(nextDispute, uint8(Outcome.YES));
         _expectCreditRejection(nextDispute, j2);
     }
 
@@ -189,7 +189,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         _traded(first); _traded(second); _traded(creditMarket);
         vm.warp(markets.getMarket(first).closeAt);
         _proposeNow(first); _proposeNow(second); _proposeNow(creditMarket);
-        vm.prank(challenger); uint256 creditDispute = resolution.challengeResult(creditMarket, EVIDENCE);
+        vm.prank(challenger); uint256 creditDispute = resolution.challengeResult(creditMarket, Outcome.NO, EVIDENCE);
         _round(creditDispute, 0, 0); _finalize(creditDispute);
         resolution.finalizeUnchallenged(first); resolution.finalizeUnchallenged(second);
         eq(markets.finalizedCount(), 3);
@@ -198,9 +198,9 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         resolution.settleVote(creditDispute, 0, j1);
         vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10e6);
         _proposeNow(target);
-        vm.prank(challenger); uint256 dispute = resolution.challengeResult(target, EVIDENCE);
+        vm.prank(challenger); uint256 dispute = resolution.challengeResult(target, Outcome.NO, EVIDENCE);
         _round(dispute, 1, 1);
-        vm.prank(proposer); resolution.appeal(dispute);
+        vm.prank(proposer); resolution.appeal(dispute, uint8(Outcome.YES));
         _expectCreditRejection(dispute, j2);
         resolution.settleVote(creditDispute, 0, j2);
         eq(registry.creditOf(j2, Role.JUROR), p.roundCreditThreshold[1]);
@@ -222,8 +222,8 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         _traded(first); _traded(second); _traded(creditMarket); _traded(laterCreditMarket); // only traded markets count toward phase-in
         vm.warp(markets.getMarket(first).closeAt);
         _proposeNow(first); _proposeNow(second); _proposeNow(creditMarket); _proposeNow(laterCreditMarket);
-        vm.prank(challenger); uint256 creditDispute = resolution.challengeResult(creditMarket, EVIDENCE);
-        vm.prank(challenger); laterCreditDispute = resolution.challengeResult(laterCreditMarket, EVIDENCE);
+        vm.prank(challenger); uint256 creditDispute = resolution.challengeResult(creditMarket, Outcome.NO, EVIDENCE);
+        vm.prank(challenger); laterCreditDispute = resolution.challengeResult(laterCreditMarket, Outcome.NO, EVIDENCE);
         _commit(creditDispute, j1, 0); _commit(creditDispute, j2, 0);
         _commit(laterCreditDispute, j1, 0); _commit(laterCreditDispute, j2, 0);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(creditDispute);
@@ -247,9 +247,9 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         _open(target);
         vm.warp(markets.getMarket(target).closeAt);
         _proposeNow(target);
-        vm.prank(challenger); dispute = resolution.challengeResult(target, EVIDENCE);
+        vm.prank(challenger); dispute = resolution.challengeResult(target, Outcome.NO, EVIDENCE);
         _round(dispute, 1, 1);
-        vm.prank(proposer); resolution.appeal(dispute);
+        vm.prank(proposer); resolution.appeal(dispute, uint8(Outcome.YES));
     }
 
     function test_creditThatDecayedBelowTheThresholdBeforeTheSnapshotDoesNotAdmit() public {
@@ -321,7 +321,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         _traded(first); _traded(second); _traded(creditMarket); // only markets that others traded in count toward phase-in
         vm.warp(markets.getMarket(first).closeAt);
         _proposeNow(first); _proposeNow(second); _proposeNow(creditMarket);
-        vm.prank(challenger); uint256 creditDispute = resolution.challengeResult(creditMarket, EVIDENCE);
+        vm.prank(challenger); uint256 creditDispute = resolution.challengeResult(creditMarket, Outcome.NO, EVIDENCE);
         _round(creditDispute, 0, 0); _finalize(creditDispute);
         resolution.finalizeUnchallenged(first); resolution.finalizeUnchallenged(second);
         eq(markets.finalizedCount(), 3);
@@ -333,10 +333,10 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         }
         vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10e6);
         _proposeNow(target);
-        vm.prank(challenger); dispute = resolution.challengeResult(target, EVIDENCE);
+        vm.prank(challenger); dispute = resolution.challengeResult(target, Outcome.NO, EVIDENCE);
         _round(dispute, 1, 1);
         vm.recordLogs(); // the appeal's logs are what the gate-lifted tests read
-        vm.prank(proposer); resolution.appeal(dispute);
+        vm.prank(proposer); resolution.appeal(dispute, uint8(Outcome.YES));
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(r.level, 1);
     }
@@ -356,7 +356,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
     }
 
     bytes32 internal constant GATE_LIFTED = keccak256("CreditGateLifted(uint256,uint256,uint8)");
-    bytes32 internal constant APPEALED = keccak256("Appealed(uint256,uint256,uint8,address,uint256)");
+    bytes32 internal constant APPEALED = keccak256("Appealed(uint256,uint256,uint8,address,uint256,uint8)");
     bytes32 internal constant ROUND_RESTARTED = keccak256("RoundRestarted(uint256,uint256,uint8,uint64)");
 
     function _commitRevealSettle(uint256 dispute, address who, uint8 choice) internal {
@@ -522,7 +522,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         uint256 id = _create(100); uint256 dispute = _resultDispute(id);
         _round(dispute, 1, 1);
         vm.recordLogs();
-        vm.prank(proposer); resolution.appeal(dispute);
+        vm.prank(proposer); resolution.appeal(dispute, uint8(Outcome.YES));
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(r.level, 1); eq(r.creditThreshold, 0);
         // A round that is ungated by the phase-in is not the fallback: nothing is announced.
@@ -549,12 +549,12 @@ contract ProtocolGateLiftedAtOpenTest is ProtocolScenario {
         uint256 id = _create(100);
         _open(id); _propose(id);
         vm.recordLogs();
-        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, EVIDENCE);
+        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, Outcome.NO, EVIDENCE);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         eq(r.level, 0); eq(r.creditThreshold, 0); // nobody holds credit, so no eligible stake: the gate is lifted
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bytes32 liftedSignature = keccak256("CreditGateLifted(uint256,uint256,uint8)");
-        bytes32 openedSignature = keccak256("DisputeOpened(uint256,uint256,address,uint8,uint256,uint8,bytes32)");
+        bytes32 openedSignature = keccak256("DisputeOpened(uint256,uint256,address,uint8,uint256,uint8,bytes32,uint8)");
         uint256 lifted = type(uint256).max; uint256 opened = type(uint256).max; uint256 count;
         for (uint256 i; i < logs.length; ++i) {
             if (logs[i].emitter != address(resolution)) continue;

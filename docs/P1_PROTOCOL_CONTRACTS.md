@@ -375,7 +375,7 @@ The ruling numbers and minor numbers cited in this document come from the decisi
 | R21 | Rewards and stream time at zero juror stake go to the treasury |
 | R29 | No function loops over jurors; per-vote settlement is permissionless |
 | R32 | Fee-distribution rounding remainders go to the treasury. When the final outcome differs from the proposal, or there is no proposal, the resolution share goes to jurors. The keeper tip always goes to the caller |
-| R34/R37 | A result dispute can only reveal YES/NO; INVALID comes only from `finalizeTimeout` after hardDeadline (a market with no proposal, or a dispute no round decided) |
+| R34/R37 | A result dispute can only reveal YES/NO; INVALID comes only from `finalizeTimeout` after hardDeadline (a market with no proposal, or a dispute no round decided). Changed on 2026-12-18 (issue #65): the current source also proposes and votes INVALID; see O-46 to O-48 of the next-generation design. p2-alpha-1 keeps this rule |
 | R35 | Voting weight is the smaller of the snapshot stake and the stake currently slashable |
 | R38 | Ties and missing quorums reopen the same level; the tie rule is unchanged |
 | R39 | Market creation reserves the full arbitration time; `appealEnd` is fixed at `revealEnd + appealSeconds`; an appeal that cannot complete, and be settled, before `hardDeadline` is rejected (`now + commitSeconds + revealSeconds + appealSeconds < hardDeadline`) |
