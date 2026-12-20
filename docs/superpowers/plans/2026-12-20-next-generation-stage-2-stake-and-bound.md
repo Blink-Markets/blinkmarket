@@ -6,7 +6,7 @@
 
 **Source.** The [design spec](../specs/2026-11-23-next-generation-design.md): §4.5 and the decisions O-31, O-32, O-37 and O-38 in §2.2. Issues #81, #93 and the contract side of #64, item 8.
 
-**How to run it.** One task, one pull request, in order, stacked on stage 1 (#124). They stay drafts until the user says that the open issues are dealt with ([progress record](../../NEXT_GENERATION_PROGRESS.md)). Roles, briefs and review rounds follow [AGENT_PROCESS.md](../../AGENT_PROCESS.md). An Opus reviewer takes Tasks 4 and 5.
+**How to run it.** One task, one pull request, in order, stacked on stage 1 (#124). They stay drafts until the user says that the open issues are dealt with (recorded in `docs/NEXT_GENERATION_PROGRESS.md`, which comes with stage 1). Roles, briefs and review rounds follow [AGENT_PROCESS.md](../../AGENT_PROCESS.md). An Opus reviewer takes Tasks 4 and 5.
 
 **Plain terms used below.**
 - **Share**: the vault's 18-decimal token, the collateral of the new generation.
