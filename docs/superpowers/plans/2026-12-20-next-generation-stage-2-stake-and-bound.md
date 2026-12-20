@@ -97,11 +97,12 @@ Tests, written first:
 - [ ] The union of decision 1, and a helper that tells the shapes apart. `collateralOf` works on both: the house shape has `collateral?: undefined`.
 - [ ] Each reader handles the vault shape: no faucet to track, no governor or faucet events to read, and the house checks of the verifier only for the house shape.
 - [ ] State the rollout order in the pull request: the hosted services must run this code before anyone registers a vault manifest.
-- [ ] The stage 1 deployer still writes the mixed shape, and its type narrows to it. Until Task 5 replaces it, the schema accepts that as a third, temporary shape, marked as such. Task 5 removes it.
+- [ ] The stage 1 deployer still writes the mixed shape, and its type narrows to it. Until Task 5 replaces it, the schema accepts that as a third, temporary shape, marked as such. Until then the parser picks in three steps: no `collateral` is the house shape, `collateral` with `shared.faucet` is the mixed shape, and `collateral` without it is the vault shape. Task 5 removes the mixed shape, and the rule of decision 1 holds.
 
 Tests, written first:
 - [ ] The `p2-alpha-1` manifest parses to the same value, with the same hash, and `/v1/deployment` answers the same bytes.
-- [ ] A vault manifest with a house field, and a house manifest without one, are refused.
+- [ ] A mixed manifest from the stage 1 deployer still parses.
+- [ ] A vault manifest with one house field, `shared.faucet` included, and a house manifest without one are refused, and the error names a field.
 - [ ] A vault manifest is stored in and read from PostgreSQL.
 - [ ] The log reader and the tracker work on a vault manifest.
 - [ ] A wrong field in either shape is named in the error.
@@ -110,7 +111,7 @@ Tests, written first:
 
 The contract change of this stage. The deployer must change with it, because the constructors change.
 
-**Files.** `BlinkJurors.sol`, `BlinkRegistry.sol`, `BlinkTypes.sol`, `interfaces/IBlinkJurors.sol` and the suites; `protocol-abi.ts`, `protocol-deployer.ts`, `deployment-verifier.ts`; `examples/agents/src/lib/session.ts`, `lib/env.ts`; `tests/helpers`, `scripts/local-alpha.ts`, `scripts/alpha-autonomous.ts` the Anvil suites that stake, `tests/alpha/local-alpha.test.ts` and `tests/cdp/cdp-wallet.test.ts` (it needs credentials and has no CI job: report it as not run); `docs/P1_PROTOCOL_CONTRACTS.md`.
+**Files.** `BlinkJurors.sol`, `BlinkRegistry.sol`, `BlinkTypes.sol`, `interfaces/IBlinkJurors.sol` and the suites; `protocol-abi.ts`, `protocol-deployer.ts`, `deployment-verifier.ts`; `examples/agents/src/lib/session.ts`, `lib/env.ts`; `tests/helpers`, `scripts/local-alpha.ts`, `scripts/alpha-autonomous.ts`, the Anvil suites that stake, `tests/alpha/local-alpha.test.ts` and `tests/cdp/cdp-wallet.test.ts` (it needs credentials and has no CI job: report it as not run); `docs/P1_PROTOCOL_CONTRACTS.md`.
 
 Contracts:
 - [ ] `BlinkJurors` holds one token. Stakes, withdrawals, slashes and rewards all move `collateral`. `token` and `priceSource` go from its constructor, from `BlinkRegistry` and from `GenerationAddresses`.
@@ -129,7 +130,7 @@ Contract tests, each failing before the change:
 - [ ] A recorded manual run, not a test in the suite: faults put in one at a time, each caught: leave out each of the four sums; pay a claim without lowering `rewardsOwed`; leave the price factor in the attack cost.
 
 Off chain:
-- [ ] **Nothing is imported (O-37).** The deployer reads a previous registry's `addresses()` with the current ABI, and the tuple loses two fields here, so the registry of `p2-alpha-1` would be read wrongly: its price source would pass as the treasury. The deployer refuses a previous registry whose answer does not have the new layout, before it sends anything. Tests: that refusal, and `previousRegistry: null` in a fresh manifest.
+- [ ] **Nothing is imported (O-37).** The deployer reads a previous registry's `addresses()` with the current ABI, and the tuple loses two fields here, so the registry of `p2-alpha-1` would be read wrongly: its price source would pass as the treasury. Decoding does not notice this, because extra words are ignored. So the deployer makes a raw call and refuses, before it sends anything, unless the answer is exactly 7 words (224 bytes). This replaces its comparison of the previous token and price source. Tests: that refusal, and `previousRegistry: null` in a fresh manifest.
 - [ ] The deployer passes the new address tuple. The house contracts are still deployed, unused, until Task 5.
 - [ ] **Which token a juror stakes** depends on `collateral` alone: shares when the manifest has it, `shared.token` when it does not. The manifest of this task still has both, so a test uses exactly that one.
 - [ ] The juror agent stakes `BLINK_JUROR_STAKE` (decision 5) after the fee and its role stakes, and tops up to it after a restart, never above. A test covers an agent that is juror and trader at once.
