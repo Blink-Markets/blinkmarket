@@ -139,3 +139,15 @@ Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/
 - `Registry.t.sol` still compares `w.token` with the platform token.
 - `_fundIdentity` in `ProtocolAdversarial.t.sol` calls `claimAs`. In that suite the collateral is the hostile token, so the stake must be funded on its own.
 - `Lifecycle.t.sol` creates a governor and delegates platform tokens that it gets from `claimAs`.
+
+### Task 2. The ABIs of the shared contracts are frozen
+
+**Status.** Implemented, in a draft pull request (#133).
+
+**Scope.** The ABIs of `p2-alpha-1`'s faucet, test bUSD, token, price source, governor and anchor stand next to the four frozen ones, and `protocolAbiFor` selects all ten by the manifest's `abiHash`. Behaviour does not change.
+
+**Verification.** Every frozen ABI hashes to the committed manifest's value. `pnpm test` 2,353 passed; `pnpm test:anvil` 92 passed; `pnpm typecheck`, `pnpm build:services`, `pnpm test:service-build` and `check-changed` passed. The PostgreSQL and local-alpha commands were not run locally; CI runs them.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Two Low findings go to Task 5:
+- These read the current faucet or anchor ABI of contracts they just deployed, and break when the entries go: `protocol-deployer.ts`, `tests/helpers/shares.ts`, and the Anvil suites `protocol-deploy`, `vault-shares` and `protocol-indexer`.
+- Add a test that no other module reads the current ABI of these contracts.
