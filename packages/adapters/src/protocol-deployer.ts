@@ -31,6 +31,7 @@ import {
   TEST_TOKEN_PRICE_MICROS,
 } from "@blink/schemas";
 import { protocolAbi } from "./protocol-abi.js";
+import { protocolAbiFor } from "./protocol-abi-generations.js";
 
 // Local tooling only: the CLI never broadcasts outside Anvil (31337) and Base Sepolia (84532),
 // and every contract constructor refuses any chain id but 84532.
@@ -750,10 +751,11 @@ async function run(
           VAULT_DECIMALS,
       );
     // The price source is immutable. It must count one token as one whole unit of the vault's shares, or
-    // the security bound compares amounts of different scale and no market can open.
+    // the security bound compares amounts of different scale and no market can open. It was deployed
+    // with an earlier release, so it is read with the ABI its manifest names.
     const price = await client.readContract({
       address: plan.shared.priceSource as Address,
-      abi: protocolAbi.priceSource,
+      abi: protocolAbiFor(sharedFrom!).priceSource,
       functionName: "tokenPriceMicros",
     });
     if (price !== 10n ** BigInt(plan.collateral.decimals))

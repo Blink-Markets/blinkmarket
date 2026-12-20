@@ -4,11 +4,14 @@ import { readFileSync, readdirSync } from "node:fs";
 import {
   decodeAbiParameters,
   decodeFunctionData,
+  decodeFunctionResult,
   encodeAbiParameters,
   encodeEventTopics,
   encodeFunctionData,
+  encodeFunctionResult,
   keccak256,
   toBytes,
+  type Abi,
   type Hex,
   type PublicClient,
 } from "viem";
@@ -21,6 +24,7 @@ import { foldProtocolEvents } from "../packages/domain/src/protocol-reducer.ts";
 import { protocolAbi } from "../packages/adapters/src/protocol-abi.ts";
 import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.ts";
 import { protocolAbiFor } from "../packages/adapters/src/protocol-abi-generations.ts";
+import { verifyProtocolDeployment } from "../packages/adapters/src/deployment-verifier.ts";
 import { protocolLogReader } from "../packages/adapters/src/protocol-log-reader.ts";
 import { txReceiptReader } from "../packages/adapters/src/tx-receipt-reader.ts";
 import { UNIT_6 } from "./helpers/units.ts";
@@ -30,6 +34,15 @@ const SLOTS = [
   ["jurors", "BlinkJurors"],
   ["markets", "BlinkMarkets"],
   ["resolution", "BlinkResolution"],
+] as const;
+// The house contracts: ABI slot, manifest name. BlinkTestUSD has its own slot.
+const HOUSE = [
+  ["faucet", "BlinkFaucet"],
+  ["busd", "BlinkTestUSD"],
+  ["token", "BlinkToken"],
+  ["priceSource", "FixedPriceSource"],
+  ["governor", "BlinkGovernor"],
+  ["anchor", "BlinkAnchor"],
 ] as const;
 const MANIFEST_DIR = "deployments/base-sepolia/";
 const abiHashOf = (abi: unknown) => keccak256(toBytes(JSON.stringify(abi)));
@@ -66,7 +79,7 @@ const withHashes = (
 
 test("the frozen p2-alpha-1 ABIs hash to the abiHash in its manifest", () => {
   const manifest = p2Alpha1();
-  for (const [slot, name] of SLOTS)
+  for (const [slot, name] of [...SLOTS, ...HOUSE])
     assert.equal(
       abiHashOf(p2Alpha1Abi[slot]),
       manifest.contracts[name]?.abiHash,
@@ -77,7 +90,7 @@ test("the frozen p2-alpha-1 ABIs hash to the abiHash in its manifest", () => {
 test("every committed v2 manifest resolves each slot contract to a frozen or the current ABI", () => {
   for (const [file, manifest] of v2Manifests()) {
     const abi = protocolAbiFor(manifest);
-    for (const [slot, name] of SLOTS) {
+    for (const [slot, name] of [...SLOTS, ...HOUSE]) {
       const hash = manifest.contracts[name]?.abiHash;
       const frozen = hash === abiHashOf(p2Alpha1Abi[slot]);
       assert.ok(frozen || hash === artifactAbiHash(name), `${file} ${name}`);
@@ -86,7 +99,18 @@ test("every committed v2 manifest resolves each slot contract to a frozen or the
   }
 });
 
-test("a frozen hash selects the frozen ABI, an unknown or missing hash the current one, shared contracts always the current one", () => {
+test("every contract in the p2-alpha-1 manifest resolves to an ABI whose hash equals the manifest's", () => {
+  const manifest = p2Alpha1();
+  const abi = protocolAbiFor(manifest);
+  const names = Object.keys(manifest.contracts).filter((n) =>
+    [...SLOTS, ...HOUSE].some(([, name]) => name === n),
+  );
+  assert.equal(names.length, SLOTS.length + HOUSE.length);
+  for (const [slot, name] of [...SLOTS, ...HOUSE])
+    assert.equal(abiHashOf(abi[slot]), manifest.contracts[name]?.abiHash, name);
+});
+
+test("a frozen hash selects the frozen ABI, an unknown or missing hash the current one", () => {
   const manifest = p2Alpha1();
   const frozen = protocolAbiFor(manifest);
   const unknown = protocolAbiFor(
@@ -101,9 +125,19 @@ test("a frozen hash selects the frozen ABI, an unknown or missing hash the curre
   assert.equal(unknown.markets, protocolAbi.markets);
   assert.equal(unknown.jurors, p2Alpha1Abi.jurors);
   for (const [slot] of SLOTS) assert.equal(missing[slot], protocolAbi[slot]);
-  for (const abi of [frozen, unknown, missing])
-    for (const shared of ["faucet", "token", "governor", "anchor", "priceSource"] as const)
-      assert.equal(abi[shared], protocolAbi[shared]);
+  for (const [slot] of HOUSE) {
+    assert.equal(frozen[slot], p2Alpha1Abi[slot]);
+    assert.equal(missing[slot], protocolAbi[slot]);
+  }
+  const house = protocolAbiFor(
+    withHashes(manifest, {
+      BlinkFaucet: "0x" + "ab".repeat(32),
+      BlinkTestUSD: "0x" + "ab".repeat(32),
+    }),
+  );
+  assert.equal(house.faucet, protocolAbi.faucet);
+  assert.equal(house.busd, protocolAbi.busd);
+  assert.equal(house.token, p2Alpha1Abi.token);
 });
 
 test("the log reader decodes p2-alpha-1 market events the reducer then projects", async () => {
@@ -171,6 +205,193 @@ test("the log reader decodes p2-alpha-1 market events the reducer then projects"
   );
   assert.deepEqual(events[1]?.args, { marketId: "1", openAt: "1001" });
   assert.equal(foldProtocolEvents(events, presets.baseSepolia, UNIT_6).markets.get("1")?.state, "OPEN");
+});
+
+// Takes the house entries out of the current module while `run` works, then puts them back.
+async function withoutCurrentHouseEntries<T>(run: () => Promise<T>): Promise<T> {
+  const current = protocolAbi as unknown as Record<string, unknown>;
+  const saved = Object.fromEntries(HOUSE.map(([slot]) => [slot, current[slot]]));
+  for (const [slot] of HOUSE) delete current[slot];
+  try {
+    return await run();
+  } finally {
+    Object.assign(current, saved);
+  }
+}
+const chainHeader = {
+  number: 10n,
+  hash: "0x" + "22".repeat(32),
+  parentHash: "0x" + "21".repeat(32),
+  timestamp: 1000n,
+};
+
+test("without the current house ABIs the log reader decodes p2-alpha-1 faucet, anchor and governor events", async () => {
+  const manifest = p2Alpha1();
+  const account = "0x" + "11".repeat(20);
+  const root = ("0x" + "aa".repeat(32)) as Hex;
+  const log = (logIndex: number, address: string, topics: Hex[], data: Hex) => ({
+    address,
+    removed: false,
+    blockHash: chainHeader.hash,
+    blockNumber: 10n,
+    transactionHash: "0x" + "33".repeat(32),
+    transactionIndex: 0,
+    logIndex,
+    topics,
+    data,
+  });
+  const client = {
+    getLogs: async () => [
+      log(
+        0,
+        manifest.shared.faucet,
+        encodeEventTopics({ abi: p2Alpha1Abi.faucet, eventName: "Claimed", args: { account } } as never) as Hex[],
+        encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [100n, 5n]),
+      ),
+      log(
+        1,
+        manifest.shared.anchor,
+        encodeEventTopics({ abi: p2Alpha1Abi.anchor, eventName: "Anchored", args: { root, by: account } } as never) as Hex[],
+        encodeAbiParameters([{ type: "uint64" }], [1000n]),
+      ),
+      log(
+        2,
+        manifest.shared.governor,
+        encodeEventTopics({ abi: p2Alpha1Abi.governor, eventName: "SuccessorAdopted", args: { registry: account } } as never) as Hex[],
+        encodeAbiParameters([{ type: "uint64" }], [2000n]),
+      ),
+    ],
+    getBlock: async () => chainHeader,
+  } as unknown as PublicClient;
+  const events = await withoutCurrentHouseEntries(() =>
+    protocolLogReader(client, manifest).logs("", 10n, 11n),
+  );
+  assert.deepEqual(
+    events.map((e) => [e.contract, e.name]),
+    [
+      ["FAUCET", "Claimed"],
+      ["ANCHOR", "Anchored"],
+      ["GOVERNOR", "SuccessorAdopted"],
+    ],
+  );
+});
+
+test("without the current house ABIs the receipt reader names p2-alpha-1 faucet and anchor calls", async () => {
+  const manifest = p2Alpha1();
+  const hash = "0x" + "44".repeat(32);
+  const observe = async (to: string, input: Hex) => {
+    const client = {
+      getChainId: async () => 84532,
+      getTransaction: async () => ({ hash, chainId: 84532, from: "0x" + "55".repeat(20), to, input }),
+      getTransactionReceipt: async () => ({
+        transactionHash: hash,
+        blockHash: "0x" + "66".repeat(32),
+        blockNumber: 10n,
+        status: "success",
+      }),
+      getBlock: async (args: { blockNumber?: bigint }) => ({
+        number: args.blockNumber ?? 12n,
+        hash: "0x" + "66".repeat(32),
+      }),
+    } as unknown as PublicClient;
+    const observed = await withoutCurrentHouseEntries(() =>
+      txReceiptReader(client).read(
+        {
+          id: "t",
+          deploymentId: manifest.deploymentId,
+          txHash: hash,
+          agentId: "agent",
+          wallet: "0x" + "55".repeat(20),
+          action: null,
+          marketId: null,
+          status: "UNKNOWN",
+          rejectReason: null,
+          receiptBlockHash: null,
+          receiptBlockNumber: null,
+          version: "0",
+        },
+        manifest,
+      ),
+    );
+    return [observed.transaction?.contract, observed.transaction?.action];
+  };
+  assert.deepEqual(
+    await observe(
+      manifest.shared.faucet,
+      encodeFunctionData({ abi: p2Alpha1Abi.faucet, functionName: "claim" }),
+    ),
+    ["faucet", "claim"],
+  );
+  assert.deepEqual(
+    await observe(
+      manifest.shared.anchor,
+      encodeFunctionData({ abi: p2Alpha1Abi.anchor, functionName: "anchor", args: ["0x" + "aa".repeat(32) as Hex] }),
+    ),
+    ["anchor", "anchor"],
+  );
+});
+
+// A chain of p2-alpha-1 house contracts: the answers are encoded with the frozen ABIs and decoded
+// with whichever ABI the verifier passes, so a missing or wrong ABI fails the read.
+function houseChain(manifest: ProtocolDeployment, overrides: Record<string, unknown> = {}) {
+  const { shared, governor } = manifest;
+  const abiAt = new Map<string, Abi>(
+    [
+      [shared.faucet, p2Alpha1Abi.faucet],
+      [shared.busd, p2Alpha1Abi.busd],
+      [shared.token, p2Alpha1Abi.token],
+      [shared.governor, p2Alpha1Abi.governor],
+      [shared.priceSource, p2Alpha1Abi.priceSource],
+    ].map(([address, abi]) => [(address as string).toLowerCase(), abi as Abi]),
+  );
+  const answers: Record<string, unknown> = {
+    [`${shared.faucet}:busd`]: shared.busd,
+    [`${shared.faucet}:token`]: shared.token,
+    [`${shared.busd}:minter`]: shared.faucet,
+    [`${shared.token}:minter`]: shared.faucet,
+    [`${shared.governor}:token`]: shared.token,
+    [`${shared.governor}:votingDelay`]: BigInt(governor.votingDelay),
+    [`${shared.governor}:votingPeriod`]: BigInt(governor.votingPeriod),
+    [`${shared.governor}:proposalThreshold`]: BigInt(governor.proposalThreshold),
+    [`${shared.governor}:adoptionDelay`]: BigInt(governor.adoptionDelay),
+    [`${shared.priceSource}:tokenPriceMicros`]: BigInt(manifest.tokenPriceMicros),
+    ...overrides,
+  };
+  return {
+    getChainId: async () => manifest.chainId,
+    getBlock: async () => ({ number: 1_000_000n, hash: "0x" + "11".repeat(32) }),
+    getCode: async () => "0x",
+    readContract: async ({ address, abi, functionName }: { address: string; abi: Abi; functionName: string }) => {
+      const frozen = abiAt.get(address.toLowerCase());
+      const answer = answers[`${address}:${functionName}`];
+      if (!frozen || answer === undefined) throw new Error("NOT_STUBBED");
+      const data = encodeFunctionResult({ abi: frozen, functionName, result: answer } as never);
+      return decodeFunctionResult({ abi, functionName, data } as never);
+    },
+  } as unknown as PublicClient;
+}
+const houseChecks = async (client: PublicClient, manifest: ProtocolDeployment) =>
+  (await withoutCurrentHouseEntries(() => verifyProtocolDeployment(client, manifest))).checks.filter(
+    (c) => ["faucet", "governor", "priceSource"].includes(c.name),
+  );
+
+test("without the current house ABIs the verifier's faucet, governor and price source checks pass for p2-alpha-1", async () => {
+  const manifest = p2Alpha1();
+  assert.deepEqual(await houseChecks(houseChain(manifest), manifest), [
+    { name: "faucet", ok: true },
+    { name: "governor", ok: true },
+    { name: "priceSource", ok: true },
+  ]);
+});
+
+test("without the current house ABIs the verifier still reports a wrong link of p2-alpha-1", async () => {
+  const manifest = p2Alpha1();
+  const checks = await houseChecks(
+    houseChain(manifest, { [`${manifest.shared.busd}:minter`]: "0x" + "99".repeat(20) }),
+    manifest,
+  );
+  assert.equal(checks.find((c) => c.name === "faucet")?.ok, false);
+  assert.match(checks.find((c) => c.name === "faucet")?.detail ?? "", /minter\(\)/);
 });
 
 test("the log reader decodes EligibilityChanged on a current-generation deployment and the reducer ignores it", async () => {

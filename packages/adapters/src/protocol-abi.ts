@@ -1,7 +1,7 @@
 import { parseAbi } from "viem";
 
 // The one ABI source for the P1 protocol contracts (registry, jurors, markets, resolution, faucet,
-// token, governor, anchor, price source). tests/protocol-abi.test.ts compares every entry with the
+// test bUSD, token, governor, anchor, price source). tests/protocol-abi.test.ts compares every entry with the
 // compiled artifact, so an edit here must follow contracts/src (not the other way round).
 // Governor and token are OpenZeppelin bases: all of their events and errors are listed, but only
 // the functions agents, readers and the deployer use. Never export this module to client or web.
@@ -297,6 +297,32 @@ export const protocolAbi = {
     "function token() view returns (address)",
 
     "error ClaimTooSoon()",
+    "error WrongChain()",
+  ]),
+  busd: parseAbi([
+    "event Approval(address indexed owner, address indexed spender, uint256 value)",
+    "event Transfer(address indexed from, address indexed to, uint256 value)",
+
+    "function allowance(address owner, address spender) view returns (uint256)",
+    "function approve(address spender, uint256 value) returns (bool)",
+    "function balanceOf(address account) view returns (uint256)",
+    "function decimals() pure returns (uint8)",
+    "function mint(address to, uint256 amountMicros)",
+    "function minter() view returns (address)",
+    "function name() view returns (string)",
+    "function symbol() view returns (string)",
+    "function totalSupply() view returns (uint256)",
+    "function transfer(address to, uint256 value) returns (bool)",
+    "function transferFrom(address from, address to, uint256 value) returns (bool)",
+
+    "error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)",
+    "error ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed)",
+    "error ERC20InvalidApprover(address approver)",
+    "error ERC20InvalidReceiver(address receiver)",
+    "error ERC20InvalidSender(address sender)",
+    "error ERC20InvalidSpender(address spender)",
+    "error InvalidMinter()",
+    "error UnauthorizedMinter()",
     "error WrongChain()",
   ]),
   token: parseAbi([
