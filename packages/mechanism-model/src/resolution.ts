@@ -48,6 +48,10 @@
 //                applies it instead of ending the market INVALID (a market nobody proposed on still ends INVALID). The window
 //                always ends before the hard deadline: creation requires hardDeadline - proposalDeadline to exceed it.
 //                Generation p2-alpha-1 refused it from the hard deadline on (`finalizeUnchallengedAfterDeadline` false).
+//   choices      YES, NO or INVALID (issue #28 item 10, issue #65): INVALID can be proposed, a round is decided only by a
+//                strict majority of the revealed weight, every bond backs one answer (a challenge claims one, an appeal
+//                backs one), and the challenger's opening bond is returned when the proposal is overturned to an answer it
+//                did not claim. Generation p2-alpha-1 had YES and NO only (`invalidOutcome` false).
 //   keeper       the call that finalizes the market is paid `keeperReward` from the creator's escrow, once (`keeperReward`).
 //   fee shares   what an INVALID market hands to the jurors (the creator's, the unwon proposal's and the overturn share,
 //                `BlinkMarkets.sol:413`, `:417`, `:421`) goes to the treasury under OQ-29 (d).
@@ -60,9 +64,10 @@ import type { Outcome } from "./events.ts";
 const BPS = 10_000n;
 
 export type MarketPhase = "OPEN" | "PROPOSED" | "DISPUTED" | "FINAL";
-export type FeeDestination = "jurors" | "treasury";
+/** Where an INVALID market's unpaid shares go: p2-alpha-1 ("jurors"), OQ-29 (d) ("treasury"), or issue #65 D8 ("decided"). */
+export type FeeDestination = "jurors" | "treasury" | "decided";
 
-export type ResolutionErrorName = "InvalidState" | "DeadlineViolation" | "SelfChallenge" | "ConflictedJuror" | "InsufficientCredit" | "NoWeight" | "InvalidVote" | "AlreadySettled" | "NoMoreAppeals" | "InvalidOutcome";
+export type ResolutionErrorName = "InvalidState" | "DeadlineViolation" | "SelfChallenge" | "ConflictedJuror" | "InsufficientCredit" | "NoWeight" | "InvalidVote" | "AlreadySettled" | "NoMoreAppeals" | "InvalidOutcome" | "InvalidChoice";
 
 /** A revert of a resolution action: the state is unchanged. The names are `BlinkResolution`'s. */
 export class ResolutionRevert extends Error {
@@ -121,6 +126,8 @@ export interface ResolutionParams {
    * applies it instead of ending the market INVALID. The contract does; generation p2-alpha-1 did not.
    */
   readonly finalizeUnchallengedAfterDeadline: boolean;
+  /** INVALID is a third answer that can be proposed, claimed and voted on. The contract does; generation p2-alpha-1 did not. */
+  readonly invalidOutcome: boolean;
   /**
    * `keeperReward`: the fixed amount the creator escrowed at creation, paid to the caller of the call that finalizes the
    * market (`finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`). 100,000 (0.10 bUSD) in the testnet presets. It is
@@ -130,7 +137,7 @@ export interface ResolutionParams {
 }
 
 /** The timeout and appeal deadline rules of generation p2-alpha-1, which the Q13 rows were measured on. */
-export const P2_ALPHA_1_TIMEOUT_RULES: Pick<ResolutionParams, "slashOnTimeout" | "forfeitOnTimeout" | "finalizeDecidedOnTimeout" | "reserveAppealSettlement" | "requireRevealBeforeHardDeadline" | "quorumOnCreditedStake" | "finalizeUnchallengedAfterDeadline"> = Object.freeze({
+export const P2_ALPHA_1_TIMEOUT_RULES: Pick<ResolutionParams, "slashOnTimeout" | "forfeitOnTimeout" | "finalizeDecidedOnTimeout" | "reserveAppealSettlement" | "requireRevealBeforeHardDeadline" | "quorumOnCreditedStake" | "finalizeUnchallengedAfterDeadline" | "invalidOutcome"> = Object.freeze({
   slashOnTimeout: false,
   forfeitOnTimeout: true,
   finalizeDecidedOnTimeout: false,
@@ -138,6 +145,7 @@ export const P2_ALPHA_1_TIMEOUT_RULES: Pick<ResolutionParams, "slashOnTimeout" |
   requireRevealBeforeHardDeadline: false,
   quorumOnCreditedStake: false,
   finalizeUnchallengedAfterDeadline: false,
+  invalidOutcome: false,
 });
 
 /** The parameters of the Base Sepolia generation (`packages/schemas/src/protocol-params.ts`), class 0, with the contract's current rules. */
@@ -162,6 +170,7 @@ export const TODAYS_RESOLUTION: ResolutionParams = Object.freeze({
   reserveAppealSettlement: true,
   requireRevealBeforeHardDeadline: true,
   finalizeUnchallengedAfterDeadline: true,
+  invalidOutcome: true,
   keeperReward: 0n,
 });
 
@@ -361,9 +370,11 @@ export class SimpleJurorStakes implements JurorStakes {
 // The rounds
 // ---------------------------------------------------------------------------------------------------------------
 
-type Choice = 0 | 1; // YES, NO (the order of `Outcome` in BlinkTypes.sol)
-const OUTCOME_OF: readonly [Outcome, Outcome] = ["YES", "NO"];
-const CHOICE_OF = (outcome: Outcome): Choice => (outcome === "YES" ? 0 : 1);
+type Choice = 0 | 1 | 2; // YES, NO, INVALID (the order of `Outcome` in BlinkTypes.sol)
+const OUTCOME_OF: readonly [Outcome, Outcome, Outcome] = ["YES", "NO", "INVALID"];
+const CHOICE_OF = (outcome: Outcome): Choice => (outcome === "YES" ? 0 : outcome === "NO" ? 1 : 2);
+/** The other of YES and NO, what a claim or an appeal backs when none is given; INVALID has no opposite. */
+const oppositeOf = (outcome: Outcome): Outcome | undefined => (outcome === "YES" ? "NO" : outcome === "NO" ? "YES" : undefined);
 
 interface Vote {
   readonly choice: Choice;
@@ -381,7 +392,7 @@ interface Round {
   /** 0 when the round admits every juror. */
   readonly creditThreshold: bigint;
   committedWeight: bigint;
-  readonly revealedWeight: [bigint, bigint];
+  readonly revealedWeight: [bigint, bigint, bigint];
   committers: bigint;
   revealers: bigint;
   settled: boolean;
@@ -393,7 +404,8 @@ interface Round {
 interface Bond {
   readonly poster: Account;
   amount: bigint;
-  readonly challengerSide: boolean;
+  /** The choice the bond stands on. */
+  readonly backs: Choice;
 }
 
 interface Dispute {
@@ -422,6 +434,8 @@ interface MarketRecord {
   proposal: Proposal | undefined;
   disputeId: bigint | undefined;
   overturnWinner: Account | undefined;
+  /** The timeout ended the market INVALID with nothing decided. */
+  undecided: boolean;
 }
 
 export interface RoundView {
@@ -434,7 +448,7 @@ export interface RoundView {
   readonly revealEnd: bigint;
   readonly appealEnd: bigint;
   readonly committedWeight: bigint;
-  readonly revealedWeight: { readonly YES: bigint; readonly NO: bigint };
+  readonly revealedWeight: { readonly YES: bigint; readonly NO: bigint; readonly INVALID: bigint };
   readonly committers: bigint;
   readonly revealers: bigint;
   /** floor(total stake at the snapshot x quorumBps[level] / 10,000); for a credited round `creditedQuorumWeight`. */
@@ -467,7 +481,7 @@ export class StylisedResolution {
     private readonly host: ResolutionHost,
     private readonly stakes: JurorStakes,
     private readonly ledger: Ledger<bigint>,
-    private readonly accounts: { readonly resolutionAccount: Account; readonly jurorsAccount: Account; readonly keeperEscrowAccount?: Account },
+    private readonly accounts: { readonly resolutionAccount: Account; readonly jurorsAccount: Account; readonly keeperEscrowAccount?: Account; readonly treasuryAccount?: Account },
   ) {
     if (params.keeperReward > 0n && accounts.keeperEscrowAccount === undefined) throw new RangeError("a keeper reward needs a keeperEscrowAccount");
     if (params.maxRounds < 1n) throw new RangeError("maxRounds must be at least 1");
@@ -480,12 +494,12 @@ export class StylisedResolution {
   register(marketId: bigint): void {
     if (this.markets.has(marketId)) throw new Error(`market ${marketId} is already registered`);
     this.host.market(marketId);
-    this.markets.set(marketId, { phase: "OPEN", proposal: undefined, disputeId: undefined, overturnWinner: undefined });
+    this.markets.set(marketId, { phase: "OPEN", proposal: undefined, disputeId: undefined, overturnWinner: undefined, undecided: false });
   }
   phaseOf(marketId: bigint): MarketPhase {
     return this.record(marketId).phase;
   }
-  /** The account that won a result dispute (the challenger on an overturn, the proposer otherwise); `undefined` before one. */
+  /** The first bond that backed the final answer of a result dispute (the proposer's when it stood); `undefined` before one, or when nobody backed it. */
   overturnWinner(marketId: bigint): Account | undefined {
     return this.record(marketId).overturnWinner;
   }
@@ -512,7 +526,7 @@ export class StylisedResolution {
       revealEnd: r.revealEnd,
       appealEnd: r.appealEnd,
       committedWeight: r.committedWeight,
-      revealedWeight: Object.freeze({ YES: r.revealedWeight[0], NO: r.revealedWeight[1] }),
+      revealedWeight: Object.freeze({ YES: r.revealedWeight[0], NO: r.revealedWeight[1], INVALID: r.revealedWeight[2] }),
       committers: r.committers,
       revealers: r.revealers,
       quorumWeight: this.quorumOf(r),
@@ -524,7 +538,7 @@ export class StylisedResolution {
   /** The inputs `distributeFees` needs for a market that ended with `finalOutcome`. */
   feeContext(marketId: bigint, finalOutcome: Outcome): { proposalWon: boolean; overturnWinner: boolean } {
     const r = this.record(marketId);
-    return { proposalWon: r.proposal !== undefined && r.proposal.outcome === finalOutcome, overturnWinner: r.overturnWinner !== undefined };
+    return { proposalWon: r.proposal !== undefined && !r.undecided && r.proposal.outcome === finalOutcome, overturnWinner: r.overturnWinner !== undefined };
   }
 
   // ------------------------------------------------------------------------------------------ proposal and challenge
@@ -536,7 +550,7 @@ export class StylisedResolution {
     const terms = this.host.market(marketId);
     if (m.phase !== "OPEN" || m.proposal) throw new ResolutionRevert("InvalidState");
     if (now < terms.closeAt || now >= terms.proposalDeadline) throw new ResolutionRevert("DeadlineViolation");
-    if (outcome === "INVALID") throw new ResolutionRevert("InvalidOutcome");
+    if (outcome === "INVALID" && !this.params.invalidOutcome) throw new ResolutionRevert("InvalidOutcome");
     const bond = this.bondFor(terms, this.params.proposerBondBps);
     const challengeEnd = now + this.params.resultChallengeWindow;
     this.ledger.transfer(proposer, this.accounts.resolutionAccount, bond);
@@ -546,7 +560,8 @@ export class StylisedResolution {
     return { bond, challengeEnd };
   }
 
-  challengeResult(input: { marketId: bigint; challenger: Account; now: bigint }): { disputeId: bigint; bond: bigint } {
+  /** `claim` is the outcome the challenger says is right; without one it is the other of YES and NO, so a proposal of INVALID needs it. */
+  challengeResult(input: { marketId: bigint; challenger: Account; claim?: Outcome; now: bigint }): { disputeId: bigint; bond: bigint } {
     const { marketId, challenger, now } = input;
     this.checkClock(now);
     const m = this.record(marketId);
@@ -555,6 +570,8 @@ export class StylisedResolution {
     if (m.phase !== "PROPOSED" || m.disputeId !== undefined || !proposal) throw new ResolutionRevert("InvalidState");
     if (challenger === proposal.proposer) throw new ResolutionRevert("SelfChallenge");
     if (now >= proposal.challengeEnd || now >= terms.hardDeadline) throw new ResolutionRevert("DeadlineViolation");
+    const claim = input.claim ?? oppositeOf(proposal.outcome);
+    if (claim === undefined || claim === proposal.outcome || (claim === "INVALID" && !this.params.invalidOutcome)) throw new ResolutionRevert("InvalidChoice");
     const bond = this.bondFor(terms, this.params.challengeBondBps);
     this.ledger.transfer(challenger, this.accounts.resolutionAccount, bond);
     const disputeId = this.nextDispute++;
@@ -562,8 +579,8 @@ export class StylisedResolution {
       marketId,
       challenger,
       bonds: [
-        { poster: proposal.proposer, amount: proposal.bond, challengerSide: false },
-        { poster: challenger, amount: bond, challengerSide: true },
+        { poster: proposal.proposer, amount: proposal.bond, backs: CHOICE_OF(proposal.outcome) },
+        { poster: challenger, amount: bond, backs: CHOICE_OF(claim) },
       ],
       lastBond: bond,
       appealRound: 0n,
@@ -631,7 +648,7 @@ export class StylisedResolution {
     const d = this.activeDispute(disputeId, now);
     const r = this.current(d);
     if (r.settled || now >= r.commitEnd) throw new ResolutionRevert("DeadlineViolation");
-    if (choice === "INVALID") throw new ResolutionRevert("InvalidVote", "a vote is YES or NO");
+    if (choice === "INVALID" && !this.params.invalidOutcome) throw new ResolutionRevert("InvalidVote", "a vote is YES or NO");
     const terms = this.host.market(d.marketId);
     if (this.params.requireRevealBeforeHardDeadline && r.revealEnd > terms.hardDeadline) throw new ResolutionRevert("DeadlineViolation", "the reveal phase ends after the hard deadline");
     const proposal = this.record(d.marketId).proposal;
@@ -666,7 +683,7 @@ export class StylisedResolution {
     this.clock = now;
   }
 
-  /** Settles the current round after its reveal phase: below quorum, or tied, it restarts at the same level. */
+  /** Settles the current round after its reveal phase: below quorum, or with no strict majority (`tied`), it restarts at the same level. */
   settleRound(input: { disputeId: bigint; now: bigint }): RoundSettlement {
     const { disputeId, now } = input;
     this.checkClock(now);
@@ -674,8 +691,10 @@ export class StylisedResolution {
     const r = this.current(d);
     if (r.settled) throw new ResolutionRevert("AlreadySettled");
     if (now < r.revealEnd) throw new ResolutionRevert("DeadlineViolation");
-    const choice: Choice = r.revealedWeight[1] > r.revealedWeight[0] ? 1 : 0;
-    const tied = r.revealedWeight[0] === r.revealedWeight[1];
+    const total = r.revealedWeight[0] + r.revealedWeight[1] + r.revealedWeight[2];
+    const leader = r.revealedWeight.findIndex((weight) => 2n * weight > total);
+    const tied = leader === -1;
+    const choice = (tied ? 0 : leader) as Choice;
     const quorumMet = r.committedWeight >= this.quorumOf(r);
     r.settled = true;
     if (!quorumMet || tied) {
@@ -689,8 +708,8 @@ export class StylisedResolution {
     return { quorumMet, tied, restarted: r.restarted, leadingChoice: r.restarted ? undefined : OUTCOME_OF[choice] };
   }
 
-  /** An appeal: a new level with a doubled bond, from the side the round's result went against. */
-  appeal(input: { disputeId: bigint; appellant: Account; now: bigint }): { bond: bigint; level: bigint } {
+  /** An appeal: a new level with a doubled bond, backing an answer other than the round's. Without `choice` it backs the other of YES and NO. */
+  appeal(input: { disputeId: bigint; appellant: Account; choice?: Outcome; now: bigint }): { bond: bigint; level: bigint } {
     const { disputeId, appellant, now } = input;
     this.checkClock(now);
     const d = this.activeDispute(disputeId, now);
@@ -700,13 +719,15 @@ export class StylisedResolution {
     if (d.appealRound + 1n >= this.params.maxRounds) throw new ResolutionRevert("NoMoreAppeals");
     const settleMargin = this.params.reserveAppealSettlement ? this.params.appealSeconds : 0n;
     if (now + this.params.commitSeconds + this.params.revealSeconds + settleMargin >= this.host.market(d.marketId).hardDeadline) throw new ResolutionRevert("DeadlineViolation");
-    const challengerSide = !this.challengerWins(d, r.leading);
-    for (const b of d.bonds) if (b.poster === appellant && b.challengerSide !== challengerSide) throw new ResolutionRevert("SelfChallenge");
+    const backed = input.choice ?? oppositeOf(OUTCOME_OF[r.leading]);
+    if (backed === undefined || CHOICE_OF(backed) === r.leading || (backed === "INVALID" && !this.params.invalidOutcome)) throw new ResolutionRevert("InvalidChoice");
+    const backs = CHOICE_OF(backed);
+    for (const b of d.bonds) if (b.poster === appellant && b.backs !== backs) throw new ResolutionRevert("SelfChallenge");
     if (r.votes.has(appellant)) throw new ResolutionRevert("ConflictedJuror", "a voter cannot appeal in the round it voted in");
     const bond = d.lastBond * 2n;
     this.ledger.transfer(appellant, this.accounts.resolutionAccount, bond);
     d.lastBond = bond;
-    d.bonds.push({ poster: appellant, amount: bond, challengerSide });
+    d.bonds.push({ poster: appellant, amount: bond, backs });
     d.appellants.add(appellant);
     d.appealRound += 1n;
     d.rounds.push(this.newRound(now, d.appealRound));
@@ -729,12 +750,17 @@ export class StylisedResolution {
   /** `_finalizeDecided`: settles the bonds on a decided round's choice and finalizes the market with it. */
   private finalizeDecided(d: Dispute, r: Round, now: bigint, keeper: Account | undefined): { outcome: Outcome; challengerWins: boolean; payouts: Map<Account, bigint>; jurorCut: bigint } {
     const challengerWins = this.challengerWins(d, r.leading);
-    // The bonds, as `_settleBonds` splits them: the losing side's bonds less a juror cut are shared among the winners.
+    // The challenger's opening bond (the second) is returned, neither winning nor lost, when the proposal was overturned to an
+    // answer it did not claim.
+    const opening = d.bonds[1]!;
+    const returned = challengerWins && opening.backs !== r.leading ? opening : undefined;
+    // The bonds, as `_settleBonds` splits them: the lost bonds less a juror cut are shared among the winners.
     let winningBonds = 0n;
     let losingBonds = 0n;
     let cut = 0n;
     for (const b of d.bonds) {
-      if (b.challengerSide === challengerWins) winningBonds += b.amount;
+      if (b === returned) continue;
+      if (b.backs === r.leading) winningBonds += b.amount;
       else {
         losingBonds += b.amount;
         cut += mulDiv(b.amount, this.params.jurorBondCutBps, BPS, "Floor");
@@ -745,7 +771,11 @@ export class StylisedResolution {
     let paidPrizes = 0n;
     let remaining = winningBonds;
     for (const b of d.bonds) {
-      if (b.challengerSide !== challengerWins) continue;
+      if (b === returned) {
+        payouts.set(b.poster, (payouts.get(b.poster) ?? 0n) + b.amount);
+        continue;
+      }
+      if (b.backs !== r.leading) continue;
       let prize = 0n;
       if (b.amount !== 0n) {
         remaining -= b.amount;
@@ -754,6 +784,11 @@ export class StylisedResolution {
       paidPrizes += prize;
       payouts.set(b.poster, (payouts.get(b.poster) ?? 0n) + b.amount + prize);
     }
+    const backer = d.bonds.find((b) => b.backs === r.leading)?.poster;
+    if (backer === undefined && prizes > 0n) {
+      if (this.accounts.treasuryAccount === undefined) throw new RangeError("a dispute with no winning bond needs a treasuryAccount");
+      this.ledger.transfer(this.accounts.resolutionAccount, this.accounts.treasuryAccount, prizes);
+    }
     for (const [poster, amount] of payouts) if (amount > 0n) this.ledger.transfer(this.accounts.resolutionAccount, poster, amount);
     if (cut > 0n) this.ledger.transfer(this.accounts.resolutionAccount, this.accounts.jurorsAccount, cut);
     for (const b of d.bonds) b.amount = 0n;
@@ -761,7 +796,7 @@ export class StylisedResolution {
     const m = this.record(d.marketId);
     const proposal = m.proposal;
     if (proposal) proposal.bond = 0n;
-    m.overturnWinner = challengerWins ? d.challenger : proposal?.proposer;
+    m.overturnWinner = backer;
     m.phase = "FINAL";
     this.clock = now;
     const outcome = OUTCOME_OF[r.leading];
@@ -804,7 +839,8 @@ export class StylisedResolution {
       for (const b of d.bonds) {
         const amount = b.amount;
         b.amount = 0n;
-        if (this.params.forfeitOnTimeout && b.challengerSide) forfeited += amount;
+        // Generation p2-alpha-1 only, where the challenger's side is every bond that does not back the proposal.
+        if (this.params.forfeitOnTimeout && b.backs !== CHOICE_OF(m.proposal!.outcome)) forfeited += amount;
         else {
           returnedBond += amount;
           if (amount > 0n) this.ledger.transfer(this.accounts.resolutionAccount, b.poster, amount);
@@ -822,6 +858,7 @@ export class StylisedResolution {
       if (returnedBond > 0n) this.ledger.transfer(this.accounts.resolutionAccount, m.proposal.proposer, returnedBond);
     }
     m.phase = "FINAL";
+    m.undecided = true;
     this.clock = now;
     this.host.finalize(marketId, "INVALID");
     this.payKeeper(keeper);
@@ -918,7 +955,7 @@ export class StylisedResolution {
       level,
       creditThreshold,
       committedWeight: 0n,
-      revealedWeight: [0n, 0n],
+      revealedWeight: [0n, 0n, 0n],
       committers: 0n,
       revealers: 0n,
       settled: false,
@@ -927,7 +964,7 @@ export class StylisedResolution {
       votes: new Map(),
     };
   }
-  /** `_challengerWins` for a result dispute: the leading choice differs from the proposal. */
+  /** Whether the leading choice of a result dispute overturns the proposal. */
   private challengerWins(d: Dispute, choice: Choice): boolean {
     const proposal = this.record(d.marketId).proposal;
     return choice !== CHOICE_OF(proposal!.outcome);
@@ -961,7 +998,10 @@ export interface FeeSplit {
  * `BlinkMarkets.distributeFees`: a fee pool split into the creator's, the resolution, the jurors', the overturn and the
  * treasury's shares (the treasury takes the rounding dust). On an INVALID market the creator's share, an unwon proposal's
  * resolution share and the overturn share go to the jurors; with `invalidDestination` "treasury" (OQ-29 (d)) they go to the
- * treasury instead. Outcomes other than INVALID are not changed by the destination.
+ * treasury instead. With "decided" (issue #65 D8, what the contract does now) they go to the treasury too, except that an
+ * INVALID that a proposal or a round decided still pays: the proposer whose INVALID proposal stood, or else the first bond
+ * that backed INVALID. `context.proposalWon` is false for an undecided INVALID. Outcomes other than INVALID are not changed
+ * by the destination.
  */
 export function distributeFees(pool: bigint, outcome: Outcome, context: { proposalWon: boolean; overturnWinner: boolean }, fees: FeeParams, invalidDestination: FeeDestination): FeeSplit {
   const creatorShare = mulDiv(pool, fees.creatorShareBps, BPS, "Floor");
@@ -974,7 +1014,7 @@ export function distributeFees(pool: bigint, outcome: Outcome, context: { propos
   let jurors = jurorShare;
   let treasury = treasuryShare;
   const redirect = (amount: bigint): void => {
-    if (outcome === "INVALID" && invalidDestination === "treasury") treasury += amount;
+    if (outcome === "INVALID" && invalidDestination !== "jurors") treasury += amount;
     else jurors += amount;
   };
   let creator = 0n;
@@ -984,7 +1024,7 @@ export function distributeFees(pool: bigint, outcome: Outcome, context: { propos
   else creator = creatorShare;
   if (context.proposalWon) proposer = resolutionShare;
   else redirect(resolutionShare);
-  if (context.overturnWinner && !context.proposalWon && outcome !== "INVALID") overturnWinner = overturnShare;
+  if (context.overturnWinner && !context.proposalWon && (outcome !== "INVALID" || invalidDestination === "decided")) overturnWinner = overturnShare;
   else redirect(overturnShare);
   return { creator, proposer, overturnWinner, jurors, treasury, tip };
 }

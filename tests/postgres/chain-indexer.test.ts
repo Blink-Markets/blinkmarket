@@ -67,7 +67,7 @@ test(
       const chain = new FakeChain(11n);
       chain.mine([
         marketCreated(1),
-        { name: "MarketOpened", args: { marketId: "1", openAt: "1024" } },
+        { name: "MarketOpened", args: { marketId: "1", openAt: "1024", closeAt: "5000", proposalDeadline: "6000", hardDeadline: "7000" } },
       ]);
       chain.mine([makerDeposited(100_000_000n)]);
       chain.mine();

@@ -30,6 +30,7 @@ interface Vm {
     function warp(uint256) external;
     function roll(uint256) external;
     function chainId(uint256) external;
+    function etch(address, bytes calldata) external;
     function expectRevert() external;
     function expectRevert(bytes4) external;
     function expectRevert(bytes calldata) external;
@@ -83,6 +84,7 @@ abstract contract ProtocolBase {
         p.maxCreditMultiplierBps = 40_000;
         p.creatorExposureMultiple = 50_000;
         p.creationWindow = [uint64(1 hours), 4 hours, 1 days];
+        p.maxMarketDuration = [uint64(30 days), 60 days, 90 days];
         p.firstUseExtraWindow = 1 hours;
         p.resultChallengeWindow = [uint64(1 hours), 4 hours, 1 days];
         p.minResultChallengeWindow = [uint64(10 minutes), 30 minutes, 1 hours];
@@ -111,6 +113,8 @@ abstract contract ProtocolBase {
         p.replayAllowed = true;
         // Zero so the balance assertions of most suites stay exact; KeeperReward.t.sol and the invariant handler set it.
         p.keeperReward = 0;
+        p.minTakerFee = 1_000 * MICRO;
+        p.makerFeeShareBps = 2_500;
     }
 
     // Addresses of a generation whose four contracts the deployer creates next, in order

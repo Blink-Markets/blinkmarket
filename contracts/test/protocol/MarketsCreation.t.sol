@@ -18,6 +18,11 @@ contract CreationMarketsHarness is BlinkMarkets {
     function finalizedCount() public view override returns (uint256) { return count; }
 }
 
+// The resolution slot in these tests is a pranked address; finalize asks it for the proposer, so it needs code.
+contract NoProposerResolution {
+    function proposerOf(uint256) external pure returns (address) { return address(0); }
+}
+
 contract MarketsCreationTest is ProtocolBase {
     BlinkRegistry private registry;
     BlinkJurors private jurors;
@@ -40,6 +45,7 @@ contract MarketsCreationTest is ProtocolBase {
         registry = new BlinkRegistry(p, generation);
         jurors = new BlinkJurors(generation);
         markets = new CreationMarketsHarness(generation);
+        vm.etch(generation.resolution, address(new NoProposerResolution()).code);
         creator = fundedActor("creator");
         juror = fundedActor("juror");
         challenger = fundedActor("challenger");
@@ -345,6 +351,84 @@ contract MarketsCreationTest is ProtocolBase {
         vm.prank(generation.resolution);
         markets.resolveCreation(id, false, challenger, address(this));
         eq(markets.getMarket(id).openAt, token.clock());
+    }
+
+    function _durationArgs(bytes32 template, QuestionClass cls, uint64 extra) private returns (IBlinkMarkets.CreateArgs memory a) {
+        a = _args(100);
+        a.templateId = template;
+        a.hardDeadline = uint64(token.clock()) + p.maxMarketDuration[uint256(cls)] + extra;
+    }
+
+    function _assertDurationBound(QuestionClass cls) private {
+        bytes32 template = markets.registerTemplate(cls, keccak256("duration-parser"), "fixture://duration");
+        IBlinkMarkets.CreateArgs memory over = _durationArgs(template, cls, 1);
+        vm.expectRevert(BlinkMarkets.InvalidSchedule.selector);
+        vm.prank(creator);
+        markets.createMarket(over);
+        IBlinkMarkets.CreateArgs memory exact = _durationArgs(template, cls, 0);
+        vm.prank(creator);
+        uint256 id = markets.createMarket(exact);
+        eq(markets.getMarket(id).hardDeadline, token.clock() + p.maxMarketDuration[uint256(cls)]);
+        eq(markets.getMarket(id).createdAt, token.clock());
+    }
+
+    function test_durationBoundClassA() public { _assertDurationBound(QuestionClass.A_COMPUTABLE); }
+    function test_durationBoundClassB() public { _assertDurationBound(QuestionClass.B_VERIFIABLE); }
+    function test_durationBoundClassC() public { _assertDurationBound(QuestionClass.C_JUDGMENT); }
+
+    function test_openRefusedAtHardDeadline() public {
+        uint256 id = _create(1000);
+        vm.warp(markets.getMarket(id).hardDeadline);
+        vm.expectRevert(BlinkMarkets.MarketExpired.selector);
+        markets.open(id);
+    }
+
+    function test_rejectedChallengeAfterWindowEmitsShiftedSchedule() public {
+        uint256 id = _create(1000);
+        IBlinkMarkets.Market memory before_ = markets.getMarket(id);
+        _challenge(id);
+        vm.warp(before_.openAt + 10);
+        vm.expectEmit(true, false, false, true);
+        emit BlinkMarkets.MarketOpened(id, before_.openAt + 10, before_.closeAt + 10, before_.proposalDeadline + 10,
+            before_.hardDeadline + 10);
+        vm.prank(generation.resolution);
+        markets.resolveCreation(id, false, challenger, address(this));
+        eq(markets.getMarket(id).hardDeadline, before_.hardDeadline + 10);
+    }
+
+    function test_rejectedChallengeCancelsWhenShiftPassesBound() public {
+        IBlinkMarkets.CreateArgs memory a = _durationArgs(templateId, QuestionClass.A_COMPUTABLE, 0);
+        vm.prank(creator);
+        uint256 id = markets.createMarket(a);
+        uint256 balance = busd.balanceOf(creator);
+        _challenge(id);
+        vm.warp(markets.getMarket(id).openAt + 1);
+        vm.expectEmit(true, false, false, false);
+        emit BlinkMarkets.MarketCancelled(id);
+        vm.prank(generation.resolution);
+        markets.resolveCreation(id, false, challenger, address(this));
+        eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
+        eq(busd.balanceOf(creator) - balance, 10 * ONE);
+        eq(markets.getMarket(id).creationBond, 0);
+        eq(busd.balanceOf(address(markets)), 0);
+        eq(markets.openPayoutTotal(), 0);
+        eq(markets.openPayoutByCreator(creator), 0);
+        // The role is unlocked, so the creator can leave.
+        vm.prank(creator);
+        registry.requestRoleExit(Role.CREATOR);
+    }
+
+    function test_rejectedChallengeAtOpenAtLosesNoTimeAndCannotCancel() public {
+        IBlinkMarkets.CreateArgs memory a = _durationArgs(templateId, QuestionClass.A_COMPUTABLE, 0);
+        vm.prank(creator);
+        uint256 id = markets.createMarket(a);
+        _challenge(id);
+        vm.warp(markets.getMarket(id).openAt);
+        // A ruling at openAt itself loses no trading time: nothing moves, so nothing can exceed the bound.
+        vm.prank(generation.resolution);
+        markets.resolveCreation(id, false, challenger, address(this));
+        eq(uint256(markets.getMarket(id).state), uint256(MarketState.OPEN));
+        eq(markets.getMarket(id).hardDeadline, a.hardDeadline);
     }
 
     function test_upheldChallengeReleasesExposureAndStreamsBondCut() public {

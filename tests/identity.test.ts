@@ -1126,3 +1126,46 @@ test("public client proves a wallet and receives a key without a private signing
     await s.close();
   }
 });
+
+test("a body that does not match the schema is refused with the place and the reason", async () => {
+  const s = await setup();
+  try {
+    const issues = async (path: string, body: unknown) => {
+      const response = await s.app.inject({
+        method: "POST",
+        url: path,
+        headers: { "content-type": "application/json" },
+        payload: JSON.stringify(body),
+      });
+      assert.equal(response.statusCode, 400, response.body);
+      assert.equal(response.json().code, "INVALID_REQUEST");
+      return response.json().details.issues;
+    };
+    const good = { address: alice.address, action: "issue" };
+    // The body encoded twice: what an agent met live on 2026-12-18 (issue #117).
+    assert.deepEqual(await issues(challengePath, JSON.stringify(good)), [
+      {
+        path: "body",
+        message: "Invalid input: expected object, received string",
+      },
+    ]);
+    assert.deepEqual(await issues(challengePath, { action: "issue" }), [
+      {
+        path: "body.address",
+        message: "Invalid input: expected string, received undefined",
+      },
+    ]);
+    assert.deepEqual(await issues(challengePath, { ...good, chainId: 1 }), [
+      { path: "body", message: 'Unrecognized key: "chainId"' },
+    ]);
+    const [signature] = await issues(verifyPath, {
+      challengeId: crypto.randomUUID(),
+      signature: "not-a-signature",
+    });
+    assert.equal(signature.path, "body.signature");
+    // The submitted value is never sent back.
+    assert.doesNotMatch(JSON.stringify(signature), /not-a-signature/);
+  } finally {
+    await s.close();
+  }
+});

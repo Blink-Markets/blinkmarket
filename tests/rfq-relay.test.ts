@@ -68,7 +68,7 @@ const market = (patch: Partial<ProtocolMarket> = {}): ProtocolMarket => ({
   ...patch,
 });
 
-async function fixture() {
+async function fixture(feeRules: { feeBps?: number; makerFeeShareBps?: number } = {}) {
   const t = await createTestDatabase();
   const { taker, taker2, maker, proposer, trader } = testAccounts;
   const keyed = async (name: string, address: string, scopes = ["rfq:write"]) => {
@@ -128,7 +128,7 @@ async function fixture() {
         ),
         reader,
         verifier: slowVerifier,
-        deployment: { markets: MARKETS, maxFillShares: 100 },
+        deployment: { markets: MARKETS, maxFillShares: 100, ...feeRules },
         now: () => clock,
       }),
     ],
@@ -301,6 +301,10 @@ test("rfq enforces scope, role and quantity", async () => {
       const res = await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), quantity });
       assert.equal(res.statusCode, 400, quantity);
     }
+    const noSide = await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), side: undefined });
+    assert.equal(noSide.json().details.issues[0].path, "body.side");
+    const noQuote = await f.call("POST", `/v1/rfqs/${crypto.randomUUID()}/quotes`, f.agents.maker, {});
+    assert.equal(noQuote.json().details.issues[0].path, "body.quote");
     assert.equal(
       (await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), quantity: "100" })).statusCode,
       201,
@@ -521,6 +525,27 @@ test("a consumed or cancelled digest is refused", async () => {
   }
 });
 
+test("a generation with a maker fee needs the fee in the free balance too", async () => {
+  // 10 shares of 1 bUSD at 100 bps and a 2,500 bps share: the maker fee is 10e6 x 100 x 2500 / 1e8 = 25,000.
+  const f = await fixture({ feeBps: 100, makerFeeShareBps: 2500 });
+  try {
+    const { rfqId } = await f.openRfq();
+    const need = 10n * E6 - 10n * 6000n * 100n + 25_000n;
+    const free = (micros: bigint) =>
+      f.reader.set({
+        makers: [{ address: maker.address.toLowerCase(), freeMicros: micros.toString(), epoch: "0" }],
+      });
+    free(need - 1n);
+    const short = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker);
+    assert.deepEqual([short.statusCode, short.json().code], [409, "INSUFFICIENT_MAKER_BALANCE"]);
+    await nothingStored(f);
+    free(need);
+    assert.equal((await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker)).statusCode, 201);
+  } finally {
+    await f.close();
+  }
+});
+
 test("insufficient maker free balance rejected", async () => {
   const f = await fixture();
   try {
@@ -561,6 +586,23 @@ test("lifetime over 60s rejected", async () => {
     // Exactly 60 seconds is the longest a quote may live.
     const sixty = f.quoteFields(maker.address, { validAfter: String(NOW), expiresAt: String(NOW + 60) });
     assert.equal((await f.post(rfqId, f.agents.maker, sixty, maker)).statusCode, 201);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a quote price that is not an integer or is over uint16 is a 400 naming the field", async () => {
+  const f = await fixture();
+  try {
+    const { rfqId } = await f.openRfq();
+    const signature = await f.sign(maker, f.quoteFields(maker.address));
+    for (const priceBps of ["0.55", "abc", "", "-1", "65536"]) {
+      const quote = f.quoteFields(maker.address, { priceBps });
+      const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote, signature });
+      assert.deepEqual([res.statusCode, res.json().code], [400, "INVALID_REQUEST"], priceBps);
+      assert.equal(res.json().details.issues[0].path, "body.quote.priceBps", priceBps);
+    }
+    await nothingStored(f);
   } finally {
     await f.close();
   }

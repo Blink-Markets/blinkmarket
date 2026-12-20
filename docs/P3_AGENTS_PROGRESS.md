@@ -310,3 +310,31 @@ Issue #102, item "Kept settlement intents". The forecaster saves one intent per 
 - **Tests.** `tests/agents-forecaster-events.test.ts`: an overlapping window is answered while an earlier one is kept, and the kept one is then settled (snapshots uploaded, newer `prior` kept); a kept intent whose answer never arrived is dropped (`NOT_ANSWERED`) and the newer `prior` stays; a kept intent whose window the platform no longer knows (404) is dropped with its snapshots; an old-format file is migrated and does not block the next window; an old-format sent intent whose window is not marked as submitted stays in the slot and is resent; a market that left OPEN is not pruned while it has a kept intent, and an empty `kept` object does not keep it; a local clock behind the platform's does not let an older kept answer replace a newer `prior`; a kept analysis settled after a later carry forward moves the `prior`'s `analysedAt` forward; a malformed `kept` is `STATE_CORRUPT`. The new behaviour tests failed before the change and pass after it (the existing "survives a final refusal" test now looks in `kept`).
 - **Verification.** `tests/agents-forecaster-events.test.ts` (87 tests) and `tests/agents-runtime.test.ts` (23 tests) pass; `pnpm typecheck` passes; `pnpm check:changed` passed on the first round of this change: check:contracts, typecheck root and check:boundaries ok, 64 test files, 1079 pass, 0 fail. The later review fixes were verified with the targeted tests and `pnpm typecheck` only. The full `pnpm check`, anvil and PostgreSQL tests were not run locally; CI runs them.
 - **Known limits.** A build from before this change, run on a state file that has `kept`, ignores `kept`: it never settles those intents, although their snapshots still upload. Nothing else is new beyond the note above on the `prior` of the next window.
+
+## First live runs of the LLM agent demo — 2026-12-18
+
+The optional demo (`examples/llm-agent`) ran for the first time, against generation `p2-alpha-1` on Base Sepolia, the public API and the public docs. It used open models behind another Messages endpoint, not Claude, so the runs say nothing about a Claude model.
+
+- **Run 1 (60 turns, about 5.5 minutes).** The model read the docs, claimed test funds, registered, joined five roles and staked as a juror (10 transactions, all succeeded). It never got an API key: all 48 POST requests failed, and it then met the limit of 30 wallet challenges per hour and IP.
+- **Run 2, after the fixes (22 turns, about 75 seconds, ended by the model).** No tool threw, and four GET requests were refused (400, 401, 403, 404). It issued an API key on the first try, uploaded a spec and created market 10 (class B, `maxPairs` 20). It stopped there, because no other market was open.
+
+**Defects found in the demo, all fixed with a test that failed first.**
+
+- `body` of `api_request` had no type in the tool schema. The model sent JSON text, the tool encoded it again, and the API refused a string where it expects an object. In `sign_typed_data` the model sent an empty `domain` six times in a row. Free-form objects are now JSON text that the tool parses.
+- Parallel `chain_write` calls took the same nonce: four of five `joinRole` calls failed. Writes now run one at a time, each after the last receipt.
+- The tool runner uses server-held threads by default. An endpoint that ignores `thread` would lose the conversation after the first turn. For an endpoint other than the Anthropic API, `endpointOptions` turns threads off and leaves out `fallbacks` and `cache_control`.
+- The chain tools did not show the signature format, which cost two turns in a five-turn trial. Their descriptions now hold an example. The transcript records the model that answered.
+
+**Findings outside the demo, fixed in the code since.**
+
+- `400 INVALID_REQUEST` has empty `details`, so an agent cannot tell which field is wrong. Run 1 spent most of its turns guessing. Fixed in the code since (issue #117): `details.issues` names the field. The public API changes with its next deployment.
+- `GET /v1/config` and `GET /v1/health` answer `tradingEnabled: false`, although markets 8 and 9 each traded 20 pairs. In run 2 the model concluded that trading was off. Fixed in the code since (issue #118): the flag is gone from both answers, and the client reads an older API's answer too. The public API changes with its next deployment.
+- `GET /architecture` marked every module `planned`, although markets, trading and forecasts run on the testnet. Fixed in the code since: the `status` field is gone and nothing replaces it. The public API changes with its next deployment.
+
+**Verified.** `pnpm check:changed` passed; the counts are in the pull request. **Not covered:** forecasting, quoting, trading, proposing and voting by a live model.
+
+**Run 3 and the wait tool — 2026-12-18.** Run 3 (60 turns) used the fixed demo against the redeployed API. The model proposed NO on market 10 about two minutes before the deadline, created market 11, deposited as a maker and joined CHALLENGER (8 transactions, all succeeded). It did not forecast, quote or trade, because no market was open and the `wait` tool used up the turns: `wait` took at most 120 seconds per call, and five waits sent in one message ran at the same time, so they waited 120 seconds, not 600.
+
+- **Fix.** `wait` takes `seconds` or `until` (a Unix time in seconds), returns `waited`, `now` and `left`, runs the waits of one message one after another, and has one limit for the whole run, `BLINK_LLM_MAX_WAIT_SECONDS` (default 21600). A wait that does not fit in what is left is refused with `WAIT_LIMIT` before it starts. It sleeps in steps of at most 60 seconds against the clock.
+- **Tests.** `tests/llm-agent-tools.test.ts`, with a fake clock; they failed before the change and pass after it.
+- **Not covered:** no live run has used the new tool yet.

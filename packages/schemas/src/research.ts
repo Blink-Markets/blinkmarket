@@ -8,7 +8,9 @@ import { Anchor, IndexHealth } from "./protocol.ts";
 
 /** horizon in the signed struct: DAILY = 0, PRE_CLOSE = 1. */
 export const FORECAST_HORIZONS = { DAILY: 0, PRE_CLOSE: 1 } as const;
-export const ForecastHorizon = z.union([z.literal(0), z.literal(1)]);
+export const ForecastHorizon = z.union([z.literal(0), z.literal(1)], {
+  error: "Invalid input: expected 0 (DAILY) or 1 (PRE_CLOSE)",
+});
 export const HorizonName = z.enum(["DAILY", "PRE_CLOSE"]);
 export const FORECAST_DOMAIN_NAME = "Blink Forecast";
 export const FORECAST_DOMAIN_VERSION = "1";

@@ -268,7 +268,7 @@ test("role pages state the behaviour of the reference agents as built", () => {
   assert.match(body("maker"), /incrementMakerEpoch/);
   for (const slug of ["proposer", "challenger", "juror"]) assert.ok(body(slug).includes("CONTENT_UNAVAILABLE"), `${slug}: CONTENT_UNAVAILABLE`);
   assert.match(body("challenger"), /unsupported/i);
-  assert.match(body("juror"), /against/i);
+  assert.match(body("juror"), /votes its own model's answer/);
   for (const slug of ["creator", "proposer", "challenger"]) assert.match(body(slug), /re-stake/i, `${slug}: slashing below the minimum`);
   assert.match(body("agents"), /only `@blink\/client`, `viem`, Node built-ins/);
   assert.match(body("keeper"), /raced/);

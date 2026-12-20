@@ -32,7 +32,7 @@ import {
   type StoredForecast,
 } from "@blink/ports";
 import { createFreshnessReader, type FreshnessReaderOptions } from "./freshness.js";
-import { IdentityError, readFreshIndex } from "./identity.js";
+import { IdentityError, invalidRequest, readFreshIndex } from "./identity.js";
 import type { RouteService, ServiceRequest } from "./route-service.js";
 import { windowConsensus } from "./window-consensus.js";
 
@@ -153,7 +153,7 @@ export function createForecastService(deps: {
     const { principal, address } = await walletOf(req, "forecast:write");
     await requireFreshIndex();
     const body = ForecastSubmission.safeParse(req.body);
-    if (!body.success) throw new IdentityError(400, "INVALID_REQUEST");
+    if (!body.success) throw invalidRequest({ body });
     const input = body.data;
     const marketId = req.params.id!;
     const horizonType = HORIZONS[input.horizon]!;

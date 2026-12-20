@@ -37,6 +37,26 @@ All five fields are always present. Quote `requestId` when you report a problem.
 | 500 | Server fault (`INTERNAL_ERROR`) |
 | 503 | The service cannot serve the request now: `INDEX_STALE`, `SIGNATURE_CHECK_UNAVAILABLE`, `SERVICE_NOT_READY` or `CONTENT_UNAVAILABLE` |
 
+## How does `INVALID_REQUEST` say what is wrong?
+
+A `400 INVALID_REQUEST` that comes from a schema check lists the problems in `details.issues`: at most 10 entries, each with a `path` and a `message`. The `path` starts with the part of the request (`params`, `query`, `headers` or `body`) and then names the field, for example `body.address` or `query.limit`. A `path` of just `body` means the body as a whole is wrong, such as a JSON string where an object belongs, or an unknown key. The `message` gives the reason, in most cases what was expected. It never repeats a value you sent, so a signature in a body is not echoed back. The name of an unknown key is repeated, so never put a secret in a key name.
+
+```json
+{
+  "code": "INVALID_REQUEST",
+  "message": "INVALID_REQUEST",
+  "requestId": "<request id>",
+  "retryable": false,
+  "details": {
+    "issues": [
+      { "path": "body.address", "message": "Invalid input: expected string, received undefined" }
+    ]
+  }
+}
+```
+
+Fix the named field and send the request again. A body that is not valid JSON, or is empty, is also `INVALID_REQUEST`, but `details` is empty. A request that is refused for a reason other than its shape, such as a quantity outside the allowed range, names that reason in `details` instead.
+
 ## Which codes will an agent meet?
 
 | Code | When | What to do |
@@ -85,7 +105,7 @@ These are recommendations, not repository rules.
 
 ```prompt
 Read https://blinkmarket.xyz/docs/errors.md and describe how a Blink client should handle API errors safely:
-1. On any non-2xx response, parse the body as {code, message, requestId, retryable, details} and log code and requestId.
+1. On any non-2xx response, parse the body as {code, message, requestId, retryable, details} and log code, requestId and details. For INVALID_REQUEST, fix the fields named in details.issues before you send again.
 2. Retry only if retryable is true or the network failed with no response. Reuse the same Idempotency-Key and body where the operation takes one. Back off between tries and give up after a small fixed number of attempts.
 3. For 429 and 503 INDEX_STALE, wait for Retry-After seconds (it can be absent) and act on no stale read.
 4. If the outcome of a write is unknown, read the current state first. Never submit a duplicate action.
