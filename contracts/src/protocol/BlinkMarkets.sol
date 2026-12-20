@@ -6,6 +6,7 @@ import {IBlinkRegistry} from "./interfaces/IBlinkRegistry.sol";
 import {IBlinkJurors} from "./interfaces/IBlinkJurors.sol";
 import {IBlinkResolution} from "./interfaces/IBlinkResolution.sol";
 import {Role, QuestionClass, MarketState, Outcome, Params, GenerationAddresses} from "./BlinkTypes.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
@@ -83,6 +84,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     event MakerWithdrawn(address indexed maker, uint256 amount);
     event QuoteCancelled(bytes32 indexed digest);
     event MakerEpochIncremented(address indexed maker, uint256 epoch);
+    event MakerFeeCharged(uint256 indexed marketId, address indexed maker, uint256 fee);
     event QuoteFilled(
         uint256 indexed marketId,
         bytes32 indexed digest,
@@ -112,6 +114,13 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     bytes32 public constant QUOTE_TYPEHASH = keccak256(
         "Quote(uint256 marketId,bytes32 specHash,address maker,address taker,uint8 side,uint64 quantity,uint16 priceBps,uint64 validAfter,uint64 expiresAt,uint256 nonce,uint256 epoch)"
     );
+    // The fee floor (Params.minTakerFee) and the maker fee (Params.makerFeeShareBps) are issue #28 item 11. The floor
+    // makes every fill cost real money, so faking volume is not free at a 1 bps price. The per-taker share cap
+    // (maxTakerShares) is a sizing limit, not a security limit: one party can use more addresses.
+    // Credit is sized by fees paid by others, not by maxPayout (issue #28 item 5): a market earns the credit of
+    // fees * CREDIT_FEE_MULTIPLE of payout, capped at its maxPayout. A market that fills completely at a 50% price pays
+    // 0.75% of its maxPayout in fees, so it earns its full credit; earning it takes fees of at least 0.5% of maxPayout.
+    uint256 public constant CREDIT_FEE_MULTIPLE = 200;
     IBlinkRegistry public immutable registry;
     IBlinkJurors public immutable jurors;
     IERC20 public immutable collateral;
@@ -129,6 +138,8 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     mapping(bytes32 => bool) public consumed;
     mapping(bytes32 => bool) public cancelled;
     mapping(uint256 => uint256) public feePool;
+    mapping(uint256 => uint256) public feesPaidTotal; // never reset: the basis for credit
+    mapping(uint256 => mapping(address => uint256)) public feesPaidBy;
     mapping(uint256 => mapping(address => Position)) private positions;
     mapping(uint256 => mapping(address => uint256)) public cumulativeTakerShares;
 
@@ -229,6 +240,21 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
 
     function finalizedCount() public view virtual returns (uint256) { return _finalizedCount; }
 
+    /// @notice Fees of this market paid by addresses other than its creator and its proposer.
+    function outsideFees(uint256 id) public view returns (uint256) {
+        IBlinkMarkets.Market storage m = _market(id);
+        address proposer = IBlinkResolution(resolution).proposerOf(id);
+        uint256 fees = feesPaidTotal[id] - feesPaidBy[id][m.creator];
+        if (proposer != address(0) && proposer != m.creator) fees -= feesPaidBy[id][proposer];
+        return fees;
+    }
+
+    /// @notice The payout amount that credit is sized on: zero for a market nobody else paid fees in, and never
+    /// more than maxPayout.
+    function creditBasis(uint256 id) public view returns (uint256) {
+        return Math.min(maxPayout(id), outsideFees(id) * CREDIT_FEE_MULTIPLE);
+    }
+
     function depositMaker(uint256 amount) external nonReentrant {
         if (!registry.hasRole(msg.sender, Role.MAKER)) revert MissingRole();
         if (amount == 0) revert InvalidAmount();
@@ -277,14 +303,18 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         uint256 notional = uint256(q.quantity) * UNIT;
         uint256 takerCost = uint256(q.quantity) * q.priceBps * 100;
         uint256 makerCost = notional - takerCost;
-        uint256 fee = takerCost * p.feeBps / 10_000;
-        if (makerFree[q.maker] < makerCost) revert InsufficientMakerBalance();
+        uint256 fee = Math.max(takerCost * p.feeBps / 10_000, p.minTakerFee);
+        uint256 makerFee = notional * p.feeBps * p.makerFeeShareBps / 100_000_000;
+        if (makerFree[q.maker] < makerCost + makerFee) revert InsufficientMakerBalance();
         consumed[digest] = true;
-        makerFree[q.maker] -= makerCost;
+        makerFree[q.maker] -= makerCost + makerFee;
         m.escrowMicros += notional;
         m.totalMintedPairs += q.quantity;
         cumulativeTakerShares[q.marketId][msg.sender] += q.quantity;
-        feePool[q.marketId] += fee;
+        feePool[q.marketId] += fee + makerFee;
+        feesPaidTotal[q.marketId] += fee + makerFee;
+        feesPaidBy[q.marketId][msg.sender] += fee;
+        feesPaidBy[q.marketId][q.maker] += makerFee;
         Position storage t = positions[q.marketId][msg.sender];
         Position storage makerPosition = positions[q.marketId][q.maker];
         t.cost += takerCost;
@@ -297,6 +327,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
             makerPosition.yes += q.quantity;
         }
         collateral.safeTransferFrom(msg.sender, address(this), takerCost + fee);
+        if (makerFee != 0) emit MakerFeeCharged(q.marketId, q.maker, makerFee);
         emit QuoteFilled(q.marketId, digest, q.maker, msg.sender, q.side, q.quantity, q.priceBps, takerCost, makerCost, fee);
     }
 
@@ -422,18 +453,22 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         uint256 payout = maxPayout(id);
         openPayoutTotal -= payout;
         openPayoutByCreator[m.creator] -= payout;
-        ++_finalizedCount;
+        // Credit and phase-in count only markets whose outside fees buy at least one credit point (a basis of one
+        // creditUnitMicros): a self-dealt, untraded or dust-traded market counts for neither.
+        uint256 basis = creditBasis(id);
+        Params memory p = registry.params();
+        if (basis >= p.creditUnitMicros) ++_finalizedCount;
         uint256 bond = m.creationBond;
         m.creationBond = 0;
         if (outcome == Outcome.INVALID) registry.reportLoss(m.creator, Role.CREATOR, payout);
         else {
             // a template is reviewed once a market on it resolved to a real answer, not when one merely opened
             templates[m.templateId].reviewed = true;
-            registry.reportGain(m.creator, Role.CREATOR, payout);
+            if (basis != 0) registry.reportGain(m.creator, Role.CREATOR, basis);
         }
         registry.unlockRole(m.creator, Role.CREATOR);
         collateral.safeTransfer(m.creator, bond);
-        _payKeeper(id, keeper, registry.params().keeperReward);
+        _payKeeper(id, keeper, p.keeperReward);
         emit MarketFinalized(id, outcome);
     }
 

@@ -68,6 +68,10 @@ export const ProtocolParams = z
     // bUSD micros the creator escrows at creation, paid to the call that ends the market. Absent in the
     // p2-alpha-1 manifests, whose contracts have no such field.
     keeperReward: Uint256.optional(),
+    // The fee floor per fill (bUSD micros) and the maker's share of the taker rate (bps of feeBps, charged on the
+    // notional). Absent in the p2-alpha-1 manifests: that generation has neither, and readers keep the old rules.
+    minTakerFee: Uint256.optional(),
+    makerFeeShareBps: u16.optional(),
   })
   .superRefine((p, ctx) => {
     const shares =
@@ -157,6 +161,8 @@ const baseSepolia: ProtocolParams = {
   replayAllowed: false,
   maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
   keeperReward: "100000",
+  minTakerFee: "1000",
+  makerFeeShareBps: 2500,
 };
 
 // Same thresholds, stakes, bonds and caps; only the clocks are short so a full arbitration fits in

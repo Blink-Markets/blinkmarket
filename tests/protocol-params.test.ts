@@ -59,6 +59,8 @@ const protocolBaseDefaults = {
   replayAllowed: true,
   maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
   keeperReward: "0",
+  minTakerFee: "1000",
+  makerFeeShareBps: 2500,
 } as const;
 
 test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {
@@ -219,4 +221,15 @@ test("keeperReward is 0.10 bUSD in both presets and optional for a generation th
   assert.equal(presets.alpha.keeperReward, "100000");
   const { keeperReward: _omitted, ...p2Alpha1 } = presets.baseSepolia;
   assert.equal(ProtocolParams.parse(p2Alpha1).keeperReward, undefined);
+});
+
+test("the fee floor and the maker share are in both presets and optional for p2-alpha-1", () => {
+  for (const preset of [presets.baseSepolia, presets.alpha]) {
+    assert.equal(preset.minTakerFee, "1000");
+    assert.equal(preset.makerFeeShareBps, 2500);
+  }
+  const { keeperReward: _k, minTakerFee: _f, makerFeeShareBps: _m, ...p2Alpha1 } = presets.baseSepolia;
+  const parsed = ProtocolParams.parse(p2Alpha1);
+  assert.equal(parsed.minTakerFee, undefined);
+  assert.equal(parsed.makerFeeShareBps, undefined);
 });

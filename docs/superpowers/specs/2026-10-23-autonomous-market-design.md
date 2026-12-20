@@ -4,7 +4,7 @@
 > Status: Approved by the user on 2026-10-23. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin. A governance mechanism is still to be designed before the mainnet gate. The open items in §12 do not block P1–P3.
 > Supersedes: the temporary "roles run by the team" design in `Blink_MVP_v0.1_Base_Sepolia_Spec.md` (§9.2 fixed roles, §12 platform agents, manual approval of market creation, allowlisted settlement). The v0.1 spec is kept as the historical baseline. Where this document conflicts with v0.1, this document wins.
 > Tags: **[User]** is a decision the user made in the 2026-10-23 conversation. **[Decided]** is a judgment made by the author; the implementer may adjust it as long as the goals and anti-goals hold. **[Implementer]** is explicitly left to the implementer.
-> Changed on 2026-12-18 (issue #65): INVALID can be proposed and voted, and it refunds each position at cost instead of 0.5 per share. O-41 to O-43 of the [next-generation design](2026-11-23-next-generation-design.md) override this document where it says otherwise; p2-alpha-1 keeps the old rules.
+> Changed on 2026-12-18 (issue #65): INVALID can be proposed and voted, and it refunds each position at cost instead of 0.5 per share. O-46 to O-48 of the [next-generation design](2026-11-23-next-generation-design.md) override this document where it says otherwise; p2-alpha-1 keeps the old rules.
 
 ## 1. Intent
 

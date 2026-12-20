@@ -92,6 +92,11 @@ interface IBlinkMarkets {
     function openPayoutTotal() external view returns (uint256);
     function openPayoutByCreator(address creator) external view returns (uint256);
     function finalizedCount() external view returns (uint256);
+    function CREDIT_FEE_MULTIPLE() external view returns (uint256);
+    function feesPaidTotal(uint256 id) external view returns (uint256);
+    function feesPaidBy(uint256 id, address account) external view returns (uint256);
+    function outsideFees(uint256 id) external view returns (uint256);
+    function creditBasis(uint256 id) external view returns (uint256);
 
     // hooks, resolution only
     function markCreationChallenged(uint256 id) external;

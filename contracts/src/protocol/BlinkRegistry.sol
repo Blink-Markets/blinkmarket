@@ -116,7 +116,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
             p.creationBondBps == 0 || p.proposerBondBps == 0 || p.challengeBondBps == 0 || p.securityMultipleBps == 0
         ) revert InvalidParams();
         if (
-            p.feeBps > BPS || p.keeperTipBps > BPS || p.jurorBondCutBps > BPS || p.maxCreditDiscountBps > BPS
+            p.feeBps > BPS || p.makerFeeShareBps > BPS || p.keeperTipBps > BPS || p.jurorBondCutBps > BPS || p.maxCreditDiscountBps > BPS
                 || p.importDiscountBps > BPS || p.nonRevealSlashBps > BPS || p.incoherentSlashBps > BPS
                 || p.roleSlashBps > BPS
         ) revert InvalidParams();

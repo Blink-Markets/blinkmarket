@@ -115,17 +115,24 @@ contract ProtocolHandler is ProtocolScenario {
         uint16 price = uint16(1000 + seed % 8001);
         uint256 notional = uint256(qty) * 1e6;
         uint256 takerCost = uint256(qty) * price * 100;
-        if (free[who] < notional - takerCost) return;
+        if (free[who] < notional - takerCost + notional * p.feeBps * p.makerFeeShareBps / 100_000_000) return;
         (IBlinkMarkets.Quote memory q, bytes memory sig) =
             _quoteAt(id, seller % 2 == 0 ? MAKER_KEY : MAKER2_KEY, taker, side % 2, qty, price);
         vm.prank(taker); markets.fillQuote(q, sig);
         escrow[id] += notional;
-        fees[id] += takerCost * p.feeBps / 10000;
-        free[who] -= notional - takerCost;
-        cost[id][taker] += takerCost;
-        cost[id][who] += notional - takerCost;
+        _book(id, who, takerCost, notional);
         if (side % 2 == 0) { yes[id][taker] += qty; no[id][who] += qty; }
         else { no[id][taker] += qty; yes[id][who] += qty; }
+    }
+
+    function _book(uint256 id, address who, uint256 takerCost, uint256 notional) internal {
+        uint256 takerFee = takerCost * p.feeBps / 10000;
+        if (takerFee < p.minTakerFee) takerFee = p.minTakerFee;
+        uint256 makerFee = notional * p.feeBps * p.makerFeeShareBps / 100_000_000;
+        fees[id] += takerFee + makerFee;
+        free[who] -= notional - takerCost + makerFee;
+        cost[id][taker] += takerCost;
+        cost[id][who] += notional - takerCost;
     }
 
     function _checkSecurity() private {
