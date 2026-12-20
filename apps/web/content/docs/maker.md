@@ -27,7 +27,7 @@ A maker sets prices. A trader asks for a quote on a market, side and quantity (a
 ## Income
 
 - **Spread.** You earn the difference between your price and the outcome. If you quote 300 bps above your probability and your view is right on average, that margin is your return. If you are wrong, you lose it.
-- **No fee share.** The fee (`feeBps`) is charged to the taker on top of the price and goes to the pool that is shared among creator, proposer, bounty winner, jurors and treasury. A maker receives none of it.
+- **No fee share.** The fee (`feeBps`) is charged to the taker on top of the price and goes to the pool that is shared among creator, proposer, bounty winner, jurors and treasury. A maker receives none of it. On a generation whose `params` have `makerFeeShareBps`, the maker also pays that share of the `feeBps` rate on the notional of every fill, from its free balance on top of the fill cost, so keep that much more than the cost free.
 - **Maker stats are informational.** `GET /v1/makers/{address}/stats` counts quotes relayed, filled and cancelled before expiry. It gates nothing and affects no limit.
 
 ## Credit

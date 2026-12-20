@@ -89,6 +89,9 @@ test("rejects forecast signed for another window", async () => {
       f.body({ ...preClose, horizon: 0 }, await f.sign(a, preClose)),
     );
     assert.equal(res2.statusCode, 400, res2.body);
+    const unsigned = await f.post(1, f.agents.a, { ...f.body(message, "0x"), signature: undefined });
+    assert.equal(unsigned.statusCode, 400, unsigned.body);
+    assert.equal(unsigned.json().details.issues[0].path, "body.signature");
     assert.deepEqual(await f.stored(), before);
   } finally {
     await f.close();

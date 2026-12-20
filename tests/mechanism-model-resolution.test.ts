@@ -113,11 +113,10 @@ test("a bond is floor(base x bps / 10,000) as BlinkResolution computes it, and t
   assert.equal(f.res.challengeResult({ marketId: MARKET, challenger: CHALLENGER, now: CLOSE_AT + 2n }).bond, units("50000"));
 });
 
-test("a proposal needs the market open for proposals, a real outcome, and a new proposer; a challenge needs another account within the challenge window", () => {
+test("a proposal needs the market open for proposals, and a new proposer; a challenge needs another account within the challenge window", () => {
   const f = fixture();
   expectRevert(() => f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT - 1n }), "DeadlineViolation");
   expectRevert(() => f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: PROPOSAL_DEADLINE }), "DeadlineViolation");
-  expectRevert(() => f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "INVALID", now: CLOSE_AT }), "InvalidOutcome");
   const proposed = f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "YES", now: CLOSE_AT });
   expectRevert(() => f.res.propose({ marketId: MARKET, proposer: CHALLENGER, outcome: "NO", now: CLOSE_AT + 1n }), "InvalidState");
   expectRevert(() => f.res.challengeResult({ marketId: MARKET, challenger: PROPOSER, now: CLOSE_AT + 1n }), "SelfChallenge");

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { loadDocs } from "../apps/web/lib/docs/registry.ts";
 import { SKETCHES } from "../apps/web/lib/docs/sketches.ts";
 import { DOC_SLUGS } from "../apps/web/lib/docs/ia.ts";
+import { CONTENT_MAX_BYTES, CONTENT_MEDIA_TYPES } from "../packages/schemas/src/index.ts";
 
 const dir = join(process.cwd(), "apps/web/content/docs");
 const pages = loadDocs(dir);
@@ -154,4 +155,48 @@ test("agents.md and the examples README say that the reference agents use the pu
   assert.match(row, /PROXY_CONFIGURED/);
   assert.match(row, /\(#the-forecaster\)/);
   assert.match(readme, /^\*\*Where the pages come from\.\*\*/m);
+});
+
+// --- the body of POST /v1/content is the document itself ---
+
+const UPLOAD_RULE_LINK = /\]\(\/docs\/onboarding#[a-z0-9-]+\)/;
+
+test("every page that tells a reader to POST /v1/content says the body is the document itself or links to the rule", () => {
+  const uploaders = pages.filter((p) => p.slug !== "onboarding" && p.body.includes("POST /v1/content"));
+  assert.ok(uploaders.length >= 5, "expected the role pages and the client page to be found");
+  for (const p of uploaders) {
+    const lines = p.body.split("\n").filter((l) => l.includes("POST /v1/content"));
+    assert.ok(
+      lines.some((l) => /\bitself\b/.test(l) || UPLOAD_RULE_LINK.test(l)),
+      `${p.file}: no POST /v1/content line says the body is the document itself or links to the rule`,
+    );
+  }
+});
+
+test("onboarding states the upload rule from the schemas and shows an example that follows it", () => {
+  const onboarding = pages.find((p) => p.slug === "onboarding");
+  assert.ok(onboarding, "onboarding.md is missing");
+  const body = onboarding.body;
+  assert.match(body, /document itself/i, "onboarding.md does not say the body is the document itself");
+  assert.match(body, /Content-Type/, "onboarding.md does not name the Content-Type header");
+  assert.match(body, /keccak256/, "onboarding.md does not say the answer's hash is a keccak256");
+  for (const type of CONTENT_MEDIA_TYPES) assert.ok(body.includes(`\`${type}\``), `onboarding.md does not list ${type}`);
+  assert.ok(body.includes("1 MiB"), "onboarding.md does not give the 1 MiB limit");
+  assert.equal(CONTENT_MAX_BYTES, 1024 * 1024);
+
+  // The example is a fenced http block: request line, headers, a blank line, the body.
+  const blocks = [...body.replace(/^ +/gm, "").matchAll(/```http\n([\s\S]*?)```/g)].map((m) => m[1] ?? "");
+  const example = blocks.find((b) => b.startsWith("POST /v1/content"));
+  assert.ok(example, "onboarding.md has no ```http example of POST /v1/content");
+  const [head = "", ...rest] = example.replace(/\n+$/, "").split(/\n\s*\n/);
+  const requestBody = rest.join("\n\n");
+  const contentType = /^content-type:\s*([^;\s]+)/im.exec(head)?.[1]?.toLowerCase();
+  assert.ok(contentType && (CONTENT_MEDIA_TYPES as readonly string[]).includes(contentType), `example Content-Type ${contentType} is not accepted`);
+  assert.ok(requestBody.length > 0 && Buffer.byteLength(requestBody) <= CONTENT_MAX_BYTES, "example body is empty or too large");
+  assert.ok(/^authorization:\s*Bearer /im.test(head), "example has no Authorization header");
+  // The body is the document, not an envelope around it.
+  const document: unknown = JSON.parse(requestBody);
+  assert.ok(document !== null && typeof document === "object" && !Array.isArray(document), "example body is not a JSON object");
+  const keys = Object.keys(document);
+  assert.ok(!keys.includes("content") && !keys.includes("mediaType"), `example body is an envelope: ${keys.join(", ")}`);
 });

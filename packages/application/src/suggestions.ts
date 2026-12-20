@@ -6,7 +6,7 @@ import type {
   SuggestionRecord,
   SuggestionStore,
 } from "@blink/ports";
-import { IdentityError, readFreshIndex } from "./identity.js";
+import { IdentityError, invalidRequest, readFreshIndex } from "./identity.js";
 import type { RouteService } from "./route-service.js";
 
 export const suggestionPaths = [
@@ -122,7 +122,7 @@ export function createSuggestionService(deps: {
       // Public: no key, so nothing here acts for an identity. The per-IP and global limits sit in
       // front of this call (apps/api).
       const input = SuggestionRequest.safeParse(req.body);
-      if (!input.success) throw new IdentityError(400, "INVALID_REQUEST");
+      if (!input.success) throw invalidRequest({ body: input });
       const id = crypto.randomUUID();
       await deps.store.add({
         id,

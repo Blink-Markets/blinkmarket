@@ -208,6 +208,37 @@ contract RegistryTest is ProtocolBase {
         new BlinkRegistry(p, a);
     }
 
+    // The longest a market may run must be usable (issue #61): not zero, long enough for the shortest schedule
+    // `createMarket` accepts, and short enough that the schedule shift in `resolveCreation` cannot overflow.
+    function _minMarketDuration(Params memory p, uint256 i) internal pure returns (uint64) {
+        return p.creationWindow[i] + p.firstUseExtraWindow + p.resultChallengeWindow[i]
+            + uint64(p.maxRounds) * (p.commitSeconds + p.revealSeconds + p.appealSeconds) + 3;
+    }
+
+    function test_constructorRejectsUnusableMaxMarketDuration() public {
+        for (uint256 i; i < 3; ++i) {
+            Params memory p = defaultParams();
+            p.maxMarketDuration[i] = 0;
+            _expectInvalid(p);
+
+            p = defaultParams();
+            p.maxMarketDuration[i] = type(uint64).max; // "no bound" would overflow the shift in resolveCreation
+            _expectInvalid(p);
+
+            p = defaultParams();
+            p.maxMarketDuration[i] = uint64(1) << 32; // the cap itself is allowed ...
+            new BlinkRegistry(p, predictGeneration(address(this), address(0)));
+            p.maxMarketDuration[i] = (uint64(1) << 32) + 1; // ... one second more is not
+            _expectInvalid(p);
+
+            p = defaultParams();
+            p.maxMarketDuration[i] = _minMarketDuration(p, i); // the shortest schedule createMarket accepts
+            new BlinkRegistry(p, predictGeneration(address(this), address(0)));
+            p.maxMarketDuration[i] = _minMarketDuration(p, i) - 1; // no schedule fits
+            _expectInvalid(p);
+        }
+    }
+
     function test_constructorRejectsZeroDurations() public {
         Params memory p = defaultParams();
         p.commitSeconds = 0;

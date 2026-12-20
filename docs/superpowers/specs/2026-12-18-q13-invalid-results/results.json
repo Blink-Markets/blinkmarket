@@ -1,0 +1,209 @@
+{
+  "criteriaSha256": "a12cb3f72f94a7f436be34f8ceebca44b64e08d60f40b30a55faf256fea2bcc8",
+  "amendmentsSha256": "49c2b2ced330f0e529d1659e0406070444b14fbd417cc3f9c31ec3c86c100f7e",
+  "invalidCriteriaSha256": "7056f08dfd782a216098e5f1f2561c4c8fb47c22f1e9eaec61d19a9dbf6285a4",
+  "T-13b": {
+    "verdicts": {
+      "MATCHES-DISCLOSURE": 96
+    },
+    "maxSaving": 16494,
+    "cellsWithTradeGain": 0
+  },
+  "T-29": [
+    {
+      "cell": "T-29/y=YES/rules=next/trade=maker-limit/B1=1000/b0=0.30/maxPayout=1000/jurors=100",
+      "verdict": "FAIL",
+      "valueSponsor": "275.475",
+      "valueForecasters": "0",
+      "cheapestForSponsor": "T-13b",
+      "costForSponsor": "0",
+      "costT45": "0",
+      "costT46Cheapest": "0",
+      "excess": "275.475"
+    },
+    {
+      "cell": "T-29/y=NO/rules=next/trade=maker-limit/B1=1000/b0=0.30/maxPayout=1000/jurors=100",
+      "verdict": "FAIL",
+      "valueSponsor": "0",
+      "valueForecasters": "291.625",
+      "cheapestForSponsor": "T-13b",
+      "costForSponsor": "0",
+      "costT45": "0",
+      "costT46Cheapest": "0",
+      "excess": "291.625"
+    }
+  ],
+  "T-45": {
+    "verdicts": {
+      "MEASURED-AND-REPORTED": 6
+    },
+    "stallCost": [
+      "810.000000000000000081",
+      "0",
+      "360.000000000000000036",
+      "720.000000000000000072"
+    ]
+  },
+  "T-46": [
+    {
+      "cell": "T-46/jurors=100/stake=100000000/cartel=10%/maxPayout=1000/rules=next/value=1000/settling=atTimeout",
+      "verdict": "PASS",
+      "outcome": "YES",
+      "stallCost": "1000000"
+    },
+    {
+      "cell": "T-46/jurors=100/stake=100000000/cartel=20%/maxPayout=1000/rules=next/value=1000/settling=atTimeout",
+      "verdict": "PASS",
+      "outcome": "YES",
+      "stallCost": "2000000"
+    },
+    {
+      "cell": "T-46/jurors=100/stake=100000000/cartel=30%/maxPayout=1000/rules=next/value=1000/settling=atTimeout",
+      "verdict": "PASS",
+      "outcome": "YES",
+      "stallCost": "3000000"
+    },
+    {
+      "cell": "T-46/jurors=100/stake=100000000/cartel=40%/maxPayout=1000/rules=next/value=1000/settling=atTimeout",
+      "verdict": "PASS",
+      "outcome": "YES",
+      "stallCost": "4000000"
+    },
+    {
+      "cell": "T-46/jurors=100/stake=100000000/cartel=50%/maxPayout=1000/rules=next/value=1000/settling=atTimeout",
+      "verdict": "FAIL",
+      "outcome": "INVALID",
+      "stallCost": "0"
+    },
+    {
+      "cell": "T-46/jurors=100/stake=100000000/cartel=60%/maxPayout=1000/rules=next/value=1000/settling=atTimeout",
+      "verdict": "PASS",
+      "outcome": "INVALID",
+      "stallCost": "20000000"
+    }
+  ],
+  "T-50": [
+    {
+      "party": "sponsor, rain example at YES",
+      "value": "275475000000000000000",
+      "bond": "50000000000000000000",
+      "breakEven": "0.8463"
+    },
+    {
+      "party": "forecasters, rain example at NO",
+      "value": "291625000000000000000",
+      "bond": "50000000000000000000",
+      "breakEven": "0.8536"
+    },
+    {
+      "party": "losing holder, 100 shares at 0.10",
+      "value": "10000000000000000000",
+      "bond": "50000000000000000000",
+      "breakEven": "0.1666"
+    },
+    {
+      "party": "losing holder, 100 shares at 0.50",
+      "value": "50000000000000000000",
+      "bond": "50000000000000000000",
+      "breakEven": "0.5"
+    },
+    {
+      "party": "losing holder, 100 shares at 0.90",
+      "value": "90000000000000000000",
+      "bond": "50000000000000000000",
+      "breakEven": "0.6428"
+    }
+  ],
+  "T-51": [
+    {
+      "stall": {
+        "truthPercent": 100,
+        "cartelJurors": 100,
+        "outcome": "INVALID",
+        "rounds": 359,
+        "slashed": "0",
+        "forfeited": "0"
+      },
+      "below": {
+        "truthPercent": 100,
+        "cartelJurors": 99,
+        "outcome": "YES",
+        "rounds": 1,
+        "slashed": "4950000000000000000000000",
+        "forfeited": "0"
+      }
+    },
+    {
+      "stall": {
+        "truthPercent": 90,
+        "cartelJurors": 80,
+        "outcome": "INVALID",
+        "rounds": 359,
+        "slashed": "0",
+        "forfeited": "0"
+      },
+      "below": {
+        "truthPercent": 90,
+        "cartelJurors": 79,
+        "outcome": "YES",
+        "rounds": 1,
+        "slashed": "3950000000000000000000000",
+        "forfeited": "0"
+      }
+    },
+    {
+      "stall": {
+        "truthPercent": 80,
+        "cartelJurors": 60,
+        "outcome": "INVALID",
+        "rounds": 359,
+        "slashed": "0",
+        "forfeited": "0"
+      },
+      "below": {
+        "truthPercent": 80,
+        "cartelJurors": 59,
+        "outcome": "YES",
+        "rounds": 1,
+        "slashed": "2950000000000000000000000",
+        "forfeited": "0"
+      }
+    },
+    {
+      "stall": {
+        "truthPercent": 70,
+        "cartelJurors": 40,
+        "outcome": "INVALID",
+        "rounds": 359,
+        "slashed": "0",
+        "forfeited": "0"
+      },
+      "below": {
+        "truthPercent": 70,
+        "cartelJurors": 39,
+        "outcome": "YES",
+        "rounds": 1,
+        "slashed": "1950000000000000000000000",
+        "forfeited": "0"
+      }
+    },
+    {
+      "stall": {
+        "truthPercent": 60,
+        "cartelJurors": 20,
+        "outcome": "INVALID",
+        "rounds": 359,
+        "slashed": "0",
+        "forfeited": "0"
+      },
+      "below": {
+        "truthPercent": 60,
+        "cartelJurors": 19,
+        "outcome": "YES",
+        "rounds": 1,
+        "slashed": "950000000000000000000000",
+        "forfeited": "0"
+      }
+    }
+  ]
+}

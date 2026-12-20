@@ -2,7 +2,7 @@
 // lists of the API, evidence bytes, bonds and a transaction that may lose a race. The wallet,
 // registration and API key are the runtime's (`onboard`).
 import { BaseError, ContractFunctionRevertedError, type Hex } from "viem";
-import { BlinkApiError, ROLE, agentAbi } from "@blink/client";
+import { OUTCOME, ROLE, agentAbi, resolutionRulesOf } from "@blink/client";
 import type { AgentContext, BlinkClient } from "./env.ts";
 import type { MarketView } from "./model.ts";
 import { send } from "./session.ts";
@@ -45,24 +45,11 @@ export function viewOf(item: Pick<MarketItem, "market" | "spec">): MarketView | 
     : null;
 }
 
-/**
- * True when the bytes of `hash` can be fetched from `/v1/content` and match it. The archived-bytes
- * rule: a proposal whose evidence cannot be fetched is unsupported. Only a refusal that means
- * "no such bytes" counts (404, `CONTENT_UNAVAILABLE`, a hash mismatch); a rate limit, a stale index
- * or an unreadable answer propagates, so the loop backs off.
- */
-export async function evidenceAvailable(ctx: AgentContext, hash: string): Promise<boolean> {
-  try {
-    await ctx.client.getContent(hash);
-    return true;
-  } catch (error) {
-    // Typed refusals that mean "no such intact bytes": not found, and stored bytes that cannot be served.
-    if (error instanceof BlinkApiError && (error.status === 404 || error.body.code === "CONTENT_UNAVAILABLE"))
-      return false;
-    if (error instanceof Error && error.message === "HASH_MISMATCH") return false;
-    // Anything else, a schema error included, says nothing about the bytes and propagates.
-    throw error;
-  }
+/** The answer as the deployment's contracts take it; undefined for INVALID where they cannot take it (p2-alpha-1). */
+export function choiceFor(ctx: AgentContext, outcome: "YES" | "NO" | "INVALID") {
+  return outcome === "INVALID" && resolutionRulesOf(ctx.deployment) === "p2-alpha-1"
+    ? undefined
+    : OUTCOME[outcome];
 }
 
 /** Uploads evidence bytes and returns their keccak256, which is also their address in the store. */

@@ -4,8 +4,8 @@ import {
   ClassName,
   OutcomeName,
   type ProtocolAccount,
+  type FoldParams,
   type ProtocolMarket,
-  type ProtocolParams,
   type ProtocolProposal,
   type ProtocolDispute,
   type ProtocolRound,
@@ -38,7 +38,7 @@ import { applyResolutionEvent, feeBreakdown } from "./protocol-resolution.ts";
 export { ChainProjectionError };
 export type { EventValue, ProtocolEvent } from "./protocol-event-args.ts";
 export type { JurorLedger, RewardPool } from "./protocol-jurors.ts";
-export { feeBreakdown } from "./protocol-resolution.ts";
+export { bountyWinnerOf, feeBreakdown } from "./protocol-resolution.ts";
 export interface ProtocolPosition {
   marketId: string;
   account: string;
@@ -46,6 +46,8 @@ export interface ProtocolPosition {
   noShares: string;
   takerBoughtShares: string;
   redeemedPayoutMicros: string;
+  /** Collateral paid for the open shares, which INVALID refunds; absent in a p2-alpha-1 deployment. */
+  costMicros?: string;
 }
 export interface ProtocolTemplate {
   templateId: string;
@@ -110,8 +112,8 @@ export const emptyProtocolProjection = (): ProtocolProjection => ({
   fees: new Map(),
 });
 /** What the fold needs from the generation Params; a bare number overrides only the credit half-life. */
-export type ProtocolRules = number | ProtocolParams;
-const rulesOf = (rules: ProtocolRules): ProtocolParams =>
+export type ProtocolRules = number | FoldParams;
+const rulesOf = (rules: ProtocolRules): FoldParams =>
   typeof rules === "number"
     ? { ...presets.baseSepolia, creditHalfLife: rules }
     : rules;
@@ -223,7 +225,7 @@ export const recordOnlyEvents: Record<
 function apply(
   p: ProtocolProjection,
   e: ProtocolEvent,
-  rules: ProtocolParams,
+  rules: FoldParams,
 ): void {
   const halfLife = rules.creditHalfLife;
   if (recordOnlyEvents[e.contract]?.includes(e.name)) return;
@@ -348,6 +350,16 @@ function apply(
       m.epoch = epoch.toString();
       return;
     }
+    case "MakerFeeCharged": {
+      // Emitted just before the fill's QuoteFilled: the maker's fee comes out of its free balance and joins the pool.
+      const m = market(p, e),
+        mm = maker(p, e),
+        fee = uint(e, "fee");
+      if (m.state !== "OPEN") fail(e, "maker fee on a market that is not open");
+      mm.freeMicros = add(mm.freeMicros, -fee, e);
+      m.feePoolMicros = add(m.feePoolMicros, fee, e);
+      return;
+    }
     case "QuoteCancelled": {
       const digest = hash(e, "digest");
       if (p.digests.get(digest) === "CONSUMED") fail(e, "consumed digest");
@@ -359,6 +371,10 @@ function apply(
       if (m.state !== "PENDING") fail(e, "opening non-pending market");
       m.state = "OPEN";
       m.openAt = num(e, "openAt");
+      // The schedule arguments are optional: p2-alpha-1's MarketOpened carries only openAt.
+      if (e.args.closeAt !== undefined) m.closeAt = num(e, "closeAt");
+      if (e.args.proposalDeadline !== undefined) m.proposalDeadline = num(e, "proposalDeadline");
+      if (e.args.hardDeadline !== undefined) m.hardDeadline = num(e, "hardDeadline");
       return;
     }
     case "CreationChallenged":
@@ -367,7 +383,16 @@ function apply(
     case "CreationResolved": {
       const m = market(p, e);
       m.creationChallenged = false;
-      m.state = flag(e, "upheld") ? "CANCELLED" : "OPEN";
+      // A rejected challenge leaves the state to MarketOpened (or MarketCancelled), emitted before this event;
+      // the state moves here only while the market is still PENDING.
+      if (flag(e, "upheld")) m.state = "CANCELLED";
+      else if (m.state === "PENDING") m.state = "OPEN";
+      return;
+    }
+    case "MarketCancelled": {
+      const m = market(p, e);
+      if (m.state !== "PENDING") fail(e, "cancelling non-pending market");
+      m.state = "CANCELLED";
       return;
     }
     case "MarketProposed":
@@ -417,6 +442,10 @@ function apply(
       } else {
         bought.noShares = add(bought.noShares, q, e);
         sold.yesShares = add(sold.yesShares, q, e);
+      }
+      if (rules.resolutionRules !== "p2-alpha-1") {
+        bought.costMicros = add(bought.costMicros ?? "0", tc, e);
+        sold.costMicros = add(sold.costMicros ?? "0", mc, e);
       }
       p.digests.set(d, "CONSUMED");
       p.fills.set(d, {
@@ -477,11 +506,14 @@ function apply(
           ? yes * 1000000n
           : m.finalOutcome === "NO"
             ? no * 1000000n
-            : (yes + no) * 500000n;
+            : v!.costMicros === undefined
+              ? (yes + no) * 500000n
+              : BigInt(v!.costMicros);
       if (payout !== expected) fail(e, "payout mismatch");
       m.escrowMicros = add(m.escrowMicros, -payout, e);
       v!.yesShares = "0";
       v!.noShares = "0";
+      if (v!.costMicros !== undefined) v!.costMicros = "0";
       v!.redeemedPayoutMicros = add(v!.redeemedPayoutMicros, payout, e);
       return;
     }

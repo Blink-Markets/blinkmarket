@@ -151,6 +151,8 @@ try {
                         deployment: {
                           markets: generation.generation.markets,
                           maxFillShares: generation.params.maxFillShares,
+                          feeBps: generation.params.feeBps,
+                          makerFeeShareBps: generation.params.makerFeeShareBps,
                         },
                       }),
                       createTxTrackingService({

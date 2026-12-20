@@ -47,7 +47,12 @@ export interface Model {
     m: MarketView,
     input: { prior: { probabilityBps: number; analysedAt: number } | null; changes: SourceChange[] },
   ): Promise<{ probabilityBps: number; summary: string } | null>;
-  outcome(m: MarketView): Promise<{ outcome: "YES" | "NO"; evidence: Uint8Array } | null>;
+  /**
+   * The agent's own answer for a closed market, or null when it has none. INVALID is an answer only
+   * under the conditions of the spec (its `resolution.invalid`, or no answer in its sources by the
+   * proposal deadline); "not published yet" or "hard to judge" is null, not INVALID.
+   */
+  outcome(m: MarketView): Promise<{ outcome: "YES" | "NO" | "INVALID"; evidence: Uint8Array } | null>;
   creationObjection(
     m: MarketView,
   ): Promise<{ ground: keyof typeof CREATION_GROUND; evidence: Uint8Array } | null>;
