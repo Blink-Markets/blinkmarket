@@ -16,7 +16,7 @@ struct Params {
     uint256 registrationFee;        // bUSD micros, paid to treasury, not refundable
     uint256 minRoleStake;           // bUSD micros per role (JUROR excluded: juror stake is the token)
     uint64 roleExitCooldown;
-    uint16 feeBps;                  // charged on the taker payment
+    uint16 feeBps;                  // charged on the taker payment, at least minTakerFee per fill; the maker pays a share of it on the notional
     uint16 treasuryShareBps; uint16 creatorShareBps; uint16 resolutionShareBps; uint16 jurorShareBps; uint16 bountyShareBps; // sum == 10000
     uint16 keeperTipBps;            // of the resolution share, to whoever distributes
     uint16 creationBondBps; uint16 proposerBondBps; uint16 challengeBondBps; // of maxPayout
@@ -42,4 +42,6 @@ struct Params {
     // New fields go last, so the p2-alpha-1 params() tuple stays a prefix of this one and an older decode still reads it.
     uint64[3] maxMarketDuration;    // per class: hardDeadline - creation time <= this
     uint256 keeperReward;           // bUSD micros the creator escrows at creation, paid to the call that finalizes or cancels the market
+    uint256 minTakerFee;            // bUSD micros: the least fee one fill pays the taker side (issue #28 item 11)
+    uint16 makerFeeShareBps;        // the maker pays this share of the taker rate (feeBps) on the notional, from its free balance
 }

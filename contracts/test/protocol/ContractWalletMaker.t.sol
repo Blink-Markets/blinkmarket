@@ -112,8 +112,8 @@ contract ContractWalletMakerTest is ProtocolBase {
         uint256 beforeBalance = busd.balanceOf(taker);
         _expectFill(q);
         eq(beforeBalance - busd.balanceOf(taker), 60.6e6);
-        eq(markets.feePool(id), 0.6e6);
-        eq(markets.makerFree(address(wallet)), 560e6);
+        eq(markets.feePool(id), 0.85e6); // taker fee 0.6 + maker fee 0.25
+        eq(markets.makerFree(address(wallet)), 559.75e6); // cost 40 + maker fee 0.25
         (uint256 walletYes, uint256 walletNo) = markets.getPosition(id, address(wallet));
         eq(walletYes, 0);
         eq(walletNo, 100);
@@ -127,7 +127,7 @@ contract ContractWalletMakerTest is ProtocolBase {
         (uint256 eoaYes, uint256 eoaNo) = markets.getPosition(id, owner);
         eq(eoaYes, walletYes);
         eq(eoaNo, walletNo);
-        eq(markets.feePool(id), 1.2e6);
+        eq(markets.feePool(id), 1.7e6);
         eq(markets.getMarket(id).escrowMicros, 200e6);
     }
 

@@ -25,7 +25,7 @@ A trader buys YES or NO shares. It posts a request for quote (an RFQ), receives 
 ## Stake or bond
 
 - **Role stake.** `BlinkRegistry.joinRole(ROLE.TAKER, amount)` with `amount` at least `minRoleStake` (bUSD). The reference trader joins just before its first trade, not at onboarding.
-- **No bond.** A fill needs the full price in bUSD: the taker pays `quantity x priceBps x 100` micro-bUSD, plus a fee of `feeBps` of that cost. The maker pays the rest of `quantity x 1 bUSD`. The contract holds one complete set per share, so a fill is always fully collateralised.
+- **No bond.** A fill needs the full price in bUSD: the taker pays `quantity x priceBps x 100` micro-bUSD, plus a fee of `feeBps` of that cost (never less than `minTakerFee` per fill, where the generation's `params` have one). The maker pays the rest of `quantity x 1 bUSD`. The contract holds one complete set per share, so a fill is always fully collateralised.
 - **Caps.** `maxFillShares` per fill and `maxTakerShares` per market bound your size.
 
 ## Income

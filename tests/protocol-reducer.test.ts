@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import {
   foldProtocolEvents,
   tradable,
   creditAt,
   type ProtocolEvent,
 } from "../packages/domain/src/protocol-reducer.ts";
-import { presets } from "../packages/schemas/src/index.ts";
+import { presets, type ProtocolParams } from "../packages/schemas/src/index.ts";
 const a = (n: number) => "0x" + n.toString(16).padStart(40, "0");
 const h = (n: number) => "0x" + n.toString(16).padStart(64, "0");
 let index = 0;
@@ -197,6 +197,34 @@ test("digest consumed and cancelled", () => {
   ]);
   assert.equal(p.digests.get(h(5)), "CONSUMED");
   assert.equal(p.digests.get(h(9)), "CANCELLED");
+});
+test("a maker fee leaves the maker's free balance and joins the fee pool", () => {
+  const p = foldProtocolEvents([
+    created(),
+    event("MarketOpened", { marketId: "1", openAt: "1001" }),
+    event("MakerDeposited", { maker: a(2), amount: "10000000" }),
+    // BlinkMarkets emits the maker fee just before the fill's QuoteFilled.
+    event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "15000" }),
+    fill(),
+  ]);
+  assert.equal(p.makers.get(a(2))?.freeMicros, (10_000_000n - 15_000n - 4_000_000n).toString());
+  assert.equal(p.markets.get("1")?.feePoolMicros, (15_000n + 60_000n).toString());
+});
+test("a maker fee needs an open market and enough free balance", () => {
+  assert.throws(() =>
+    foldProtocolEvents([
+      created(),
+      event("MakerDeposited", { maker: a(2), amount: "10000000" }),
+      event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "1" }),
+    ]),
+  );
+  assert.throws(() =>
+    foldProtocolEvents([
+      created(),
+      event("MarketOpened", { marketId: "1", openAt: "1001" }),
+      event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "1" }),
+    ]),
+  );
 });
 test("maker epoch is per maker", () => {
   const p = foldProtocolEvents([
@@ -594,6 +622,84 @@ test("round credit threshold follows the finalized-market phase-in", () => {
     { ...alpha, phaseInFinalizedMarkets: 1, roundCreditThreshold: [3, 5, 10, 20] },
   );
   assert.equal(early.rounds.get("1:0")?.creditThreshold, 0);
+});
+
+// A market counts toward the phase-in the way BlinkMarkets.finalize counts it. The next generation (its manifest has
+// minTakerFee) counts it only when the fees paid by others, times 200 and capped at maxPayout, reach creditUnitMicros;
+// p2-alpha-1 counts every FINAL market. Market 1 is finalized, market 2 is then disputed: its round shows the count.
+describe("phase-in counts markets as the contract does", () => {
+  const p2Alpha1 = (() => {
+    const { keeperReward: _k, minTakerFee: _f, makerFeeShareBps: _m, ...old } = presets.alpha;
+    return old;
+  })();
+  const gated = { phaseInFinalizedMarkets: 1, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
+  const next = { ...alpha, ...gated, creditUnitMicros: "10000000" };
+  const secondMarket = () => {
+    const c = created();
+    return { ...c, args: { ...c.args, marketId: "2", creator: a(8) } };
+  };
+  // quantity at priceBps: the taker pays the fee, the maker pays 25% of the rate on the notional (floor 1,000).
+  const trade = (taker: string, quantity: string, priceBps: string, fee: string, makerFee: string, digest: number) => [
+    event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: makerFee }),
+    event("QuoteFilled", {
+      marketId: "1",
+      digest: h(digest),
+      maker: a(2),
+      taker,
+      side: "0",
+      quantity,
+      priceBps,
+      takerCost: String(BigInt(quantity) * BigInt(priceBps) * 100n),
+      makerCost: String(BigInt(quantity) * 1_000_000n - BigInt(quantity) * BigInt(priceBps) * 100n),
+      fee,
+    }),
+  ];
+  // market1 is a thunk: events take their log index when built, and the base must come first.
+  const roundThreshold = (market1: () => ProtocolEvent[], rules: ProtocolParams) =>
+    foldProtocolEvents(
+      [
+        ...base(),
+        event("MakerDeposited", { maker: a(2), amount: "10000000" }),
+        ...market1(),
+        event("MarketFinalized", { marketId: "1", outcome: "0" }),
+        secondMarket(),
+        event("MarketOpened", { marketId: "2", openAt: "1001" }),
+        res("Proposed", { id: "2", proposer: a(5), outcome: "0", bond: "5000000", challengeEnd: "2160", evidenceHash: h(11), evidenceURI: "ipfs://evidence" }),
+        event("MarketProposed", { marketId: "2" }),
+        res("DisputeOpened", { disputeId: "1", marketId: "2", challenger: a(6), kind: "1", bond: "5000000", ground: "0", evidenceHash: h(12) }),
+        event("MarketDisputed", { marketId: "2" }),
+      ],
+      rules,
+    ).rounds.get("1:0")?.creditThreshold;
+
+  test("an untraded FINAL market does not count in the next generation but does in p2-alpha-1", () => {
+    assert.equal(roundThreshold(() => [], { ...next }), 0);
+    assert.equal(roundThreshold(() => [], { ...p2Alpha1, ...gated }), 3);
+  });
+
+  test("a market whose outside fees reach one credit unit counts", () => {
+    // 10 shares at 6000: taker fee 60,000 and maker fee 25,000 from other addresses: 85,000 x 200 = 17e6 >= 10e6.
+    assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "25000", 21), next), 3);
+  });
+
+  test("dust trading does not count", () => {
+    // 1 share at 1 bps: the 1,000 floor and the 2,500 maker fee: 3,500 x 200 = 700,000 < 10e6.
+    assert.equal(roundThreshold(() => trade(a(4), "1", "1", "1000", "2500", 22), next), 0);
+  });
+
+  test("the creator's own and the proposer's own fees do not count", () => {
+    // The creator takes: only the maker's 25,000 is outside (5e6 < 10e6).
+    assert.equal(roundThreshold(() => trade(a(1), "10", "6000", "60000", "25000", 23), next), 0);
+    // Fees from others of 17e6 of basis do not reach a credit unit of 100e6.
+    assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "25000", 24), { ...next, creditUnitMicros: "100000000" }), 0);
+  });
+
+  test("the maker fee follows the manifest's share", () => {
+    // Without a maker share the maker's fee is zero: 60,000 x 200 = 12e6 still counts, 40,000 x 200 = 8e6 does not.
+    const noShare = { ...next, makerFeeShareBps: 0 };
+    assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "0", 25), noShare), 3);
+    assert.equal(roundThreshold(() => trade(a(4), "10", "4000", "40000", "0", 26), noShare), 0);
+  });
 });
 
 // R-1: a credited round whose eligible stake cannot reach the level-0 quorum starts without the gate, and the contract
