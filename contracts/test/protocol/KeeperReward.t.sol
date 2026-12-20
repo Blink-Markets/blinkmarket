@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {Vm} from "./ProtocolBase.sol";
+import {Vm, MICRO} from "./ProtocolBase.sol";
 import {ProtocolScenario} from "./Lifecycle.t.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
 import {IBlinkMarkets} from "../../src/protocol/interfaces/IBlinkMarkets.sol";
@@ -11,7 +11,7 @@ import {Params, MarketState, Outcome} from "../../src/protocol/BlinkTypes.sol";
 contract KeeperRewardTest is ProtocolScenario {
     event KeeperRewarded(uint256 indexed marketId, address indexed keeper, uint256 amount);
 
-    uint256 internal constant REWARD = 100_000;
+    uint256 internal constant REWARD = 100_000 * MICRO;
 
     function _params() internal pure virtual override returns (Params memory q) {
         q = defaultParams();

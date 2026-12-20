@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase} from "./ProtocolBase.sol";
+import {ProtocolBase, ONE} from "./ProtocolBase.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
@@ -29,7 +29,7 @@ contract InvalidOutcomeTest is ProtocolBase {
     uint8 internal constant INVALID = 2;
     uint8 internal constant ABSTAIN = 255;
     uint64 internal constant PAIRS = 100;
-    uint256 internal constant BOND = 5e6;
+    uint256 internal constant BOND = 5 * ONE;
     uint256 internal constant SEED_CREDIT = 50;
     bytes32 internal constant SALT = keccak256("salt");
     bytes32 internal constant EVIDENCE = keccak256("evidence");
@@ -39,7 +39,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         super.setUp();
         GenerationAddresses memory a = predictGeneration(address(this), address(0));
         p = defaultParams();
-        p.creditUnitMicros = 1e6;
+        p.creditUnitMicros = ONE;
         p.maxCreditDiscountBps = 0; // seeded credit must not discount the bonds: the amounts are those of issue #65
         registry = new BlinkRegistry(p, a);
         jurors = new BlinkJurors(a);
@@ -57,7 +57,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         who = fundedActor(label);
         approveBusdAs(who, address(registry));
         vm.prank(who); registry.register();
-        vm.prank(who); registry.joinRole(role, 100e6);
+        vm.prank(who); registry.joinRole(role, 100 * ONE);
         approveBusdAs(who, address(markets));
         approveBusdAs(who, address(resolution));
     }
@@ -148,7 +148,7 @@ contract InvalidOutcomeTest is ProtocolBase {
     }
 
     function _seedCredit(address who, Role role) internal {
-        vm.prank(address(markets)); registry.reportGain(who, role, 100e6);
+        vm.prank(address(markets)); registry.reportGain(who, role, 100 * ONE);
         eq(registry.creditOf(who, role), SEED_CREDIT);
     }
 
@@ -160,17 +160,17 @@ contract InvalidOutcomeTest is ProtocolBase {
 
     function _won(address who, Role role) internal view {
         require(registry.creditOf(who, role) > SEED_CREDIT, "winner gains credit");
-        eq(registry.roleStake(who, role), 100e6);
+        eq(registry.roleStake(who, role), 100 * ONE);
     }
 
     function _lost(address who, Role role) internal view {
         require(registry.creditOf(who, role) < SEED_CREDIT, "loser loses credit");
-        eq(registry.roleStake(who, role), 90e6);
+        eq(registry.roleStake(who, role), 90 * ONE);
     }
 
     function _untouched(address who, Role role) internal view {
         eq(registry.creditOf(who, role), SEED_CREDIT);
-        eq(registry.roleStake(who, role), 100e6);
+        eq(registry.roleStake(who, role), 100 * ONE);
     }
 
     // ------------------------------------------------------------------------------------------ D1: propose INVALID
@@ -333,7 +333,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         eq(busd.balanceOf(challenger), uint256(int256(b.challenger) + cha));
         eq(busd.balanceOf(third), uint256(int256(b.third) + oth));
         eq(busd.balanceOf(address(jurors)), b.jurors + cut);
-        eq(busd.balanceOf(treasury), b.treasury + tre + slashed * 10e6);
+        eq(busd.balanceOf(treasury), b.treasury + tre + slashed * 10 * ONE);
         eq(busd.balanceOf(address(resolution)), 0);
     }
 
@@ -344,7 +344,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         uint256 id = _dispute(Outcome.YES, Outcome.NO);
         _unanimous(id, NO);
         _finalize(id);
-        _assertPaid(b, -5e6, 4e6, 0, 1e6, 0, 1);
+        _assertPaid(b, -5 * int256(ONE), 4 * int256(ONE), 0, ONE, 0, 1);
         _lost(proposer, Role.PROPOSER);
         _won(challenger, Role.CHALLENGER);
     }
@@ -356,7 +356,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         uint256 id = _dispute(Outcome.YES, Outcome.NO);
         _unanimous(id, INVALID);
         _finalize(id);
-        _assertPaid(b, -5e6, 0, 0, 1e6, 4e6, 1);
+        _assertPaid(b, -5 * int256(ONE), 0, 0, ONE, 4 * ONE, 1);
         _lost(proposer, Role.PROPOSER);
         _untouched(challenger, Role.CHALLENGER);
         require(resolution.bountyWinner(marketId) == address(0), "no backer");
@@ -371,7 +371,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         _appeal(id, third, Outcome.INVALID);
         _unanimous(id, INVALID);
         _finalize(id);
-        _assertPaid(b, -5e6, 0, 4e6, 1e6, 0, 1);
+        _assertPaid(b, -5 * int256(ONE), 0, 4 * int256(ONE), ONE, 0, 1);
         _lost(proposer, Role.PROPOSER);
         _untouched(challenger, Role.CHALLENGER);
         _won(third, Role.CHALLENGER);
@@ -388,7 +388,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         _appeal(id, challenger, Outcome.NO);
         _unanimous(id, INVALID);
         _finalize(id);
-        _assertPaid(b, -5e6, -10e6, 0, 3e6, 12e6, 2);
+        _assertPaid(b, -5 * int256(ONE), -10 * int256(ONE), 0, 3 * ONE, 12 * ONE, 2);
         _lost(proposer, Role.PROPOSER);
         _lost(challenger, Role.CHALLENGER);
     }
@@ -400,7 +400,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         uint256 id = _dispute(Outcome.YES, Outcome.INVALID);
         _unanimous(id, YES);
         _finalize(id);
-        _assertPaid(b, 4e6, -5e6, 0, 1e6, 0, 1);
+        _assertPaid(b, 4 * int256(ONE), -5 * int256(ONE), 0, ONE, 0, 1);
         _won(proposer, Role.PROPOSER);
         _lost(challenger, Role.CHALLENGER);
     }
@@ -425,9 +425,9 @@ contract InvalidOutcomeTest is ProtocolBase {
             claimAs(maker);
             approveBusdAs(maker, address(registry));
             vm.prank(maker); registry.register();
-            vm.prank(maker); registry.joinRole(Role.MAKER, 100e6);
+            vm.prank(maker); registry.joinRole(Role.MAKER, 100 * ONE);
             approveBusdAs(maker, address(markets));
-            vm.prank(maker); markets.depositMaker(500e6);
+            vm.prank(maker); markets.depositMaker(500 * ONE);
             _role("taker", Role.TAKER);
         }
         _open();
@@ -448,8 +448,8 @@ contract InvalidOutcomeTest is ProtocolBase {
         _fill(0, 30, 1000); // taker YES: 3 bUSD, maker NO: 27
         _fill(1, 20, 7000); // taker NO: 14 bUSD, maker YES: 6
         _fill(0, 10, 9000); // taker YES: 9 bUSD, maker NO: 1
-        eq(markets.positionCost(marketId, taker), 26e6);
-        eq(markets.positionCost(marketId, maker), 34e6);
+        eq(markets.positionCost(marketId, taker), 26 * ONE);
+        eq(markets.positionCost(marketId, maker), 34 * ONE);
         eq(markets.positionCost(marketId, taker) + markets.positionCost(marketId, maker), markets.getMarket(marketId).escrowMicros);
         _propose(Outcome.INVALID);
         vm.warp(token.clock() + p.resultChallengeWindow[0]);
@@ -457,10 +457,10 @@ contract InvalidOutcomeTest is ProtocolBase {
         uint256 takerBefore = busd.balanceOf(taker);
         uint256 makerBefore = busd.balanceOf(maker);
         vm.prank(taker); markets.redeem(marketId);
-        eq(busd.balanceOf(taker) - takerBefore, 26e6);
+        eq(busd.balanceOf(taker) - takerBefore, 26 * ONE);
         eq(markets.positionCost(marketId, taker), 0);
         vm.prank(maker); markets.redeem(marketId);
-        eq(busd.balanceOf(maker) - makerBefore, 34e6);
+        eq(busd.balanceOf(maker) - makerBefore, 34 * ONE);
         eq(markets.getMarket(marketId).escrowMicros, 0);
     }
 

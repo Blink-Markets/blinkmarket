@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {ONE} from "./ProtocolBase.sol";
 import {ProtocolScenario} from "./Lifecycle.t.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
@@ -110,7 +111,7 @@ contract MarketDurationTest is ProtocolScenario {
         eq(busd.balanceOf(address(markets)), marketsBefore - bond);
         // The rejected challenge counts as a win for the creator and the cancel costs none: the credit gain is
         // maxPayout / creditUnitMicros, capped at creditGainCap, with no loss on top.
-        uint256 gain = uint256(100) * 1e6 / p.creditUnitMicros;
+        uint256 gain = uint256(100) * ONE / p.creditUnitMicros;
         if (gain > p.creditGainCap) gain = p.creditGainCap;
         eq(gain, 1);
         eq(registry.creditOf(creator, Role.CREATOR), creditBefore + gain);
@@ -205,9 +206,9 @@ contract MarketDurationTest is ProtocolScenario {
         eq(m.proposalDeadline, before_.proposalDeadline + lost);
         eq(m.hardDeadline, before_.hardDeadline + lost);
         eq(m.creationBond, before_.creationBond);
-        eq(markets.openPayoutTotal(), 100e6); // the market still holds its capacity
+        eq(markets.openPayoutTotal(), 100 * ONE); // the market still holds its capacity
         // The win's gain, maxPayout / creditUnitMicros, and no INVALID loss on top.
-        eq(registry.creditOf(creator, Role.CREATOR), creditBefore + uint256(100) * 1e6 / p.creditUnitMicros);
+        eq(registry.creditOf(creator, Role.CREATOR), creditBefore + uint256(100) * ONE / p.creditUnitMicros);
         (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
         require(d.settled && !d.timedOut, "the dispute ended on its ruling");
         // The timeout waits for the shifted hard deadline, and a proposal decides the market before it.
