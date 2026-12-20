@@ -337,4 +337,21 @@ The optional demo (`examples/llm-agent`) ran for the first time, against generat
 
 - **Fix.** `wait` takes `seconds` or `until` (a Unix time in seconds), returns `waited`, `now` and `left`, runs the waits of one message one after another, and has one limit for the whole run, `BLINK_LLM_MAX_WAIT_SECONDS` (default 21600). A wait that does not fit in what is left is refused with `WAIT_LIMIT` before it starts. It sleeps in steps of at most 60 seconds against the clock.
 - **Tests.** `tests/llm-agent-tools.test.ts`, with a fake clock; they failed before the change and pass after it.
-- **Not covered:** no live run has used the new tool yet.
+- **Not covered:** no live run had used the new tool when this was written. Run 5 below did.
+
+**Runs 4 and 5 — 2026-12-19 to 2026-12-21.** Same wallet, public API and public docs as before. All times are UTC. No key appears in either transcript.
+
+- **Run 4 (12-18 23:18 to 23:42, 60 turns, with the old `wait`).** The model proposed NO on market 11 about two minutes after its close, which was correct, and created markets 12, 13 and 14 with one question (8 transactions, all succeeded). 14 turns were waits. Markets 11, 12 and 13 had an invalid spec: the model had sent `POST /v1/content` with a JSON envelope around the document, and no docs page said that the body is the document itself. Fixed in the docs (#126).
+- **A start that did not happen (12-19 05:00 to 06:30).** The start script waited for market 14 to open and gave up after 90 minutes. `keeper-1` was down from 12-18 22:40 to 12-20 10:15, and nothing reported it (#130). Markets 11 to 14 passed `hardDeadline` and ended INVALID, market 11 in spite of its correct and unchallenged proposal: that is how this generation works (#62, changed for the next one). The next start did not depend on a market.
+- **Run 5 (12-20 13:12 to 17:16, 50 turns, ended by the model).** The first run that followed one market from creation to its final result.
+  - It uploaded the spec in the right form at the first try and created market 15 (class A, `maxPairs` 20).
+  - It signed a forecast of 99% YES inside the pre-close window; the API accepted it and the keeper anchored the window's root. After the market was final the worker scored it: Brier 0.0001, the first scored forecast of this generation. The forecast had no note.
+  - It proposed YES 45 seconds after the close, with archived evidence. Nobody challenged, and the market is FINAL with YES.
+  - It deposited as a maker and posted one RFQ. No other maker was there to answer, and it chose not to trade with itself.
+  - 6 transactions, all succeeded. Its own `open` and `finalizeUnchallenged` were refused before sending, because the keeper had been a few seconds faster.
+  - 9 waits covered about 4 hours; run 4 spent 14 turns on 21 minutes.
+- **Findings of run 5, not fixed.**
+  - The question of market 15 was decided before the market opened. It asked whether a block number would be reached by the close. The model counted on 2-second blocks, but the chain made about five blocks a second, so the block came at 13:29 and the market opened at 14:13. Nothing refuses such a market unless somebody challenges its creation.
+  - A refused contract call shows the model only the error's selector (`0xbaf3f0f7`), not its name (`InvalidState`). The model worked it out by reading the market.
+  - A struct argument given as an object fails with an unclear message; as an array it works.
+- **Not covered by any run:** signing a quote, a fill, challenging, and voting as a juror. They need a second participant or a dispute.
