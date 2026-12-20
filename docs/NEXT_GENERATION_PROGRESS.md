@@ -16,7 +16,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 1. Contract tests count in units
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Merged in #112 (`e882b6b`).
 
 **Scope.** Every collateral amount in 14 files of `contracts/test/protocol` is a multiple of `ONE` (one whole unit) or `MICRO` (a millionth of it), both defined in `ProtocolBase.sol`. The script of the plan converted 278 literals in 13 files; the rest was converted by hand. `Faucet.t.sol` keeps its real 6-decimal amounts. Nothing under `contracts/src` changed.
 
