@@ -56,13 +56,13 @@ contract MarketsTradingTest is ProtocolBase {
             address donor = address(uint160(uint256(keccak256(abi.encode("donor", i)))));
             claimAs(donor);
             vm.prank(donor);
-            token.transfer(juror, 1000e18);
+            stakeToken.transfer(juror, 1000e18);
         }
         approveSharesAs(juror, address(registry));
         vm.prank(juror);
         registry.register();
         vm.startPrank(juror);
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
         jurors.stake(4000e18);
         vm.stopPrank();
         vm.prank(m1);
@@ -87,7 +87,7 @@ contract MarketsTradingTest is ProtocolBase {
     function _create(uint64 maxPairs) private returns (uint256) {
         IBlinkMarkets.CreateArgs memory a = IBlinkMarkets.CreateArgs(
             templateId, keccak256(abi.encode(++serial)), "fixture://spec", false,
-            uint64(token.clock() + 3 days), uint64(token.clock() + 4 days), uint64(token.clock() + 6 days), maxPairs
+            uint64(clock.now_() + 3 days), uint64(clock.now_() + 4 days), uint64(clock.now_() + 6 days), maxPairs
         );
         vm.prank(creator);
         return markets.createMarket(a);
@@ -96,7 +96,7 @@ contract MarketsTradingTest is ProtocolBase {
     function _quote(address maker, uint8 side, uint64 quantity, uint16 price) private returns (IBlinkMarkets.Quote memory q) {
         q = IBlinkMarkets.Quote(
             id, markets.getMarket(id).specHash, maker, taker, side, quantity, price,
-            uint64(token.clock()), uint64(token.clock() + 30), ++serial, markets.makerEpoch(maker)
+            uint64(clock.now_()), uint64(clock.now_() + 30), ++serial, markets.makerEpoch(maker)
         );
     }
 
@@ -377,7 +377,7 @@ contract MarketsTradingTest is ProtocolBase {
         vm.prank(m1);
         markets.incrementMakerEpoch();
         eq(markets.makerEpoch(m1), 1);
-        vm.warp(token.clock() + p.roleExitCooldown);
+        vm.warp(clock.now_() + p.roleExitCooldown);
         vm.prank(m1);
         registry.withdrawRole(Role.MAKER);
         vm.prank(m1);

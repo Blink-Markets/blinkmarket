@@ -41,6 +41,12 @@ interface Vm {
     function computeCreateAddress(address, uint256) external pure returns (address);
 }
 
+// Reads the time through a call: a local copy of block.timestamp can go stale after vm.warp under viaIR.
+// The return type is the one of the token's clock(), which the suites used before.
+contract Clock {
+    function now_() external view returns (uint48) { return uint48(block.timestamp); }
+}
+
 abstract contract ProtocolBase {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     // The attack cost is the stake that carries a level-0 round: a tenth of the stake's value at the 20% level-0 quorum.
@@ -53,6 +59,9 @@ abstract contract ProtocolBase {
     MockYieldVault internal vault;
     IERC20 internal shares;
     BlinkToken internal token;
+    // What a juror stakes: the platform token for now.
+    IERC20 internal stakeToken;
+    Clock internal clock;
     FixedPriceSource internal priceSource;
     address internal treasury;
 
@@ -66,6 +75,8 @@ abstract contract ProtocolBase {
         vault = new MockYieldVault(asset, 0, 1e6, 0);
         shares = IERC20(address(vault));
         token = faucet.token();
+        stakeToken = IERC20(address(token));
+        clock = new Clock();
         priceSource = new FixedPriceSource(TOKEN_PRICE_MICROS);
         treasury = actor("treasury");
     }
@@ -131,7 +142,7 @@ abstract contract ProtocolBase {
         a.markets = vm.computeCreateAddress(deployer, n + 2);
         a.resolution = vm.computeCreateAddress(deployer, n + 3);
         a.collateral = address(shares);
-        a.token = address(token);
+        a.token = address(stakeToken);
         a.priceSource = address(priceSource);
         a.treasury = treasury;
         a.previousRegistry = previous;
@@ -161,14 +172,29 @@ abstract contract ProtocolBase {
         return address(uint160(uint256(keccak256(bytes(label)))));
     }
 
-    // 1,000 of the asset turned into shares, and the faucet's 1,000 platform tokens.
-    function claimAs(address who) internal {
+    // The platform token's grant of 1,000 for `who`, which is what a juror stakes for now.
+    function fundStake(address who) internal {
+        vm.prank(who);
+        faucet.claim();
+    }
+
+    // Moves time on until the stake grant of `who` may be claimed again.
+    function waitForStakeGrant(address who) internal {
+        if (faucet.nextClaimAt(who) > clock.now_()) vm.warp(faucet.nextClaimAt(who));
+    }
+
+    // 1,000 of the asset turned into shares.
+    function fundCollateral(address who) internal {
         asset.mint(who, 1_000e6);
         vm.startPrank(who);
-        faucet.claim();
         asset.approve(address(vault), type(uint256).max);
         vault.deposit(1_000e6, who);
         vm.stopPrank();
+    }
+
+    function claimAs(address who) internal {
+        fundCollateral(who);
+        fundStake(who);
     }
 
     function eq(uint256 a, uint256 b) internal pure {

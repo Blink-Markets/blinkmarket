@@ -76,7 +76,7 @@ contract VaultCollateralTest is UnitHarness {
         uint256 free = markets.makerFree(maker);
         vm.prank(maker);
         markets.withdrawMaker(free);
-        vm.warp(token.clock() + 8 days);
+        vm.warp(clock.now_() + 8 days);
         vm.prank(juror);
         jurors.claimRewards();
         address[12] memory list = _everyone();

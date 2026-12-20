@@ -158,7 +158,7 @@ contract KeeperRewardTest is ProtocolScenario {
     function test_createMarketRevertsWhenOnlyTheBondIsApproved() public {
         uint256 bond = markets.getMarket(_create(100)).creationBond;
         vm.prank(creator); shares.approve(address(markets), bond);
-        uint64 now_ = token.clock();
+        uint64 now_ = clock.now_();
         IBlinkMarkets.CreateArgs memory args = IBlinkMarkets.CreateArgs(templateId, keccak256("bond only"),
             "fixture://spec", false, now_ + 1 days, now_ + 2 days, now_ + 4 days, 100);
         vm.expectRevert();

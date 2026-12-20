@@ -102,7 +102,7 @@ contract ResolutionBasicTest is ProtocolBase {
         vm.prank(juror);
         registry.register();
         vm.prank(juror);
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
         vm.prank(juror);
         jurors.stake(100e18);
         _seed(1, MarketState.OPEN, QuestionClass.A_COMPUTABLE);
@@ -124,10 +124,10 @@ contract ResolutionBasicTest is ProtocolBase {
         m.creator = creator;
         m.cls = cls;
         m.state = state;
-        m.openAt = uint64(token.clock() + 1 hours);
-        m.closeAt = uint64(token.clock());
-        m.proposalDeadline = uint64(token.clock() + 1 days);
-        m.hardDeadline = uint64(token.clock() + 4 days);
+        m.openAt = uint64(clock.now_() + 1 hours);
+        m.closeAt = uint64(clock.now_());
+        m.proposalDeadline = uint64(clock.now_() + 1 days);
+        m.hardDeadline = uint64(clock.now_() + 4 days);
         m.maxPairs = 1_000;
         markets.seed(id, m);
     }
@@ -154,7 +154,7 @@ contract ResolutionBasicTest is ProtocolBase {
     }
 
     function test_proposeTakesBondAndWindowShrinksWithCredit() public {
-        uint256 start = token.clock();
+        uint256 start = clock.now_();
         uint256 before = shares.balanceOf(proposer);
         _propose(1);
         eq(shares.balanceOf(proposer), before - BOND);
@@ -169,7 +169,7 @@ contract ResolutionBasicTest is ProtocolBase {
         resolution.finalizeUnchallenged(1);
 
         _seed(2, MarketState.OPEN, QuestionClass.A_COMPUTABLE);
-        start = token.clock();
+        start = clock.now_();
         uint256 credit = registry.creditOf(proposer, Role.PROPOSER);
         uint256 discountedBond = registry.bondFor(proposer, Role.PROPOSER, BOND);
         _propose(2);
@@ -182,7 +182,7 @@ contract ResolutionBasicTest is ProtocolBase {
 
         _gain(5_000 * ONE);
         _seed(3, MarketState.OPEN, QuestionClass.A_COMPUTABLE);
-        start = token.clock();
+        start = clock.now_();
         _propose(3);
         vm.warp(start + 10 minutes - 1);
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
@@ -193,7 +193,7 @@ contract ResolutionBasicTest is ProtocolBase {
 
     function test_unchallengedFinalizeReturnsBondAndRaisesCredit() public {
         uint256 before = shares.balanceOf(proposer);
-        uint256 start = token.clock();
+        uint256 start = clock.now_();
         _propose(1);
         vm.warp(start + 1 hours);
         vm.prank(actor("keeper"));
@@ -277,7 +277,7 @@ contract ResolutionBasicTest is ProtocolBase {
         _propose(1);
         vm.prank(proposer);
         registry.requestRoleExit(Role.PROPOSER);
-        vm.warp(token.clock() + defaultParams().roleExitCooldown);
+        vm.warp(clock.now_() + defaultParams().roleExitCooldown);
         vm.expectRevert(BlinkRegistry.OpenObligations.selector);
         vm.prank(proposer);
         registry.withdrawRole(Role.PROPOSER);
@@ -378,7 +378,7 @@ contract ResolutionBasicTest is ProtocolBase {
     }
 
     function test_challengeResultOnlyBeforeWindowEnds() public {
-        uint256 start = token.clock();
+        uint256 start = clock.now_();
         _propose(1);
         vm.warp(start + 1 hours);
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
@@ -389,7 +389,7 @@ contract ResolutionBasicTest is ProtocolBase {
     }
 
     function test_disputeBlocksUnchallengedFinalizeAndDuplicateChallenge() public {
-        uint256 start = token.clock();
+        uint256 start = clock.now_();
         _propose(1);
         _challengeResult(1);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
@@ -452,7 +452,7 @@ contract ResolutionBasicTest is ProtocolBase {
 
     function test_twoMarketsKeepBondsAndRoleLocksSeparate() public {
         _seed(2, MarketState.OPEN, QuestionClass.A_COMPUTABLE);
-        uint256 start = token.clock();
+        uint256 start = clock.now_();
         _propose(1);
         _propose(2);
         _challengeResult(2);
@@ -476,7 +476,7 @@ contract ResolutionBasicTest is ProtocolBase {
         vm.prank(proposer);
         resolution.propose(1, Outcome.NO, EVIDENCE, "ipfs://no");
         eq(uint256(resolution.proposedOutcome(1)), uint256(Outcome.NO));
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         resolution.finalizeUnchallenged(1);
         _assertFinal(1, Outcome.NO);
     }
@@ -496,7 +496,7 @@ contract ResolutionBasicTest is ProtocolBase {
     function test_classBAndCUseTheirOwnChallengeWindows() public {
         _seed(2, MarketState.OPEN, QuestionClass.B_VERIFIABLE);
         _seed(3, MarketState.OPEN, QuestionClass.C_JUDGMENT);
-        uint256 start = token.clock();
+        uint256 start = clock.now_();
         _propose(2);
         _propose(3);
         vm.warp(start + 4 hours - 1);

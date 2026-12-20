@@ -60,7 +60,7 @@ contract MarketsSettlementTest is ProtocolBase {
         approveSharesAs(juror, address(registry));
         vm.startPrank(juror);
         registry.register();
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
         jurors.stake(1000e18);
         vm.stopPrank();
         vm.prank(maker); markets.depositMaker(600 * ONE);
@@ -85,7 +85,7 @@ contract MarketsSettlementTest is ProtocolBase {
     function _create(uint64 pairs) private returns (uint256) {
         IBlinkMarkets.CreateArgs memory args = IBlinkMarkets.CreateArgs(
             templateId, keccak256(abi.encode(++serial)), "fixture://spec", false,
-            token.clock() + 3 days, token.clock() + 4 days, token.clock() + 6 days, pairs
+            clock.now_() + 3 days, clock.now_() + 4 days, clock.now_() + 6 days, pairs
         );
         vm.prank(creator);
         return markets.createMarket(args);
@@ -94,7 +94,7 @@ contract MarketsSettlementTest is ProtocolBase {
     function _fill(address who, uint8 side, uint64 quantity, uint16 price) private {
         IBlinkMarkets.Quote memory q = IBlinkMarkets.Quote(
             id, markets.getMarket(id).specHash, maker, who, side, quantity, price,
-            token.clock(), token.clock() + 30, ++serial, markets.makerEpoch(maker)
+            clock.now_(), clock.now_() + 30, ++serial, markets.makerEpoch(maker)
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(MAKER_KEY, markets.hashQuote(q));
         vm.prank(who); markets.fillQuote(q, abi.encodePacked(r, s, v));
@@ -107,7 +107,7 @@ contract MarketsSettlementTest is ProtocolBase {
 
     function _unchallenged(Outcome outcome) private {
         _propose(outcome);
-        vm.warp(token.clock() + p.resultChallengeWindow[0]);
+        vm.warp(clock.now_() + p.resultChallengeWindow[0]);
         resolution.finalizeUnchallenged(id);
     }
 
@@ -162,7 +162,7 @@ contract MarketsSettlementTest is ProtocolBase {
         _unchallenged(Outcome.YES);
         _distribute(120_000 * MICRO, 108_000 * MICRO, 0, 120_000 * MICRO);
         uint256 before = shares.balanceOf(juror);
-        vm.warp(token.clock() + 7 days);
+        vm.warp(clock.now_() + 7 days);
         vm.prank(juror); jurors.claimRewards();
         uint256 claimed = shares.balanceOf(juror) - before;
         require(claimed >= 119_999 * MICRO && claimed <= 120_000 * MICRO, "streamed fees");
@@ -253,7 +253,7 @@ contract MarketsSettlementTest is ProtocolBase {
         uint256 before = shares.balanceOf(creator);
         uint256 bond = markets.getMarket(id).creationBond;
         vm.prank(creator); registry.requestRoleExit(Role.CREATOR);
-        vm.warp(token.clock() + p.roleExitCooldown);
+        vm.warp(clock.now_() + p.roleExitCooldown);
         vm.expectRevert(BlinkRegistry.OpenObligations.selector);
         vm.prank(creator); registry.withdrawRole(Role.CREATOR);
         _unchallenged(Outcome.YES);
@@ -280,7 +280,7 @@ contract MarketsSettlementTest is ProtocolBase {
         eq(markets.finalizedCount(), 2);
         eq(markets.openPayoutTotal(), 0);
         vm.prank(creator); registry.requestRoleExit(Role.CREATOR);
-        vm.warp(token.clock() + p.roleExitCooldown);
+        vm.warp(clock.now_() + p.roleExitCooldown);
         vm.prank(creator); registry.withdrawRole(Role.CREATOR);
     }
 
@@ -289,7 +289,7 @@ contract MarketsSettlementTest is ProtocolBase {
         eq(markets.openPayoutTotal(), 250 * ONE);
         IBlinkMarkets.CreateArgs memory args = IBlinkMarkets.CreateArgs(
             templateId, keccak256("over capacity"), "fixture://spec", false,
-            token.clock() + 4 days, token.clock() + 5 days, token.clock() + 7 days, 1
+            clock.now_() + 4 days, clock.now_() + 5 days, clock.now_() + 7 days, 1
         );
         vm.expectRevert(BlinkMarkets.SecurityBoundExceeded.selector);
         vm.prank(creator); markets.createMarket(args);

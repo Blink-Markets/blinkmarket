@@ -34,7 +34,7 @@ contract GovernorTest is ProtocolBase {
         token.delegate(alice);
         vm.prank(bob);
         token.delegate(bob);
-        vm.warp(token.clock() + 1); // delegation checkpoints become readable one second later
+        vm.warp(clock.now_() + 1); // delegation checkpoints become readable one second later
     }
 
     function _one(address target, bytes memory data)
@@ -219,7 +219,7 @@ contract GovernorTest is ProtocolBase {
         claimAs(dave);
         vm.prank(dave);
         token.delegate(dave);
-        vm.warp(token.clock() + 1);
+        vm.warp(clock.now_() + 1);
 
         eq(gov.getVotes(carol, snapshot), 0);
         eq(gov.getVotes(dave, snapshot), 0);

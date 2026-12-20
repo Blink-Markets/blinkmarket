@@ -321,7 +321,7 @@ contract RegistryTest is ProtocolBase {
         eq(shares.balanceOf(alice), before - minStake);
         eq(shares.balanceOf(address(registry)), minStake);
 
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         vm.prank(alice);
         registry.requestRoleExit(Role.PROPOSER);
         require(!registry.hasRole(alice, Role.PROPOSER), "in exit cannot act");
@@ -376,7 +376,7 @@ contract RegistryTest is ProtocolBase {
         vm.expectRevert(BlinkRegistry.RoleAlreadyJoined.selector);
         _join(alice, Role.MAKER, 100 * ONE);
 
-        vm.warp(token.clock() + registry.params().roleExitCooldown);
+        vm.warp(clock.now_() + registry.params().roleExitCooldown);
         vm.prank(alice);
         registry.withdrawRole(Role.MAKER);
         _join(alice, Role.MAKER, 100 * ONE); // a withdrawn role can be joined again
@@ -441,7 +441,7 @@ contract RegistryTest is ProtocolBase {
         uint256 half = registry.params().creditHalfLife;
         markets.gain(registry, alice, Role.CREATOR, 100 * ONE);
         markets.gain(registry, bob, Role.CREATOR, 100 * ONE);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         vm.warp(t0 + half);
         markets.loss(registry, bob, Role.CREATOR, 100 * ONE);
         vm.warp(t0 + half * 3 / 2);
@@ -456,7 +456,7 @@ contract RegistryTest is ProtocolBase {
 
     function test_indexerZeroDecayedLossWritesNothingAndEmitsNothing() public {
         markets.gain(registry, bob, Role.CREATOR, 100 * ONE);
-        vm.warp(token.clock() + registry.params().creditHalfLife);
+        vm.warp(clock.now_() + registry.params().creditHalfLife);
         vm.record();
         vm.recordLogs();
         markets.loss(registry, bob, Role.CREATOR, 100 * ONE);
@@ -468,7 +468,7 @@ contract RegistryTest is ProtocolBase {
     function test_indexerCreditDecayVectors() public {
         markets.gain(registry, alice, Role.CREATOR, 5_000 * ONE);
         markets.gain(registry, alice, Role.CREATOR, 5_000 * ONE);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         uint256 half = registry.params().creditHalfLife;
         eq(registry.creditOf(alice, Role.CREATOR), 100);
         vm.warp(t0 + half);
@@ -485,7 +485,7 @@ contract RegistryTest is ProtocolBase {
         uint256 half = registry.params().creditHalfLife;
         (uint256 value, uint64 updatedAt) = registry.creditRecord(alice, Role.JUROR);
         eq(value, 0); eq(updatedAt, 0);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         jurors.gain(registry, alice, Role.JUROR, 4_000 * ONE); // 40
         (value, updatedAt) = registry.creditRecord(alice, Role.JUROR);
         eq(value, 40); eq(updatedAt, t0);
@@ -537,7 +537,7 @@ contract RegistryTest is ProtocolBase {
         markets.gain(r, alice, Role.CREATOR, 4_000 * ONE);
         eq(registry.creditOf(alice, Role.CREATOR), 40);
 
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         vm.warp(t0 + half - 1);
         eq(registry.creditOf(alice, Role.CREATOR), 40);
         vm.warp(t0 + half);
@@ -556,7 +556,7 @@ contract RegistryTest is ProtocolBase {
         IBlinkRegistry r = registry;
         uint256 half = registry.params().creditHalfLife;
         markets.gain(r, alice, Role.CREATOR, 4_000 * ONE);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
 
         vm.warp(t0 + half + half / 2);
         eq(registry.creditOf(alice, Role.CREATOR), 20);
@@ -639,7 +639,7 @@ contract RegistryTest is ProtocolBase {
         eq(registry.roleStake(alice, Role.PROPOSER), 81 * ONE);
 
         uint256 before = shares.balanceOf(alice);
-        vm.warp(token.clock() + registry.params().roleExitCooldown);
+        vm.warp(clock.now_() + registry.params().roleExitCooldown);
         vm.prank(alice);
         registry.withdrawRole(Role.PROPOSER);
         eq(shares.balanceOf(alice), before + 81 * ONE);
@@ -692,7 +692,7 @@ contract RegistryTest is ProtocolBase {
 
         vm.prank(alice);
         registry.requestRoleExit(Role.CREATOR); // exit may be requested with obligations open
-        vm.warp(token.clock() + registry.params().roleExitCooldown);
+        vm.warp(clock.now_() + registry.params().roleExitCooldown);
         vm.expectRevert(BlinkRegistry.OpenObligations.selector);
         vm.prank(alice);
         registry.withdrawRole(Role.CREATOR);
@@ -716,7 +716,7 @@ contract RegistryTest is ProtocolBase {
         _join(alice, Role.MAKER, 100 * ONE);
         vm.prank(alice);
         registry.requestRoleExit(Role.MAKER);
-        vm.warp(token.clock() + registry.params().roleExitCooldown);
+        vm.warp(clock.now_() + registry.params().roleExitCooldown);
         vm.prank(alice);
         registry.withdrawRole(Role.MAKER);
     }
@@ -781,7 +781,7 @@ contract RegistryTest is ProtocolBase {
         IBlinkRegistry r = registry;
         _register(alice);
         markets.gain(r, alice, Role.CREATOR, 4_000 * ONE); // 40
-        vm.warp(token.clock() + registry.params().creditHalfLife); // previous credit is now 20
+        vm.warp(clock.now_() + registry.params().creditHalfLife); // previous credit is now 20
 
         Gen memory g2 = _deploy(defaultParams(), address(registry));
         g2.markets.gain(g2.registry, alice, Role.CREATOR, 1_000 * ONE); // earned 10 here first

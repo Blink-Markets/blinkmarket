@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {Vm} from "./ProtocolBase.sol";
+import {Vm, Clock} from "./ProtocolBase.sol";
 import {MockUSDC} from "./MockUSDC.sol";
 import {MockYieldVault} from "../../src/protocol/MockYieldVault.sol";
-
-// Reads the time through a call: a local copy of block.timestamp can go stale after vm.warp under viaIR.
-contract Clock {
-    function now_() external view returns (uint256) { return block.timestamp; }
-}
 
 contract MockYieldVaultTest {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
