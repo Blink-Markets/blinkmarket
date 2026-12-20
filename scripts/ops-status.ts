@@ -67,9 +67,10 @@ export async function opsStatusCommand(
     const config = raw;
     if (config.chainId === 8453) throw new Error("MAINNET_REFUSED");
     if (config.chainId !== 84532) throw new Error("CHAIN_ID_MISMATCH");
-    if (!("deployment" in config)) throw new Error("INVALID_CONFIGURATION");
+    // A public config without a deployment cannot name the contract the draft targets.
+    if (!("deployment" in config) || !config.deployment)
+      throw new Error("INVALID_CONFIGURATION");
     if (
-      config.deployment &&
       typeof config.deployment === "object" &&
       "chainId" in config.deployment &&
       config.deployment.chainId === 8453

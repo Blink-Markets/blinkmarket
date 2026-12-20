@@ -1,4 +1,4 @@
-import type { ProtocolParams } from "@blink/schemas";
+import type { FoldParams } from "@blink/schemas";
 import type {
   ProtocolProjection,
   ProtocolEvent,
@@ -101,8 +101,11 @@ export interface ChainSnapshot {
  * CHAIN_LEASE_LOST or CHAIN_VERSION_CONFLICT when either is stale.
  */
 export interface ChainIndexStore {
-  /** The generation Params the fold needs: credit half-life, round clocks and fee shares. */
-  protocolParams(deploymentId: string): Promise<ProtocolParams>;
+  /**
+   * The generation Params the fold needs: credit half-life, round clocks and fee shares, with the
+   * rules its contracts apply.
+   */
+  protocolParams(deploymentId: string): Promise<FoldParams>;
   loadCursor(deploymentId: string): Promise<IndexCursor | null>;
   /** Database business clock (blink.now()). */
   now(): Promise<Date>;
@@ -160,4 +163,9 @@ export interface ChainIndexStore {
   ): Promise<bigint>;
 }
 
-export { hasRole, creditAt, emptyProtocolProjection } from "@blink/domain";
+export {
+  bountyWinnerOf,
+  hasRole,
+  creditAt,
+  emptyProtocolProjection,
+} from "@blink/domain";

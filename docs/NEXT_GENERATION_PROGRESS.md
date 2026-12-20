@@ -8,6 +8,7 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 
 - **2026-12-17, the creator's exposure limit.** `creatorExposureMultiple` is 5: a creator's open markets may pay out at most 5 times the creator's stake, times the credit multiplier (stage 1 plan, OQ1).
 - **2026-12-17, draft pull requests until the open issues are dealt with.** The user: "這些下一代合約的改動可以先做發draft但不合併，等到issue都處理好再進行接上主線合併" (English gloss: "the next-generation contract changes can be done now and opened as drafts, but not merged; once the issues are all dealt with, connect them to the main line and merge"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified. Each task's branch starts from the branch of the task before it, and its pull request targets that branch, so the diffs stay separate.
+- **2026-12-20, stage 1 is merged.** The contract issues are dealt with, and the user agreed to bring the stage 1 pull requests up to `main` and merge them in order, each after a review and a green `ci-ok`. Later stages stay drafts.
 
 ## Stage 1. Unit of account
 
@@ -26,6 +27,12 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 **Review.** Approved in the first round, with no Critical, High or Medium finding. Its two Low findings are now in the plan: run the script before the constants are added, and check the juror suite's rounding bounds in Task 3.
 
+**Update to `main` before the merge, 2026-12-20.** The figures above are from 2026-12-17. `main` has since taken #85, #109 and #127, with 58 more tests.
+- The branch merged `main` at `87eb63c`. The amounts in the new and changed tests are in units too, and nothing under `contracts/src` differs from `main`.
+- `pnpm test:contracts`: 387 passed, the same count as `main`. Both invariant seeds, `pnpm typecheck` and `check-changed` passed. Two scripts, one by the controller and one by the reviewer, found no changed value.
+- The rehearsal of Task 3 and its 9 failures were measured before this update.
+- Review of the update: the code is sound, and the reviewer asked for this note.
+
 **For Task 3.** The 9 failures are the three `Faucet.t.sol` tests that read `busd` from the base, the contract wallet's `setUp` (it must deposit into the vault), the two attack-cost rounding tests, `test_feeRoundingConservesPool` (it moves to the 6-decimal suite), the juror dust in `test_normalPath`, and the 6-decimal hostile token.
 
 ### Task 2. `MockYieldVault`
@@ -38,6 +45,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - `pnpm test:contracts` on the branch before it took Task 1: 350 passed, 0 failed, 21 of them new. The suite also passes with 5,000 fuzz runs. The vault's runtime is 4,746 bytes.
 - 17 faults were put into the contract one at a time, and at least one test fails for each.
 - `pnpm alpha:local` was not run locally. CI ran it.
+- After the update to `main` on 2026-12-20: 408 passed, the 387 of Task 1 and the vault's 21. The vault and its suite did not change.
 
 **Review.** Adversarial, two rounds, both approved. The four Low findings of the first round are fixed. In 20,000 fuzz runs the reviewer found no way to profit from the vault or to make another holder lose.
 

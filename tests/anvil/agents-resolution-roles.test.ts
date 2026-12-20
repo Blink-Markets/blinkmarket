@@ -25,6 +25,7 @@ import {
   agentAbi,
   createBlinkClient,
   quoteTypedData,
+  resolutionAbiFor,
   templateIdFor,
 } from "../../packages/client/src/index.ts";
 import { createContext, type AgentContext, type AgentEnv, type RoleName } from "../../examples/agents/src/lib/env.ts";
@@ -56,6 +57,7 @@ const TITLES = {
   ambiguous: "Ambiguous question",
   silent: "Nobody proposes",
   missing: "Missing evidence",
+  unsure: "No source can answer",
   restart: "Juror restart",
   conflict: "Juror with a position",
   race: "Two keepers",
@@ -114,6 +116,7 @@ const worldJson = () => ({
         blocked2: { outcome: "YES" },
         stream: { outcome: "YES" },
         oldstate: { outcome: "YES" },
+        unsure: { outcome: "YES" },
       },
     },
     challenger: {
@@ -131,6 +134,8 @@ const worldJson = () => ({
         oldstate: { outcome: "NO" },
         // Objects to the spec first and, once that fails, disputes the result.
         rejected: { objection: OBJECTION, outcome: "NO" },
+        // Believes the spec's sources give neither answer.
+        unsure: { outcome: "INVALID" },
         ambiguous: { objection: OBJECTION },
       },
     },
@@ -149,8 +154,9 @@ const worldJson = () => ({
             blocked2: { outcome: "NO" },
             stream: { outcome: "NO" },
             oldstate: { outcome: "NO" },
-            // The model finds the proposal right; the missing bytes still make it unsupported.
+            // The missing bytes do not change the vote: the juror votes its own answer.
             missing: { outcome: "YES" },
+            unsure: { outcome: "INVALID" },
             ambiguous: { objection: OBJECTION },
           },
         },
@@ -293,7 +299,7 @@ const eventsOf = async (address: Hex, abi: Abi, eventName: string, args?: Record
     toBlock: "latest",
   } as never)) as unknown as { args: Record<string, any>; blockNumber: bigint }[];
 const resolutionEvents = (eventName: string, args?: Record<string, unknown>) =>
-  eventsOf(resolution(), agentAbi.resolution as Abi, eventName, args);
+  eventsOf(resolution(), resolutionAbiFor(platform.deployment), eventName, args);
 
 async function chainMarket(marketId: bigint) {
   return chain().readContract({ address: markets(), abi: agentAbi.markets, functionName: "getMarket", args: [marketId] });
@@ -369,7 +375,8 @@ async function openMarket(m: Created) {
 
 /** The proposer agent proposes after close; waits for the index to show it. */
 async function propose(m: Created) {
-  await warpTo(m.closeAt);
+  // A rejected creation challenge moves closeAt later, so read the live schedule rather than the created one.
+  await warpTo(BigInt((await chainMarket(m.marketId)).closeAt));
   await indexed();
   await run(agents.proposer, proposer);
   assert.equal((await chainMarket(m.marketId)).state, STATE.PROPOSED);
@@ -1049,7 +1056,7 @@ test("no proposer means finalizeTimeout and INVALID", { timeout: 600_000 }, asyn
   assert.equal(lines(agents.keeper1, "finalize_timeout").length, 1);
 });
 
-test("juror votes against a proposal whose evidence bytes are missing", { timeout: 600_000 }, async () => {
+test("missing evidence bytes change neither the challenger's nor the juror's answer", { timeout: 600_000 }, async () => {
   const m = await createMarket("missing");
   await openMarket(m);
   await warpTo(m.closeAt);
@@ -1067,22 +1074,56 @@ test("juror votes against a proposal whose evidence bytes are missing", { timeou
   await indexed();
   await assert.rejects(anonymous.getContent(evidenceHash), (e) => e instanceof BlinkApiError && e.status === 404);
 
-  // The challenger has no belief about this question: it challenges because the bytes are missing.
+  // The challenger has no belief about this question, so it has no answer of its own to claim.
   await run(agents.challenger, challenger);
-  const disputeId = await disputeOf(m.marketId);
+  assert.equal((await resolutionEvents("DisputeOpened", { marketId: m.marketId })).length, 0);
 
-  // Both jurors' models say YES, which is what was proposed; unsupported, they vote NO all the same.
+  // Another account disputes it; both jurors' models say YES, which is what was proposed, and they vote YES.
+  const challengeBond = (50n * 1_000_000n * BigInt(platform.deployment.params.challengeBondBps)) / 10_000n;
+  const { challenger: disputer } = platform.accounts;
+  await write(disputer, platform.deployment.shared.busd as Hex, agentAbi.usd as Abi, "approve", [resolution(), challengeBond]);
+  await write(disputer, resolution(), resolutionAbiFor(platform.deployment), "challengeResult", [
+    m.marketId,
+    OUTCOME_CODE.NO,
+    evidenceHash,
+  ]);
+  const disputeId = await disputeOf(m.marketId);
   const jurors = [agents.jurorA, agents.jurorB];
   await playRound(disputeId, jurors);
   for (const j of jurors) {
     const [revealed] = await votesBy(j, "VoteRevealed", disputeId);
-    assert.equal(revealed!.args.choice, OUTCOME_CODE.NO, j.name);
+    assert.equal(revealed!.args.choice, OUTCOME_CODE.YES, j.name);
   }
   await finalizeDispute(disputeId);
   const market = await chainMarket(m.marketId);
   assert.equal(market.state, STATE.FINAL);
-  assert.equal(market.finalOutcome, OUTCOME_CODE.NO);
-  // The proposer of the unsupported proposal lost its bond and part of its role stake.
+  assert.equal(market.finalOutcome, OUTCOME_CODE.YES);
+  // The disputer lost its bond and part of its role stake.
+  await restoreRole(agents.challenger.account, ROLE.CHALLENGER);
+  await indexed();
+  for (const j of jurors) await run(j, juror);
+});
+
+test("a challenger that finds no answer claims INVALID and jurors with the same view vote it", { timeout: 600_000 }, async () => {
+  const m = await createMarket("unsure");
+  await openMarket(m);
+  await propose(m);
+
+  await run(agents.challenger, challenger);
+  const disputeId = await disputeOf(m.marketId);
+  const [opened] = await eventsOf(resolution(), resolutionAbiFor(platform.deployment), "DisputeOpened", { disputeId });
+  assert.equal(opened!.args.claim, OUTCOME_CODE.INVALID);
+
+  const jurors = [agents.jurorA, agents.jurorB];
+  await playRound(disputeId, jurors);
+  for (const j of jurors) {
+    const [revealed] = await votesBy(j, "VoteRevealed", disputeId);
+    assert.equal(revealed!.args.choice, OUTCOME_CODE.INVALID, j.name);
+  }
+  await finalizeDispute(disputeId);
+  const market = await chainMarket(m.marketId);
+  assert.equal(market.state, STATE.FINAL);
+  assert.equal(market.finalOutcome, OUTCOME_CODE.INVALID);
   await restoreRole(agents.proposer.account, ROLE.PROPOSER);
   await indexed();
   for (const j of jurors) await run(j, juror);

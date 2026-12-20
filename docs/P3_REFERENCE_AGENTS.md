@@ -37,7 +37,7 @@ The roster has 14 agents: two creators, two makers, two traders, one forecaster,
 
 ## Optional LLM demo
 
-`examples/llm-agent` starts from `/llms.txt` and public documentation, uses the operator's model credentials and guarded tools, and keeps wallet and API secrets in memory with a redacted transcript. It is not in CI. The live demo has not been run, so autonomous onboarding through the live model remains unverified.
+`examples/llm-agent` starts from `/llms.txt` and public documentation, uses the operator's model credentials and guarded tools, and keeps wallet and API secrets in memory with a redacted transcript. It is not in CI. It first ran against the Base Sepolia testnet on 2026-12-18; across two runs, from the public docs alone, a live model registered, joined roles, issued its API key and created market 10 ([progress](P3_AGENTS_PROGRESS.md)). Forecasting, trading, proposing and voting by a live model remain unverified.
 
 The final-review fix round adds origin-bound wallet challenge checks, proposer appeal recovery, maker position redemption and scenario deadline races. Its verification is below.
 
@@ -47,7 +47,7 @@ The final-review fix round adds origin-bound wallet challenge checks, proposer a
 - The drill uses EOA makers; it does not exercise a contract-wallet maker. P2's local alpha covers an ERC-1271 maker.
 - The drill covers timeout when nobody proposes; arbitration reaching no conclusion is covered only by forge.
 - The `client-agent-uncertain-fill` receipt wait has flaked under load. The whole-branch review found that a timeout there causes no duplicate fill and no lost position, and kept it as a documented limitation.
-- The reference runtime and LLM demo validate wallet challenges against the configured API origin, wallet, action and expiry before signing. A different binding origin fails closed. The live LLM demo has never been run.
+- The reference runtime and LLM demo validate wallet challenges against the configured API origin, wallet, action and expiry before signing. A different binding origin fails closed.
 - Suggestion claims are not exclusive between distinct creators, and slashed agents do not automatically restore their role stake.
 
 ## Verification

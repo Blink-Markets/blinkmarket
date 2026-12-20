@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import {
   foldProtocolEvents,
   tradable,
   creditAt,
   type ProtocolEvent,
 } from "../packages/domain/src/protocol-reducer.ts";
-import { presets } from "../packages/schemas/src/index.ts";
+import { presets, type FoldParams } from "../packages/schemas/src/index.ts";
 const a = (n: number) => "0x" + n.toString(16).padStart(40, "0");
 const h = (n: number) => "0x" + n.toString(16).padStart(64, "0");
 let index = 0;
@@ -42,6 +42,15 @@ export const created = () =>
     maxPairs: "100",
     creationBond: "1000000",
   });
+export const opened = (schedule: Record<string, string> = {}) =>
+  event("MarketOpened", {
+    marketId: "1",
+    openAt: "1001",
+    closeAt: "2000",
+    proposalDeadline: "3000",
+    hardDeadline: "4000",
+    ...schedule,
+  });
 export const fill = (maker = a(2), digest = h(5)) =>
   event("QuoteFilled", {
     marketId: "1",
@@ -70,7 +79,7 @@ test("normal lifecycle projection", () => {
       uri: "ipfs://template",
     }),
     created(),
-    event("MarketOpened", { marketId: "1", openAt: "1001" }),
+    opened(),
     event("MakerDeposited", { maker: a(2), amount: "10000000" }),
     event("MakerDeposited", { maker: a(3), amount: "10000000" }),
     fill(),
@@ -128,16 +137,94 @@ test("status of PENDING and CANCELLED markets is not tradable", () => {
   assert.equal(tradable({ ...m, state: "OPEN" }, 1999), true);
   assert.equal(tradable({ ...m, state: "OPEN" }, 2000), false);
 });
+test("a rejected creation challenge shifts the schedule MarketOpened reports", () => {
+  const p = foldProtocolEvents([
+    created(),
+    event("CreationChallenged", { marketId: "1" }),
+    opened({
+      openAt: "1500",
+      closeAt: "2500",
+      proposalDeadline: "3500",
+      hardDeadline: "4500",
+    }),
+    event("CreationResolved", {
+      marketId: "1",
+      upheld: false,
+      challenger: a(5),
+      bond: "0",
+      jurorCut: "0",
+    }),
+  ]);
+  const m = p.markets.get("1")!;
+  assert.equal(m.state, "OPEN");
+  assert.equal(m.creationChallenged, false);
+  assert.deepEqual(
+    [m.openAt, m.closeAt, m.proposalDeadline, m.hardDeadline],
+    [1500, 2500, 3500, 4500],
+  );
+});
+test("a rejected creation challenge can cancel a market that has no room to shift", () => {
+  const p = foldProtocolEvents([
+    created(),
+    event("CreationChallenged", { marketId: "1" }),
+    event("MarketCancelled", { marketId: "1" }),
+    event("CreationResolved", {
+      marketId: "1",
+      upheld: false,
+      challenger: a(5),
+      bond: "0",
+      jurorCut: "0",
+    }),
+  ]);
+  const m = p.markets.get("1")!;
+  assert.equal(m.state, "CANCELLED");
+  assert.equal(m.creationChallenged, false);
+  assert.throws(() =>
+    foldProtocolEvents([
+      created(),
+      opened(),
+      event("MarketCancelled", { marketId: "1" }),
+    ]),
+  );
+});
 test("digest consumed and cancelled", () => {
   const p = foldProtocolEvents([
     created(),
-    event("MarketOpened", { marketId: "1", openAt: "1001" }),
+    opened(),
     event("MakerDeposited", { maker: a(2), amount: "10000000" }),
     fill(),
     event("QuoteCancelled", { digest: h(9) }),
   ]);
   assert.equal(p.digests.get(h(5)), "CONSUMED");
   assert.equal(p.digests.get(h(9)), "CANCELLED");
+});
+test("a maker fee leaves the maker's free balance and joins the fee pool", () => {
+  const p = foldProtocolEvents([
+    created(),
+    event("MarketOpened", { marketId: "1", openAt: "1001" }),
+    event("MakerDeposited", { maker: a(2), amount: "10000000" }),
+    // BlinkMarkets emits the maker fee just before the fill's QuoteFilled.
+    event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "15000" }),
+    fill(),
+  ]);
+  assert.equal(p.makers.get(a(2))?.freeMicros, (10_000_000n - 15_000n - 4_000_000n).toString());
+  assert.equal(p.markets.get("1")?.feePoolMicros, (15_000n + 60_000n).toString());
+});
+test("a maker fee needs an open market and enough free balance", () => {
+  assert.throws(() =>
+    foldProtocolEvents([
+      created(),
+      event("MakerDeposited", { maker: a(2), amount: "10000000" }),
+      event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "1" }),
+    ]),
+  );
+  assert.throws(() =>
+    foldProtocolEvents([
+      created(),
+      event("MarketOpened", { marketId: "1", openAt: "1001" }),
+      event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "1" }),
+    ]),
+  );
 });
 test("maker epoch is per maker", () => {
   const p = foldProtocolEvents([
@@ -313,13 +400,13 @@ const dispute = (id = "1", kind = "1") => [
     kind,
     bond: "5000000",
     ground: "0",
-    evidenceHash: h(12),
+    evidenceHash: h(12), claim: "1",
   }),
   event("MarketDisputed", { marketId: "1" }),
 ];
 const base = () => [
   created(),
-  event("MarketOpened", { marketId: "1", openAt: "1001" }),
+  opened(),
 ];
 
 test("dispute with appeal projection", () => {
@@ -338,7 +425,7 @@ test("dispute with appeal projection", () => {
       at(2210, res("VoteRevealed", { disputeId: "1", round: "1", juror: a(7), choice: "1" })),
       at(2210, res("VoteRevealed", { disputeId: "1", round: "1", juror: a(8), choice: "1" })),
       at(2240, res("RoundSettled", { disputeId: "1", round: "1", appealRound: "0", choice: "1", appealEnd: "2265" })),
-      at(2250, res("Appealed", { disputeId: "1", round: "2", appealRound: "1", appellant: a(5), bond: "10000000" })),
+      at(2250, res("Appealed", { disputeId: "1", round: "2", appealRound: "1", appellant: a(5), bond: "10000000", choice: "0" })),
       at(2255, res("VoteCommitted", { disputeId: "1", round: "2", juror: a(7), weight: "100" })),
       at(2285, res("VoteRevealed", { disputeId: "1", round: "2", juror: a(7), choice: "0" })),
       at(2320, res("RoundSettled", { disputeId: "1", round: "2", appealRound: "1", choice: "0", appealEnd: "2370" })),
@@ -369,6 +456,8 @@ test("dispute with appeal projection", () => {
     ground: 0,
     challenger: a(6),
     evidenceHash: h(12),
+    claim: 1,
+    appeals: [{ appellant: a(5), choice: 0 }],
     currentRound: 2,
     appealRound: 1,
     settled: true,
@@ -386,7 +475,7 @@ test("dispute with appeal projection", () => {
     appealEnd:
       2110 + alpha.commitSeconds + alpha.revealSeconds + alpha.appealSeconds,
     committedWeight: "150",
-    revealedWeight: ["0", "100"],
+    revealedWeight: ["0", "100", "0"],
     committers: 2,
     revealers: 1,
     leadingChoice: 0,
@@ -397,14 +486,14 @@ test("dispute with appeal projection", () => {
   const second = p.rounds.get("1:1")!;
   assert.equal(second.snapshotAt, 2174);
   assert.equal(second.level, 0);
-  assert.deepEqual(second.revealedWeight, ["0", "150"]);
+  assert.deepEqual(second.revealedWeight, ["0", "150", "0"]);
   assert.equal(second.leadingChoice, 1);
   assert.equal(second.restarted, false);
   assert.equal(second.settled, true);
   const third = p.rounds.get("1:2")!;
   assert.equal(third.level, 1);
   assert.equal(third.leadingChoice, 0);
-  assert.deepEqual(third.revealedWeight, ["100", "0"]);
+  assert.deepEqual(third.revealedWeight, ["100", "0", "0"]);
   assert.equal(third.appealEnd, 2370);
   // a vote's choice stays null until its reveal event
   assert.equal(p.votes.get(`1:0:${a(7)}`)?.choice, 1);
@@ -474,7 +563,7 @@ test("a timeout after a decided round projects as a finalized dispute, and its a
       at(2120, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
       at(2150, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "1" })),
       at(2180, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "2205" })),
-      at(2190, res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000" })),
+      at(2190, res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000", choice: "0" })),
       at(2195, res("VoteCommitted", { disputeId: "1", round: "1", juror: a(8), weight: "50" })),
       at(4000, event("MarketFinalized", { marketId: "1", outcome: "1" })),
       at(4000, res("DisputeFinalized", { disputeId: "1", choice: "1" })),
@@ -490,27 +579,38 @@ test("a timeout after a decided round projects as a finalized dispute, and its a
   assert.equal(p.markets.get("1")?.finalOutcome, "NO");
 });
 
-test("a rejected creation challenge finalized at the timeout reopens the market and ends it INVALID", () => {
+// The timeout stops after the ruling: no MarketFinalized and no TimeoutFinalized follow in that transaction.
+test("a rejected creation challenge finalized at the timeout reopens the market on its shifted schedule", () => {
   const p = foldProtocolEvents(
     [
       created(),
       event("CreationChallenged", { marketId: "1" }),
-      at(1010, res("DisputeOpened", { disputeId: "1", marketId: "1", challenger: a(6), kind: "0", bond: "5000000", ground: "0", evidenceHash: h(12) })),
+      at(1010, res("DisputeOpened", { disputeId: "1", marketId: "1", challenger: a(6), kind: "0", bond: "5000000", ground: "0", evidenceHash: h(12), claim: "1" })),
       at(1040, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
       at(1070, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "0" })),
       at(1100, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "0", appealEnd: "1125" })),
-      at(4000, event("MarketOpened", { marketId: "1", openAt: "4000" })),
+      at(4000, opened({ openAt: "4000", closeAt: "5000", proposalDeadline: "6000", hardDeadline: "7000" })),
       at(4000, event("CreationResolved", { marketId: "1", upheld: false, challenger: a(6), bond: "0", jurorCut: "0" })),
       at(4000, res("DisputeFinalized", { disputeId: "1", choice: "0" })),
-      at(4000, event("MarketFinalized", { marketId: "1", outcome: "2" })),
-      at(4000, res("TimeoutFinalized", { id: "1", returnedBond: "0", forfeitedBonds: "0" })),
     ],
     alpha,
   );
   const d = p.disputes.get("1")!;
   assert.deepEqual([d.settled, d.timedOut, d.finalChoice], [true, false, 0]);
   const m = p.markets.get("1")!;
-  assert.deepEqual([m.state, m.finalOutcome, m.creationChallenged], ["FINAL", "INVALID", false]);
+  assert.deepEqual([m.state, m.finalOutcome, m.creationChallenged], ["OPEN", null, false]);
+  assert.deepEqual([m.openAt, m.closeAt, m.proposalDeadline, m.hardDeadline], [4000, 5000, 6000, 7000]);
+});
+
+test("CreationResolved(false) opens a market that is still PENDING and leaves a market MarketOpened already opened", () => {
+  const resolved = at(1100, event("CreationResolved", { marketId: "1", upheld: false, challenger: a(6), bond: "0", jurorCut: "0" }));
+  const pending = foldProtocolEvents([created(), event("CreationChallenged", { marketId: "1" }), resolved], alpha);
+  assert.deepEqual([pending.markets.get("1")?.state, pending.markets.get("1")?.creationChallenged], ["OPEN", false]);
+  const opened = foldProtocolEvents(
+    [created(), event("CreationChallenged", { marketId: "1" }), at(1090, event("MarketOpened", { marketId: "1", openAt: "1090" })), resolved],
+    alpha,
+  );
+  assert.equal(opened.markets.get("1")?.state, "OPEN");
 });
 
 test("round credit threshold follows the finalized-market phase-in", () => {
@@ -526,6 +626,84 @@ test("round credit threshold follows the finalized-market phase-in", () => {
   assert.equal(early.rounds.get("1:0")?.creditThreshold, 0);
 });
 
+// A market counts toward the phase-in the way BlinkMarkets.finalize counts it. The next generation (its manifest has
+// minTakerFee) counts it only when the fees paid by others, times 200 and capped at maxPayout, reach creditUnitMicros;
+// p2-alpha-1 counts every FINAL market. Market 1 is finalized, market 2 is then disputed: its round shows the count.
+describe("phase-in counts markets as the contract does", () => {
+  const p2Alpha1 = (() => {
+    const { keeperReward: _k, minTakerFee: _f, makerFeeShareBps: _m, ...old } = presets.alpha;
+    return { ...old, resolutionRules: "p2-alpha-1" as const };
+  })();
+  const gated = { phaseInFinalizedMarkets: 1, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
+  const next = { ...alpha, ...gated, creditUnitMicros: "10000000" };
+  const secondMarket = () => {
+    const c = created();
+    return { ...c, args: { ...c.args, marketId: "2", creator: a(8) } };
+  };
+  // quantity at priceBps: the taker pays the fee, the maker pays 25% of the rate on the notional (floor 1,000).
+  const trade = (taker: string, quantity: string, priceBps: string, fee: string, makerFee: string, digest: number) => [
+    event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: makerFee }),
+    event("QuoteFilled", {
+      marketId: "1",
+      digest: h(digest),
+      maker: a(2),
+      taker,
+      side: "0",
+      quantity,
+      priceBps,
+      takerCost: String(BigInt(quantity) * BigInt(priceBps) * 100n),
+      makerCost: String(BigInt(quantity) * 1_000_000n - BigInt(quantity) * BigInt(priceBps) * 100n),
+      fee,
+    }),
+  ];
+  // market1 is a thunk: events take their log index when built, and the base must come first.
+  const roundThreshold = (market1: () => ProtocolEvent[], rules: FoldParams) =>
+    foldProtocolEvents(
+      [
+        ...base(),
+        event("MakerDeposited", { maker: a(2), amount: "10000000" }),
+        ...market1(),
+        event("MarketFinalized", { marketId: "1", outcome: "0" }),
+        secondMarket(),
+        event("MarketOpened", { marketId: "2", openAt: "1001" }),
+        res("Proposed", { id: "2", proposer: a(5), outcome: "0", bond: "5000000", challengeEnd: "2160", evidenceHash: h(11), evidenceURI: "ipfs://evidence" }),
+        event("MarketProposed", { marketId: "2" }),
+        res("DisputeOpened", { disputeId: "1", marketId: "2", challenger: a(6), kind: "1", bond: "5000000", ground: "0", evidenceHash: h(12), claim: "1" }),
+        event("MarketDisputed", { marketId: "2" }),
+      ],
+      rules,
+    ).rounds.get("1:0")?.creditThreshold;
+
+  test("an untraded FINAL market does not count in the next generation but does in p2-alpha-1", () => {
+    assert.equal(roundThreshold(() => [], { ...next }), 0);
+    assert.equal(roundThreshold(() => [], { ...p2Alpha1, ...gated }), 3);
+  });
+
+  test("a market whose outside fees reach one credit unit counts", () => {
+    // 10 shares at 6000: taker fee 60,000 and maker fee 25,000 from other addresses: 85,000 x 200 = 17e6 >= 10e6.
+    assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "25000", 21), next), 3);
+  });
+
+  test("dust trading does not count", () => {
+    // 1 share at 1 bps: the 1,000 floor and the 2,500 maker fee: 3,500 x 200 = 700,000 < 10e6.
+    assert.equal(roundThreshold(() => trade(a(4), "1", "1", "1000", "2500", 22), next), 0);
+  });
+
+  test("the creator's own and the proposer's own fees do not count", () => {
+    // The creator takes: only the maker's 25,000 is outside (5e6 < 10e6).
+    assert.equal(roundThreshold(() => trade(a(1), "10", "6000", "60000", "25000", 23), next), 0);
+    // Fees from others of 17e6 of basis do not reach a credit unit of 100e6.
+    assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "25000", 24), { ...next, creditUnitMicros: "100000000" }), 0);
+  });
+
+  test("the maker fee follows the manifest's share", () => {
+    // Without a maker share the maker's fee is zero: 60,000 x 200 = 12e6 still counts, 40,000 x 200 = 8e6 does not.
+    const noShare = { ...next, makerFeeShareBps: 0 };
+    assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "0", 25), noShare), 3);
+    assert.equal(roundThreshold(() => trade(a(4), "10", "4000", "40000", "0", 26), noShare), 0);
+  });
+});
+
 // R-1: a credited round whose eligible stake cannot reach the level-0 quorum starts without the gate, and the contract
 // says so with CreditGateLifted, right after the event that created the round.
 test("CreditGateLifted sets the threshold of the round the contract started without its gate", () => {
@@ -538,7 +716,7 @@ test("CreditGateLifted sets the threshold of the round the contract started with
     at(2150, res("VoteRevealed", { disputeId: "1", round: "0", juror: a(7), choice: "1" })),
     at(2175, res("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "2265" })),
   ];
-  const appealed = res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000" });
+  const appealed = res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000", choice: "0" });
   const lifted = res("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "1" });
   assert.equal(foldProtocolEvents([...lead, at(2250, appealed)], rules).rounds.get("1:1")?.creditThreshold, 5);
   const p = foldProtocolEvents([...lead, at(2250, appealed), at(2250, lifted)], rules);
@@ -680,7 +858,7 @@ test("fee breakdown recomputes FeesDistributed: proposal lost sends the resoluti
   assert.equal(total(f), 1001n);
 });
 
-test("fee breakdown recomputes FeesDistributed: INVALID sends the creator share to jurors", () => {
+test("fee breakdown of a p2-alpha-1 deployment: INVALID sends the creator share to jurors", () => {
   const f = foldProtocolEvents(
     withFees(() => [
       ...proposed("0"),
@@ -688,7 +866,7 @@ test("fee breakdown recomputes FeesDistributed: INVALID sends the creator share 
       res("TimeoutFinalized", { id: "1", returnedBond: "0", forfeitedBonds: "0" }),
       event("MarketFinalized", { marketId: "1", outcome: "2" }),
     ]),
-    alpha,
+    { ...alpha, resolutionRules: "p2-alpha-1" },
   ).fees.get("1")!;
   assert.equal(f.creator, "0");
   assert.equal(f.resolution, "0");
