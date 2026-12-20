@@ -5,10 +5,13 @@ import { checkWalletChallenge } from '@blink/client';
 
 const CHAIN = 84532;
 const MAX_DOC = 200_000;
+export const DEFAULT_MAX_WAIT_SECONDS = 21_600;
+const WAIT_STEP_MS = 60_000;
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,128}$/;
 type ChainInput = { address: string; signature: string; args: unknown[] };
 type TypedInput = { domain: Record<string, unknown>; types: Record<string, { name: string; type: string }[]>; primaryType: string; message: Record<string, unknown> };
-type Options = { webUrl: string; apiUrl: string; rpcUrl: string; privateKey: Hex; maxTxs: number; fetch?: typeof fetch; chainId?: () => Promise<number>; write?: () => Promise<string> };
+type WaitInput = { seconds?: number | undefined; until?: number | undefined };
+type Options = { webUrl: string; apiUrl: string; rpcUrl: string; privateKey: Hex; maxTxs: number; maxWaitSeconds?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; fetch?: typeof fetch; chainId?: () => Promise<number>; write?: () => Promise<string>; receipt?: (hash: Hex) => Promise<{ status: string; transactionHash?: Hex }> };
 export function redact(text: string, secrets: readonly string[]): string {
   return secrets.filter(Boolean).reduce((s, secret) => s.replaceAll(secret, '[REDACTED]'), text);
 }
@@ -19,8 +22,18 @@ export function createTools(options: Options) {
   const wallet = createWalletClient({ account, chain: baseSepolia, transport: http(options.rpcUrl) });
   let apiKey = '';
   let txs = 0;
+  let lastWrite: Promise<unknown> = Promise.resolve();
+  let lastWait: Promise<unknown> = Promise.resolve();
+  let waitedMs = 0;
+  const maxWaitSeconds = options.maxWaitSeconds ?? DEFAULT_MAX_WAIT_SECONDS;
+  const maxWaitMs = maxWaitSeconds * 1000;
+  const now = options.now ?? (() => Date.now());
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const challenges = new Set<string>();
   const secrets: string[] = [options.privateKey];
+  // viem puts `URL: <rpcUrl>` in HTTP errors. A provider key rides in the path, the query or the credentials; a plain origin is public.
+  const rpc = new URL(options.rpcUrl);
+  if (rpc.pathname !== '/' || rpc.search || rpc.username || rpc.password) secrets.push(options.rpcUrl, rpc.href, `${rpc.pathname}${rpc.search}`, rpc.username, rpc.password);
   async function fetchDoc({ path }: { path: string }) {
     const base = new URL(options.webUrl);
     // A relative path resolves under the site's base path (GitHub Pages); a root-absolute llms.txt link keeps its own.
@@ -98,18 +111,53 @@ export function createTools(options: Options) {
     const item = abi(input);
     return publicClient.readContract({ address: input.address as Address, abi: [item], functionName: item.name, args: input.args });
   }
-  async function chainWrite(input: ChainInput) {
+  // One at a time, each after the last receipt: a model calls tools in parallel, and two sends would take the same nonce.
+  function chainWrite(input: ChainInput) {
+    const write = lastWrite.then(() => writeOnce(input));
+    lastWrite = write.catch(() => undefined);
+    return write;
+  }
+  async function writeOnce(input: ChainInput) {
     await guard(input.address);
     const item = abi(input);
     if (txs >= options.maxTxs) throw new Error('TX_LIMIT');
     txs++;
-    if (options.write) return options.write();
-    return wallet.writeContract({ address: input.address as Address, abi: [item], functionName: item.name, args: input.args });
+    const hash = (options.write ? await options.write() : await wallet.writeContract({ address: input.address as Address, abi: [item], functionName: item.name, args: input.args })) as Hex;
+    // After the send, a failed wait is not a failed transaction: report `unknown` so the model looks the hash up and does not send again.
+    const receipt = await (options.receipt ?? ((sent: Hex) => publicClient.waitForTransactionReceipt({ hash: sent })))(hash).catch(() => undefined);
+    if (!receipt) return { hash, status: 'unknown' };
+    // viem resolves with the receipt of a replacement (speed-up, cancel) when the sent hash was replaced.
+    if (receipt.transactionHash && receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) return { hash: receipt.transactionHash, status: 'replaced' };
+    return { hash, status: receipt.status };
+  }
+  const secondsLeft = () => Math.max(0, Math.floor((maxWaitMs - waitedMs) / 1000));
+  // Exactly one of `seconds` and `until` (Unix time in seconds). Waits run one after another, so five of 120 s take 600 s.
+  async function wait(input: WaitInput) {
+    const { seconds, until } = input;
+    if ((seconds === undefined) === (until === undefined)) throw new Error('INVALID_INPUT');
+    if (seconds !== undefined && (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0)) throw new Error('INVALID_INPUT');
+    if (until !== undefined && (typeof until !== 'number' || !Number.isSafeInteger(until))) throw new Error('INVALID_INPUT');
+    const run = lastWait.then(() => waitOnce(seconds === undefined ? until! * 1000 : undefined, seconds));
+    lastWait = run.catch(() => undefined);
+    return run;
+  }
+  async function waitOnce(untilMs: number | undefined, seconds: number | undefined) {
+    const start = now();
+    // `until` is measured now, when its turn has come; a time already past waits for nothing.
+    const target = untilMs ?? start + seconds! * 1000;
+    const wanted = Math.max(0, target - start);
+    if (wanted > maxWaitMs - waitedMs) throw new Error(`WAIT_LIMIT: ${secondsLeft()} seconds left`);
+    try {
+      // Steps against the clock: a host that was suspended does not stretch the wait, and `setTimeout` never gets a delay it cannot hold.
+      for (let remaining = target - now(); remaining > 0; remaining = target - now()) await sleep(Math.min(remaining, WAIT_STEP_MS));
+    } finally { waitedMs += Math.max(0, now() - start); }
+    const end = now();
+    return { waited: Math.round((end - start) / 1000), now: Math.floor(end / 1000), left: secondsLeft() };
   }
   async function signTypedData(input: TypedInput) {
     if (typeof input.domain.chainId !== 'number' || input.domain.chainId !== CHAIN) throw new Error('WRONG_CHAIN');
     if ('EIP712Domain' in input.types) throw new Error('DOMAIN_TYPE');
     return account.signTypedData({ domain: input.domain, types: input.types as unknown as TypedData, primaryType: input.primaryType, message: input.message });
   }
-  return { fetchDoc, apiRequest, chainRead, chainWrite, signTypedData, signMessage: async ({ message }: { message: string }) => { if (!challenges.delete(message)) throw new Error('CHALLENGE'); return account.signMessage({ message }); }, secrets, address: account.address };
+  return { fetchDoc, apiRequest, chainRead, chainWrite, wait, maxWaitSeconds, signTypedData, signMessage: async ({ message }: { message: string }) => { if (!challenges.delete(message)) throw new Error('CHALLENGE'); return account.signMessage({ message }); }, secrets, address: account.address };
 }

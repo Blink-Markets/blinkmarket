@@ -19,7 +19,7 @@ import {
   type RfqStore,
   type SignatureVerifier,
 } from "@blink/ports";
-import { IdentityError, readFreshIndex } from "./identity.js";
+import { IdentityError, invalidRequest, readFreshIndex } from "./identity.js";
 import type { RouteService, ServiceRequest } from "./route-service.js";
 
 export const rfqPaths = [
@@ -94,7 +94,7 @@ export function createRfqService(deps: {
     const taker = await caller(req);
     await requireFreshIndex();
     const body = RfqRequest.safeParse(req.body);
-    if (!body.success) throw new IdentityError(400, "INVALID_REQUEST");
+    if (!body.success) throw invalidRequest({ body });
     const quantity = BigInt(body.data.quantity);
     if (quantity < 1n || quantity > BigInt(deps.deployment.maxFillShares))
       throw refuse(400, "INVALID_REQUEST", {
@@ -238,7 +238,7 @@ export function createRfqService(deps: {
     const maker = await caller(req);
     await requireFreshIndex();
     const body = SignedQuote.safeParse(req.body);
-    if (!body.success) throw new IdentityError(400, "INVALID_REQUEST");
+    if (!body.success) throw invalidRequest({ body });
     const { quote, signature } = body.data;
     const rfq = await deps.store.get(req.params.id!);
     if (!rfq) throw new IdentityError(404, "NOT_FOUND");

@@ -181,7 +181,16 @@ export function createBlinkClient(
     verifyWallet: (input: unknown) =>
       call("POST", "/v1/auth/wallet-verifications", { body: input }),
     // --- config and protocol reads (public) ---
-    getConfig: async () => ConfigResponse.parse(json(await send("/v1/config"))),
+    getConfig: async () => {
+      // An API not yet redeployed still sends the retired `tradingEnabled` and `deployment: null`.
+      // Drop only those two, so both answers parse to one shape; anything else is checked as before.
+      const answer = json(await send("/v1/config"));
+      if (typeof answer !== "object" || answer === null || Array.isArray(answer))
+        return ConfigResponse.parse(answer);
+      const { tradingEnabled: _retired, ...rest } = answer as Record<string, unknown>;
+      if (rest.deployment === null) delete rest.deployment;
+      return ConfigResponse.parse(rest);
+    },
     /** The current generation's manifest and the index health it was read at. */
     getDeployment: () => call("GET", "/v1/deployment"),
     listMarkets: (query: After & { state?: MarketStateName } = {}) =>

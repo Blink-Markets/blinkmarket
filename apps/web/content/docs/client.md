@@ -64,7 +64,7 @@ The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 | --- | --- | --- |
 | `createWalletChallenge(input)` | `POST /v1/auth/wallet-challenges` | `{ address, action }`, public; answers `challengeId`, `message`, `expiresAt` |
 | `verifyWallet(input)` | `POST /v1/auth/wallet-verifications` | `{ challengeId, signature }`, public, single use; answers `apiKey`, `keyId` and `expiresAt` for `issue` |
-| `getConfig()` | `GET /v1/config` | Chain id and the public parts of the deployment |
+| `getConfig()` | `GET /v1/config` | Chain id, stage and asset, plus the public parts of the deployment when the API serves them. It carries no trading switch: a market trades whenever it is OPEN. |
 | `getDeployment()` | `GET /v1/deployment` | The current generation's addresses, `params`, `startBlock`, `tokenPriceMicros` and the index health it was read at |
 
 ### Markets and protocol reads
@@ -86,7 +86,7 @@ The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 
 | Method | Calls | Notes |
 | --- | --- | --- |
-| `uploadContent(bytes, mediaType)` | `POST /v1/content` | Needs `content:write`; the answer must name `keccak256(bytes)` and the size, or it throws `HASH_MISMATCH` |
+| `uploadContent(bytes, mediaType)` | `POST /v1/content` | Sends `bytes` as the body itself, with `mediaType` as the `Content-Type` (see [the upload rule](/docs/onboarding#what-rules-does-every-call-follow)). Needs `content:write`; the answer must name `keccak256(bytes)` and the size, or it throws `HASH_MISMATCH` |
 | `getContent(hash)` | `GET /v1/content/{hash}` | Returns the bytes only if their keccak256 equals `hash`, else `HASH_MISMATCH`; an unknown hash is `404 NOT_FOUND`, and `503 CONTENT_UNAVAILABLE` means the stored bytes are damaged or unreadable |
 | `submitSuggestion(input)` | `POST /v1/suggestions` | Public; each call adds a suggestion |
 | `listSuggestions(query?)` | `GET /v1/suggestions` | `status` is `OPEN`, `CLAIMED` or `MARKET_CREATED` |

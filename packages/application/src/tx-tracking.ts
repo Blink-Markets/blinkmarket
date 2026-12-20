@@ -8,7 +8,7 @@ import type {
   TxTrackingStore,
   TxReceiptReader,
 } from "@blink/ports";
-import { IdentityError, readFreshIndex } from "./identity.js";
+import { IdentityError, invalidRequest, readFreshIndex } from "./identity.js";
 import type { RouteService } from "./route-service.js";
 const same = (a: string | null | undefined, b: string | null | undefined) =>
   typeof a === "string" &&
@@ -125,7 +125,7 @@ export function createTxTrackingService(deps: {
     async handle(req) {
       const principal = await deps.identity.authenticate(req.authorization);
       const body = hintBody.safeParse(req.body);
-      if (!body.success) throw new IdentityError(400, "INVALID_REQUEST");
+      if (!body.success) throw invalidRequest({ body });
       if (!principal.address) throw new IdentityError(403, "NOT_REGISTERED");
       await readFreshIndex(deps.reader, async () => undefined);
       const row = await deps.store.track({

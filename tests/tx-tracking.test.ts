@@ -153,6 +153,7 @@ test("transaction hints need a key and a wallet, replay by hash, and cannot set 
       {},
     ])
       assert.equal((await t.post(bad)).statusCode, 400, JSON.stringify(bad));
+    assert.equal((await t.post({})).json().details.issues[0].path, "body.txHash");
     const row = await t.get();
     assert.equal(row.status, "UNKNOWN");
     assert.equal(row.rejectReason, null);
