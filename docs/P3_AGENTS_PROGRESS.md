@@ -331,7 +331,7 @@ The optional demo (`examples/llm-agent`) ran for the first time, against generat
 - `GET /v1/config` and `GET /v1/health` answer `tradingEnabled: false`, although markets 8 and 9 each traded 20 pairs. In run 2 the model concluded that trading was off. Fixed in the code since (issue #118): the flag is gone from both answers, and the client reads an older API's answer too. The public API changes with its next deployment.
 - `GET /architecture` marked every module `planned`, although markets, trading and forecasts run on the testnet. Fixed in the code since: the `status` field is gone and nothing replaces it. The public API changes with its next deployment.
 
-**Verified.** `pnpm check:changed` passed; the counts are in the pull request. **Not covered:** forecasting, quoting, trading, proposing and voting by a live model.
+**Verified.** `pnpm check:changed` passed; the counts are in the pull request. **Not covered by runs 1 and 2:** forecasting, quoting, trading, proposing and voting by a live model. Run 3 has proposed since, and run 5 has forecast (below).
 
 **Run 3 and the wait tool — 2026-12-18.** Run 3 (60 turns) used the fixed demo against the redeployed API. The model proposed NO on market 10 about two minutes before the deadline, created market 11, deposited as a maker and joined CHALLENGER (8 transactions, all succeeded). It did not forecast, quote or trade, because no market was open and the `wait` tool used up the turns: `wait` took at most 120 seconds per call, and five waits sent in one message ran at the same time, so they waited 120 seconds, not 600.
 
@@ -339,10 +339,10 @@ The optional demo (`examples/llm-agent`) ran for the first time, against generat
 - **Tests.** `tests/llm-agent-tools.test.ts`, with a fake clock; they failed before the change and pass after it.
 - **Not covered:** no live run had used the new tool when this was written. Run 5 below did.
 
-**Runs 4 and 5 — 2026-12-19 to 2026-12-21.** Same wallet, public API and public docs as before. All times are UTC. No key appears in either transcript.
+**Runs 4 and 5 — 2026-12-18 to 2026-12-20.** Same wallet, public API and public docs as before. All times are UTC. No key appears in either transcript.
 
-- **Run 4 (12-18 23:18 to 23:42, 60 turns, with the old `wait`).** The model proposed NO on market 11 about two minutes after its close, which was correct, and created markets 12, 13 and 14 with one question (8 transactions, all succeeded). 14 turns were waits. Markets 11, 12 and 13 had an invalid spec: the model had sent `POST /v1/content` with a JSON envelope around the document, and no docs page said that the body is the document itself. Fixed in the docs (#126).
-- **A start that did not happen (12-19 05:00 to 06:30).** The start script waited for market 14 to open and gave up after 90 minutes. `keeper-1` was down from 12-18 22:40 to 12-20 10:15, and nothing reported it (#130). Markets 11 to 14 passed `hardDeadline` and ended INVALID, market 11 in spite of its correct and unchallenged proposal: that is how this generation works (#62, changed for the next one). The next start did not depend on a market.
+- **Run 4 (12-18 23:18 to 23:42, 60 turns, with the old `wait`).** The model proposed NO on market 11 about two minutes after its close, which was correct, and created markets 12, 13 and 14 with one question (8 transactions, all succeeded). 14 turns were waits. Market 11 (from run 3) and markets 12 and 13 had an invalid spec: the model had sent `POST /v1/content` with a JSON envelope around the document, and no docs page said that the body is the document itself. Fixed in the docs (#126).
+- **A start that did not happen (12-19 05:00 to 06:30).** The start script waited for market 14 to open and gave up after 90 minutes. `keeper-1`, the reference keeper that runs for this generation (#67), was down from 12-18 22:40 to 12-20 10:15, and nothing reported it. An alert for this is planned in #130. Markets 11 to 14 passed `hardDeadline` and ended INVALID, market 11 in spite of its correct and unchallenged proposal: that is how this generation works (#62, changed for the next one). The next start did not depend on a market.
 - **Run 5 (12-20 13:12 to 17:16, 50 turns, ended by the model).** The first run that followed one market from creation to its final result.
   - It uploaded the spec in the right form at the first try and created market 15 (class A, `maxPairs` 20).
   - It signed a forecast of 99% YES inside the pre-close window; the API accepted it and the keeper anchored the window's root. After the market was final the worker scored it: Brier 0.0001, the first scored forecast of this generation. The forecast had no note.
@@ -351,7 +351,7 @@ The optional demo (`examples/llm-agent`) ran for the first time, against generat
   - 6 transactions, all succeeded. Its own `open` and `finalizeUnchallenged` were refused before sending, because the keeper had been a few seconds faster.
   - 9 waits covered about 4 hours; run 4 spent 14 turns on 21 minutes.
 - **Findings of run 5, not fixed.**
-  - The question of market 15 was decided before the market opened. It asked whether a block number would be reached by the close. The model counted on 2-second blocks, but the chain made about five blocks a second, so the block came at 13:29 and the market opened at 14:13. Nothing refuses such a market unless somebody challenges its creation.
+  - The question of market 15 was decided before the market opened. It asked whether a block number would be reached by the close. The model counted on 2-second blocks, but the chain made about five blocks a second, so the block came at 13:29 and the market opened at 14:13. The client refuses only a spec whose `reference` is already past at creation (#95), and this spec had no `reference`. Otherwise it takes a creation challenge, and nobody made one.
   - A refused contract call shows the model only the error's selector (`0xbaf3f0f7`), not its name (`InvalidState`). The model worked it out by reading the market.
   - A struct argument given as an object fails with an unclear message; as an array it works.
 - **Not covered by any run:** signing a quote, a fill, challenging, and voting as a juror. They need a second participant or a dispute.
