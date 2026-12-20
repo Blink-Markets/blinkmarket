@@ -1003,6 +1003,81 @@ test("juror unstake and rewards", () => {
   );
 });
 
+// The next generation's RewardNotified carries the stream the contract holds after the top-up
+// (BlinkJurors.rewardRate, scaled by 1e18, and periodFinish); the fold copies it. The numbers are the
+// contract's for one 100-token juror and the 604.8 bUSD reward of the Foundry reward-stream tests.
+describe("RewardNotified carrying the reward stream", () => {
+  const R = "604800000";
+  const staked = at(1000, jur("Staked", { juror: a(7), amount: (100n * 10n ** 18n).toString() }));
+  const notified = (
+    seconds: number,
+    amount: string,
+    rewardPerToken: string,
+    stream?: { rewardRate: string; periodFinish: string },
+  ) => at(seconds, jur("RewardNotified", { from: a(9), amount, rewardPerToken, ...stream }));
+  const first = notified(1100, R, "0", { rewardRate: "1000000000000000000000", periodFinish: "605900" });
+  // Folds the stream, then a settling top-up of one wei of stake at `settleAt` credits the juror.
+  const folded = (events: ProtocolEvent[], settleAt: number) =>
+    foldProtocolEvents([staked, ...events, at(settleAt, jur("Staked", { juror: a(7), amount: "1" }))], alpha);
+
+  test("a fresh stream", () => {
+    const p = foldProtocolEvents([staked, first], alpha);
+    const pool = p.rewardPool.get("pool")!;
+    assert.equal(pool.rate, "1000000000000000000000");
+    assert.equal(pool.periodFinish, 605900);
+    assert.equal(pool.lastUpdate, 1100);
+    assert.equal(folded([first], 605900).jurors.get(a(7))?.rewardsOwed, "604800000");
+  });
+
+  test("a top-up in a running stream keeps the end and raises the rate", () => {
+    const top = notified(303500, R, "3024000000000000000000000", {
+      rewardRate: "3000000000000000000000",
+      periodFinish: "605900",
+    });
+    const pool = foldProtocolEvents([staked, first, top], alpha).rewardPool.get("pool")!;
+    assert.equal(pool.rate, "3000000000000000000000");
+    assert.equal(pool.periodFinish, 605900);
+    assert.equal(pool.lastUpdate, 303500);
+    // 604.8 + 604.8 bUSD, all of it streamed by the kept end
+    assert.equal(folded([first, top], 605900).jurors.get(a(7))?.rewardsOwed, "1209600000");
+  });
+
+  test("a top-up with less than a day left moves the end to a day out", () => {
+    const top = notified(602300, "24000000", "6012000000000000000000000", {
+      rewardRate: "319444444444444444444",
+      periodFinish: "688700",
+    });
+    const pool = foldProtocolEvents([staked, first, top], alpha).rewardPool.get("pool")!;
+    assert.equal(pool.rate, "319444444444444444444");
+    assert.equal(pool.periodFinish, 688700);
+    // 604.8 + 24 bUSD, less the one micro the contract's floors give up
+    assert.equal(folded([first, top], 688700).jurors.get(a(7))?.rewardsOwed, "628799999");
+  });
+
+  test("a p2-alpha-1 event without the fields still restarts a seven-day stream", () => {
+    const old = (seconds: number, amount: string, rpt: string) => notified(seconds, amount, rpt);
+    const pool = foldProtocolEvents(
+      [staked, old(1100, R, "0"), old(303500, R, "3024000000000000000000000")],
+      alpha,
+    ).rewardPool.get("pool")!;
+    // leftover 302400 s of 1e21 plus the new reward, over a full 604800 s
+    assert.equal(pool.rate, "1500000000000000000000");
+    assert.equal(pool.periodFinish, 303500 + 604_800);
+    assert.equal(folded([old(1100, R, "0"), old(303500, R, "3024000000000000000000000")], 605900).jurors.get(a(7))?.rewardsOwed, "756000000");
+  });
+
+  test("one of the two fields without the other is refused", () => {
+    assert.throws(
+      () => foldProtocolEvents([staked, notified(1100, R, "0", { rewardRate: "1000000000000000000000" } as never)], alpha),
+      /rewardRate and periodFinish/,
+    );
+    assert.throws(
+      () => foldProtocolEvents([staked, notified(1100, R, "0", { periodFinish: "605900" } as never)], alpha),
+      /rewardRate and periodFinish/,
+    );
+  });
+});
+
 // An independent model of BlinkJurors' reward stream for one staker, including the silent settles
 // (a zero-value claimRewards emits no event) that an event-derived fold cannot see.
 function contractRewards(silentAt: number[]) {
