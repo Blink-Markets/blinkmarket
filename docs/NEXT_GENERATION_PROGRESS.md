@@ -122,3 +122,20 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 ### Stage 1 as a whole
 
 All six tasks are implemented and reviewed, in stacked draft pull requests: #112, #113, #114, #115, #121 and #124. The stage's criterion is tested in Foundry and on Anvil: one outcome share at 43% costs exactly 0.43 vault shares, plus the fee of 0.0043. The stage is not complete until the stack has taken `main`, passed its checks again and been merged.
+
+## Stage 2. Stake and bound
+
+Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/2026-12-20-next-generation-stage-2-stake-and-bound.md), merged to `main` in #129.
+
+### Task 1. The contract tests stop leaning on the platform token
+
+**Status.** Implemented, in a draft pull request (#132).
+
+**Scope.** Tests only. The suites read the time from a `Clock` helper (326 calls), name the token a juror stakes `stakeToken`, and fund actors with `fundStake` and `fundCollateral`.
+
+**Verification.** `pnpm test:contracts` 364 passed, as before; both invariant seeds pass; `pnpm test:anvil` 92 passed; `check-changed` passed. With the renames undone, every assertion is the same as before.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Its three Low findings are for Task 4:
+- `Registry.t.sol` still compares `w.token` with the platform token.
+- `_fundIdentity` in `ProtocolAdversarial.t.sol` calls `claimAs`. In that suite the collateral is the hostile token, so the stake must be funded on its own.
+- `Lifecycle.t.sol` creates a governor and delegates platform tokens that it gets from `claimAs`.
