@@ -8,6 +8,7 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 
 - **2026-12-17, the creator's exposure limit.** `creatorExposureMultiple` is 5: a creator's open markets may pay out at most 5 times the creator's stake, times the credit multiplier (stage 1 plan, OQ1).
 - **2026-12-17, pull requests stay drafts.** The user: "可以開始實作。但先維持draft PR，主要是要先等線上issue都處理過" (English gloss: "you can start implementing, but keep the pull requests as drafts for now, mainly to wait until the open issues are dealt with"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified.
+- **2026-12-20, stage 1 is merged.** The contract issues are dealt with, and the user agreed to bring the stage 1 pull requests up to `main` and merge them in order, each after a review and a green `ci-ok`. Later stages stay drafts.
 
 ## Stage 1. Unit of account
 
@@ -25,5 +26,11 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - Rehearsal of Task 3: with the prototype's contract changes and an 18-decimal vault share as collateral, 9 tests fail. Each belongs to an item that Task 3 already lists, and none is an amount this task missed.
 
 **Review.** Approved in the first round, with no Critical, High or Medium finding. Its two Low findings are now in the plan: run the script before the constants are added, and check the juror suite's rounding bounds in Task 3.
+
+**Update to `main` before the merge, 2026-12-20.** The figures above are from 2026-12-17. `main` has since taken #85, #109 and #127, with 58 more tests.
+- The branch merged `main` at `87eb63c`. The amounts in the new and changed tests are in units too, and nothing under `contracts/src` differs from `main`.
+- `pnpm test:contracts`: 387 passed, the same count as `main`. Both invariant seeds, `pnpm typecheck` and `check-changed` passed. Two scripts, one by the controller and one by the reviewer, found no changed value.
+- The rehearsal of Task 3 and its 9 failures were measured before this update.
+- Review of the update: the code is sound, and the reviewer asked for this note.
 
 **For Task 3.** The 9 failures are the three `Faucet.t.sol` tests that read `busd` from the base, the contract wallet's `setUp` (it must deposit into the vault), the two attack-cost rounding tests, `test_feeRoundingConservesPool` (it moves to the 6-decimal suite), the juror dust in `test_normalPath`, and the 6-decimal hostile token.
