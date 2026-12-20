@@ -1054,6 +1054,16 @@ describe("RewardNotified carrying the reward stream", () => {
     assert.equal(folded([first, top], 688700).jurors.get(a(7))?.rewardsOwed, "628799999");
   });
 
+  test("the event's rewardPerToken replaces the simulated accumulator", () => {
+    // The simulation reaches 3024000000000000000000000 at 303500; the event is one wei below it.
+    const top = notified(303500, R, "3023999999999999999999999", {
+      rewardRate: "3000000000000000000000",
+      periodFinish: "605900",
+    });
+    const pool = foldProtocolEvents([staked, first, top], alpha).rewardPool.get("pool")!;
+    assert.equal(pool.rewardPerToken, "3023999999999999999999999");
+  });
+
   test("a p2-alpha-1 event without the fields still restarts a seven-day stream", () => {
     const old = (seconds: number, amount: string, rpt: string) => notified(seconds, amount, rpt);
     const pool = foldProtocolEvents(
