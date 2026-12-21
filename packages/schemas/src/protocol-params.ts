@@ -9,6 +9,8 @@ const u32 = uint(0xffff_ffff);
 const u64 = uint(Number.MAX_SAFE_INTEGER);
 const perClass = z.tuple([u64, u64, u64]);
 const SHARE_DENOMINATOR = 10_000;
+// Upper bound on maxMarketDuration (2^32 seconds), as in BlinkRegistry.
+const MAX_MARKET_DURATION_CAP = 2 ** 32;
 
 // Every field of Solidity `Params` (contracts/src/protocol/BlinkTypes.sol), in declaration order.
 // Times are seconds; uint256 values are decimal strings.
@@ -63,9 +65,16 @@ export const ProtocolParams = z
     phaseInFinalizedMarkets: u32,
     importDiscountBps: u16,
     replayAllowed: z.boolean(),
+    // Absent from the recorded manifest of generation p2-alpha-1, which predates the bound; every new
+    // deployment sets it (the deployer refuses params without it).
+    maxMarketDuration: perClass.optional(),
     // Collateral base units the creator escrows at creation, paid to the call that ends the market. Absent in the
     // p2-alpha-1 manifests, whose contracts have no such field.
     keeperReward: Uint256.optional(),
+    // The fee floor per fill (collateral base units) and the maker's share of the taker rate (bps of feeBps, charged on the
+    // notional). Absent in the p2-alpha-1 manifests: that generation has neither, and readers keep the old rules.
+    minTakerFee: Uint256.optional(),
+    makerFeeShareBps: u16.optional(),
   })
   .superRefine((p, ctx) => {
     const shares =
@@ -87,6 +96,25 @@ export const ProtocolParams = z
         message:
           "creditUnitMicros is the p2-alpha-1 name and has no keeperReward: a current generation names its credit unit creditUnit",
       });
+    // Mirrors BlinkRegistry._validate. Absent only in the recorded p2-alpha-1 manifest.
+    p.maxMarketDuration?.forEach((duration, cls) => {
+      const shortest =
+        p.creationWindow[cls]! +
+        p.firstUseExtraWindow +
+        p.resultChallengeWindow[cls]! +
+        p.maxRounds * (p.commitSeconds + p.revealSeconds + p.appealSeconds) +
+        3;
+      if (duration > MAX_MARKET_DURATION_CAP)
+        ctx.addIssue({
+          code: "custom",
+          message: `maxMarketDuration[${cls}] exceeds ${MAX_MARKET_DURATION_CAP} seconds`,
+        });
+      else if (duration < shortest)
+        ctx.addIssue({
+          code: "custom",
+          message: `maxMarketDuration[${cls}] is below the shortest schedule (${shortest} seconds)`,
+        });
+    });
     p.minResultChallengeWindow.forEach((min, cls) => {
       if (min > p.resultChallengeWindow[cls]!)
         ctx.addIssue({
@@ -152,7 +180,11 @@ const baseSepolia: ProtocolParams = {
   phaseInFinalizedMarkets: 3,
   importDiscountBps: 5000,
   replayAllowed: false,
+  maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
   keeperReward: "100000000000000000",
+  // 0.001 share (O-34).
+  minTakerFee: "1000000000000000",
+  makerFeeShareBps: 2500,
 };
 
 // Same thresholds, stakes, bonds and caps; only the clocks are short so a full arbitration fits in
@@ -197,3 +229,13 @@ export const governorDefaults: GovernorSettings = {
  * because 10^18 does not fit a JSON number.
  */
 export const TEST_TOKEN_PRICE_MICROS = "1000000000000000000";
+
+/**
+ * Which resolution and payout rules a deployment's contracts apply. p2-alpha-1 votes between two
+ * choices and pays half for a share of an INVALID market; the current generation can propose and
+ * vote INVALID and refunds it at cost. Absent means current.
+ */
+export type ResolutionRules = "p2-alpha-1" | "current";
+export type FoldParams = z.infer<typeof ProtocolParams> & {
+  resolutionRules?: ResolutionRules;
+};

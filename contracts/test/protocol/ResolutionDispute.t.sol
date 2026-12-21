@@ -23,7 +23,7 @@ contract DisputeMarkets is BlinkMarkets {
 contract ResolutionDisputeTest is ProtocolBase {
     event RoundRestarted(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound, uint64 snapshotAt);
     event RoundSettled(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound, uint8 choice, uint256 appealEnd);
-    event Appealed(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound, address indexed appellant, uint256 bond);
+    event Appealed(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound, address indexed appellant, uint256 bond, uint8 choice);
     event log_named_uint(string key, uint256 value);
     event DisputeFinalized(uint256 indexed disputeId, uint8 choice);
     event TimeoutFinalized(uint256 indexed id, uint256 returnedBond, uint256 forfeitedBonds);
@@ -96,7 +96,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         if (markets.getMarket(marketId).state == MarketState.PENDING) markets.open(marketId);
         vm.warp(markets.getMarket(marketId).closeAt);
         vm.prank(proposer); resolution.propose(marketId, Outcome.YES, EVIDENCE, "ipfs://evidence");
-        vm.prank(challenger); id = resolution.challengeResult(marketId, EVIDENCE);
+        vm.prank(challenger); id = resolution.challengeResult(marketId, Outcome.NO, EVIDENCE);
     }
 
     function _commit(uint256 id, uint256 round, address who, uint8 choice) internal {
@@ -136,9 +136,9 @@ contract ResolutionDisputeTest is ProtocolBase {
         eq(registry.creditOf(j1, Role.JUROR), 20);
         require(resolution.bountyWinner(marketId) == challenger, "bounty winner");
         vm.warp(token.clock() + 7 days);
-        uint256 busdBefore = shares.balanceOf(j1);
+        uint256 sharesBefore = shares.balanceOf(j1);
         vm.prank(j1); jurors.claimRewards();
-        require(shares.balanceOf(j1) > busdBefore, "streamed reward");
+        require(shares.balanceOf(j1) > sharesBefore, "streamed reward");
         eq(shares.balanceOf(address(resolution)), 0);
     }
 
@@ -245,7 +245,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         // j1 earns the level-1 credit before the appeal, a second ahead of its snapshot; the registry tells the jurors
         vm.prank(address(markets)); registry.reportGain(j1, Role.JUROR, 5 * ONE);
         vm.warp(token.clock() + 1);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         eq(shares.balanceOf(proposer), before - 2 * BOND);
         (IBlinkResolution.Dispute memory d, IBlinkResolution.Round memory r) = resolution.getDispute(id);
         eq(d.appealRound, 1); eq(d.lastBond, 2 * BOND);
@@ -259,12 +259,12 @@ contract ResolutionDisputeTest is ProtocolBase {
 
     function test_maxRoundsStopsAppeals() public {
         uint256 id = _result(); _majority(id, 0);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         _majority(id, 1);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         _majority(id, 2);
         vm.expectRevert(BlinkResolution.NoMoreAppeals.selector);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         vm.warp(token.clock() + 1 hours); resolution.finalizeDispute(id);
         eq(shares.balanceOf(address(resolution)), 0);
     }
@@ -350,7 +350,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         _majority(id, 0); // NO: the challenger side wins round 0
         address appellant = _role("appellant", Role.PROPOSER);
         uint256 appellantBefore = shares.balanceOf(appellant);
-        vm.prank(appellant); resolution.appeal(id);
+        vm.prank(appellant); resolution.appeal(id, uint8(Outcome.YES));
         vm.warp(markets.getMarket(marketId).hardDeadline);
         vm.expectEmit(true, false, false, true);
         emit DisputeFinalized(id, 1);
@@ -427,14 +427,14 @@ contract ResolutionDisputeTest is ProtocolBase {
         _majority(id, 0); // challenger side wins round 0
         address proposerAppellant = _role("proposer appellant", Role.PROPOSER);
         uint256 pAppBefore = shares.balanceOf(proposerAppellant);
-        vm.prank(proposerAppellant); resolution.appeal(id);
+        vm.prank(proposerAppellant); resolution.appeal(id, uint8(Outcome.YES));
         _commit(id, 1, j1, 0); _commit(id, 1, j2, 0); _commit(id, 1, j3, 1);
         vm.warp(token.clock() + 1 hours);
         _reveal(id, j1, 0); _reveal(id, j2, 0); _reveal(id, j3, 1);
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id); // proposer side wins round 1
         address challengerAppellant = _role("challenger appellant", Role.CHALLENGER);
         uint256 cAppBefore = shares.balanceOf(challengerAppellant);
-        vm.prank(challengerAppellant); resolution.appeal(id);
+        vm.prank(challengerAppellant); resolution.appeal(id, uint8(Outcome.NO));
         eq(shares.balanceOf(address(resolution)), 2 * BOND + 2 * BOND + 4 * BOND);
         _timeout();
         _assertFinal(Outcome.YES);
@@ -491,9 +491,12 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.warp(token.clock() + 1 hours); _reveal(id, j1, 0);
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id);
         vm.warp(token.clock() + 1 hours); resolution.finalizeDispute(id);
+        // The rejected challenge gave the market its lost trading time back, so closeAt moved later: wait for it.
+        uint64 closeAt = markets.getMarket(marketId).closeAt;
+        if (block.timestamp < closeAt) vm.warp(closeAt);
         vm.prank(proposer); resolution.propose(marketId, Outcome.YES, EVIDENCE, "ipfs://evidence");
         vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10 * ONE);
-        vm.prank(challenger); uint256 resultId = resolution.challengeResult(marketId, EVIDENCE);
+        vm.prank(challenger); uint256 resultId = resolution.challengeResult(marketId, Outcome.NO, EVIDENCE);
         require(resultId != id, "new dispute");
     }
 
@@ -501,7 +504,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         uint256 id = _result(); _majority(id, 0);
         address appellant = _role("appellant", Role.PROPOSER);
         uint256 before = shares.balanceOf(appellant);
-        vm.prank(appellant); resolution.appeal(id);
+        vm.prank(appellant); resolution.appeal(id, uint8(Outcome.YES));
         vm.expectRevert(BlinkResolution.ConflictedJuror.selector); _commit(id, 1, appellant, 0);
         _timeout();
         eq(shares.balanceOf(appellant), before - 2 * BOND);
@@ -537,7 +540,7 @@ contract ResolutionDisputeTest is ProtocolBase {
     function test_timeoutKeepsTheDecidedResultWhenLaterRoundsOnlyRestarted() public {
         uint256 id = _result();
         _majority(id, 0); // NO
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         vm.warp(token.clock() + 2 hours); resolution.settleRound(id); // nobody commits: restart
         _commit(id, 2, j3, 0);
         vm.warp(token.clock() + 2 hours); resolution.settleRound(id); // never revealed: restart
@@ -577,7 +580,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.warp(token.clock() + 1 hours); _reveal(id, j1, 1);
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id);
         resolution.settleVote(id, 0, j3); // withheld reveal, slashed before the deadline
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         _timeout();
         vm.expectEmit(true, true, true, true);
         emit VoteSettled(id, 0, j3, 0, 0);
@@ -592,7 +595,7 @@ contract ResolutionDisputeTest is ProtocolBase {
 
     function test_appealLevelSlashWaitsForADecisionAndGoesToTheTreasuryWithoutOne() public {
         uint256 id = _result(); _majority(id, 0);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         _commit(id, 1, j1, 0);
         vm.warp(token.clock() + 2 hours); resolution.settleRound(id); // never revealed: restart
         vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.settleVote(id, 1, j1);
@@ -609,7 +612,7 @@ contract ResolutionDisputeTest is ProtocolBase {
 
     function test_appealLevelSlashGoesIntoItsPoolOnceThatLevelDecides() public {
         uint256 id = _result(); _majority(id, 0);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         _commit(id, 1, j1, 0);
         vm.warp(token.clock() + 2 hours); resolution.settleRound(id); // never revealed: restart
         _majority(id, 2);
@@ -643,7 +646,9 @@ contract ResolutionDisputeTest is ProtocolBase {
 
     /// Appeals the decided round, and lets the appeal round restart because nobody votes in it.
     function _stalledAppeal(uint256 id, address appellant) internal {
-        vm.prank(appellant); resolution.appeal(id);
+        (, IBlinkResolution.Round memory decided) = resolution.getDispute(id);
+        // These disputes only see YES/NO (or reject/uphold), so the appellant backs the other one.
+        vm.prank(appellant); resolution.appeal(id, 1 - decided.leadingChoice);
         vm.warp(token.clock() + 2 hours); resolution.settleRound(id);
     }
 
@@ -737,15 +742,13 @@ contract ResolutionDisputeTest is ProtocolBase {
         address appellant = _role("appellant", Role.CHALLENGER);
         uint256 appellantBefore = shares.balanceOf(appellant);
         _stalledAppeal(id, appellant);
-        vm.warp(markets.getMarket(marketId).hardDeadline);
-        vm.expectEmit(true, false, false, true);
-        emit TimeoutFinalized(marketId, 2 * BOND, 0);
-        resolution.finalizeTimeout(marketId);
-        _assertFinal(Outcome.INVALID);
+        _timeout();
+        eq(uint256(markets.getMarket(marketId).state), uint256(MarketState.OPEN));
         eq(shares.balanceOf(appellant), appellantBefore);
         eq(registry.roleStake(appellant, Role.CHALLENGER), 100 * ONE);
         eq(registry.roleStake(challenger, Role.CHALLENGER), 90 * ONE);
-        eq(shares.balanceOf(creator), creatorBefore + BOND * 8000 / 10000 + BOND);
+        // The challenge bond less the jurors' cut; the creation bond stays with the reopened market.
+        eq(shares.balanceOf(creator), creatorBefore + BOND * 8000 / 10000);
         eq(shares.balanceOf(address(resolution)), 0);
         _exitRole(appellant, Role.CHALLENGER);
     }
@@ -758,7 +761,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         _commit(id, 1, j1, 1); _commit(id, 1, j2, 0); _commit(id, 1, j3, 0);
         vm.warp(token.clock() + 1 hours); _reveal(id, j1, 1); _reveal(id, j2, 0);
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id); // NO
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         _commit(id, 2, j1, 0);
         vm.warp(token.clock() + 2 hours); resolution.settleRound(id); // restart
         _commit(id, 3, j2, 0); _commit(id, 3, j3, 0);
@@ -809,7 +812,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         uint256 id = _creation(); uint256 before = shares.balanceOf(challenger);
         _majority(id, 0); // upheld
         uint256 creatorBefore = shares.balanceOf(creator);
-        vm.prank(creator); resolution.appeal(id);
+        vm.prank(creator); resolution.appeal(id, uint8(Outcome.YES));
         _timeout();
         eq(uint256(markets.getMarket(marketId).state), uint256(MarketState.CANCELLED));
         // The appeal bond and the creation bond, each less the jurors' cut, and the challenge bond back.
@@ -823,7 +826,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.finalizeTimeout(marketId);
     }
 
-    function test_timeoutSettlesARejectedCreationChallengeThenEndsInvalid() public {
+    function test_timeoutSettlesARejectedCreationChallengeAndReopensTheMarket() public {
         uint256 creatorBefore = shares.balanceOf(creator); // already holds the creation bond in markets
         uint256 id = _creation(); uint256 challengerBefore = shares.balanceOf(challenger);
         _commit(id, 0, j1, 0);
@@ -831,25 +834,23 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id); // rejected
         address appellant = _role("appellant", Role.CHALLENGER);
         uint256 appellantBefore = shares.balanceOf(appellant);
-        vm.prank(appellant); resolution.appeal(id);
+        vm.prank(appellant); resolution.appeal(id, uint8(1));
         vm.warp(markets.getMarket(marketId).hardDeadline);
         vm.expectEmit(true, false, false, true);
         emit DisputeFinalized(id, 0);
-        vm.expectEmit(true, false, false, true);
-        emit TimeoutFinalized(marketId, 0, 0);
         resolution.finalizeTimeout(marketId);
-        _assertFinal(Outcome.INVALID);
-        // The creator wins the challenge bonds and gets the creation bond back.
-        eq(shares.balanceOf(creator), creatorBefore + 3 * BOND * 8000 / 10000 + BOND);
+        eq(uint256(markets.getMarket(marketId).state), uint256(MarketState.OPEN));
+        // The creator wins the challenge bonds; the creation bond stays with the reopened market.
+        eq(shares.balanceOf(creator), creatorBefore + 3 * BOND * 8000 / 10000);
         eq(shares.balanceOf(challenger), challengerBefore);
         eq(shares.balanceOf(appellant), appellantBefore - 2 * BOND);
         eq(registry.roleStake(challenger, Role.CHALLENGER), 90 * ONE);
         eq(registry.roleStake(appellant, Role.CHALLENGER), 90 * ONE);
-        eq(markets.openPayoutTotal(), 0);
+        require(markets.openPayoutTotal() != 0, "the reopened market keeps its capacity");
         eq(shares.balanceOf(address(resolution)), 0);
         resolution.settleVote(id, 0, j1);
         _noOpenVotes();
-        vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.finalizeTimeout(marketId);
+        vm.expectRevert(BlinkResolution.DeadlineViolation.selector); resolution.finalizeTimeout(marketId);
     }
 
     function test_timeoutReportsTheCappedTreasurySlash() public {
@@ -877,10 +878,10 @@ contract ResolutionDisputeTest is ProtocolBase {
 
         vm.warp(boundary);
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
 
         vm.warp(boundary - 1);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         (, IBlinkResolution.Round memory appealed) = resolution.getDispute(id);
         eq(appealed.revealEnd, deadline - p.appealSeconds - 1);
         // The keeper still has the whole margin to settle the appeal round.
@@ -889,9 +890,9 @@ contract ResolutionDisputeTest is ProtocolBase {
     }
 
     function test_invalidChoiceCannotFinalizeBeforeHardDeadline() public {
-        uint256 id = _result(); _commit(id, 0, j1, 2);
+        uint256 id = _result(); _commit(id, 0, j1, 3);
         vm.warp(token.clock() + 1 hours);
-        vm.expectRevert(bytes4(keccak256("InvalidChoice()"))); _reveal(id, j1, 2);
+        vm.expectRevert(bytes4(keccak256("InvalidChoice()"))); _reveal(id, j1, 3);
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id);
         resolution.settleVote(id, 0, j1);
         eq(jurors.stakeAt(j1, token.clock()), 54e18);
@@ -922,7 +923,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector); resolution.finalizeDispute(id);
         vm.warp(token.clock() + 1 hours);
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         resolution.finalizeDispute(id);
         vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.finalizeDispute(id);
     }
@@ -953,7 +954,7 @@ contract ResolutionDisputeTest is ProtocolBase {
 
     function test_finalRoundAloneAwardsJurorCredit() public {
         uint256 id = _result(); _majority(id, 0);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         _majority(id, 1);
         eq(registry.creditOf(j1, Role.JUROR), 0);
         vm.warp(token.clock() + 1 hours); resolution.finalizeDispute(id);
@@ -969,7 +970,7 @@ contract ResolutionDisputeTest is ProtocolBase {
     function test_appellantWinningBondsAndPrizesSplitProRata() public {
         uint256 id = _result(); _majority(id, 0);
         address appellant = _role("appellant", Role.PROPOSER);
-        vm.prank(appellant); resolution.appeal(id);
+        vm.prank(appellant); resolution.appeal(id, uint8(Outcome.YES));
         _commit(id, 1, j1, 0);
         vm.warp(token.clock() + 1 hours); _reveal(id, j1, 0);
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id);
@@ -991,7 +992,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id);
         address appellant = _role("appellant", Role.CHALLENGER);
         uint256 before = shares.balanceOf(appellant);
-        vm.prank(appellant); resolution.appeal(id);
+        vm.prank(appellant); resolution.appeal(id, uint8(Outcome.NO));
         eq(shares.balanceOf(appellant), before - 2 * BOND);
         _timeout();
         _assertFinal(Outcome.YES);
@@ -1006,9 +1007,9 @@ contract ResolutionDisputeTest is ProtocolBase {
 
     function test_repeatedAppealPosterGetsOneRolePenalty() public {
         uint256 id = _result(); _majority(id, 0);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         _majority(id, 1);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         _majority(id, 2);
         vm.warp(token.clock() + 1 hours); resolution.finalizeDispute(id);
         eq(registry.roleStake(proposer, Role.PROPOSER), 90 * ONE);
@@ -1024,7 +1025,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.warp(token.clock() + 1 hours); resolution.settleRound(id);
         vm.prank(proposer); registry.joinRole(Role.CHALLENGER, 100 * ONE);
         vm.expectRevert(BlinkResolution.SelfChallenge.selector);
-        vm.prank(proposer); resolution.appeal(id);
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.NO));
     }
 
     function test_creatorWithoutProposerAppealsOnCreatorRole() public {
@@ -1035,7 +1036,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         uint256 before = shares.balanceOf(creator);
         vm.expectEmit(true, true, false, true);
         emit BlinkRegistry.RoleLocked(creator, Role.CREATOR, 2);
-        vm.prank(creator); resolution.appeal(id);
+        vm.prank(creator); resolution.appeal(id, uint8(Outcome.YES));
         eq(shares.balanceOf(creator), before - 2 * BOND);
         _majority(id, 1);
         vm.warp(token.clock() + 1 hours); resolution.finalizeDispute(id);
@@ -1050,11 +1051,11 @@ contract ResolutionDisputeTest is ProtocolBase {
         uint256 id = _creation(); _majority(id, 0);
         address entrant = _role("creation-appellant", Role.PROPOSER);
         vm.expectRevert(BlinkResolution.MissingRole.selector);
-        vm.prank(entrant); resolution.appeal(id);
+        vm.prank(entrant); resolution.appeal(id, uint8(0));
         vm.prank(entrant); registry.joinRole(Role.CREATOR, 100 * ONE);
         vm.expectEmit(true, true, false, true);
         emit BlinkRegistry.RoleLocked(entrant, Role.CREATOR, 1);
-        vm.prank(entrant); resolution.appeal(id);
+        vm.prank(entrant); resolution.appeal(id, uint8(0));
         vm.prank(entrant); registry.requestRoleExit(Role.CREATOR);
         _majority(id, 1);
         vm.warp(token.clock() + 1 hours); resolution.finalizeDispute(id);
@@ -1129,8 +1130,8 @@ contract ResolutionDisputeTest is ProtocolBase {
         emit RoundSettled(id, 1, 0, 1, token.clock() + 1 hours);
         resolution.settleRound(id);
         vm.expectEmit(true, true, true, true);
-        emit Appealed(id, 2, 1, proposer, 2 * BOND);
-        vm.prank(proposer); resolution.appeal(id);
+        emit Appealed(id, 2, 1, proposer, 2 * BOND, uint8(Outcome.YES));
+        vm.prank(proposer); resolution.appeal(id, uint8(Outcome.YES));
         vm.warp(token.clock() + 2 hours);
         vm.expectEmit(true, true, false, true);
         emit RoundRestarted(id, 3, 1, uint64(token.clock() - 1));

@@ -23,7 +23,7 @@ test("API bundle runs without workspace packages, tsx or node_modules", async ()
       const app = buildApi();
       assert.equal((await app.inject('/health/live')).statusCode, 200);
       assert.equal((await app.inject('/health/ready')).statusCode, 503);
-      assert.equal((await app.inject('/v1/config')).json().tradingEnabled, false);
+      assert.equal('tradingEnabled' in (await app.inject('/v1/config')).json(), false);
       await app.close();
     `,
       ],

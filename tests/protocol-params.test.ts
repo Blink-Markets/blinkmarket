@@ -12,7 +12,7 @@ import {
 // Copied from contracts/test/protocol/ProtocolBase.sol defaultParams(), in declaration order, with its amounts
 // counted in the 6-decimal bUSD of the deployed generation (the contract suites count in the unit of their collateral).
 // replayAllowed is true there and keeperReward is zero (so most suites keep exact balances); the baseSepolia preset
-// turns the first off. The preset's four amounts (registrationFee, minRoleStake, creditUnit, keeperReward) count
+// turns the first off. The preset's five amounts (registrationFee, minRoleStake, creditUnit, keeperReward, minTakerFee) count
 // in vault shares and have their own test below.
 const protocolBaseDefaults = {
   registrationFee: "10000000",
@@ -61,10 +61,13 @@ const protocolBaseDefaults = {
   phaseInFinalizedMarkets: 3,
   importDiscountBps: 5000,
   replayAllowed: true,
+  maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
   keeperReward: "0",
+  minTakerFee: "1000",
+  makerFeeShareBps: 2500,
 } as const;
 
-const SHARE_AMOUNTS = ["registrationFee", "minRoleStake", "creditUnit", "keeperReward"];
+const SHARE_AMOUNTS = ["registrationFee", "minRoleStake", "creditUnit", "keeperReward", "minTakerFee"];
 
 test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {
   assert.deepEqual(
@@ -178,12 +181,13 @@ test("governor defaults and test token price are fixed", () => {
   assert.equal(TEST_TOKEN_PRICE_MICROS, "1000000000000000000");
 });
 
-test("the four amounts of the next generation are in vault shares in both presets", () => {
+test("the five amounts of the next generation are in vault shares in both presets", () => {
   for (const [name, preset] of Object.entries(presets)) {
     assert.equal(preset.registrationFee, "500000000000000000", name + " registrationFee is 0.5 share");
     assert.equal(preset.minRoleStake, "5000000000000000000", name + " minRoleStake is 5 shares");
     assert.equal(preset.creditUnit, "5000000000000000000", name + " creditUnit is 5 shares");
     assert.equal(preset.keeperReward, "100000000000000000", name + " keeperReward is 0.1 share");
+    assert.equal(preset.minTakerFee, "1000000000000000", name + " minTakerFee is 0.001 share (O-34)");
   }
 });
 
@@ -196,7 +200,51 @@ test("the caps, the exposure limit and the clocks wait for Task 6", () => {
   }
 });
 
-test("keeperReward is optional for a generation that has none", () => {
+test("maxMarketDuration is 30, 60 and 90 days and a new deployment cannot omit it", async () => {
+  const { planProtocolDeployment } = await import("../packages/adapters/src/protocol-deployer.ts");
+  for (const preset of [presets.baseSepolia, presets.alpha])
+    assert.deepEqual(preset.maxMarketDuration, [30 * 86_400, 60 * 86_400, 90 * 86_400]);
+  // The recorded p2-alpha-1 manifest predates the field, so the schema alone tolerates its absence.
+  const { maxMarketDuration: _omitted, ...legacy } = presets.baseSepolia;
+  assert.doesNotThrow(() => ProtocolParams.parse(legacy));
+  const deployer = `0x${"11".repeat(20)}` as const;
+  const treasury = `0x${"22".repeat(20)}` as const;
+  assert.throws(
+    () => planProtocolDeployment({ deployer, nonce: 0, params: legacy, treasury }),
+    /INVALID_PARAMS: maxMarketDuration/,
+  );
+  assert.doesNotThrow(() =>
+    planProtocolDeployment({ deployer, nonce: 0, params: presets.baseSepolia, treasury }),
+  );
+});
+
+// Mirrors BlinkRegistry._validate: a market duration that is zero, shorter than the shortest schedule
+// createMarket accepts, or beyond 2^32 seconds is refused.
+test("maxMarketDuration must be usable: above zero, a schedule fits, and at most 2^32 seconds", () => {
+  const base = presets.baseSepolia;
+  const minimum = (cls: number) =>
+    base.creationWindow[cls]! +
+    base.firstUseExtraWindow +
+    base.resultChallengeWindow[cls]! +
+    base.maxRounds * (base.commitSeconds + base.revealSeconds + base.appealSeconds) +
+    3;
+  const withDuration = (cls: number, value: number) => {
+    const durations: [number, number, number] = [...base.maxMarketDuration!] as [number, number, number];
+    durations[cls] = value;
+    return { ...base, maxMarketDuration: durations };
+  };
+  for (const cls of [0, 1, 2]) {
+    assert.throws(() => ProtocolParams.parse(withDuration(cls, 0)), /maxMarketDuration/);
+    assert.throws(() => ProtocolParams.parse(withDuration(cls, minimum(cls) - 1)), /maxMarketDuration/);
+    assert.doesNotThrow(() => ProtocolParams.parse(withDuration(cls, minimum(cls))));
+    assert.doesNotThrow(() => ProtocolParams.parse(withDuration(cls, 2 ** 32)));
+    assert.throws(() => ProtocolParams.parse(withDuration(cls, 2 ** 32 + 1)), /maxMarketDuration/);
+  }
+});
+
+test("keeperReward is 0.1 share in both presets and optional for a generation that has none", () => {
+  assert.equal(presets.baseSepolia.keeperReward, "100000000000000000");
+  assert.equal(presets.alpha.keeperReward, "100000000000000000");
   const { keeperReward: _omitted, ...p2Alpha1 } = presets.baseSepolia;
   assert.equal(ProtocolParams.parse(p2Alpha1).keeperReward, undefined);
 });
@@ -253,4 +301,15 @@ test("a manifest that names creditUnitMicros has no keeperReward", () => {
   );
   const { keeperReward: _omitted, ...frozen } = withoutUnit;
   assert.equal(ProtocolParams.safeParse({ ...frozen, creditUnitMicros: creditUnit }).success, true);
+});
+
+test("the fee floor and the maker share are in both presets and optional for p2-alpha-1", () => {
+  for (const preset of [presets.baseSepolia, presets.alpha]) {
+    assert.equal(preset.minTakerFee, "1000000000000000");
+    assert.equal(preset.makerFeeShareBps, 2500);
+  }
+  const { keeperReward: _k, minTakerFee: _f, makerFeeShareBps: _m, ...p2Alpha1 } = presets.baseSepolia;
+  const parsed = ProtocolParams.parse(p2Alpha1);
+  assert.equal(parsed.minTakerFee, undefined);
+  assert.equal(parsed.makerFeeShareBps, undefined);
 });

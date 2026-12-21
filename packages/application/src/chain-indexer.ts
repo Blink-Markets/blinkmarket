@@ -7,7 +7,7 @@ import {
   type ProtocolProjection,
   type ProtocolEvent,
 } from "@blink/domain";
-import type { ProtocolParams } from "@blink/schemas";
+import type { FoldParams } from "@blink/schemas";
 import type {
   ChainBlock,
   ChainGateReason,
@@ -83,7 +83,7 @@ const eventKey = (e: ProtocolEvent) =>
   `${e.blockHash}:${e.txHash}:${e.logIndex}`.toLowerCase();
 
 /** The generation Params and the collateral unit of the deployment the fold serves. */
-type FoldRules = { params: ProtocolParams; unit: bigint };
+type FoldRules = { params: FoldParams; unit: bigint };
 
 // A contradiction between events and projection is a gate condition, not a crash.
 function tryFold(

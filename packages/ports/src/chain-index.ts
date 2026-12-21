@@ -1,4 +1,4 @@
-import type { ProtocolParams } from "@blink/schemas";
+import type { FoldParams } from "@blink/schemas";
 import type {
   ProtocolProjection,
   ProtocolEvent,
@@ -105,7 +105,7 @@ export interface ChainIndexStore {
    * What the fold needs from the registered manifest: the generation Params (credit half-life, round
    * clocks, fee shares) and the unit, the base units of one whole collateral token.
    */
-  protocolRules(deploymentId: string): Promise<{ params: ProtocolParams; unit: bigint }>;
+  protocolRules(deploymentId: string): Promise<{ params: FoldParams; unit: bigint }>;
   loadCursor(deploymentId: string): Promise<IndexCursor | null>;
   /** Database business clock (blink.now()). */
   now(): Promise<Date>;
@@ -163,4 +163,9 @@ export interface ChainIndexStore {
   ): Promise<bigint>;
 }
 
-export { hasRole, creditAt, emptyProtocolProjection } from "@blink/domain";
+export {
+  bountyWinnerOf,
+  hasRole,
+  creditAt,
+  emptyProtocolProjection,
+} from "@blink/domain";
