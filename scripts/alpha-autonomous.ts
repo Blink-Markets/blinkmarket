@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import { erc20Abi, keccak256, parseEventLogs, toHex, type Address, type Hex, type LocalAccount } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
-import { agentAbi, BlinkApiError, createBlinkClient } from "../packages/client/src/index.ts";
+import { agentAbi, BlinkApiError, collateralOf, createBlinkClient } from "../packages/client/src/index.ts";
 import { ROLE } from "../packages/client/src/protocol-constants.ts";
 import { assertNoRoleKeys } from "../packages/runtime/src/index.ts";
 import { rebuildChainProjection } from "../packages/application/src/chain-indexer.ts";
@@ -248,7 +248,8 @@ async function main() {
         assert.deepEqual(chainPosition, [0n, 0n], `${trader.name} position remains after redeem`);
         const receipt = (await event("markets", "PositionRedeemed", { marketId: BigInt(ids[key]!), account: trader.account.address }))[0]!;
         const yes = BigInt(receipt.args.yes), no = BigInt(receipt.args.no);
-        assert.equal(payout, outcome === "YES" ? yes * 1_000_000n : outcome === "NO" ? no * 1_000_000n : (yes + no) * 500_000n);
+        const { unit } = collateralOf(deployment);
+        assert.equal(payout, outcome === "YES" ? yes * unit : outcome === "NO" ? no * unit : (yes + no) * (unit / 2n));
       }
       for (const maker of actors.filter((actor) => actor.roles.includes("maker"))) {
         const position = await platform!.anvil.publicClient.readContract({ address: deployment.generation.markets as Address, abi: agentAbi.markets, functionName: "getPosition", args: [BigInt(ids[key]!), maker.account.address] });

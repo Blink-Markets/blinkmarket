@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  decodeFunctionResult,
   encodeAbiParameters,
+  encodeFunctionResult,
   hashTypedData,
   keccak256,
   type Abi,
@@ -18,11 +20,13 @@ import {
   ROLE,
   agentAbi,
   parseMarketSpec,
+  resolutionAbiFor,
   quoteTypedData,
   templateIdFor,
   voteCommitment,
 } from "../packages/client/src/index.ts";
 import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.ts";
+import { protocolAbi } from "../packages/adapters/src/protocol-abi.ts";
 
 // Changing the parser's bytes changes this hash. A parser is part of a template, so the change
 // must ship as a new template (a new file and a new pinned hash), never as an edit of GM_LT_V1.
@@ -97,6 +101,65 @@ test("agentAbi matches the frozen p2-alpha-1 ABIs and the compiled shared artifa
       assert.deepEqual(shape(item), shape(match), `${key}: ${keyOf(item)}`);
     }
   }
+});
+
+test("resolutionAbiFor follows the deployment: frozen for p2-alpha-1, compiled for the current generation", () => {
+  const pinned = (abiHash: string) => ({ contracts: { BlinkResolution: { abiHash } } });
+  for (const [hash, source] of [
+    ["0xababaf21042111812347a572e80b79f8ce8cce01f4905bc93291457382f57f7e", p2Alpha1Abi.resolution as Abi],
+    [`0x${"01".repeat(32)}`, compiled("BlinkResolution")],
+  ] as const) {
+    const generated = new Map(source.map((i) => [keyOf(i), i]));
+    const own = resolutionAbiFor(pinned(hash));
+    assert.equal(new Set(own.map(keyOf)).size, own.length, "no duplicates");
+    for (const item of own) {
+      const match = generated.get(keyOf(item));
+      assert.ok(match, `${keyOf(item)} exists`);
+      assert.deepEqual(shape(item), shape(match), keyOf(item));
+    }
+  }
+});
+
+test("a current-generation getMarket return decodes through agentAbi with every field in place", () => {
+  const market = {
+    creator: "0x00000000000000000000000000000000000000a1",
+    cls: 1,
+    state: 2,
+    finalOutcome: 0,
+    replay: true,
+    creationChallenged: false,
+    feesDistributed: true,
+    templateId: `0x${"11".repeat(32)}`,
+    specHash: `0x${"22".repeat(32)}`,
+    openAt: 1_700_000_001n,
+    closeAt: 1_700_000_002n,
+    proposalDeadline: 1_700_000_003n,
+    hardDeadline: 1_700_000_004n,
+    maxPairs: 5_000n,
+    totalMintedPairs: 1_234n,
+    escrowMicros: 7_654_321n,
+    creationBond: 25_000_000n,
+    createdAt: 1_699_999_999n,
+  };
+  const data = encodeFunctionResult({
+    abi: protocolAbi.markets,
+    functionName: "getMarket",
+    result: market,
+  } as never);
+  // The p2-alpha-1 tuple must be an exact prefix of the current one, so agentAbi still reads
+  // a new-generation market: the one trailing word is ignored.
+  const read = decodeFunctionResult({
+    abi: agentAbi.markets,
+    functionName: "getMarket",
+    data,
+  }) as Record<string, unknown>;
+  const { createdAt: _createdAt, ...expected } = market;
+  for (const [key, value] of Object.entries(expected))
+    assert.equal(
+      typeof value === "string" ? String(read[key]).toLowerCase() : read[key],
+      value,
+      key,
+    );
 });
 
 test("agentAbi lists what the role steps and the agent reads need", () => {

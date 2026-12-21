@@ -33,7 +33,6 @@ export function createOperatorStatusService(deps: {
             ...pause,
             health: health ?? {
               status: "not-ready",
-              tradingEnabled: false,
               reasons: ["SERVICE_NOT_READY"],
             },
           },

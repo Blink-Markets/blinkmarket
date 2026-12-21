@@ -89,7 +89,9 @@ const digestOf = (p: ProtocolProjection) =>
   createHash("sha256").update(JSON.stringify(canonical(p))).digest("hex");
 
 test("a replay of a p2-alpha-1 journal folds to the projection recorded before the unit became an argument", () => {
-  const p = foldProtocolEvents(journal(), presets.baseSepolia, UNIT_6);
+  // A p2-alpha-1 deployment folds with its own resolution rules: INVALID pays half a unit a share.
+  const rules = { ...presets.baseSepolia, resolutionRules: "p2-alpha-1" as const };
+  const p = foldProtocolEvents(journal(), rules, UNIT_6);
   assert.equal(p.markets.size, 3);
   assert.equal(p.fills.size, 6);
   assert.deepEqual([...p.markets.values()].map((m) => [m.finalOutcome, m.escrowMicros, m.feePoolMicros]), [

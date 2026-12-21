@@ -8,6 +8,7 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 
 - **2026-12-17, the creator's exposure limit.** `creatorExposureMultiple` is 5: a creator's open markets may pay out at most 5 times the creator's stake, times the credit multiplier (stage 1 plan, OQ1).
 - **2026-12-17, draft pull requests until the open issues are dealt with.** The user: "這些下一代合約的改動可以先做發draft但不合併，等到issue都處理好再進行接上主線合併" (English gloss: "the next-generation contract changes can be done now and opened as drafts, but not merged; once the issues are all dealt with, connect them to the main line and merge"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified. Each task's branch starts from the branch of the task before it, and its pull request targets that branch, so the diffs stay separate.
+- **2026-12-20, stage 1 is merged.** The contract issues are dealt with, and the user agreed to bring the stage 1 pull requests up to `main` and merge them in order, each after a review and a green `ci-ok`. Later stages stay drafts.
 
 ## Stage 1. Unit of account
 
@@ -15,7 +16,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 1. Contract tests count in units
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Merged in #112 (`e882b6b`).
 
 **Scope.** Every collateral amount in 14 files of `contracts/test/protocol` is a multiple of `ONE` (one whole unit) or `MICRO` (a millionth of it), both defined in `ProtocolBase.sol`. The script of the plan converted 278 literals in 13 files; the rest was converted by hand. `Faucet.t.sol` keeps its real 6-decimal amounts. Nothing under `contracts/src` changed.
 
@@ -25,6 +26,12 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - Rehearsal of Task 3: with the prototype's contract changes and an 18-decimal vault share as collateral, 9 tests fail. Each belongs to an item that Task 3 already lists, and none is an amount this task missed.
 
 **Review.** Approved in the first round, with no Critical, High or Medium finding. Its two Low findings are now in the plan: run the script before the constants are added, and check the juror suite's rounding bounds in Task 3.
+
+**Update to `main` before the merge, 2026-12-20.** The figures above are from 2026-12-17. `main` has since taken #85, #109 and #127, with 58 more tests.
+- The branch merged `main` at `87eb63c`. The amounts in the new and changed tests are in units too, and nothing under `contracts/src` differs from `main`.
+- `pnpm test:contracts`: 387 passed, the same count as `main`. Both invariant seeds, `pnpm typecheck` and `check-changed` passed. Two scripts, one by the controller and one by the reviewer, found no changed value.
+- The rehearsal of Task 3 and its 9 failures were measured before this update.
+- Review of the update: the code is sound, and the reviewer asked for this note.
 
 **For Task 3.** The 9 failures are the three `Faucet.t.sol` tests that read `busd` from the base, the contract wallet's `setUp` (it must deposit into the vault), the two attack-cost rounding tests, `test_feeRoundingConservesPool` (it moves to the 6-decimal suite), the juror dust in `test_normalPath`, and the 6-decimal hostile token.
 
@@ -38,6 +45,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - `pnpm test:contracts` on the branch before it took Task 1: 350 passed, 0 failed, 21 of them new. The suite also passes with 5,000 fuzz runs. The vault's runtime is 4,746 bytes.
 - 17 faults were put into the contract one at a time, and at least one test fails for each.
 - `pnpm alpha:local` was not run locally. CI ran it.
+- After the update to `main` on 2026-12-20: 408 passed, the 387 of Task 1 and the vault's 21. The vault and its suite did not change.
 
 **Review.** Adversarial, two rounds, both approved. The four Low findings of the first round are fixed. In 20,000 fuzz runs the reviewer found no way to profit from the vault or to make another holder lose.
 
@@ -66,6 +74,17 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - Sizes: `BlinkMarkets` 18,633 to 18,691 bytes, `BlinkResolution` 22,973 to 22,932.
 - 13 faults were put into the contracts, 7 by the implementer and 6 by the reviewer, and each makes tests fail.
 - The web, service, PostgreSQL and local-alpha commands were not run locally; CI runs them.
+
+**Update to `main`, 2026-12-20.** The branch took the branch of Task 2, which is up to `main` at `e882b6b`, in one local merge. `main` had since taken #85 (market duration), #109 (credit from fees, the fee floor, the maker fee) and #127 (INVALID proposed, voted on, and refunded at cost). Only the unit changed in their rules.
+- Verified at `7bb13e8`: `pnpm test:contracts` 430 passed; both invariant seeds, `pnpm check:contracts`, `pnpm typecheck`, `pnpm test` and `pnpm test:anvil` passed; `ci-ok` green.
+- Sizes: `BlinkMarkets` 20,525 to 20,588 bytes, `BlinkResolution` 24,019 to 23,978 (598 under the limit). The earlier figures above are from before the update.
+- Seven new tests at 18 decimals cover the fee floor, the maker fee, the credit basis at and below its threshold, and the refund at cost after INVALID. Each fails when its formula is fixed to 6 decimals.
+- Adversarial review of the update: approved, with no Critical, High or Medium finding. It checked every amount formula of `main` and found each unchanged apart from the unit.
+- In `contracts/src` the merge needed two edits: `Params` keeps `main`'s order of new fields (`maxMarketDuration`, `keeperReward`, `minTakerFee`, `makerFeeShareBps`) with `creditUnit` in place of `creditUnitMicros`, and `BlinkMarkets.finalize` compares `creditBasis` with `creditUnit`. The fee floor `minTakerFee`, the maker fee, `creditBasis` and the cost recorded for INVALID use no unit constant: `fillQuote` and `redeem` already took `UNIT`.
+- `minTakerFee` stays a parameter, in collateral base units. The test base sets it to `ONE / 1_000` and `UnitHarness` to a thousandth of its own unit; the presets keep 1,000 until Task 5. This replaces the constant `UNIT / 1_000` that the plan proposed.
+- Changed expectations, each for a rule of `main`: the maker pays 0.25% of the notional, so the maker and fee-pool amounts in `ContractWalletMaker`, `Lifecycle`, `MarketsTrading` and the three Task 3 suites rise by it; a fill pays at least `minTakerFee`; an INVALID market refunds each side its cost, not half a unit a share; credit follows the fees of others. Lifecycle's juror stream is 45,000 micros, so the jurors end at `990 * ONE + 22_950 * MICRO - 1` and `990 * ONE + 22_050 * MICRO - 1`, the same one base unit of rounding each.
+- New at 18 decimals in `VaultCollateral.t.sol`: the fee floor on a small fill and at its crossover with 1%, the maker fee and the balance check that includes it, a market just below and at the `creditBasis` threshold, the basis cap at `maxPayout`, and an INVALID market that refunds each side its exact cost. `SixDecimalCollateral.t.sol` keeps the fee rounding with the floor and the maker fee, and gains a maker fee that rounds down to nothing, which cannot happen at 18 decimals, and the INVALID refund at cost.
+- Still 6-decimal off chain, for Task 4: the reducer's `QuoteFilled` and `PositionRedeemed` checks and its `finalizedCount` (`UNIT` in `protocol-resolution.ts`), `market-read.ts`, the relay's maker-balance check with the maker fee, the client's `takerCostOf`, the verifier's `BUSD_UNIT`, and the reference agents' `UNIT`.
 
 **Review.** Adversarial, one round, approved with no Critical, High or Medium finding. Of its four Low findings, the unit statements in `docs/P1_PROTOCOL_CONTRACTS.md` and the missing list of changed expectations are fixed; the exact juror values are explained above; and the reading of the renamed field goes to Task 4: a helper `creditUnitOf(params)`, and a check that `creditUnitMicros` comes only without `keeperReward`.
 

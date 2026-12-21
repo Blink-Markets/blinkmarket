@@ -16,7 +16,7 @@ async function appealsConsidered(now: number): Promise<number> {
   let asked = 0;
   await proposer({
     account: { address: ADDRESS },
-    deployment: { params: PARAMS, generation: { resolution: "0x" + "56".repeat(20) }, startBlock: "0" },
+    deployment: { params: PARAMS, generation: { resolution: "0x" + "56".repeat(20) }, contracts: {}, startBlock: "0" },
     state: { data: { acted: {} }, save: async () => {} },
     log: () => {},
     client: {

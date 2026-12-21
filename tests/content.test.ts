@@ -130,6 +130,9 @@ test("oversize refused", async () => {
       "text/plain",
     );
     assert.equal(empty.statusCode, 400);
+    assert.deepEqual(empty.json().details.issues, [
+      { path: "body", message: "Expected a non-empty body" },
+    ]);
     assert.equal(await count(f), 1);
   } finally {
     await f.close();

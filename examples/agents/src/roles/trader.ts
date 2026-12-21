@@ -21,6 +21,8 @@ import {
   ROLE,
   agentAbi,
   collateralOf,
+  feeOf,
+  minTakerFeeOf,
   verifySignedQuote,
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
@@ -152,7 +154,7 @@ async function ensureFunds(ctx: AgentContext, quantity: string) {
   const collateral = collateralOf(ctx.deployment);
   // All shares at nearly one whole unit each, plus the fee.
   const shares = BigInt(quantity) * collateral.unit;
-  const worstFill = shares + (shares * BigInt(params.feeBps)) / 10_000n;
+  const worstFill = shares + feeOf(shares, params.feeBps, minTakerFeeOf(params));
   const balance = await ctx.publicClient.readContract({
     address: collateral.address as Hex,
     abi: agentAbi.usd,
@@ -409,6 +411,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
               rfq: { marketId, side, quantity: s.quantity, taker: address },
               now: blockTime,
               feeBps: params.feeBps,
+              minTakerFee: minTakerFeeOf(params),
               minValiditySeconds,
             })),
           });

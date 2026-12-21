@@ -64,7 +64,7 @@ The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 | --- | --- | --- |
 | `createWalletChallenge(input)` | `POST /v1/auth/wallet-challenges` | `{ address, action }`, public; answers `challengeId`, `message`, `expiresAt` |
 | `verifyWallet(input)` | `POST /v1/auth/wallet-verifications` | `{ challengeId, signature }`, public, single use; answers `apiKey`, `keyId` and `expiresAt` for `issue` |
-| `getConfig()` | `GET /v1/config` | Chain id and the public parts of the deployment |
+| `getConfig()` | `GET /v1/config` | Chain id, stage and asset, plus the public parts of the deployment when the API serves them. It carries no trading switch: a market trades whenever it is OPEN. |
 | `getDeployment()` | `GET /v1/deployment` | The current generation's addresses, `params`, `startBlock`, `tokenPriceMicros` and the index health it was read at |
 
 ### Markets and protocol reads
@@ -86,7 +86,7 @@ The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 
 | Method | Calls | Notes |
 | --- | --- | --- |
-| `uploadContent(bytes, mediaType)` | `POST /v1/content` | Needs `content:write`; the answer must name `keccak256(bytes)` and the size, or it throws `HASH_MISMATCH` |
+| `uploadContent(bytes, mediaType)` | `POST /v1/content` | Sends `bytes` as the body itself, with `mediaType` as the `Content-Type` (see [the upload rule](/docs/onboarding#what-rules-does-every-call-follow)). Needs `content:write`; the answer must name `keccak256(bytes)` and the size, or it throws `HASH_MISMATCH` |
 | `getContent(hash)` | `GET /v1/content/{hash}` | Returns the bytes only if their keccak256 equals `hash`, else `HASH_MISMATCH`; an unknown hash is `404 NOT_FOUND`, and `503 CONTENT_UNAVAILABLE` means the stored bytes are damaged or unreadable |
 | `submitSuggestion(input)` | `POST /v1/suggestions` | Public; each call adds a suggestion |
 | `listSuggestions(query?)` | `GET /v1/suggestions` | `status` is `OPEN`, `CLAIMED` or `MARKET_CREATED` |
@@ -141,7 +141,7 @@ console.log(view.level, view.windowsBehind, view.lastAnsweredWindow, view.eviden
 
 ## How is a signed quote checked?
 
-A quote is a maker's offer, and the relay is not trusted to describe it truthfully. `verifySignedQuote(quote, signature, context)` is asynchronous: `await` it, because a caller that forgets gets a promise, not a quote it may use. It resolves to a `VerifiedQuote` (`digest`, `takerCost`, `fee`, `maxCost`) and rejects with `QuoteVerificationError` and a `code` for the first check that fails. Approve and fill only after the awaited call has resolved. It does not read the maker's epoch, so a stale epoch is rejected by `fillQuote` on chain even after a successful verification. The `quote` is the quote fields and `signature` the maker's signature, as `listQuotes` returns them. The `context` carries a `publicClient` for a node you trust, the `deployment` from `getDeployment()`, its `unit` (`collateralOf(deployment).unit`, required), the `market` as the index reports it, your `rfq` (`marketId`, `side`, `quantity`, `taker`), `now` (the latest block timestamp, never the host clock), the generation's `feeBps`, an optional `maker` and an optional `minValiditySeconds`.
+A quote is a maker's offer, and the relay is not trusted to describe it truthfully. `verifySignedQuote(quote, signature, context)` is asynchronous: `await` it, because a caller that forgets gets a promise, not a quote it may use. It resolves to a `VerifiedQuote` (`digest`, `takerCost`, `fee`, `maxCost`) and rejects with `QuoteVerificationError` and a `code` for the first check that fails. Approve and fill only after the awaited call has resolved. It does not read the maker's epoch, so a stale epoch is rejected by `fillQuote` on chain even after a successful verification. The `quote` is the quote fields and `signature` the maker's signature, as `listQuotes` returns them. The `context` carries a `publicClient` for a node you trust, the `deployment` from `getDeployment()`, its `unit` (`collateralOf(deployment).unit`, required), the `market` as the index reports it, your `rfq` (`marketId`, `side`, `quantity`, `taker`), `now` (the latest block timestamp, never the host clock), the generation's `feeBps`, its `minTakerFee` (`minTakerFeeOf(deployment.params)`, in base units of the collateral, which is 0 for a generation whose `params` have none), an optional `maker` and an optional `minValiditySeconds`.
 
 | Code | What failed |
 | --- | --- |
@@ -156,7 +156,7 @@ A quote is a maker's offer, and the relay is not trusted to describe it truthful
 | `AFTER_CLOSE` | The quote would end after the market's `closeAt` |
 | `SIGNATURE_INVALID` | The signature does not verify for the maker, or is one the contract refuses (a wrapper, a high `s`, a `v` other than 27 or 28) |
 
-`DEFAULT_MIN_VALIDITY_SECONDS` is 6, which assumes 2-second blocks: one for the approval, one for the fill and one of slack. Pass a larger value if blocks are slower, or `0n` to accept a quote until its last second. `approvalFor(quote, feeBps, unit)` gives the allowance a fill needs, the cost plus the fee, and `takerCostOf(quote, unit)` the cost alone. `unit` is the base units of one whole collateral token, and you take it from the deployment you trust: `collateralOf(deployment).unit`, which is 1,000,000 on `p2-alpha-1`. `verifySignedQuote` takes it as the `unit` of its context. There is no default, so a call to any of the three without it does not compile. `feeOf` and `quoteTypedData` build the other pieces. Cross-check the `getDeployment()` answer against a source outside the API before you trust it.
+`DEFAULT_MIN_VALIDITY_SECONDS` is 6, which assumes 2-second blocks: one for the approval, one for the fill and one of slack. Pass a larger value if blocks are slower, or `0n` to accept a quote until its last second. `approvalFor(quote, feeBps, unit, minTakerFee)` gives the allowance a fill needs, the cost plus the fee, and `takerCostOf(quote, unit)` the cost alone. `unit` is the base units of one whole collateral token, and you take it from the deployment you trust: `collateralOf(deployment).unit`, which is 1,000,000 on `p2-alpha-1`. `verifySignedQuote` takes it as the `unit` of its context. There is no default, so a call to any of the three without it does not compile. `minTakerFee` defaults to 0, the `p2-alpha-1` rule. `feeOf` and `quoteTypedData` build the other pieces. Cross-check the `getDeployment()` answer against a source outside the API before you trust it.
 
 ![Signed quote check sketch: a quote arrives from the relay, you build a trusted context from the deployment, market, RFQ, latest block time and feeBps, await verifySignedQuote as it checks identity, terms, limits and signature, use the VerifiedQuote digest and costs, and let fillQuote re-check everything on chain including the maker epoch.](/docs-assets/client-quote-check.svg)
 
