@@ -167,6 +167,29 @@ test("transaction hints need a key and a wallet, replay by hash, and cannot set 
   }
 });
 
+test("a fake or zero transaction hash is refused and stores nothing", async () => {
+  const t = await setup();
+  try {
+    await bindWallet(t, t.a.agentId, WALLET);
+    await t.setRole("blink_api");
+    const count = async () =>
+      (await t.db.query<{ n: number }>("SELECT count(*)::int AS n FROM chain.transactions")).rows[0]!.n;
+    for (const txHash of ["0x" + "cd".repeat(32), "0x" + "00".repeat(32)]) {
+      const res = await t.post({ txHash });
+      assert.notEqual(res.statusCode, 202, txHash + " " + res.body);
+      assert.ok(
+        res.statusCode === 400 || res.statusCode === 404,
+        txHash + " " + res.statusCode + " " + res.body,
+      );
+      assert.equal(typeof res.json().code, "string");
+      assert.notEqual(res.json().code, undefined);
+    }
+    assert.equal(await count(), 0);
+  } finally {
+    await t.close();
+  }
+});
+
 test("a transaction hint is refused while the index is stale and stores nothing", async () => {
   const t = await setup();
   try {

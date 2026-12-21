@@ -229,6 +229,72 @@ test("rejects after deadline", async () => {
   }
 });
 
+test("the same Idempotency-Key with a different forecast body is IDEMPOTENCY_CONFLICT", async () => {
+  const { f, window } = await setup();
+  try {
+    const key = "forecast-idempotency-conflict";
+    const firstMessage = f.message(a, window, { probabilityBps: 6100 });
+    const first = await f.app.inject({
+      method: "POST",
+      url: "/v1/markets/1/forecasts",
+      headers: {
+        "idempotency-key": key,
+        authorization: "Bearer " + f.agents.a.apiKey,
+      },
+      payload: f.body(firstMessage, await f.sign(a, firstMessage)),
+    });
+    assert.equal(first.statusCode, 201, first.body);
+    const replay = await f.app.inject({
+      method: "POST",
+      url: "/v1/markets/1/forecasts",
+      headers: {
+        "idempotency-key": key,
+        authorization: "Bearer " + f.agents.a.apiKey,
+      },
+      payload: f.body(firstMessage, await f.sign(a, firstMessage)),
+    });
+    assert.equal(replay.statusCode, 201, replay.body);
+    assert.deepEqual(replay.json(), first.json());
+    const changed = f.message(a, window, { probabilityBps: 6200 });
+    const conflict = await f.app.inject({
+      method: "POST",
+      url: "/v1/markets/1/forecasts",
+      headers: {
+        "idempotency-key": key,
+        authorization: "Bearer " + f.agents.a.apiKey,
+      },
+      payload: f.body(changed, await f.sign(a, changed)),
+    });
+    assert.equal(conflict.statusCode, 409, conflict.body);
+    assert.equal(conflict.json().code, "IDEMPOTENCY_CONFLICT");
+    assert.equal((await f.stored()).submissions, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a signature for another market is refused even after this window already has a submission", async () => {
+  const f = await forecastFixture({ markets: [1, 2] });
+  try {
+    const window1 = await f.addWindow(600, { marketId: 1 });
+    const window2 = await f.addWindow(600, { marketId: 2 });
+    const accepted = await f.submit(f.agents.a, a, window2);
+    assert.equal(accepted.statusCode, 201, accepted.body);
+    const signedForMarket1 = f.message(a, window1);
+    const postedToMarket2 = f.message(a, window2);
+    const res = await f.post(
+      2,
+      f.agents.a,
+      f.body(postedToMarket2, await f.sign(a, signedForMarket1)),
+    );
+    assert.equal(res.statusCode, 400, res.body);
+    assert.equal(res.json().code, "INVALID_FORECAST_SIGNATURE");
+    assert.equal((await f.stored()).submissions, 1);
+  } finally {
+    await f.close();
+  }
+});
+
 test("one per window", async () => {
   const { f, window } = await setup();
   try {

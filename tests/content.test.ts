@@ -418,6 +418,50 @@ test("security headers are on every content response, errors included", async ()
   }
 });
 
+test("application/json uploads that are not JSON are refused", async () => {
+  const f = await offchainFixture();
+  try {
+    const res = await f.upload(f.agents.creator, "{not json");
+    assert.equal(res.statusCode, 400, res.body);
+    assert.equal(res.json().code, "INVALID_REQUEST");
+    assert.equal(await count(f), 0);
+    // The same bytes as text remain a stored document: the media type is the claim.
+    const text = await f.upload(f.agents.creator, "{not json", "text/plain");
+    assert.equal(text.statusCode, 201, text.body);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a market spec wrapped in a content envelope is refused", async () => {
+  const f = await offchainFixture();
+  try {
+    const inner = spec();
+    const envelopes = [
+      { content: JSON.stringify(inner) },
+      { mediaType: "application/json", content: JSON.stringify(inner) },
+      { mediaType: "application/json", content: inner },
+      {
+        hash: "0x" + "11".repeat(32),
+        mediaType: "application/json",
+        content: inner,
+        uri: "https://blink.example/v1/content/" + "0x" + "11".repeat(32),
+      },
+    ];
+    for (const envelope of envelopes) {
+      const res = await f.upload(f.agents.creator, JSON.stringify(envelope));
+      assert.equal(res.statusCode, 400, JSON.stringify(envelope) + " " + res.body);
+      assert.equal(typeof res.json().code, "string");
+    }
+    assert.equal(await count(f), 0);
+    const stored = await f.upload(f.agents.creator, JSON.stringify(inner));
+    assert.equal(stored.statusCode, 201, stored.body);
+    assert.equal(parseMarketSpec(Buffer.from(JSON.stringify(inner))).ok, true);
+  } finally {
+    await f.close();
+  }
+});
+
 test("POST /v1/content accepts a spec with a future reference", async () => {
   const f = await offchainFixture();
   try {
