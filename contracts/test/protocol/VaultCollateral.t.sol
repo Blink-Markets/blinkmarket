@@ -126,6 +126,19 @@ contract VaultCollateralTest is UnitHarness {
         eq(markets.feePool(id), 0.0035e18);
     }
 
+    // The floor is the parameter, not a constant: with 0.007 of a share as Params.minTakerFee, a 1 bp fill of 1 share pays it.
+    function test_theFeeFloorIsTheParameter() public {
+        minTakerFeeOverride = 0.007e18;
+        _setUpOn(_newVault(0, 0), 5 * 1e18);
+        uint256 id = _create(creator, 10);
+        _open(id);
+        uint256 takerBefore = col.balanceOf(taker);
+        _fill(id, taker, 0, 1, 1);
+        eq(takerBefore - col.balanceOf(taker), 0.0001e18 + 0.007e18);
+        eq(markets.feesPaidBy(id, taker), 0.007e18);
+        eq(markets.feePool(id), 0.007e18 + 0.0025e18); // the maker's 0.25% of the notional is in the pool too
+    }
+
     // The floor and the percentage cross at 10% of a share: a thousandth of a share is 1% of 0.1.
     function test_theFeeFloorGivesWayToThePercentageAtTenPercent() public {
         uint256 id = _create(creator, 10);

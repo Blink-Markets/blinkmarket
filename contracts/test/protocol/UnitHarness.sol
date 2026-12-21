@@ -60,6 +60,7 @@ abstract contract UnitHarness is ProtocolBase {
     address internal keeper;
     bytes32 internal templateId;
     uint256 internal serial;
+    uint256 internal minTakerFeeOverride; // when set, the next generation's fee floor in base units
 
     event QuoteFilled(
         uint256 indexed marketId, bytes32 indexed digest, address maker, address indexed taker,
@@ -108,7 +109,7 @@ abstract contract UnitHarness is ProtocolBase {
         p.registrationFee = 10 * unit;
         p.minRoleStake = 100 * unit;
         p.creditUnit = creditUnit;
-        p.minTakerFee = unit / 1_000; // a thousandth of a unit, as in the base
+        p.minTakerFee = minTakerFeeOverride != 0 ? minTakerFeeOverride : unit / 1_000; // a thousandth of a unit, as in the base
         GenerationAddresses memory a = _addresses(collateral, 5 * unit);
         registry = new BlinkRegistry(p, a);
         jurors = new BlinkJurors(a);
