@@ -15,6 +15,7 @@ import {
   type BountyParams,
   manipulationCost,
   takerNet,
+  type InvalidPayout,
   type BountyEvent,
   type BountyView,
   type Observation,
@@ -517,7 +518,7 @@ export interface TradeSpec {
  * follows exactly `shares` (capacity = shares, no depth rule): the cell's depth is the strategy's input, and the depth
  * rule of the reference maker is reported separately (T-2 and T-3 compute it from the Q19 numbers).
  */
-export function trade(spec: TradeSpec, taker: string, outcome: Outcome): { net: bigint; fees: bigint } {
+export function trade(spec: TradeSpec, taker: string, outcome: Outcome, invalidPayout: InvalidPayout = "half"): { net: bigint; fees: bigint } {
   if (spec.shares === 0n) return { net: 0n, fees: 0n };
   const maker = new ReferenceMaker("0x00000000000000000000000000000000000000ee", {
     halfSpreadWad: spec.halfSpreadWad,
@@ -526,7 +527,7 @@ export function trade(spec: TradeSpec, taker: string, outcome: Outcome): { net: 
     capacity: spec.shares,
   });
   const fill = maker.sell({ taker, side: spec.side, shares: spec.shares, baselineWad: spec.baselineWad, certainCostOf: () => 0n });
-  return { net: takerNet(maker.fills, taker, outcome), fees: fill.fee };
+  return { net: takerNet(maker.fills, taker, outcome, invalidPayout), fees: fill.fee };
 }
 
 /** The expected-value weights of the outcomes: q for YES, 1 - q for NO. */

@@ -45,6 +45,7 @@ abstract contract UnitHarness is ProtocolBase {
     MockYieldVault internal shareVault;
 
     uint16 internal feeBps = 100; // set before `_setUpOn`
+    uint16 internal makerShareBps = 2_500; // set before `_setUpOn`
     Params internal p;
     BlinkRegistry internal registry;
     BlinkJurors internal jurors;
@@ -59,6 +60,7 @@ abstract contract UnitHarness is ProtocolBase {
     address internal keeper;
     bytes32 internal templateId;
     uint256 internal serial;
+    uint256 internal minTakerFeeOverride; // when set, the next generation's fee floor in base units
 
     event QuoteFilled(
         uint256 indexed marketId, bytes32 indexed digest, address maker, address indexed taker,
@@ -96,16 +98,18 @@ abstract contract UnitHarness is ProtocolBase {
         a.priceSource = address(source);
     }
 
-    /// @dev A new generation on `collateral`, with the three amounts of `defaultParams()` rescaled to its unit.
+    /// @dev A new generation on `collateral`, with the four amounts of `defaultParams()` rescaled to its unit.
     function _setUpOn(IERC20Metadata collateral, uint256 creditUnit) internal {
         col = collateral;
         unit = 10 ** collateral.decimals();
         given = 0;
         p = defaultParams();
         p.feeBps = feeBps;
+        p.makerFeeShareBps = makerShareBps;
         p.registrationFee = 10 * unit;
         p.minRoleStake = 100 * unit;
         p.creditUnit = creditUnit;
+        p.minTakerFee = minTakerFeeOverride != 0 ? minTakerFeeOverride : unit / 1_000; // a thousandth of a unit, as in the base
         GenerationAddresses memory a = _addresses(collateral, 5 * unit);
         registry = new BlinkRegistry(p, a);
         jurors = new BlinkJurors(a);

@@ -47,8 +47,12 @@ test("each role, from registration to its first action, costs less than 20 share
   assert.equal(pairs, 25n);
   const payout = pairs * WAD;
   const quantity = traderQuantityOf(p) * WAD;
+  // The taker fee is the rate on the cost, but never less than the floor (#109): the larger of the two.
+  const takerFee = bps(quantity, p.feeBps) > BigInt(p.minTakerFee!) ? bps(quantity, p.feeBps) : BigInt(p.minTakerFee!);
+  // The maker pays makerFeeShareBps of the taker rate on the notional of each fill (#109), out of its working balance.
+  const makerFee = (quantity * BigInt(p.feeBps) * BigInt(p.makerFeeShareBps!)) / 100_000_000n;
   const costs: Record<string, bigint> = {
-    trader: fee + stake + quantity + bps(quantity, p.feeBps),
+    trader: fee + stake + quantity + takerFee,
     maker: fee + stake + makerBalanceUnitsOf(p) * WAD,
     creator: fee + stake + bps(payout, p.creationBondBps) + BigInt(p.keeperReward!),
     proposer: fee + stake + bps(payout, p.proposerBondBps),
@@ -58,6 +62,10 @@ test("each role, from registration to its first action, costs less than 20 share
     keeper: fee,
   };
   assert.equal(costs.maker, shares(15n, 50n), "the maker costs 0.5 + 5 + 10 shares");
+  // The working balance of 10 shares covers the cost of a fill at any price and the maker fee on it, ten times over.
+  assert.ok(makerFee > 0n && makerFee * 10n < quantity, "the maker fee is a small part of one fill");
+  assert.ok(quantity + makerFee <= makerBalanceUnitsOf(p) * WAD, "one fill and its maker fee fit the working balance");
+  assert.ok(takerFee >= BigInt(p.minTakerFee!), "the taker fee of one fill is at least the floor");
   for (const [role, cost] of Object.entries(costs)) assert.ok(cost < 20n * WAD, `${role} costs ${cost}`);
   const closest = Object.entries(costs).sort(([, a], [, b]) => (a < b ? 1 : -1))[0]!;
   assert.equal(closest[0], "maker");

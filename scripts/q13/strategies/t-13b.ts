@@ -1,5 +1,8 @@
 // T-13b (spec 8.2): a sponsor that controls the source withholds the result to force INVALID (plan section 3).
 //
+// The description below is that of the registered cells (today's and pinned rules). Cells with ruleSet "next" apply issue #65:
+// INVALID can be proposed and refunds at cost, so there is no trade channel.
+//
 // Nobody can propose a result and INVALID cannot be proposed, so the market times out to INVALID: the sponsor gets all of X back
 // (rule 10) and has had the forecasts for free; the forecasters lose their fees. What withholding saves is the sponsor's net at
 // INVALID less its net at the true outcome y, both read from the ledger of a played bounty (the rain example: A and B in window 1,
@@ -54,6 +57,8 @@ export interface Cell {
   /** The true outcome of the source, which the sponsor holds back. */
   readonly outcome: "YES" | "NO";
   readonly trade?: Trade | undefined;
+  /** "next" redeems INVALID at cost (issue #65 D4); absent, at half a share, as the registered cells were measured. */
+  readonly ruleSet?: "next" | undefined;
   readonly makerSpreadPoints: string;
   readonly tradingFeeRate: string;
 }
@@ -75,7 +80,8 @@ export function* cells(options: { firstAllowances?: readonly string[]; baselines
 
 export function cellId(cell: Cell): string {
   const trade = cell.trade === undefined ? "no-trade" : `trade=${cell.trade.shares}@w${cell.trade.afterWindow}`;
-  return `T-13b/B1=${cell.firstAllowance}/b0=${cell.baselineProbability}/phi=${cell.entryFeeRate}/y=${cell.outcome}/${trade}`;
+  const rules = cell.ruleSet === undefined ? "" : `/rules=${cell.ruleSet}`;
+  return `T-13b/B1=${cell.firstAllowance}/b0=${cell.baselineProbability}/phi=${cell.entryFeeRate}/y=${cell.outcome}/${trade}${rules}`;
 }
 
 const scale = (shares: string, numerator: bigint, denominator: bigint): string => {
@@ -149,6 +155,7 @@ export function run(cell: Cell): StrategyRun {
       { side, shares: sharesWanted, baselineWad: atOutcome.tradeBaselineWad, halfSpreadWad: pointsToWad(cell.makerSpreadPoints), tradingFeeWad: toUnits(cell.tradingFeeRate) },
       taker,
       outcome,
+      cell.ruleSet === "next" ? "cost" : "half",
     );
   // Held to INVALID, either side: the sponsor takes the better of the two, and none if neither pays.
   const yesToInvalid = held("YES", "INVALID");
