@@ -116,8 +116,8 @@ export const feeOf = (takerCost: bigint, feeBps: number, minTakerFee = 0n) => {
 /** What a taker must approve for this quote: the cost plus the fee, never less. */
 export function approvalFor(
   quote: Pick<QuoteFields, "quantity" | "priceBps">,
-  feeBps: number,
   unit: bigint,
+  feeBps: number,
   minTakerFee = 0n,
 ): bigint {
   const takerCost = takerCostOf(quote, unit);
