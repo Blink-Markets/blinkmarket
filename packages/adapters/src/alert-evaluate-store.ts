@@ -28,6 +28,11 @@ export const DEADLINE_FAR_BOUND_SECONDS = {
   B: 5_184_000,
   C: 7_776_000,
 } as const;
+/**
+ * keeper_overdue opens when a keeper transition has been due for more than this
+ * many chain seconds. Constant, with no environment variable. Equality stays quiet.
+ */
+export const KEEPER_OVERDUE_AFTER_SECONDS = 600;
 /** A manifest duration, in whole seconds, or null when it is missing or not a non-negative integer. */
 const nonNegativeInteger = (value: unknown): number | null => {
   if (typeof value !== "string" || !/^[0-9]+$/.test(value)) return null;
@@ -284,6 +289,90 @@ export function postgresAlertEvaluateStore(
         truncated: rows.length > MAX_SUBJECTS_PER_FAMILY,
       };
     },
+    // A keeper transition that has been due for more than 600 chain seconds.
+    // The clock is the chain cursor, not blink.now(). hardDeadline is checked first.
+    // FINAL and CANCELLED stay quiet. Unknown while the cursor is gated or missing.
+    async keeperOverdue(
+      db: Pool,
+      deploymentId: string,
+    ): Promise<FamilyResult | null> {
+      if (!(await cursorReadable(db, deploymentId))) return null;
+      const overdue = KEEPER_OVERDUE_AFTER_SECONDS;
+      const numeric = (expr: string) =>
+        `COALESCE(${expr},'') ~ '^[0-9]+$'`;
+      const { rows } = await db.query<{ id: string; reason: string }>(
+        `SELECT m.key AS id, due.reason
+         FROM protocol.markets m
+         JOIN chain.cursors c ON c.deployment_id=m.deployment_id
+         JOIN LATERAL (
+           SELECT CASE
+             WHEN ${numeric("m.data->>'hardDeadline'")}
+               AND c.block_timestamp::numeric - (m.data->>'hardDeadline')::numeric > ${overdue}
+               THEN 'FINALIZE_TIMEOUT'
+             WHEN m.data->>'state'='PENDING'
+               AND NOT COALESCE((m.data->>'creationChallenged')::boolean, false)
+               AND ${numeric("m.data->>'openAt'")}
+               AND c.block_timestamp::numeric - (m.data->>'openAt')::numeric > ${overdue}
+               THEN 'OPEN'
+             WHEN (
+                 m.data->>'state'='DISPUTED'
+                 OR (m.data->>'state'='PENDING' AND COALESCE((m.data->>'creationChallenged')::boolean, false))
+               )
+               AND EXISTS (
+                 SELECT 1 FROM protocol.disputes d
+                 JOIN protocol.rounds r ON r.deployment_id=d.deployment_id
+                   AND r.data->>'disputeId'=d.key
+                   AND COALESCE(r.data->>'round','')=COALESCE(d.data->>'currentRound','')
+                 WHERE d.deployment_id=m.deployment_id
+                   AND d.data->>'marketId'=m.key
+                   AND NOT COALESCE((d.data->>'settled')::boolean, false)
+                   AND NOT COALESCE((r.data->>'settled')::boolean, false)
+                   AND ${numeric("r.data->>'revealEnd'")}
+                   AND c.block_timestamp::numeric - (r.data->>'revealEnd')::numeric > ${overdue}
+               )
+               THEN 'SETTLE_ROUND'
+             WHEN (
+                 m.data->>'state'='DISPUTED'
+                 OR (m.data->>'state'='PENDING' AND COALESCE((m.data->>'creationChallenged')::boolean, false))
+               )
+               AND EXISTS (
+                 SELECT 1 FROM protocol.disputes d
+                 JOIN protocol.rounds r ON r.deployment_id=d.deployment_id
+                   AND r.data->>'disputeId'=d.key
+                   AND COALESCE(r.data->>'round','')=COALESCE(d.data->>'currentRound','')
+                 WHERE d.deployment_id=m.deployment_id
+                   AND d.data->>'marketId'=m.key
+                   AND NOT COALESCE((d.data->>'settled')::boolean, false)
+                   AND COALESCE((r.data->>'settled')::boolean, false)
+                   AND NOT COALESCE((r.data->>'restarted')::boolean, false)
+                   AND ${numeric("r.data->>'appealEnd'")}
+                   AND c.block_timestamp::numeric - (r.data->>'appealEnd')::numeric > ${overdue}
+               )
+               THEN 'FINALIZE_DISPUTE'
+             WHEN m.data->>'state'='PROPOSED'
+               AND EXISTS (
+                 SELECT 1 FROM protocol.proposals p
+                 WHERE p.deployment_id=m.deployment_id AND p.key=m.key
+                   AND ${numeric("p.data->>'challengeEnd'")}
+                   AND c.block_timestamp::numeric - (p.data->>'challengeEnd')::numeric > ${overdue}
+               )
+               THEN 'FINALIZE_UNCHALLENGED'
+           END AS reason
+         ) due ON due.reason IS NOT NULL
+         WHERE m.deployment_id=$1
+           AND COALESCE(m.data->>'state','') NOT IN ('FINAL','CANCELLED')
+         ORDER BY m.key::numeric LIMIT ${MAX_SUBJECTS_PER_FAMILY + 1}`,
+        [deploymentId],
+      );
+      return {
+        observations: rows.slice(0, MAX_SUBJECTS_PER_FAMILY).map((row) => ({
+          family: "keeper_overdue",
+          subject: "market:" + row.id,
+          reason: row.reason,
+        })),
+        truncated: rows.length > MAX_SUBJECTS_PER_FAMILY,
+      };
+    },
     // Jobs that went DEAD in the last 24 hours (finished_at: set by the queue when it dead-letters
     // a job). A job left DEAD forever must not hold the episode open, so the window decides.
     async jobsDead(db: Pool): Promise<FamilyResult> {
@@ -394,6 +483,9 @@ export function postgresAlertEvaluateStore(
       await attempt("deadline_far", (db) => families.deadlineFar(db, scope));
       await attempt("round_restarted_near_deadline", (db) =>
         families.roundRestartedNearDeadline(db, scope),
+      );
+      await attempt("keeper_overdue", (db) =>
+        families.keeperOverdue(db, scope),
       );
       return result;
     },

@@ -1396,3 +1396,179 @@ test("the RPC probe refuses mainnet with its own code", async () => {
     server.close();
   }
 });
+
+// keeper_overdue uses the chain cursor, not blink.now(). A transition opens only
+// after it has been due for more than 600 seconds. Equality stays quiet.
+const KEEPER_OVERDUE_SECONDS = 600;
+
+async function putKeeperMarket(
+  w: Awaited<ReturnType<typeof world>>,
+  id: number,
+  fields: {
+    state: string;
+    hardDeadline?: number;
+    openAt?: number;
+    creationChallenged?: boolean;
+  },
+) {
+  const hardDeadline = fields.hardDeadline ?? CURSOR_TIMESTAMP + 2_592_000;
+  const openAt = fields.openAt ?? 0;
+  const challenged = fields.creationChallenged ?? false;
+  const patch = `jsonb_build_object('marketId','${id}','state','${fields.state}','hardDeadline',${hardDeadline},'openAt',${openAt},'creationChallenged',${challenged})`;
+  if (id === 1) {
+    await w.sql(
+      `UPDATE protocol.markets SET data=data||${patch} WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+    );
+    return;
+  }
+  await w.sql(
+    `INSERT INTO protocol.markets(deployment_id,key,data,as_of_block_hash)
+     SELECT deployment_id,'${id}',data||${patch},as_of_block_hash
+     FROM protocol.markets WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+  );
+}
+
+async function putProposal(
+  w: Awaited<ReturnType<typeof world>>,
+  marketId: number,
+  challengeEnd: number,
+) {
+  await w.sql(
+    `INSERT INTO protocol.proposals(deployment_id,key,data,as_of_block_hash)
+     SELECT '${DEPLOYMENT}','${marketId}',
+       jsonb_build_object('marketId','${marketId}','challengeEnd',${challengeEnd}),
+       as_of_block_hash
+     FROM protocol.markets WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+  );
+}
+
+async function putDisputeRound(
+  w: Awaited<ReturnType<typeof world>>,
+  marketId: number,
+  round: { settled: boolean; restarted: boolean; revealEnd: number; appealEnd: number },
+) {
+  await w.sql(
+    `INSERT INTO protocol.disputes(deployment_id,key,data,as_of_block_hash)
+     SELECT '${DEPLOYMENT}','${marketId}',
+       jsonb_build_object('disputeId','${marketId}','marketId','${marketId}','settled',false,'currentRound',0),
+       as_of_block_hash
+     FROM protocol.markets WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+  );
+  await w.sql(
+    `INSERT INTO protocol.rounds(deployment_id,key,data,as_of_block_hash)
+     SELECT '${DEPLOYMENT}','${marketId}:0',
+       jsonb_build_object('disputeId','${marketId}','round',0,'settled',${round.settled},'restarted',${round.restarted},'revealEnd',${round.revealEnd},'appealEnd',${round.appealEnd}),
+       as_of_block_hash
+     FROM protocol.markets WHERE deployment_id='${DEPLOYMENT}' AND key='1'`,
+  );
+}
+
+test("keeper_overdue opens each due transition only after more than 600 chain seconds", async () => {
+  const w = await world();
+  try {
+    const T = CURSOR_TIMESTAMP;
+    const quiet = T - KEEPER_OVERDUE_SECONDS;
+    const late = quiet - 1;
+    // Market 1 stays OPEN and on time. The others are one second either side of the threshold.
+    await putKeeperMarket(w, 1, { state: "OPEN", hardDeadline: T + 10_000 });
+    await putKeeperMarket(w, 2, { state: "PENDING", openAt: quiet });
+    await putKeeperMarket(w, 3, { state: "PENDING", openAt: late });
+    await putKeeperMarket(w, 4, { state: "PROPOSED" });
+    await putProposal(w, 4, quiet);
+    await putKeeperMarket(w, 5, { state: "PROPOSED" });
+    await putProposal(w, 5, late);
+    await putKeeperMarket(w, 6, { state: "OPEN", hardDeadline: quiet });
+    await putKeeperMarket(w, 7, { state: "OPEN", hardDeadline: late });
+    await putKeeperMarket(w, 8, { state: "DISPUTED" });
+    await putDisputeRound(w, 8, { settled: false, restarted: false, revealEnd: quiet, appealEnd: T + 10 });
+    await putKeeperMarket(w, 9, { state: "DISPUTED" });
+    await putDisputeRound(w, 9, { settled: false, restarted: false, revealEnd: late, appealEnd: T + 10 });
+    await putKeeperMarket(w, 10, { state: "DISPUTED" });
+    await putDisputeRound(w, 10, { settled: true, restarted: false, revealEnd: late, appealEnd: quiet });
+    await putKeeperMarket(w, 11, { state: "DISPUTED" });
+    await putDisputeRound(w, 11, { settled: true, restarted: false, revealEnd: late, appealEnd: late });
+    await putKeeperMarket(w, 12, { state: "FINAL", hardDeadline: late, openAt: late });
+    await putKeeperMarket(w, 13, { state: "CANCELLED", hardDeadline: late, openAt: late });
+    await w.run();
+    await w.run();
+    const open = await w.alerts("keeper_overdue");
+    assert.deepEqual(
+      open.map((a) => [a.subject, a.reason, a.state, a.family]).sort(),
+      [
+        ["market:11", "FINALIZE_DISPUTE", "OPEN", "keeper_overdue"],
+        ["market:3", "OPEN", "OPEN", "keeper_overdue"],
+        ["market:5", "FINALIZE_UNCHALLENGED", "OPEN", "keeper_overdue"],
+        ["market:7", "FINALIZE_TIMEOUT", "OPEN", "keeper_overdue"],
+        ["market:9", "SETTLE_ROUND", "OPEN", "keeper_overdue"],
+      ],
+    );
+  } finally {
+    await w.close();
+  }
+});
+
+test("keeper_overdue prefers finalizeTimeout and does not open a challenged PENDING market", async () => {
+  const w = await world();
+  try {
+    const T = CURSOR_TIMESTAMP;
+    const late = T - KEEPER_OVERDUE_SECONDS - 1;
+    // Past both openAt and hardDeadline: the keeper times the market out first.
+    await putKeeperMarket(w, 1, {
+      state: "PENDING",
+      openAt: late,
+      hardDeadline: late,
+    });
+    // Challenged PENDING is a dispute, not an open, even when openAt is long past.
+    await putKeeperMarket(w, 2, {
+      state: "PENDING",
+      openAt: late,
+      creationChallenged: true,
+    });
+    await putDisputeRound(w, 2, {
+      settled: false,
+      restarted: false,
+      revealEnd: T + 10,
+      appealEnd: T + 20,
+    });
+    await w.run();
+    await w.run();
+    assert.deepEqual(
+      (await w.alerts("keeper_overdue")).map((a) => [a.subject, a.reason, a.state]),
+      [["market:1", "FINALIZE_TIMEOUT", "OPEN"]],
+    );
+  } finally {
+    await w.close();
+  }
+});
+
+test("keeper_overdue clears when the market moves on, and a gated cursor neither opens nor clears", async () => {
+  const w = await world();
+  try {
+    const late = CURSOR_TIMESTAMP - KEEPER_OVERDUE_SECONDS - 1;
+    await putKeeperMarket(w, 1, { state: "PENDING", openAt: late });
+    await w.run();
+    assert.deepEqual(
+      (await w.alerts("keeper_overdue")).map((a) => [a.subject, a.reason, a.state]),
+      [["market:1", "OPEN", "OPEN"]],
+    );
+    await putKeeperMarket(w, 1, { state: "OPEN", openAt: late });
+    await w.run();
+    assert.deepEqual(states(await w.alerts("keeper_overdue")), ["OPEN", "CLEARED"]);
+
+    await putKeeperMarket(w, 1, { state: "PENDING", openAt: late });
+    await w.run();
+    assert.deepEqual(states(await w.alerts("keeper_overdue")), ["OPEN", "CLEARED", "OPEN"]);
+    await w.sql("UPDATE chain.cursors SET gate_reason='REORG_IN_PROGRESS'");
+    await putKeeperMarket(w, 1, { state: "FINAL", openAt: late });
+    await w.run();
+    await w.run();
+    assert.deepEqual(states(await w.alerts("keeper_overdue")), ["OPEN", "CLEARED", "OPEN"]);
+
+    await w.sql("UPDATE chain.cursors SET gate_reason=NULL");
+    await w.sql("DELETE FROM chain.cursors WHERE deployment_id=$1", [DEPLOYMENT]);
+    await w.run();
+    assert.deepEqual(states(await w.alerts("keeper_overdue")), ["OPEN", "CLEARED", "OPEN"]);
+  } finally {
+    await w.close();
+  }
+});

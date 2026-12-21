@@ -7,6 +7,7 @@ export const ALERT_FAMILIES = [
   "fees_undistributed",
   "deadline_far",
   "round_restarted_near_deadline",
+  "keeper_overdue",
 ] as const;
 export type AlertFamily = (typeof ALERT_FAMILIES)[number];
 /** Conditions with no deployment column (jobs, the RPC) live under this one scope. */
@@ -19,6 +20,7 @@ export const ALERT_SCOPE_FAMILIES = {
     "fees_undistributed",
     "deadline_far",
     "round_restarted_near_deadline",
+    "keeper_overdue",
   ],
 } as const satisfies Record<string, readonly AlertFamily[]>;
 export type AlertState = "OPEN" | "STILL_OPEN" | "CLEARED";
