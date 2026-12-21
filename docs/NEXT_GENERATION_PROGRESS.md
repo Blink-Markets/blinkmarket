@@ -136,6 +136,8 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 **Verification.** `pnpm typecheck` passed; `pnpm test` 2,347 passed; `pnpm test:anvil` 92 passed; `pnpm test:contracts` 364 passed. On Anvil, 4,000 staked tokens leave room for exactly 200 open pairs. The autonomous drill with the PGlite backend passed all five scenarios, also after the gas fix. The PostgreSQL, browser and local-alpha commands were not run locally; CI runs them. The autonomous drill test with PostgreSQL stays pending until a nightly run after the merge.
 
+**Update to `main`, 2026-12-20.** The figures above are from before the update. After it: `pnpm test` 2,441 passed, `pnpm test:anvil` 93, `pnpm test:contracts` 431, and the autonomous drill on the PGlite backend passed. The role-cost test now counts #109's fee floor and maker fee, and the maker is still the highest at 15.5 shares. An agent review of the update approved it, with no Critical, High or Medium finding.
+
 **Review.** One round, approved with no Critical, High or Medium finding. Open Lows, for stage 2, which changes the same code:
 - The role-cost test is arithmetic, not a run on a balance of 20, and prices the proposer's and challenger's bonds at 25 pairs. At 200 pairs they cost 15.5 shares, still under 20.
 - `tests/cdp/cdp-wallet.test.ts` still asks for 100 pairs. It needs credentials, and the creator would clamp the size.
