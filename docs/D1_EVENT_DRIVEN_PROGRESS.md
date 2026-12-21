@@ -257,6 +257,7 @@ All five were fixed and approved on re-review. No Critical, High or Medium findi
 
 Tasks 1 to 6 are implemented. Direction 1 changes no contract and no signed type. The open questions OQ1 to OQ15 were all decided as (a), and the delivery is in [D1_EVENT_DRIVEN_FORECASTING.md](D1_EVENT_DRIVEN_FORECASTING.md).
 - **Nightly drill:** `autonomous.yml` on `main` passed on 2026-12-07 and 2026-12-08, after this delivery. CI for the pushed commit has not been read yet.
+- **Nightly drill, 2026-12-20:** the run failed in the `timeout` scenario, because the redeem check of `scripts/alpha-autonomous.ts` still expected half a unit a share for INVALID after #127 made the contracts refund each position at cost (actual 6800000, expected 5000000). The check now takes the cost from the `QuoteFilled` events. The nightly stays pending until a run after the merge passes.
 - **Not run locally:** `pnpm test:browsers`, `pnpm test:contracts`, `pnpm test:anvil`, `pnpm test:contracts:seeds`, `pnpm alpha:local` and `pnpm test:postgres`. CI runs them for the pushed commit. The new browser tests of Task 5 and the docs pages (`docs.spec.ts`, `routes.spec.ts`) first run in CI.
 - **Not built:** a live data path for the website, freshness on the market list, a platform check of notes, between-window polling, and the event-driven behaviour in the drill's scenarios.
 - **Follow-ups outside direction 1:** none open. The platform fetcher's gaps, the content store's `suggestionId` link and the separate list for intents kept for settlement were closed on 2026-12-15 (#102).
