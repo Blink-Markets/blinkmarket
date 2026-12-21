@@ -281,7 +281,7 @@ Tests, written first:
 2. **A place that still assumes 6 decimals.** Search for `100n`, `1_000_000`, `1000000`, `500_000` and `shared.busd` at the end of Task 5. The vault's price in the local stack is not exactly 1, so code that treats a share as one unit of the asset should fail a test.
 3. **The vault's price can be pushed down or jumped up.** Task 2's fuzz test covers both.
 4. **Tests that pass because they were converted wrongly.** Task 1 is separate for this reason: its amounts are converted while the results must stay identical.
-5. **Conflicts with open pull requests.** #85 and #109 change the same contracts and tests. Neither waits for this plan. Whoever merges second adapts: on top of Task 1, rerun the script of section 8 on the new tests. #109's fee floor is the constant 1,000 and must become `UNIT / 1_000`, also where the client and the reducer repeat it. If #109 merges first, Task 3 makes that change.
+5. **Conflicts with open pull requests.** #85 and #109 change the same contracts and tests. Neither waits for this plan. Whoever merges second adapts: on top of Task 1, rerun the script of section 8 on the new tests. #109's fee floor is the constant 1,000 and must become `UNIT / 1_000`, also where the client and the reducer repeat it. If #109 merges first, Task 3 makes that change. *(2026-12-20: #109 merged the floor as the parameter `minTakerFee`, in base units, so no constant changes. The testnet value of O-34, 0.001 shares, goes into the presets.)*
 
 ## 8. The conversion script for Task 1
 
