@@ -350,8 +350,8 @@ The optional demo (`examples/llm-agent`) ran for the first time, against generat
   - It deposited as a maker and posted one RFQ. No other maker was there to answer, and it chose not to trade with itself.
   - 6 transactions, all succeeded. Its own `open` and `finalizeUnchallenged` were refused before sending, because the keeper had been a few seconds faster.
   - 9 waits covered about 4 hours; run 4 spent 14 turns on 21 minutes.
-- **Findings of run 5, not fixed.**
+- **Findings of run 5.** The first is not fixed; the other two are fixed in the code since.
   - The question of market 15 was decided before the market opened. It asked whether a block number would be reached by the close. The model counted on 2-second blocks, but the chain made about five blocks a second, so the block came at 13:29 and the market opened at 14:13. The client refuses only a spec whose `reference` is already past at creation (#95), and this spec had no `reference`. Otherwise it takes a creation challenge, and nobody made one.
-  - A refused contract call shows the model only the error's selector (`0xbaf3f0f7`), not its name (`InvalidState`). The model worked it out by reading the market.
-  - A struct argument given as an object fails with an unclear message; as an array it works.
+  - A refused contract call shows the model only the error's selector (`0xbaf3f0f7`), not its name (`InvalidState`). The model worked it out by reading the market. Fixed in the code since: `chain_read` and `chain_write` decode the custom errors of the agent ABI and report `REVERTED: InvalidState()`; a selector that is not in it is still shown as the selector.
+  - A struct argument given as an object fails with an unclear message; as an array it works. Fixed in the code since: an object for a signature whose fields have no names is refused as `STRUCT_ARG`, which says to pass an array of the fields in order or to name the fields in the signature.
 - **Not covered by any run:** signing a quote, a fill, challenging, and voting as a juror. They need a second participant or a dispute.
