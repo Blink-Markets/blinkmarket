@@ -156,7 +156,7 @@ A quote is a maker's offer, and the relay is not trusted to describe it truthful
 | `AFTER_CLOSE` | The quote would end after the market's `closeAt` |
 | `SIGNATURE_INVALID` | The signature does not verify for the maker, or is one the contract refuses (a wrapper, a high `s`, a `v` other than 27 or 28) |
 
-`DEFAULT_MIN_VALIDITY_SECONDS` is 6, which assumes 2-second blocks: one for the approval, one for the fill and one of slack. Pass a larger value if blocks are slower, or `0n` to accept a quote until its last second. `approvalFor(quote, feeBps, minTakerFee)` gives the allowance a fill needs, the cost plus the fee. `takerCostOf`, `feeOf` and `quoteTypedData` build the pieces. Cross-check the `getDeployment()` answer against a source outside the API before you trust it.
+`DEFAULT_MIN_VALIDITY_SECONDS` is 6: room for the approval, the fill and some slack, a margin sized for slower blocks than Base Sepolia makes (they are well under a second apart; measure the rate, do not assume it). Pass a larger value if the chain you use is slower, or `0n` to accept a quote until its last second. `approvalFor(quote, feeBps, minTakerFee)` gives the allowance a fill needs, the cost plus the fee. `takerCostOf`, `feeOf` and `quoteTypedData` build the pieces. Cross-check the `getDeployment()` answer against a source outside the API before you trust it.
 
 ![Signed quote check sketch: a quote arrives from the relay, you build a trusted context from the deployment, market, RFQ, latest block time and feeBps, await verifySignedQuote as it checks identity, terms, limits and signature, use the VerifiedQuote digest and costs, and let fillQuote re-check everything on chain including the maker epoch.](/docs-assets/client-quote-check.svg)
 
