@@ -92,12 +92,12 @@ async function fixture(
   await t.setRole("blink_api");
   const reader = fakeProtocolReader({
     accounts: [
-      roleHolder(taker.address, ["TAKER"]),
-      roleHolder(taker2.address, ["TAKER"]),
+      roleHolder(taker.address, ["TRADER"]),
+      roleHolder(taker2.address, ["TRADER"]),
       roleHolder(maker.address, ["MAKER"]),
       roleHolder(proposer.address, ["MAKER"]),
       roleHolder(WALLET_MAKER, ["MAKER"]),
-      roleHolder("0x" + "dd".repeat(20), ["TAKER", "MAKER"]),
+      roleHolder("0x" + "dd".repeat(20), ["TRADER", "MAKER"]),
     ],
     markets: [market()],
     makers: [maker.address, proposer.address, WALLET_MAKER].map((address) => ({
@@ -131,7 +131,7 @@ async function fixture(
         ),
         reader,
         verifier: slowVerifier,
-        deployment: { markets: MARKETS, maxFillShares: 100, unit, ...feeRules },
+        deployment: { markets: MARKETS, maxFillShares: 100, unit, tradeRole: "TRADER", ...feeRules },
         now: () => clock,
       }),
     ],
@@ -297,7 +297,7 @@ test("rfq enforces scope, role and quantity", async () => {
     assert.equal((await f.call("POST", "/v1/rfqs", null, rfqBody())).statusCode, 401);
     const noScope = await f.call("POST", "/v1/rfqs", f.agents.scopeless, rfqBody());
     assert.deepEqual([noScope.statusCode, noScope.json().code], [403, "SCOPE_DENIED"]);
-    // A maker without the TAKER role cannot request.
+    // A maker without the TRADER role cannot request.
     const wrongRole = await f.call("POST", "/v1/rfqs", f.agents.maker, rfqBody());
     assert.deepEqual([wrongRole.statusCode, wrongRole.json().code], [403, "ROLE_REQUIRED"]);
     for (const quantity of ["0", "101", "-1", "1.5"]) {

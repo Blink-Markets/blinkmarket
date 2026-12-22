@@ -1,19 +1,21 @@
-import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge, hasHouseContracts } from "@blink/client";
+import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge, forecastRoleIdOf, hasHouseContracts } from "@blink/client";
 import type { Hex } from "viem";
 import type { AgentContext, RoleName } from "./env.ts";
 import { failureCode } from "./events.ts";
 
-/** The registry role each role name joins. A keeper holds no role: finalizing is permissionless. */
-export const ROLE_ID: Record<RoleName, number | null> = {
+/** The registry role each role name joins, the forecaster's aside. A keeper holds no role: finalizing is permissionless. */
+const ROLE_ID: Record<Exclude<RoleName, "forecaster">, number | null> = {
   creator: ROLE.CREATOR,
   maker: ROLE.MAKER,
-  trader: ROLE.TAKER,
-  forecaster: ROLE.FORECASTER,
+  trader: ROLE.TRADER,
   proposer: ROLE.PROPOSER,
   challenger: ROLE.CHALLENGER,
   juror: ROLE.JUROR,
   keeper: null,
 };
+/** A forecaster joins the trader's role, except on p2-alpha-1, which has one of its own. */
+const roleIdOf = (ctx: AgentContext, name: RoleName) =>
+  name === "forecaster" ? forecastRoleIdOf(ctx.deployment) : ROLE_ID[name];
 
 const KEY_ATTEMPTS = 7;
 const KEY_PAUSE_MS = 1000;
@@ -173,14 +175,15 @@ const jurorStaked = (ctx: AgentContext) =>
 
 /**
  * The collateral onboarding has still to spend, the juror's stake aside: the fee if unregistered, and a stake for
- * every role not yet held (the trader's too, which it joins when it first trades).
+ * every role not yet held (the trader's too, which it joins when it first trades). An agent that forecasts and
+ * trades under one role stakes once.
  */
 async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<bigint> {
   const { params } = ctx.deployment;
   let owed = registered ? 0n : BigInt(params.registrationFee);
-  for (const name of ctx.roles) {
-    const role = ROLE_ID[name];
-    if (role === null || name === "juror" || (registered && (await roleHeld(ctx, role)))) continue;
+  const roles = new Set(ctx.roles.filter((name) => name !== "juror").map((name) => roleIdOf(ctx, name)));
+  for (const role of roles) {
+    if (role === null || (registered && (await roleHeld(ctx, role)))) continue;
     owed += BigInt(params.minRoleStake);
   }
   return owed;
@@ -188,7 +191,7 @@ async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<b
 
 /**
  * The chain steps of `onboard`, each only when it is missing: hold enough collateral, register, join every role
- * except the trader (which joins TAKER when it first trades), and stake a juror (see `stakeJuror`). On a vault
+ * except the trader (which joins its role when it first trades, unless it also forecasts under it), and stake a juror (see `stakeJuror`). On a vault
  * deployment the agent needs only what it has not yet spent, and nothing is sent when it cannot pay for all of
  * it; then any asset it still holds is deposited (see `depositHeld`). A juror that already has stake goes on
  * whatever it cannot pay or deposit: an open vote must still be revealed.
@@ -245,7 +248,7 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
   }
 
   for (const name of ctx.roles) {
-    const role = ROLE_ID[name];
+    const role = roleIdOf(ctx, name);
     if (role === null || name === "trader") continue;
     if (await roleHeld(ctx, role)) continue;
     await send(ctx, "APPROVE_STAKE", {

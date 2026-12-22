@@ -51,13 +51,13 @@ test("test_reorgRevokesRegistrationEligibility", async () => {
       quoteFilled(1),
     ]);
     await indexer.syncOnce();
-    assert.equal(await reader.hasRole(TAKER, "TAKER"), true);
+    assert.equal(await reader.hasRole(TAKER, "TRADER"), true);
     assert.equal((await reader.maker(MAKER)).freeMicros, "96000000");
     chain.rewind(10n);
     chain.mine();
     await indexer.syncOnce();
     await indexer.syncOnce();
-    assert.equal(await reader.hasRole(TAKER, "TAKER"), false);
+    assert.equal(await reader.hasRole(TAKER, "TRADER"), false);
     assert.equal(await reader.account(TAKER), null);
     assert.equal((await reader.maker(MAKER)).freeMicros, "100000000");
     assert.equal((await store.loadProjection("d1")).positions.size, 0);

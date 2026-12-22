@@ -20,6 +20,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
     error NotRegistered();
     error AlreadyRegistered();
     error JurorUsesToken();
+    error RoleRetired();
     error StakeTooLow();
     error InvalidAmount();
     error RoleAlreadyJoined();
@@ -216,6 +217,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
 
     function _requireStakedRole(Role role) private pure {
         if (role == Role.JUROR) revert JurorUsesToken();
+        if (role == Role.RETIRED) revert RoleRetired();
     }
 
     // credit

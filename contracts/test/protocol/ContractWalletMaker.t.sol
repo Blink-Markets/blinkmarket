@@ -46,7 +46,7 @@ contract ContractWalletMakerTest is ProtocolBase {
         vm.prank(owner);
         markets.depositMaker(600 * ONE);
         taker = fundedActor("taker");
-        _join(taker, Role.TAKER);
+        _join(taker, Role.TRADER);
         address creator = fundedActor("creator");
         _join(creator, Role.CREATOR);
         address juror = fundedActor("juror");

@@ -3,6 +3,7 @@ import {
   ForecastSubmission,
   forecastTypedData,
   type ForecastView,
+  type RoleName,
 } from "@blink/schemas";
 import {
   DEFAULT_WINDOW_SCHEDULE,
@@ -91,8 +92,11 @@ export function createForecastService(deps: {
     "health" | "hasRole" | "market" | "proposal" | "anchor"
   >;
   verifier: SignatureVerifier;
-  /** The generation's BlinkMarkets and the shared BlinkAnchor (the EIP-712 verifying contract). */
-  deployment: { markets: string; anchor: string };
+  /**
+   * The generation's BlinkMarkets, the shared BlinkAnchor (the EIP-712 verifying contract) and the role that
+   * forecasts (`participantRolesOf`).
+   */
+  deployment: { markets: string; anchor: string; forecastRole: RoleName };
   /** Where the freshness route reads the forecast notes that answers name. */
   content: Pick<ContentStore, "getUpTo">;
   /** Clock, bounds and a test-only notes-per-deadline option of the freshness reader. */
@@ -180,8 +184,8 @@ export function createForecastService(deps: {
     const look = async () => {
       const now = await store.now();
       const market = await readFreshIndex(reader, async () => {
-        if (!(await reader.hasRole(address, "FORECASTER")))
-          throw refuse(403, "ROLE_REQUIRED", { role: "FORECASTER" });
+        if (!(await reader.hasRole(address, deps.deployment.forecastRole)))
+          throw refuse(403, "ROLE_REQUIRED", { role: deps.deployment.forecastRole });
         return reader.market(marketId);
       });
       if (!market) throw new IdentityError(404, "NOT_FOUND");
@@ -294,10 +298,10 @@ export function createForecastService(deps: {
   // ---- POST /v1/forecasts/:id/withdrawal -------------------------------------------------------
   async function withdraw(req: ServiceRequest) {
     const { principal, address } = await walletOf(req, "forecast:write");
-    // Like every identity-acting write: the index must be fresh and the wallet must still be a FORECASTER.
+    // Like every identity-acting write: the index must be fresh and the wallet must still hold the role that forecasts.
     await readFreshIndex(reader, async () => {
-      if (!(await reader.hasRole(address, "FORECASTER")))
-        throw refuse(403, "ROLE_REQUIRED", { role: "FORECASTER" });
+      if (!(await reader.hasRole(address, deps.deployment.forecastRole)))
+        throw refuse(403, "ROLE_REQUIRED", { role: deps.deployment.forecastRole });
     });
     const result = await store.withdraw(req.params.id!, address, principal.keyId);
     if (result.state === "NOT_FOUND") throw new IdentityError(404, "NOT_FOUND");

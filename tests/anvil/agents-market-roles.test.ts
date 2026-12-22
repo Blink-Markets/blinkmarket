@@ -523,7 +523,7 @@ test("maker quotes only where its model has a view, and trader fills the better 
     assert.equal(fills[0]!.args.taker.toLowerCase(), accounts.taker.address.toLowerCase());
     assert.equal(fills[0]!.args.priceBps, 6300);
 
-    // The trader has TAKER by now. An RFQ on the market where no maker has a view gets no quote.
+    // The trader has its role by now. An RFQ on the market where no maker has a view gets no quote.
     const unwanted = await trader.ctx.client.createRfq({ marketId: ids.gm2, side: "YES", quantity: "1" });
     for (const agent of [makerA, makerB])
       await waitFor("a skip for the RFQ", async () =>

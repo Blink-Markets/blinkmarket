@@ -57,7 +57,7 @@ import {
   startChainIndexer,
 } from "../../packages/application/src/index.ts";
 import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
-import { collateralOf, presets, type VaultDeployment } from "../../packages/schemas/src/index.ts";
+import { collateralOf, participantRolesOf, presets, type VaultDeployment } from "../../packages/schemas/src/index.ts";
 import { deployTestAsset, startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
 import { createTestDatabase } from "../../tests/helpers/database.ts";
 
@@ -634,6 +634,7 @@ async function startPglitePlatform(
             markets: deployment.generation.markets,
             maxFillShares: deployment.params.maxFillShares,
             unit: collateralOf(deployment).unit,
+            tradeRole: participantRolesOf().trade,
             feeBps: deployment.params.feeBps,
             makerFeeShareBps: deployment.params.makerFeeShareBps,
           },
@@ -649,7 +650,7 @@ async function startPglitePlatform(
           identity,
           reader,
           verifier,
-          deployment: { markets: deployment.generation.markets, anchor: deployment.shared.anchor },
+          deployment: { markets: deployment.generation.markets, anchor: deployment.shared.anchor, forecastRole: participantRolesOf().forecast },
           content,
         }),
         createMarketReadService({

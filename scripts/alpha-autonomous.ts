@@ -24,7 +24,7 @@ const mnemonic = "test test test test test test test test test test test junk";
 const readLimit = { capacity: 600, refillPerSecond: 100 };
 const TICK_SECONDS = 2;
 const scenarios = ["normal", "dispute", "creation", "timeout", "suggestion"] as const;
-const roleId: Record<string, number> = { creator: ROLE.CREATOR, maker: ROLE.MAKER, trader: ROLE.TAKER, forecaster: ROLE.FORECASTER, proposer: ROLE.PROPOSER, challenger: ROLE.CHALLENGER, juror: ROLE.JUROR };
+const roleId: Record<string, number> = { creator: ROLE.CREATOR, maker: ROLE.MAKER, trader: ROLE.TRADER, forecaster: ROLE.TRADER, proposer: ROLE.PROPOSER, challenger: ROLE.CHALLENGER, juror: ROLE.JUROR };
 type World = { questions: Record<string, { spec: { title: string; class: "A" | "B" | "C" }; closeInSeconds: number; sources?: Record<string, string> }>; suggestions: Record<string, string>; agents: Record<string, { roles: string[]; beliefs: Record<string, unknown> }>; notes?: string };
 type Actor = { name: string; roles: string[]; account: LocalAccount; child: ChildProcess; tail: string[]; quoteEvents: { rfqId: string; marketId: string }[] };
 let activeSignal: AbortSignal | undefined;
@@ -390,8 +390,8 @@ async function main() {
     for (const actor of actors) for (const role of actor.roles) if (roleId[role] !== undefined) {
       const account = await api.getAccount({ address: actor.account.address });
       const chainCredit: bigint = await platform.anvil.publicClient.readContract({ address: deployment.generation.registry as Address, abi: agentAbi.registry, functionName: "creditOf", args: [actor.account.address, roleId[role]] });
-      const apiRole = (role === "trader" ? "TAKER" : role.toUpperCase()) as keyof typeof account.roles;
-      assert.equal(BigInt(account.roles[apiRole].credit), BigInt(chainCredit), `${actor.name}/${role} credit`);
+      const apiRole = (role === "trader" || role === "forecaster" ? "TRADER" : role.toUpperCase()) as keyof typeof account.roles;
+      assert.equal(BigInt(account.roles[apiRole]!.credit), BigInt(chainCredit), `${actor.name}/${role} credit`);
     }
     // All five reads at one block: the agents are still running.
     const at = await platform.anvil.publicClient.getBlockNumber();

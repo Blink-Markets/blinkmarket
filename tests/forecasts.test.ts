@@ -352,7 +352,21 @@ test("withdrawal keeps the answer but drops it from the root and the consensus",
   }
 });
 
-test("only the submitting key of a current FORECASTER may withdraw", async () => {
+test("p2-alpha-1 asks for FORECASTER and names it, and TRADER does not count there", async () => {
+  const f = await forecastFixture({ forecastRole: "FORECASTER" });
+  try {
+    const w = await f.addWindow(600);
+    const refused = await f.submit(f.agents.a, a, w);
+    assert.equal(refused.statusCode, 403, refused.body);
+    assert.deepEqual([refused.json().code, refused.json().details], ["ROLE_REQUIRED", { role: "FORECASTER" }]);
+    f.reader.set({ accounts: [roleHolder(a.address, ["FORECASTER"])] });
+    assert.equal((await f.submit(f.agents.a, a, w)).statusCode, 201);
+  } finally {
+    await f.close();
+  }
+});
+
+test("only the submitting key of a wallet that holds the role may withdraw", async () => {
   const f = await forecastFixture();
   try {
     const w = await f.addWindow(600);
@@ -374,7 +388,7 @@ test("only the submitting key of a current FORECASTER may withdraw", async () =>
     );
     const other = await withdraw(second);
     assert.equal(other.statusCode, 404, other.body);
-    // The wallet lost its FORECASTER role.
+    // The wallet lost its role.
     f.reader.set({ accounts: [roleHolder(a.address, [])] });
     const lost = await withdraw(f.agents.a);
     assert.equal(lost.statusCode, 403, lost.body);

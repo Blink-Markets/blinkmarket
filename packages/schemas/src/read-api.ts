@@ -85,7 +85,8 @@ export const AccountResponse = z.strictObject({
   registered: z.boolean(),
   /** Unix seconds the credit was decayed to: the request time, or the newest stored credit if later. */
   creditAt: z.number(),
-  roles: z.record(RoleName, AccountRole),
+  /** The roles the deployment has: TAKER and FORECASTER on p2-alpha-1, TRADER after it. */
+  roles: z.partialRecord(RoleName, AccountRole),
   juror: JurorState.nullable(),
   ...Index,
 });

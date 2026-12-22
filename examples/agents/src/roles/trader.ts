@@ -4,7 +4,7 @@
 // the best one leaves the model an edge of at least MIN_EDGE_BPS, approve exactly what it can cost
 // and fill it on chain. A market whose spec cannot be read, or that the model has no view on, is
 // never traded: there is no valuation to hold a price against. The wallet, registration and API key
-// are the runtime's (`onboard`); the TAKER role is joined here, before the first trade.
+// are the runtime's (`onboard`); the role that trades is joined here, before the first trade.
 //
 // The platform only relays RFQs and quotes. It never quotes, signs or fills: this agent verifies a
 // quote itself and sends the fill itself. An agent outside this repository imports the same names
@@ -122,15 +122,15 @@ const consumedNow = (ctx: AgentContext, digest: Hex) =>
     args: [digest],
   });
 
-/** Joins TAKER once; the stake is approved exactly. */
-async function ensureTakerRole(ctx: AgentContext) {
+/** Joins the role that trades once; the stake is approved exactly. */
+async function ensureTraderRole(ctx: AgentContext) {
   const { generation, params } = ctx.deployment;
   const registry = generation.registry as Hex;
   const held = await ctx.publicClient.readContract({
     address: registry,
     abi: agentAbi.registry,
     functionName: "hasRole",
-    args: [ctx.account.address, ROLE.TAKER],
+    args: [ctx.account.address, ROLE.TRADER],
   } as never);
   if (held) return;
   const stake = BigInt(params.minRoleStake);
@@ -140,11 +140,11 @@ async function ensureTakerRole(ctx: AgentContext) {
     functionName: "approve",
     args: [registry, stake],
   });
-  await send(ctx, "JOIN_TAKER", {
+  await send(ctx, "JOIN_TRADER", {
     address: registry,
     abi: agentAbi.registry,
     functionName: "joinRole",
-    args: [ROLE.TAKER, stake],
+    args: [ROLE.TRADER, stake],
   });
   ctx.log("joined_role", { role: "trader" });
 }
@@ -357,7 +357,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     break;
   }
   if (!chosen) return;
-  await ensureTakerRole(ctx);
+  await ensureTraderRole(ctx);
   await ensureFunds(ctx, s.quantity);
   const { market } = await client.getMarket({ marketId: chosen.marketId });
   const marketId = market.marketId;
@@ -378,7 +378,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     try {
       rfq = await client.createRfq({ marketId, side, quantity: s.quantity });
     } catch (error) {
-      // The TAKER role may not be indexed yet: the next tick tries again.
+      // The role may not be indexed yet: the next tick tries again.
       if (isRefusal(error, "ROLE_REQUIRED")) return;
       throw error;
     }

@@ -227,3 +227,19 @@ Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/
 **Review.** One round, approved with no Critical, High or Medium finding. Its two Low findings are fixed.
 
 **What [#64](https://github.com/Blink-Markets/blinkmarket/issues/64), item 8 still needs.** A deployment of the next generation, which needs a go-ahead (`p2-alpha-1` stays exposed until then); the Safe's signature on the manifest and the repeated simulation (stage 8); the website docs (stage 6). Stake bought with faucet USDC is scarce, not sybil-resistant.
+
+## Stage 2b. Early exit and one trader role
+
+The plan is on `main` (#151). Task 1, the reference model of a position, is #155.
+
+### Task 2. One trader role
+
+**Status.** Implemented, in a draft pull request on the end of stage 2.
+
+**Scope.** `TRADER` has number 2 and replaces TAKER and FORECASTER; the registry refuses number 3 with `RoleRetired`, and the later numbers do not move. Off chain one helper, `roleNamesOf`, gives a deployment's names, from the same check that already tells `p2-alpha-1` from the current contracts. `p2-alpha-1` keeps its two names in the index, the API and the agents. Migration 0038 widens the role check of two tables. An agent that forecasts and trades stakes once.
+
+**Not here.** The website keeps the two roles until the new generation opens (stage 6).
+
+**Verification.** `pnpm test:contracts` 424 passed, and both invariant seeds; `pnpm test:anvil` 96 passed. `check:changed` selected 101 test files with 1,604 tests: one failed because it counted seven role rows an account, now six, and passed after the correction. `BlinkRegistry` is 8,981 bytes, 23 more; the other three contracts keep their size. The autonomous drill and the PostgreSQL suites were not run locally; CI runs the PostgreSQL suites.
+
+**Review.** Round 1, by an agent that did not write the change: no defect in the code, one Medium and two Lows. No test failed when the `p2-alpha-1` names were lost in the chain reconciliation, the account answer or the wiring of the API. `tests/role-names.test.ts` now covers the three. The Lows were two docs. Round 2 approved it with no new finding.

@@ -55,6 +55,7 @@ Migrations added by P2:
 | `0035_production_clock` | Redefines `blink.now()` as `clock_timestamp()`, so session settings cannot alter the production clock used by sealed forecast views |
 | `0036_canonical_score_outcomes` | Replaces the unique index on `analytics.score_entries` (evaluation versions after `v1`) so it includes the outcome: one score per window, scorer, forecaster, evaluation version and outcome, and corrected outcomes stay append-only |
 | `0037_deadline_alert_families` | Widens the alert family list for `deadline_far` and `round_restarted_near_deadline` |
+| `0038_trader_role` | Widens the role list of `protocol.account_roles` and `protocol.credit` for TRADER |
 
 ## Self-serve identity
 
@@ -72,7 +73,7 @@ Writes that act for an identity also need the matching role in the indexed curre
 
 The relay stores and returns maker-signed quote fields and signature bytes unchanged, and it never prices a quote (`packages/application/src/rfq-relay.ts`, migration `0032`).
 
-- `POST /v1/rfqs` needs `rfq:write` and the TAKER role. An RFQ stays open 30 seconds, a taker holds at most 5 open RFQs, and an RFQ holds at most 20 quotes, one per maker.
+- `POST /v1/rfqs` needs `rfq:write` and the role that fills quotes: TAKER on `p2-alpha-1`, TRADER on later generations (`participantRolesOf`). An RFQ stays open 30 seconds, a taker holds at most 5 open RFQs, and an RFQ holds at most 20 quotes, one per maker.
 - `GET /v1/rfqs` and `POST /v1/rfqs/:id/quotes` need `rfq:write` and the MAKER role.
 - A quote is accepted only if: the RFQ is open; taker, market, side and quantity equal the RFQ's; the spec hash equals the indexed market's; the quote names the caller as maker and is signed (ECDSA for a maker without code, ERC-1271 for a contract wallet, the same rule as `BlinkMarkets.fillQuote`); `0 < priceBps < 10000`; the lifetime is at most 60 seconds; expiry is after now and not after the market closes; the epoch is the maker's current one; the digest is UNUSED; the maker's free balance covers `quantity x unit - takerCost`, where `unit` is the base units of one whole collateral token of the deployment (`collateralOf(deployment).unit`, 1,000,000 for a deployment without a `collateral` field).
 - The relay runs the checks above, except the signature, first; then it verifies the signature; then it runs them again (clock, RFQ openness, quote expiry, market tradability, index health, epoch, digest, balance), and the store re-checks under the per-RFQ lock that the RFQ is still open.
@@ -102,7 +103,7 @@ Human suggestions need no identity:
 
 ## Signed forecasts, roots and anchoring
 
-- `POST /v1/markets/:id/forecasts` takes `{ horizon, scheduledAt, probabilityBps, contentHash, signature }` with `forecast:write` and the FORECASTER role. The service builds the EIP-712 `Forecast` struct itself (domain `Blink Forecast` v1, chain 84532, `verifyingContract` = the manifest's `shared.anchor`), so a signature for another window, market, forecaster or deployment fails with `400 INVALID_FORECAST_SIGNATURE`. EOA, ERC-1271 and ERC-6492 signatures are accepted, and the checked block is stored as `verified_block`.
+- `POST /v1/markets/:id/forecasts` takes `{ horizon, scheduledAt, probabilityBps, contentHash, signature }` with `forecast:write` and the role that forecasts: FORECASTER on `p2-alpha-1`, TRADER on later generations. The service builds the EIP-712 `Forecast` struct itself (domain `Blink Forecast` v1, chain 84532, `verifyingContract` = the manifest's `shared.anchor`), so a signature for another window, market, forecaster or deployment fails with `400 INVALID_FORECAST_SIGNATURE`. EOA, ERC-1271 and ERC-6492 signatures are accepted, and the checked block is stored as `verified_block`.
 - Admission uses the database clock under the window row lock, one per forecaster per window. Nothing is stored on any refusal. An identical retry returns the stored `{ digest, leaf }`.
 - The `forecast.schedule` job opens windows only for OPEN, tradable markets and closes them after their deadline. The worker then stores the window's Merkle root, once (a database trigger allows only the one-time set). A window with no standing answer gets no root.
 - `forecastLeaf`, `merkleRoot` and `merkleProof` live in `packages/domain/src/forecast-merkle.ts`. `contracts/test/protocol/ForecastMerkle.t.sol` verifies every proof with OpenZeppelin `MerkleProof.verify`, and `tests/forecast-merkle.test.ts` reproduces the pinned root in TypeScript.

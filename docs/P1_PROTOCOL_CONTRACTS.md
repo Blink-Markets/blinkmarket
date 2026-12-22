@@ -50,6 +50,7 @@ Each constructor checks its own predicted address, and cross-contract permission
 | Attack cost | Just over half of the level-0 quorum of the stake | Half of all the stake |
 | Shared contracts | `BlinkAnchor` and the vault | `BlinkAnchor`, the faucet, test bUSD, BlinkToken, `FixedPriceSource` and `BlinkGovernor` |
 | Where funds come from | The holder deposits the asset into the vault | The faucet |
+| Trading and forecasting | One role, TRADER, number 2, with one stake. Number 3 is retired: the registry refuses it with `RoleRetired`, and later roles keep their numbers | Two roles, TAKER (2) and FORECASTER (3), each with a stake |
 | Governance | None on chain | `BlinkGovernor` can only propose `adoptSuccessor` |
 | `registry.addresses()` | Seven words | Nine words, so nothing is imported from it (O-37) |
 

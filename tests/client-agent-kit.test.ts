@@ -233,7 +233,10 @@ const solidityEnum = (name: string): Record<string, number> => {
 };
 
 test("enums match the Solidity sources", () => {
-  assert.deepEqual({ ...ROLE }, solidityEnum("Role"));
+  // TAKER and FORECASTER are the names p2-alpha-1 gives numbers 2 and 3; the current contracts retired 3.
+  const { TAKER, FORECASTER, ...current } = ROLE;
+  assert.deepEqual({ ...current, RETIRED: FORECASTER }, solidityEnum("Role"));
+  assert.equal(TAKER, ROLE.TRADER);
   assert.deepEqual({ ...QUESTION_CLASS }, solidityEnum("QuestionClass"));
   assert.deepEqual({ ...MARKET_STATE }, solidityEnum("MarketState"));
   assert.deepEqual({ ...OUTCOME }, solidityEnum("Outcome"));

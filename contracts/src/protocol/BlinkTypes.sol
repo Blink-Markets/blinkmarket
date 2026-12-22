@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-enum Role { CREATOR, MAKER, TAKER, FORECASTER, PROPOSER, CHALLENGER, JUROR }
+/// @dev TRADER fills quotes and forecasts. Number 3 was the forecaster's: it is retired, so that later roles keep their numbers.
+enum Role { CREATOR, MAKER, TRADER, RETIRED, PROPOSER, CHALLENGER, JUROR }
 enum QuestionClass { A_COMPUTABLE, B_VERIFIABLE, C_JUDGMENT }
 enum MarketState { PENDING, OPEN, PROPOSED, DISPUTED, FINAL, CANCELLED }
 enum Outcome { YES, NO, INVALID }

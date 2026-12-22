@@ -51,8 +51,8 @@ contract MarketsSettlementTest is ProtocolBase {
         markets = IBlinkMarkets(address(deployed));
         creator = _role(actor("creator"), Role.CREATOR);
         maker = _role(vm.addr(MAKER_KEY), Role.MAKER);
-        taker = _role(actor("taker"), Role.TAKER);
-        otherTaker = _role(actor("otherTaker"), Role.TAKER);
+        taker = _role(actor("taker"), Role.TRADER);
+        otherTaker = _role(actor("otherTaker"), Role.TRADER);
         proposer = _role(actor("proposer"), Role.PROPOSER);
         challenger = _role(actor("challenger"), Role.CHALLENGER);
         keeper = actor("keeper");
@@ -334,7 +334,7 @@ contract MarketsSettlementTest is ProtocolBase {
     function test_creatorsOwnFeesEarnNoCredit() public {
         _setUp(100, 10 * ONE, 1000);
         address creatorTaker = creator;
-        vm.prank(creator); registry.joinRole(Role.TAKER, p.minRoleStake);
+        vm.prank(creator); registry.joinRole(Role.TRADER, p.minRoleStake);
         _fill(creatorTaker, 0, 100, 6000); // taker fee 600_000 * MICRO is the creator's own; the maker's 250_000 * MICRO is not
         eq(markets.feesPaidTotal(id), 850_000 * MICRO);
         eq(markets.outsideFees(id), 250_000 * MICRO);
@@ -359,7 +359,7 @@ contract MarketsSettlementTest is ProtocolBase {
     function test_proposersOwnFeesAreNotOutsideFees() public {
         _setUp(100, 10 * ONE, 1000);
         // A proposer distinct from the creator that also trades: the fees it pays as a taker are not outside fees.
-        vm.prank(proposer); registry.joinRole(Role.TAKER, p.minRoleStake);
+        vm.prank(proposer); registry.joinRole(Role.TRADER, p.minRoleStake);
         _fill(proposer, 0, 50, 6000); // taker fee 300_000 * MICRO is the proposer's own; the maker's 125_000 * MICRO is not
         _fill(taker, 1, 50, 5000); // taker fee 250_000 * MICRO and maker fee 125_000 * MICRO, both outside
         eq(markets.feesPaidTotal(id), 800_000 * MICRO);
@@ -424,7 +424,7 @@ contract MarketsSettlementTest is ProtocolBase {
         require(before - shares.balanceOf(taker) == 100 * (500_000 * MICRO + 5_000 * MICRO), "taker paid cost and fee");
         eq(markets.feesPaidBy(id, maker), 100 * 2_500 * MICRO); // 0.25% of a 1 * ONE notional
         eq(registry.creditOf(maker, Role.MAKER), 0);
-        eq(registry.creditOf(taker, Role.TAKER), 0);
+        eq(registry.creditOf(taker, Role.TRADER), 0);
     }
 
     function test_settlementRequiresFinalAndKnownMarket() public {

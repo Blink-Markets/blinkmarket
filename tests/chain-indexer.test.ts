@@ -286,7 +286,7 @@ test("reorg tombstones events and restores all projection families", async () =>
     const counts = await s.t.pool.query(
       "SELECT (SELECT count(*)::int FROM protocol.account_roles) AS roles,(SELECT count(*)::int FROM protocol.credit) AS credit",
     );
-    assert.deepEqual(counts.rows[0], { roles: 7, credit: 7 });
+    assert.deepEqual(counts.rows[0], { roles: 6, credit: 6 });
     // The newer resolution, juror and fee rows are gone; the older juror row stays.
     const resolution = await s.t.pool.query(
       `SELECT (SELECT count(*)::int FROM protocol.proposals) AS proposals,(SELECT count(*)::int FROM protocol.disputes) AS disputes,

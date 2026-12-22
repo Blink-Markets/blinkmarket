@@ -56,6 +56,7 @@ export const protocolAbi = {
     "error ReentrancyGuardReentrantCall()",
     "error RoleAlreadyJoined()",
     "error RoleNotActive()",
+    "error RoleRetired()",
     "error SafeERC20FailedOperation(address token)",
     "error StakeTooLow()",
     "error UnauthorizedReporter()",
