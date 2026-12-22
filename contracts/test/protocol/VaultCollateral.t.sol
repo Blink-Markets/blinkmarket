@@ -195,6 +195,10 @@ contract VaultCollateralTest is UnitHarness {
         uint256 takerCost = 7 * 0.6001e18 + 3 * 0.4001e18;
         uint256 otherCost = 7 * 0.3033e18;
         uint256 makerCost = 17e18 - takerCost - otherCost;
+        // What the merges gave back already: the taker's 3 pairs of cost 3.0006 paid 3, and the maker's 3 pairs of cost
+        // 2.9994 and 4 pairs of cost 4.3864 paid 2.9994 and 4. INVALID refunds the rest of what each side paid.
+        takerCost -= 3e18;
+        makerCost -= 6.9994e18;
         eq(markets.positionCost(id, taker), takerCost);
         eq(markets.positionCost(id, otherTaker), otherCost);
         eq(markets.positionCost(id, maker), makerCost);

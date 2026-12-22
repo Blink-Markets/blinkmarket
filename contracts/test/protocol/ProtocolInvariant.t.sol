@@ -34,6 +34,11 @@ contract ProtocolHandler is ProtocolScenario {
     uint256 public voteSettlements;
     mapping(uint256 => uint256) public finalizedAt;
     mapping(uint256 => mapping(address => uint256)) public cost;
+    mapping(uint256 => mapping(address => uint256)) public refundOnly;
+    mapping(uint256 => mapping(address => uint256)) public deferred;
+    mapping(uint256 => uint256) public pairsOpen;
+    uint256 public sales;
+    uint256 public merges;
     mapping(uint256 => bool) public redemptionStarted;
     mapping(uint256 => Outcome) public proposed;
     // The markets a call finalized from the hard deadline on, as an unchallenged proposal.
@@ -113,18 +118,79 @@ contract ProtocolHandler is ProtocolScenario {
         if (m.state != MarketState.OPEN || clock.now_() < m.openAt || clock.now_() + 30 >= m.closeAt) return;
         address who = seller % 2 == 0 ? maker : maker2;
         uint64 qty = rawQty % 10 + 1;
-        if (m.totalMintedPairs + qty > m.maxPairs) return;
         uint16 price = uint16(1000 + seed % 8001);
         uint256 notional = uint256(qty) * ONE;
         uint256 takerCost = uint256(qty) * price * ONE / 10_000;
         if (free[who] < notional - takerCost + notional * p.feeBps * p.makerFeeShareBps / 100_000_000) return;
         (IBlinkMarkets.Quote memory q, bytes memory sig) =
             _quoteAt(id, seller % 2 == 0 ? MAKER_KEY : MAKER2_KEY, taker, side % 2, qty, price);
-        vm.prank(taker); markets.fillQuote(q, sig);
+        vm.prank(taker);
+        try markets.fillQuote(q, sig) {} catch (bytes memory reason) {
+            require(bytes4(reason) == BlinkMarkets.CapExceeded.selector, "unexpected fill failure");
+            require(escrow[id] + notional > uint256(m.maxPairs) * ONE || yes[id][taker] + no[id][taker] + qty > p.maxTakerShares,
+                "a fill inside both caps was refused");
+            return;
+        }
         escrow[id] += notional;
+        pairsOpen[id] += qty;
         _book(id, who, takerCost, notional);
-        if (side % 2 == 0) { yes[id][taker] += qty; no[id][who] += qty; }
-        else { no[id][taker] += qty; yes[id][who] += qty; }
+        _add(id, taker, side % 2 == 0, qty, takerCost);
+        free[who] += _add(id, who, side % 2 != 0, qty, notional - takerCost);
+    }
+
+    // Any of the three accounts sells to a maker: a maker sells what it holds as well.
+    function sell(uint256 seed, uint256 sellerSeed, uint64 rawQty, uint16 rawPrice, bool toFirst) public {
+        uint256 id = seed % count + 1;
+        IBlinkMarkets.Market memory m = markets.getMarket(id);
+        if (m.state != MarketState.OPEN || clock.now_() < m.openAt || clock.now_() + 30 >= m.closeAt) return;
+        address seller = sellerSeed % 3 == 0 ? taker : sellerSeed % 3 == 1 ? maker : maker2;
+        address buyer = seller == maker ? maker2 : seller == maker2 ? maker : toFirst ? maker : maker2;
+        bool isYes = yes[id][seller] != 0;
+        uint256 held = yes[id][seller] + no[id][seller];
+        if (held == 0) return;
+        uint64 qty = uint64(rawQty % held + 1);
+        uint16 price = rawPrice % 9999 + 1;
+        uint256 proceeds = uint256(qty) * price * ONE / 10_000;
+        if (free[buyer] < proceeds) return;
+        (IBlinkMarkets.Quote memory q,) = _quoteAt(id, buyer == maker ? MAKER_KEY : MAKER2_KEY, seller, isYes ? 0 : 1, qty, price);
+        q.action = 1;
+        bytes memory sig = _signed(buyer == maker ? MAKER_KEY : MAKER2_KEY, q);
+        uint256 onInvalid = markets.positionCost(id, buyer);
+        uint256 freeBefore = markets.makerFree(buyer);
+        vm.prank(seller); markets.fillQuote(q, sig);
+        // I-29: with what it got back at once, the buyer's payout on INVALID rose by no more than it paid.
+        require(markets.positionCost(id, buyer) + markets.makerFree(buyer) <= onInvalid + freeBefore, "a cheap bet on INVALID");
+        fees[id] += proceeds < p.minTakerFee ? proceeds : p.minTakerFee;
+        uint256 part = cost[id][seller] * qty / held;
+        uint256 moved = part < proceeds ? part : proceeds;
+        cost[id][seller] -= part;
+        refundOnly[id][seller] += part - moved;
+        if (isYes) yes[id][seller] -= qty; else no[id][seller] -= qty;
+        free[buyer] -= proceeds;
+        free[buyer] += _add(id, buyer, isYes, qty, moved);
+        ++sales;
+    }
+
+    function _add(uint256 id, address who, bool toYes, uint256 qty, uint256 paid) private returns (uint256 released) {
+        uint256 against = toYes ? no[id][who] : yes[id][who];
+        uint256 pairs = against < qty ? against : qty;
+        uint256 kept = paid;
+        if (pairs != 0) {
+            uint256 oldPart = cost[id][who] * pairs / against;
+            uint256 newPart = paid * pairs / qty;
+            uint256 pairCost = oldPart + newPart;
+            released = pairCost < pairs * ONE ? pairCost : pairs * ONE;
+            refundOnly[id][who] += pairCost - released;
+            deferred[id][who] += pairs * ONE - released;
+            cost[id][who] -= oldPart;
+            kept = paid - newPart;
+            escrow[id] -= released;
+            pairsOpen[id] -= pairs;
+            if (toYes) no[id][who] -= pairs; else yes[id][who] -= pairs;
+            ++merges;
+        }
+        if (toYes) yes[id][who] += qty - pairs; else no[id][who] += qty - pairs;
+        cost[id][who] += kept;
     }
 
     function _book(uint256 id, address who, uint256 takerCost, uint256 notional) internal {
@@ -133,8 +199,6 @@ contract ProtocolHandler is ProtocolScenario {
         uint256 makerFee = notional * p.feeBps * p.makerFeeShareBps / 100_000_000;
         fees[id] += takerFee + makerFee;
         free[who] -= notional - takerCost + makerFee;
-        cost[id][taker] += takerCost;
-        cost[id][who] += notional - takerCost;
     }
 
     function _checkSecurity() private {
@@ -292,13 +356,14 @@ contract ProtocolHandler is ProtocolScenario {
         uint256 id = seed % count + 1;
         address who = actorSeed % 3 == 0 ? taker : actorSeed % 3 == 1 ? maker : maker2;
         IBlinkMarkets.Market memory m = markets.getMarket(id);
-        if (m.state != MarketState.FINAL || yes[id][who] + no[id][who] == 0) return;
-        uint256 payout = m.finalOutcome == Outcome.YES ? yes[id][who] * ONE
-            : m.finalOutcome == Outcome.NO ? no[id][who] * ONE : cost[id][who];
+        if (m.state != MarketState.FINAL || !markets.hasInterest(id, who)) return;
+        uint256 payout = m.finalOutcome == Outcome.YES ? yes[id][who] * ONE + deferred[id][who]
+            : m.finalOutcome == Outcome.NO ? no[id][who] * ONE + deferred[id][who] : cost[id][who] + refundOnly[id][who];
         uint256 before = shares.balanceOf(who);
         vm.prank(who); markets.redeem(id);
         require(shares.balanceOf(who) == before + payout, "redemption differs from ghost positions");
-        escrow[id] -= payout; yes[id][who] = 0; no[id][who] = 0; cost[id][who] = 0; redemptionStarted[id] = true;
+        escrow[id] -= payout; yes[id][who] = 0; no[id][who] = 0; cost[id][who] = 0;
+        refundOnly[id][who] = 0; deferred[id][who] = 0; redemptionStarted[id] = true;
         ++redemptions;
     }
 
@@ -344,20 +409,38 @@ contract ProtocolHandler is ProtocolScenario {
                 && m.creationBond == creationBonds[id], "ghost market ledger mismatch");
             marketLiability += escrow[id] + fees[id] + creationBonds[id] + keeperEscrow[id];
             resolutionLiability += resolutionBonds[id];
-            address[3] memory accounts = [taker, maker, maker2];
-            for (uint256 a; a < accounts.length; ++a) {
-                (uint256 y, uint256 n) = markets.getPosition(id, accounts[a]);
-                require(y == yes[id][accounts[a]] && n == no[id][accounts[a]], "ghost position mismatch");
-                require(markets.positionCost(id, accounts[a]) == cost[id][accounts[a]], "ghost cost mismatch");
-            }
-            // Until someone redeems, the open positions' costs add up to the market's escrow.
-            require(redemptionStarted[id] || cost[id][taker] + cost[id][maker] + cost[id][maker2] == m.escrowMicros,
-                "costs differ from escrow");
+            _assertPositions(id);
         }
         require(markets.makerFree(maker) == free[maker] && markets.makerFree(maker2) == free[maker2], "ghost free mismatch");
         require(shares.balanceOf(address(markets)) >= marketLiability, "markets insolvent");
         require(shares.balanceOf(address(resolution)) >= resolutionLiability, "resolution insolvent");
         require(jurorsCovered(jurors), "jurors insolvent");
+    }
+
+    // I-26 to I-28, from the contract's own answers, next to the ghost of each amount.
+    function _assertPositions(uint256 id) private view {
+        uint256[3] memory owed; // on YES, on NO, on INVALID
+        _addOwed(owed, id, taker);
+        _addOwed(owed, id, maker);
+        _addOwed(owed, id, maker2);
+        require(markets.getMarket(id).totalMintedPairs == pairsOpen[id], "ghost pair mismatch");
+        require(escrow[id] <= markets.maxPayout(id), "escrow above the market cap");
+        // Until someone redeems, each outcome pays out the whole escrow.
+        require(redemptionStarted[id] || (owed[0] == escrow[id] && owed[1] == escrow[id] && owed[2] == escrow[id]),
+            "an outcome does not pay the escrow");
+    }
+
+    function _addOwed(uint256[3] memory owed, uint256 id, address who) private view {
+        (uint256 y, uint256 n) = markets.getPosition(id, who);
+        require(y == yes[id][who] && n == no[id][who], "ghost position mismatch");
+        require(y == 0 || n == 0, "an account holds both sides");
+        (uint256 r, uint256 d) = markets.positionClaims(id, who);
+        require(r == refundOnly[id][who] && d == deferred[id][who], "ghost claim mismatch");
+        uint256 onInvalid = markets.positionCost(id, who);
+        require(onInvalid == cost[id][who] + r, "ghost cost mismatch");
+        owed[0] += y * ONE + d;
+        owed[1] += n * ONE + d;
+        owed[2] += onInvalid;
     }
 
     // The per-level eligible stake counts every juror whose credit now meets the level's threshold (a bit is set whenever a
@@ -445,7 +528,7 @@ contract ProtocolInvariantTest {
     struct FuzzSelector { address addr; bytes4[] selectors; }
 
     function targetSelectors() public view returns (FuzzSelector[] memory selected) {
-        bytes4[] memory selectors = new bytes4[](18);
+        bytes4[] memory selectors = new bytes4[](20);
         selectors[0] = handler.create.selector; selectors[1] = handler.register.selector;
         selectors[2] = handler.stake.selector; selectors[3] = handler.unstake.selector;
         selectors[4] = handler.withdraw.selector; selectors[5] = handler.fill.selector;
@@ -456,6 +539,7 @@ contract ProtocolInvariantTest {
         selectors[14] = handler.finalizeLate.selector;
         selectors[15] = handler.notify.selector; selectors[16] = handler.notifyUnfunded.selector;
         selectors[17] = handler.slash.selector;
+        selectors[18] = handler.sell.selector; selectors[19] = handler.sell.selector;
         selected = new FuzzSelector[](1); selected[0] = FuzzSelector(address(handler), selectors);
     }
 
@@ -478,6 +562,19 @@ contract ProtocolInvariantTest {
         require(handler.lateFinalizations() == 1 && handler.lateUnchallenged(1), "late finalization coverage");
         handler.finish();
         invariant_protocolSolvency(); invariant_aLateUnchallengedProposalStands();
+    }
+
+    function test_handlerSellsAndMerges() public {
+        handler.fill(0, 0, 0, 9); // the setup's two fills merged and left the taker without shares
+        handler.sell(0, 0, 4, 7000, true); // the taker sells what it kept to a maker that holds the other side
+        handler.sell(0, 1, 1, 200, true); // and a maker sells
+        handler.sell(0, 2, 1, 9000, true);
+        handler.fill(1000, 0, 1, 9);
+        require(handler.sales() == 3 && handler.merges() > 1, "sale and merge coverage");
+        invariant_protocolSolvency();
+        handler.progress(0, 2); // propose INVALID on market 1
+        handler.finish();
+        invariant_protocolSolvency();
     }
 
     function test_handlerFundsNotifiesAndSlashes() public {

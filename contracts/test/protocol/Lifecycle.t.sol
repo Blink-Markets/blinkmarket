@@ -111,9 +111,13 @@ abstract contract ProtocolScenario is ProtocolBase {
     {
         address seller = vm.addr(key);
         q = IBlinkMarkets.Quote(id, markets.getMarket(id).specHash, seller, buyer, side, qty, price,
-            clock.now_(), clock.now_() + 30, ++serial, markets.makerEpoch(seller));
+            clock.now_(), clock.now_() + 30, ++serial, markets.makerEpoch(seller), 0, 0);
+        signature = _signed(key, q);
+    }
+
+    function _signed(uint256 key, IBlinkMarkets.Quote memory q) internal returns (bytes memory) {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, markets.hashQuote(q));
-        signature = abi.encodePacked(r, s, v);
+        return abi.encodePacked(r, s, v);
     }
 
     function _fill(uint256 id, uint256 key, address buyer, uint8 side, uint64 qty) internal {
@@ -183,9 +187,10 @@ contract LifecycleTest is ProtocolScenario {
         uint256 id = _create(100); _open(id);
         _fill(id, MAKER_KEY, taker, 0, 10);
         _fill(id, MAKER2_KEY, taker, 1, 10);
+        // The taker's ten pairs cost one share each, so the second fill paid them out and left it nothing to redeem.
+        require(!markets.hasInterest(id, taker), "merged pairs left an interest");
         _unchallenged(id);
         vm.prank(keeper); markets.distributeFees(id);
-        vm.prank(taker); markets.redeem(id);
         vm.prank(maker); markets.redeem(id);
         vm.prank(maker2); markets.redeem(id);
         uint256 free = markets.makerFree(maker);

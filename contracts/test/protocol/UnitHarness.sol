@@ -166,7 +166,7 @@ abstract contract UnitHarness is ProtocolBase {
     {
         return IBlinkMarkets.Quote(
             id, markets.getMarket(id).specHash, maker, who, side, quantity, price,
-            clock.now_(), clock.now_() + 30, ++serial, markets.makerEpoch(maker)
+            clock.now_(), clock.now_() + 30, ++serial, markets.makerEpoch(maker), 0, 0
         );
     }
 

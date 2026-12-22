@@ -109,7 +109,7 @@ contract SixDecimalCollateralTest is UnitHarness {
         paid += _redeem(id, otherTaker, outcome);
         if (outcome != Outcome.NO) markets.distributeFees(id);
         eq(markets.getMarket(id).escrowMicros, 0);
-        eq(paid, 21 * SIX);
+        eq(paid, 8_000_600); // 21 paid in, less the 12.9994 that the merges gave back
         eq(held, paid + fees + bond + markets.makerFree(maker));
         eq(col.balanceOf(address(markets)), markets.makerFree(maker));
         uint256 free = markets.makerFree(maker);
@@ -120,7 +120,8 @@ contract SixDecimalCollateralTest is UnitHarness {
 
     function _redeem(uint256 id, address who, Outcome outcome) private returns (uint256 payout) {
         (uint256 yes, uint256 no) = markets.getPosition(id, who);
-        payout = outcome == Outcome.YES ? yes * SIX : outcome == Outcome.NO ? no * SIX : _paidFor(who);
+        (, uint256 deferred) = markets.positionClaims(id, who);
+        payout = outcome == Outcome.INVALID ? _netPaid(who) : (outcome == Outcome.YES ? yes : no) * SIX + deferred;
         if (outcome == Outcome.INVALID) eq(markets.positionCost(id, who), payout);
         uint256 before = col.balanceOf(who);
         vm.prank(who);
@@ -129,11 +130,12 @@ contract SixDecimalCollateralTest is UnitHarness {
     }
 
     // What each account paid for its shares in `_redeemOutcome`'s three fills, at 100 base units per basis point of price:
-    // the taker 11 at 6001 and 3 at 4001, the other taker 7 at 3033, and the maker the rest of 21 whole units.
-    function _paidFor(address who) private view returns (uint256) {
-        if (who == taker) return 11 * 6001 * 100 + 3 * 4001 * 100;
+    // the taker 11 at 6001 and 3 at 4001, the other taker 7 at 3033, and the maker the rest of 21 whole units. Less what
+    // their merges gave back: 3 pairs to the taker, and 7 pairs and 3 pairs of cost 2.9994 to the maker.
+    function _netPaid(address who) private view returns (uint256) {
+        if (who == taker) return 11 * 6001 * 100 + 3 * 4001 * 100 - 3 * SIX;
         if (who == otherTaker) return 7 * 3033 * 100;
-        return 21 * SIX - 11 * 6001 * 100 - 3 * 4001 * 100 - 7 * 3033 * 100;
+        return 21 * SIX - 11 * 6001 * 100 - 3 * 4001 * 100 - 7 * 3033 * 100 - 7 * SIX - 2_999_400;
     }
 
     function test_redeemPaysYes() public { _redeemOutcome(Outcome.YES); }
