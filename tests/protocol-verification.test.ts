@@ -354,11 +354,12 @@ test("a dispute finalized at the hard deadline agrees with the chain while its a
       bond: "5000000",
       ground: "0",
       evidenceHash: hash,
+      claim: "1",
     }),
     event("VoteCommitted", { disputeId: "1", round: "0", juror, weight: "100" }),
     event("VoteRevealed", { disputeId: "1", round: "0", juror, choice: "1" }),
     event("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "1100" }),
-    event("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: proposer, bond: "10000000" }),
+    event("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: proposer, bond: "10000000", choice: "0" }),
     event("DisputeFinalized", { disputeId: "1", choice: "1" }),
   ];
   const p = foldProtocolEvents(events, presets.alpha, UNIT_6);
@@ -483,9 +484,10 @@ test("a credited appeal round that the contract started without its gate agrees 
       bond: "5000000",
       ground: "0",
       evidenceHash: hash,
+      claim: "1",
     }),
     event("RoundSettled", { disputeId: "1", round: "0", appealRound: "0", choice: "1", appealEnd: "1100" }),
-    event("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: proposer, bond: "10000000" }),
+    event("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: proposer, bond: "10000000", choice: "0" }),
   ];
   const lifted = event("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "1" });
   const without = foldProtocolEvents(lead, rules, UNIT_6);

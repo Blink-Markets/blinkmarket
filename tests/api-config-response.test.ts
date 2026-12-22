@@ -12,7 +12,7 @@ import { address, protocolManifest } from "./helpers/protocol-index.js";
 
 // The answer the API gave before the unit belonged to the deployment, byte for byte.
 const FIXED_ANSWER =
-  '{"chainId":84532,"stage":"m2-markets","tradingEnabled":false,"deployment":null,' +
+  '{"chainId":84532,"stage":"m2-markets",' +
   '"asset":{"name":"Blink Test USD","symbol":"bUSD","decimals":6,"hasValue":false}}';
 const withVault = () => ({
   ...protocolManifest(),

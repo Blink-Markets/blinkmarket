@@ -129,6 +129,7 @@ export class SecurityWorld {
   readonly resolutionParams: ResolutionParams;
   readonly resolutionAccount = addr(0x7001);
   readonly jurorsAccount = addr(0x7002);
+  readonly treasuryAccount = addr(0x7003);
   readonly calls = { commit: 0, reveal: 0, release: 0, claim: 0 };
   readonly events: BountyEvent<bigint>[] = [];
   steps = 0;
@@ -168,7 +169,7 @@ export class SecurityWorld {
       boundSharesOf: (marketId) => this.bound.boundSharesOf(marketId),
     });
     this.host.onFinalize = (marketId, outcome) => this.finalizeMarket(marketId, outcome);
-    this.resolution = new StylisedResolution(this.resolutionParams, this.host, this.stakes, this.resolutionLedger, { resolutionAccount: this.resolutionAccount, jurorsAccount: this.jurorsAccount });
+    this.resolution = new StylisedResolution(this.resolutionParams, this.host, this.stakes, this.resolutionLedger, { resolutionAccount: this.resolutionAccount, jurorsAccount: this.jurorsAccount, treasuryAccount: this.treasuryAccount });
   }
 
   /** The juror-token stake the jurors hold now, and the attack cost it gives (`attackCostOf`, over the level-0 quorum). */
@@ -285,8 +286,11 @@ export function jurorsForHalf(stakes: readonly bigint[]): number {
 // The resolution rounds (T-45, T-46, T-29)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The two rule sets of the resolution attacks (plan section 3): the p2-alpha-1 timeout rules, and OQ-29 (e) on top of them. */
-export type RuleSet = "today" | "oq29e";
+/**
+ * The two rule sets of the resolution attacks (plan section 3): the p2-alpha-1 timeout rules, and OQ-29 (e) on top of them.
+ * "next" is the contract as it is now, issue #65 included; it is not in `RULE_SETS`, so the registered cells stay as they were.
+ */
+export type RuleSet = "today" | "oq29e" | "next";
 export const RULE_SETS: readonly RuleSet[] = ["today", "oq29e"];
 
 /**
@@ -297,8 +301,12 @@ export const RULE_SETS: readonly RuleSet[] = ["today", "oq29e"];
  * that closes T-45).
  */
 export function resolutionFor(ruleSet: RuleSet, over: Partial<ResolutionParams> = {}): Partial<ResolutionParams> {
-  return { maxRounds: 4n, ...(ruleSet === "oq29e" ? { slashOnTimeout: true } : {}), ...over };
+  const rules = ruleSet === "oq29e" ? { slashOnTimeout: true } : ruleSet === "next" ? NEXT_RULES : {};
+  return { maxRounds: 4n, ...rules, ...over };
 }
+
+/** The current values of the rules that generation p2-alpha-1 had differently. */
+const NEXT_RULES = Object.fromEntries(Object.keys(P2_ALPHA_1_TIMEOUT_RULES).map((key) => [key, TODAYS_RESOLUTION[key as keyof ResolutionParams]])) as Partial<ResolutionParams>;
 
 export const PROPOSER = addr(0x6001);
 export const CHALLENGER = addr(0x6002);

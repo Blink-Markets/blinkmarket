@@ -1,0 +1,20 @@
+{
+  "title": "Q13 T-50 and T-51: pass criteria, fixed before either strategy runs (issue #65 D12)",
+  "registeredOn": "2026-12-18",
+  "status": "Proposed with the implementation of issue #65; the maintainers have not approved these criteria yet.",
+  "note": "Kept apart from ../criteria.json, so that the registration of 2026-11-29 and the results recorded under it stay as they are.",
+  "strategies": {
+    "T-50": {
+      "attack": "A false INVALID proposal that nobody challenges",
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "passRule": "Report, for each party that gains from INVALID, its value V, the proposer bond B and the challenge probability p* = V / (V + B) at which the proposal stops paying. The measurement holds only if the model agrees on both branches: unchallenged, the market ends INVALID and the bond returns; challenged and judged truthfully, it ends at the true outcome and the bond is lost.",
+      "cases": "The rain example: the sponsor at YES, the forecasters at NO, and a losing holder of 100 shares bought at 0.10, 0.50 and 0.90."
+    },
+    "T-51": {
+      "attack": "A cartel splits the vote with a third answer so that no choice gets a majority",
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "passRule": "With 100 honest jurors of equal stake, a share a of them backing the true answer, the smallest cartel that keeps every round restarting to the hard deadline is (2a - 1) x 100 jurors, that is 1 - 1/(2a) of the revealed weight, exactly; with one juror fewer the true answer is decided. Report what the stall costs the cartel.",
+      "cases": "a = 1.0, 0.9, 0.8, 0.7 and 0.6"
+    }
+  }
+}

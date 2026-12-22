@@ -190,7 +190,7 @@ export function run(cell: Cell, criteria: Criteria): ExactRun {
   const registered = Rational.of(stall.cartelWeight * PRICE, WAD).mul(slashFractionOf(criteria));
   // The claim covers cells whose INVALID value is within the registered slash; above it the cell is read for its curve.
   const within = Rational.of(value).lte(registered);
-  const role = cell.ruleSet === "oq29e" && !within ? "curve" : "gate";
+  const role = cell.ruleSet !== "today" && !within ? "curve" : "gate";
   const facts: Facts = { ruleSet: cell.ruleSet, cartelShare: cell.cartelShare };
   const judged = exactCellAt({
     strategyId: id,

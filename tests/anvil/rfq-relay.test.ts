@@ -5,6 +5,7 @@ import {
   BlinkApiError,
   collateralOf,
   createBlinkClient,
+  minTakerFeeOf,
   verifySignedQuote,
 } from "../../packages/client/src/index.ts";
 import { contractWalletArtifacts } from "../helpers/contract-wallet.ts";
@@ -106,6 +107,7 @@ test(
         rfq: { marketId: String(market.marketId), side: "YES", quantity: QUANTITY, taker: accounts.taker.address },
         now: (await stack.anvil.publicClient.getBlock()).timestamp,
         feeBps: stack.d.params.feeBps,
+        minTakerFee: minTakerFeeOf(stack.d.params),
       });
       assert.equal(verified.digest, walletDigest.digest);
       assert.notEqual(verified.digest, eoaDigest.digest);
