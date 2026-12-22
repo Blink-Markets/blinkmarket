@@ -704,6 +704,13 @@ describe(`phase-in counts markets as the contract does, with ${label}`, () => {
     assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "25000", 24), { ...next, creditUnit: String(100_000_000n * k) }), 0);
   });
 
+  test("the maker fee tips a market over the credit unit", () => {
+    // 10 shares at 4000: the taker fee 40,000 x 200 = 8e6 is below 10e6; with the maker's 25,000 it is 13e6.
+    assert.equal(roundThreshold(() => trade(a(4), "10", "4000", "40000", "25000", 27), next), 3);
+    // The same trade with no maker share stays below the credit unit.
+    assert.equal(roundThreshold(() => trade(a(4), "10", "4000", "40000", "25000", 28), { ...next, makerFeeShareBps: 0 }), 0);
+  });
+
   test("the maker fee follows the manifest's share", () => {
     // Without a maker share the maker's fee is zero: 60,000 x 200 = 12e6 still counts, 40,000 x 200 = 8e6 does not.
     const noShare = { ...next, makerFeeShareBps: 0 };
