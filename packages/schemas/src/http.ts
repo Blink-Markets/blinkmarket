@@ -136,7 +136,9 @@ export const QuoteFields = z.strictObject({
   taker: Address,
   side: z.enum(["0", "1"]),
   quantity: Uint64,
-  priceBps: DecimalInteger.refine((v) => BigInt(v) <= 65535n, "uint16 overflow"),
+  priceBps: DecimalInteger.pipe(
+    z.string().refine((v) => BigInt(v) <= 65535n, "uint16 overflow"),
+  ),
   validAfter: Uint64,
   expiresAt: Uint64,
   nonce: Uint256,
@@ -169,8 +171,7 @@ const AfterQuery = z.strictObject({
 export const ConfigResponse = z.strictObject({
   chainId: z.literal(84532),
   stage: z.enum(["architecture", "m2-identity", "m2-markets", "m2-trading"]),
-  tradingEnabled: z.boolean(),
-  deployment: z.union([z.null(), PublicDeployment]),
+  deployment: PublicDeployment.optional(),
   // The collateral of the deployment served: 6-decimal bUSD, or the 18-decimal share of the testnet vault.
   asset: z.union([
     z.strictObject({
@@ -683,7 +684,7 @@ export function generateOpenApi(enabledPaths: readonly string[] = []) {
       title: "Blink v0.1 contracts",
       version: "0.1.1",
       description:
-        "Shared API contracts. Enabled operations depend on configured adapters; x-status records availability. Trading remains disabled. Refinements and ownership checks are enforced in application code.",
+        "Shared API contracts. Enabled operations depend on configured adapters; x-status records availability. Refinements and ownership checks are enforced in application code.",
     },
     paths,
     components: {

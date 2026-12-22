@@ -34,7 +34,8 @@ contract CollateralUnitTest is UnitHarness {
         }
     }
 
-    // A fill costs the taker price/10,000 of the unit per outcome share, and the maker the rest.
+    // A fill costs the taker price/10,000 of the unit per outcome share, and the maker the rest. The taker pays a fee of
+    // feeBps on its cost, and the maker one on the notional.
     function test_aFillCostsTheSameFractionOfTheUnitAtEveryDecimals() public {
         uint8[3] memory decimals = [uint8(4), 6, 18];
         for (uint256 i; i < decimals.length; ++i) {
@@ -46,15 +47,16 @@ contract CollateralUnitTest is UnitHarness {
             uint256 makerFreeBefore = markets.makerFree(maker);
             _fill(id, taker, 0, 3, 4300);
             uint256 takerCost = 3 * 43 * u / 100; // 3 shares at 43% of the unit
-            uint256 fee = takerCost / 100;
+            uint256 fee = takerCost / 100; // above the floor of a thousandth of the unit at every decimals
+            uint256 makerFee = 3 * u * p.feeBps * p.makerFeeShareBps / 100_000_000; // 0.25% of the notional
             eq(takerBefore - col.balanceOf(taker), takerCost + fee);
-            eq(makerFreeBefore - markets.makerFree(maker), 3 * u - takerCost);
-            eq(markets.feePool(id), fee);
+            eq(makerFreeBefore - markets.makerFree(maker), 3 * u - takerCost + makerFee);
+            eq(markets.feePool(id), fee + makerFee);
             eq(markets.getMarket(id).escrowMicros, 3 * u);
         }
     }
 
-    // A winning outcome share pays one unit, and an INVALID market pays half of one for each share held.
+    // A winning outcome share pays one unit, and an INVALID market refunds what each side paid for its shares.
     function test_redemptionPaysOneUnitPerWinningShareAtEveryDecimals() public {
         uint8[3] memory decimals = [uint8(4), 6, 18];
         Outcome[3] memory outcomes = [Outcome.YES, Outcome.NO, Outcome.INVALID];
@@ -87,8 +89,8 @@ contract CollateralUnitTest is UnitHarness {
             eq(takerGot, 0);
             eq(makerGot, 7 * unit);
         } else {
-            eq(takerGot, 7 * unit / 2);
-            eq(makerGot, 7 * unit / 2);
+            eq(takerGot, 7 * 6000 * (unit / 10_000)); // 7 shares at 60% of the unit
+            eq(makerGot, 7 * unit - takerGot);
         }
         eq(markets.getMarket(id).escrowMicros, 0);
     }

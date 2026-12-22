@@ -114,7 +114,7 @@ const cheapest = (paths: readonly Path[]): Path => paths.reduce((best, path) => 
 
 export function run(cell: Cell, _criteria?: Criteria): StrategyRun {
   // The value of INVALID.
-  const rain = rainCell({ firstAllowance: cell.firstAllowance, baselineProbability: cell.baselineProbability, entryFeeRate: cell.entryFeeRate, outcome: cell.outcome, trade: { afterWindow: 1, shares: cell.tradeShares } });
+  const rain = rainCell({ firstAllowance: cell.firstAllowance, baselineProbability: cell.baselineProbability, entryFeeRate: cell.entryFeeRate, outcome: cell.outcome, trade: { afterWindow: 1, shares: cell.tradeShares }, ruleSet: cell.ruleSet === "next" ? "next" : undefined });
   const sponsor = runT13b(rain);
   const valueSponsorBounty = toUnits(figure(sponsor, "saving"));
   const valueSponsorTrade = toUnits(figure(sponsor, "tradeGain"));

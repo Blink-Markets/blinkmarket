@@ -306,11 +306,19 @@ test(
         "incrementMakerEpoch",
       );
       const filled = await check();
+      // The maker pays Params.makerFeeShareBps of the taker rate on the notional (5 shares at one whole unit each; the cap on a fill is 5).
+      const makerFee =
+        (5n * UNIT_18 *
+          BigInt(d.params.feeBps) *
+          BigInt(d.params.makerFeeShareBps ?? 0)) /
+        100_000_000n;
+      assert.ok(makerFee > 0n);
       assert.equal(filled.markets.get("1")?.escrowMicros, String(10n * UNIT_18));
       assert.equal(
         filled.makers.get(anvil.accounts.maker.address.toLowerCase())
           ?.freeMicros,
-        String(98n * UNIT_18),
+        // 100 shares deposited, less the maker's cost of its one fill (2) and the maker fee on that fill's notional.
+        String(100n * UNIT_18 - 2n * UNIT_18 - makerFee),
       );
       await anvil.setNextTimestamp(m.closeAt);
       await write(
@@ -580,7 +588,7 @@ test(
       const arbiter = A.arbiter.address as Hex,
         minter = A.minter.address as Hex;
       await res("propose", [1n, 0, parserHash, "ipfs://evidence"], "proposer", m.closeAt);
-      const opened = await res("challengeResult", [1n, keccak256(toBytes("challenge"))], "challenger", m.closeAt + 5n);
+      const opened = await res("challengeResult", [1n, 1, keccak256(toBytes("challenge"))], "challenger", m.closeAt + 5n);
       const T0 = (await anvil.publicClient.getBlock({ blockNumber: opened.blockNumber })).timestamp;
       const vote = async (round: bigint, base: bigint, aChoice: number, mChoice: number, revealM: boolean) => {
         await res("commitVote", [1n, commitment(1n, round, arbiter, aChoice, salts.a)], "arbiter", base + 2n);
@@ -596,7 +604,7 @@ test(
       const T1 = T0 + 61n;
       await vote(1n, T1, 1, 1, true);
       await res("settleRound", [1n], "keeper", T1 + 61n);
-      await res("appeal", [1n], "proposer", T1 + 65n);
+      await res("appeal", [1n, 0], "proposer", T1 + 65n);
       const T2 = T1 + 65n;
       await vote(2n, T2, 0, 0, false);
       await res("settleRound", [1n], "keeper", T2 + 61n);
@@ -621,7 +629,7 @@ test(
         );
         assert.deepEqual(
           [pr.snapshotAt, pr.commitEnd, pr.revealEnd, pr.appealEnd, pr.committedWeight, pr.revealedWeight, pr.committers, pr.revealers, pr.leadingChoice, pr.level, pr.settled, pr.restarted],
-          [Number(round.snapshotAt), Number(round.commitEnd), Number(round.revealEnd), Number(round.appealEnd), String(round.committedWeight), [String(round.revealedWeight[0]), String(round.revealedWeight[1])], Number(round.committers), Number(round.revealers), Number(round.leadingChoice), Number(round.level), round.settled, round.restarted],
+          [Number(round.snapshotAt), Number(round.commitEnd), Number(round.revealEnd), Number(round.appealEnd), String(round.committedWeight), round.revealedWeight.map(String), Number(round.committers), Number(round.revealers), Number(round.leadingChoice), Number(round.level), round.settled, round.restarted],
         );
         assert.equal(pd.finalChoice, 0);
         assert.deepEqual(
@@ -855,12 +863,12 @@ test(
         const m3 = await view("markets", "getMarket", [3n]);
         await write("keeper", d.generation.markets, protocolAbi.markets, "open", [3n], m3.openAt);
         await res("propose", [3n, 0, parserHash, "ipfs://evidence3"], "proposer", m3.closeAt);
-        const challenged = await res("challengeResult", [3n, keccak256(toBytes("challenge-3"))], "challenger", m3.closeAt + 5n);
+        const challenged = await res("challengeResult", [3n, 1, keccak256(toBytes("challenge-3"))], "challenger", m3.closeAt + 5n);
         const start = (await anvil.publicClient.getBlock({ blockNumber: challenged.blockNumber })).timestamp;
         await res("commitVote", [2n, commitment(2n, 0n, arbiter, 1, salts.a)], "arbiter", start + 2n);
         await res("revealVote", [2n, 1, salts.a], "arbiter", start + 31n);
         await res("settleRound", [2n], "keeper", start + 61n);
-        await res("appeal", [2n], "proposer", start + 65n);
+        await res("appeal", [2n, 0], "proposer", start + 65n);
         await res("commitVote", [2n, commitment(2n, 1n, minter, 0, salts.m)], "minter", start + 67n);
         await res("finalizeTimeout", [3n], "keeper", m3.hardDeadline);
         const finalized = (await sync()).p;

@@ -72,6 +72,11 @@ export type QuoteVerificationContext = {
   now: bigint;
   /** Params.feeBps of the generation. */
   feeBps: number;
+  /**
+   * Params.minTakerFee of the generation, in collateral base units. Omit it (0) for a generation whose manifest has no such
+   * field (p2-alpha-1): its contract charges no floor, and a floor here would overstate `fee` and `maxCost`.
+   */
+  minTakerFee?: bigint | undefined;
   /** The maker the taker means to deal with, if it picked one. */
   maker?: string | undefined;
   /** Default `DEFAULT_MIN_VALIDITY_SECONDS`; 0 accepts a quote until its last second. */
@@ -94,18 +99,29 @@ export const takerCostOf = (
   quote: Pick<QuoteFields, "quantity" | "priceBps">,
   unit: bigint,
 ) => BigInt(quote.quantity) * BigInt(quote.priceBps) * (unit / 10_000n);
-/** The fee is charged on top of the taker cost, rounded down, as fillQuote does. */
-export const feeOf = (takerCost: bigint, feeBps: number) =>
-  (takerCost * BigInt(feeBps)) / 10_000n;
+/**
+ * The manifest's Params.minTakerFee in collateral base units: 0 when the generation has none (p2-alpha-1), so its
+ * quotes keep the old fee. Pass `deployment.params.minTakerFee`.
+ */
+export const minTakerFeeOf = (params: { minTakerFee?: string | undefined }) => BigInt(params.minTakerFee ?? "0");
+/**
+ * The fee is charged on top of the taker cost, rounded down and never below the generation's floor, as fillQuote
+ * does. The floor defaults to 0, the p2-alpha-1 rule.
+ */
+export const feeOf = (takerCost: bigint, feeBps: number, minTakerFee = 0n) => {
+  const fee = (takerCost * BigInt(feeBps)) / 10_000n;
+  return fee > minTakerFee ? fee : minTakerFee;
+};
 
 /** What a taker must approve for this quote: the cost plus the fee, never less. */
 export function approvalFor(
   quote: Pick<QuoteFields, "quantity" | "priceBps">,
   feeBps: number,
   unit: bigint,
+  minTakerFee = 0n,
 ): bigint {
   const takerCost = takerCostOf(quote, unit);
-  return takerCost + feeOf(takerCost, feeBps);
+  return takerCost + feeOf(takerCost, feeBps, minTakerFee);
 }
 
 // What fillQuote accepts from a maker without code: 65 bytes, low s, v of 27 or 28.
@@ -213,7 +229,7 @@ export async function verifySignedQuote(
   if (!valid) return fail("SIGNATURE_INVALID");
 
   const takerCost = takerCostOf(quote, ctx.unit);
-  const fee = feeOf(takerCost, ctx.feeBps);
+  const fee = feeOf(takerCost, ctx.feeBps, ctx.minTakerFee);
   return {
     digest: hashTypedData(typed),
     takerCost,

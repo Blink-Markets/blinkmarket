@@ -11,9 +11,9 @@ test("health fails closed without adapters and reports only public reasons", asy
     assert.equal(response.statusCode, 503);
     assert.deepEqual(response.json(), {
       status: "not-ready",
-      tradingEnabled: false,
       reasons: ["SERVICE_NOT_READY"],
     });
+    assert.equal("tradingEnabled" in response.json(), false);
   } finally {
     await app.close();
   }
@@ -54,7 +54,6 @@ test("API role reports infrastructure readiness and safe job metrics without exe
   try {
     assert.deepEqual((await get("/v1/health")).json(), {
       status: "ready",
-      tradingEnabled: false,
       reasons: [],
     });
     assert.equal((await get("/health/ready")).statusCode, 200);
@@ -107,7 +106,6 @@ test("dependency failures cannot disclose exception secrets", async () => {
   });
   assert.deepEqual(await health.read(), {
     status: "not-ready",
-    tradingEnabled: false,
     reasons: ["SERVICE_NOT_READY"],
   });
 });

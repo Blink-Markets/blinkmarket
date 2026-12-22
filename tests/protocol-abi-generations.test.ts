@@ -500,8 +500,8 @@ test("the log reader decodes CreditGateLifted on a current-generation deployment
         "DisputeOpened",
         { disputeId: 1n, marketId: 1n, challenger: addr(6) },
         encodeAbiParameters(
-          [{ type: "uint8" }, { type: "uint256" }, { type: "uint8" }, { type: "bytes32" }],
-          [1, 5000000n, 0, specHash],
+          [{ type: "uint8" }, { type: "uint256" }, { type: "uint8" }, { type: "bytes32" }, { type: "uint8" }],
+          [1, 5000000n, 0, specHash, 1],
         ),
       ),
       resolution(
@@ -517,7 +517,7 @@ test("the log reader decodes CreditGateLifted on a current-generation deployment
         4,
         "Appealed",
         { disputeId: 1n, round: 1n, appellant: addr(5) },
-        encodeAbiParameters([{ type: "uint8" }, { type: "uint256" }], [1, 10000000n]),
+        encodeAbiParameters([{ type: "uint8" }, { type: "uint256" }, { type: "uint8" }], [1, 10000000n, 0]),
       ),
       resolution(
         5,
@@ -595,7 +595,7 @@ test("the p2-alpha-1 params() tuple is a prefix of the current one, so an older 
   );
   assert.deepEqual(
     current.components.slice(frozen.components.length).map((c) => c.name),
-    ["keeperReward"],
+    ["maxMarketDuration", "keeperReward", "minTakerFee", "makerFeeShareBps"],
   );
   // The bytes of a current params() decode with the frozen tuple to the same values of the shared fields.
   const value = Object.fromEntries(

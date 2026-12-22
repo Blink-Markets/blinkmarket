@@ -1,4 +1,4 @@
-import { parseAbi } from "viem";
+import { parseAbi, type Abi } from "viem";
 
 // The slice of the protocol ABI the reference agents and the documentation use: the writes of the
 // role steps in the spec, the views an agent reads before it acts and the custom errors a role
@@ -133,3 +133,36 @@ export const agentAbi = {
     "error AlreadyAnchored()",
   ]),
 } as const;
+
+// The current contract source differs from p2-alpha-1 in these resolution entries: a result
+// challenge and an appeal name the answer they back (0 YES, 1 NO, 2 INVALID), and the events carry it.
+const currentResolution = parseAbi([
+  "event DisputeOpened(uint256 indexed disputeId, uint256 indexed marketId, address indexed challenger, uint8 kind, uint256 bond, uint8 ground, bytes32 evidenceHash, uint8 claim)",
+  "event Appealed(uint256 indexed disputeId, uint256 indexed round, uint8 appealRound, address indexed appellant, uint256 bond, uint8 choice)",
+  "function challengeResult(uint256 id, uint8 claim, bytes32 evidenceHash) returns (uint256 disputeId)",
+  "function appeal(uint256 disputeId, uint8 choice)",
+  "error InvalidChoice()",
+]);
+// keccak256 of the p2-alpha-1 BlinkResolution JSON ABI, as its manifest records it.
+const P2_ALPHA_1_RESOLUTION =
+  "0xababaf21042111812347a572e80b79f8ce8cce01f4905bc93291457382f57f7e";
+type AbiPins = { contracts: Partial<Record<string, { abiHash: string }>> };
+
+/** The rules a deployment's contracts apply; only the current ones can propose and vote INVALID. */
+export function resolutionRulesOf(
+  deployment: AbiPins,
+): "p2-alpha-1" | "current" {
+  return deployment.contracts.BlinkResolution?.abiHash.toLowerCase() ===
+    P2_ALPHA_1_RESOLUTION
+    ? "p2-alpha-1"
+    : "current";
+}
+
+/** The BlinkResolution ABI of one deployment. */
+export function resolutionAbiFor(deployment: AbiPins): Abi {
+  const live: Abi = agentAbi.resolution;
+  if (resolutionRulesOf(deployment) === "p2-alpha-1") return live;
+  const name = (item: Abi[number]) => ("name" in item ? item.name : "");
+  const replaced = new Set(currentResolution.map(name));
+  return [...live.filter((i) => !replaced.has(name(i))), ...currentResolution];
+}

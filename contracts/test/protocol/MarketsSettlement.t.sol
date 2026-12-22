@@ -118,7 +118,7 @@ contract MarketsSettlementTest is ProtocolBase {
 
     function _dispute(bool succeeds) private {
         _propose(Outcome.YES);
-        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, EVIDENCE);
+        vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, Outcome.NO, EVIDENCE);
         uint8 choice = succeeds ? 1 : 0;
         vm.prank(juror);
         resolution.commitVote(dispute, keccak256(abi.encode(dispute, uint256(0), juror, choice, EVIDENCE)));
@@ -158,35 +158,35 @@ contract MarketsSettlementTest is ProtocolBase {
     }
 
     function test_feeSplitMatchesParams() public {
-        _fill(taker, 0, 100, 6000); // fee pool = 600,000 micros
+        _fill(taker, 0, 100, 6000); // fee pool = 600,000 taker + 250,000 maker = 850,000 micros
         _unchallenged(Outcome.YES);
-        _distribute(120_000 * MICRO, 108_000 * MICRO, 0, 120_000 * MICRO);
+        _distribute(170_000 * MICRO, 153_000 * MICRO, 0, 170_000 * MICRO);
         uint256 before = shares.balanceOf(juror);
         vm.warp(clock.now_() + 7 days);
         vm.prank(juror); jurors.claimRewards();
         uint256 claimed = shares.balanceOf(juror) - before;
-        require(claimed >= 119_999 * MICRO && claimed <= 120_000 * MICRO, "streamed fees");
+        require(claimed >= 169_999 * MICRO && claimed <= 170_000 * MICRO, "streamed fees");
     }
 
-    function test_invalidSendsCreatorShareToJurors() public {
+    function test_undecidedInvalidSendsCreatorShareToTheTreasury() public {
         _fill(taker, 0, 100, 6000);
         _timeout();
-        _distribute(0, 0, 0, 348_000 * MICRO);
+        _distribute(0, 0, 0, 127_500 * MICRO);
     }
 
-    function test_timeoutWithProposalSendsResolutionShareToJurors() public {
+    function test_undecidedTimeoutWithProposalSendsResolutionShareToTheTreasury() public {
         _fill(taker, 0, 100, 6000);
         _propose(Outcome.YES);
-        vm.prank(challenger); resolution.challengeResult(id, EVIDENCE); // an unchallenged proposal would stand
+        vm.prank(challenger); resolution.challengeResult(id, Outcome.NO, EVIDENCE); // an unchallenged proposal would stand
         _timeout();
-        _distribute(0, 0, 0, 348_000 * MICRO);
+        _distribute(0, 0, 0, 127_500 * MICRO);
     }
 
     function test_bountyPaidOnlyOnSuccessfulChallenge() public {
         _fill(taker, 0, 100, 6000);
         _dispute(true);
         require(resolution.bountyWinner(id) == challenger, "successful challenger");
-        _distribute(120_000 * MICRO, 0, 30_000 * MICRO, 198_000 * MICRO);
+        _distribute(170_000 * MICRO, 0, 42_500 * MICRO, 280_500 * MICRO);
         _assertFinal(Outcome.NO);
     }
 
@@ -194,13 +194,13 @@ contract MarketsSettlementTest is ProtocolBase {
         _fill(taker, 0, 100, 6000);
         _dispute(false);
         require(resolution.bountyWinner(id) == proposer, "resolution records winning proposer");
-        _distribute(120_000 * MICRO, 108_000 * MICRO, 0, 120_000 * MICRO);
+        _distribute(170_000 * MICRO, 153_000 * MICRO, 0, 170_000 * MICRO);
         _assertFinal(Outcome.YES);
     }
 
     function _redeem(address who, Outcome outcome) private returns (uint256 payout) {
         (uint256 yes, uint256 no) = markets.getPosition(id, who);
-        payout = outcome == Outcome.YES ? yes * ONE : outcome == Outcome.NO ? no * ONE : (yes + no) * ONE / 2;
+        payout = outcome == Outcome.YES ? yes * ONE : outcome == Outcome.NO ? no * ONE : markets.positionCost(id, who);
         uint256 before = shares.balanceOf(who);
         vm.prank(who); markets.redeem(id);
         eq(shares.balanceOf(who) - before, payout);
@@ -227,6 +227,7 @@ contract MarketsSettlementTest is ProtocolBase {
         paid += _redeem(otherTaker, outcome);
         if (outcome != Outcome.NO) markets.distributeFees(id);
         eq(markets.getMarket(id).escrowMicros, 0);
+        // Each pair pays one share to the winning side; INVALID returns the whole escrow at cost.
         eq(paid, 21 * ONE);
         eq(held, paid + fees + bond + markets.makerFree(maker));
         eq(shares.balanceOf(address(markets)), markets.makerFree(maker));
@@ -250,6 +251,7 @@ contract MarketsSettlementTest is ProtocolBase {
     }
 
     function test_finalReturnsBondReportsCreditAndUnlocksCreatorOnce() public {
+        _fill(taker, 0, 100, 6000); // outside fees 850,000 micros: credit basis min(100 * ONE, 170 * ONE) = 100 units, capped at 50
         uint256 before = shares.balanceOf(creator);
         uint256 bond = markets.getMarket(id).creationBond;
         vm.prank(creator); registry.requestRoleExit(Role.CREATOR);
@@ -267,6 +269,7 @@ contract MarketsSettlementTest is ProtocolBase {
     }
 
     function test_timeoutPendingAndOpenReturnBondAndReportLoss() public {
+        _fill(taker, 0, 1, 5000);
         vm.prank(address(markets)); registry.reportGain(creator, Role.CREATOR, 100 * ONE);
         uint256 before = shares.balanceOf(creator);
         uint256 bond = markets.getMarket(id).creationBond;
@@ -277,7 +280,7 @@ contract MarketsSettlementTest is ProtocolBase {
         uint256 pending = _create(10);
         vm.warp(markets.getMarket(pending).hardDeadline);
         resolution.finalizeTimeout(pending);
-        eq(markets.finalizedCount(), 2);
+        eq(markets.finalizedCount(), 1); // the untraded market does not count
         eq(markets.openPayoutTotal(), 0);
         vm.prank(creator); registry.requestRoleExit(Role.CREATOR);
         vm.warp(clock.now_() + p.roleExitCooldown);
@@ -301,17 +304,125 @@ contract MarketsSettlementTest is ProtocolBase {
         eq(markets.openPayoutTotal(), 250 * ONE);
     }
 
-    function test_washTradingEarnsNoCredit() public {
+    // Issue #28 item 5: credit follows fees that others paid, not maxPayout.
+
+    function test_untradedMarketEarnsNoCredit() public {
+        _unchallenged(Outcome.YES);
+        eq(registry.creditOf(creator, Role.CREATOR), 0);
+        eq(registry.creditOf(proposer, Role.PROPOSER), 0);
+        eq(markets.finalizedCount(), 0);
+        eq(markets.creditBasis(id), 0);
+    }
+
+    function test_creditScalesWithOutsideFeesAndIsCappedByMaxPayout() public {
         _setUp(100, 10 * ONE, 1000);
-        uint256 empty = _create(100);
-        for (uint256 i; i < 100; ++i) _fill(taker, uint8(i % 2), 1, 5000);
+        _fill(taker, 0, 50, 6000); // fees: taker 300_000 * MICRO + maker 125_000 * MICRO = 425_000 * MICRO
+        eq(markets.outsideFees(id), 425_000 * MICRO);
+        eq(markets.creditBasis(id), 85 * ONE); // 425_000 * MICRO x 200
         _unchallenged(Outcome.YES);
-        uint256 tradedCredit = registry.creditOf(creator, Role.CREATOR);
-        id = empty;
+        eq(registry.creditOf(creator, Role.CREATOR), 8); // 85 * ONE / (10 * ONE)
+        eq(registry.creditOf(proposer, Role.PROPOSER), 8);
+        eq(markets.finalizedCount(), 1);
+        // A heavily traded market is capped at maxPayout: 100 * ONE / (10 * ONE).
+        id = _create(100);
+        vm.warp(markets.getMarket(id).openAt);
         markets.open(id);
+        _fill(taker, 0, 100, 5000); // fees 500_000 * MICRO + 250_000 * MICRO = 750_000 * MICRO, x200 = 150 * ONE, capped at maxPayout
+        eq(markets.creditBasis(id), 100 * ONE);
+    }
+
+    function test_creatorsOwnFeesEarnNoCredit() public {
+        _setUp(100, 10 * ONE, 1000);
+        address creatorTaker = creator;
+        vm.prank(creator); registry.joinRole(Role.TAKER, p.minRoleStake);
+        _fill(creatorTaker, 0, 100, 6000); // taker fee 600_000 * MICRO is the creator's own; the maker's 250_000 * MICRO is not
+        eq(markets.feesPaidTotal(id), 850_000 * MICRO);
+        eq(markets.outsideFees(id), 250_000 * MICRO);
         _unchallenged(Outcome.YES);
-        eq(registry.creditOf(creator, Role.CREATOR) - tradedCredit, tradedCredit);
-        eq(tradedCredit, 10); // 100 shares cap / 10 shares per point; no volume term or cap saturation.
+        eq(registry.creditOf(creator, Role.CREATOR), 5); // 250_000 * MICRO x 200 = 50 * ONE / (10 * ONE), not the 10 (the maxPayout cap) an unrelated taker earns
+    }
+
+    function test_proposerIsNotCountedAsOutsideAndTheCreatorProposerGainsOnce() public {
+        _setUp(100, 10 * ONE, 1000);
+        vm.startPrank(creator);
+        registry.joinRole(Role.PROPOSER, p.minRoleStake);
+        vm.stopPrank();
+        _fill(taker, 0, 100, 6000);
+        vm.warp(markets.getMarket(id).closeAt);
+        vm.prank(creator); resolution.propose(id, Outcome.YES, EVIDENCE, "fixture://evidence");
+        vm.warp(clock.now_() + p.resultChallengeWindow[0]);
+        resolution.finalizeUnchallenged(id);
+        eq(registry.creditOf(creator, Role.CREATOR), 10);
+        eq(registry.creditOf(creator, Role.PROPOSER), 0); // one party in both roles earns the creator credit only
+    }
+
+    function test_proposersOwnFeesAreNotOutsideFees() public {
+        _setUp(100, 10 * ONE, 1000);
+        // A proposer distinct from the creator that also trades: the fees it pays as a taker are not outside fees.
+        vm.prank(proposer); registry.joinRole(Role.TAKER, p.minRoleStake);
+        _fill(proposer, 0, 50, 6000); // taker fee 300_000 * MICRO is the proposer's own; the maker's 125_000 * MICRO is not
+        _fill(taker, 1, 50, 5000); // taker fee 250_000 * MICRO and maker fee 125_000 * MICRO, both outside
+        eq(markets.feesPaidTotal(id), 800_000 * MICRO);
+        // Before it proposes, nothing says who the proposer is, so its fee still counts as outside.
+        eq(markets.outsideFees(id), 800_000 * MICRO);
+        _propose(Outcome.YES);
+        eq(markets.outsideFees(id), 500_000 * MICRO); // without the exclusion this stays 800_000 * MICRO
+        eq(markets.creditBasis(id), 100 * ONE);
+        vm.warp(clock.now_() + p.resultChallengeWindow[0]);
+        resolution.finalizeUnchallenged(id);
+        eq(registry.creditOf(proposer, Role.PROPOSER), 10); // maxPayout 100 * ONE / (10 * ONE)
+    }
+
+    function test_dustTradingDoesNotAdvanceThePhaseIn() public {
+        _setUp(100, 100 * ONE, 1000);
+        // One 1-share fill at 1 bps by another address: the floor 1,000 plus the maker fee 2,500 is all it pays.
+        _fill(otherTaker, 0, 1, 1);
+        eq(markets.outsideFees(id), 3_500 * MICRO);
+        eq(markets.creditBasis(id), 700_000 * MICRO); // below one credit unit of 100 * ONE
+        _unchallenged(Outcome.YES);
+        eq(markets.finalizedCount(), 0);
+        eq(registry.creditOf(creator, Role.CREATOR), 0);
+    }
+
+    function test_marketCountsWhenItsBasisBuysOneCreditPoint() public {
+        // 50 shares at 6000: outside fees 425_000 * MICRO, basis 85 * ONE.
+        _setUp(100, 85 * ONE, 1000);
+        _fill(taker, 0, 50, 6000);
+        eq(markets.creditBasis(id), 85 * ONE);
+        _unchallenged(Outcome.YES);
+        eq(markets.finalizedCount(), 1); // basis == creditUnit
+        eq(registry.creditOf(creator, Role.CREATOR), 1);
+
+        _setUp(100, 85 * ONE + 1, 1000);
+        _fill(taker, 0, 50, 6000);
+        _unchallenged(Outcome.YES);
+        eq(markets.finalizedCount(), 0); // one micro short of a credit point
+        eq(registry.creditOf(creator, Role.CREATOR), 0);
+    }
+
+    function test_lateUnchallengedProposalOnAnUntradedMarketEarnsNoGain() public {
+        _propose(Outcome.YES);
+        _timeout(); // finalizeTimeout ends an unchallenged proposal through the same path as finalizeUnchallenged
+        eq(registry.creditOf(proposer, Role.PROPOSER), 0);
+        eq(registry.creditOf(creator, Role.CREATOR), 0);
+        eq(markets.finalizedCount(), 0);
+    }
+
+    function test_feeFloorAppliesAtAnExtremePrice() public {
+        uint256 before = shares.balanceOf(taker);
+        _fill(taker, 0, 1, 1); // 1 bps: the cost is 100 micros and a 1% fee would be 1
+        eq(before - shares.balanceOf(taker), 100 * MICRO + registry.params().minTakerFee);
+        eq(markets.feesPaidBy(id, taker), registry.params().minTakerFee);
+    }
+
+    function test_washTradingBetweenOwnAddressesCostsFees() public {
+        _setUp(100, 10 * ONE, 1000);
+        uint256 before = shares.balanceOf(taker);
+        for (uint256 i; i < 100; ++i) _fill(taker, uint8(i % 2), 1, 5000);
+        // 100 fills of cost 500_000 * MICRO each: the taker pays 1% = 5_000 * MICRO per fill and the maker 2_500 * MICRO, with no way to fill for free.
+        eq(markets.feesPaidBy(id, taker), 100 * 5_000 * MICRO);
+        require(before - shares.balanceOf(taker) == 100 * (500_000 * MICRO + 5_000 * MICRO), "taker paid cost and fee");
+        eq(markets.feesPaidBy(id, maker), 100 * 2_500 * MICRO); // 0.25% of a 1 * ONE notional
         eq(registry.creditOf(maker, Role.MAKER), 0);
         eq(registry.creditOf(taker, Role.TAKER), 0);
     }

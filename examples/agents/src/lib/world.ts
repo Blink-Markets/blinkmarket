@@ -5,7 +5,8 @@ import { ROLE_NAMES, type RoleName } from "./env.ts";
 import { MAX_URL_BYTES, isCanonicalHttpsUrl, jsonBytes } from "./fetcher.ts";
 
 export type Belief = {
-  outcome?: "YES" | "NO";
+  /** INVALID only where the operator holds that the spec's INVALID condition is met or that no source answers. */
+  outcome?: "YES" | "NO" | "INVALID";
   probabilityBps?: number;
   objection?: { ground: keyof typeof CREATION_GROUND; evidence: string };
   appeal?: boolean;
@@ -89,7 +90,8 @@ function parseBelief(raw: unknown, path: string): Belief {
   only(b, path, ["outcome", "probabilityBps", "objection", "appeal"]);
   const belief: Belief = {};
   if (b.outcome !== undefined) {
-    if (b.outcome !== "YES" && b.outcome !== "NO") throw invalid(`${path}.outcome`, "must be YES or NO");
+    if (b.outcome !== "YES" && b.outcome !== "NO" && b.outcome !== "INVALID")
+      throw invalid(`${path}.outcome`, "must be YES, NO or INVALID");
     belief.outcome = b.outcome;
   }
   if (b.probabilityBps !== undefined)

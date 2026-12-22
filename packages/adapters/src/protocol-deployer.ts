@@ -396,6 +396,8 @@ export function planProtocolDeployment(input: {
   if (!Number.isSafeInteger(input.nonce) || input.nonce < 0)
     throw new Error("INVALID_NONCE");
   const params = ProtocolParams.parse(input.params);
+  if (params.maxMarketDuration === undefined)
+    throw new Error("INVALID_PARAMS: maxMarketDuration");
   if (input.previousRegistry && !input.shared)
     throw new Error("PREVIOUS_REGISTRY_REQUIRES_SHARED");
   if (input.collateral && !input.shared)

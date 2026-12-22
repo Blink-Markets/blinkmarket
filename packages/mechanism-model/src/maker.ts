@@ -129,8 +129,15 @@ export class ReferenceMaker {
   }
 }
 
-/** What a taker's fills pay out at the outcome, in share base units: a winning outcome share is worth one share, an INVALID one half a share (spec 4.4). */
-export function takerPayoff(fills: readonly Fill[], taker: string, outcome: Outcome): bigint {
+/**
+ * How an INVALID market redeems: half a share for each outcome share (spec 4.4, generation p2-alpha-1), or the position's
+ * cost, fees not refunded (issue #65 D4).
+ */
+export type InvalidPayout = "half" | "cost";
+
+/** What a taker's fills pay out at the outcome, in share base units: a winning outcome share is worth one share; an INVALID market pays by `invalidPayout`. */
+export function takerPayoff(fills: readonly Fill[], taker: string, outcome: Outcome, invalidPayout: InvalidPayout = "half"): bigint {
+  if (outcome === "INVALID" && invalidPayout === "cost") return fills.reduce((cost, fill) => (fill.taker === taker ? cost + fill.notional : cost), 0n);
   let held = 0n;
   for (const fill of fills) {
     if (fill.taker !== taker) continue;
@@ -141,8 +148,8 @@ export function takerPayoff(fills: readonly Fill[], taker: string, outcome: Outc
 }
 
 /** The taker's net at the outcome: its payoff minus every notional and fee it paid. */
-export function takerNet(fills: readonly Fill[], taker: string, outcome: Outcome): bigint {
+export function takerNet(fills: readonly Fill[], taker: string, outcome: Outcome, invalidPayout: InvalidPayout = "half"): bigint {
   let paid = 0n;
   for (const fill of fills) if (fill.taker === taker) paid += fill.notional + fill.fee;
-  return takerPayoff(fills, taker, outcome) - paid;
+  return takerPayoff(fills, taker, outcome, invalidPayout) - paid;
 }

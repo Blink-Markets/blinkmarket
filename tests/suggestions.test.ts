@@ -168,6 +168,7 @@ test("text bounds", async () => {
       payload: '"not an object"',
     });
     assert.equal(notAnObject.statusCode, 400);
+    assert.equal(notAnObject.json().details.issues[0].path, "body");
     assert.equal((await suggest(f, { text: "x".repeat(20) })).statusCode, 201);
     assert.equal(
       (await suggest(f, { text: "x".repeat(2000) })).statusCode,

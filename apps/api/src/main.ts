@@ -154,6 +154,8 @@ try {
                           markets: generation.generation.markets,
                           maxFillShares: generation.params.maxFillShares,
                           unit: collateralOf(generation).unit,
+                          feeBps: generation.params.feeBps,
+                          makerFeeShareBps: generation.params.makerFeeShareBps,
                         },
                       }),
                       createTxTrackingService({

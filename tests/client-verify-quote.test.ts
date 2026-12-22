@@ -4,8 +4,10 @@ import { hashTypedData, verifyTypedData, type Hex } from "viem";
 import {
   DEFAULT_MIN_VALIDITY_SECONDS,
   QuoteVerificationError,
+  minTakerFeeOf,
   approvalFor,
   takerCostOf,
+  feeOf,
   verifySignedQuote,
   type QuoteVerificationCode,
   type QuoteVerificationContext,
@@ -234,4 +236,44 @@ test("verifySignedQuote is async so an un-awaited call cannot pass as verified",
   const pending = verifySignedQuote(baseQuote, signature, ctx());
   assert.ok(pending instanceof Promise);
   await pending;
+});
+
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const) {
+  // Params.minTakerFee is in base units of the collateral: 1,000 at 6 decimals.
+  const FLOOR = 1_000n * (unit / UNIT_6);
+  // 1 share at 1 bps: the 1% rate would be a hundredth of the cost, and the floor is above it.
+  const tiny = { quantity: "1", priceBps: "1" };
+
+  test(`the fee never falls below the generation's per-fill floor, with ${label}`, () => {
+    const cost = takerCostOf(tiny, unit);
+    assert.equal(cost, 100n * (unit / UNIT_6));
+    assert.equal(feeOf(cost, FEE_BPS, FLOOR), FLOOR);
+    assert.equal(approvalFor(tiny, FEE_BPS, unit, FLOOR), cost + FLOOR);
+    // Above the floor the rate applies unchanged.
+    assert.equal(feeOf(4n * unit, FEE_BPS, FLOOR), (4n * unit) / 100n);
+  });
+
+  test(`verifySignedQuote applies the floor only when the context carries one, with ${label}`, async () => {
+    const tinyQuote = { ...baseQuote, ...tiny };
+    const signature = await sign(tinyQuote);
+    const rfq = { marketId: "1", side: "YES" as const, quantity: "1", taker };
+    const cost = takerCostOf(tiny, unit);
+    const old = await verifySignedQuote(tinyQuote, signature, ctx({ unit, rfq }));
+    assert.equal(old.fee, cost / 100n);
+    assert.equal(old.maxCost, cost + cost / 100n);
+    const floored = await verifySignedQuote(tinyQuote, signature, ctx({ unit, rfq, minTakerFee: FLOOR }));
+    assert.equal(floored.fee, FLOOR);
+    assert.equal(floored.maxCost, cost + FLOOR);
+  });
+}
+
+test("a generation without minTakerFee (p2-alpha-1) keeps the rate-only fee", () => {
+  // Its contract charges 1 base unit here; a floor would make fee and maxCost too high for live quotes.
+  assert.equal(minTakerFeeOf({}), 0n);
+  assert.equal(minTakerFeeOf({ minTakerFee: "1000" }), 1_000n);
+  assert.equal(feeOf(100n, FEE_BPS), 1n);
+  assert.equal(approvalFor({ quantity: "1", priceBps: "1" }, FEE_BPS, UNIT_6), 101n);
 });

@@ -14,19 +14,18 @@
 // of the newest blocks a scan leaves unread), only that vote waits and the others go on.
 //
 // A creation dispute is voted 1 (upheld) iff the model objects. A result dispute is voted with the
-// model's outcome; a proposal whose evidence bytes cannot be fetched from `/v1/content` is
-// unsupported and is voted against (the archived-bytes rule). An agent outside this repository
-// imports the same names from "@blink/client".
+// model's own answer, and not at all when it has none: missing evidence does not turn the vote into
+// another answer. An agent outside this repository imports the same names from "@blink/client".
 import { randomBytes } from "node:crypto";
 import { bytesToHex, parseEventLogs, type Hex } from "viem";
-import { OUTCOME, agentAbi, voteCommitment } from "@blink/client";
+import { agentAbi, voteCommitment } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import { blockAtOrAfter, chainOrigin, scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import {
   actedOn,
   chainSeconds,
-  evidenceAvailable,
+  choiceFor,
   listAll,
   readDispute,
   isRevert,
@@ -171,7 +170,7 @@ async function decide(
   ctx: AgentContext,
   item: MarketItem,
   dispute: Dispute,
-): Promise<{ choice: 0 | 1 } | { skip: string }> {
+): Promise<{ choice: number } | { skip: string }> {
   const me = ctx.account.address;
   const { market } = item;
   if (sameAddress(market.creator, me) || sameAddress(dispute.challenger, me)) return { skip: "CONFLICTED" };
@@ -188,11 +187,9 @@ async function decide(
   const { proposal } = await ctx.client.getMarket({ marketId: market.marketId });
   if (!proposal) return { skip: "NO_PROPOSAL" };
   if (sameAddress(proposal.proposer, me)) return { skip: "CONFLICTED" };
-  const proposed = OUTCOME[proposal.outcome as "YES" | "NO"];
-  // Unsupported: the only vote against a proposal is the other outcome.
-  if (!(await evidenceAvailable(ctx, proposal.evidenceHash))) return { choice: proposed === 0 ? 1 : 0 };
   const answer = await ctx.model.outcome(view);
-  return answer ? { choice: OUTCOME[answer.outcome] } : { skip: "NO_ANSWER" };
+  const choice = answer ? choiceFor(ctx, answer.outcome) : undefined;
+  return choice === undefined ? { skip: "NO_ANSWER" } : { choice };
 }
 
 async function markSkipped(ctx: AgentContext, voteKey: string, reason: string) {

@@ -640,6 +640,8 @@ async function startPglitePlatform(
             markets: deployment.generation.markets,
             maxFillShares: deployment.params.maxFillShares,
             unit: collateralOf(deployment).unit,
+            feeBps: deployment.params.feeBps,
+            makerFeeShareBps: deployment.params.makerFeeShareBps,
           },
         }),
         createTxTrackingService({

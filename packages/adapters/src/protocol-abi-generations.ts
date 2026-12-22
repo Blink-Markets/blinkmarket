@@ -1,5 +1,5 @@
 import type { Abi } from "viem";
-import type { ProtocolDeployment } from "@blink/schemas";
+import type { ProtocolDeployment, ResolutionRules } from "@blink/schemas";
 import { protocolAbi, type ProtocolContractName } from "./protocol-abi.js";
 import { p2Alpha1Abi } from "./protocol-abi-p2-alpha-1.js";
 
@@ -54,4 +54,14 @@ export function protocolAbiFor(
     if (pinned) abi[slot] = pinned;
   }
   return abi as Record<ProtocolContractName, Abi>;
+}
+
+/** The rules one deployment's contracts apply: p2-alpha-1 by its pinned abiHash, the rest current. */
+export function resolutionRulesOf(
+  deployment: Pick<ProtocolDeployment, "contracts">,
+): ResolutionRules {
+  const hash = deployment.contracts.BlinkResolution?.abiHash.toLowerCase();
+  return hash !== undefined && frozen[hash] === p2Alpha1Abi.resolution
+    ? "p2-alpha-1"
+    : "current";
 }
