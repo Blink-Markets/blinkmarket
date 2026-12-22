@@ -282,6 +282,7 @@ const generationAddresses = (
 const VAULT_READS = parseAbi([
   "function asset() view returns (address)",
   "function decimals() view returns (uint8)",
+  "function rateWad() view returns (uint256)",
 ]);
 const VAULT_ARGS = parseAbiParameters(
   "address asset, uint256 rateWad, uint256 seedAssets, uint256 reserveAssets",
@@ -718,9 +719,9 @@ async function run(
     ])
       if (!(await client.getCode({ address: address as Address })))
         throw new Error("SHARED_NOT_DEPLOYED: " + address);
-    // A vault with code is not yet the vault the plan names: it must hold the shared bUSD and count its shares
-    // in 18 decimals, or every generation on it would be built over a different collateral.
-    const readVault = (functionName: "asset" | "decimals") =>
+    // A vault with code is not yet the vault the plan names: it must hold the shared bUSD, count its shares
+    // in 18 decimals and pay the planned rate, or every generation on it would be built over a different collateral.
+    const readVault = (functionName: "asset" | "decimals" | "rateWad") =>
       client
         .readContract({
           address: plan.collateral.vault as Address,
@@ -750,6 +751,16 @@ async function run(
           vaultDecimals +
           " decimals, not " +
           VAULT_DECIMALS,
+      );
+    const vaultRate = await readVault("rateWad");
+    if (vaultRate !== BigInt(plan.collateral.rateWad))
+      throw new Error(
+        "VAULT_RATE_MISMATCH: the vault " +
+          plan.collateral.vault +
+          " pays the rate " +
+          vaultRate +
+          ", not " +
+          plan.collateral.rateWad,
       );
     // The price source is immutable. It must count one token as one whole unit of the vault's shares, or
     // the security bound compares amounts of different scale and no market can open.

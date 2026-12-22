@@ -749,7 +749,7 @@ async function createMarketOn(d: ProtocolDeployment) {
 }
 const MARKET_STATE = { PENDING: 0, OPEN: 1 } as const;
 
-/** The runtime of `source` copied to a new address with every occurrence of an immutable replaced by `value`. */
+/** The runtime of `source` copied to a new address, one per immutable, with every occurrence of an immutable replaced by `value`. */
 async function copyWithImmutable(source: Address, name: string, value: bigint): Promise<Address> {
   const { MockYieldVault: artifact } = await loadProtocolArtifacts();
   const references = (artifact as unknown as {
@@ -758,7 +758,7 @@ async function copyWithImmutable(source: Address, name: string, value: bigint): 
   const code = hexToBytes((await client.getCode({ address: source }))!);
   for (const { start, length } of references)
     code.set(hexToBytes(("0x" + value.toString(16).padStart(length * 2, "0")) as `0x${string}`), start);
-  const copy = ("0x" + "c0".repeat(19) + "01") as Address;
+  const copy = ("0x" + keccak256(toBytes(name)).slice(-40)) as Address;
   await client.request({
     method: "anvil_setCode" as never,
     params: [copy, bytesToHex(code)] as never,
@@ -902,7 +902,7 @@ test("a sharedFrom whose vault holds another asset or counts another rate than t
   }
 });
 
-test("a reused vault must hold the shared bUSD and count in 18 decimals, or nothing is sent", async () => {
+test("a reused vault must hold the shared bUSD, count in 18 decimals and pay the planned rate, or nothing is sent", async () => {
   const snapshot = await anvil.snapshot();
   try {
     const other = await deployVaultOverOtherAsset();
@@ -911,10 +911,21 @@ test("a reused vault must hold the shared bUSD and count in 18 decimals, or noth
       "ERC4626._underlyingDecimals",
       18n,
     );
+    // The plan and the manifest agree on the rate, and only the vault itself pays another one.
+    const wrongRate = await copyWithImmutable(
+      generation1.collateral!.vault as Address,
+      "MockYieldVault.rateWad",
+      50_000_000_000_000_000n,
+    );
     const cases: [string, Address, RegExp][] = [
       ["another asset", other.vault, /VAULT_ASSET_MISMATCH/],
       ["a contract that is no vault", generation1.shared.token as Address, /VAULT_ASSET_MISMATCH/],
       ["shares in 30 decimals", wrongDecimals, /VAULT_DECIMALS_MISMATCH: .* counts in 30 decimals, not 18/],
+      [
+        "another rate",
+        wrongRate,
+        /VAULT_RATE_MISMATCH: .* pays the rate 50000000000000000, not 40000000000000000/,
+      ],
     ];
     for (const [name, vault, message] of cases) {
       const collateral = { ...generation1.collateral!, vault };
