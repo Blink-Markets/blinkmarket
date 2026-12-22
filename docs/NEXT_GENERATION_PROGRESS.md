@@ -34,3 +34,27 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - Review of the update: the code is sound, and the reviewer asked for this note.
 
 **For Task 3.** The 9 failures are the three `Faucet.t.sol` tests that read `busd` from the base, the contract wallet's `setUp` (it must deposit into the vault), the two attack-cost rounding tests, `test_feeRoundingConservesPool` (it moves to the 6-decimal suite), the juror dust in `test_normalPath`, and the 6-decimal hostile token.
+
+## Stage 2b. Early exit and one trader role
+
+Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026-12-22-next-generation-stage-2b-early-exit.md).
+
+### Task 1. The reference model of a position
+
+**Status.** Implemented, in a draft pull request. It starts from `main`, because it needs nothing of stage 2. Tasks 2 to 6 stack on the end of stage 2.
+
+**Scope.** `packages/mechanism-model/src/positions.ts` models one market with opening fills, sales, merges, the fees and caps of O-54 and the payouts. It checks I-26 to I-28 after every step and I-29 on every sale. `scripts/q13/position-steps.ts` writes `vectors/position-steps.json`: 6 scenarios of 40 steps from a fixed seed, with the state after each, for the contract tests of Task 3. No contract, service or agent changed.
+
+**Verification.**
+- `tests/mechanism-model-positions.test.ts`: 19 tests, written before the code. One of them runs 400 random scenarios of up to 80 steps.
+- A separate script, written from the spec and sharing no code with the model, replayed the 240 steps and 6 settlements with equal amounts.
+- 13 faults put into the model one at a time were each caught by the tests.
+- The checks that `check:changed` selects: all typechecks, `check:contracts` and `check:boundaries` pass, and the 34 selected test files pass with 872 tests. `pnpm q13:invariants -- --scenarios 10000 --seed 1` passes.
+
+**Found on the way.**
+- Buying the other side does not always close a position in a full market. When the pair cost less than one unit, the difference stays in the escrow, so the fill reverts unless the maker merges too. A sale always works. The plan's test list for Task 3 now says so.
+- When a call breaks two rules, the model answers with the check that comes first in `fillQuote` today: the caps before the maker's balance.
+
+**For Task 2.** Stage 2 makes an agent count one stake for each role it does not hold yet. With one role for forecasting and trading, it must count that stake once.
+
+**Review.** Not reviewed yet.
