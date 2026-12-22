@@ -51,7 +51,7 @@ contract MarketsTradingTest is ProtocolBase {
         _join(creator, Role.CREATOR);
         _join(m1, Role.MAKER);
         _join(m2, Role.MAKER);
-        _join(taker, Role.TAKER);
+        _join(taker, Role.TRADER);
         address juror = fundedActor("juror");
         for (uint256 i; i < 3; ++i) {
             address donor = address(uint160(uint256(keccak256(abi.encode("donor", i)))));
@@ -179,7 +179,7 @@ contract MarketsTradingTest is ProtocolBase {
         _fail(q, "MissingRole()");
         q.taker = taker;
         vm.prank(taker);
-        registry.requestRoleExit(Role.TAKER);
+        registry.requestRoleExit(Role.TRADER);
         _fail(q, "MissingRole()");
     }
 
@@ -249,7 +249,7 @@ contract MarketsTradingTest is ProtocolBase {
 
     function test_takerCannotBeMaker() public {
         vm.prank(m1);
-        registry.joinRole(Role.TAKER, p.minRoleStake);
+        registry.joinRole(Role.TRADER, p.minRoleStake);
         IBlinkMarkets.Quote memory q = _quote(m1, 0, 1, 6000);
         q.taker = m1;
         _fail(q, "InvalidTaker()");
@@ -302,7 +302,7 @@ contract MarketsTradingTest is ProtocolBase {
         markets.open(id);
         _fill(_quote(m1, 0, 6, 6000));
         address other = fundedActor("other taker");
-        _join(other, Role.TAKER);
+        _join(other, Role.TRADER);
         IBlinkMarkets.Quote memory q = _quote(m2, 1, 4, 6000);
         q.taker = other;
         _fill(q);

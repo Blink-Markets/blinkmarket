@@ -32,8 +32,9 @@ import {
   postgresEvaluationStore,
   postgresHealthReader,
   postgresOperatorStatusStore,
+  resolutionRulesOf,
 } from "@blink/adapters";
-import { collateralOf } from "@blink/schemas";
+import { collateralOf, participantRolesOf } from "@blink/schemas";
 import { apiConfig, modeAtLeast } from "./config.js";
 import { configResponse } from "./config-response.js";
 
@@ -101,6 +102,7 @@ try {
     pool && identity && config.deploymentId && modeAtLeast(config.mode, "markets")
       ? await loadProtocolDeployment(pool, config.deploymentId)
       : undefined;
+  const roles = participantRolesOf(generation && resolutionRulesOf(generation));
   const app = buildApi(
     pool && identity
       ? {
@@ -154,6 +156,7 @@ try {
                           markets: generation.generation.markets,
                           maxFillShares: generation.params.maxFillShares,
                           unit: collateralOf(generation).unit,
+                          tradeRole: roles.trade,
                           feeBps: generation.params.feeBps,
                           makerFeeShareBps: generation.params.makerFeeShareBps,
                         },
@@ -172,6 +175,7 @@ try {
                         deployment: {
                           markets: generation.generation.markets,
                           anchor: generation.shared.anchor,
+                          forecastRole: roles.forecast,
                         },
                         content: contentStore!,
                         freshness: {

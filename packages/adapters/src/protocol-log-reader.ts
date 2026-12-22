@@ -10,7 +10,7 @@ import {
   MarketStateName,
   OutcomeName,
   ClassName,
-  RoleName,
+  roleNamesOf,
   hasHouseContracts,
   type ProtocolDeployment,
 } from "@blink/schemas";
@@ -497,7 +497,8 @@ export function protocolLogReader(
             a.registered
           )
             return false;
-          for (const [i, role] of RoleName.options.entries()) {
+          for (const [i, role] of roleNamesOf(rules.resolutionRules).entries()) {
+            if (role === null) continue;
             if (
               (await read("registry", "hasRole", [a.address, i], blockHash)) !==
                 hasRole(a, role, deployment.params.minRoleStake) ||
@@ -515,7 +516,7 @@ export function protocolLogReader(
               role !== "JUROR" &&
               String(
                 await read("registry", "roleStake", [a.address, i], blockHash),
-              ) !== a.roles[role].stakeMicros
+              ) !== a.roles[role]?.stakeMicros
             )
               return false;
           }

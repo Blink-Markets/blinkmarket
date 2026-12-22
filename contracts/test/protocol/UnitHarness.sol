@@ -113,8 +113,8 @@ abstract contract UnitHarness is ProtocolBase {
         resolution = new BlinkResolution(a);
         creator = _role(actor("creator"), Role.CREATOR);
         maker = _role(vm.addr(MAKER_KEY), Role.MAKER);
-        taker = _role(actor("taker"), Role.TAKER);
-        otherTaker = _role(actor("otherTaker"), Role.TAKER);
+        taker = _role(actor("taker"), Role.TRADER);
+        otherTaker = _role(actor("otherTaker"), Role.TRADER);
         proposer = _role(actor("proposer"), Role.PROPOSER);
         keeper = actor("keeper");
         _stakeJuror(actor("juror"));

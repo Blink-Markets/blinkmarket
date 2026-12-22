@@ -1,3 +1,4 @@
+import { participantRolesOf, roleNamesOf } from "@blink/schemas";
 import { parseAbi, type Abi } from "viem";
 
 // The slice of the protocol ABI the reference agents and the documentation use: the writes of the
@@ -157,6 +158,10 @@ export function resolutionRulesOf(
     ? "p2-alpha-1"
     : "current";
 }
+
+/** The number of the role that forecasts: FORECASTER on p2-alpha-1, else TRADER, which also fills quotes. */
+export const forecastRoleIdOf = (deployment: AbiPins): number =>
+  roleNamesOf(resolutionRulesOf(deployment)).indexOf(participantRolesOf(resolutionRulesOf(deployment)).forecast);
 
 /** The BlinkResolution ABI of one deployment. */
 export function resolutionAbiFor(deployment: AbiPins): Abi {

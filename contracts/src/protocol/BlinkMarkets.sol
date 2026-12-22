@@ -286,7 +286,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         if (m.state != MarketState.OPEN || block.timestamp < m.openAt) revert MarketNotOpen();
         if (block.timestamp >= m.closeAt) revert MarketClosed();
         if (q.taker != msg.sender || q.taker == q.maker) revert InvalidTaker();
-        if (!registry.hasRole(q.maker, Role.MAKER) || !registry.hasRole(msg.sender, Role.TAKER)) revert MissingRole();
+        if (!registry.hasRole(q.maker, Role.MAKER) || !registry.hasRole(msg.sender, Role.TRADER)) revert MissingRole();
         if (q.specHash != m.specHash) revert InvalidSpec();
         if (q.side > 1) revert InvalidSide();
         Params memory p = registry.params();

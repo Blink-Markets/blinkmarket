@@ -178,12 +178,12 @@ async function openMarket(platform: AlphaPlatform, dirs: string[]): Promise<stri
   return marketId;
 }
 
-/** Deposit, register, MAKER and FORECASTER, and an API key issued on the wallet proof: all from the CDP account. */
+/** Deposit, register, MAKER and TRADER, and an API key issued on the wallet proof: all from the CDP account. */
 async function checkOnboarding(cdp: Agent) {
   const names = cdp.lines.map((l) => l.event);
   for (const step of ["shares_deposited", "registered", "api_key_issued"]) assert.ok(names.includes(step), step);
   assert.equal(events(cdp, "joined_role").length, 2);
-  for (const role of [ROLE.MAKER, ROLE.FORECASTER])
+  for (const role of [ROLE.MAKER, ROLE.TRADER])
     assert.equal(
       await cdp.ctx.publicClient.readContract({
         address: cdp.ctx.deployment.generation.registry as Hex,

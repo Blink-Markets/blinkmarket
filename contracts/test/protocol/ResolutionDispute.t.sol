@@ -218,7 +218,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.prank(maker); registry.joinRole(Role.MAKER, 100 * ONE);
         approveSharesAs(maker, address(markets));
         vm.prank(maker); markets.depositMaker(ONE);
-        vm.prank(j1); registry.joinRole(Role.TAKER, 100 * ONE);
+        vm.prank(j1); registry.joinRole(Role.TRADER, 100 * ONE);
         approveSharesAs(j1, address(markets));
         vm.warp(markets.getMarket(marketId).openAt);
         markets.open(marketId);

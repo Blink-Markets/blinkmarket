@@ -2,9 +2,11 @@ import { encodeAbiParameters, keccak256, type Address, type Hex } from "viem";
 
 // Copied from the enums of contracts/src/protocol/BlinkTypes.sol, in declaration order.
 // tests/client-agent-kit.test.ts parses that file and fails if these drift.
+// TAKER and FORECASTER are the names p2-alpha-1 gives numbers 2 and 3. Later generations have TRADER for both and no 3.
 export const ROLE = {
   CREATOR: 0,
   MAKER: 1,
+  TRADER: 2,
   TAKER: 2,
   FORECASTER: 3,
   PROPOSER: 4,

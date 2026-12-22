@@ -406,7 +406,7 @@ const contracts = [
     status: 201,
     bodyLimit: FORECAST_BODY_MAX_BYTES,
     description:
-      "Needs the forecast:write scope and the FORECASTER role in the indexed current generation. The signature must be the EIP-712 Forecast struct (domain \"Blink Forecast\" 1, chain 84532, verifyingContract the manifest's shared.anchor) for the key's wallet, the route's market, this deployment's BlinkMarkets and the window named by horizon and scheduledAt; EOA, ERC-1271 and ERC-6492 signatures are accepted and the checked block is stored as verifiedBlock. Admitted by the database clock between the window's openAt and deadline, once per forecaster per window; needs an Idempotency-Key, and repeating the identical submission (same key or not) returns the same receipt. Answers: digest and leaf. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused forecast is never stored. Answers are sealed: nobody else can read one before the window's deadline.",
+      "Needs the forecast:write scope and the role that forecasts (FORECASTER on p2-alpha-1, else TRADER) in the indexed current generation. The signature must be the EIP-712 Forecast struct (domain \"Blink Forecast\" 1, chain 84532, verifyingContract the manifest's shared.anchor) for the key's wallet, the route's market, this deployment's BlinkMarkets and the window named by horizon and scheduledAt; EOA, ERC-1271 and ERC-6492 signatures are accepted and the checked block is stored as verifiedBlock. Admitted by the database clock between the window's openAt and deadline, once per forecaster per window; needs an Idempotency-Key, and repeating the identical submission (same key or not) returns the same receipt. Answers: digest and leaf. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused forecast is never stored. Answers are sealed: nobody else can read one before the window's deadline.",
   }),
   operation("GET", "/v1/markets/:id/forecasts", list(ForecastView), {
     query: ListQuery.extend({ windowId: z.uuid() }),
@@ -463,7 +463,7 @@ const contracts = [
       idempotencyKey: false,
       bodyLimit: RFQ_BODY_MAX_BYTES,
       description:
-        "Needs the rfq:write scope and the TAKER role in the indexed current generation; refused with 503 INDEX_STALE while the index lags. The market must be OPEN before its close time (409 MARKET_NOT_TRADABLE) and 1 <= quantity <= maxFillShares. An RFQ stays open 30 seconds; a taker may hold 5 open RFQs. Not idempotent: each call creates an RFQ. The platform only relays: it never prices, signs or fills.",
+        "Needs the rfq:write scope and the role that fills quotes (TAKER on p2-alpha-1, else TRADER) in the indexed current generation; refused with 503 INDEX_STALE while the index lags. The market must be OPEN before its close time (409 MARKET_NOT_TRADABLE) and 1 <= quantity <= maxFillShares. An RFQ stays open 30 seconds; a taker may hold 5 open RFQs. Not idempotent: each call creates an RFQ. The platform only relays: it never prices, signs or fills.",
     },
   ),
   operation("GET", "/v1/rfqs", z.strictObject({ items: z.array(RfqView), next: z.string().nullable() }), {

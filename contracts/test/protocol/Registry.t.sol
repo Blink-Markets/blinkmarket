@@ -388,7 +388,7 @@ contract RegistryTest is ProtocolBase {
         registry.addRoleStake(Role.MAKER, 0);
         vm.expectRevert(BlinkRegistry.RoleNotActive.selector);
         vm.prank(alice);
-        registry.addRoleStake(Role.TAKER, 1);
+        registry.addRoleStake(Role.TRADER, 1);
 
         vm.prank(alice);
         registry.requestRoleExit(Role.MAKER);
@@ -425,6 +425,31 @@ contract RegistryTest is ProtocolBase {
         vm.expectRevert(BlinkRegistry.JurorUsesToken.selector);
         vm.prank(alice);
         registry.withdrawRole(Role.JUROR);
+    }
+
+    /// O-55: TRADER has the number of TAKER, 3 is retired, and the later roles keep their numbers.
+    function test_retiredRoleNumberIsRefusedAndLaterNumbersStay() public {
+        eq(uint256(Role.TRADER), 2);
+        eq(uint256(Role.PROPOSER), 4);
+        eq(uint256(Role.CHALLENGER), 5);
+        eq(uint256(Role.JUROR), 6);
+        _register(alice);
+        Role retired = Role(3);
+        vm.expectRevert(BlinkRegistry.RoleRetired.selector);
+        _join(alice, retired, 100 * ONE);
+        vm.expectRevert(BlinkRegistry.RoleRetired.selector);
+        vm.prank(alice);
+        registry.addRoleStake(retired, 1);
+        vm.expectRevert(BlinkRegistry.RoleRetired.selector);
+        vm.prank(alice);
+        registry.requestRoleExit(retired);
+        vm.expectRevert(BlinkRegistry.RoleRetired.selector);
+        vm.prank(alice);
+        registry.withdrawRole(retired);
+        require(!registry.hasRole(alice, retired), "nobody holds a retired role");
+        _join(alice, Role(4), 100 * ONE);
+        _join(alice, Role(5), 100 * ONE);
+        require(registry.hasRole(alice, Role.PROPOSER) && registry.hasRole(alice, Role.CHALLENGER), "numbers 4 and 5");
     }
 
     function test_onlyReportersChangeCredit() public {

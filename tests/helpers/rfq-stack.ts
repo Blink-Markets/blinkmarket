@@ -35,7 +35,7 @@ import { createChainIndexer } from "../../packages/application/src/chain-indexer
 import { createIdentityService } from "../../packages/application/src/identity.ts";
 import { createMarketReadService } from "../../packages/application/src/market-read.ts";
 import { createRfqService } from "../../packages/application/src/rfq-relay.ts";
-import { collateralOf, quoteTypes, type QuoteFields } from "../../packages/schemas/src/index.ts";
+import { collateralOf, participantRolesOf, quoteTypes, type QuoteFields } from "../../packages/schemas/src/index.ts";
 import { createBlinkClient } from "../../packages/client/src/index.ts";
 import { deployAlphaProtocol, startAnvil } from "./anvil.ts";
 import { contractWalletArtifacts } from "./contract-wallet.ts";
@@ -141,6 +141,7 @@ export async function startRfqStack() {
         markets: d.generation.markets,
         maxFillShares: d.params.maxFillShares,
         unit: collateralOf(d).unit,
+        tradeRole: participantRolesOf().trade,
         feeBps: d.params.feeBps,
         makerFeeShareBps: d.params.makerFeeShareBps,
       },

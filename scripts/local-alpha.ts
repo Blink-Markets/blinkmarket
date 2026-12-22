@@ -41,8 +41,7 @@ export const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, A
 export const ROLE = {
   CREATOR: 0,
   MAKER: 1,
-  TAKER: 2,
-  FORECASTER: 3,
+  TRADER: 2,
   PROPOSER: 4,
   CHALLENGER: 5,
   JUROR: 6,

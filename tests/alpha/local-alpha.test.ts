@@ -192,11 +192,10 @@ async function scenario(alpha: LocalAlpha) {
   assert.equal((await creatorApi.claimSuggestion(suggestionId)).status, "CLAIMED");
 
   // --- The other actors join before the market exists: their delays then cannot eat the market's deadlines --------------------------------------------
-  await alpha.onboard(taker, ROLE.TAKER);
-  await write(taker, d.generation.registry, protocolAbi.registry, "joinRole", [ROLE.FORECASTER, BigInt(d.params.minRoleStake)]);
+  await alpha.onboard(taker, ROLE.TRADER); // one stake: this account fills a quote and forecasts
   await alpha.onboard(makerEoa, ROLE.MAKER);
   await write(makerEoa, markets, protocolAbi.markets, "depositMaker", [MAKER_DEPOSIT]);
-  await alpha.onboard(forecasterA, ROLE.FORECASTER);
+  await alpha.onboard(forecasterA, ROLE.TRADER);
   await alpha.onboard(proposer, ROLE.PROPOSER);
   // The second maker is a contract wallet (ERC-1271), owned by walletOwner and acting through execute.
   const walletMaker = await deployWallet(alpha, walletOwner);

@@ -14,6 +14,7 @@ const MARKETS = "0x" + "bb".repeat(20);
 const OWNER = "0x" + "aa".repeat(20);
 const JURORS = "0x" + "88".repeat(20);
 const TOKEN = "0x" + "77".repeat(20); // the platform token, which only p2-alpha-1 stakes
+const P2_ALPHA_1_RESOLUTION = "0xababaf21042111812347a572e80b79f8ce8cce01f4905bc93291457382f57f7e";
 const CLAIM = 1_000n * 10n ** 6n;
 
 const params = { registrationFee: "500000000000000000", minRoleStake: "5000000000000000000", feeBps: 100 };
@@ -99,6 +100,7 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
   const deployment = {
     shared: kind === "shares" ? vaultShared : houseShared,
     generation: { registry: REGISTRY, markets: MARKETS, jurors: JURORS },
+    contracts: kind === "shares" ? {} : { BlinkResolution: { abiHash: P2_ALPHA_1_RESOLUTION } },
     params: kind === "shares" ? params : legacyParams,
     ...(kind === "shares" ? { collateral: vaultCollateral } : {}),
   };
@@ -275,6 +277,19 @@ test("onboarding counts the stake of the trader role, which the agent joins only
   await assert.rejects(joinOnChain(agent.ctx), /INSUFFICIENT_FUNDS/);
   assert.deepEqual(agent.calls, []);
   assert.deepEqual(agent.logged["insufficient_funds"], { lacking: "4504500", asset: ASSET, address: OWNER });
+});
+
+test("an agent that forecasts and trades stakes once, under number 2", async () => {
+  // The fee and one stake are 5.5 shares: 6 are enough, and a second stake would not be.
+  const agent = fakeAgent("shares", { shares: 6n * SHARE }, ["forecaster", "trader"]);
+  await joinOnChain(agent.ctx);
+  assert.deepEqual(agent.calls.filter((c) => c.fn === "joinRole").map((c) => c.args), [[2, 5n * SHARE]]);
+});
+
+test("on p2-alpha-1 a forecaster still joins number 3", async () => {
+  const agent = fakeAgent("busd", { shares: 0n }, ["forecaster"]);
+  await joinOnChain(agent.ctx);
+  assert.deepEqual(agent.calls.filter((c) => c.fn === "joinRole").map((c) => c.args[0]), [3]);
 });
 
 const refill = 100n * 10n ** 6n;

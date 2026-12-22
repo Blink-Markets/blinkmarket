@@ -190,7 +190,7 @@ export function createMarketReadService(
         );
         const roles = Object.fromEntries(
           await Promise.all(
-            RoleName.options.map(async (role) => [
+            RoleName.options.filter((role) => account.roles[role]).map(async (role) => [
               role,
               {
                 hasRole: await reader.hasRole(account.address, role),

@@ -260,7 +260,7 @@ export function createBlinkClient(
         query: page,
       }),
     /**
-     * forecast:write and the FORECASTER role. `{ horizon, scheduledAt, probabilityBps, contentHash,
+     * forecast:write and the role that forecasts (`forecastRoleIdOf`). `{ horizon, scheduledAt, probabilityBps, contentHash,
      * signature }`, where the signature covers `forecastTypedData` for the key's wallet. Answers
      * `{ digest, leaf }`.
      */
@@ -416,6 +416,7 @@ export {
 export {
   agentAbi,
   resolutionAbiFor,
+  forecastRoleIdOf,
   resolutionRulesOf,
 } from "./agent-abi.ts";
 export { checkWalletChallenge } from "./wallet-challenge.ts";
