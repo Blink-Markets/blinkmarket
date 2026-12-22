@@ -15,7 +15,6 @@ import {
   listMarkets,
 } from "../apps/web/lib/api/reader.ts";
 import { toWindowViews } from "../apps/web/lib/api/to-view.ts";
-import type { ChangeView } from "../apps/web/content/market-view.ts";
 
 // The browser reader is tested with a stub fetch: no network, no API.
 
@@ -409,7 +408,7 @@ test("a request that takes over 10 s is aborted", async () => {
 
 // ---- to-view ----
 
-test("to-view maps consensusBps to percent, evidenceOmitted to changesOmitted, unix times to ISO, keeps keys unique for a daily and a pre-close window on one date, and leaves summary, moves and snapshot undefined", async () => {
+test("to-view maps consensusBps to percent, evidenceOmitted to changesOmitted, unix times to ISO, and keeps keys unique for a daily and a pre-close window on one date", async () => {
   stubFetch(() =>
     json(
       freshnessBody("7", [
@@ -443,7 +442,6 @@ test("to-view maps consensusBps to percent, evidenceOmitted to changesOmitted, u
   assert.ok(daily && preClose);
   assert.equal(daily.consensus, 62.37);
   assert.equal(preClose.consensus, null);
-  assert.equal(daily.lastFill, null);
   assert.equal(daily.date, "2026-12-08");
   assert.equal(preClose.date, "2026-12-08");
   assert.notEqual(daily.key, preClose.key);
@@ -464,11 +462,6 @@ test("to-view maps consensusBps to percent, evidenceOmitted to changesOmitted, u
       witnesses: 2,
     },
   ]);
-  const change: ChangeView = toWindowViews(f)[0]!.changes[0]!;
-  assert.equal(change.summary, undefined);
-  assert.equal(change.moves, undefined);
-  assert.equal(change.snapshot, undefined);
-  assert.ok(!("summary" in change) && !("moves" in change) && !("snapshot" in change), "the optional fields are absent, not set");
   // The order of the windows (oldest first) is kept, and an empty list maps to an empty list.
   assert.deepEqual(
     toWindowViews(f).map((w) => w.key),

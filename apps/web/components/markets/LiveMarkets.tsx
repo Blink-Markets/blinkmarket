@@ -6,9 +6,9 @@ import type { LiveRowRead, LiveRowView } from "../../content/market-view";
 import { failureMessage, type Failure } from "./read-failure.ts";
 import styles from "./LiveMarkets.module.css";
 
-// The testnet markets read from the public API in the visitor's browser, shown above the sample ledger.
+// The testnet markets read from the public API in the visitor's browser.
 // The reader and the mapper bring zod and the schemas (about 100 KB gzipped), so they are loaded with
-// import() inside the effect: the sample ledger and the rest of /markets render without that chunk, and
+// import() inside the effect: the rest of /markets renders without that chunk, and
 // a visitor who never gets this far never downloads it. Only a title from a market's spec is shown, as
 // text; the one link is the internal live market page, built from a validated id.
 // The head row is hidden from assistive technology and below 1024 px, so each value of a row carries

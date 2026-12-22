@@ -18,12 +18,14 @@ With no environment variables set, the API uses the scaffold, and the Worker and
 
 | Entry         | Address                            | Current behavior                                        |
 | ------------- | ---------------------------------- | ------------------------------------------------------- |
-| Web           | http://127.0.0.1:3000              | Documentation site and read-only samples                |
+| Web           | http://127.0.0.1:3000              | Documentation site and read-only testnet markets        |
 | API config    | http://127.0.0.1:3001/v1/config    | scaffold returns no `deployment` and no trading switch  |
 | Architecture list | http://127.0.0.1:3001/architecture | List of modules and API routes                       |
 | OpenAPI contract | http://127.0.0.1:3001/openapi.json | Contract generated from the shared schemas; the enabled flag follows the registered services |
 | Worker        | http://127.0.0.1:3002/health/live  | Liveness check; /jobs returns the enabled state and the job list |
 | Indexer       | http://127.0.0.1:3003/health/live  | Liveness check; keeps syncing once CHAIN_INDEXER_ENABLED=true and fully configured |
+
+The local Web's market pages need an API that allows its origin: the public API answers browser reads only from the public site, so they show "The API could not be reached". To fill them, build or start the Web with `NEXT_PUBLIC_BLINK_API_URL` set to your own API, and list the Web's origin in that API's `API_CORS_ORIGINS` ([Operations](OPERATIONS.md#cors-caching-and-the-freshness-routes)).
 
 There is no signer process. API modes are enabled layer by layer, and each includes the previous one. They follow `apps/api/src/config.ts`:
 

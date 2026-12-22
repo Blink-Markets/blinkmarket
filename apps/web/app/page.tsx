@@ -5,10 +5,8 @@ import { AdvantagesToggle } from "../components/home/AdvantagesToggle";
 import { IntroVideo } from "../components/home/IntroVideo";
 import { Hero } from "../components/home/Hero";
 import { TrailSvg } from "../components/illustrations/Trail";
-import { MarketLedger } from "../components/MarketLedger";
 import { advantages } from "../content/advantages";
 import { FOR_AGENTS, FOR_PEOPLE } from "../content/positioning";
-import { sampleMarkets } from "../content/sample-markets";
 import { SITE_ORIGIN } from "../lib/base-path.ts";
 import { openGraphFor, SITE_TITLE, twitterFor } from "../lib/seo.ts";
 import styles from "./page.module.css";
@@ -84,18 +82,6 @@ export default function Home() {
           ))}
         </div>
         <AdvantagesToggle total={advantages.length} />
-      </section>
-
-      <section className="container section">
-        <div className={styles.headRow}>
-          <div>
-            <span className="eyebrow">REPLAY samples</span>
-            <h2>Fictional market examples</h2>
-          </div>
-          <p className="mono">Sample data · REPLAY only</p>
-        </div>
-        <MarketLedger markets={sampleMarkets.slice(0, 4)} />
-        <p className={styles.more}><Link href="/markets">All sample markets →</Link></p>
       </section>
 
       <section className="container section">
