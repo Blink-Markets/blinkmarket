@@ -632,6 +632,7 @@ async function startPglitePlatform(
           verifier,
           deployment: {
             markets: deployment.generation.markets,
+            rules: "current",
             maxFillShares: deployment.params.maxFillShares,
             unit: collateralOf(deployment).unit,
             tradeRole: participantRolesOf().trade,

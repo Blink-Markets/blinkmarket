@@ -125,8 +125,8 @@ export const RfqRequest = z.strictObject({
   quantity: Uint64.refine((v) => BigInt(v) > 0n, "quantity must be positive"),
 });
 /**
- * The eleven fields of the EIP-712 Quote, as the maker signed them (decimal strings, side "0" for
- * YES and "1" for NO). Range rules (price, lifetime, epoch) are checked by the relay so that each
+ * The fields of the EIP-712 Quote, as the maker signed them (decimal strings, side "0" for
+ * YES and "1" for NO). `action` and `minCost` belong to the generation after p2-alpha-1, and only "0" is relayed. Range rules (price, lifetime, epoch) are checked by the relay so that each
  * refusal carries its own code.
  */
 export const QuoteFields = z.strictObject({
@@ -143,6 +143,8 @@ export const QuoteFields = z.strictObject({
   expiresAt: Uint64,
   nonce: Uint256,
   epoch: Uint256,
+  action: z.enum(["0", "1"]).optional(),
+  minCost: Uint256.optional(),
 });
 export type QuoteFields = z.infer<typeof QuoteFields>;
 export const SignedQuote = z.strictObject({

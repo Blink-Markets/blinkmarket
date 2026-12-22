@@ -441,7 +441,7 @@ export function protocolLogReader(
             (e) =>
               e.contract === "MARKETS" &&
               e.args.marketId === pos.marketId &&
-              [e.args.account, e.args.maker, e.args.taker].includes(
+              [e.args.account, e.args.maker, e.args.taker, e.args.seller].includes(
                 pos.account,
               ),
           )
@@ -455,22 +455,24 @@ export function protocolLogReader(
           if (
             String(v[0]) !== pos.yesShares ||
             String(v[1]) !== pos.noShares ||
-            String(
-              await mread("cumulativeTakerShares", [
-                BigInt(pos.marketId),
-                pos.account,
-              ]),
-            ) !== pos.takerBoughtShares ||
-            (pos.costMicros !== undefined &&
+            // Only p2-alpha-1 keeps the sum of an account's fills; later contracts cap the shares it holds.
+            (rules.resolutionRules === "p2-alpha-1" &&
               String(
-                await mread("positionCost", [
+                await mread("cumulativeTakerShares", [
                   BigInt(pos.marketId),
                   pos.account,
                 ]),
-              ) !== pos.costMicros)
+              ) !== pos.takerBoughtShares)
           )
             return false;
-          return true;
+          if (rules.resolutionRules === "p2-alpha-1") return true;
+          const args = [BigInt(pos.marketId), pos.account];
+          const [refundOnly, deferred] = (await mread("positionClaims", args)) as readonly bigint[];
+          return (
+            String(refundOnly) === (pos.refundOnlyMicros ?? "0") &&
+            String(deferred) === (pos.deferredMicros ?? "0") &&
+            ((await mread("positionCost", args)) as bigint) === BigInt(pos.costMicros ?? "0") + refundOnly!
+          );
         });
       }
       for (const m of p.makers.values()) {

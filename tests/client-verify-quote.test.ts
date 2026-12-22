@@ -51,6 +51,8 @@ const messageOf = (q: QuoteFields) => ({
   expiresAt: BigInt(q.expiresAt),
   nonce: BigInt(q.nonce),
   epoch: BigInt(q.epoch),
+  action: 0,
+  minCost: 0n,
 });
 const typed = (
   q: QuoteFields,
@@ -58,7 +60,7 @@ const typed = (
 ) => ({
   domain: {
     name: "Blink RFQ",
-    version: domain.version ?? "0.2",
+    version: domain.version ?? "0.3",
     chainId: 84532,
     verifyingContract: domain.verifyingContract ?? MARKETS,
   },
@@ -141,8 +143,8 @@ test("a context without a unit does not compile, so a vault deployment is never 
   // @ts-expect-error `unit` is required: there is no default
   const missing: QuoteVerificationContext = withoutUnit;
   assert.equal(missing.unit, undefined);
-  // The deployment of the context needs only the chain and the generation.
-  const lean: QuoteVerificationContext = { ...ctx(), deployment: { chainId: deployment.chainId, generation: deployment.generation } };
+  // The deployment of the context needs only the chain, the generation and the pinned ABI hashes.
+  const lean: QuoteVerificationContext = { ...ctx(), deployment: { chainId: deployment.chainId, generation: deployment.generation, contracts: deployment.contracts } };
   assert.equal(lean.unit, UNIT_6);
 });
 

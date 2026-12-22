@@ -10,11 +10,14 @@ import {
 } from "viem";
 import {
   CHAIN_ID,
-  quoteTypes,
+  isOpeningQuote,
+  quoteStructOf,
+  quoteTypedDataOf,
   type ProtocolDeployment,
   type ProtocolMarket,
   type QuoteFields,
 } from "@blink/schemas";
+import { resolutionRulesOf } from "./agent-abi.ts";
 
 export type QuoteVerificationCode =
   | "DEPLOYMENT_MISMATCH"
@@ -53,7 +56,7 @@ export type QuoteVerificationContext = {
   /** The node the taker trusts (chain 84532). Reads the maker's code and checks the signature. */
   publicClient: Pick<PublicClient, "getCode" | "verifyTypedData">;
   /** The generation the taker trusts: from `getDeployment()`, never from the quote itself. */
-  deployment: Pick<ProtocolDeployment, "chainId" | "generation">;
+  deployment: Pick<ProtocolDeployment, "chainId" | "generation" | "contracts">;
   /**
    * The base units of one whole collateral token of that deployment: `collateralOf(deployment).unit`.
    * Required, with no default, so that a vault deployment is never counted at 6 decimals.
@@ -139,34 +142,14 @@ function isCanonicalEcdsa(signature: Hex): boolean {
  * The EIP-712 typed data of a quote: what a maker signs and what BlinkMarkets hashes. The domain
  * is the deployment's BlinkMarkets on chain 84532; the one builder for both sides of a fill.
  */
-export function quoteTypedData(
+export const quoteTypedData = (
   quote: QuoteFields,
-  deployment: Pick<ProtocolDeployment, "generation">,
-) {
-  return {
-    domain: {
-      name: "Blink RFQ",
-      version: "0.2",
-      chainId: CHAIN_ID,
-      verifyingContract: deployment.generation.markets as Hex,
-    },
-    types: quoteTypes,
-    primaryType: "Quote" as const,
-    message: {
-      marketId: BigInt(quote.marketId),
-      specHash: quote.specHash as Hex,
-      maker: quote.maker as Hex,
-      taker: quote.taker as Hex,
-      side: Number(quote.side),
-      quantity: BigInt(quote.quantity),
-      priceBps: Number(quote.priceBps),
-      validAfter: BigInt(quote.validAfter),
-      expiresAt: BigInt(quote.expiresAt),
-      nonce: BigInt(quote.nonce),
-      epoch: BigInt(quote.epoch),
-    },
-  };
-}
+  deployment: Pick<ProtocolDeployment, "generation" | "contracts">,
+) => quoteTypedDataOf(quote, deployment.generation.markets, resolutionRulesOf(deployment));
+
+/** The tuple `fillQuote` and `cancelQuote` take, for the ABI of `marketsAbiFor(deployment)`. */
+export const quoteStruct = (quote: QuoteFields, deployment: Pick<ProtocolDeployment, "contracts">) =>
+  quoteStructOf(quote, resolutionRulesOf(deployment));
 
 /**
  * Throws `QuoteVerificationError` with the first failed check, else returns the digest and what
@@ -193,7 +176,9 @@ export async function verifySignedQuote(
     BigInt(quote.marketId) !== BigInt(market.marketId) ||
     quote.side !== (rfq.side === "YES" ? "0" : "1") ||
     BigInt(quote.quantity) !== BigInt(rfq.quantity) ||
-    lower(quote.specHash) !== lower(market.specHash)
+    lower(quote.specHash) !== lower(market.specHash) ||
+    // The taker asked to open a position: a quote that would sell its shares is not an answer.
+    !isOpeningQuote(quote, resolutionRulesOf(deployment))
   )
     return fail("TERMS_MISMATCH");
   const price = BigInt(quote.priceBps);

@@ -243,3 +243,35 @@ The plan is on `main` (#151). Task 1, the reference model of a position, is #155
 **Verification.** `pnpm test:contracts` 424 passed, and both invariant seeds; `pnpm test:anvil` 96 passed. `check:changed` selected 101 test files with 1,604 tests: one failed because it counted seven role rows an account, now six, and passed after the correction. `BlinkRegistry` is 8,981 bytes, 23 more; the other three contracts keep their size. The autonomous drill and the PostgreSQL suites were not run locally; CI runs the PostgreSQL suites.
 
 **Review.** Round 1, by an agent that did not write the change: no defect in the code, one Medium and two Lows. No test failed when the `p2-alpha-1` names were lost in the chain reconciliation, the account answer or the wiring of the API. `tests/role-names.test.ts` now covers the three. The Lows were two docs. Round 2 approved it with no new finding.
+
+### Task 3. Selling and merging in the contracts
+
+**Status.** Implemented, in a draft pull request on Task 2.
+
+**Scope.** `BlinkMarkets.fillQuote` opens or sells, by the signed `action`, and merges YES and NO in every fill. `redeem` and `positionCost` pay the claims that a sale or a merge leaves, and `positionClaims` reads them. The caps look at the state after the merges. `BlinkResolution.commitVote` refuses any account with an interest in the market. The rules are in [P1 protocol contracts](P1_PROTOCOL_CONTRACTS.md#selling-and-merging).
+
+**Brought forward from Task 4.** The new quote has another domain version and two more fields, so without these no fill works and the index disagrees with the chain:
+- one builder for the signed quote, by the rules of the deployment; `p2-alpha-1` keeps version 0.2 and its 11 fields;
+- the index works out each sale and merge itself and refuses an event that says otherwise, and compares the claims with the chain;
+- fees of sales count for the phase-in, as they do on chain;
+- the reference agents use the ABI of their deployment, and a claim without shares counts as something to redeem and as a juror's conflict.
+
+Task 4 keeps requests and quotes for sales, their check in the SDK, what the positions route shows beyond the raw claims, and sales in the statistics.
+
+**The model and its vectors** are the files of #155, unchanged. They are here because the contract tests replay them.
+
+**Sizes.** `BlinkMarkets` is 22,193 bytes, 1,645 more, with 2,383 left. No external library is needed.
+
+**Verification.**
+- `pnpm test:contracts`: 465 passed. `PositionVectors` replays the 254 steps and 7 settlements of the reference model with equal amounts. The invariant suite sells and merges at random and checks I-26 to I-29.
+- Eight faults put into the contracts one at a time were each caught: no cap on the cost moved, no deferred part, no refund-only part of a merge or of a seller, no `minCost` check, a juror conflict on shares only, the sale fee under the wrong account, and a merge that helps the maker pay.
+- `tests/early-exit-index.test.ts` replays the same vectors through the index.
+- `pnpm test:anvil`: 96 passed.
+- `check:changed` selected 122 test files with 2,176 tests: two failed, one on a test double without the manifest's contracts and one on a semicolon in a Solidity comment. Both files pass after the correction. Its typechecks, `check:contracts` and `check:boundaries` pass.
+- Not run locally: the autonomous drill, the PostgreSQL suites and the browser suites.
+
+**Tests that changed their expectation.** Three in `MarketsTrading` and ten in the settlement suites had one account hold both sides. Those pairs now merge at once. What an account gets back in the merge and on INVALID still adds up to what it paid.
+
+**For Task 5.** The reference trader still remembers a full market for good, although a merge now makes room again.
+
+**Review.** Not reviewed yet.

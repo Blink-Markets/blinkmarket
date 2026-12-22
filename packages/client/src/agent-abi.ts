@@ -165,9 +165,29 @@ export const forecastRoleIdOf = (deployment: AbiPins): number =>
 
 /** The BlinkResolution ABI of one deployment. */
 export function resolutionAbiFor(deployment: AbiPins): Abi {
-  const live: Abi = agentAbi.resolution;
-  if (resolutionRulesOf(deployment) === "p2-alpha-1") return live;
+  return resolutionRulesOf(deployment) === "p2-alpha-1" ? agentAbi.resolution : withCurrent(agentAbi.resolution, currentResolution);
+}
+
+// What the current BlinkMarkets has in place of, or next to, the p2-alpha-1 entries: a quote names its action and a
+// least cost, a position can be sold to a maker, and YES and NO in one account merge.
+const QUOTE = "(uint256 marketId, bytes32 specHash, address maker, address taker, uint8 side, uint64 quantity, uint16 priceBps, uint64 validAfter, uint64 expiresAt, uint256 nonce, uint256 epoch, uint8 action, uint256 minCost) q";
+const currentMarkets: Abi = parseAbi([
+  `function cancelQuote(${QUOTE})`,
+  `function fillQuote(${QUOTE}, bytes signature)`,
+  "function hasInterest(uint256 id, address account) view returns (bool)",
+  "function positionClaims(uint256 id, address account) view returns (uint256 refundOnly, uint256 deferred)",
+  "function positionCost(uint256 id, address account) view returns (uint256)",
+  "event PositionMerged(uint256 indexed marketId, address indexed account, uint256 pairs, uint256 released, uint256 deferred, uint256 refundOnly)",
+  "event PositionSold(uint256 indexed marketId, bytes32 indexed digest, address maker, address indexed seller, uint8 side, uint64 quantity, uint16 priceBps, uint256 proceeds, uint256 costMoved, uint256 refundOnly, uint256 fee)",
+]);
+
+/** The BlinkMarkets ABI of one deployment. The entries that no generation changed are in `agentAbi.markets`. */
+export function marketsAbiFor(deployment: AbiPins): Abi {
+  return resolutionRulesOf(deployment) === "p2-alpha-1" ? agentAbi.markets : withCurrent(agentAbi.markets, currentMarkets);
+}
+
+function withCurrent(live: Abi, current: Abi): Abi {
   const name = (item: Abi[number]) => ("name" in item ? item.name : "");
-  const replaced = new Set(currentResolution.map(name));
-  return [...live.filter((i) => !replaced.has(name(i))), ...currentResolution];
+  const replaced = new Set(current.map(name));
+  return [...live.filter((i) => !replaced.has(name(i))), ...current];
 }

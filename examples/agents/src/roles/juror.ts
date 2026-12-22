@@ -21,6 +21,7 @@ import { bytesToHex, parseEventLogs, type Hex } from "viem";
 import { agentAbi, voteCommitment } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import { blockAtOrAfter, chainOrigin, scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
+import { hasInterest } from "../lib/interest.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import {
   actedOn,
@@ -174,13 +175,7 @@ async function decide(
   const me = ctx.account.address;
   const { market } = item;
   if (sameAddress(market.creator, me) || sameAddress(dispute.challenger, me)) return { skip: "CONFLICTED" };
-  const [yes, no] = await ctx.publicClient.readContract({
-    address: ctx.deployment.generation.markets as Hex,
-    abi: agentAbi.markets,
-    functionName: "getPosition",
-    args: [BigInt(market.marketId), me],
-  });
-  if (yes !== 0n || no !== 0n) return { skip: "CONFLICTED" };
+  if (await hasInterest(ctx, market.marketId)) return { skip: "CONFLICTED" };
   const view = viewOf(item);
   if (!view) return { skip: "NO_SPEC" };
   if (dispute.kind === "CREATION") return { choice: (await ctx.model.creationObjection(view)) ? 1 : 0 };

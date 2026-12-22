@@ -131,7 +131,7 @@ async function fixture(
         ),
         reader,
         verifier: slowVerifier,
-        deployment: { markets: MARKETS, maxFillShares: 100, unit, tradeRole: "TRADER", ...feeRules },
+        deployment: { markets: MARKETS, rules: "current", maxFillShares: 100, unit, tradeRole: "TRADER", ...feeRules },
         now: () => clock,
       }),
     ],
@@ -188,8 +188,10 @@ async function fixture(
     expiresAt: BigInt(q.expiresAt),
     nonce: BigInt(q.nonce),
     epoch: BigInt(q.epoch),
+    action: 0,
+    minCost: 0n,
   });
-  const domain = (version = "0.2") => ({
+  const domain = (version = "0.3") => ({
     name: "Blink RFQ",
     version,
     chainId: 84532,
@@ -433,9 +435,14 @@ test("quote signed by another maker rejected", async () => {
       primaryType: "Quote",
       message: {
         marketId: 1n, specHash: SPEC_HASH as Hex, maker: maker.address, taker: taker.address, side: 0,
-        quantity: 10n, priceBps: 6000, validAfter: BigInt(NOW), expiresAt: BigInt(NOW + 30), nonce: 1n, epoch: 0n,
+        quantity: 10n, priceBps: 6000, validAfter: BigInt(NOW), expiresAt: BigInt(NOW + 30), nonce: 1n, epoch: 0n, action: 0, minCost: 0n,
       },
     });
+    // A quote that would sell the taker's shares, or that names a least cost, does not answer a request to open.
+    for (const patch of [{ action: "1" }, { action: "0", minCost: "1" }]) {
+      const other = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote: { ...q, ...patch }, signature: old });
+      assert.deepEqual([other.json().code, other.json().details], ["QUOTE_MISMATCH", { field: "action" }]);
+    }
     const retired = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote: q, signature: old });
     assert.equal(retired.json().code, "INVALID_QUOTE_SIGNATURE");
     // The taker has no MAKER role, so it cannot post at all.

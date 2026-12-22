@@ -274,11 +274,13 @@ test(
           expiresAt: time + 60n,
           nonce,
           epoch: 0n,
+          action: 0,
+          minCost: 0n,
         };
         const sig = await anvil.accounts[who].signTypedData({
           domain: {
             name: "Blink RFQ",
-            version: "0.2",
+            version: "0.3",
             chainId: 84532,
             verifyingContract: d.generation.markets as Hex,
           },
@@ -559,11 +561,13 @@ test(
           expiresAt: time + 60n,
           nonce,
           epoch: 0n,
+          action: 0,
+          minCost: 0n,
         };
         const sig = await A[who].signTypedData({
           domain: {
             name: "Blink RFQ",
-            version: "0.2",
+            version: "0.3",
             chainId: 84532,
             verifyingContract: d.generation.markets as Hex,
           },
@@ -794,9 +798,11 @@ test(
           expiresAt: time + 60n,
           nonce: 3n,
           epoch: (await view("markets", "makerEpoch", [A.maker.address])) as bigint,
+          action: 0,
+          minCost: 0n,
         };
         const sig = await A.maker.signTypedData({
-          domain: { name: "Blink RFQ", version: "0.2", chainId: 84532, verifyingContract: d.generation.markets as Hex },
+          domain: { name: "Blink RFQ", version: "0.3", chainId: 84532, verifyingContract: d.generation.markets as Hex },
           types: quoteTypes,
           primaryType: "Quote",
           message: q,

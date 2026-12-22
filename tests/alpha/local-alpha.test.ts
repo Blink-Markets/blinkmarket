@@ -108,6 +108,8 @@ const quoteStruct = (q: QuoteFields) => ({
   expiresAt: BigInt(q.expiresAt),
   nonce: BigInt(q.nonce),
   epoch: BigInt(q.epoch),
+  action: 0,
+  minCost: 0n,
 });
 
 async function deployWallet(alpha: LocalAlpha, owner: LocalAccount) {
@@ -349,7 +351,7 @@ async function scenario(alpha: LocalAlpha) {
   };
   const sign = (signer: LocalAccount, quote: QuoteFields) =>
     signer.signTypedData({
-      domain: { name: "Blink RFQ", version: "0.2", chainId: 84532, verifyingContract: markets },
+      domain: { name: "Blink RFQ", version: "0.3", chainId: 84532, verifyingContract: markets },
       types: quoteTypes,
       primaryType: "Quote",
       message: quoteStruct(quote),

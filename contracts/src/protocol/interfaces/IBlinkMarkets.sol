@@ -17,7 +17,7 @@ interface IBlinkMarkets {
         uint256 nonce;
         uint256 epoch;
         uint8 action; // 0 opens a position for the taker, 1 sells the taker's shares to the maker
-        uint256 minCost; // a sale reverts when it moves less cost than this; 0 when opening
+        uint256 minCost; // a sale reverts when it moves less cost than this, and an opening quote has 0
     }
 
     struct CreateArgs {

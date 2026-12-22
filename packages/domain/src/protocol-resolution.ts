@@ -32,6 +32,8 @@ export interface ResolutionProjection {
     string,
     { marketId: string; maker: string; taker: string; quantity: string; fee: string }
   >;
+  /** Each account's fees for sales, which are not among the fills. */
+  positions: Map<string, { marketId: string; account: string; saleFeesMicros?: string }>;
 }
 export const roundKey = (disputeId: string, round: number) =>
   `${disputeId}:${round}`;
@@ -90,6 +92,11 @@ function finalizedCount(
     const paid =
       (excluded(f.taker) ? 0n : BigInt(f.fee)) + (excluded(f.maker) ? 0n : makerFee);
     outside.set(f.marketId, (outside.get(f.marketId) ?? 0n) + paid);
+  }
+  for (const v of p.positions.values()) {
+    if (v.saleFeesMicros === undefined || p.markets.get(v.marketId)?.state !== "FINAL") continue;
+    if (v.account === p.markets.get(v.marketId)!.creator || v.account === p.proposals.get(v.marketId)?.proposer) continue;
+    outside.set(v.marketId, (outside.get(v.marketId) ?? 0n) + BigInt(v.saleFeesMicros));
   }
   // A manifest names the field creditUnit, or creditUnitMicros in p2-alpha-1: exactly one is present.
   const creditUnit = BigInt((rules.creditUnit ?? rules.creditUnitMicros)!);

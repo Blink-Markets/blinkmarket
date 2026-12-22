@@ -6,8 +6,10 @@ import {
   RFQ_TTL_SECONDS,
   RfqRequest,
   SignedQuote,
-  quoteTypes,
+  isOpeningQuote,
+  quoteTypedDataOf,
   type ProtocolMarket,
+  type ResolutionRules,
   type RoleName,
 } from "@blink/schemas";
 import { tradable } from "@blink/domain";
@@ -64,6 +66,8 @@ export function createRfqService(deps: {
    */
   deployment: {
     markets: string;
+    /** Picks the quote's EIP-712 domain and fields. */
+    rules: ResolutionRules;
     maxFillShares: number;
     unit: bigint;
     /** The role that fills quotes (`participantRolesOf`). */
@@ -178,6 +182,8 @@ export function createRfqService(deps: {
       lower(quote.specHash) !== lower(market.specHash)
     )
       throw mismatch("specHash");
+    // Every RFQ asks to open a position so far.
+    if (!isOpeningQuote(quote, deps.deployment.rules)) throw mismatch("action");
     const terms = (reason: string) => refuse(400, "INVALID_QUOTE_TERMS", { reason });
     const price = BigInt(quote.priceBps);
     if (price < 1n || price > 9999n) throw terms("PRICE");
@@ -215,29 +221,8 @@ export function createRfqService(deps: {
     }
     if (!valid) throw new IdentityError(400, "INVALID_QUOTE_SIGNATURE");
   }
-  const typedData = (quote: SignedQuote["quote"]) => ({
-    domain: {
-      name: "Blink RFQ",
-      version: "0.2",
-      chainId: 84532,
-      verifyingContract: deps.deployment.markets as Hex,
-    },
-    types: quoteTypes,
-    primaryType: "Quote" as const,
-    message: {
-      marketId: BigInt(quote.marketId),
-      specHash: quote.specHash as Hex,
-      maker: quote.maker as Hex,
-      taker: quote.taker as Hex,
-      side: Number(quote.side),
-      quantity: BigInt(quote.quantity),
-      priceBps: Number(quote.priceBps),
-      validAfter: BigInt(quote.validAfter),
-      expiresAt: BigInt(quote.expiresAt),
-      nonce: BigInt(quote.nonce),
-      epoch: BigInt(quote.epoch),
-    },
-  });
+  const typedData = (quote: SignedQuote["quote"]) =>
+    quoteTypedDataOf(quote, deps.deployment.markets, deps.deployment.rules);
 
   async function postQuote(req: ServiceRequest) {
     const maker = await caller(req);

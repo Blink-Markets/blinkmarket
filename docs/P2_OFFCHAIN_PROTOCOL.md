@@ -76,6 +76,7 @@ The relay stores and returns maker-signed quote fields and signature bytes uncha
 - `POST /v1/rfqs` needs `rfq:write` and the role that fills quotes: TAKER on `p2-alpha-1`, TRADER on later generations (`participantRolesOf`). An RFQ stays open 30 seconds, a taker holds at most 5 open RFQs, and an RFQ holds at most 20 quotes, one per maker.
 - `GET /v1/rfqs` and `POST /v1/rfqs/:id/quotes` need `rfq:write` and the MAKER role.
 - A quote is accepted only if: the RFQ is open; taker, market, side and quantity equal the RFQ's; the spec hash equals the indexed market's; the quote names the caller as maker and is signed (ECDSA for a maker without code, ERC-1271 for a contract wallet, the same rule as `BlinkMarkets.fillQuote`); `0 < priceBps < 10000`; the lifetime is at most 60 seconds; expiry is after now and not after the market closes; the epoch is the maker's current one; the digest is UNUSED; the maker's free balance covers `quantity x unit - takerCost`, where `unit` is the base units of one whole collateral token of the deployment (`collateralOf(deployment).unit`, 1,000,000 for a deployment without a `collateral` field).
+- The signed fields and the domain follow the deployment (`quoteTypedDataOf` in `@blink/schemas`): 11 fields and version 0.2 on `p2-alpha-1`, 13 and version 0.3 after it. A quote that leaves out `action` and `minCost` opens a position. Requests to sell are not relayed yet, so a quote with another `action` or `minCost` than "0" is refused with `QUOTE_MISMATCH`, and so is one that names either field on `p2-alpha-1`.
 - The relay runs the checks above, except the signature, first; then it verifies the signature; then it runs them again (clock, RFQ openness, quote expiry, market tradability, index health, epoch, digest, balance), and the store re-checks under the per-RFQ lock that the RFQ is still open.
 - Every refusal happens before anything is stored. Writes answer `503 INDEX_STALE` while the index lags more than 30 seconds.
 - Quotes go only to the RFQ's taker, cheapest first. The relay may refuse to relay (censorship); it cannot forge or modify a quote.
@@ -136,7 +137,7 @@ The protocol read routes (deployment, templates, markets, resolution, accounts) 
 | Deployment and templates | `/v1/deployment`, `/v1/templates` |
 | Markets | `/v1/markets?state=`, `/v1/markets/:id`, `/v1/markets/:id/spec`, `/v1/markets/:id/fees` |
 | Resolution | `/v1/markets/:id/disputes`, `/v1/disputes/:id` |
-| Accounts | `/v1/accounts/:address` (roles, credit decayed to the request time, juror state), `/v1/accounts/:address/positions` |
+| Accounts | `/v1/accounts/:address` (roles, credit decayed to the request time, juror state), `/v1/accounts/:address/positions` (shares, cost, refund-only and deferred claims, and what redeeming pays once FINAL) |
 | Forecasts | `/v1/markets/:id/forecast-windows`, `/v1/markets/:id/forecasts`, `/v1/forecast-windows/:id` and `/proof`, `/v1/markets/:id/consensus`, `/v1/forecasters`, `/v1/forecasters/:address`, `/v1/metrics` |
 | Relay | `/v1/makers/:address/stats` |
 

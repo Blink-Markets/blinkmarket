@@ -99,6 +99,12 @@ export const PositionView = z.strictObject({
   redeemedPayoutMicros: Uint256,
   /** Collateral paid for the open shares, which INVALID refunds; absent in a p2-alpha-1 deployment. */
   costMicros: Uint256.optional(),
+  /** Paid on INVALID only, next to the cost: what a sale or a merge left of it. Absent when there was none. */
+  refundOnlyMicros: Uint256.optional(),
+  /** Paid on YES or NO only: what merged pairs were worth above their cost. Absent when there was none. */
+  deferredMicros: Uint256.optional(),
+  /** The fees this account paid to sell shares. Absent when it sold none. */
+  saleFeesMicros: Uint256.optional(),
   marketState: MarketStateName,
   finalOutcome: OutcomeName.nullable(),
   /** What redeeming now pays: set once the market is FINAL, null before. */

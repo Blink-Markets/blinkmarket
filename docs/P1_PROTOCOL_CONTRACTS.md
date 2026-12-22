@@ -51,6 +51,9 @@ Each constructor checks its own predicted address, and cross-contract permission
 | Shared contracts | `BlinkAnchor` and the vault | `BlinkAnchor`, the faucet, test bUSD, BlinkToken, `FixedPriceSource` and `BlinkGovernor` |
 | Where funds come from | The holder deposits the asset into the vault | The faucet |
 | Trading and forecasting | One role, TRADER, number 2, with one stake. Number 3 is retired: the registry refuses it with `RoleRetired`, and later roles keep their numbers | Two roles, TAKER (2) and FORECASTER (3), each with a stake |
+| Early exit | A holder sells to a maker before the close, and YES and NO in one account merge at once (see [Selling and merging](#selling-and-merging)) | None: a position waits for FINAL, and an account can hold both sides |
+| Quote | 13 fields, with `action` and `minCost`; EIP-712 domain version 0.3 | 11 fields; domain version 0.2 |
+| `maxTakerShares` | The shares an account holds after an opening fill | The sum of an account's fills in a market |
 | Governance | None on chain | `BlinkGovernor` can only propose `adoptSuccessor` |
 | `registry.addresses()` | Seven words | Nine words, so nothing is imported from it (O-37) |
 
@@ -137,6 +140,19 @@ A reopened round can start too late to finish. `commitVote` reverts `DeadlineVio
 - For a maker with code, it staticcalls `isValidSignature(digest, signature)` and accepts only the ERC-1271 magic value `0x1626ba7e`. A rejection or a revert reports the existing `InvalidSignature()`.
 - Taker binding, full collateral, fees, limits and digest-keyed replay protection keep their existing rules.
 
+### Selling and merging
+
+These rules are O-50 to O-54 of the [next-generation spec](superpowers/specs/2026-11-23-next-generation-design.md). `packages/mechanism-model/src/positions.ts` is their reference model.
+
+- **One entry point.** `fillQuote` takes both kinds of quote. With `action` 0 the taker buys shares, and `minCost` must be 0. With `action` 1 the taker sells its shares to the maker. Any other combination reverts `InvalidAction`.
+- **A sale.** It follows the times of buying. The seller needs the shares and no role; the maker needs MAKER and pays the whole price from `makerFree`. The seller receives the price less a fee of `min(minTakerFee, price)`. `maxFillShares` does not apply.
+- **Cost.** The cost that moves to the maker is the smaller of the seller's cost of those shares and the price. The rest stays with the seller as a refund-only claim. A sale that moves less than `minCost` reverts `CostTooLow`: a maker that signs 0 accepts shares that refund it almost nothing on INVALID.
+- **A merge.** Every fill burns the YES and NO pairs it makes in one account, so an account holds one side only. The account gets the pairs' cost back at once, at most one `UNIT` a pair: a maker into `makerFree`, any other account to its wallet. What a cheaper pair is worth above its cost is a deferred claim. What a dearer pair cost above one `UNIT` is a refund-only claim.
+- **Payouts.** `redeem` pays shares and deferred claims on YES or NO, and cost and refund-only claims on INVALID. An account with a claim and no shares can call it. `positionCost` answers the INVALID payout, `positionClaims` both claims, and `hasInterest` whether anything is left.
+- **Caps.** Both look at the state after the merges of an opening fill: the escrow is at most `maxPayout`, and the taker holds at most `maxTakerShares`. A merge therefore makes room, and `totalMintedPairs` falls with it. Buying the other side in a full market reverts when the escrow would grow; a sale always fits.
+- **Order.** A maker's free balance must cover the whole amount before its own merge adds to it. `PositionMerged` follows the `QuoteFilled` or `PositionSold` that made the pairs.
+- **Rounding.** The cost of a part of a position is rounded down, and the rest stays with the holder. Until the first redemption the escrow equals what each outcome would pay, to the last base unit.
+
 Stake rewards and penalties for revealed votes in rounds that were not reopened are settled only after the dispute finalizes. Coherence is judged against the final option (R40).
 - After an appeal overturns a result, the original round's correct minority is not slashed for incoherence. It shares that level's pool by revealed weight on the round's final option.
 - The wrong majority is penalized by `incoherentSlashBps`.
@@ -175,7 +191,7 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
   - After finalization, all losers of a level are settled first, then coherent claims.
   - Non-revealers of the last round who were settled early must have their credit settled again after finalization.
 - R17 checks the global security bound only in `createMarket` and `requestUnstake`. A slash cannot be refused, so it can push the attack cost below what the open payout needs until markets close. The invariant checks that neither operation succeeds out of bounds; it does not claim the bound always holds after a slash. Operators should watch `openPayoutTotal() × securityMultipleBps` against `attackCostMicros() × 10000` (see the operations doc) and keep headroom: a multiple set with no margin leaves no room for a slash to land inside the bound.
-- The per-taker share cap (`maxTakerShares`) is counted per address, so a taker with more addresses gets more room. Do not treat it as a security limit; the global security bound and `maxMarketPairs` are the limits that are enforced.
+- The per-taker share cap (`maxTakerShares`) is counted per address and only on opening fills: a maker, or an account that buys as a maker, can hold more. A taker with more addresses gets more room as well. Do not treat it as a security limit; the global security bound and `maxMarketPairs` are the limits that are enforced.
 - `BlinkAnchor` records `msg.sender` as `by`, and only the first call for a root counts. Anyone can see a pending `anchor(root)` transaction and send it first, so `by` can be a front-runner rather than the party that built the root. Consumers should trust the anchored timestamp (`anchoredAt`), not `by`.
 - An exact YES/NO tie reopens the round, and revealed voters are not slashed.
   - A cartel can keep stalling until hardDeadline. With two answers that takes about 50% of the stake. Since INVALID can be voted (issue #65), a cartel that backs a third answer needs less when the honest jurors split: at least `1 - 1/(2a)` of the revealed weight, where `a` is the share of the honest jurors on the true answer (T-51 of the next-generation design). p2-alpha-1 cannot vote INVALID, so about 50% still applies there. If no round has decided the dispute by then, `finalizeTimeout` makes the market INVALID and returns every bond, so the stall costs the challenger nothing and pays the jurors nothing. A vote that was committed and never revealed is still slashed; settled after the timeout, the stake goes to the treasury.
@@ -190,8 +206,8 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 - A sybil self-dispute can still pay a losing bond cut or a role slash to build credit for other addresses. A registration fee and distinct addresses are not a trusted identity (minor #5).
 - The snapshot for a reopening or an appeal is one second before the call, so the caller can choose the snapshot moment within the allowed time (minor #3).
 - When a creation challenge is upheld, the held creator bond goes to the original challenger under R9. Challenger-side appellants do not share that creator bond (minor #1).
-- Conflict checks compare addresses only (issue 64, item 9; accepted). The creator, proposer, challenger, appellants and holders of a position cannot vote, but nothing links a second address of the same person to them, so the check stops honest mistakes and not a determined juror with several identities. The defence is stake economics: the attack cost bound and the credit-gated quorum above, not an identity check. That bounds how much stake an attacker must hold, not how much the attacker loses: a second address that votes with the winning side is not slashed. Research on a stronger defence is in issue 91.
-- The conflict check uses current positions. In this version positions cannot be transferred, cannot be redeemed before FINAL, and cannot be filled further during a dispute, so transfer or early redemption cannot evade it (minor #6). Adding position transfers in the future requires a new review.
+- Conflict checks compare addresses only (issue 64, item 9; accepted). The creator, proposer, challenger, appellants and holders of shares or of a claim cannot vote, but nothing links a second address of the same person to them, so the check stops honest mistakes and not a determined juror with several identities. The defence is stake economics: the attack cost bound and the credit-gated quorum above, not an identity check. That bounds how much stake an attacker must hold, not how much the attacker loses: a second address that votes with the winning side is not slashed. Research on a stronger defence is in issue 91.
+- The conflict check uses current positions. A position can be sold to a maker only before `closeAt`, and cannot be redeemed before FINAL or filled further during a dispute, so neither a sale nor an early redemption can evade it during a result dispute (minor #6). An account that sold everything and kept no claim gains nothing from the outcome, and it can vote. Adding position transfers in the future requires a new review.
 - A juror's stake is in vault shares, so its principal can lose value with the vault (accepted in O-32). `MockYieldVault` never falls, so the testnet does not show it.
 - `previousRegistry` is trusted as the contract named at deployment. Nothing on chain picks it, so deployers must check the address. The deployer refuses, before it sends anything, a registry whose `addresses()` is not this release's seven words. p2-alpha-1 answers nine, so nothing can be imported from it (O-37).
 - Reward notifications at zero juror stake, and stream time that passes at zero stake, go to the treasury (R21); they are not gifted to the next staker. The seven-day stream still has integer rounding.
@@ -213,6 +229,8 @@ The lifecycle covers:
 - a second generation that imports a non-zero credit;
 - the creator's FINAL accounting after a creation dispute times out or is dismissed.
 
+`PositionVectors` replays the steps of the reference model and compares every amount to the last base unit. `EarlyExit` covers the examples of the spec and each refusal.
+
 `ProtocolFinalReviewTest` additionally verifies:
 - under the shortest legal schedule, the latest proposal and challenge and every appeal can still finalize before hardDeadline;
 - a low-priced losing position cannot get the INVALID half payout;
@@ -223,7 +241,8 @@ The lifecycle covers:
 
 `ProtocolInvariantTest` uses an independent ghost ledger.
 - It tracks, for two markets: escrow, maker free balance, fees, creation/proposal/challenge/appeal bonds and every address's positions. After every call it also checks the solvency rule of `BlinkJurors`.
-- Its random calls include registration, stake/unstake, slashes, funded and unfunded reward notifications, market creation, fills, proposals, challenges, commit/reveal, reopening, per-vote settlement, appeals, time warps, finalization, fee distribution, redemption and reward claims.
+- Its random calls include registration, stake/unstake, slashes, funded and unfunded reward notifications, market creation, fills, sales, merges, proposals, challenges, commit/reveal, reopening, per-vote settlement, appeals, time warps, finalization, fee distribution, redemption and reward claims.
+- After every call it checks that no account holds both sides, that the escrow is within the market's cap and that each outcome would pay out exactly the escrow (I-26 to I-28); on every sale, that the buyer's INVALID payout rose by no more than it paid (I-29).
 - Each run ends by forcing finalization, redemption and vote unlocks, so it does not test only unsettled state.
 
 The adversarial tests cover:

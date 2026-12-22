@@ -1,3 +1,4 @@
+import { positionPayout } from "@blink/domain";
 import {
   parseMarketSpec,
   RoleName,
@@ -49,26 +50,6 @@ async function handleTransaction(deps: TransactionDeps, req: ServiceRequest) {
   };
 }
 // --- end of the tracked-transaction group ---
-
-// BlinkMarkets.redeem: a winning share pays one unit of the deployment's collateral. INVALID refunds what the
-// position cost; a p2-alpha-1 position carries no cost and gets half a unit a share.
-const payout = (
-  m: ProtocolMarket,
-  yes: bigint,
-  no: bigint,
-  unit: bigint,
-  cost?: string,
-) =>
-  m.state !== "FINAL"
-    ? null
-    : (m.finalOutcome === "YES"
-        ? yes * unit
-        : m.finalOutcome === "NO"
-          ? no * unit
-          : cost === undefined
-            ? (yes + no) * (unit / 2n)
-            : BigInt(cost)
-      ).toString();
 
 export function createMarketReadService(
   deps: TransactionDeps & {
@@ -219,13 +200,8 @@ export function createMarketReadService(
                 ...p,
                 marketState: market.state,
                 finalOutcome: market.finalOutcome,
-                payoutMicros: payout(
-                  market,
-                  BigInt(p.yesShares),
-                  BigInt(p.noShares),
-                  deps.unit,
-                  p.costMicros,
-                ),
+                payoutMicros:
+                  market.state === "FINAL" ? positionPayout(p, market.finalOutcome!, deps.unit).toString() : null,
               };
             }),
           ),

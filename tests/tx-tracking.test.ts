@@ -416,6 +416,8 @@ test("receipt reader decodes calldata by contract from the protocol ABI and chec
     expiresAt: 40n,
     nonce: 1n,
     epoch: 0n,
+    action: 0,
+    minCost: 0n,
   };
   const row: TrackedTransaction = {
     id: "test",

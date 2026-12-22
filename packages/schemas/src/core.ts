@@ -1,3 +1,4 @@
+import type { ResolutionRules } from "./protocol-params.ts";
 import { z } from "zod";
 
 export const CHAIN_ID = 84532 as const;
@@ -124,6 +125,8 @@ export const Quote = z
     expiresAt: Uint64,
     nonce: Uint256,
     epoch: Uint256,
+    action: z.enum(["0", "1"]).optional(),
+    minCost: Uint256.optional(),
   })
   .superRefine((q, ctx) => {
     if (
@@ -144,7 +147,7 @@ export const Quote = z
     }
   });
 export type Quote = z.infer<typeof Quote>;
-export const quoteTypes = {
+const p2Alpha1QuoteTypes = {
   Quote: [
     { name: "marketId", type: "uint256" },
     { name: "specHash", type: "bytes32" },
@@ -159,6 +162,56 @@ export const quoteTypes = {
     { name: "epoch", type: "uint256" },
   ],
 } as const;
+/** The EIP-712 types of a quote for the current contracts. `quoteTypedDataOf` picks the types of a deployment. */
+export const quoteTypes = {
+  Quote: [
+    ...p2Alpha1QuoteTypes.Quote,
+    { name: "action", type: "uint8" },
+    { name: "minCost", type: "uint256" },
+  ],
+} as const;
+type Hex = `0x${string}`;
+/**
+ * A quote as the tuple `fillQuote` takes and the EIP-712 message signs. The current contracts have two more fields than
+ * p2-alpha-1; a quote that leaves them out opens a position (action 0, minCost 0).
+ */
+export function quoteStructOf(quote: Omit<Quote, "side"> & { side: string }, rules: ResolutionRules) {
+  return {
+    marketId: BigInt(quote.marketId),
+    specHash: quote.specHash as Hex,
+    maker: quote.maker as Hex,
+    taker: quote.taker as Hex,
+    side: Number(quote.side),
+    quantity: BigInt(quote.quantity),
+    priceBps: Number(quote.priceBps),
+    validAfter: BigInt(quote.validAfter),
+    expiresAt: BigInt(quote.expiresAt),
+    nonce: BigInt(quote.nonce),
+    epoch: BigInt(quote.epoch),
+    ...(rules === "p2-alpha-1" ? {} : { action: Number(quote.action ?? "0"), minCost: BigInt(quote.minCost ?? "0") }),
+  };
+}
+/** The version of the "Blink RFQ" EIP-712 domain of a deployment. */
+export const quoteDomainVersion = (rules: ResolutionRules) => (rules === "p2-alpha-1" ? "0.2" : "0.3");
+/** What a maker signs and BlinkMarkets hashes, by the rules of the deployment: the one builder for both sides of a fill. */
+export function quoteTypedDataOf(quote: Parameters<typeof quoteStructOf>[0], markets: string, rules: ResolutionRules) {
+  return {
+    domain: {
+      name: "Blink RFQ",
+      version: quoteDomainVersion(rules),
+      chainId: 84532,
+      verifyingContract: markets as Hex,
+    },
+    types: (rules === "p2-alpha-1" ? p2Alpha1QuoteTypes : quoteTypes) as typeof quoteTypes,
+    primaryType: "Quote" as const,
+    message: quoteStructOf(quote, rules) as ReturnType<typeof quoteStructOf> & { action: number; minCost: bigint },
+  };
+}
+/** Whether a quote opens a position. p2-alpha-1 knows no other quote, and its quotes do not name the two later fields. */
+export const isOpeningQuote = (quote: { action?: string | undefined; minCost?: string | undefined }, rules: ResolutionRules) =>
+  rules === "p2-alpha-1"
+    ? quote.action === undefined && quote.minCost === undefined
+    : (quote.action ?? "0") === "0" && BigInt(quote.minCost ?? "0") === 0n;
 export const ErrorCode = z.enum([
   "UNAUTHORIZED",
   "SCOPE_DENIED",
