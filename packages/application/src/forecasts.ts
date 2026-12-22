@@ -173,6 +173,7 @@ export function createForecastService(deps: {
     });
     const digest = hashTypedData(typedData);
     const receipt = { digest, leaf: forecastLeaf(digest) };
+    const requestKey = { forecaster: address, operatorId: principal.operatorId, key: req.idempotencyKey! };
 
     // One consistent look at the index, the role, the market, the window and the clock. It runs
     // again after the signature check, which can take a long time, so an answer is never admitted
@@ -191,10 +192,14 @@ export function createForecastService(deps: {
         new Date(input.scheduledAt * 1000),
       );
       if (!window) throw new IdentityError(404, "NOT_FOUND");
+      const answered = await store.digestOfKey(requestKey);
+      if (answered !== null && lower(answered) !== digest)
+        throw new IdentityError(409, "IDEMPOTENCY_CONFLICT");
       const existing = await store.submissionOf(window.id, address);
       if (existing) {
         // The same signed answer again is a retry, not a second answer.
-        if (lower(existing.digest) === digest) return { window, replay: true };
+        if (lower(existing.digest) === digest)
+          return { window, replay: true, signature: existing.signature };
         throw new IdentityError(409, "FORECAST_ALREADY_SUBMITTED");
       }
       if (!tradable(market, sec(now)))
@@ -206,7 +211,10 @@ export function createForecastService(deps: {
       return { window, replay: false };
     };
     const first = await look();
-    if (first.replay) return { status: 201, body: receipt };
+    // The stored signature was checked when it was admitted. Any other one, a retry's included, is
+    // checked below: a digest is public arithmetic, so it does not show that the wallet signed.
+    if (first.replay && lower(first.signature!) === lower(input.signature))
+      return { status: 201, body: receipt };
 
     let check;
     try {
@@ -233,6 +241,7 @@ export function createForecastService(deps: {
       keyId: principal.keyId,
       agentId: principal.agentId,
       operatorId: principal.operatorId,
+      idempotencyKey: requestKey.key,
       requestId: req.requestId,
       forecaster: address,
       probabilityBps: input.probabilityBps,
@@ -243,6 +252,8 @@ export function createForecastService(deps: {
     });
     if (stored.state === "CLOSED")
       throw refuse(409, "FORECAST_WINDOW_CLOSED", { reason: "CLOSED" });
+    if (stored.state === "KEY_CONFLICT")
+      throw new IdentityError(409, "IDEMPOTENCY_CONFLICT");
     if (stored.state === "DUPLICATE") {
       // Lost a race with the same forecaster: identical answer is a retry, anything else a second answer.
       const winner = await store.submissionOf(second.window.id, address);
@@ -310,9 +321,15 @@ export function createForecastService(deps: {
   }
 
   // ---- windows ---------------------------------------------------------------------------------
+  /** An empty page says "no windows yet", so a market the index does not know is a 404 instead. */
+  const requireMarket = async (marketId: string) => {
+    if (!(await reader.market(marketId)))
+      throw new IdentityError(404, "NOT_FOUND");
+  };
   async function listWindows(req: ServiceRequest) {
     const { limit, cursor } = req.query as { limit: number; cursor?: string };
     const after = windowCursor(cursor);
+    await requireMarket(req.params.id!);
     const rows = await store.windows(req.params.id!, limit + 1, after);
     const now = await store.now();
     const items = rows.slice(0, limit);
@@ -372,6 +389,7 @@ export function createForecastService(deps: {
     const { limit, cursor } = req.query as { limit: number; cursor?: string };
     const marketId = req.params.id!;
     const after = windowCursor(cursor);
+    await requireMarket(marketId);
     const now = await store.now();
     const rows = await store.windows(marketId, limit + 1, after);
     // Windows end when they are scheduled, so the closed ones are a prefix of the list.

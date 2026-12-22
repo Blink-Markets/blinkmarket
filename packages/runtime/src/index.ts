@@ -32,6 +32,10 @@ export function createService(
   const app = Fastify({
     trustProxy: options.trustProxy?.length ? [...options.trustProxy] : false,
     bodyLimit: 65536,
+    // Path parameters are checked by the route's contract, which answers a structured 400. The
+    // framework's own limit (100 characters by default) would answer first with its raw 414, so it
+    // is set to Node's limit for the whole request head.
+    routerOptions: { maxParamLength: 16_384 },
     logger: { redact: ["req.headers.authorization", "req.headers.cookie"] },
   });
   app.get("/health/live", async () => ({
