@@ -42,7 +42,7 @@ import {
 } from "../../packages/schemas/src/index.js";
 import { startAnvil, type Anvil } from "../helpers/anvil.js";
 import { createTestDatabase } from "../helpers/database.js";
-import { claimAsSharesCalls } from "../helpers/shares.js";
+import { claimAsSharesCalls, stakeSharesCalls } from "../helpers/shares.js";
 
 // Every chain here is a fresh local Anvil started at chain id 84532 and funded with Anvil's public
 // development accounts. Nothing in this file can reach a public network.
@@ -555,9 +555,9 @@ test("deploys generation 2 reusing shared contracts", async () => {
     address: generation2.generation.registry as Address,
     abi: protocolAbi.registry as Abi,
     functionName: "addresses",
-  })) as { previousRegistry: Address; token: Address };
+  })) as { previousRegistry: Address; collateral: Address };
   assert.equal(addresses.previousRegistry, generation1.generation.registry);
-  assert.equal(addresses.token, generation1.shared.token);
+  assert.equal(addresses.collateral, generation1.collateral!.vault);
 
   const report = await verifyProtocolDeployment(client, generation2);
   assert.deepEqual(failedChecks(report), []);
@@ -673,11 +673,11 @@ const sendAs = async (
 
 /**
  * What a creator does to get a market on a generation: claim the asset as vault shares, register, take the creator
- * role; three jurors stake enough platform tokens for the security bound; the creator registers a template and creates
+ * role; three jurors stake enough shares for the security bound; the creator registers a template and creates
  * the market. Returns the market's state right after creation and again once the keeper has opened it.
  */
 async function createMarketOn(d: MixedDeployment) {
-  const { generation, shared } = d;
+  const { generation } = d;
   const registry = generation.registry as Address;
   const markets = generation.markets as Address;
   const vault = collateralOf(d).address as Address;
@@ -690,11 +690,9 @@ async function createMarketOn(d: MixedDeployment) {
     if (role !== null)
       await sendAs(account, registry, protocolAbi.registry as Abi, "joinRole", [role, BigInt(d.params.minRoleStake)]);
   };
-  const stake = 1000n * 10n ** 18n;
   for (const juror of [anvil.accounts.arbiter, anvil.accounts.proposer, anvil.accounts.challenger]) {
     await join(juror, null);
-    await sendAs(juror, shared.token as Address, erc20Abi as Abi, "approve", [generation.jurors, stake]);
-    await sendAs(juror, generation.jurors as Address, protocolAbi.jurors as Abi, "stake", [stake]);
+    for (const [address, abi, fn, args] of stakeSharesCalls(d)) await sendAs(juror, address as Address, abi, fn, args);
   }
   const creator = anvil.accounts.trader;
   await join(creator, 0);
@@ -793,7 +791,7 @@ async function deployVaultOverOtherAsset() {
   return { asset, vault };
 }
 
-test("generation 2 on the reused vault opens a market, and a reused price source in 6 decimals would not let it", async () => {
+test("generation 2 on the reused vault opens a market", async () => {
   const snapshot = await anvil.snapshot();
   try {
     const opened = await createMarketOn(generation2);
@@ -802,39 +800,32 @@ test("generation 2 on the reused vault opens a market, and a reused price source
   } finally {
     await anvil.revert(snapshot);
   }
+});
 
-  // The same steps on a generation whose price source counts in 6 decimals, as the one of p2-alpha-1 does. The
-  // deployer refuses to build it; the plan is changed to say 6 decimals so that its check passes, and the generation
-  // is built anyway.
-  const afterRefusal = await anvil.snapshot();
+test("a previous registry whose addresses() is not seven words is refused before anything is sent", async () => {
+  const snapshot = await anvil.snapshot();
   try {
-    const { FixedPriceSource: artifact } = await loadProtocolArtifacts();
-    const six = await client.waitForTransactionReceipt({
-      hash: await wallet().deployContract({ abi: artifact.abi, bytecode: artifact.bytecode, args: [1_000_000n] }),
-    });
-    const shared = { ...generation1.shared, priceSource: six.contractAddress! };
-    const honest = await planAt({ shared, collateral: generation1.collateral! });
-    await assert.rejects(
-      deployProtocol(wallet(), client, honest, meta("gen-six-open", { ...generation1, shared })),
-      /PRICE_SOURCE_UNIT_MISMATCH/,
-    );
-    // The plan that says 6 decimals passes the price check, and the four contracts are created. Only the manifest
-    // of 6 decimals is refused at the end, so the generation is read from the plan.
-    const bypassed = { ...honest, collateral: { ...honest.collateral, decimals: 6 } } as unknown as DeploymentPlan;
-    await assert.rejects(
-      deployProtocol(wallet(), client, bypassed, meta("gen-six-open", { ...generation1, shared })),
-      (error: unknown) =>
-        error instanceof ProtocolDeployError &&
-        error.deployed.BlinkMarkets === honest.generation.markets,
-    );
-    const built = {
-      ...generation1,
-      shared,
-      generation: { ...generation1.generation, ...honest.generation, index: 1, previousRegistry: null },
-    } as MixedDeployment;
-    await assert.rejects(createMarketOn(built), /SecurityBoundExceeded/);
+    const stub = ("0x" + "c1".repeat(19) + "01") as Address;
+    // Code that returns that many zero bytes to any call: nine words as the registry of p2-alpha-1 answers, then six.
+    for (const [code, bytes] of [
+      ["0x6101206000f3", 288],
+      ["0x60c06000f3", 192],
+    ] as const) {
+      await client.request({ method: "anvil_setCode" as never, params: [stub, code] as never });
+      const plan = await planAt({
+        shared: generation1.shared,
+        collateral: generation1.collateral!,
+        previousRegistry: stub,
+      });
+      const used = await nonceOf(deployerAddress);
+      await assert.rejects(
+        deployProtocol(wallet(), client, plan, meta("gen-shape", generation1)),
+        new RegExp(`PREVIOUS_REGISTRY_SHAPE_MISMATCH: .* answers ${bytes} bytes, not 224`),
+      );
+      assert.equal(await nonceOf(deployerAddress), used);
+    }
   } finally {
-    await anvil.revert(afterRefusal);
+    await anvil.revert(snapshot);
   }
 });
 

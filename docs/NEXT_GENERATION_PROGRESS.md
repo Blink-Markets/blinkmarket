@@ -188,3 +188,18 @@ Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/
 - For Task 5: the guard in `stakeAllTokens` is unreachable; `collateralOf` type-accepts an anchor-only deployment without `collateral`; no test pins that the house shape refuses `collateral`.
 - For Task 6: `tests/anvil/vault-shares.test.ts` can be off by one unit, because `owed` is read before the block that redeems.
 - For Task 6: `ResolutionDispute.t.sol` reads `block.timestamp` where the suites use `clock.now_()`.
+
+### Task 4. Jurors stake shares
+
+**Status.** Implemented, in a draft pull request.
+
+**Scope.** `BlinkJurors` holds one token, the collateral: stakes, withdrawals, slashes and rewards all move it, and `notifyReward` requires the balance to cover all four sums. The attack cost is counted in shares, so the security bound needs no price. The deployer refuses a previous registry whose `addresses()` answer is not 7 words. A juror agent on a vault stakes `BLINK_JUROR_STAKE`.
+
+**Verification.** `pnpm test:contracts` 438 passed; both invariant seeds; `pnpm test` 2,465; `pnpm test:anvil` 94; `pnpm test:postgres` 49; `drill:restore:test`, `alpha:local`, the autonomous drill, builds, the pages check and `check-changed` passed. Faults put into `BlinkJurors` one at a time were each caught. `test:browsers` could not launch Chromium (missing system libraries); `tests/cdp` was not run (credentials).
+
+**Plan corrections.** Read with the new ABI, `p2-alpha-1`'s platform token would pass as the treasury (not its price source). `MockYieldVault` ignores transfers, so a donation cannot move the share price.
+
+**Review.** One adversarial round (Opus), approved with no Critical, High or Medium finding. Three Lows, all for Task 5:
+- `session.ts` has no extra gas for `stake`: a top-up right after a reward notification can run out of gas until a restart.
+- A juror that cannot fund a top-up, or is fully staked and restarts on a vault, stops with `NO_FAUCET` before its loop starts, so a reveal can be missed. It must log and continue when it already has stake.
+- Stale text: a comment in `BlinkRegistry.sol` still says the juror stake is the token; the deployer's comment before the shape check names `p2-alpha-1` twice.

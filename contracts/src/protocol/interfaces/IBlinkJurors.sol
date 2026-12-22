@@ -27,12 +27,12 @@ interface IBlinkJurors {
     /// call it; the registry calls it when a juror's credit changes, and the bits' decay is applied by whoever calls it.
     function syncEligibility(address juror) external;
 
-    // callable by markets or resolution, after transferring the bUSD in
-    function notifyReward(uint256 busdAmount) external;
+    // callable by markets or resolution, after transferring the amount in
+    function notifyReward(uint256 amount) external;
 
     // callable by resolution only
     function slash(address juror, uint256 amount, address to) external;
-    function reward(address juror, uint256 tokenAmount) external;
+    function reward(address juror, uint256 amount) external;
     // callable by resolution only: while a juror has an open vote, withdrawUnstaked reverts
     function lockVote(address juror) external;
     function unlockVote(address juror) external;

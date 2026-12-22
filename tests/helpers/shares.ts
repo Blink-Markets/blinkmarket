@@ -24,3 +24,18 @@ export function claimAsSharesCalls(deployment: Pick<HouseDeployment | MixedDeplo
     [address, vaultAbi, "deposit", [FAUCET_CLAIM_ASSETS, holder]],
   ];
 }
+
+/** Shares a test juror stakes: less than one claim buys, so that the registration fee and a role stake still fit. */
+export const JUROR_SHARES = 900n * 10n ** 18n;
+
+/** The calls by which a registered holder of shares stakes `amount` of them as a juror. */
+export function stakeSharesCalls(
+  deployment: Pick<HouseDeployment | MixedDeployment, "shared" | "collateral" | "generation">,
+  amount: bigint = JUROR_SHARES,
+): Call[] {
+  const jurors = deployment.generation.jurors as Address;
+  return [
+    [collateralOf(deployment).address, erc20Abi as Abi, "approve", [jurors, amount]],
+    [jurors, protocolAbi.jurors as unknown as Abi, "stake", [amount]],
+  ];
+}

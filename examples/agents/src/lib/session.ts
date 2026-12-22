@@ -128,8 +128,8 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
 
 /**
  * The chain steps of `onboard`, each only when it is missing: hold enough collateral for the fee and a stake,
- * register, join every role except the trader (which joins TAKER when it first trades), and stake a juror's
- * BlinkToken.
+ * register, join every role except the trader (which joins TAKER when it first trades), and stake a juror
+ * (see `stakeJuror`).
  */
 export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const { generation, params } = ctx.deployment;
@@ -138,9 +138,6 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const collateral = collateralOf(ctx.deployment).address as Hex;
   const stake = BigInt(params.minRoleStake);
   const fee = BigInt(params.registrationFee);
-  // Said before anything is sent. A juror stakes shares on a vault deployment from stage 2, Task 4.
-  if (ctx.roles.includes("juror") && !hasHouseContracts(ctx.deployment)) throw new Error("NO_PLATFORM_TOKEN");
-
   await ensureShares(ctx, stake + fee);
 
   const registered = await read(ctx, {
@@ -185,7 +182,7 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
     ctx.log("joined_role", { role: name });
   }
 
-  if (ctx.roles.includes("juror")) await stakeAllTokens(ctx);
+  if (ctx.roles.includes("juror")) await stakeJuror(ctx);
 }
 
 /**
@@ -198,31 +195,47 @@ export async function onboard(ctx: AgentContext): Promise<void> {
   await issueApiKey(ctx);
 }
 
-/** A juror stakes the whole platform-token balance; once it has, the balance is zero and this does nothing. */
-async function stakeAllTokens(ctx: AgentContext) {
-  if (!hasHouseContracts(ctx.deployment)) return;
-  const token = ctx.deployment.shared.token as Hex;
+/**
+ * Stakes a juror. With a collateral in the manifest the stake is in its shares: the agent tops what it has
+ * staked, pending unstake included, up to `ctx.jurorStake` and never above it. Without one (p2-alpha-1) it
+ * stakes its whole BlinkToken balance; once it has, the balance is zero and this does nothing.
+ */
+async function stakeJuror(ctx: AgentContext) {
   const jurors = ctx.deployment.generation.jurors as Hex;
-  const balance = (await read(ctx, {
-    address: token,
-    abi: agentAbi.platformToken,
-    functionName: "balanceOf",
-    args: [ctx.account.address],
-  })) as bigint;
-  if (balance === 0n) return;
+  const owner = ctx.account.address;
+  let token: Hex;
+  let amount: bigint;
+  if (ctx.deployment.collateral) {
+    token = collateralOf(ctx.deployment).address as Hex;
+    const staked = (await read(ctx, {
+      address: jurors,
+      abi: agentAbi.jurors,
+      functionName: "slashableStake",
+      args: [owner],
+    })) as bigint;
+    if (staked >= ctx.jurorStake) return;
+    amount = ctx.jurorStake - staked;
+    // The fee and the role stakes are paid by now, so this claims again when too little is left.
+    await ensureShares(ctx, amount);
+  } else {
+    if (!hasHouseContracts(ctx.deployment)) return; // a manifest without a collateral has them
+    token = ctx.deployment.shared.token as Hex;
+    amount = (await read(ctx, {
+      address: token,
+      abi: agentAbi.platformToken,
+      functionName: "balanceOf",
+      args: [owner],
+    })) as bigint;
+    if (amount === 0n) return;
+  }
   await send(ctx, "APPROVE_TOKEN", {
     address: token,
-    abi: agentAbi.platformToken,
+    abi: agentAbi.usd, // only approve: the same on the vault's shares and on BlinkToken
     functionName: "approve",
-    args: [jurors, balance],
+    args: [jurors, amount],
   });
-  await send(ctx, "STAKE", {
-    address: jurors,
-    abi: agentAbi.jurors,
-    functionName: "stake",
-    args: [balance],
-  });
-  ctx.log("juror_staked", { amount: balance.toString() });
+  await send(ctx, "STAKE", { address: jurors, abi: agentAbi.jurors, functionName: "stake", args: [amount] });
+  ctx.log("juror_staked", { amount: amount.toString() });
 }
 
 /** One wallet-proof round trip: a challenge, the signature over it, and the answer of the API. */

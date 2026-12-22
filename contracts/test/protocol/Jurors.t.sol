@@ -3,12 +3,12 @@ pragma solidity 0.8.30;
 
 import {ProtocolBase, ONE, MICRO} from "./ProtocolBase.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
-import {FixedPriceSource} from "../../src/protocol/FixedPriceSource.sol";
 import {Params, GenerationAddresses, Role} from "../../src/protocol/BlinkTypes.sol";
 
 contract StubRegistry {
     uint64 public cooldown = 3 days;
-    uint16 public securityBps = 10000;
+    // 2,000 lets the open payouts reach half of the stake at the 20% level-0 quorum, where the attack cost is a tenth.
+    uint16 public securityBps = 2000;
     uint16 public level0QuorumBps = 2000;
     mapping(address => bool) public isRegistered;
     // the credit record the real registry keeps: `credit` as of `updatedAt`, halving every HALF_LIFE
@@ -100,8 +100,6 @@ contract JurorsTest is ProtocolBase {
         a.markets = address(markets);
         a.resolution = resolution;
         a.collateral = address(shares);
-        a.token = address(stakeToken);
-        a.priceSource = address(priceSource);
         a.treasury = treasury;
     }
 
@@ -120,11 +118,7 @@ contract JurorsTest is ProtocolBase {
 
     // Task 10's solvency claims for this contract
     function assertSolvent() internal view {
-        require(
-            stakeToken.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed(),
-            "token solvency"
-        );
-        require(shares.balanceOf(address(jurors)) >= jurors.rewardsOwed(), "collateral solvency");
+        require(jurorsCovered(jurors), "solvency");
         require(jurors.rewardsOwed() >= jurors.unstreamedRewards(), "unstreamed within owed");
     }
 
@@ -189,7 +183,7 @@ contract JurorsTest is ProtocolBase {
         eq(jurors.stakeAt(alice, t1), 60e18);
         eq(jurors.totalStaked(), 60e18);
         eq(jurors.totalPending(), 40e18);
-        eq(stakeToken.balanceOf(alice), 900e18);
+        eq(stakeToken.balanceOf(alice), 1_900e18);
         assertSolvent();
 
         BlinkJurors j = jurors;
@@ -205,7 +199,7 @@ contract JurorsTest is ProtocolBase {
         vm.warp(t1 + COOLDOWN);
         vm.prank(alice);
         jurors.withdrawUnstaked();
-        eq(stakeToken.balanceOf(alice), 940e18);
+        eq(stakeToken.balanceOf(alice), 1_940e18);
         eq(jurors.totalPending(), 0);
         assertSolvent();
 
@@ -230,7 +224,7 @@ contract JurorsTest is ProtocolBase {
         vm.warp(t1 + COOLDOWN);
         vm.prank(alice);
         jurors.withdrawUnstaked();
-        eq(stakeToken.balanceOf(alice), 920e18);
+        eq(stakeToken.balanceOf(alice), 1_920e18);
     }
 
     function test_unstakeBadAmounts() public {
@@ -249,15 +243,15 @@ contract JurorsTest is ProtocolBase {
 
     function test_unstakeRefusedWhenItBreaksSecurityBound() public {
         stakeAs(alice, 1_000e18);
-        // price 5 * ONE per token, level-0 quorum 20%: attack cost = 1000 * 5 * 0.2 / 2 = 500 shares, which the stub payout just meets
-        eq(jurors.attackCostMicros(), 500 * ONE);
+        // level-0 quorum 20%: attack cost = 1000 * 0.2 / 2 = 100 shares, which the stub payout of five times that just meets
+        eq(jurors.attackCostMicros(), 100 * ONE);
         markets.setOpenPayoutTotal(500 * ONE);
         BlinkJurors j = jurors;
         vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);
         vm.prank(alice);
         j.requestUnstake(1);
 
-        markets.setOpenPayoutTotal(400 * ONE); // leaves room for a 200-token exit (cost 400) but not 201
+        markets.setOpenPayoutTotal(400 * ONE); // leaves room for a 200-share exit (room 400) but not 201
         vm.prank(alice);
         jurors.requestUnstake(200e18);
         vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);
@@ -273,31 +267,26 @@ contract JurorsTest is ProtocolBase {
 
     function test_attackCostIsTheStakeThatCarriesALevel0Round() public {
         stakeAs(alice, 1_000e18);
-        // totalStaked * price * quorumBps[0] / (1e18 * 10_000 * 2): 1000e18 * 5 * ONE * 2000 / 2e22 = 500 * ONE, a tenth of the stake's value
-        eq(jurors.attackCostMicros(), 500 * ONE);
+        // totalStaked * quorumBps[0] / (10_000 * 2): 1000e18 * 2000 / 20000 = 100 * ONE, a tenth of the stake
+        eq(jurors.attackCostMicros(), 100 * ONE);
         registry.setLevel0QuorumBps(5000); // the level-0 quorum is read from the registry, not fixed at 20%
-        eq(jurors.attackCostMicros(), 1_250 * ONE);
+        eq(jurors.attackCostMicros(), 250 * ONE);
         registry.setLevel0QuorumBps(2000);
-        // rounded down once: (1009e18 + 1) * 5 * ONE * 2000 / 2e22 = 504.5 * ONE + 0.5
+        // rounded down once: (1009e18 + 1) * 2000 / 20000 = 100.9 * ONE + 0.1
         stakeAs(bob, 9e18 + 1);
-        eq(jurors.attackCostMicros(), 504 * ONE + ONE / 2);
+        eq(jurors.attackCostMicros(), 100 * ONE + 9 * ONE / 10);
     }
 
     function test_attackCostMultipliesBeforeItDivides() public {
-        // A price of 0.1 share per token, so that staked * price / 1e18 is not whole.
-        priceSource = new FixedPriceSource(ONE / 10);
-        jurors = new BlinkJurors(_addresses(vm.computeCreateAddress(address(this), vm.getNonce(address(this)))));
-        vm.prank(alice);
-        stakeToken.approve(address(jurors), type(uint256).max);
         registry.setLevel0QuorumBps(3000);
-        stakeAs(alice, 69);
-        // 69 * (ONE / 10) * 3000 / 2e22 = 1.035, which rounds down to 1; flooring staked * price / 1e18 first (6.9 -> 6) would give 0
+        stakeAs(alice, 7);
+        // 7 * 3000 / 20000 = 1.05, which rounds down to 1; dividing the stake first (7 / 20000) would give 0
         eq(jurors.attackCostMicros(), 1);
     }
 
     function test_unstakeRefusedAtTheLevel0CarryCapacity() public {
         stakeAs(alice, 1_000e18);
-        // half of all stake would be worth 2500 shares here; the stake that carries a level-0 round is worth 500
+        // half of all stake would allow 2500 shares here; the stake that carries a level-0 round allows 500
         markets.setOpenPayoutTotal(600 * ONE);
         BlinkJurors j = jurors;
         vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);
@@ -305,9 +294,9 @@ contract JurorsTest is ProtocolBase {
         j.requestUnstake(1);
 
         markets.setOpenPayoutTotal(500 * ONE);
-        registry.setLevel0QuorumBps(2500); // a larger level-0 quorum raises the capacity: cost 625 shares
+        registry.setLevel0QuorumBps(2500); // a larger level-0 quorum raises the capacity to 625 shares
         vm.prank(alice);
-        jurors.requestUnstake(200e18); // the remaining 800 tokens cost exactly 500 shares
+        jurors.requestUnstake(200e18); // the remaining 800 shares carry exactly 500
         vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);
         vm.prank(alice);
         j.requestUnstake(1e18);
@@ -315,8 +304,8 @@ contract JurorsTest is ProtocolBase {
 
     function test_securityMultipleScalesTheBound() public {
         stakeAs(alice, 1_000e18);
-        registry.setSecurityBps(20000); // attack cost (500 shares) must be twice the open payout
-        markets.setOpenPayoutTotal(250 * ONE);
+        registry.setSecurityBps(20000); // attack cost (100 shares) must be twice the open payout
+        markets.setOpenPayoutTotal(50 * ONE);
         BlinkJurors j = jurors;
         vm.expectRevert(BlinkJurors.UnstakeBreaksSecurity.selector);
         vm.prank(alice);
@@ -574,6 +563,79 @@ contract JurorsTest is ProtocolBase {
         j.notifyReward(ONE);
     }
 
+    // Stake is never reward money: the one token holds stakes, pending unstakes and slashed stake, and a notify that
+    // nothing was sent for cannot take any of them.
+    function test_notifyWithoutFundingRevertsWhileThereIsStake() public {
+        stakeAs(alice, 1_000e18);
+        _expectUnfunded(500 * ONE);
+    }
+
+    function test_notifyWithoutFundingRevertsWhileThereIsOnlyAPendingUnstake() public {
+        stakeAs(alice, 100e18);
+        vm.prank(alice);
+        jurors.requestUnstake(100e18);
+        eq(jurors.totalStaked(), 0); // with nothing staked an accepted amount goes straight to the treasury
+        _expectUnfunded(100 * ONE);
+    }
+
+    function test_notifyWithoutFundingRevertsWhileThereIsOnlySlashedStake() public {
+        stakeAs(alice, 100e18);
+        vm.prank(resolution);
+        jurors.slash(alice, 100e18, address(jurors));
+        eq(jurors.totalStaked() + jurors.totalPending(), 0);
+        _expectUnfunded(100 * ONE);
+    }
+
+    function _expectUnfunded(uint256 amount) internal {
+        BlinkJurors j = jurors;
+        uint256 held = shares.balanceOf(address(jurors));
+        vm.expectRevert(BlinkJurors.RewardNotFunded.selector);
+        vm.prank(address(markets));
+        j.notifyReward(amount);
+        eq(shares.balanceOf(address(jurors)), held);
+        eq(shares.balanceOf(treasury), 0);
+        assertSolvent();
+    }
+
+    function test_everyJurorGetsItsStakeAndItsRewardsBack() public {
+        address[3] memory who = [alice, bob, carol];
+        uint256[3] memory staked = [uint256(300e18), 100e18, 100e18];
+        uint256[3] memory before;
+        for (uint256 i; i < 3; ++i) {
+            before[i] = shares.balanceOf(who[i]);
+            stakeAs(who[i], staked[i]);
+        }
+        address donor = actor("donor");
+        claimAs(donor);
+        uint256 t0 = clock.now_();
+        notify(donor, 500 * ONE);
+        vm.warp(t0 + STREAM);
+        vm.prank(resolution);
+        jurors.slash(carol, 40e18, address(jurors));
+        _expectUnfunded(ONE);
+        for (uint256 i; i < 3; ++i) {
+            claimed(who[i]);
+            uint256 left = jurors.slashableStake(who[i]);
+            vm.prank(who[i]);
+            jurors.requestUnstake(left);
+        }
+        _expectUnfunded(ONE); // nothing is staked any more: all of it is pending or slashed
+        vm.warp(clock.now_() + COOLDOWN);
+        for (uint256 i; i < 3; ++i) {
+            vm.prank(who[i]);
+            jurors.withdrawUnstaked();
+            assertSolvent();
+        }
+        // Each has its whole stake and its part of the 500, to a base unit of rounding; carol is short the slash.
+        near(shares.balanceOf(alice), before[0] + 300 * ONE, 1);
+        near(shares.balanceOf(bob), before[1] + 100 * ONE, 1);
+        near(shares.balanceOf(carol), before[2] + 100 * ONE - 40e18, 1);
+        eq(jurors.undistributedSlashed(), 40e18);
+        eq(jurors.totalStaked() + jurors.totalPending(), 0);
+        // What stays is the slashed stake and rounding dust.
+        near(shares.balanceOf(address(jurors)), 40e18, 3);
+    }
+
     function test_onlyResolutionSlashes() public {
         stakeAs(alice, 100e18);
         BlinkJurors j = jurors;
@@ -610,7 +672,7 @@ contract JurorsTest is ProtocolBase {
 
         vm.prank(resolution);
         jurors.reward(bob, 20e18);
-        eq(stakeToken.balanceOf(bob), 920e18);
+        eq(stakeToken.balanceOf(bob), 1_920e18);
         eq(jurors.undistributedSlashed(), 10e18);
         eq(jurors.totalStaked(), 170e18); // reward is paid out, not restaked
         assertSolvent();
@@ -650,7 +712,7 @@ contract JurorsTest is ProtocolBase {
         vm.warp(block.timestamp + COOLDOWN);
         vm.prank(alice);
         jurors.withdrawUnstaked();
-        eq(stakeToken.balanceOf(alice), 950e18); // 900 + 50 left of the request
+        eq(stakeToken.balanceOf(alice), 1_950e18); // 1900 + 50 left of the request
         assertSolvent();
     }
 
@@ -711,7 +773,7 @@ contract JurorsTest is ProtocolBase {
         jurors.unlockVote(alice);
         vm.prank(alice);
         jurors.withdrawUnstaked();
-        eq(stakeToken.balanceOf(alice), 950e18);
+        eq(stakeToken.balanceOf(alice), 1_950e18);
         assertSolvent();
     }
 
@@ -835,7 +897,7 @@ contract JurorsTest is ProtocolBase {
         uint256 total = claimed(alice) + claimed(bob) + shares.balanceOf(treasury);
         require(total <= r, "overpaid");
         require(r - total <= 6, "dust beyond rounding");
-        require(shares.balanceOf(address(jurors)) <= 6, "stranded");
+        require(shares.balanceOf(address(jurors)) - 200e18 <= 6, "stranded"); // alice's pending unstake and bob's stake
     }
 
     function bound(uint256 x, uint256 lo, uint256 hi) internal pure returns (uint256) {

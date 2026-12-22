@@ -27,7 +27,7 @@ For each generation, the four CREATE addresses of the same deployer are predicte
 | Order | Contract | Responsibility |
 | --- | --- | --- |
 | n | `BlinkRegistry` | identity, role stakes in the collateral, exit locks, credit and import from the previous generation, Params fixed at deployment |
-| n+1 | `BlinkJurors` | platform-token stake snapshots, cooldown exits, vote locks, slash/reward, the seven-day stream of collateral rewards |
+| n+1 | `BlinkJurors` | juror stake snapshots in the collateral, cooldown exits, vote locks, slash/reward, the seven-day stream of collateral rewards |
 | n+2 | `BlinkMarkets` | question templates, creation windows and bonds, maker collateral, EIP-712 RFQ, fees, positions and redemption |
 | n+3 | `BlinkResolution` | proposals, creation and result challenges, commit/reveal, appeals, per-vote settlement and the hard deadline |
 
@@ -46,7 +46,8 @@ The test values are in `ProtocolBase.defaultParams()` and are not the production
 Units:
 - `UNIT` is the number of base units in one whole unit of the collateral, and each complete YES/NO pair is fully collateralized with `UNIT`. The collateral's own decimals set it: `BlinkMarkets.UNIT` is an immutable that the constructor fixes at `10 ** decimals()`, and the constructor reverts `InvalidCollateral` for a collateral with fewer than 4 or more than 18 decimals, so that `UNIT / 10,000` is whole. In `fillQuote` the taker pays `quantity × priceBps × (UNIT / 10,000)` plus a fee of `max(takerCost × feeBps / 10,000, minTakerFee)`, and the maker pays the rest of `quantity × UNIT` plus a fee of `notional × feeBps × makerFeeShareBps / 10^8`. This is the code in this repository. The next contract generation counts in an 18-decimal vault share (stage 1 of the next generation), so its `UNIT` is 10^18.
 - The generation deployed as `p2-alpha-1` counts in 6-decimal bUSD: its `UNIT` is the constant `1_000_000`, its `Params` name the credit unit `creditUnitMicros`, and its `BlinkResolution` still has an unused `UNIT()`. Its manifest, its frozen ABI and its addresses do not change. Amounts below are in the collateral, which is bUSD on that deployment.
-- BlinkToken, the test token jurors stake on this deployment, has 18 decimals. It will be replaced by a stablecoin.
+- BlinkToken, the test token jurors stake on `p2-alpha-1`, has 18 decimals. It will be replaced by a stablecoin.
+- In the next generation jurors stake the collateral itself, the vault's shares: stakes, withdrawals, slashes and rewards all move that one token.
 - The BPS denominator is 10,000.
 
 | Parameter group | Meaning |
@@ -65,12 +66,14 @@ Units:
 | `classCCreditThreshold`, `roundCreditThreshold`, `phaseInFinalizedMarkets` | Credit thresholds for class-C market creation and for each appeal level. They switch on after the generation has finalized the given number of markets. |
 | `importDiscountBps`, `replayAllowed` | Discounted credit import from the previous generation, and the deployment-level REPLAY switch. |
 
-`attackCostMicros` is the cost of the stake that can carry a level-0 round: the total active juror stake converted to the collateral at the price source, times `quorumBps[0]`, over 10,000, over 2 (just over half of the level-0 quorum). In integers it is `totalStaked × price × quorumBps[0] / (1e18 × 10,000 × 2)`: multiplied first and rounded down. Until 2026-12-12 it was half of all the stake (O-24 of the next-generation design spec); the live p2-alpha-1 generation still computes that.
+`attackCostMicros` is the cost of the stake that can carry a level-0 round: the total active juror stake times `quorumBps[0]`, over 10,000, over 2 (just over half of the level-0 quorum). It is in the collateral's shares, as the open payout is, so no price enters and it does not move with the share price. In integers it is `totalStaked × quorumBps[0] / (10,000 × 2)`, rounded down once. Until 2026-12-12 it was half of all the stake (O-24 of the next-generation design spec); the live p2-alpha-1 generation still computes that, on its BlinkToken stake converted at a fixed price.
 
 Example:
-- the price is 1 bUSD per BlinkToken (the Foundry fixtures use 5 shares so that their stake literals keep the capacity they had), the level-0 quorum is 20% and the security multiple is 20,000;
-- a stake of 1,000 tokens gives an attack cost of 100 bUSD;
-- so the global open payout is capped at 50 bUSD at that moment. More stake is how capacity grows.
+- the level-0 quorum is 20% and the security multiple is 20,000 (the presets; the Foundry fixtures use 4,000);
+- a stake of 1,000 shares gives an attack cost of 100 shares;
+- so the global open payout is capped at 50 pairs at that moment, and 4,000 shares staked leave room for 200. More stake is how capacity grows.
+
+One solvency rule covers the single token: `BlinkJurors` holds at least `totalStaked() + totalPending + undistributedSlashed + rewardsOwed`, the active stake, the stake waiting to leave, the slashed stake not yet paid out and the rewards not yet claimed. A balance alone therefore says nothing about rewards: `notifyReward(amount)` reverts `RewardNotFunded` unless the balance covers the four sums and `amount`, and every payout lowers the sum it is paid from.
 
 A slash can break this relation temporarily; see the limitations below.
 
@@ -115,7 +118,7 @@ A reopened round can start too late to finish. `commitVote` reverts `DeadlineVio
 - For a maker with code, it staticcalls `isValidSignature(digest, signature)` and accepts only the ERC-1271 magic value `0x1626ba7e`. A rejection or a revert reports the existing `InvalidSignature()`.
 - Taker binding, full collateral, fees, limits and digest-keyed replay protection keep their existing rules.
 
-Platform-token rewards and penalties for revealed votes in rounds that were not reopened are settled only after the dispute finalizes. Coherence is judged against the final option (R40).
+Stake rewards and penalties for revealed votes in rounds that were not reopened are settled only after the dispute finalizes. Coherence is judged against the final option (R40).
 - After an appeal overturns a result, the original round's correct minority is not slashed for incoherence. It shares that level's pool by revealed weight on the round's final option.
 - The wrong majority is penalized by `incoherentSlashBps`.
 - Vote locks are kept until per-vote settlement.
@@ -127,8 +130,7 @@ The rules for reopened rounds, timeouts and crediting only the last round are un
 
 "Under publicly stated assumptions, honesty is the provably best strategy."
 - The final security assumption is that **the slashable juror stake inside the snapshot is an honest majority**. Stake cannot unconditionally prevent off-chain bribery or sybils.
-- On this testnet the check uses `FixedPriceSource`, a fixed test price for BlinkToken. It is the only price source, and no manipulation-resistant price source is built. BlinkToken will be replaced by a stablecoin.
-- The fixed test price is not a price guarantee proven by local tests.
+- On `p2-alpha-1` the check uses `FixedPriceSource`, a fixed test price for BlinkToken. No manipulation-resistant price source is built, and the fixed test price is not a price guarantee proven by local tests. The next generation's check reads no price: stake and open payout are both in the collateral's shares.
 - During a cold start, when stake is small, market capacity must also be small.
 
 See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-design.md#512-trust-assumptions-must-be-stated-publicly-decided).
@@ -170,7 +172,7 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 - When a creation challenge is upheld, the held creator bond goes to the original challenger under R9. Challenger-side appellants do not share that creator bond (minor #1).
 - Conflict checks compare addresses only (issue 64, item 9; accepted). The creator, proposer, challenger, appellants and holders of a position cannot vote, but nothing links a second address of the same person to them, so the check stops honest mistakes and not a determined juror with several identities. The defence is stake economics: the attack cost bound and the credit-gated quorum above, not an identity check. That bounds how much stake an attacker must hold, not how much the attacker loses: a second address that votes with the winning side is not slashed. Research on a stronger defence is in issue 91.
 - The conflict check uses current positions. In this version positions cannot be transferred, cannot be redeemed before FINAL, and cannot be filled further during a dispute, so transfer or early redemption cannot evade it (minor #6). Adding position transfers in the future requires a new review.
-- `previousRegistry` is trusted as the contract named at deployment. Deployers should use the generation adopted by governance and check the address. The credit import itself does not check the governance vote.
+- `previousRegistry` is trusted as the contract named at deployment. Deployers should use the generation adopted by governance and check the address. The deployer refuses, before it sends anything, a registry whose `addresses()` is not this release's seven words. p2-alpha-1 answers nine, so nothing can be imported from it (O-37). The credit import itself does not check the governance vote.
 - Reward notifications at zero juror stake, and stream time that passes at zero stake, go to the treasury (R21); they are not gifted to the next staker. The seven-day stream still has integer rounding.
 - A reward notified while a stream is running keeps that stream's end and raises its rate to carry the unstreamed remainder and the new amount; only when less than one day is left does the end move out to one day from now, and a full seven-day stream starts when none is running (O-27). Small top-ups therefore cannot keep pushing the payout back. The live p2-alpha-1 generation restarts the seven days on every notification.
 - One role stake backs any number of open obligations of its holder; it is not reserved per market, proposal or challenge (BM-10, O-29). This is accepted: each obligation carries its own bond (creation, proposer, challenge, appeal) sized on that obligation, so the bond covers the obligation's risk, and the role stake is a Sybil cost for holding the role, not a per-obligation guarantee. The role cannot be withdrawn while any obligation is open.
@@ -199,8 +201,8 @@ The lifecycle covers:
 - the fixed-threshold and current-credit boundary when a real third market finalizes during an appeal's commit period.
 
 `ProtocolInvariantTest` uses an independent ghost ledger.
-- It tracks, for two markets: escrow, maker free balance, fees, creation/proposal/challenge/appeal bonds and every address's positions. It also checks the solvency of juror tokens and of the rewards paid in the collateral.
-- Its random calls include registration, stake/unstake, market creation, fills, proposals, challenges, commit/reveal, reopening, per-vote settlement, appeals, time warps, finalization, fee distribution, redemption and reward claims.
+- It tracks, for two markets: escrow, maker free balance, fees, creation/proposal/challenge/appeal bonds and every address's positions. After every call it also checks the solvency rule of `BlinkJurors`.
+- Its random calls include registration, stake/unstake, slashes, funded and unfunded reward notifications, market creation, fills, proposals, challenges, commit/reveal, reopening, per-vote settlement, appeals, time warps, finalization, fee distribution, redemption and reward claims.
 - Each run ends by forcing finalization, redemption and vote unlocks, so it does not test only unsettled state.
 
 The adversarial tests cover:

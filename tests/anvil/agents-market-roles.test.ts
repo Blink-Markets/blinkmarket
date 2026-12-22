@@ -30,7 +30,7 @@ import { creator } from "../../examples/agents/src/roles/creator.ts";
 import { forecaster } from "../../examples/agents/src/roles/forecaster.ts";
 import { maker, makerStop } from "../../examples/agents/src/roles/maker.ts";
 import { createTrader } from "../../examples/agents/src/roles/trader.ts";
-import { claimAsSharesCalls } from "../helpers/shares.ts";
+import { claimAsSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
 import { HEARTBEAT_MS, startAlphaPlatform, waitFor, type AlphaPlatform } from "../../scripts/alpha/platform.ts";
 import type { RoleTick } from "../../examples/agents/src/lib/loop.ts";
 
@@ -106,7 +106,7 @@ const markets = () => platform.deployment.generation.markets as Hex;
 
 before(async () => {
   // Four accounts beyond the ten named ones hold juror stake (see `stakeJurors`).
-  platform = await startAlphaPlatform({ backend: "pglite", accountCount: 14 });
+  platform = await startAlphaPlatform({ backend: "pglite", accountCount: 15 });
   anonymous = createBlinkClient(platform.apiUrl);
 });
 after(async () => {
@@ -192,35 +192,34 @@ const chainNow = async () => (await platform.anvil.publicClient.getBlock()).time
 const untilChainTime = (seconds: bigint) =>
   waitFor("chain time " + seconds, async () => (await chainNow()) >= seconds, 400_000, 500);
 
-/** Platform tokens each juror account holds: the faucet's grant. */
-const FAUCET_TOKENS = 1_000n * 10n ** 18n;
-/** Tokens a staker has not staked yet; an account is in the map once it has claimed and registered. */
+/** Shares each juror account can stake: what one claim buys, less the registration fee. */
+const STAKER_SHARES = 999n * 10n ** 18n;
+/** Shares a staker has not staked yet; an account is in the map once it has claimed and registered. */
 const unstaked = new Map<string, bigint>();
 /**
- * The jurors stake platform tokens: createMarket is bounded by what they have at stake, and the stake that carries a
- * level-0 round costs a tenth of its value. The faucet grants 1,000 tokens an account, so the stake comes from the arbiter
- * and then from four accounts beyond the named ones, 5,000 tokens at most (room for 250 pairs).
+ * The jurors stake shares: createMarket is bounded by what they have at stake, and the stake that carries a level-0
+ * round costs a tenth of its value. One claim buys under 1,000 shares, so the stake comes from the arbiter and then
+ * from five accounts beyond the named ones.
  */
-async function stakeJurors(tokens: bigint) {
-  const { shared, generation, params } = platform.deployment;
-  let left = tokens;
-  for (const name of ["arbiter", "10", "11", "12", "13"]) {
+async function stakeJurors(shares: bigint) {
+  const { generation, params } = platform.deployment;
+  let left = shares;
+  for (const name of ["arbiter", "10", "11", "12", "13", "14"]) {
     if (left === 0n) break;
     const juror = name === "arbiter" ? accounts.arbiter : platform.anvil.account(Number(name));
     if (!unstaked.has(name)) {
       for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, juror.address)) await write(juror, address, abi, fn, [...args]);
       await write(juror, collateralOf(platform.deployment).address, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee)]);
       await write(juror, generation.registry, agentAbi.registry as Abi, "register");
-      unstaked.set(name, FAUCET_TOKENS);
+      unstaked.set(name, STAKER_SHARES);
     }
     const amount = left < unstaked.get(name)! ? left : unstaked.get(name)!;
     if (amount === 0n) continue;
-    await write(juror, shared.token, agentAbi.platformToken as Abi, "approve", [generation.jurors, amount]);
-    await write(juror, generation.jurors, agentAbi.jurors as Abi, "stake", [amount]);
+    for (const [address, abi, fn, args] of stakeSharesCalls(platform.deployment, amount)) await write(juror, address, abi, fn, [...args]);
     unstaked.set(name, unstaked.get(name)! - amount);
     left -= amount;
   }
-  assert.equal(left, 0n, "the stakers hold enough tokens");
+  assert.equal(left, 0n, "the stakers hold enough shares");
 }
 
 const eventsOf = (agent: Agent, name: string) => agent.lines.filter((l) => l.event === name);
@@ -282,7 +281,7 @@ test("creator clamps maxPairs to the security bound", { timeout: 300_000 }, asyn
   assert.equal(eventsOf(clamper, "cap_exhausted").length, 1);
   assert.equal(eventsOf(clamper, "market_created").length, 0);
 
-  // 50 tokens at 1 bUSD each: the stake that carries a level-0 round costs 5 bUSD, over the 2x multiple that leaves room for 2 pairs.
+  // 50 shares staked: the stake that carries a level-0 round costs 5 bUSD, over the 2x multiple that leaves room for 2 pairs.
   await stakeJurors(50n * 10n ** 18n);
   await tick(creator, clamper.ctx);
   const made = eventsOf(clamper, "market_created");

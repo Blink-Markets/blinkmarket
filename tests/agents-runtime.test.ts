@@ -802,6 +802,20 @@ test("BLINK_JUROR_MIN_CLAIM_BUSD is unset by default and must be a plain decimal
   }
 });
 
+test("BLINK_JUROR_STAKE is unset by default and must be a plain integer of whole shares above zero", async () => {
+  const node = await stubNode(84532);
+  try {
+    const base = environment(node.url);
+    for (const unset of [undefined, "", "  "])
+      assert.equal((await loadAgentEnv({ ...base, ...(unset === undefined ? {} : { BLINK_JUROR_STAKE: unset }) })).jurorStake, undefined);
+    assert.equal((await loadAgentEnv({ ...base, BLINK_JUROR_STAKE: " 500 " })).jurorStake, 500);
+    for (const bad of ["0", "-1", "1.5", "1e3", "abc", "1 share"])
+      await assert.rejects(loadAgentEnv({ ...base, BLINK_JUROR_STAKE: bad }), new Error("INVALID_ENV:BLINK_JUROR_STAKE"), bad);
+  } finally {
+    await node.close();
+  }
+});
+
 // The collateral and the parameters of p2-alpha-1 (6-decimal bUSD, a cap of 100 on a fill) and of a deployment that
 // counts in an 18-decimal vault share with the testnet caps (a cap of 5).
 const alphaDeployment = { shared: { busd: "0x" + "dd".repeat(20) }, params: { maxFillShares: 100, minRoleStake: "100000000", feeBps: 100 } };
