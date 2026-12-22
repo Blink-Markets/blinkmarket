@@ -19,7 +19,7 @@ This is a slice of the roadmap, not the whole vision. P3 (reference agents, agen
 | API (`apps/api`, modes `scaffold`, `identity`, `markets`) | Self-serve wallet identity, public reads of the indexed protocol, RFQ and quote relay, transaction tracking, content upload, human suggestions, signed forecast submission and windows | Approval, admin actions, quote pricing, any signature |
 | Indexer (`apps/indexer`) | Reads the registry, jurors, markets, resolution, faucet, anchor and governor of a registered generation; reorg handling; projections and read models for credit and fee share | Executing governance |
 | Worker (`apps/worker`) | `forecast.schedule`, `evaluation.score`, `alert.deliver`, `alert.evaluate`, `operations.prune` | Discovery, forecasting, baseline, trading, keeping and faucet jobs |
-| Web (`apps/web`) | Documentation site and read-only samples | Trading, positions, administration |
+| Web (`apps/web`) | Documentation site and read-only testnet markets | Trading, positions, administration |
 
 `apps/signer` and its container image no longer exist. `assertNoRoleKeys` makes the API, worker and indexer refuse to start when their environment holds a private key, a mnemonic, a key file or a bare 32-byte hex value (see [platform keys](#platform-keys-cannot-exist)).
 

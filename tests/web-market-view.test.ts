@@ -1,0 +1,169 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createRequire, registerHooks } from "node:module";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+// The view type that the market components draw from, its pure helpers, and the components that show a
+// market read from the public API. The website shows no invented market: the last tests pin that.
+
+const VIEW_PATH = "apps/web/content/market-view.ts";
+type Loose = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+// The components are .tsx files with CSS modules: they load through a non-literal specifier so the
+// root type check does not follow them, and a hook stands in for the CSS modules (a class name is its key).
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith(".css")) return { format: "module", shortCircuit: true, source: "export default new Proxy({}, { get: (_t, k) => String(k) });" };
+    return nextLoad(url, context);
+  },
+});
+const load = (path: string): Promise<Loose> => import(pathToFileURL(resolve(path)).href);
+const webRequire = createRequire(pathToFileURL(resolve("apps/web/package.json")).href);
+
+function renderer(): (component: unknown, props: object) => string {
+  const React = webRequire("react");
+  // The root tsconfig has no JSX setting, so tsx compiles the web components with the classic runtime.
+  (globalThis as Loose).React = React;
+  const { renderToStaticMarkup } = webRequire("react-dom/server");
+  return (component, props) => renderToStaticMarkup(React.createElement(component, props));
+}
+
+/** One window per consensus value, a day apart from 2026-11-01. */
+function windowsOf(values: readonly (number | null)[], extra: Record<number, Loose> = {}): Loose[] {
+  return values.map((consensus, i) => {
+    const scheduledAt = Date.UTC(2026, 10, 1 + i, 16) / 1000;
+    return {
+      key: String(scheduledAt),
+      date: new Date(scheduledAt * 1000).toISOString().slice(0, 10),
+      consensus,
+      forecasters: 2,
+      analysed: 1,
+      carried: 1,
+      noNote: 0,
+      unfetched: 0,
+      changes: [],
+      changesOmitted: 0,
+      firstChecked: 0,
+      ...extra[i],
+    };
+  });
+}
+
+const change = { source: "https://example.org/a/page", since: "2026-11-01T10:00:00Z", observedAt: "2026-11-02T10:00:00Z", witnesses: 1 };
+
+test("market-view.ts and ForecastChart.tsx import neither @blink/schemas nor zod", () => {
+  for (const file of [VIEW_PATH, "apps/web/components/markets/ForecastChart.tsx"]) {
+    assert.doesNotMatch(readFileSync(file, "utf8"), /@blink\/schemas|["']zod["']/, file);
+  }
+});
+
+test("formatUtc writes the minute of an ISO time and refuses a date with no time", async () => {
+  const view = await load(VIEW_PATH);
+  assert.equal(view.formatUtc("2026-10-31T16:00:00Z"), "2026-10-31 16:00 UTC");
+  assert.throws(() => view.formatUtc("2026-10-31"));
+});
+
+test("yAxisBounds is a 10-point grid containing every value", async () => {
+  const view = await load(VIEW_PATH);
+  assert.deepEqual(view.yAxisBounds(windowsOf([55, 58.8, 62.4])), { lo: 50, hi: 70, ticks: [50, 60, 70] });
+  assert.deepEqual(view.yAxisBounds(windowsOf([1, 99])), { lo: 0, hi: 100, ticks: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100] });
+  for (const values of [[45, 41.2], [23, null, 18.9], [50], [0], [100]]) {
+    const { lo, hi, ticks } = view.yAxisBounds(windowsOf(values));
+    assert.ok(lo % 10 === 0 && hi % 10 === 0 && hi > lo && ticks.length >= 2, String(values));
+    for (const v of values) if (v !== null) assert.ok(v >= lo && v <= hi, String(values));
+  }
+  // No value at all: the axis does not become NaN.
+  assert.deepEqual(view.yAxisBounds(windowsOf([null])), { lo: 0, hi: 100, ticks: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100] });
+});
+
+test("chartAriaLabel names the first and last consensus and how many windows had a changed source", async () => {
+  const view = await load(VIEW_PATH);
+  assert.equal(
+    view.chartAriaLabel(windowsOf([55, 58.8, 62.4], { 1: { changes: [change] } })),
+    "Line chart of the probability of YES from 2026-11-01 to 2026-11-03: consensus moves from 55.0% to 62.4%. Sources changed (reported) in 1 of 3 windows.",
+  );
+  assert.match(view.chartAriaLabel(windowsOf([null, null])), /no window has a consensus/);
+  assert.doesNotMatch(view.chartAriaLabel(windowsOf([55, null, 60])), /NaN|null/);
+  assert.equal(view.chartAriaLabel([]), "Line chart of consensus (no data).");
+});
+
+test("a window with a null consensus leaves a gap in the consensus path and has no point", async () => {
+  const view = await load(VIEW_PATH);
+  const x = (i: number) => i * 10;
+  const y = (v: number) => 100 - v;
+  assert.equal(view.linePath([10, 20, 30], x, y), "M0 90 L10 80 L20 70");
+  assert.equal(view.linePath([10, null, 30, 40], x, y), "M0 90  M20 70 L30 60");
+  assert.equal(view.linePath([null, null], x, y).trim(), "");
+  assert.equal(view.consensusForecast({ consensus: 62.4 }), 62.4);
+  assert.equal(view.consensusForecast({ consensus: null }), null);
+
+  const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
+  const html = renderer()(ForecastChart, { windows: windowsOf([55, 55, 58, null, 60, 61]) });
+  const consensusPath = /<path d="([^"]*)"[^>]*stroke="#2148B8"/.exec(html);
+  assert.ok(consensusPath, "the consensus path");
+  assert.equal(consensusPath[1]!.match(/M/g)?.length, 2, "one gap splits the path in two");
+  assert.equal(html.match(/data-testid="chart-point"/g)?.length, 5, "no point for the empty window");
+  assert.doesNotMatch(html, /NaN/);
+  assert.match(html, /No answers/);
+});
+
+test("FreshnessLine shows the without-a-readable-note span only when noNote + unfetched > 0", async () => {
+  const render = renderer();
+  const { FreshnessLine } = await load("apps/web/components/markets/FreshnessLine.tsx");
+  const props = (latest: Loose) => ({
+    freshness: { level: "CURRENT", windowsBehind: 0, latestWindow: { answers: 3, analysed: 2, carried: 1, noNote: 0, unfetched: 0, ...latest } },
+    open: true,
+    lastWindow: "2026-11-06",
+    changedSources: 0,
+  });
+  assert.doesNotMatch(render(FreshnessLine, props({})), /without a readable note/);
+  assert.match(render(FreshnessLine, props({ noNote: 1 })), /<span>1 answer without a readable note<\/span>/);
+  assert.match(render(FreshnessLine, props({ unfetched: 1 })), /<span>1 answer without a readable note<\/span>/);
+  assert.match(render(FreshnessLine, props({ noNote: 2, unfetched: 1 })), /<span>3 answers without a readable note<\/span>/);
+});
+
+test("the change list is newest first, and a window with no change says so", async () => {
+  const render = renderer();
+  const { EvidenceChanges } = await load("apps/web/components/markets/EvidenceChanges.tsx");
+  const later = { ...change, source: "https://example.org/b", observedAt: "2026-11-03T10:00:00Z" };
+  const html = render(EvidenceChanges, { windows: windowsOf([55, 58, 60], { 1: { changes: [change] }, 2: { changes: [later] } }) });
+  assert.deepEqual([...html.matchAll(/data-observed="([^"]+)"/g)].map((m) => m[1]), ["2026-11-03T10:00:00Z", "2026-11-02T10:00:00Z"]);
+  assert.match(html, /changed between 2026-11-01 10:00 UTC and 2026-11-02 10:00 UTC \(reported\)/);
+  assert.match(render(EvidenceChanges, { windows: windowsOf([55]) }), /No source change was reported in these windows\./);
+});
+
+test("two windows on one date with different keys both list their changes", async () => {
+  const { EvidenceChanges } = await load("apps/web/components/markets/EvidenceChanges.tsx");
+  const [a, b] = windowsOf([60, 60], { 0: { changes: [change] }, 1: { changes: [{ ...change, observedAt: "2026-11-02T12:00:00Z" }] } });
+  const html = renderer()(EvidenceChanges, { windows: [a, { ...b, date: a!.date }] });
+  assert.equal(html.match(/data-testid="change"/g)?.length, 2);
+});
+
+// ---- The website shows only markets read from the public API ----
+
+function sources(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === "docs" ? [] : sources(path);
+    return /\.tsx?$/.test(path) ? [path] : [];
+  });
+}
+
+test("no page, component or content file shows a sample market", () => {
+  const files = ["app", "components", "content", "lib"].flatMap((dir) => sources(join("apps/web", dir)));
+  assert.ok(files.length > 30, "the scan must see the website sources");
+  for (const file of files) {
+    assert.doesNotMatch(readFileSync(file, "utf8"), /sample[- ]?(market|data|row|freshness)|REPLAY sample|fictional|example\.com\/fixture-only/i, file);
+  }
+});
+
+test("the only market pages are the list and the live page", () => {
+  assert.deepEqual(readdirSync("apps/web/app/markets").sort(), ["live", "page.module.css", "page.tsx"]);
+  assert.ok(!existsSync("apps/web/content/sample-markets.ts"));
+  assert.doesNotMatch(readFileSync("scripts/check-pages-export.mjs", "utf8"), /markets\/sample/);
+});
+
+test("the home page sends the reader to the markets list", () => {
+  assert.match(readFileSync("apps/web/components/home/Hero.tsx", "utf8"), /<Link href="\/markets"[^>]*>Browse markets<\/Link>/);
+});

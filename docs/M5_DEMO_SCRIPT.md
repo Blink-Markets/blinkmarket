@@ -23,7 +23,7 @@ This storyboard records a local harness run. The chain in the recording is a loc
 2. Dry run the exact command you will film:
    `TEST_POSTGRES_ADMIN_URL=<local admin URL> node --import tsx scripts/local-alpha.ts`.
    Use this entrypoint, not `pnpm alpha:local`: `pnpm alpha:local` runs the test file, which prints only a wall time and test results, while the entrypoint prints the stage lines and the JSON report. A measured run on this branch (2026-10-17, local PostgreSQL) took 27 s wall time from the shell (`wallTimeMs` 25552 in its report). Film it live or sped up; do not call it instant.
-3. Optional, for the website shots: `pnpm --filter @blink/web dev` (the read-only explainer, whose markets are fictional REPLAY samples). Confirm its REPLAY labels are visible before recording.
+3. Optional, for the website shots: `pnpm --filter @blink/web dev` (the read-only explainer, whose markets page lists the testnet markets from the public API). Confirm its testnet notice is visible before recording.
 4. Terminal font large, window about 100 columns, dark theme. Capture the terminal, the editor and the browser as separate clips.
 5. Do not edit the harness for the video. The harness prints only what is quoted in "What the harness prints" below; everything else on screen is a file you open, and everything else in the narration is narration.
 
@@ -111,7 +111,7 @@ The deployment in this script is generation `p2-alpha-1` on Base Sepolia. Re-rea
 
 - It is a storyboard, not a recording. Timings are targets; the harness log is the source for exact stage names, which may be edited for the video only by cutting, never by altering output.
 - The narration has not been timed aloud (about 400 words): time it before recording.
-- The harness does not start a web UI. The website is read-only and shows fictional REPLAY samples, so trades and positions appear only in the terminal and API output.
+- The harness does not start a web UI. The website is read-only and lists the testnet markets of the public API, not the harness's, so trades and positions appear only in the terminal and API output.
 - Real LIVE sources, a deployed API, external operators and recorded feedback are not covered here (plan items B1-B7; the recording and publishing, D10, were dropped on 2026-12-08).
 
 ## Verification

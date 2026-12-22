@@ -196,7 +196,7 @@ function Ready({ id, market, freshness, freshnessFailure, retry }: {
                 freshness={open ? freshness : null}
                 open={open}
                 lastWindow={latest.date}
-                changedSources={latest.changes.length + (latest.changesOmitted ?? 0)}
+                changedSources={latest.changes.length + latest.changesOmitted}
               />
             ))}
         </div>

@@ -70,9 +70,7 @@ export function withFreshness(rows: readonly LiveRowView[], batch: MarketFreshne
   });
 }
 
-// Maps the freshness route's windows to the view the chart and the change list draw from. A live
-// change carries no summary, moves or snapshot: those fields stay absent, and the component shows no
-// line for them.
+// Maps the freshness route's windows to the view the chart and the change list draw from.
 
 /**
  * Unix seconds as an ISO UTC string without milliseconds ("2026-12-08T15:41:00Z"), or null when the
@@ -110,8 +108,6 @@ export function toWindowViews(freshness: Pick<MarketFreshness, "windows">): Wind
       key: String(w.scheduledAt),
       date: scheduled.slice(0, 10),
       consensus: w.consensusBps === null ? null : w.consensusBps / 100,
-      // The API has no last-fill value.
-      lastFill: null,
       forecasters: w.answers,
       analysed: w.analysed,
       carried: w.carried,

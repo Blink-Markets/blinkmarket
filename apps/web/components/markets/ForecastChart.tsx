@@ -11,18 +11,14 @@ const T = 16;
 const B = 300;
 const MONO = "var(--font-mono), ui-monospace, monospace";
 
-// The API caps the changed sources it lists per window and counts the rest in changesOmitted; a sample has none.
-const changedCount = (w: WindowView) => w.changes.length + (w.changesOmitted ?? 0);
+// The API caps the changed sources it lists per window and counts the rest in changesOmitted.
+const changedCount = (w: WindowView) => w.changes.length + w.changesOmitted;
 
 const pctOrNone = (v: number | null) => (v === null ? "No answers" : `${v.toFixed(1)}%`);
 
-type Props = {
-  windows: readonly WindowView[];
-  /** True when the values are sample data: the lede says so. */
-  sample?: boolean;
-};
+type Props = { windows: readonly WindowView[] };
 
-export function ForecastChart({ windows, sample = false }: Props) {
+export function ForecastChart({ windows }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<{ i: number; left: number; top: number } | null>(null);
   // Visible in the server HTML so readers without JavaScript still get the data; hidden once mounted.
@@ -37,9 +33,6 @@ export function ForecastChart({ windows, sample = false }: Props) {
   const y = (v: number) => T + ((hi - v) / (hi - lo)) * (B - T);
   const path = (vals: (number | null)[]) => linePath(vals, x, y);
   const consensus = windows.map(consensusForecast);
-  // A market read from the API has no last fill: the series, its legend entry, its column and its note
-  // are left out unless some window has a value (every sample has one).
-  const hasFill = windows.some((w) => w.lastFill !== null);
   // Labels are thinned so that neighbours keep about 48 units apart; the latest window is always labelled.
   const step = last === 0 ? 1 : Math.max(1, Math.ceil(48 / ((W - L - R) / last)));
 
@@ -55,7 +48,7 @@ export function ForecastChart({ windows, sample = false }: Props) {
     if (!w) return;
     let left = x(i) * sx + 14;
     if (left + 200 > box.width) left = x(i) * sx - 214;
-    setHover({ i, left: Math.max(0, left), top: Math.max(0, y(consensusForecast(w) ?? w.lastFill ?? lo) * sx - 20) });
+    setHover({ i, left: Math.max(0, left), top: Math.max(0, y(consensusForecast(w) ?? lo) * sx - 20) });
   }
 
   const hw = hover === null ? null : windows[hover.i];
@@ -66,9 +59,7 @@ export function ForecastChart({ windows, sample = false }: Props) {
         <div>
           <h2 id="fc-h" className={styles.title}>Forecast history</h2>
           <p className={styles.lede}>
-            {sample
-              ? `Probability of YES at each daily forecast window (sample data). The axis shows ${lo}–${hi}%.`
-              : `Probability of YES at each closed forecast window, daily and before close. The axis shows ${lo}–${hi}%.`}
+            Probability of YES at each closed forecast window, daily and before close. The axis shows {lo}–{hi}%.
           </p>
         </div>
         <button
@@ -83,7 +74,6 @@ export function ForecastChart({ windows, sample = false }: Props) {
       </div>
       <div className={styles.legend}>
         <span><i className={styles.sw} aria-hidden="true" />Consensus</span>
-        {hasFill && <span><i className={`${styles.sw} ${styles.base}`} aria-hidden="true" />Last fill</span>}
         <span><i className={`${styles.pt} ${styles.ptFilled}`} aria-hidden="true" />New analysis</span>
         <span><i className={`${styles.pt} ${styles.ptHollow}`} aria-hidden="true" />All answers carried forward</span>
         <span><i className={styles.mk} aria-hidden="true" />Source changed (reported)</span>
@@ -102,7 +92,6 @@ export function ForecastChart({ windows, sample = false }: Props) {
             ) : null,
           )}
           <path d={path(consensus)} fill="none" stroke="#2148B8" strokeWidth={2} strokeLinejoin="round" />
-          {hasFill && <path d={path(windows.map((w) => w.lastFill))} fill="none" stroke="#242321" strokeWidth={2} strokeDasharray="6 5" strokeLinejoin="round" />}
           {windows.map((w, i) => {
             const v = consensus[i];
             // A window with no answers has no consensus: the line has a gap and there is no point.
@@ -154,7 +143,6 @@ export function ForecastChart({ windows, sample = false }: Props) {
           <div className={styles.tip} style={{ left: hover.left, top: hover.top }} data-testid="chart-tip">
             <span className={`mono ${styles.when}`}>{hw.date}</span>
             <div><span>Consensus</span><b>{pctOrNone(consensusForecast(hw))}</b></div>
-            {hasFill && <div><span>Last fill</span><span>{hw.lastFill === null ? "No fill" : `${hw.lastFill.toFixed(1)}%`}</span></div>}
             <div><span>Sources changed: {changedCount(hw)} (reported)</span></div>
             <div><span>New analysis {hw.analysed}, carried {hw.carried}</span></div>
           </div>
@@ -166,7 +154,6 @@ export function ForecastChart({ windows, sample = false }: Props) {
             <tr>
               <th>Window</th>
               <th className={styles.num}>Consensus</th>
-              {hasFill && <th className={styles.num}>Last fill</th>}
               <th className={styles.num}>Signed forecasts</th>
               <th className={styles.num}>New analysis / carried</th>
               <th className={styles.num}>Sources changed</th>
@@ -177,7 +164,6 @@ export function ForecastChart({ windows, sample = false }: Props) {
               <tr key={w.key}>
                 <td>{w.date}</td>
                 <td className={styles.num}><b>{pctOrNone(consensusForecast(w))}</b></td>
-                {hasFill && <td className={styles.num}>{w.lastFill === null ? "No fill" : `${w.lastFill.toFixed(1)}%`}</td>}
                 <td className={styles.num}>{w.forecasters}</td>
                 <td className={styles.num}>{w.analysed} / {w.carried}</td>
                 <td className={styles.num}>{changedCount(w)}</td>
@@ -187,9 +173,7 @@ export function ForecastChart({ windows, sample = false }: Props) {
         </table>
       </div>
       <p className={styles.note}>
-        {hasFill
-          ? "Consensus is track-record-weighted; last fill is a price. A gap means no fill in that window. New analysis and sources changed are reported by the forecasters."
-          : "Consensus is track-record-weighted. A gap means no answers in that window. New analysis and sources changed are reported by the forecasters."}
+        Consensus is track-record-weighted. A gap means no answers in that window. New analysis and sources changed are reported by the forecasters.
       </p>
     </div>
   );

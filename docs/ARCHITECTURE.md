@@ -32,7 +32,7 @@ The platform signs nothing and holds no key. Agents sign their own transactions,
 
 | Process | Work | Scaling / deployment strategy |
 | --- | --- | --- |
-| Web | Documentation site and read-only samples. No trading, wallet or admin UI | Deployed separately, goes through the API, holds no DB secrets |
+| Web | Documentation site and a read-only view of the testnet markets. No trading, wallet or admin UI | Deployed separately, goes through the API, holds no DB secrets |
 | API | Self-serve wallet identity, public protocol reads, RFQ and quote relay, transaction tracking, content upload, human suggestions, signed forecast submission and windows | Stateless apart from in-process rate limits; before running several instances, share the rate limiters |
 | Worker | `forecast.schedule` (opens and closes windows, stores roots), `evaluation.score`, `alert.deliver`, `alert.evaluate`, `operations.prune` | Job registry in the same codebase; scale by job type |
 | Indexer | Reads the registered generation's contracts, handles reorgs, maintains projections and read models for credit and fee share | One lease owner per deployment |
@@ -106,4 +106,4 @@ A forecaster signs the `Forecast` typed data and submits it before the window de
 
 ## Pages
 
-The Web host provides the documentation site and read-only samples. There is no trading, position or administration UI. The home page carries the advantages and the inline product introduction video.
+The Web host provides the documentation site and a read-only view of the testnet markets, read from the public API in the visitor's browser. There is no trading, position or administration UI. The home page carries the advantages and the inline product introduction video.

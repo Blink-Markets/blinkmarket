@@ -18,7 +18,7 @@ With no environment variables set, the API uses the scaffold, and the Worker and
 
 | Entry         | Address                            | Current behavior                                        |
 | ------------- | ---------------------------------- | ------------------------------------------------------- |
-| Web           | http://127.0.0.1:3000              | Documentation site and read-only samples                |
+| Web           | http://127.0.0.1:3000              | Documentation site and read-only testnet markets        |
 | API config    | http://127.0.0.1:3001/v1/config    | scaffold returns no `deployment` and no trading switch  |
 | Architecture list | http://127.0.0.1:3001/architecture | List of modules and API routes                       |
 | OpenAPI contract | http://127.0.0.1:3001/openapi.json | Contract generated from the shared schemas; the enabled flag follows the registered services |

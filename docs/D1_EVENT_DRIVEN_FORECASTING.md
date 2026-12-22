@@ -73,6 +73,8 @@ The market page shows, for an open market, a freshness line in the consensus car
 
 OQ9 and OQ10 were revised on 2026-12-08 (issue #33), after the website and the API had been deployed: OQ9 became (b), a browser-side reader of the public API, with the six sample markets kept as labelled examples; OQ10 became (b), a read-only freshness route computed on the server. The decision and the work are in the [live-freshness plan](superpowers/plans/2026-12-08-direction-1-live-freshness.md); which of its tasks have landed is in the [progress record](D1_EVENT_DRIVEN_PROGRESS.md). Nothing in the contracts changed, and OQ2 stays as it was: the platform parses a note only to report it, labelled as reported, and submission never checks one.
 
+The sample markets were removed on 2026-12-22, once the testnet had markets of its own: every view above now shows a market read from the public API. A summary, a forecaster's move and a snapshot hash were sample-only fields, because the API returns none of them ([record](M4_WEB_SHOWCASE_DELIVERY.md#sample-markets-removed-2026-12-22)).
+
 **The routes.** Both are public, keyless `GET` routes, owned by the forecast service.
 
 | Route | Answers | Bounds |
@@ -116,7 +118,7 @@ The user decided OQ1 to OQ15 on 2026-11-24, all as recommended: option (a) each.
 | OQ6 How deep is the cheap check? | A conditional read plus a normalised-text fingerprint, with no model call. |
 | OQ7 Archive the page? | The raw bytes of a changed source, for the five media types and up to 1 MiB (an XML feed type is uploaded as `text/plain`, bytes unchanged), only in windows where an analysis ran. |
 | OQ8 Freshness thresholds? | Windows first: `CURRENT` at 0 behind, `AGING` at 1 or 2, `STALE` at 3 or more. |
-| OQ9 What does the market page read? | Decided (a) on 2026-11-24 and revised to (b) on 2026-12-08: a browser-side reader of the public API, with the labelled sample markets kept. As first built, sample data through an adapter that a live reader can replace. See [Live data](#live-data). |
+| OQ9 What does the market page read? | Decided (a) on 2026-11-24 and revised to (b) on 2026-12-08: a browser-side reader of the public API, with the labelled sample markets kept until their removal on 2026-12-22. As first built, sample data through an adapter that a live reader can replace. See [Live data](#live-data). |
 | OQ10 Where is freshness computed? | Decided (a) on 2026-11-24 and revised to (b) on 2026-12-08: a read-only route `GET /v1/markets/{id}/freshness` and a batched form, computed on the server with the client's functions. As first built, in `@blink/client` from the existing routes, which stays as the audit path. See [Live data](#live-data). |
 | OQ11 Where does the fetcher's address guard live? | In `examples/agents/src/lib/fetcher.ts`, with its own copy of the rules and a test that compares `isPublicAddress` with the platform's (the range helpers are tested on each side). |
 | OQ12 May the reference process fetch from the network? | Only when the operator opts in. Decided (a) on 2026-11-24 and changed to (b) on 2026-12-10: `BLINK_SOURCE_FETCHER` is `fixture` (the default) or `https`; `main.ts` builds `fixtureFetcher` for `fixture` and `httpsFetcher()` for `https`. |

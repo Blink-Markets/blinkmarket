@@ -124,7 +124,7 @@ test("the advantages continue the home page and /advantages is gone", async ({ p
 test("on mobile the advantages start collapsed behind a show-all button and the hero CTA shows", async ({ page }, info) => {
   test.skip(!info.project.name.endsWith("-mobile"), "375px projects only");
   await page.goto("./");
-  await expect(page.getByRole("link", { name: "Browse sample markets" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Browse markets" })).toBeVisible();
   const section = page.locator("section#why-blink");
   const articles = section.locator("article");
   await expect(articles).toHaveCount(advantages.length);
