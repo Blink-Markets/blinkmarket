@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { hashTypedData, verifyTypedData, type Hex } from "viem";
 import {
   DEFAULT_MIN_VALIDITY_SECONDS,
@@ -8,6 +9,7 @@ import {
   approvalFor,
   takerCostOf,
   feeOf,
+  quoteStruct,
   verifySignedQuote,
   type QuoteVerificationCode,
   type QuoteVerificationContext,
@@ -146,6 +148,24 @@ test("a context without a unit does not compile, so a vault deployment is never 
   // The deployment of the context needs only the chain, the generation and the pinned ABI hashes.
   const lean: QuoteVerificationContext = { ...ctx(), deployment: { chainId: deployment.chainId, generation: deployment.generation, contracts: deployment.contracts } };
   assert.equal(lean.unit, UNIT_6);
+});
+
+test("a signed quote that would sell the taker's shares, or that names a least cost, is not an answer to a buy request", async () => {
+  for (const [patch, message] of [
+    [{ action: "1" }, { action: 1 }],
+    [{ minCost: "1" }, { minCost: 1n }],
+  ] as const) {
+    const quote = { ...baseQuote, ...patch };
+    const signature = await makerKey.signTypedData({ ...typed(baseQuote), message: { ...messageOf(baseQuote), ...message } });
+    await refused("TERMS_MISMATCH", quote, signature);
+  }
+});
+
+test("the struct sent to fillQuote has the fields of the deployment's contract", () => {
+  const p2 = JSON.parse(readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"));
+  assert.deepEqual(quoteStruct(baseQuote, deployment), messageOf(baseQuote));
+  const { action: _action, minCost: _minCost, ...frozen } = messageOf(baseQuote);
+  assert.deepEqual(quoteStruct(baseQuote, p2), frozen);
 });
 
 test("rejects domain 0.1", async () => {

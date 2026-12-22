@@ -347,6 +347,9 @@ export function protocolLogReader(
       return events;
     },
     async agrees(blockHash, p: ProtocolProjection, events) {
+      // A fill and its PositionMerged share a transaction, so a merge that still waits for its event means that a log is
+      // missing. The amounts match the chain all the same.
+      for (const pos of p.positions.values()) if (pos.merge) return false;
       const touched = (
         contract: ProtocolEvent["contract"],
         key: string,

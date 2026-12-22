@@ -274,4 +274,4 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 
 **For Task 5.** The reference trader still remembers a full market for good, although a merge now makes room again.
 
-**Review.** Not reviewed yet.
+**Review.** Round 1, by an agent that did not write the change: no defect in either contract, after a separate fuzz of 1,000 runs with 60 steps each. Three Medium and two Low findings off chain. The index accepted a range that had lost its `PositionMerged`, because every amount matched, and stopped at the account's next fill; it now refuses such a range. Two groups of checks had no test that failed without them: what `p2-alpha-1` keeps in the relay, the API wiring, the verifier and the agents, and the new checks in the SDK, the log reader and the reducer. Tests now cover each, and the Anvil index test sells three times and buys the other side. The Lows were a doc and a comment. Round 2 is pending.

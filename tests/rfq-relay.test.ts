@@ -71,6 +71,7 @@ const market = (patch: Partial<ProtocolMarket> = {}): ProtocolMarket => ({
 async function fixture(
   unit: bigint = UNIT_6,
   feeRules: { feeBps?: number; makerFeeShareBps?: number } = {},
+  rules: "current" | "p2-alpha-1" = "current",
 ) {
   const t = await createTestDatabase();
   const { taker, taker2, maker, proposer, trader } = testAccounts;
@@ -131,7 +132,7 @@ async function fixture(
         ),
         reader,
         verifier: slowVerifier,
-        deployment: { markets: MARKETS, rules: "current", maxFillShares: 100, unit, tradeRole: "TRADER", ...feeRules },
+        deployment: { markets: MARKETS, rules, maxFillShares: 100, unit, tradeRole: "TRADER", ...feeRules },
         now: () => clock,
       }),
     ],
@@ -366,6 +367,50 @@ test("a valid quote is accepted and stored for the rfq", async () => {
     assert.deepEqual([late.statusCode, late.json().code], [409, "RFQ_CLOSED"]);
     const unknown = await f.post(crypto.randomUUID(), f.agents.maker, q, maker);
     assert.equal(unknown.statusCode, 404);
+  } finally {
+    await f.close();
+  }
+});
+
+test("on p2-alpha-1 the relay takes the quote of 11 fields under domain 0.2, and no other", async () => {
+  const f = await fixture(UNIT_6, {}, "p2-alpha-1");
+  try {
+    const { rfqId } = await f.openRfq();
+    const q = f.quoteFields(maker.address);
+    // Written out: the deployed contract hashes these fields and no more.
+    const signature = await maker.signTypedData({
+      domain: { name: "Blink RFQ", version: "0.2", chainId: 84532, verifyingContract: MARKETS as Hex },
+      types: {
+        Quote: [
+          { name: "marketId", type: "uint256" },
+          { name: "specHash", type: "bytes32" },
+          { name: "maker", type: "address" },
+          { name: "taker", type: "address" },
+          { name: "side", type: "uint8" },
+          { name: "quantity", type: "uint64" },
+          { name: "priceBps", type: "uint16" },
+          { name: "validAfter", type: "uint64" },
+          { name: "expiresAt", type: "uint64" },
+          { name: "nonce", type: "uint256" },
+          { name: "epoch", type: "uint256" },
+        ],
+      },
+      primaryType: "Quote",
+      message: {
+        marketId: 1n, specHash: SPEC_HASH as Hex, maker: maker.address, taker: taker.address, side: 0,
+        quantity: 10n, priceBps: 6000, validAfter: BigInt(NOW), expiresAt: BigInt(NOW + 30), nonce: 1n, epoch: 0n,
+      },
+    });
+    const post = (quote: object, signed: Hex) => f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote, signature: signed });
+    // The digest cannot hold the later fields, so a quote that names them is refused, even with their opening values.
+    for (const patch of [{ action: "0" }, { minCost: "0" }]) {
+      const named = await post({ ...q, ...patch }, signature);
+      assert.deepEqual([named.json().code, named.json().details], ["QUOTE_MISMATCH", { field: "action" }]);
+    }
+    const later = await post(q, await f.sign(maker as never, q));
+    assert.equal(later.json().code, "INVALID_QUOTE_SIGNATURE", "signed for the current contracts");
+    const accepted = await post(q, signature);
+    assert.equal(accepted.statusCode, 201, accepted.body);
   } finally {
     await f.close();
   }

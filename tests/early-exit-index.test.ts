@@ -155,3 +155,25 @@ test("the fees of sales count for the phase-in, except the creator's and the pro
   assert.equal(threshold(CREATOR, who(4)), 0, "the creator");
   assert.equal(threshold(who(3), who(3)), 0, "the proposer");
 });
+
+test("the index refuses a sale or a fill that the contract could not have made", () => {
+  const market = (deposit: bigint) => openMarket({ ...data.scenarios[0]!, deposits: [String(deposit * unit)] });
+  const terms = { marketId: "1", maker: who(0), side: "0", priceBps: "5000" };
+  const half = (quantity: bigint) => String((quantity * unit) / 2n);
+  const fill = (digest: number, quantity: bigint) =>
+    event("QuoteFilled", { ...terms, digest: hash(digest), taker: who(3), quantity: String(quantity), takerCost: half(quantity), makerCost: half(quantity), fee: "0" });
+  const sale = (digest: number, quantity: bigint) =>
+    event("PositionSold", { ...terms, digest: hash(digest), seller: who(3), quantity: String(quantity), proceeds: half(quantity), costMoved: half(quantity), refundOnly: "0", fee: "0" });
+  const merge = (pairs: bigint) => event("PositionMerged", { marketId: "1", account: who(0), pairs: String(pairs), released: String(pairs * unit), deferred: "0", refundOnly: "0" });
+  const p = fold(emptyProtocolProjection(), [...market(1000n), fill(50, 4n)]);
+  const after = fold(p, [sale(51, 2n), merge(2n)]);
+  assert.equal(after.digests.get(hash(51)), "CONSUMED");
+  assert.throws(() => fold(after, [sale(51, 1n)]), /inconsistent sale/, "a used digest");
+  assert.throws(() => fold(p, [sale(51, 5n)]), /inconsistent sale/, "more than the seller holds");
+  assert.throws(() => fold(p, [event("MarketProposed", { marketId: "1" }), sale(51, 2n)]), /inconsistent sale/, "after the close");
+  assert.throws(() => fold(p, [sale(51, 2n), sale(52, 1n)]), /a merge without its event/);
+  const cap = BigInt(data.params.maxPairs);
+  const empty = fold(emptyProtocolProjection(), market(cap));
+  assert.equal(fold(empty, [fill(50, cap)]).markets.get("1")!.mintedPairs, String(cap));
+  assert.throws(() => fold(empty, [fill(50, cap + 1n)]), /above the market's cap/);
+});

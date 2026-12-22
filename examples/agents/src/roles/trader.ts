@@ -110,8 +110,9 @@ async function lacksRoom(ctx: AgentContext, marketId: string, quantity: string):
 }
 
 /**
- * Remembers a full market and says so once. Pairs are never burned before FINAL, so the room does
- * not come back: the market is not quoted again, not even after a restart.
+ * Remembers a full market and says so once: the market is not quoted again, not even after a restart.
+ * On p2-alpha-1 the room never comes back. On later contracts a merge can make room, and this agent does
+ * not look again.
  */
 async function markFull(ctx: AgentContext, marketId: string, quantity: string) {
   actedOn(ctx, FULL).push(marketId);
