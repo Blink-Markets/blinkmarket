@@ -27,6 +27,8 @@ export type AlertState = "OPEN" | "STILL_OPEN" | "CLEARED";
 
 /** The only detail an alert may carry besides its codes: numbers (as digit strings) and job types. */
 export interface AlertFields {
+  /** How long a keeper transition has been due, in whole seconds. */
+  overdueSeconds?: string;
   blockNumber?: string;
   headNumber?: string;
   count?: string;

@@ -1463,6 +1463,33 @@ async function putDisputeRound(
   );
 }
 
+async function putState(w: Awaited<ReturnType<typeof world>>, id: number, state: string) {
+  await w.sql(
+    `UPDATE protocol.markets SET data=data||'{"state":"${state}"}' WHERE deployment_id='${DEPLOYMENT}' AND key='${id}'`,
+  );
+}
+
+/** Round 0 restarts, so the dispute's current round is round 1. */
+async function putNextRound(
+  w: Awaited<ReturnType<typeof world>>,
+  marketId: number,
+  round: { revealEnd: number; appealEnd: number },
+) {
+  await w.sql(
+    `UPDATE protocol.rounds SET data=data||'{"settled":true,"restarted":true}' WHERE deployment_id='${DEPLOYMENT}' AND key='${marketId}:0'`,
+  );
+  await w.sql(
+    `INSERT INTO protocol.rounds(deployment_id,key,data,as_of_block_hash)
+     SELECT deployment_id,'${marketId}:1',
+       data||'{"round":1,"settled":false,"restarted":false,"revealEnd":${round.revealEnd},"appealEnd":${round.appealEnd}}',
+       as_of_block_hash
+     FROM protocol.rounds WHERE deployment_id='${DEPLOYMENT}' AND key='${marketId}:0'`,
+  );
+  await w.sql(
+    `UPDATE protocol.disputes SET data=data||'{"currentRound":1}' WHERE deployment_id='${DEPLOYMENT}' AND key='${marketId}'`,
+  );
+}
+
 test("keeper_overdue opens each due transition only after more than 600 chain seconds", async () => {
   const w = await world();
   try {
@@ -1493,14 +1520,26 @@ test("keeper_overdue opens each due transition only after more than 600 chain se
     await w.run();
     const open = await w.alerts("keeper_overdue");
     assert.deepEqual(
-      open.map((a) => [a.subject, a.reason, a.state, a.family]).sort(),
+      open.map((a) => [a.subject, a.reason, a.state, a.family, a.overdueSeconds]).sort(),
       [
-        ["market:11", "FINALIZE_DISPUTE", "OPEN", "keeper_overdue"],
-        ["market:3", "OPEN", "OPEN", "keeper_overdue"],
-        ["market:5", "FINALIZE_UNCHALLENGED", "OPEN", "keeper_overdue"],
-        ["market:7", "FINALIZE_TIMEOUT", "OPEN", "keeper_overdue"],
-        ["market:9", "SETTLE_ROUND", "OPEN", "keeper_overdue"],
+        ["market:11", "FINALIZE_DISPUTE", "OPEN", "keeper_overdue", "601"],
+        ["market:3", "OPEN_OVERDUE", "OPEN", "keeper_overdue", "601"],
+        ["market:5", "FINALIZE_UNCHALLENGED", "OPEN", "keeper_overdue", "601"],
+        ["market:7", "FINALIZE_TIMEOUT", "OPEN", "keeper_overdue", "601"],
+        ["market:9", "SETTLE_ROUND", "OPEN", "keeper_overdue", "601"],
       ],
+    );
+    // Each market moves on: opened, finalized, timed out, a round that restarted, a dispute that ended.
+    await putState(w, 3, "OPEN");
+    await putState(w, 5, "FINAL");
+    await putState(w, 7, "FINAL");
+    await putNextRound(w, 9, { revealEnd: T + 10, appealEnd: T + 20 });
+    await w.sql(`UPDATE protocol.disputes SET data=data||'{"settled":true}' WHERE deployment_id='${DEPLOYMENT}' AND key='11'`);
+    await putState(w, 11, "FINAL");
+    await w.run();
+    assert.deepEqual(
+      (await w.alerts("keeper_overdue")).filter((a) => a.state !== "OPEN").map((a) => [a.subject, a.state]).sort(),
+      ["market:11", "market:3", "market:5", "market:7", "market:9"].map((subject) => [subject, "CLEARED"]),
     );
   } finally {
     await w.close();
@@ -1541,6 +1580,39 @@ test("keeper_overdue prefers finalizeTimeout and does not open a challenged PEND
   }
 });
 
+test("keeper_overdue follows a creation challenge through a restarted round to its end", async () => {
+  const w = await world();
+  try {
+    const T = CURSOR_TIMESTAMP;
+    const late = T - KEEPER_OVERDUE_SECONDS - 1;
+    const seen = async () => (await w.alerts("keeper_overdue")).map((a) => [a.reason, a.state]);
+    await putKeeperMarket(w, 1, { state: "PENDING", openAt: late, creationChallenged: true });
+    await putDisputeRound(w, 1, { settled: false, restarted: false, revealEnd: late, appealEnd: T + 10 });
+    await w.run();
+    const expected = [["SETTLE_ROUND", "OPEN"]];
+    assert.deepEqual(await seen(), expected);
+    // The current round decides: round 0 stays long past, and round 1 is on time.
+    await putNextRound(w, 1, { revealEnd: T + 10, appealEnd: T + 20 });
+    await w.run();
+    expected.push(["SETTLE_ROUND", "CLEARED"]);
+    assert.deepEqual(await seen(), expected);
+    await w.sql(
+      `UPDATE protocol.rounds SET data=data||'{"settled":true,"revealEnd":${late},"appealEnd":${late}}' WHERE deployment_id='${DEPLOYMENT}' AND key='1:1'`,
+    );
+    await w.run();
+    expected.push(["FINALIZE_DISPUTE", "OPEN"]);
+    assert.deepEqual(await seen(), expected);
+    // The challenge is rejected: the dispute ends and the market opens.
+    await w.sql(`UPDATE protocol.disputes SET data=data||'{"settled":true}' WHERE deployment_id='${DEPLOYMENT}' AND key='1'`);
+    await putKeeperMarket(w, 1, { state: "OPEN", openAt: late });
+    await w.run();
+    expected.push(["FINALIZE_DISPUTE", "CLEARED"]);
+    assert.deepEqual(await seen(), expected);
+  } finally {
+    await w.close();
+  }
+});
+
 test("keeper_overdue clears when the market moves on, and a gated cursor neither opens nor clears", async () => {
   const w = await world();
   try {
@@ -1549,7 +1621,7 @@ test("keeper_overdue clears when the market moves on, and a gated cursor neither
     await w.run();
     assert.deepEqual(
       (await w.alerts("keeper_overdue")).map((a) => [a.subject, a.reason, a.state]),
-      [["market:1", "OPEN", "OPEN"]],
+      [["market:1", "OPEN_OVERDUE", "OPEN"]],
     );
     await putKeeperMarket(w, 1, { state: "OPEN", openAt: late });
     await w.run();

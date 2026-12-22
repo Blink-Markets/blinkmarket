@@ -595,7 +595,8 @@ test(
         await tick();
         const opened = await delivered();
         assert.deepEqual(opened.map(sign), ["alert.keeper_overdue|OPEN|market:1"]);
-        assert.equal(opened[0]!.reason, "OPEN");
+        assert.equal(opened[0]!.reason, "OPEN_OVERDUE");
+        assert.equal(opened[0]!.overdueSeconds, "601");
         assert.equal(opened[0]!.family, "keeper_overdue");
         await owner.query(
           `UPDATE protocol.markets SET data=data||jsonb_build_object('state','OPEN') WHERE deployment_id='keeper' AND key='1'`,

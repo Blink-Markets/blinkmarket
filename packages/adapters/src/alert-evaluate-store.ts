@@ -289,76 +289,59 @@ export function postgresAlertEvaluateStore(
         truncated: rows.length > MAX_SUBJECTS_PER_FAMILY,
       };
     },
-    // A keeper transition that has been due for more than 600 chain seconds.
-    // The clock is the chain cursor, not blink.now(). hardDeadline is checked first.
+    // A keeper transition that has been due for more than 600 chain seconds, by the rules of the reference
+    // keeper. The clock is the chain cursor, not blink.now(). hardDeadline is checked first.
     // FINAL and CANCELLED stay quiet. Unknown while the cursor is gated or missing.
     async keeperOverdue(
       db: Pool,
       deploymentId: string,
     ): Promise<FamilyResult | null> {
       if (!(await cursorReadable(db, deploymentId))) return null;
-      const overdue = KEEPER_OVERDUE_AFTER_SECONDS;
-      const numeric = (expr: string) =>
-        `COALESCE(${expr},'') ~ '^[0-9]+$'`;
-      const { rows } = await db.query<{ id: string; reason: string }>(
-        `SELECT m.key AS id, due.reason
+      // A missing or non-numeric time is NULL, which is never overdue.
+      const seconds = (field: string) =>
+        `CASE WHEN ${field} ~ '^[0-9]+$' THEN (${field})::numeric END`;
+      const { rows } = await db.query<{
+        id: string;
+        reason: string;
+        overdue: string;
+      }>(
+        `SELECT m.key AS id, due.reason, (c.block_timestamp::numeric - due.at)::text AS overdue
          FROM protocol.markets m
          JOIN chain.cursors c ON c.deployment_id=m.deployment_id
          JOIN LATERAL (
-           SELECT CASE
-             WHEN ${numeric("m.data->>'hardDeadline'")}
-               AND c.block_timestamp::numeric - (m.data->>'hardDeadline')::numeric > ${overdue}
-               THEN 'FINALIZE_TIMEOUT'
-             WHEN m.data->>'state'='PENDING'
+           SELECT t.reason, t.at FROM (
+             SELECT 1 AS rank, 'FINALIZE_TIMEOUT' AS reason, ${seconds("m.data->>'hardDeadline'")} AS at
+             UNION ALL
+             SELECT 2, 'OPEN_OVERDUE', ${seconds("m.data->>'openAt'")}
+             WHERE m.data->>'state'='PENDING'
                AND NOT COALESCE((m.data->>'creationChallenged')::boolean, false)
-               AND ${numeric("m.data->>'openAt'")}
-               AND c.block_timestamp::numeric - (m.data->>'openAt')::numeric > ${overdue}
-               THEN 'OPEN'
-             WHEN (
-                 m.data->>'state'='DISPUTED'
-                 OR (m.data->>'state'='PENDING' AND COALESCE((m.data->>'creationChallenged')::boolean, false))
-               )
-               AND EXISTS (
-                 SELECT 1 FROM protocol.disputes d
-                 JOIN protocol.rounds r ON r.deployment_id=d.deployment_id
-                   AND r.data->>'disputeId'=d.key
-                   AND COALESCE(r.data->>'round','')=COALESCE(d.data->>'currentRound','')
-                 WHERE d.deployment_id=m.deployment_id
-                   AND d.data->>'marketId'=m.key
-                   AND NOT COALESCE((d.data->>'settled')::boolean, false)
-                   AND NOT COALESCE((r.data->>'settled')::boolean, false)
-                   AND ${numeric("r.data->>'revealEnd'")}
-                   AND c.block_timestamp::numeric - (r.data->>'revealEnd')::numeric > ${overdue}
-               )
-               THEN 'SETTLE_ROUND'
-             WHEN (
-                 m.data->>'state'='DISPUTED'
-                 OR (m.data->>'state'='PENDING' AND COALESCE((m.data->>'creationChallenged')::boolean, false))
-               )
-               AND EXISTS (
-                 SELECT 1 FROM protocol.disputes d
-                 JOIN protocol.rounds r ON r.deployment_id=d.deployment_id
-                   AND r.data->>'disputeId'=d.key
-                   AND COALESCE(r.data->>'round','')=COALESCE(d.data->>'currentRound','')
-                 WHERE d.deployment_id=m.deployment_id
-                   AND d.data->>'marketId'=m.key
-                   AND NOT COALESCE((d.data->>'settled')::boolean, false)
-                   AND COALESCE((r.data->>'settled')::boolean, false)
-                   AND NOT COALESCE((r.data->>'restarted')::boolean, false)
-                   AND ${numeric("r.data->>'appealEnd'")}
-                   AND c.block_timestamp::numeric - (r.data->>'appealEnd')::numeric > ${overdue}
-               )
-               THEN 'FINALIZE_DISPUTE'
-             WHEN m.data->>'state'='PROPOSED'
-               AND EXISTS (
-                 SELECT 1 FROM protocol.proposals p
-                 WHERE p.deployment_id=m.deployment_id AND p.key=m.key
-                   AND ${numeric("p.data->>'challengeEnd'")}
-                   AND c.block_timestamp::numeric - (p.data->>'challengeEnd')::numeric > ${overdue}
-               )
-               THEN 'FINALIZE_UNCHALLENGED'
-           END AS reason
-         ) due ON due.reason IS NOT NULL
+             UNION ALL
+             SELECT 2, 'FINALIZE_UNCHALLENGED', ${seconds("p.data->>'challengeEnd'")}
+             FROM protocol.proposals p
+             WHERE m.data->>'state'='PROPOSED'
+               AND p.deployment_id=m.deployment_id AND p.key=m.key
+             UNION ALL
+             SELECT 2,
+               CASE WHEN r.settled THEN 'FINALIZE_DISPUTE' ELSE 'SETTLE_ROUND' END,
+               CASE WHEN r.settled THEN ${seconds("r.data->>'appealEnd'")}
+                 ELSE ${seconds("r.data->>'revealEnd'")} END
+             FROM protocol.disputes d
+             JOIN LATERAL (
+               SELECT data, COALESCE((data->>'settled')::boolean, false) AS settled
+               FROM protocol.rounds
+               WHERE deployment_id=d.deployment_id
+                 AND key=d.key || ':' || (d.data->>'currentRound')
+             ) r ON true
+             WHERE (m.data->>'state'='DISPUTED'
+                 OR (m.data->>'state'='PENDING' AND COALESCE((m.data->>'creationChallenged')::boolean, false)))
+               AND d.deployment_id=m.deployment_id
+               AND (d.data->>'marketId')::numeric=m.key::numeric
+               AND NOT COALESCE((d.data->>'settled')::boolean, false)
+               AND NOT (r.settled AND COALESCE((r.data->>'restarted')::boolean, false))
+           ) t
+           WHERE c.block_timestamp::numeric - t.at > ${KEEPER_OVERDUE_AFTER_SECONDS}
+           ORDER BY t.rank, t.at LIMIT 1
+         ) due ON true
          WHERE m.deployment_id=$1
            AND COALESCE(m.data->>'state','') NOT IN ('FINAL','CANCELLED')
          ORDER BY m.key::numeric LIMIT ${MAX_SUBJECTS_PER_FAMILY + 1}`,
@@ -369,6 +352,7 @@ export function postgresAlertEvaluateStore(
           family: "keeper_overdue",
           subject: "market:" + row.id,
           reason: row.reason,
+          fields: { overdueSeconds: row.overdue },
         })),
         truncated: rows.length > MAX_SUBJECTS_PER_FAMILY,
       };
