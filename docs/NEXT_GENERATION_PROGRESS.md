@@ -242,4 +242,4 @@ The plan is on `main` (#151). Task 1, the reference model of a position, is #155
 
 **Verification.** `pnpm test:contracts` 424 passed, and both invariant seeds; `pnpm test:anvil` 96 passed. `check:changed` selected 101 test files with 1,604 tests: one failed because it counted seven role rows an account, now six, and passed after the correction. `BlinkRegistry` is 8,981 bytes, 23 more; the other three contracts keep their size. The autonomous drill and the PostgreSQL suites were not run locally; CI runs the PostgreSQL suites.
 
-**Review.** Not reviewed yet.
+**Review.** Round 1, by an agent that did not write the change: no defect in the code, one Medium and two Lows. No test failed when the `p2-alpha-1` names were lost in the chain reconciliation, the account answer or the wiring of the API. `tests/role-names.test.ts` now covers the three. The Lows were two docs. Round 2 is pending.

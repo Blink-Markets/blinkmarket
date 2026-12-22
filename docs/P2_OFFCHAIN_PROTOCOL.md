@@ -55,6 +55,7 @@ Migrations added by P2:
 | `0035_production_clock` | Redefines `blink.now()` as `clock_timestamp()`, so session settings cannot alter the production clock used by sealed forecast views |
 | `0036_canonical_score_outcomes` | Replaces the unique index on `analytics.score_entries` (evaluation versions after `v1`) so it includes the outcome: one score per window, scorer, forecaster, evaluation version and outcome, and corrected outcomes stay append-only |
 | `0037_deadline_alert_families` | Widens the alert family list for `deadline_far` and `round_restarted_near_deadline` |
+| `0038_trader_role` | Widens the role list of `protocol.account_roles` and `protocol.credit` for TRADER |
 
 ## Self-serve identity
 
