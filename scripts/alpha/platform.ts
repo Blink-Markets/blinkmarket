@@ -57,7 +57,7 @@ import {
   startChainIndexer,
 } from "../../packages/application/src/index.ts";
 import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
-import { collateralOf, presets, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
+import { collateralOf, presets, type MixedDeployment } from "../../packages/schemas/src/index.ts";
 import { startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
 import { createTestDatabase } from "../../tests/helpers/database.ts";
 
@@ -404,7 +404,7 @@ async function startPostgresPlatform(
       params: presets.alpha,
       treasury: accounts.keeper.address,
     });
-    const deployment: ProtocolDeployment = await deployProtocol(
+    const deployment: MixedDeployment = await deployProtocol(
       anvil.wallet(anvil.deployer),
       anvil.publicClient,
       plan,
@@ -530,7 +530,7 @@ async function startPglitePlatform(
     const database = await createTestDatabase();
     cleanups.push(["database", () => database.close()]);
     const { pool } = database;
-    const deployment: ProtocolDeployment = await deployAlphaGeneration(anvil);
+    const deployment: MixedDeployment = await deployAlphaGeneration(anvil);
     await registerProtocolDeployment(pool, deployment, await verifyProtocolDeployment(anvil.publicClient, deployment));
 
     const apiPort = await freePort();
@@ -700,7 +700,7 @@ export type AlphaPlatform = {
   stop(): Promise<void>;
   /** The local node, its funded public test accounts and the deployed generation, for the harness. */
   anvil: Anvil;
-  deployment: ProtocolDeployment;
+  deployment: MixedDeployment;
   accounts: Anvil["accounts"];
 };
 export type PostgresPlatform = Awaited<ReturnType<typeof startPostgresPlatform>>;

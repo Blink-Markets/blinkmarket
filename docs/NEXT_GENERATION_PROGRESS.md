@@ -174,3 +174,17 @@ Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/
 **Review.** One round, approved with no Critical, High or Medium finding. Two Low findings go to Task 5:
 - These read the current faucet or anchor ABI of contracts they just deployed, and break when the entries go: `protocol-deployer.ts`, `tests/helpers/shares.ts`, and the Anvil suites `protocol-deploy`, `vault-shares` and `protocol-indexer`.
 - Add a test that no other module reads the current ABI of these contracts.
+
+### Task 3. The manifest's two shapes
+
+**Status.** Implemented, in a draft pull request.
+
+**Scope.** `blink.deployment/2` accepts the house shape and the vault shape, plus the mixed shape of stage 1's deployer until Task 5 removes it. Every reader handles a vault manifest. The hosted API, worker and indexer, and agents' clients, must run this code before anyone registers a vault manifest.
+
+**Verification.** `pnpm test` 2,460 passed; `pnpm test:contracts` 431; `pnpm test:anvil` 93; `check-changed`, builds, the pages check and the autonomous drill on PGlite passed. Not complete locally: `pnpm test:postgres` (the database container stopped responding; only the new suite ran), `drill:restore:test`, `alpha:local`, and most of `test:browsers` (missing system libraries). CI runs them.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Lows:
+- For Task 5: an already onboarded agent that restarts short of shares and asset on a vault stops with `NO_FAUCET`, even if it needs nothing.
+- For Task 5: the guard in `stakeAllTokens` is unreachable; `collateralOf` type-accepts an anchor-only deployment without `collateral`; no test pins that the house shape refuses `collateral`.
+- For Task 6: `tests/anvil/vault-shares.test.ts` can be off by one unit, because `owed` is read before the block that redeems.
+- For Task 6: `ResolutionDispute.t.sol` reads `block.timestamp` where the suites use `clock.now_()`.

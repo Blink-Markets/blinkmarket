@@ -11,6 +11,7 @@ import {
   OutcomeName,
   ClassName,
   RoleName,
+  hasHouseContracts,
   type ProtocolDeployment,
 } from "@blink/schemas";
 import {
@@ -64,6 +65,16 @@ export function protocolLogReader(
 ): ChainLogReader {
   const abiByContract = protocolAbiFor(deployment);
   const rules = { resolutionRules: resolutionRulesOf(deployment) };
+  const house = hasHouseContracts(deployment);
+  const { registry, jurors, markets, resolution } = deployment.generation;
+  // A vault deployment has no faucet and no governor, so it has no address for them here.
+  const slots: Partial<Record<ProtocolContractName, string>> = {
+    registry,
+    jurors,
+    markets,
+    resolution,
+    ...deployment.shared,
+  };
   const addresses = new Map<
     string,
     { contract: ProtocolEvent["contract"]; abi: Abi }
@@ -77,12 +88,8 @@ export function protocolLogReader(
     "anchor",
     "governor",
   ] as const) {
-    const address =
-      key in deployment.generation
-        ? deployment.generation[
-            key as "registry" | "jurors" | "markets" | "resolution"
-          ]
-        : deployment.shared[key as "faucet" | "anchor" | "governor"];
+    const address = slots[key];
+    if (address === undefined) continue;
     addresses.set(address.toLowerCase(), {
       contract: key.toUpperCase() as ProtocolEvent["contract"],
       abi: abiByContract[key],
@@ -109,12 +116,7 @@ export function protocolLogReader(
     args: readonly unknown[],
     blockHash: string,
   ) => {
-    const address =
-      contract in deployment.generation
-        ? deployment.generation[
-            contract as "registry" | "jurors" | "markets" | "resolution"
-          ]
-        : deployment.shared[contract as keyof ProtocolDeployment["shared"]];
+    const address = slots[contract];
     const data = encodeFunctionData({
       abi: abiByContract[contract],
       functionName,
@@ -529,8 +531,9 @@ export function protocolLogReader(
             a.anchoredAt,
         );
       }
+      const governed = house && deployed("BlinkGovernor");
       if (
-        deployed("BlinkGovernor") &&
+        governed &&
         (events === undefined ||
           events.some(
             (e) => e.contract === "GOVERNOR" && e.name === "SuccessorAdopted",
@@ -547,7 +550,7 @@ export function protocolLogReader(
             ? p.successors.size === 0
             : p.successors.get(registry)?.effectiveAt === effectiveAt;
         });
-      } else if (!deployed("BlinkGovernor") && p.successors.size) return false;
+      } else if (!governed && p.successors.size) return false;
       // Eight workers bound in-flight eth_calls, including full rebuild audits.
       let next = 0;
       const results = await Promise.allSettled(

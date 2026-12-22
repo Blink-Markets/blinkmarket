@@ -1,4 +1,4 @@
-import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge } from "@blink/client";
+import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge, hasHouseContracts } from "@blink/client";
 import type { Hex } from "viem";
 import type { AgentContext, RoleName } from "./env.ts";
 
@@ -78,7 +78,8 @@ const read = (ctx: AgentContext, request: Record<string, unknown>) =>
  * a vault's shares: when the agent is short of shares, it claims from the faucet if it is also short of the
  * asset that would buy them, then deposits its whole asset balance (no estimate of the share price is needed, and
  * the deposit can be redeemed at any time). Without a vault the faucet pays the collateral itself, and the
- * agent claims when it is short.
+ * agent claims when it is short. A vault deployment without the house contracts has no faucet: an agent that
+ * would claim stops with `NO_FAUCET`.
  */
 export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
   const collateral = collateralOf(ctx.deployment);
@@ -86,6 +87,7 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
   const balanceOf = (token: string) =>
     read(ctx, { address: token, abi: agentAbi.usd, functionName: "balanceOf", args: [owner] }) as Promise<bigint>;
   const claim = async () => {
+    if (!hasHouseContracts(ctx.deployment)) throw new Error("NO_FAUCET");
     await send(ctx, "FAUCET_CLAIM", {
       address: ctx.deployment.shared.faucet as Hex,
       abi: agentAbi.faucet,
@@ -136,6 +138,8 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const collateral = collateralOf(ctx.deployment).address as Hex;
   const stake = BigInt(params.minRoleStake);
   const fee = BigInt(params.registrationFee);
+  // Said before anything is sent. A juror stakes shares on a vault deployment from stage 2, Task 4.
+  if (ctx.roles.includes("juror") && !hasHouseContracts(ctx.deployment)) throw new Error("NO_PLATFORM_TOKEN");
 
   await ensureShares(ctx, stake + fee);
 
@@ -196,6 +200,7 @@ export async function onboard(ctx: AgentContext): Promise<void> {
 
 /** A juror stakes the whole platform-token balance; once it has, the balance is zero and this does nothing. */
 async function stakeAllTokens(ctx: AgentContext) {
+  if (!hasHouseContracts(ctx.deployment)) return;
   const token = ctx.deployment.shared.token as Hex;
   const jurors = ctx.deployment.generation.jurors as Hex;
   const balance = (await read(ctx, {

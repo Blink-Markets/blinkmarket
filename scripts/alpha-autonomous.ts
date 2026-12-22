@@ -366,7 +366,7 @@ async function main() {
     if (failure) throw failure;
 
     if (agentExited) {
-      const nextClaimAt = await platform.anvil.publicClient.readContract({ address: deployment.shared.faucet as Address, abi: agentAbi.faucet, functionName: "nextClaimAt", args: [agentExited.account.address] });
+      const nextClaimAt = await platform.anvil.publicClient.readContract({ address: platform.deployment.shared.faucet as Address, abi: agentAbi.faucet, functionName: "nextClaimAt", args: [agentExited.account.address] });
       const balance = await platform.anvil.publicClient.readContract({ address: collateral.address as Address, abi: agentAbi.usd, functionName: "balanceOf", args: [agentExited.account.address] });
       failure = new Error(`AGENT_EXIT:${agentExited.name}:${agentExited.child.exitCode}:address=${agentExited.account.address}:faucetNext=${nextClaimAt}:collateralBalance=${balance}`);
     }

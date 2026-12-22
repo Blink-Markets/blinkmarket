@@ -438,4 +438,6 @@ export {
 export { parseMarketSpec, type MarketSpecV02 } from "@blink/schemas";
 /** Re-exported so that an agent reads the collateral and unit of the deployment it serves (there is no default unit). */
 export { collateralOf, type CollateralInfo } from "@blink/schemas";
+/** Re-exported so that an agent knows whether the deployment has a faucet and a platform token. */
+export { hasHouseContracts } from "@blink/schemas";
 export { parseMarketReference, referenceIsPast, type ChainHead, type MarketReference } from "./market-reference.ts";

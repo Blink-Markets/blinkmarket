@@ -20,7 +20,7 @@ const shared = { busd: ASSET, faucet: FAUCET };
 const vaultCollateral = { vault: VAULT, asset: ASSET, decimals: 18, rateWad: "0" };
 
 /** `cents` is what one share is worth in cents of the asset: 100 is a price of exactly 1, 105 is 1.05. */
-type Setup = { assets?: bigint; shares?: bigint; registered?: boolean; held?: boolean; cents?: bigint };
+type Setup = { assets?: bigint; shares?: bigint; registered?: boolean; held?: boolean; cents?: bigint; vaultOnly?: boolean };
 
 function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string[] = []) {
   const balances = new Map<string, bigint>();
@@ -57,7 +57,7 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
   };
   const log = Object.assign((event: string) => void events.push(event), { redact: () => undefined });
   const deployment = {
-    shared,
+    shared: setup.vaultOnly ? { anchor: "0x" + "99".repeat(20) } : shared,
     generation: { registry: REGISTRY, markets: MARKETS },
     params: kind === "shares" ? params : legacyParams,
     ...(kind === "shares" ? { collateral: vaultCollateral } : {}),
@@ -169,4 +169,19 @@ test("onboarding turns the claim into shares before it approves, and approves th
     ],
   );
   assert.equal(names(legacy.calls)[0], "claim");
+});
+
+test("on a vault deployment an agent deposits its asset and never calls a faucet", async () => {
+  const funded = fakeAgent("shares", { vaultOnly: true, assets: 50n * 10n ** 6n });
+  await ensureFunds(funded.ctx, "10");
+  assert.deepEqual(names(funded.calls), ["approve", "deposit"]);
+  const short = fakeAgent("shares", { vaultOnly: true, assets: 0n });
+  await assert.rejects(ensureFunds(short.ctx, "10"), /NO_FAUCET/);
+  assert.deepEqual(short.calls, [], "nothing is sent");
+});
+
+test("on a vault deployment a juror has no platform token to stake", async () => {
+  const juror = fakeAgent("shares", { vaultOnly: true, shares: 100n * 10n ** 18n, registered: true, held: true }, ["juror"]);
+  await assert.rejects(joinOnChain(juror.ctx), /NO_PLATFORM_TOKEN/);
+  assert.deepEqual(juror.calls, [], "nothing is sent");
 });

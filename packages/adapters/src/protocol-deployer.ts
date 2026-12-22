@@ -26,7 +26,9 @@ import {
 import {
   DeploymentId,
   governorDefaults,
-  ProtocolDeployment,
+  hasHouseContracts,
+  MixedDeployment,
+  type ProtocolDeployment,
   ProtocolParams,
   TEST_TOKEN_PRICE_MICROS,
 } from "@blink/schemas";
@@ -78,8 +80,9 @@ export type ProtocolArtifactName =
   | typeof VAULT_CONTRACT
   | (typeof GENERATION_SLOT_CONTRACTS)[keyof typeof GENERATION_SLOT_CONTRACTS];
 
-export type SharedAddresses = ProtocolDeployment["shared"];
-export type VaultCollateral = NonNullable<ProtocolDeployment["collateral"]>;
+// This deployer writes the temporary mixed shape: the house contracts and a vault (stage 2, Task 5 replaces it).
+export type SharedAddresses = MixedDeployment["shared"];
+export type VaultCollateral = MixedDeployment["collateral"];
 export interface GenerationPlanAddresses {
   registry: Address;
   jurors: Address;
@@ -387,7 +390,7 @@ export function planProtocolDeployment(input: {
   params: ProtocolParams;
   treasury: Address;
   previousRegistry?: Address;
-  shared?: ProtocolDeployment["shared"];
+  shared?: SharedAddresses;
   collateral?: VaultCollateral;
 }): DeploymentPlan {
   const deployer = checkAddress("deployer", input.deployer);
@@ -415,11 +418,11 @@ export function planProtocolDeployment(input: {
   let shared: SharedAddresses;
   let collateral: VaultCollateral;
   if (input.shared) {
-    shared = ProtocolDeployment.shape.shared.parse(input.shared);
+    shared = MixedDeployment.shape.shared.parse(input.shared);
     shared = Object.fromEntries(
       Object.entries(shared).map(([k, v]) => [k, getAddress(v)]),
     ) as SharedAddresses;
-    const given = ProtocolDeployment.shape.collateral.parse(input.collateral)!;
+    const given = MixedDeployment.shape.collateral.parse(input.collateral);
     collateral = {
       ...given,
       vault: getAddress(given.vault),
@@ -648,7 +651,7 @@ export async function deployProtocol(
   publicClient: PublicClient,
   plan: DeploymentPlan,
   meta: DeployMeta,
-): Promise<ProtocolDeployment> {
+): Promise<MixedDeployment> {
   const deployed: Record<string, Address> = {};
   try {
     return await run(wallet, publicClient, plan, meta, deployed);
@@ -664,7 +667,7 @@ async function run(
   plan: DeploymentPlan,
   meta: DeployMeta,
   deployed: Record<string, Address>,
-): Promise<ProtocolDeployment> {
+): Promise<MixedDeployment> {
   await assertProtocolDeployChain(client);
   const account = wallet.account;
   if (!account) throw new Error("DEPLOYER_ACCOUNT_REQUIRED");
@@ -675,6 +678,9 @@ async function run(
   if (!/^[0-9a-f]{40}$/.test(meta.releaseCommit))
     throw new Error("INVALID_RELEASE_COMMIT");
   const sharedFrom = meta.sharedFrom;
+  // Its records, governor settings and token price go into the new manifest, which has the house contracts.
+  if (sharedFrom && !hasHouseContracts(sharedFrom))
+    throw new Error("SHARED_WITHOUT_HOUSE_CONTRACTS: this deployer cannot reuse a vault manifest");
   if (plan.sharedReused) {
     if (!sharedFrom) throw new Error("SHARED_MANIFEST_REQUIRED");
     if (
@@ -955,7 +961,7 @@ async function run(
     ),
     ...records,
   };
-  return ProtocolDeployment.parse({
+  return MixedDeployment.parse({
     schema: "blink.deployment/2",
     deploymentId: meta.deploymentId,
     chainId: 84532,
