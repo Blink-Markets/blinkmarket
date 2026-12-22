@@ -285,14 +285,15 @@ function skipTopUp(ctx: AgentContext, staked: bigint, error: unknown) {
 /**
  * Stakes a juror. On a vault deployment the stake is in the vault's shares: the agent tops what it has staked,
  * pending unstake included, up to `ctx.jurorStake` and never above it; one that already has stake and cannot
- * pay for the top-up goes on without it. On p2-alpha-1 it stakes its whole BlinkToken balance; once it has,
- * the balance is zero and this does nothing.
+ * pay for the top-up, or whose approval or stake fails, goes on without it. On p2-alpha-1 it stakes its whole
+ * BlinkToken balance; once it has, the balance is zero and this does nothing.
  */
 async function stakeJuror(ctx: AgentContext) {
   const { deployment } = ctx;
   const jurors = deployment.generation.jurors as Hex;
   let token: Hex;
   let amount: bigint;
+  let staked = 0n; // read on a vault deployment only: on p2-alpha-1 every failure stops the start
   if (hasHouseContracts(deployment)) {
     token = deployment.shared.token as Hex;
     amount = (await read(ctx, {
@@ -304,24 +305,24 @@ async function stakeJuror(ctx: AgentContext) {
     if (amount === 0n) return;
   } else {
     token = collateralOf(deployment).address as Hex;
-    const staked = await jurorStaked(ctx);
+    staked = await jurorStaked(ctx);
     if (staked >= ctx.jurorStake) return;
     amount = ctx.jurorStake - staked;
-    try {
-      await ensureShares(ctx, amount);
-    } catch (error) {
-      if (staked === 0n) throw error;
-      skipTopUp(ctx, staked, error);
-      return;
-    }
   }
-  await send(ctx, "APPROVE_TOKEN", {
-    address: token,
-    abi: agentAbi.usd, // only approve: the same on the vault's shares and on BlinkToken
-    functionName: "approve",
-    args: [jurors, amount],
-  });
-  await send(ctx, "STAKE", { address: jurors, abi: agentAbi.jurors, functionName: "stake", args: [amount] });
+  try {
+    if (!hasHouseContracts(deployment)) await ensureShares(ctx, amount);
+    await send(ctx, "APPROVE_TOKEN", {
+      address: token,
+      abi: agentAbi.usd, // only approve: the same on the vault's shares and on BlinkToken
+      functionName: "approve",
+      args: [jurors, amount],
+    });
+    await send(ctx, "STAKE", { address: jurors, abi: agentAbi.jurors, functionName: "stake", args: [amount] });
+  } catch (error) {
+    if (staked === 0n) throw error;
+    skipTopUp(ctx, staked, error);
+    return;
+  }
   ctx.log("juror_staked", { amount: amount.toString() });
 }
 

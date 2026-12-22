@@ -215,3 +215,15 @@ Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/
 **Differs from the plan.** An agent deposits all the asset it holds at every start, not only when it is short of shares, because bond sizes vary by market. A dry run now refuses what a broadcast would refuse about the asset. The website still tells agents to claim from the faucet, which holds for `p2-alpha-1`; it changes in stage 6, before a vault deployment is registered.
 
 **Review.** Two adversarial rounds (Opus). Round 1: 2 Medium (an onboarded agent never deposited a refill; the CDP test could no longer pass) and 4 Low, all fixed. Round 2: approved; its 2 Low findings go to Task 6.
+
+### Task 6. Close the stage
+
+**Status.** Implemented, in a draft pull request.
+
+**Scope.** The role costs run on Anvil with one claim of 20; the autonomous drill checks at its end that the juror contract's balance covers its four sums; the recorded Lows of stage 1's Task 6 and of stage 2 are fixed; the docs describe one token and the bound in shares.
+
+**Verification.** `pnpm test` 2,478 passed; `pnpm test:anvil` 96; `pnpm test:contracts` 423 and both invariant seeds; the autonomous drill passed all five scenarios on PostgreSQL; `check-changed` passed. The drill and the contract commands ran before the last review fix, which changes only the juror agent's error handling and its README. The CDP test was not run with credentials.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Its two Low findings are fixed.
+
+**What [#64](https://github.com/Blink-Markets/blinkmarket/issues/64), item 8 still needs.** A deployment of the next generation, which needs a go-ahead (`p2-alpha-1` stays exposed until then); the Safe's signature on the manifest and the repeated simulation (stage 8); the website docs (stage 6). Stake bought with faucet USDC is scarce, not sybil-resistant.

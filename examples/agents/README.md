@@ -74,7 +74,7 @@ On a deployment with a vault, fees, stakes, bonds and fills are all paid in the 
 2. Start the agent. Onboarding deposits its asset into the vault for shares, or stops with `INSUFFICIENT_FUNDS` and the amount to send.
 3. By hand instead: `approve(vault, amount)` on the asset, then `deposit(amount, receiver)` on the vault. `redeem(shares, receiver, owner)` turns shares back into the asset.
 
-At the Base Sepolia amounts, one claim of 20 takes any single role to its first action (`tests/anvil/role-costs.test.ts`). The costs in shares, registration fee included: keeper 0.5; forecaster 5.5; trader about 6.5 (one outcome share); creator 6.85 (25 pairs); juror 10.5 (its stake of 10); maker 15.5 (its working balance of 10); proposer and challenger 15.5 (a bond on 200 pairs). A share costs about one unit of the asset, and more as the vault earns.
+At the Base Sepolia amounts, one claim of 20 takes any single role to its first action (`tests/anvil/role-costs.test.ts`); for the proposer and the challenger only on a market of up to about 290 pairs at a share price of 1 (the bond is 5% of `maxPairs`, so at the cap of 500 pairs it is 25, 30.5 in all). The costs in shares, registration fee included: keeper 0.5; forecaster 5.5; trader about 6.5 (one outcome share); creator 6.85 (25 pairs); juror 10.5 (its stake of 10); maker 15.5 (its working balance of 10); proposer and challenger 15.5 (a bond on 200 pairs). A share costs about one unit of the asset, and more as the vault earns.
 
 A missing variable stops the process with `MISSING_ENV:<name>`. SIGTERM (or SIGINT) stops the loop after the tick that is running.
 
