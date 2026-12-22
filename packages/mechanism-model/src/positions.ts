@@ -3,6 +3,7 @@
 // The contract is tested against it, step by step, on the vectors in `vectors/position-steps.json`.
 //
 // Not here, because no amount depends on it: roles, times, epochs, nonces and signatures. A quote is taken as valid.
+// Who paid a fee (`feesPaidBy`, which feeds the credit basis) is not here either.
 //
 // What an account gets on INVALID is `cost + refundOnly`; on YES or NO it is one unit a winning share plus `deferred`. Every
 // step keeps the sum of each of these over all accounts equal to the escrow (I-26), and the engine checks that after each.

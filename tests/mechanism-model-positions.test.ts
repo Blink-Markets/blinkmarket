@@ -134,6 +134,7 @@ test("plan section 2: the shortfall tells honest sales from skewed ones, also wh
   assert.equal(row([7000n], 7000n, 3000n), 0n, "bought at 0.70 from this maker, sold back at 0.30");
   assert.equal(row([3000n, 5000n], 3000n, 7000n), units("1"), "a mixed book: 0.10 a share");
   assert.equal(row([5000n], 100n, 5000n), units("4.9"), "skewed shares: 0.49 a share");
+  assert.equal(row([3000n], 5000n, 5000n), 0n, "pairs that cost more than one unit leave no shortfall, not a negative one");
   assert.throws(() => row([], 3000n, 7000n), RangeError, "the maker must hold the other side to merge at once");
 });
 
@@ -319,5 +320,15 @@ test("the committed vectors are what the model writes, and they reach every rule
   some("a merge that leaves a refund-only claim", merges.some((m) => m[3] !== "0"));
   some("a merge on both sides of one fill", steps.some((s) => s.takerMerge[0] !== "0" && s.makerMerge[0] !== "0"));
   some("a cost that does not divide", steps.some((s) => [...s.takerAfter, ...s.makerAfter].some((v) => BigInt(v) % 10n ** 14n !== 0n)));
+  // Each limit is met exactly, so that a contract that is off by one, or by one comparison, fails the replay.
+  const passed = steps.filter((s) => s.error === "");
+  const price = (s: (typeof steps)[number]) => (BigInt(s.quantity) * BigInt(s.priceBps) * WAD) / 10_000n;
+  const holds = (row: readonly string[]) => Number(row[0]) + Number(row[1]);
+  some("a sale below the fee floor", passed.some((s) => s.action === 1 && price(s) < WAD / 1000n));
+  some("a full market reached by a fill", passed.some((s) => s.action === 0 && BigInt(s.escrow) === 16n * WAD));
+  some("a taker exactly at its cap", passed.some((s) => s.action === 0 && holds(s.takerAfter) === 10));
+  some("a buyer of a sale above the trader's cap", passed.some((s) => s.action === 1 && holds(s.makerAfter) > 10 && s.makerMerge[0] === "0"));
+  some("a sale at exactly its minCost", passed.some((s) => s.action === 1 && s.minCost !== "0" && BigInt(s.minCost) === price(s)));
+  for (const action of [0, 1]) some(`a maker that spends its whole balance, action ${action}`, passed.some((s) => s.action === action && s.makerAfter[5] === "0" && s.makerMerge[0] === "0"));
   for (const s of scenarios) assert.equal(s.payouts.reduce((sum, p) => sum + BigInt(p), 0n), BigInt(s.steps.at(-1)!.escrow));
 });

@@ -81,6 +81,7 @@ The review should challenge them.
 6. **No new parameter.** `Params`, its presets and the manifest stay as they are.
 7. **`redeem` stays one call** and pays shares, deferred and refund-only claims by the outcome. An account without shares but with a claim can call it.
 8. **If the space runs out**, the position arithmetic moves to an external library, and no rule is dropped. The deployer and the verifier would then have to link it, so Task 3 reports the room left and stage 4 decides with that number.
+9. **A maker pays before its own merge releases anything.** Its free balance must cover the whole price of a sale, or its side of an opening fill, although the merge in the same call may give it more back. This is the reading of "pays from `makerFree`" (O-50) that needs no extra rule.
 
 No question blocks the start.
 
@@ -121,10 +122,11 @@ Tests, written first:
 
 Contract tests, each failing before the change:
 - [ ] Every example of O-51 and O-52, settled as YES, NO and INVALID.
-- [ ] The fixture of Task 1, step by step, with equal amounts to the last unit.
+- [ ] The fixture of Task 1, step by step, with equal amounts to the last unit. `positionCost` adds cost and refund-only claims, so the replay needs a way to read the parts of a position.
+- [ ] A sale records its fee under the seller in `feesPaidBy`. The fixture has only the pool.
 - [ ] A sale reverts below `minCost`, above the shares held, at `closeAt`, in every state but `OPEN`, with an old epoch, and with a digest that was used or cancelled.
 - [ ] A maker without the role cannot buy; a seller without a role can sell.
-- [ ] A trader at the cap sells and opens again. A full market has room again after a merge. A close by buying the other side works in a full market when the escrow does not grow: the pair cost at least one unit, or the maker merges too. Otherwise it reverts, and a sale still works.
+- [ ] A trader at the cap sells and opens again. A full market has room again after a merge. A close by buying the other side works in a full market when the escrow does not grow: the pair cost at least one unit, or the maker merges the whole quantity too. Otherwise it reverts, and a sale still works.
 - [ ] An account with only a refund-only claim, or only a deferred one, cannot vote on the market and can redeem.
 - [ ] A signature for domain version 0.2, or for the other action, is refused.
 - [ ] The invariant suite adds sales and merges to its random calls and checks I-26 to I-29. Its check that costs add up to the escrow becomes I-26.

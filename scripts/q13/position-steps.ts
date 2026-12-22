@@ -1,5 +1,5 @@
-// Writes packages/mechanism-model/vectors/position-steps.json: random fills, sales and merges from a fixed seed, with the
-// state of the reference model after each. The contract tests replay the file and compare every amount.
+// Writes packages/mechanism-model/vectors/position-steps.json: random fills, sales and merges from a fixed seed, then
+// one scenario that meets each limit exactly, with the state of the reference model after each. The contract tests replay the file and compare every amount.
 //
 // Run it after a change to the rules: node --import tsx scripts/q13/position-steps.ts
 
@@ -75,7 +75,17 @@ function stateRow(market: PositionMarket, account: string): string[] {
   return [p.yes, p.no, p.cost, p.refundOnly, p.deferred, market.makerFree(account), market.wallet(account)].map(String);
 }
 
-function step(market: PositionMarket, rng: Prng): Step {
+interface Call {
+  readonly selling: boolean;
+  readonly maker: string;
+  readonly taker: string;
+  readonly side: Side;
+  readonly quantity: bigint;
+  readonly priceBps: bigint;
+  readonly minCost: bigint;
+}
+
+function randomCall(market: PositionMarket, rng: Prng): Call {
   const taker = rng.pick(ACCOUNTS);
   const maker = rng.pick(ACCOUNTS.filter((a) => a !== taker));
   const p = market.position(taker);
@@ -87,7 +97,11 @@ function step(market: PositionMarket, rng: Prng): Step {
   const priceBps = rng.between(1n, 9999n);
   // Half of the sales carry a floor for the cost, around the average cost of the seller's shares.
   const minCost = selling && rng.chance(1, 2) ? (p.cost * quantity * rng.between(20n, 105n)) / (holds * 100n) : 0n;
+  return { selling, maker, taker, side, quantity, priceBps, minCost };
+}
 
+function run(market: PositionMarket, { selling, maker, taker, side, quantity, priceBps, minCost }: Call): Step {
+  const refundOnly = market.position(taker).refundOnly;
   let error = "";
   let takerMerge: Merge | null = null;
   let makerMerge: Merge | null = null;
@@ -109,7 +123,7 @@ function step(market: PositionMarket, rng: Prng): Step {
     error,
     takerMerge: mergeRow(takerMerge),
     makerMerge: mergeRow(makerMerge),
-    refundOnlyLeft: String(selling ? market.position(taker).refundOnly - p.refundOnly : 0n),
+    refundOnlyLeft: String(selling ? market.position(taker).refundOnly - refundOnly : 0n),
     escrow: String(market.escrow),
     feePool: String(market.feePool),
     openPairs: String(market.openPairs),
@@ -117,6 +131,36 @@ function step(market: PositionMarket, rng: Prng): Step {
     makerAfter: stateRow(market, maker),
   };
 }
+
+/** Steps that meet each limit exactly, which random amounts almost never do. */
+function limits(): Scenario {
+  const market = new PositionMarket(PARAMS);
+  // Account 0 can pay for the first fill (2.5 and a fee of 0.0125) and account 3 for one sale at 0.50, with nothing left.
+  const deposits = [(WAD * 25125n) / 10_000n, WAD, WAD * 40n, WAD / 2n, WAD * 40n];
+  deposits.forEach((amount, i) => market.deposit(ACCOUNTS[i]!, amount));
+  const buy = (maker: string, quantity: bigint): Call => ({ selling: false, maker, taker: "1", side: "YES", quantity, priceBps: 5000n, minCost: 0n });
+  const sell = (maker: string, quantity: bigint, priceBps: bigint, minCost = 0n): Call => ({ selling: true, maker, taker: "1", side: "YES", quantity, priceBps, minCost });
+  const calls = [
+    buy("0", 5n), // the maker's whole balance
+    sell("2", 1n, 1n), // a price below the fee floor
+    sell("2", 1n, 10n), // a price at the fee floor
+    sell("2", 1n, 5000n, WAD / 2n + 1n), // one base unit under minCost
+    sell("2", 1n, 5000n, WAD / 2n), // exactly minCost
+    sell("3", 1n, 5001n), // just more than the maker has
+    sell("3", 1n, 5000n), // the maker's whole balance
+    sell("2", 1n, 5000n),
+    buy("4", 5n),
+    buy("4", 5n), // the trader's cap
+    buy("4", 1n), // one share above it
+    sell("2", 10n, 5000n), // the buyer of a sale passes the trader's cap
+    buy("4", 1n), // the market's cap
+    buy("4", 1n), // one pair above it
+  ];
+  const steps = calls.map((call) => run(market, call));
+  return { deposits: deposits.map(String), steps, outcome: 2, payouts: payoutsOf(market, "INVALID") };
+}
+
+const payoutsOf = (market: PositionMarket, outcome: Outcome) => ACCOUNTS.map((account) => String(payoutOf(market.position(account), outcome, WAD)));
 
 export function positionSteps(): PositionSteps {
   const scenarios = Array.from({ length: SCENARIOS }, (_, index): Scenario => {
@@ -127,13 +171,12 @@ export function positionSteps(): PositionSteps {
       market.deposit(account, amount);
       return String(amount);
     });
-    const steps = Array.from({ length: STEPS }, () => step(market, rng));
+    const steps = Array.from({ length: STEPS }, () => run(market, randomCall(market, rng)));
     const outcome = index % OUTCOMES.length;
-    const payouts = ACCOUNTS.map((account) => String(payoutOf(market.position(account), OUTCOMES[outcome]!, WAD)));
-    return { deposits, steps, outcome, payouts };
+    return { deposits, steps, outcome, payouts: payoutsOf(market, OUTCOMES[outcome]!) };
   });
   const params = Object.fromEntries(Object.entries(PARAMS).map(([key, value]) => [key, String(value)])) as PositionSteps["params"];
-  return { seed: String(SEED), params, scenarios };
+  return { seed: String(SEED), params, scenarios: [...scenarios, limits()] };
 }
 
 /** One line a step, so that a change of the rules shows in a diff as the steps it changes. */
