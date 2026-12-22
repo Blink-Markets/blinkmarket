@@ -123,6 +123,21 @@ test("FreshnessLine shows the without-a-readable-note span only when noNote + un
   assert.match(render(FreshnessLine, props({ noNote: 2, unfetched: 1 })), /<span>3 answers without a readable note<\/span>/);
 });
 
+test("FreshnessLine counts the changed sources, singular and plural", async () => {
+  const render = renderer();
+  const { FreshnessLine } = await load("apps/web/components/markets/FreshnessLine.tsx");
+  const line = (changedSources: number) =>
+    render(FreshnessLine, {
+      freshness: { level: "CURRENT", windowsBehind: 0, latestWindow: { answers: 3, analysed: 2, carried: 1, noNote: 0, unfetched: 0 } },
+      open: true,
+      lastWindow: "2026-11-06",
+      changedSources,
+    });
+  assert.match(line(0), /<span>0 sources changed \(reported\)<\/span>/);
+  assert.match(line(1), /<span>1 source changed \(reported\)<\/span>/);
+  assert.match(line(3), /<span>3 sources changed \(reported\)<\/span>/);
+});
+
 test("the change list is newest first, and a window with no change says so", async () => {
   const render = renderer();
   const { EvidenceChanges } = await load("apps/web/components/markets/EvidenceChanges.tsx");
@@ -145,7 +160,7 @@ test("two windows on one date with different keys both list their changes", asyn
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === "docs" ? [] : sources(path);
+    if (entry.isDirectory()) return sources(path);
     return /\.tsx?$/.test(path) ? [path] : [];
   });
 }

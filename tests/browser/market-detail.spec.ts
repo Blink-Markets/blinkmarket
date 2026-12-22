@@ -29,8 +29,8 @@ const routes = (state = "OPEN") => ({
   "/v1/markets/7/freshness": { body: freshnessBody(windows) },
 });
 
-async function openMarket(page: Page, state = "OPEN") {
-  await stubApi(page, routes(state));
+async function openMarket(page: Page, state = "OPEN", shown = windows) {
+  await stubApi(page, { ...routes(state), "/v1/markets/7/freshness": { body: freshnessBody(shown) } });
   await page.goto("./markets/live/?id=7");
   const chart = page.getByRole("img", { name: /Line chart of the probability of YES/ });
   await expect(chart).toBeVisible();
@@ -118,6 +118,12 @@ test("What changed lists the changes newest first, between the chart and How it 
   expect(observed).toEqual([...observed].sort().reverse());
   await expect(items.first()).toContainText(/changed between \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC and \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(reported\)/);
   expect(await page.locator("main h2").allTextContents()).toEqual(["Forecast history", "What changed", "How it resolves"]);
+});
+
+test("the freshness line counts the latest window's changed sources, with the ones the API left out", async ({ page }) => {
+  // The first five windows: the latest one lists two changed sources and leaves one out.
+  await openMarket(page, "OPEN", windows.slice(0, 5));
+  await expect(page.getByTestId("freshness-line")).toContainText("3 sources changed (reported)");
 });
 
 test("the facts row fits at 900 px", async ({ page }) => {

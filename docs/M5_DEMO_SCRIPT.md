@@ -23,7 +23,7 @@ This storyboard records a local harness run. The chain in the recording is a loc
 2. Dry run the exact command you will film:
    `TEST_POSTGRES_ADMIN_URL=<local admin URL> node --import tsx scripts/local-alpha.ts`.
    Use this entrypoint, not `pnpm alpha:local`: `pnpm alpha:local` runs the test file, which prints only a wall time and test results, while the entrypoint prints the stage lines and the JSON report. A measured run on this branch (2026-10-17, local PostgreSQL) took 27 s wall time from the shell (`wallTimeMs` 25552 in its report). Film it live or sped up; do not call it instant.
-3. Optional, for the website shots: `pnpm --filter @blink/web dev` (the read-only explainer, whose markets page lists the testnet markets from the public API). Confirm its testnet notice is visible before recording.
+3. Optional, for the website shots: https://blinkmarket.xyz/markets/ (the read-only explainer, which lists the testnet markets from the public API). Film the public site, not a local one: the public API answers browser reads only from the site's own origin ([Operations](OPERATIONS.md#cors-caching-and-the-freshness-routes)). Confirm its testnet notice is visible before recording.
 4. Terminal font large, window about 100 columns, dark theme. Capture the terminal, the editor and the browser as separate clips.
 5. Do not edit the harness for the video. The harness prints only what is quoted in "What the harness prints" below; everything else on screen is a file you open, and everything else in the narration is narration.
 
