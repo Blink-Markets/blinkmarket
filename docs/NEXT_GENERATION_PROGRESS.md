@@ -57,4 +57,4 @@ Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026
 
 **For Task 2.** Stage 2 makes an agent count one stake for each role it does not hold yet. With one role for forecasting and trading, it must count that stake once.
 
-**Review.** Round 1, by an agent that did not write the change: the rules are sound, with one Medium and five Low findings. The random steps never met a limit exactly, so a contract that is off by one comparison would have passed the replay; the last scenario closes that. The Lows are fixed or are in the plan. Round 2 is pending.
+**Review.** Round 1, by an agent that did not write the change: the rules are sound, with one Medium and five Low findings. The random steps did not meet most limits exactly, so a contract that is off by one comparison would have passed the replay; the last scenario closes that. The Lows are fixed or are in the plan. Round 2 approved it, with two Lows: a wording, fixed here, and four cases the vectors do not reach, which are in the test list of Task 3.

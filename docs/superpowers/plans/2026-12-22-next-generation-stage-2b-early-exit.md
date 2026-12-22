@@ -123,6 +123,7 @@ Tests, written first:
 Contract tests, each failing before the change:
 - [ ] Every example of O-51 and O-52, settled as YES, NO and INVALID.
 - [ ] The fixture of Task 1, step by step, with equal amounts to the last unit. `positionCost` adds cost and refund-only claims, so the replay needs a way to read the parts of a position.
+- [ ] Cases the fixture does not reach: a maker that can pay its side of an opening fill but not its fee gets `InsufficientMakerBalance`; an account above the trader's cap that buys the other side and stays above it is refused; an opening fill above `maxFillShares` is refused.
 - [ ] A sale records its fee under the seller in `feesPaidBy`. The fixture has only the pool.
 - [ ] A sale reverts below `minCost`, above the shares held, at `closeAt`, in every state but `OPEN`, with an old epoch, and with a digest that was used or cancelled.
 - [ ] A maker without the role cannot buy; a seller without a role can sell.
