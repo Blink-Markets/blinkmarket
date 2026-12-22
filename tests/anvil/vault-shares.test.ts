@@ -56,9 +56,20 @@ test(
         "the winning position pays exactly one share",
       );
       const shares = await balance(vault, accounts.taker.address);
-      const owed = await stack.read<bigint>(vault, vaultAbi, "convertToAssets", [shares]);
-      await stack.write(accounts.taker, vault, vaultAbi, "redeem", [shares, accounts.taker.address, accounts.taker.address]);
+      // A minute passes first, so that a price read at any other time than the redeeming block's is off.
+      await stack.anvil.setNextTimestamp((await stack.anvil.publicClient.getBlock()).timestamp + 60n);
+      const redeemed = await stack.write(accounts.taker, vault, vaultAbi, "redeem", [shares, accounts.taker.address, accounts.taker.address]);
       assert.equal(await balance(vault, accounts.taker.address), 0n);
+      // The price rises each second: what the shares were worth on the state before that block, at its time.
+      const { timestamp } = await stack.anvil.publicClient.getBlock({ blockNumber: redeemed.blockNumber });
+      const owed = await stack.anvil.publicClient.readContract({
+        address: vault as Address,
+        abi: vaultAbi,
+        functionName: "convertToAssets",
+        args: [shares],
+        blockNumber: redeemed.blockNumber - 1n,
+        blockOverrides: { time: timestamp },
+      });
       const assets = await balance(asset, accounts.taker.address);
       assert.equal(assets, owed);
       assert.ok(assets > 900n * 10n ** 6n, "about a thousand of the asset");

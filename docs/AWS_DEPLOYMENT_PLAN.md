@@ -39,7 +39,7 @@ API / Worker / Indexer ──RPC──> Base Sepolia (84532)      Agent ──si
 | API subdomain on Cloudflare, e.g. `api.<domain>` | `WALLET_BINDING_ORIGIN`, `SPEC_PUBLIC_ORIGIN` (HTTPS required) | user |
 | Cloudflare access (dashboard, or an API token scoped to the zone) | DNS record, Origin CA certificate | user |
 | Base Sepolia RPC URLs, primary and backup | deploy, API signature checks, indexer, worker alerts | user |
-| Dedicated gas-only deployer wallet with Base Sepolia ETH | `pnpm contracts:deploy --broadcast` only | user |
+| Dedicated deployer wallet with Base Sepolia ETH and, for a new vault, 101 of Circle's testnet USDC | `pnpm contracts:deploy --broadcast` only | user |
 | Treasury address (a multisig such as a Safe, not the deployer) | `--treasury` of the contract deploy | user |
 | Alert webhook (optional) | worker `alert.deliver` | user |
 | `BLINK_DEPLOYMENT_ID` | all three services | produced by deploy + register |
@@ -86,14 +86,17 @@ API / Worker / Indexer ──RPC──> Base Sepolia (84532)      Agent ──si
    `aws ssm start-session` (step 4) the host also needs the Session Manager plugin.
 2. **Contracts on Base Sepolia** (not AWS; first broadcast of this tooling to a public network).
    Dry run without a key:
-   `DEPLOY_RPC_URL=<rpc> pnpm contracts:deploy -- --params base-sepolia --treasury <addr> --deployment-id <id> --deployer <addr> --out deployments/base-sepolia/<id>.manifest.json`.
+   `DEPLOY_RPC_URL=<rpc> pnpm contracts:deploy -- --params base-sepolia --treasury <addr> --deployment-id <id> --asset <usdc> --deployer <addr> --out deployments/base-sepolia/<id>.manifest.json`.
+   `<usdc>` is Circle's USDC on Base Sepolia (`CIRCLE_BASE_SEPOLIA_USDC` in
+   `packages/adapters/src/protocol-deployer.ts`), and the dry run already needs the deployer to hold the
+   101 of it that a new vault takes. To reuse a vault, pass `--shared-from <manifest>` instead.
    The user then adds `--broadcast` with `DEPLOYER_PRIVATE_KEY`. Check with `pnpm manifest:validate`
    and `pnpm manifest:verify`, then commit the manifest. The key never goes into a service env.
 
    Deployer and treasury are separate for every new generation. `pnpm contracts:deploy` refuses a shared
-   deployer and treasury unless `--allow-shared-treasury` is passed. The deployer is a dedicated gas-only
-   EOA: it holds only the gas for the deployment, is used only for the broadcast from an operator
-   machine, and is never mounted on any service host (including the EC2 host). The treasury is a
+   deployer and treasury unless `--allow-shared-treasury` is passed. The deployer is a dedicated
+   EOA: it holds only the gas and the asset the deployment needs, is used only for the broadcast from
+   an operator machine, and is never mounted on any service host (including the EC2 host). The treasury is a
    multisig (for example a Safe). `p2-alpha-1` shares one EOA for both, and its treasury is immutable
    in `BlinkRegistry` and `BlinkJurors`, so the separation starts with the next generation (see
    [Operations](OPERATIONS.md)).

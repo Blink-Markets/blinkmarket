@@ -6,8 +6,9 @@ P1 delivers the on-chain protocol that agents run on their own:
 - multi-maker RFQ with full collateral;
 - layered settlement;
 - credit;
-- juror stakes and governance;
-- a self-serve faucet.
+- juror stakes.
+
+P1 also delivered an on-chain governor and a self-serve faucet. `p2-alpha-1` has both; the next generation has neither (see [What differs on p2-alpha-1](#what-differs-on-p2-alpha-1)). The source holds the next generation's contracts, which are not deployed.
 
 Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
 
@@ -15,14 +16,13 @@ P2 adds the deployment tooling, the production parameters, the API, adapters and
 
 ## Contracts and deployment order
 
-Every constructor is restricted to Base Sepolia (84532). The shared contracts are deployed first:
-- `BlinkFaucet`, which internally creates the unmodified `BlinkTestUSD` and `BlinkToken`;
-- `FixedPriceSource`;
-- `BlinkGovernor`, which uses timestamp snapshots.
+Every constructor is restricted to Base Sepolia (84532). A new deployment sends seven transactions from one deployer, in nonce order:
+1. `BlinkAnchor`, the forecast-root anchor;
+2. the deployer's approval of the vault's predicted address, for the vault's seed and reserve;
+3. `MockYieldVault`, an ERC-4626 vault with 18-decimal shares over a 6-decimal asset. With the Base Sepolia preset the asset is Circle's testnet USDC; a local stack uses `MockUSDC`. The vault's shares are the collateral;
+4. the four contracts of the generation, in the table below.
 
-The faucet is the immutable minter of both test assets.
-
-For each generation, the four CREATE addresses of the same deployer are predicted first. The contracts are then deployed in nonce order:
+A later generation reuses the anchor and the vault, and then sends only the last four. Their CREATE addresses are predicted first:
 
 | Order | Contract | Responsibility |
 | --- | --- | --- |
@@ -34,8 +34,26 @@ For each generation, the four CREATE addresses of the same deployer are predicte
 Each constructor checks its own predicted address, and cross-contract permissions are fixed in the constructors.
 - There is no owner, admin, pause, initializer, bind or upgrade.
 - Settlement hooks may only be called by the resolution contract of the same generation.
-- Governance can only propose `adoptSuccessor`. After the proposal passes and the adoption delay elapses, it adopts the next generation's registry. Governance cannot change an old market's rules, results or custodied assets.
+- There is no on-chain governance, and nothing can change an old market's rules, results or custodied assets. A testnet deployment's manifest is to be signed by a 2-of-3 multisig of the maintainers instead (O-38 of the next-generation design spec; not built).
 - During an incident, the platform can stop API relaying, publish announcements and release a new generation. It cannot pause the on-chain contracts.
+
+## What differs on p2-alpha-1
+
+`p2-alpha-1` keeps running its own contracts. The hosted services, the SDK and the agents read both.
+
+| Subject | Next generation (this source) | `p2-alpha-1` |
+| --- | --- | --- |
+| Collateral | Shares of a vault, 18 decimals, so `UNIT` is 10^18 | bUSD, 6 decimals, `UNIT` is 1,000,000 |
+| Juror stake | The same vault shares | BlinkToken, 18 decimals |
+| What `BlinkJurors` holds | One token; one balance covers four sums (below) | BlinkToken for stakes and slashes, bUSD for rewards |
+| Security bound | Open payouts and attack cost are both in shares; no price enters | The stake is converted to bUSD at the constant price of `FixedPriceSource` |
+| Attack cost | Just over half of the level-0 quorum of the stake | Half of all the stake |
+| Shared contracts | `BlinkAnchor` and the vault | `BlinkAnchor`, the faucet, test bUSD, BlinkToken, `FixedPriceSource` and `BlinkGovernor` |
+| Where funds come from | The holder deposits the asset into the vault | The faucet |
+| Governance | None on chain | `BlinkGovernor` can only propose `adoptSuccessor` |
+| `registry.addresses()` | Seven words | Nine words, so nothing is imported from it (O-37) |
+
+The house contracts of `p2-alpha-1` are no longer in the source tree. Their ABIs are frozen (see [Development](DEVELOPMENT.md#protocol-abi-generations)). Rules that changed for other reasons, such as the duration bound, the keeper reward, the fee floor, the credited quorum and INVALID votes, are marked where they are described.
 
 ## Parameters and asset units
 
@@ -137,8 +155,9 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 
 ## Testnet scope
 
-- Each address can claim 1,000 bUSD and 1,000 BlinkToken from the faucet every 24 hours. Addresses can be created in bulk, so the faucet is not sybil-resistant asset issuance. BlinkToken will be replaced by a stablecoin.
-- `FixedPriceSource` is an immutable fixed test price. It has no real liquidity and is not a manipulation-resistant market quote.
+- The next generation has no faucet of its own. Its asset on Base Sepolia is Circle's testnet USDC, which [Circle's faucet](https://faucet.circle.com) gives out in small amounts. That makes stake and fees scarce, and it is still not sybil-resistant. `MockYieldVault` is a testnet stand-in whose price only rises; locally anyone can mint `MockUSDC`.
+- On `p2-alpha-1` each address can claim 1,000 bUSD and 1,000 BlinkToken from the faucet every 24 hours. Addresses can be created in bulk, so the faucet is not sybil-resistant asset issuance. BlinkToken will be replaced by a stablecoin.
+- `FixedPriceSource`, on `p2-alpha-1` only, is an immutable fixed test price. It has no real liquidity and is not a manipulation-resistant market quote.
 - The test tokens have no real value.
 - No external security audit or mainnet economic calibration has been done.
 
@@ -146,7 +165,7 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 
 - An ERC-1271 wallet's answer is read at fill time. A wallet can change its answer, so a signature that was valid earlier is not guaranteed to be valid at fill time.
 - Some assets may stay in `jurors.undistributedSlashed`, and there is no recovery policy for them (Task 7 minor #4). Tests confirm that the retained assets remain fully backed. The assets are:
-  - BlinkToken slashed from a reopened round before a timeout that found no decided round;
+  - juror stake slashed from a reopened round before a timeout that found no decided round;
   - the pool of a round in which nobody revealed the final option;
   - distribution rounding remainders.
   - The recovery rule for the next generation is decided but not built: these assets go to the treasury (OQ-30 and O-36 of the next-generation design spec); it also covers the pool slashes that #31's review found stuck. #78 fixed the slashes settled after a decided timeout (they now go to the treasury); the slashes of an undecided restarted round that were settled before the timeout still go to pool[0] and stay in `undistributedSlashed`.
@@ -172,7 +191,8 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 - When a creation challenge is upheld, the held creator bond goes to the original challenger under R9. Challenger-side appellants do not share that creator bond (minor #1).
 - Conflict checks compare addresses only (issue 64, item 9; accepted). The creator, proposer, challenger, appellants and holders of a position cannot vote, but nothing links a second address of the same person to them, so the check stops honest mistakes and not a determined juror with several identities. The defence is stake economics: the attack cost bound and the credit-gated quorum above, not an identity check. That bounds how much stake an attacker must hold, not how much the attacker loses: a second address that votes with the winning side is not slashed. Research on a stronger defence is in issue 91.
 - The conflict check uses current positions. In this version positions cannot be transferred, cannot be redeemed before FINAL, and cannot be filled further during a dispute, so transfer or early redemption cannot evade it (minor #6). Adding position transfers in the future requires a new review.
-- `previousRegistry` is trusted as the contract named at deployment. Deployers should use the generation adopted by governance and check the address. The deployer refuses, before it sends anything, a registry whose `addresses()` is not this release's seven words. p2-alpha-1 answers nine, so nothing can be imported from it (O-37). The credit import itself does not check the governance vote.
+- A juror's stake is in vault shares, so its principal can lose value with the vault (accepted in O-32). `MockYieldVault` never falls, so the testnet does not show it.
+- `previousRegistry` is trusted as the contract named at deployment. Nothing on chain picks it, so deployers must check the address. The deployer refuses, before it sends anything, a registry whose `addresses()` is not this release's seven words. p2-alpha-1 answers nine, so nothing can be imported from it (O-37).
 - Reward notifications at zero juror stake, and stream time that passes at zero stake, go to the treasury (R21); they are not gifted to the next staker. The seven-day stream still has integer rounding.
 - A reward notified while a stream is running keeps that stream's end and raises its rate to carry the unstreamed remainder and the new amount; only when less than one day is left does the end move out to one day from now, and a full seven-day stream starts when none is running (O-27). Small top-ups therefore cannot keep pushing the payout back. The live p2-alpha-1 generation restarts the seven days on every notification.
 - One role stake backs any number of open obligations of its holder; it is not reserved per market, proposal or challenge (BM-10, O-29). This is accepted: each obligation carries its own bond (creation, proposer, challenge, appeal) sized on that obligation, so the bond covers the obligation's risk, and the role stake is a Sybil cost for holding the role, not a per-obligation guarantee. The role cannot be withdrawn while any obligation is open.
@@ -185,11 +205,11 @@ Which tests are integration evidence:
 - Other unit tests contain stubs, such as `StubReporter` in `Registry` and `DisputeMarkets` with a settable finalized count in `ResolutionDispute`. They should not be treated as cross-market integration evidence.
 
 The lifecycle covers:
-- normal fills by two makers with a full faucet reconciliation;
+- normal fills by two makers with a reconciliation of every share;
 - a dispute with appeals;
 - an upheld creation challenge;
 - a hard-deadline INVALID;
-- governance adopting a real second generation with a non-zero credit import;
+- a second generation that imports a non-zero credit;
 - the creator's FINAL accounting after a creation dispute times out or is dismissed.
 
 `ProtocolFinalReviewTest` additionally verifies:
@@ -197,7 +217,7 @@ The lifecycle covers:
 - a low-priced losing position cannot get the INVALID half payout;
 - a late settlement does not extend the appeal window;
 - an appeal that cannot complete is rejected;
-- per-vote platform-token, stake and lock accounting after an overturn;
+- per-vote reward, stake and lock accounting after an overturn;
 - the fixed-threshold and current-credit boundary when a real third market finalizes during an appeal's commit period.
 
 `ProtocolInvariantTest` uses an independent ghost ledger.
@@ -211,7 +231,7 @@ The adversarial tests cover:
 - the net profit bound, in the collateral, of a 51% stake attack;
 - the Task 7 minors #1–#7 listed above.
 
-The ABI test scans privileged function names per R6. The existing Governor tests already reject proposals that change its own settings, such as `setVotingDelay`.
+The ABI test scans privileged function names per R6.
 
 ```sh
 pnpm test:contracts
@@ -372,7 +392,7 @@ The ruling numbers and minor numbers cited in this document come from the decisi
 | ID | Decision |
 | --- | --- |
 | §5.1 wallet neutrality (2026-10-24) | A maker may be an EOA or an ERC-1271 contract wallet. `fillQuote` accepts or rejects based on the signature check at fill time. EOA rules and digest replay protection are unchanged |
-| R6 | The privileged function-name scan uses `/owner\|admin\|pause\|initiali[sz]e\|upgrade\|^bind/i` plus the case-sensitive `/^set[A-Z]/`. It excludes the markets hooks `setProposed`/`setDisputed`, and it does not scan `allow` (ERC20 allowance). The Governor's own tests prove it can only propose `adoptSuccessor` |
+| R6 | The privileged function-name scan uses `/owner\|admin\|pause\|initiali[sz]e\|upgrade\|^bind/i` plus the case-sensitive `/^set[A-Z]/`. It excludes the markets hooks `setProposed`/`setDisputed`, and it does not scan `allow` (ERC20 allowance). `p2-alpha-1`'s governor could only propose `adoptSuccessor` |
 | R9 | `resolveCreation(id, upheld, challenger, keeper)`; when a creation challenge is upheld, the held creator bond goes to the original challenger. When it is rejected, the schedule shifts by the trading time lost, or the market is cancelled and the bond returned if the shift would pass `maxMarketDuration` (issue #61) |
 | R17 | The global security bound is checked only in `createMarket` and `requestUnstake`; a slash cannot be refused and may cross the bound temporarily |
 | R21 | Rewards and stream time at zero juror stake go to the treasury |
@@ -382,7 +402,7 @@ The ruling numbers and minor numbers cited in this document come from the decisi
 | R35 | Voting weight is the smaller of the snapshot stake and the stake currently slashable |
 | R38 | Ties and missing quorums reopen the same level; the tie rule is unchanged |
 | R39 | Market creation reserves the full arbitration time; `appealEnd` is fixed at `revealEnd + appealSeconds`; an appeal that cannot complete, and be settled, before `hardDeadline` is rejected (`now + commitSeconds + revealSeconds + appealSeconds < hardDeadline`) |
-| R40 | Platform-token rewards and penalties are judged by the dispute's final outcome (replacing R29's original per-round judgment) |
+| R40 | Juror-stake rewards and penalties are judged by the dispute's final outcome (replacing R29's original per-round judgment) |
 | R41 | Each round fixes its credit threshold at its start |
 | R42 | At `hardDeadline` a dispute with a decided round finalizes on the latest decided choice, and an open appeal does not undo it; only the bond of an appeal whose round reopened without a decision is returned. A dispute with no decided round ends INVALID: `finalizeTimeout` returns every bond, of both sides and of every appellant. `settleVote` judges no round that got no decision (the whole dispute, or an appeal level above the decided one): it slashes only a vote that was never revealed, at `nonRevealSlashBps`, and sends the stake to the treasury. `TimeoutFinalized.forfeitedBonds` is always 0. A commit whose round ends its reveal phase after `hardDeadline` is refused |
 | R43 | A round with a credit threshold admits only the jurors whose credit at its snapshot met the threshold, exactly, from the checkpointed credit record, and takes its quorum on the stake the eligibility bits count, floored at the level-0 quorum of all the stake. `BlinkRegistry` pushes `syncEligibility` on a JUROR credit change; the bits' decay (the base can overcount) is applied by a permissionless sync, and admission needs none (next generation) |

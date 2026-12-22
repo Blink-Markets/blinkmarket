@@ -1,6 +1,7 @@
 import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge, hasHouseContracts } from "@blink/client";
 import type { Hex } from "viem";
 import type { AgentContext, RoleName } from "./env.ts";
+import { failureCode } from "./events.ts";
 
 /** The registry role each role name joins. A keeper holds no role: finalizing is permissionless. */
 export const ROLE_ID: Record<RoleName, number | null> = {
@@ -190,7 +191,7 @@ async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<b
  * except the trader (which joins TAKER when it first trades), and stake a juror (see `stakeJuror`). On a vault
  * deployment the agent needs only what it has not yet spent, and nothing is sent when it cannot pay for all of
  * it; then any asset it still holds is deposited (see `depositHeld`). A juror that already has stake goes on
- * whatever it cannot pay: an open vote must still be revealed.
+ * whatever it cannot pay or deposit: an open vote must still be revealed.
  */
 export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const { generation, params } = ctx.deployment;
@@ -220,11 +221,16 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
       const needed = staked === 0n ? owed + topUp : owed;
       if (needed > 0n) await ensureShares(ctx, needed);
     } catch (error) {
-      if (!(error instanceof InsufficientFunds) || staked === 0n) throw error;
-      ctx.log("juror_top_up_skipped", { staked: staked.toString() });
+      if (staked === 0n) throw error;
+      skipTopUp(ctx, staked, error);
       short = true;
     }
-    await depositHeld(ctx);
+    try {
+      await depositHeld(ctx);
+    } catch (error) {
+      if (staked === 0n) throw error;
+      ctx.log("deposit_failed", { code: failureCode(error) });
+    }
     if (short) return;
   }
   if (!registered) {
@@ -270,6 +276,12 @@ export async function onboard(ctx: AgentContext): Promise<void> {
   await issueApiKey(ctx);
 }
 
+/** A juror with stake that could not pay for more. Anything but a lack of funds also names its code. */
+function skipTopUp(ctx: AgentContext, staked: bigint, error: unknown) {
+  const code = error instanceof InsufficientFunds ? {} : { code: failureCode(error) };
+  ctx.log("juror_top_up_skipped", { staked: staked.toString(), ...code });
+}
+
 /**
  * Stakes a juror. On a vault deployment the stake is in the vault's shares: the agent tops what it has staked,
  * pending unstake included, up to `ctx.jurorStake` and never above it; one that already has stake and cannot
@@ -298,8 +310,8 @@ async function stakeJuror(ctx: AgentContext) {
     try {
       await ensureShares(ctx, amount);
     } catch (error) {
-      if (!(error instanceof InsufficientFunds) || staked === 0n) throw error;
-      ctx.log("juror_top_up_skipped", { staked: staked.toString() });
+      if (staked === 0n) throw error;
+      skipTopUp(ctx, staked, error);
       return;
     }
   }

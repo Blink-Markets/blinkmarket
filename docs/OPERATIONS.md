@@ -37,7 +37,7 @@ No platform process holds a market role or a role key.
 
 A deployment uses one address to deploy and a different address as the treasury. `pnpm contracts:deploy` refuses a shared deployer and treasury unless `--allow-shared-treasury` is passed explicitly, and that flag is the only override (see [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md#deploy-tooling)).
 
-- **Deployer.** For each new generation, use a dedicated gas-only EOA for `--deployer`. It holds only the gas the deployment needs, is retired after the broadcast, and is never mounted on any service host.
+- **Deployer.** For each new generation, use a dedicated EOA for `--deployer`. It holds only what the deployment needs: gas, and for a new vault 101 units of its asset, which the vault takes as seed and reserve (`--shared-from` reuses a vault and needs gas only). It is retired after the broadcast and is never mounted on any service host.
 - **Treasury.** For `--treasury`, use a separate multisig (for example a Safe), so that no single key's compromise or loss controls the treasury.
 - **`p2-alpha-1` today.** On Base Sepolia, this generation uses one EOA as both deployer and treasury. The treasury is immutable in `BlinkRegistry` and `BlinkJurors` (set in the constructor, with no setter), and `BlinkMarkets` reads it from the registry. Separating the two therefore takes effect with the next generation; it cannot be changed on `p2-alpha-1`.
 

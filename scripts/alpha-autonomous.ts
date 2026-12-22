@@ -80,6 +80,20 @@ export async function waitFor<T>(what: string, until: number, read: () => Promis
   }
 }
 
+// BlinkJurors holds one token for four sums, and its balance alone says nothing: it must cover them all.
+const JUROR_SUMS = ["totalStaked", "totalPending", "undistributedSlashed", "rewardsOwed"] as const;
+type JurorRead = (typeof JUROR_SUMS)[number] | "balance";
+
+export async function assertJurorsCovered(read: (what: JurorRead) => Promise<bigint>): Promise<Record<JurorRead, bigint>> {
+  const names = [...JUROR_SUMS, "balance"] as const;
+  const values = await Promise.all(names.map(read));
+  const found = Object.fromEntries(names.map((name, i) => [name, values[i]!])) as Record<JurorRead, bigint>;
+  assert.ok(found.totalStaked > 0n, "no juror stake in the juror contract");
+  const owed = JUROR_SUMS.reduce((sum, name) => sum + found[name], 0n);
+  assert.ok(found.balance >= owed, `the juror contract holds ${found.balance}, its four sums are ${owed}`);
+  return found;
+}
+
 async function startActors(world: World, worldPath: string, apiUrl: string, rpcUrl: string, stateDir: string, actors: Actor[]): Promise<void> {
   const roster = Object.entries(world.agents);
   // Juror stake must precede creation-dispute snapshots.
@@ -144,6 +158,7 @@ async function main() {
   let agentExited: Actor | undefined;
   let failure: unknown;
   let r6: Record<string, any> = {};
+  let jurorSums: Record<string, string> | undefined;
   let scenarioDeadlines = {} as Record<typeof scenarios[number], number>;
   const abort = new AbortController();
   activeSignal = abort.signal;
@@ -378,6 +393,16 @@ async function main() {
       const apiRole = (role === "trader" ? "TAKER" : role.toUpperCase()) as keyof typeof account.roles;
       assert.equal(BigInt(account.roles[apiRole].credit), BigInt(chainCredit), `${actor.name}/${role} credit`);
     }
+    // All five reads at one block: the agents are still running.
+    const at = await platform.anvil.publicClient.getBlockNumber();
+    const jurors = deployment.generation.jurors as Address;
+    const covered = await assertJurorsCovered((what) => {
+      const call = what === "balance"
+        ? { address: collateral.address as Address, abi: erc20Abi, functionName: "balanceOf", args: [jurors] }
+        : { address: jurors, abi: protocolAbi.jurors, functionName: what };
+      return platform!.anvil.publicClient.readContract({ ...call, blockNumber: at } as never) as Promise<bigint>;
+    });
+    jurorSums = Object.fromEntries(Object.entries(covered).map(([name, value]) => [name, String(value)]));
     const platformProcesses = (platform as any).processes as Record<string, { env: NodeJS.ProcessEnv }> | undefined;
     if (platformProcesses) for (const service of Object.values(platformProcesses)) {
       assertNoRoleKeys(service.env);
@@ -412,7 +437,7 @@ async function main() {
     try { await platform?.stop(); }
     catch (error) { failure ??= error; }
   }
-  const result = { backend: config.backend, startedAt: new Date(started).toISOString(), durationSeconds: Math.round((Date.now() - started) / 1000), roster, expectedMinimumWalletChallenges: roster.length, apiPublicReadLimit: readLimit, slashedRoleDutyNote: world.notes, scenarioDeadlinesSeconds: scenarioDeadlines, r6, scenarios: report, lastIndexedStates: lastStates, result: failure ? "fail" : "pass", error: failure instanceof Error ? failure.message : undefined };
+  const result = { backend: config.backend, startedAt: new Date(started).toISOString(), durationSeconds: Math.round((Date.now() - started) / 1000), roster, expectedMinimumWalletChallenges: roster.length, apiPublicReadLimit: readLimit, slashedRoleDutyNote: world.notes, jurorSums, scenarioDeadlinesSeconds: scenarioDeadlines, r6, scenarios: report, lastIndexedStates: lastStates, result: failure ? "fail" : "pass", error: failure instanceof Error ? failure.message : undefined };
   await writeFile(join(output, "report.json"), JSON.stringify(result, null, 2) + "\n");
   if (failure) {
     const logs = actors.map((actor) => `${actor.name}:\n${actor.tail.join("\n")}`).join("\n");
