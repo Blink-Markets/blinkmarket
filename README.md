@@ -135,7 +135,7 @@ packages/
   runtime/     shared HTTP startup, health, error handling and the platform-key guard
   client/      Private typed SDK, quote verification and same-key retries
 examples/      Independent reference agents and optional LLM demo
-contracts/     Protocol contracts (src/protocol), BlinkTestUSD, Foundry tests, generated ABI and bytecode
+contracts/     Protocol contracts (src/protocol), the local test asset MockUSDC, Foundry tests, generated ABI and bytecode
 infra/         local PostgreSQL (Docker Compose) and the API, worker and indexer container templates
 deployments/   release manifest template and the recorded p2-alpha-1 manifest
 fixtures/      REPLAY fixtures

@@ -4,8 +4,8 @@ import type { AgentContext } from "../examples/agents/src/lib/env.ts";
 import { joinOnChain } from "../examples/agents/src/lib/session.ts";
 import { ensureFunds } from "../examples/agents/src/roles/trader.ts";
 
-// A chain that holds only what the funding steps touch: balances of the asset and of the shares, the
-// faucet's claim, approvals and the vault's deposit. Every call the agent makes is recorded.
+// A chain that holds only what the funding steps touch: balances of the asset and of the shares,
+// approvals, the vault's deposit and, on p2-alpha-1, the faucet's claim. Every call is recorded.
 const ASSET = "0x" + "dd".repeat(20);
 const VAULT = "0x" + "ee".repeat(20);
 const FAUCET = "0x" + "ff".repeat(20);
@@ -18,7 +18,8 @@ const CLAIM = 1_000n * 10n ** 6n;
 
 const params = { registrationFee: "500000000000000000", minRoleStake: "5000000000000000000", feeBps: 100 };
 const legacyParams = { registrationFee: "10000000", minRoleStake: "100000000", feeBps: 100 };
-const shared = { busd: ASSET, faucet: FAUCET, token: TOKEN };
+const houseShared = { busd: ASSET, faucet: FAUCET, token: TOKEN };
+const vaultShared = { anchor: "0x" + "99".repeat(20) };
 const vaultCollateral = { vault: VAULT, asset: ASSET, decimals: 18, rateWad: "0" };
 
 /** `cents` is what one share is worth in cents of the asset: 100 is a price of exactly 1, 105 is 1.05. */
@@ -28,12 +29,12 @@ type Setup = {
   registered?: boolean;
   held?: boolean;
   cents?: bigint;
-  vaultOnly?: boolean;
   /** What the juror already has staked or waiting to leave. */
   staked?: bigint;
   platformTokens?: bigint;
 };
 
+// "shares" is a vault deployment, "busd" is p2-alpha-1.
 function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string[] = []) {
   const balances = new Map<string, bigint>();
   const token = kind === "shares" ? VAULT : ASSET;
@@ -48,6 +49,7 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
   };
   const calls: { to: string; fn: string; args: readonly unknown[] }[] = [];
   const events: string[] = [];
+  const logged: Record<string, unknown> = {};
   const cents = setup.cents ?? 100n;
   const scale = 100n * 1_000_000_000_000n; // a price of 1: one share (18 decimals) is worth one bUSD (6)
   const publicClient = {
@@ -80,9 +82,13 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
       return "0x" + "01".repeat(32);
     },
   };
-  const log = Object.assign((event: string) => void events.push(event), { redact: () => undefined });
+  const record = (event: string, fields?: unknown) => {
+    events.push(event);
+    logged[event] = fields;
+  };
+  const log = Object.assign(record, { redact: () => undefined });
   const deployment = {
-    shared: setup.vaultOnly ? { anchor: "0x" + "99".repeat(20) } : shared,
+    shared: kind === "shares" ? vaultShared : houseShared,
     generation: { registry: REGISTRY, markets: MARKETS, jurors: JURORS },
     params: kind === "shares" ? params : legacyParams,
     ...(kind === "shares" ? { collateral: vaultCollateral } : {}),
@@ -96,7 +102,7 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
     walletClient,
     log,
   } as unknown as AgentContext;
-  return { ctx, calls, events, balances, token };
+  return { ctx, calls, events, logged, balances, token };
 }
 
 const names = (calls: { fn: string }[]) => calls.map((c) => c.fn);
@@ -112,23 +118,18 @@ test("ensureFunds counts the worst fill in shares: 10 outcome shares and the fee
   assert.equal(short.events.includes("faucet_claimed"), false);
 });
 
-test("ensureFunds claims exactly when the asset is below previewMint of what is missing, at a share price above 1", async () => {
-  // One share is worth 1.05 bUSD. The agent holds 1 share and needs 10.1, so 9.1 shares are missing: 9.555 bUSD, rounded up.
+test("ensureFunds deposits exactly when the asset reaches previewMint of what is missing, at a share price above 1", async () => {
+  // One share is worth 1.05. The agent holds 1 share and needs 10.1, so 9.1 shares are missing: 9.555, rounded up.
   const held = 10n ** 18n;
   const cost = 9_555_000n;
   const atCost = fakeAgent("shares", { shares: held, assets: cost, cents: 105n });
   await ensureFunds(atCost.ctx, "10");
   assert.deepEqual(names(atCost.calls), ["approve", "deposit"], "exactly previewMint is enough");
-  assert.equal(atCost.events.includes("faucet_claimed"), false);
   const below = fakeAgent("shares", { shares: held, assets: cost - 1n, cents: 105n });
-  await ensureFunds(below.ctx, "10");
-  assert.deepEqual(names(below.calls), ["claim", "approve", "deposit"], "one base unit below previewMint claims");
-  // The claim is deposited whole: the shares it buys cover what was missing.
-  assert.ok(below.balances.get(VAULT)! >= 101n * 10n ** 17n);
-  // A 1:1 comparison would count 9.1 bUSD and let this agent skip the claim.
-  const between = fakeAgent("shares", { shares: held, assets: 9_300_000n, cents: 105n });
-  await ensureFunds(between.ctx, "10");
-  assert.equal(names(between.calls)[0], "claim");
+  await assert.rejects(ensureFunds(below.ctx, "10"), /INSUFFICIENT_FUNDS/);
+  assert.deepEqual(below.calls, [], "nothing is sent");
+  // The one base unit that is short, and 0.1% of the cost on top, so that the amount outlives a rising price.
+  assert.deepEqual(below.logged["insufficient_funds"], { lacking: "9556", asset: ASSET, address: OWNER });
 });
 
 test("ensureFunds on a 6-decimal deployment claims once the balance is below 10.1 bUSD", async () => {
@@ -150,15 +151,18 @@ test("an agent that holds the asset but no shares deposits it all and does not c
   assert.equal(agent.balances.get(VAULT), 50n * 10n ** 18n);
 });
 
-test("an agent with neither the asset nor shares claims first, then deposits the whole claim", async () => {
-  const agent = fakeAgent("shares", {});
-  await ensureFunds(agent.ctx, "10");
-  assert.deepEqual(names(agent.calls), ["claim", "approve", "deposit"]);
-  assert.deepEqual(agent.calls[2]!.args, [CLAIM, OWNER]);
-  assert.equal(agent.calls[0]!.to, FAUCET);
+test("an agent without shares or asset stops with INSUFFICIENT_FUNDS and sends nothing", async () => {
+  const agent = fakeAgent("shares", {}, ["maker"]);
+  await assert.rejects(joinOnChain(agent.ctx), /INSUFFICIENT_FUNDS/);
+  assert.deepEqual(agent.calls, []);
+  // The fee and the maker's stake, 5.5 shares at a price of 1, and the margin of 0.1%.
+  assert.deepEqual(agent.logged["insufficient_funds"], { lacking: "5505500", asset: ASSET, address: OWNER });
+  const trader = fakeAgent("shares", {});
+  await assert.rejects(ensureFunds(trader.ctx, "10"), /INSUFFICIENT_FUNDS/);
+  assert.deepEqual(trader.calls, []);
 });
 
-test("an agent with enough shares neither claims nor deposits", async () => {
+test("an agent with enough shares deposits nothing", async () => {
   const agent = fakeAgent("shares", { shares: 20n * 10n ** 18n, assets: 5n * 10n ** 6n });
   await ensureFunds(agent.ctx, "10");
   assert.deepEqual(agent.calls, []);
@@ -180,10 +184,10 @@ test("onboarding approves the registration fee and each role stake in shares, to
   assert.deepEqual(names(agent.calls), ["approve", "register", "approve", "joinRole", "approve", "stake"]);
 });
 
-test("onboarding turns the claim into shares before it approves, and approves the 6-decimal amounts on p2-alpha-1", async () => {
-  const fresh = fakeAgent("shares", {}, ["maker"]);
+test("onboarding deposits its asset before it approves, and on p2-alpha-1 it claims and approves 6-decimal amounts", async () => {
+  const fresh = fakeAgent("shares", { assets: CLAIM }, ["maker"]);
   await joinOnChain(fresh.ctx);
-  assert.deepEqual(names(fresh.calls).slice(0, 3), ["claim", "approve", "deposit"]);
+  assert.deepEqual(names(fresh.calls).slice(0, 2), ["approve", "deposit"]);
   assert.equal(fresh.balances.get(VAULT), CLAIM * 10n ** 12n - BigInt(params.registrationFee) - BigInt(params.minRoleStake));
   const legacy = fakeAgent("busd", { assets: 0n }, ["maker"]);
   await joinOnChain(legacy.ctx);
@@ -195,15 +199,7 @@ test("onboarding turns the claim into shares before it approves, and approves th
     ],
   );
   assert.equal(names(legacy.calls)[0], "claim");
-});
-
-test("on a vault deployment an agent deposits its asset and never calls a faucet", async () => {
-  const funded = fakeAgent("shares", { vaultOnly: true, assets: 50n * 10n ** 6n });
-  await ensureFunds(funded.ctx, "10");
-  assert.deepEqual(names(funded.calls), ["approve", "deposit"]);
-  const short = fakeAgent("shares", { vaultOnly: true, assets: 0n });
-  await assert.rejects(ensureFunds(short.ctx, "10"), /NO_FAUCET/);
-  assert.deepEqual(short.calls, [], "nothing is sent");
+  assert.equal(legacy.calls[0]!.to, FAUCET);
 });
 
 const SHARE = 10n ** 18n;
@@ -213,22 +209,17 @@ const stakeCalls = (amount: bigint) => [
 ];
 const joined = { registered: true, held: true } as const;
 
-test("with a collateral in the manifest a juror stakes BLINK_JUROR_STAKE shares and no platform token", async () => {
-  // The manifest has both a vault and a platform token.
+test("on a vault deployment a juror stakes BLINK_JUROR_STAKE shares and no platform token", async () => {
   const juror = fakeAgent("shares", { ...joined, shares: 100n * SHARE, platformTokens: 1_000n * SHARE }, ["juror"]);
   await joinOnChain(juror.ctx);
   assert.deepEqual(juror.calls, stakeCalls(10n * SHARE));
   assert.equal(juror.balances.get(TOKEN), 1_000n * SHARE);
-  // A deployment without the house contracts has no platform token at all.
-  const vaultOnly = fakeAgent("shares", { ...joined, vaultOnly: true, shares: 100n * SHARE }, ["juror"]);
-  await joinOnChain(vaultOnly.ctx);
-  assert.deepEqual(vaultOnly.calls, stakeCalls(10n * SHARE));
 });
 
 test("an agent that is juror and trader stakes the set amount and keeps the rest to trade with", async () => {
-  const agent = fakeAgent("shares", {}, ["juror", "trader"]);
+  const agent = fakeAgent("shares", { assets: CLAIM }, ["juror", "trader"]);
   await joinOnChain(agent.ctx);
-  assert.deepEqual(names(agent.calls), ["claim", "approve", "deposit", "approve", "register", "approve", "stake"]);
+  assert.deepEqual(names(agent.calls), ["approve", "deposit", "approve", "register", "approve", "stake"]);
   assert.equal(agent.balances.get(VAULT), CLAIM * 10n ** 12n - SHARE / 2n - 10n * SHARE);
   const before = agent.calls.length;
   await ensureFunds(agent.ctx, "10");
@@ -246,19 +237,90 @@ test("after a restart a juror tops its stake up to BLINK_JUROR_STAKE and never a
   }
 });
 
-test("a juror that is short of its stake after the fee and the role stakes claims again", async () => {
-  // Enough for the fee and two roles, not for the stake on top: 16 - 0.5 - 10 = 5.5.
-  const agent = fakeAgent("shares", { shares: 16n * SHARE }, ["maker", "proposer", "juror"]);
+test("a new agent deposits for the fee, every role and the juror stake before it joins", async () => {
+  // 16 shares cover the fee and both roles but not the stake on top: 16 - 0.5 - 10 = 5.5.
+  const roles = ["maker", "proposer", "juror"];
+  const agent = fakeAgent("shares", { shares: 16n * SHARE, assets: 50n * 10n ** 6n }, roles);
   await joinOnChain(agent.ctx);
-  assert.deepEqual(names(agent.calls).slice(-5), ["claim", "approve", "deposit", "approve", "stake"]);
-  assert.deepEqual(agent.calls.at(-1)!.args, [10n * SHARE]);
+  assert.deepEqual(names(agent.calls).slice(0, 4), ["approve", "deposit", "approve", "register"]);
+  assert.deepEqual(agent.calls.at(-1), { to: JURORS, fn: "stake", args: [10n * SHARE] });
+  const short = fakeAgent("shares", { shares: 16n * SHARE }, roles);
+  await assert.rejects(joinOnChain(short.ctx), /INSUFFICIENT_FUNDS/);
+  assert.deepEqual(short.calls, [], "it does not register with money that is not enough to start");
 });
 
-test("on p2-alpha-1 a juror stakes its whole platform-token balance", async () => {
+test("an onboarded agent that restarts with nothing left needs nothing and goes on", async () => {
+  for (const roles of [["maker", "proposer"], ["forecaster"], ["keeper"]]) {
+    const agent = fakeAgent("shares", joined, roles);
+    await joinOnChain(agent.ctx);
+    assert.deepEqual(agent.calls, [], roles.join());
+  }
+  const juror = fakeAgent("shares", { ...joined, staked: 10n * SHARE }, ["juror"]);
+  await joinOnChain(juror.ctx);
+  assert.deepEqual(juror.calls, []);
+});
+
+test("onboarding counts the stake of the trader role, which the agent joins only when it first trades", async () => {
+  // 6 shares pay the fee and the maker's stake, not the trader's on top: 4.5 are missing, and the margin.
+  const agent = fakeAgent("shares", { shares: 6n * SHARE }, ["maker", "trader"]);
+  await assert.rejects(joinOnChain(agent.ctx), /INSUFFICIENT_FUNDS/);
+  assert.deepEqual(agent.calls, []);
+  assert.deepEqual(agent.logged["insufficient_funds"], { lacking: "4504500", asset: ASSET, address: OWNER });
+});
+
+const refill = 100n * 10n ** 6n;
+const refillCalls = (assets: bigint) => [
+  { to: ASSET, fn: "approve", args: [VAULT, assets] },
+  { to: VAULT, fn: "deposit", args: [assets, OWNER] },
+];
+
+test("an onboarded agent that restarts deposits the asset it holds, whatever its roles pay for", async () => {
+  // The maker's working balance and the bonds of the creator, proposer and challenger are paid in shares.
+  for (const role of ["maker", "creator", "proposer", "challenger"]) {
+    const agent = fakeAgent("shares", { ...joined, shares: SHARE / 2n, assets: refill }, [role]);
+    await joinOnChain(agent.ctx);
+    assert.deepEqual(agent.calls, refillCalls(refill), role);
+  }
+});
+
+test("a juror that restarts deposits the asset it holds, also when that does not cover the top-up", async () => {
+  const slashed = fakeAgent("shares", { ...joined, staked: 4n * SHARE, assets: 2n * 10n ** 6n }, ["juror"]);
+  await joinOnChain(slashed.ctx);
+  assert.deepEqual(slashed.calls, refillCalls(2n * 10n ** 6n));
+  assert.ok(slashed.events.includes("juror_top_up_skipped"));
+  // Nor the stake of a role not yet joined.
+  const trader = fakeAgent("shares", { registered: true, staked: 4n * SHARE, assets: 2n * 10n ** 6n }, ["juror", "trader"]);
+  await joinOnChain(trader.ctx);
+  assert.deepEqual(trader.calls, refillCalls(2n * 10n ** 6n));
+  assert.ok(trader.events.includes("juror_top_up_skipped"));
+});
+
+test("a juror with stake that cannot fund a top-up logs it and goes on", async () => {
+  const slashed = fakeAgent("shares", { ...joined, staked: 4n * SHARE }, ["juror"]);
+  await joinOnChain(slashed.ctx);
+  assert.deepEqual(slashed.calls, []);
+  assert.deepEqual(slashed.logged["juror_top_up_skipped"], { staked: (4n * SHARE).toString() });
+  // The same for a role it has not joined yet: an open vote must still be revealed.
+  const trader = fakeAgent("shares", { registered: true, staked: 4n * SHARE }, ["juror", "trader"]);
+  await joinOnChain(trader.ctx);
+  assert.deepEqual(trader.calls, []);
+  assert.ok(trader.events.includes("juror_top_up_skipped"));
+});
+
+test("a juror without stake and without funds stops with INSUFFICIENT_FUNDS", async () => {
+  const agent = fakeAgent("shares", joined, ["juror"]);
+  await assert.rejects(joinOnChain(agent.ctx), /INSUFFICIENT_FUNDS/);
+  assert.deepEqual(agent.calls, []);
+});
+
+test("on p2-alpha-1 an agent still claims, and a juror stakes its whole platform-token balance", async () => {
   const juror = fakeAgent("busd", { ...joined, assets: 500_000_000n, platformTokens: 1_000n * SHARE }, ["juror"]);
   await joinOnChain(juror.ctx);
   assert.deepEqual(juror.calls, [
     { to: TOKEN, fn: "approve", args: [JURORS, 1_000n * SHARE] },
     { to: JURORS, fn: "stake", args: [1_000n * SHARE] },
   ]);
+  const fresh = fakeAgent("busd", { platformTokens: 1_000n * SHARE }, ["juror"]);
+  await joinOnChain(fresh.ctx);
+  assert.deepEqual(names(fresh.calls), ["claim", "approve", "register", "approve", "stake"]);
 });

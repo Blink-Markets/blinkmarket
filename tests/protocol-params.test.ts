@@ -4,8 +4,6 @@ import { readFileSync } from "node:fs";
 import {
   creditUnitOf,
   ProtocolParams,
-  TEST_TOKEN_PRICE_MICROS,
-  governorDefaults,
   presets,
 } from "../packages/schemas/src/index.ts";
 
@@ -171,18 +169,6 @@ test("ProtocolParams rejects an invalid preset", () => {
   );
 });
 
-test("governor defaults and test token price are fixed", () => {
-  assert.deepEqual(governorDefaults, {
-    votingDelay: 86_400,
-    votingPeriod: 259_200,
-    proposalThreshold: "10000000000000000000",
-    quorumFraction: 4,
-    adoptionDelay: 172_800,
-  });
-  // One whole platform token is worth one unit of an 18-decimal collateral (a decimal string: it exceeds 2^53).
-  assert.equal(TEST_TOKEN_PRICE_MICROS, "1000000000000000000");
-});
-
 test("the five amounts of the next generation are in vault shares in both presets", () => {
   for (const [name, preset] of Object.entries(presets)) {
     assert.equal(preset.registrationFee, "500000000000000000", name + " registrationFee is 0.5 share");
@@ -223,12 +209,14 @@ test("maxMarketDuration is 30, 60 and 90 days and a new deployment cannot omit i
   assert.doesNotThrow(() => ProtocolParams.parse(legacy));
   const deployer = `0x${"11".repeat(20)}` as const;
   const treasury = `0x${"22".repeat(20)}` as const;
+  // Circle's Base Sepolia USDC, the only asset the baseSepolia parameters accept.
+  const asset = "0x036CbD53842c5426634e7929541eC2318f3dCF7e" as const;
   assert.throws(
-    () => planProtocolDeployment({ deployer, nonce: 0, params: legacy, treasury }),
+    () => planProtocolDeployment({ deployer, nonce: 0, params: legacy, treasury, asset }),
     /INVALID_PARAMS: maxMarketDuration/,
   );
   assert.doesNotThrow(() =>
-    planProtocolDeployment({ deployer, nonce: 0, params: presets.baseSepolia, treasury }),
+    planProtocolDeployment({ deployer, nonce: 0, params: presets.baseSepolia, treasury, asset }),
   );
 });
 

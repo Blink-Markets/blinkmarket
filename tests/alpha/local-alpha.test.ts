@@ -171,7 +171,7 @@ async function scenario(alpha: LocalAlpha) {
   const forecasterA = accounts.taker2;
   const forecasterB = taker; // the taker also forecasts, with a second role
 
-  // --- Identity and roles (faucet claim, registration, role stakes) -------------------------------
+  // --- Identity and roles (shares from the local asset, registration, role stakes) -------------------------------
   assert.equal((await anonymous.getConfig()).chainId, 84532);
   assert.deepEqual((await anonymous.getDeployment()).deployment.generation, d.generation);
   await alpha.onboard(creator, ROLE.CREATOR);

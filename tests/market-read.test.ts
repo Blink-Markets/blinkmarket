@@ -13,7 +13,7 @@ import {
 import type { ContentStore, ProtocolReader } from "../packages/ports/src/index.js";
 import { fakeProtocolReader } from "./helpers/protocol-reader.js";
 import { readerContractState } from "./helpers/protocol-reader-contract.js";
-import { address, hash, protocolManifest, readMarket } from "./helpers/protocol-index.js";
+import { address, hash, protocolManifest, readMarket, vaultManifest } from "./helpers/protocol-index.js";
 import { fixture } from "./helpers/market-read.js";
 import { UNIT_18, UNIT_6 } from "./helpers/units.ts";
 
@@ -299,13 +299,7 @@ for (const [label, unit] of [
   ["18 decimals", UNIT_18],
 ] as const)
   test(`a final position pays out in the unit of the deployment, with ${label}`, async () => {
-    const manifest: ProtocolDeployment =
-      unit === UNIT_6
-        ? protocolManifest()
-        : {
-            ...protocolManifest(),
-            collateral: { vault: address(30), asset: address(4), decimals: 18, rateWad: "0" },
-          };
+    const manifest: ProtocolDeployment = unit === UNIT_6 ? protocolManifest() : vaultManifest();
     const outcomes = ["YES", "NO", "INVALID"] as const;
     const reader = fakeProtocolReader({
       ...seeded(),

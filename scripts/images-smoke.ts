@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import {
@@ -8,6 +9,7 @@ import {
   createWalletClient,
   defineChain,
   http,
+  parseAbi,
 } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { migratePostgres } from "../packages/adapters/src/migrations.js";
@@ -137,13 +139,30 @@ async function deploy(registrar: pg.Pool) {
   });
   const wallet = (who: ReturnType<typeof account>) =>
     createWalletClient({ account: who, chain, transport: http(url) });
+  // The vault's asset: MockUSDC, deployed here, with enough minted to the deployer for the seed and reserve.
+  const artifact = JSON.parse(await readFile("contracts/artifacts/MockUSDC.json", "utf8"));
+  const deployer = wallet(account(9));
+  const confirmed = async (hash: `0x${string}`) => {
+    const receipt = await client.waitForTransactionReceipt({ hash });
+    assert.equal(receipt.status, "success");
+    return receipt;
+  };
+  const asset = (await confirmed(await deployer.deployContract({ abi: artifact.abi, bytecode: artifact.bytecode })))
+    .contractAddress!;
+  await confirmed(await deployer.writeContract({
+    address: asset,
+    abi: parseAbi(["function mint(address to, uint256 amount)"]),
+    functionName: "mint",
+    args: [account(9).address, 1_000_000_000n],
+  }));
   const plan = await planProtocolDeployment({
+    asset,
     deployer: account(9).address,
     nonce: await client.getTransactionCount({ address: account(9).address }),
     params: presets.alpha,
     treasury: account(8).address,
   });
-  const manifest = await deployProtocol(wallet(account(9)), client, plan, {
+  const manifest = await deployProtocol(deployer, client, plan, {
     deploymentId: DEPLOYMENT,
     releaseCommit: "0".repeat(40),
   });

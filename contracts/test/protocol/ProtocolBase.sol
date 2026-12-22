@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {BlinkFaucet} from "../../src/protocol/BlinkFaucet.sol";
-import {BlinkToken} from "../../src/protocol/BlinkToken.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {MockUSDC} from "./MockUSDC.sol";
+import {MockUSDC} from "../../src/testing/MockUSDC.sol";
 import {MockYieldVault} from "../../src/protocol/MockYieldVault.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
@@ -42,19 +40,17 @@ interface Vm {
 }
 
 // Reads the time through a call: a local copy of block.timestamp can go stale after vm.warp under viaIR.
-// The return type is the one of the token's clock(), which the suites used before.
+// The return type is the one of ERC-6372's clock().
 contract Clock {
     function now_() external view returns (uint48) { return uint48(block.timestamp); }
 }
 
 abstract contract ProtocolBase {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
-    BlinkFaucet internal faucet;
     // The collateral is a share of a vault over a 6-decimal asset. Its rate is 0, so that balances stay exact.
     MockUSDC internal asset;
     MockYieldVault internal vault;
     IERC20 internal shares;
-    BlinkToken internal token;
     // What a juror stakes: the same shares.
     IERC20 internal stakeToken;
     Clock internal clock;
@@ -63,13 +59,11 @@ abstract contract ProtocolBase {
     function setUp() public virtual {
         vm.chainId(84532);
         vm.warp(1_000_000);
-        faucet = new BlinkFaucet();
         asset = new MockUSDC();
         asset.mint(address(this), 1e6);
         asset.approve(vm.computeCreateAddress(address(this), vm.getNonce(address(this))), 1e6);
         vault = new MockYieldVault(asset, 0, 1e6, 0);
         shares = IERC20(address(vault));
-        token = faucet.token();
         stakeToken = shares;
         clock = new Clock();
         treasury = actor("treasury");
@@ -173,12 +167,6 @@ abstract contract ProtocolBase {
     // 1,000 shares more for `who`, to stake as a juror.
     function fundStake(address who) internal {
         fundCollateral(who);
-    }
-
-    // The faucet's grant, for the platform token that the governor counts votes in.
-    function fundPlatformToken(address who) internal {
-        vm.prank(who);
-        faucet.claim();
     }
 
     // The jurors contract's one solvency rule: its balance of the one token covers these four sums.

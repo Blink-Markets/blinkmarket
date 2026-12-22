@@ -21,7 +21,7 @@ const DEPOSITED = "maker.deposited";
 const answered = new WeakMap<AgentContext, Set<string>>();
 
 /** What the maker deposits: 10 times the trader's quantity in whole units of the collateral (100, or 100,000,000 base units, on p2-alpha-1). */
-export const workingBalanceOf = (deployment: Pick<AgentDeployment, "shared" | "collateral" | "params">): bigint =>
+export const workingBalanceOf = (deployment: AgentDeployment): bigint =>
   makerBalanceUnitsOf(deployment.params) * collateralOf(deployment).unit;
 
 const actedOn = (ctx: AgentContext, action: string) => (ctx.state.data.acted[action] ??= []);

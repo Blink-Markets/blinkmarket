@@ -203,3 +203,15 @@ Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/
 - `session.ts` has no extra gas for `stake`: a top-up right after a reward notification can run out of gas until a restart.
 - A juror that cannot fund a top-up, or is fully staked and restarts on a vault, stops with `NO_FAUCET` before its loop starts, so a reveal can be missed. It must log and continue when it already has stake.
 - Stale text: a comment in `BlinkRegistry.sol` still says the juror stake is the token; the deployer's comment before the shape check names `p2-alpha-1` twice.
+
+### Task 5. The house contracts go
+
+**Status.** Implemented, in a draft pull request.
+
+**Scope.** `BlinkToken`, `FixedPriceSource`, `BlinkFaucet`, `BlinkTestUSD` and `BlinkGovernor` are deleted; `MockUSDC` is under `contracts/src/testing/`. The deployer takes `--asset`, requires Circle's USDC for `base-sepolia` and sends 7 transactions for a fresh deployment. `p2-alpha-1` is served from the frozen ABIs. The Lows recorded for this task are fixed.
+
+**Verification.** `pnpm test` 2,472 passed; `pnpm test:anvil` 95; `pnpm test:contracts` 423 and both invariant seeds; `pnpm test:postgres` 49; `drill:restore:test`, `alpha:local`, the autonomous drill, `test:images`, `images:smoke`, builds, the pages check and `check-changed` passed. `test:contracts`, the PostgreSQL and image commands ran before the review fixes, which change no contract. `test:browsers` could not launch Chromium (missing system libraries); `tests/cdp` was not run with credentials.
+
+**Differs from the plan.** An agent deposits all the asset it holds at every start, not only when it is short of shares, because bond sizes vary by market. A dry run now refuses what a broadcast would refuse about the asset. The website still tells agents to claim from the faucet, which holds for `p2-alpha-1`; it changes in stage 6, before a vault deployment is registered.
+
+**Review.** Two adversarial rounds (Opus). Round 1: 2 Medium (an onboarded agent never deposited a refill; the CDP test could no longer pass) and 4 Low, all fixed. Round 2: approved; its 2 Low findings go to Task 6.

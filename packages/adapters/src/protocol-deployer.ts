@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   decodeFunctionResult,
   encodeAbiParameters,
@@ -27,15 +28,13 @@ import {
 } from "viem";
 import {
   DeploymentId,
-  governorDefaults,
   hasHouseContracts,
-  MixedDeployment,
+  presets,
   type ProtocolDeployment,
   ProtocolParams,
-  TEST_TOKEN_PRICE_MICROS,
+  VaultDeployment,
 } from "@blink/schemas";
 import { protocolAbi } from "./protocol-abi.js";
-import { protocolAbiFor } from "./protocol-abi-generations.js";
 
 // Local tooling only: the CLI never broadcasts outside Anvil (31337) and Base Sepolia (84532),
 // and every contract constructor refuses any chain id but 84532.
@@ -44,30 +43,28 @@ export const DEPLOY_ESTIMATE_RETRY = { attempts: 30, delayMs: 1000 } as const;
 const MAX_GENERATION_DEPTH = 64;
 const GAS_MARGIN_NUMERATOR = 12n;
 const GAS_MARGIN_DENOMINATOR = 10n;
-// A faucet claim may append a token supply checkpoint when the block lands in a later second than the estimate,
-// which the percentage margin does not cover (the agents' `send` adds the same for the same reason).
-const CALL_GAS_EXTRA = 100_000n;
-// Four shared contracts, then the claim, the approval and the vault.
-const SHARED_STEPS = 7;
+// The anchor, the approval and the vault.
+const SHARED_STEPS = 3;
 
 // Contract names double as artifact names (contracts/artifacts/<name>.json) and manifest keys.
-export const SHARED_SLOT_CONTRACTS = {
-  faucet: "BlinkFaucet",
-  busd: "BlinkTestUSD",
-  token: "BlinkToken",
-  priceSource: "FixedPriceSource",
-  governor: "BlinkGovernor",
-  anchor: "BlinkAnchor",
-} as const;
-// The vault is a contract of the shared set too: later generations reuse it, and its record is kept with theirs.
+export const ANCHOR_CONTRACT = "BlinkAnchor";
+// The vault is a contract of the shared set too: later generations reuse it, and its record is kept with the anchor's.
 export const VAULT_CONTRACT = "MockYieldVault";
-// The local and testnet vault: 4% a year over the shared bUSD, seeded with 1 bUSD and a reserve of 100 bUSD to pay
-// interest from. The deployer funds both with one claim of the faucet.
+// The vault: 4% a year over the asset, seeded with 1 and a reserve of 100 to pay interest from. The deployer pays
+// both from its own balance.
 export const VAULT_PARAMS = {
   rateWad: "40000000000000000",
   seedAssets: 1_000_000n,
   reserveAssets: 100_000_000n,
 } as const;
+const VAULT_FUNDING = VAULT_PARAMS.seedAssets + VAULT_PARAMS.reserveAssets;
+/** The vault's asset counts in 6 decimals, as USDC does; the deployer never creates it. */
+export const ASSET_DECIMALS = 6;
+/** Circle's USDC on Base Sepolia, from https://developers.circle.com/stablecoins/usdc-contract-addresses */
+export const CIRCLE_BASE_SEPOLIA_USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+/** The one asset these parameters allow: Circle's USDC with the base-sepolia preset, any with others. */
+export const requiredAssetOf = (params: ProtocolParams): Address | undefined =>
+  isDeepStrictEqual(params, ProtocolParams.parse(presets.baseSepolia)) ? CIRCLE_BASE_SEPOLIA_USDC : undefined;
 export const VAULT_DECIMALS = 18;
 /** The vault's shares have this many decimals more than its asset (MockYieldVault._decimalsOffset). */
 export const VAULT_DECIMALS_OFFSET = 12;
@@ -78,13 +75,12 @@ export const GENERATION_SLOT_CONTRACTS = {
   resolution: "BlinkResolution",
 } as const;
 export type ProtocolArtifactName =
-  | (typeof SHARED_SLOT_CONTRACTS)[keyof typeof SHARED_SLOT_CONTRACTS]
+  | typeof ANCHOR_CONTRACT
   | typeof VAULT_CONTRACT
   | (typeof GENERATION_SLOT_CONTRACTS)[keyof typeof GENERATION_SLOT_CONTRACTS];
 
-// This deployer writes the temporary mixed shape: the house contracts and a vault (stage 2, Task 5 replaces it).
-export type SharedAddresses = MixedDeployment["shared"];
-export type VaultCollateral = MixedDeployment["collateral"];
+export type SharedAddresses = VaultDeployment["shared"];
+export type VaultCollateral = VaultDeployment["collateral"];
 export interface GenerationPlanAddresses {
   registry: Address;
   jurors: Address;
@@ -100,7 +96,7 @@ export interface PlannedCreation {
   address: Address;
   constructorArgsHash: Hex;
 }
-export type PlannedCallName = "BlinkFaucet.claim" | "BlinkTestUSD.approve";
+export type PlannedCallName = "Asset.approve";
 /** A call of a deployed contract, sent from the deployer: `address` is the contract it is sent to. */
 export interface PlannedCall {
   kind: "call";
@@ -145,7 +141,7 @@ const DEFAULT_ARTIFACTS_DIR = new URL(
   import.meta.url,
 );
 const ARTIFACT_NAMES: readonly ProtocolArtifactName[] = [
-  ...Object.values(SHARED_SLOT_CONTRACTS),
+  ANCHOR_CONTRACT,
   VAULT_CONTRACT,
   ...Object.values(GENERATION_SLOT_CONTRACTS),
 ];
@@ -277,7 +273,7 @@ const generationAddresses = (
   >,
 ) => ({
   ...generation,
-  // The generation counts in the vault's shares; the bUSD is the vault's asset.
+  // The generation counts in the vault's shares.
   collateral: plan.collateral.vault as Address,
   treasury: plan.treasury,
   previousRegistry: plan.previousRegistry ?? zeroAddress,
@@ -289,14 +285,11 @@ const ADDRESSES_BYTES = 7 * 32;
 const VAULT_READS = parseAbi([
   "function asset() view returns (address)",
   "function decimals() view returns (uint8)",
+  "function rateWad() view returns (uint256)",
 ]);
 const VAULT_ARGS = parseAbiParameters(
   "address asset, uint256 rateWad, uint256 seedAssets, uint256 reserveAssets",
 );
-const GOVERNOR_ARGS = parseAbiParameters(
-  "address token, uint48 votingDelay, uint32 votingPeriod, uint256 proposalThreshold, uint256 quorumFraction, uint64 adoptionDelay",
-);
-
 function constructorArgs(
   name: ProtocolArtifactName,
   plan: Pick<
@@ -306,26 +299,14 @@ function constructorArgs(
   generation: GenerationPlanAddresses,
 ): readonly unknown[] {
   switch (name) {
-    case "BlinkFaucet":
     case "BlinkAnchor":
       return [];
-    case "FixedPriceSource":
-      return [BigInt(TEST_TOKEN_PRICE_MICROS)];
     case "MockYieldVault":
       return [
-        plan.shared.busd,
+        plan.collateral.asset,
         BigInt(plan.collateral.rateWad),
         VAULT_PARAMS.seedAssets,
         VAULT_PARAMS.reserveAssets,
-      ];
-    case "BlinkGovernor":
-      return [
-        plan.shared.token,
-        governorDefaults.votingDelay,
-        governorDefaults.votingPeriod,
-        BigInt(governorDefaults.proposalThreshold),
-        BigInt(governorDefaults.quorumFraction),
-        BigInt(governorDefaults.adoptionDelay),
       ];
     case "BlinkRegistry":
       return [
@@ -336,22 +317,15 @@ function constructorArgs(
     case "BlinkMarkets":
     case "BlinkResolution":
       return [generationAddresses(generation, plan)];
-    default:
-      throw new Error("NOT_DEPLOYED_BY_TRANSACTION: " + name);
   }
 }
 
 const argTypes = (name: ProtocolArtifactName): readonly AbiParameter[] => {
   switch (name) {
-    case "BlinkFaucet":
     case "BlinkAnchor":
       return [];
-    case "FixedPriceSource":
-      return [{ type: "uint256" }];
     case "MockYieldVault":
       return VAULT_ARGS;
-    case "BlinkGovernor":
-      return GOVERNOR_ARGS;
     case "BlinkRegistry":
       return [paramsTuple, addressesTuple];
     default:
@@ -364,37 +338,27 @@ const argsHash = (name: ProtocolArtifactName, args: readonly unknown[]): Hex =>
     encodeAbiParameters(argTypes(name) as AbiParameter[], args as never),
   );
 
-// The calls of the deployer between the shared contracts and the generation: one faucet claim pays the vault's
-// seed and reserve, which the vault takes from the deployer by an approval.
-const claimData = () =>
-  encodeFunctionData({ abi: protocolAbi.faucet, functionName: "claim" });
+// The deployer's one call: the vault takes its seed and reserve from the deployer in its constructor.
 const approveData = (vault: string) =>
-  encodeFunctionData({
-    abi: erc20Abi,
-    functionName: "approve",
-    args: [
-      vault as Address,
-      VAULT_PARAMS.seedAssets + VAULT_PARAMS.reserveAssets,
-    ],
-  });
+  encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [vault as Address, VAULT_FUNDING] });
 
 /**
  * Pure: lists every transaction with the CREATE address it will produce (or the contract it calls) and the hash
  * of its ABI-encoded constructor arguments (or call data). Without `shared` the plan also sets up the shared
- * set ahead of the generation: the faucet, price source, governor and anchor; then three steps for the vault, a
- * faucet claim, an approval of the vault's predicted address and the vault itself. BlinkFaucet creates bUSD and
- * the platform token itself, so those two sit at the faucet's CREATE nonces 1 and 2. With `shared` the plan reuses
- * them and the vault in `collateral`; shared contracts without a vault are refused, because a price source of
- * the older, 6-decimal generation would make every bound 10^12 times too small.
+ * set ahead of the generation: the anchor, the approval of the vault's predicted address on `asset`, and the
+ * vault over that asset. With `shared` the plan reuses the anchor and the vault in `collateral`; shared
+ * contracts without a vault are refused, because their generations count in a token and not in shares.
  */
 export function planProtocolDeployment(input: {
   deployer: Address;
   nonce: number;
   params: ProtocolParams;
   treasury: Address;
-  previousRegistry?: Address;
-  shared?: SharedAddresses;
-  collateral?: VaultCollateral;
+  /** The token the new vault holds; only without `shared`. */
+  asset?: Address | undefined;
+  previousRegistry?: Address | undefined;
+  shared?: SharedAddresses | undefined;
+  collateral?: VaultCollateral | undefined;
 }): DeploymentPlan {
   const deployer = checkAddress("deployer", input.deployer);
   const treasury = checkAddress("treasury", input.treasury);
@@ -409,9 +373,9 @@ export function planProtocolDeployment(input: {
   if (input.collateral && !input.shared)
     throw new Error("COLLATERAL_REQUIRES_SHARED");
   if (input.shared && !input.collateral)
-    throw new Error(
-      "SHARED_WITHOUT_VAULT: the shared contracts have no collateral vault, so they count in 6 decimals and their price source would be 10^12 times too small",
-    );
+    throw new Error("SHARED_WITHOUT_VAULT: the shared contracts have no collateral vault");
+  if (input.shared && input.asset) throw new Error("ASSET_WITH_SHARED: a reused vault keeps its asset");
+  if (!input.shared && !input.asset) throw new Error("ASSET_REQUIRED: a new vault needs the address of its asset");
   const previousRegistry = input.previousRegistry
     ? checkAddress("previousRegistry", input.previousRegistry)
     : null;
@@ -421,33 +385,29 @@ export function planProtocolDeployment(input: {
   let shared: SharedAddresses;
   let collateral: VaultCollateral;
   if (input.shared) {
-    shared = MixedDeployment.shape.shared.parse(input.shared);
-    shared = Object.fromEntries(
-      Object.entries(shared).map(([k, v]) => [k, getAddress(v)]),
-    ) as SharedAddresses;
-    const given = MixedDeployment.shape.collateral.parse(input.collateral);
+    shared = { anchor: getAddress(VaultDeployment.shape.shared.parse(input.shared).anchor) };
+    const given = VaultDeployment.shape.collateral.parse(input.collateral);
     collateral = {
       ...given,
       vault: getAddress(given.vault),
       asset: getAddress(given.asset),
     };
   } else {
-    const faucet = at(0);
-    shared = {
-      faucet,
-      busd: getContractAddress({ from: faucet, nonce: 1n }),
-      token: getContractAddress({ from: faucet, nonce: 2n }),
-      priceSource: at(1),
-      governor: at(2),
-      anchor: at(3),
-    };
+    const asset = checkAddress("asset", input.asset!);
+    if (asset === zeroAddress) throw new Error("INVALID_ADDRESS: asset");
+    shared = { anchor: at(0) };
     collateral = {
-      vault: at(6),
-      asset: shared.busd,
+      vault: at(2),
+      asset,
       decimals: VAULT_DECIMALS,
       rateWad: VAULT_PARAMS.rateWad,
     };
   }
+  const required = requiredAssetOf(params);
+  if (required && collateral.asset.toLowerCase() !== required.toLowerCase())
+    throw new Error(
+      "ASSET_NOT_CIRCLE_USDC: the base-sepolia parameters need Circle's USDC " + required + ", not " + collateral.asset,
+    );
   const sharedReused = input.shared !== undefined;
   const generationNonce = input.nonce + (sharedReused ? 0 : SHARED_STEPS);
   const generation = predictGeneration(deployer, generationNonce);
@@ -486,43 +446,9 @@ export function planProtocolDeployment(input: {
     ...(sharedReused
       ? []
       : [
-          create("BlinkFaucet", "shared", input.nonce, shared.faucet as Address),
-          create(
-            "FixedPriceSource",
-            "shared",
-            input.nonce + 1,
-            shared.priceSource as Address,
-          ),
-          create(
-            "BlinkGovernor",
-            "shared",
-            input.nonce + 2,
-            shared.governor as Address,
-          ),
-          create(
-            "BlinkAnchor",
-            "shared",
-            input.nonce + 3,
-            shared.anchor as Address,
-          ),
-          call(
-            "BlinkFaucet.claim",
-            input.nonce + 4,
-            shared.faucet as Address,
-            claimData(),
-          ),
-          call(
-            "BlinkTestUSD.approve",
-            input.nonce + 5,
-            shared.busd as Address,
-            approveData(collateral.vault),
-          ),
-          create(
-            VAULT_CONTRACT,
-            "shared",
-            input.nonce + 6,
-            collateral.vault as Address,
-          ),
+          create(ANCHOR_CONTRACT, "shared", input.nonce, shared.anchor as Address),
+          call("Asset.approve", input.nonce + 1, collateral.asset as Address, approveData(collateral.vault)),
+          create(VAULT_CONTRACT, "shared", input.nonce + 2, collateral.vault as Address),
         ]),
     create("BlinkRegistry", "generation", generationNonce, generation.registry),
     create("BlinkJurors", "generation", generationNonce + 1, generation.jurors),
@@ -616,6 +542,34 @@ export function readReleaseCommit(cwd: string, allowDirty: boolean): string {
   return commit;
 }
 
+/**
+ * What the vault's asset must be before anything is sent, read from the chain: code, 6 decimals and, for a new
+ * vault, the seed and reserve in the deployer's balance. The dry run makes the same checks.
+ */
+export async function assertProtocolAsset(client: PublicClient, plan: DeploymentPlan) {
+  const asset = plan.collateral.asset as Address;
+  if (!(await client.getCode({ address: asset }))) throw new Error("ASSET_NOT_DEPLOYED: " + asset);
+  const assetDecimals = await client
+    .readContract({ address: asset, abi: erc20Abi, functionName: "decimals" })
+    .catch(() => undefined);
+  if (assetDecimals !== ASSET_DECIMALS)
+    throw new Error(
+      "ASSET_DECIMALS_MISMATCH: the asset " + asset + " counts in " + assetDecimals + " decimals, not " + ASSET_DECIMALS,
+    );
+  if (!plan.sharedReused) {
+    const held = await client.readContract({
+      address: asset,
+      abi: erc20Abi,
+      functionName: "balanceOf",
+      args: [plan.deployer],
+    });
+    if (held < VAULT_FUNDING)
+      throw new Error(
+        "INSUFFICIENT_ASSET: the deployer holds " + held + " base units of " + asset + ", the vault needs " + VAULT_FUNDING,
+      );
+  }
+}
+
 // ---- deploy ----
 
 /** A failed deployment names what is already on chain; nothing there can be undone. */
@@ -654,7 +608,7 @@ export async function deployProtocol(
   publicClient: PublicClient,
   plan: DeploymentPlan,
   meta: DeployMeta,
-): Promise<MixedDeployment> {
+): Promise<VaultDeployment> {
   const deployed: Record<string, Address> = {};
   try {
     return await run(wallet, publicClient, plan, meta, deployed);
@@ -670,7 +624,7 @@ async function run(
   plan: DeploymentPlan,
   meta: DeployMeta,
   deployed: Record<string, Address>,
-): Promise<MixedDeployment> {
+): Promise<VaultDeployment> {
   await assertProtocolDeployChain(client);
   const account = wallet.account;
   if (!account) throw new Error("DEPLOYER_ACCOUNT_REQUIRED");
@@ -681,22 +635,14 @@ async function run(
   if (!/^[0-9a-f]{40}$/.test(meta.releaseCommit))
     throw new Error("INVALID_RELEASE_COMMIT");
   const sharedFrom = meta.sharedFrom;
-  // Its records, governor settings and token price go into the new manifest, which has the house contracts.
-  if (sharedFrom && !hasHouseContracts(sharedFrom))
-    throw new Error("SHARED_WITHOUT_HOUSE_CONTRACTS: this deployer cannot reuse a vault manifest");
+  if (sharedFrom && hasHouseContracts(sharedFrom))
+    throw new Error("SHARED_WITHOUT_VAULT: a manifest with the house contracts cannot be reused");
   if (plan.sharedReused) {
     if (!sharedFrom) throw new Error("SHARED_MANIFEST_REQUIRED");
-    if (
-      (Object.keys(SHARED_SLOT_CONTRACTS) as (keyof SharedAddresses)[]).some(
-        (slot) =>
-          sharedFrom.shared[slot]?.toLowerCase() !==
-          plan.shared[slot].toLowerCase(),
-      )
-    )
+    if (sharedFrom.shared.anchor.toLowerCase() !== plan.shared.anchor.toLowerCase())
       throw new Error("SHARED_MISMATCH: plan and sharedFrom disagree");
-    const vault = sharedFrom.collateral;
+    const vault = sharedFrom.collateral!;
     if (
-      !vault ||
       vault.vault.toLowerCase() !== plan.collateral.vault.toLowerCase() ||
       vault.asset.toLowerCase() !== plan.collateral.asset.toLowerCase() ||
       vault.rateWad !== plan.collateral.rateWad
@@ -722,15 +668,12 @@ async function run(
   // Everything that would fail only after gas is spent: the shared contracts and the previous
   // generation must already be what the plan assumes.
   if (plan.sharedReused) {
-    for (const address of [
-      ...Object.values(plan.shared),
-      plan.collateral.vault,
-    ])
+    for (const address of [plan.shared.anchor, plan.collateral.vault])
       if (!(await client.getCode({ address: address as Address })))
         throw new Error("SHARED_NOT_DEPLOYED: " + address);
-    // A vault with code is not yet the vault the plan names: it must hold the shared bUSD and count its shares
-    // in 18 decimals, or every generation on it would be built over a different collateral.
-    const readVault = (functionName: "asset" | "decimals") =>
+    // A vault with code is not yet the vault the plan names: it must hold the asset, count its shares in
+    // 18 decimals and pay the recorded rate, or a generation on it would be built over a different collateral.
+    const readVault = (functionName: "asset" | "decimals" | "rateWad") =>
       client
         .readContract({
           address: plan.collateral.vault as Address,
@@ -741,15 +684,15 @@ async function run(
     const vaultAsset = await readVault("asset");
     if (
       typeof vaultAsset !== "string" ||
-      vaultAsset.toLowerCase() !== plan.shared.busd.toLowerCase()
+      vaultAsset.toLowerCase() !== plan.collateral.asset.toLowerCase()
     )
       throw new Error(
         "VAULT_ASSET_MISMATCH: the vault " +
           plan.collateral.vault +
           " holds " +
           vaultAsset +
-          ", not the shared bUSD " +
-          plan.shared.busd,
+          ", not " +
+          plan.collateral.asset,
       );
     const vaultDecimals = await readVault("decimals");
     if (vaultDecimals !== VAULT_DECIMALS)
@@ -761,25 +704,21 @@ async function run(
           " decimals, not " +
           VAULT_DECIMALS,
       );
-    // The price source is immutable. No generation contract reads it, but the manifest records its price as one
-    // whole unit of the vault's shares and verification compares the two. It was deployed with an earlier
-    // release, so it is read with the ABI its manifest names.
-    const price = await client.readContract({
-      address: plan.shared.priceSource as Address,
-      abi: protocolAbiFor(sharedFrom!).priceSource,
-      functionName: "tokenPriceMicros",
-    });
-    if (price !== 10n ** BigInt(plan.collateral.decimals))
+    const vaultRate = await readVault("rateWad");
+    if (vaultRate !== BigInt(plan.collateral.rateWad))
       throw new Error(
-        "PRICE_SOURCE_UNIT_MISMATCH: the price source holds " +
-          price +
-          ", the collateral's unit is 10^" +
-          plan.collateral.decimals,
+        "VAULT_RATE_MISMATCH: the vault " +
+          plan.collateral.vault +
+          " pays " +
+          vaultRate +
+          ", not " +
+          plan.collateral.rateWad,
       );
   }
-  // A previous generation must count in the same vault. It is read with this release's ABI, so its answer is
-  // measured first (which also keeps p2-alpha-1 from being imported, O-37): the nine words of an earlier shape (p2-alpha-1) would decode
-  // without an error, with its platform token read as the treasury and its price source as the registry before it.
+  await assertProtocolAsset(client, plan);
+  // A previous generation must count in the same vault. It is read with this release's ABI, so the size of its
+  // answer is measured first: the nine words of p2-alpha-1 would decode without an error, with its platform token
+  // read as the treasury and its price source as the registry before it. That also keeps it unimportable (O-37).
   if (plan.previousRegistry) {
     const { data } = await client.call({
       to: plan.previousRegistry,
@@ -871,7 +810,7 @@ async function run(
       to,
       data,
       nonce,
-      gas: (gas * GAS_MARGIN_NUMERATOR) / GAS_MARGIN_DENOMINATOR + CALL_GAS_EXTRA,
+      gas: (gas * GAS_MARGIN_NUMERATOR) / GAS_MARGIN_DENOMINATOR,
     });
     const receipt = await client.waitForTransactionReceipt({ hash });
     if (receipt.status !== "success")
@@ -902,14 +841,7 @@ async function run(
   };
   for (const tx of plan.transactions.filter((t) => t.phase === "shared")) {
     if (tx.kind === "call") {
-      await sendCall(
-        tx.name,
-        tx.address,
-        tx.name === "BlinkFaucet.claim"
-          ? claimData()
-          : approveData(plan.collateral.vault),
-        tx.nonce,
-      );
+      await sendCall(tx.name, tx.address, approveData(plan.collateral.vault), tx.nonce);
       continue;
     }
     const sent = await send(
@@ -919,25 +851,6 @@ async function run(
       tx.address,
     );
     await record(tx.name, tx.address, sent);
-    if (tx.name !== "BlinkFaucet") continue;
-    // The faucet created bUSD and the platform token: check where, then record them with its tx.
-    const read = (functionName: "busd" | "token") =>
-      client.readContract({
-        address: tx.address,
-        abi: protocolAbi.faucet,
-        functionName,
-        blockNumber: sent.blockNumber,
-      });
-    for (const [name, slot] of [
-      ["BlinkTestUSD", "busd"],
-      ["BlinkToken", "token"],
-    ] as const) {
-      const address = getAddress(await read(slot));
-      if (address !== plan.shared[slot])
-        throw new Error("FAUCET_CREATED_UNEXPECTED_" + slot.toUpperCase());
-      deployed[name] = address;
-      await record(name, address, sent);
-    }
   }
 
   // The generation's addresses embed the nonce each contract is sent from, so any transaction
@@ -966,17 +879,12 @@ async function run(
   const contracts = {
     ...Object.fromEntries(
       Object.entries(sharedFrom?.contracts ?? {}).filter(([name]) =>
-        (
-          [
-            ...Object.values(SHARED_SLOT_CONTRACTS),
-            VAULT_CONTRACT,
-          ] as readonly string[]
-        ).includes(name),
+        ([ANCHOR_CONTRACT, VAULT_CONTRACT] as readonly string[]).includes(name),
       ),
     ),
     ...records,
   };
-  return MixedDeployment.parse({
+  return VaultDeployment.parse({
     schema: "blink.deployment/2",
     deploymentId: meta.deploymentId,
     chainId: 84532,
@@ -989,9 +897,7 @@ async function run(
       previousRegistry: plan.previousRegistry,
     },
     params: plan.params,
-    governor: sharedFrom?.governor ?? governorDefaults,
     collateral: plan.collateral,
-    tokenPriceMicros: sharedFrom?.tokenPriceMicros ?? TEST_TOKEN_PRICE_MICROS,
     contracts,
     startBlock: Math.min(...Object.values(contracts).map((c) => c.block)),
     releaseCommit: meta.releaseCommit,

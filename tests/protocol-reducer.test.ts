@@ -267,8 +267,9 @@ test("credit updates retain partial half-life periods", () => {
   assert.equal(creditAt(p.accounts.get(a(1))?.credit.CREATOR, 1300, 100), 13);
 });
 test("every generation ABI event is folded or explicitly retained in the journal", async () => {
-  const { protocolAbi } =
-    await import("../packages/adapters/src/protocol-abi.ts");
+  // The current generation's ABIs and the frozen ones of the house contracts.
+  const { protocolAbiFor } =
+    await import("../packages/adapters/src/protocol-abi-generations.ts");
   const { applyProtocolEvent, emptyProtocolProjection, ChainProjectionError } =
     await import("../packages/domain/src/protocol-reducer.ts");
   for (const contract of [
@@ -280,7 +281,7 @@ test("every generation ABI event is folded or explicitly retained in the journal
     "anchor",
     "governor",
   ] as const)
-    for (const item of protocolAbi[contract]) {
+    for (const item of protocolAbiFor({ contracts: {} })[contract]) {
       if (item.type !== "event") continue;
       const e = event(
         item.name,

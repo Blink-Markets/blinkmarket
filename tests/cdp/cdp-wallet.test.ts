@@ -36,7 +36,7 @@ import { maker } from "../../examples/agents/src/roles/maker.ts";
 import { createTrader } from "../../examples/agents/src/roles/trader.ts";
 import { startAlphaPlatform, waitFor, type AlphaPlatform } from "../../scripts/alpha/platform.ts";
 import { redacted } from "./redact.ts";
-import { claimAsSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
+import { mintAssetCall, mintSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
 
 const CREDENTIALS = ["CDP_API_KEY_ID", "CDP_API_KEY_SECRET", "CDP_WALLET_SECRET"] as const;
 const ACCOUNT_NAME = "blink-p3-check";
@@ -149,7 +149,7 @@ async function stakeJurors(platform: AlphaPlatform) {
   for (const juror of [platform.accounts.arbiter, platform.accounts.minter, platform.accounts.proposer]) {
     const call = (address: string, abi: unknown, fn: string, args: readonly unknown[] = []) =>
       write(platform, juror, address, abi as Abi, fn, [...args]);
-    for (const [address, abi, fn, args] of claimAsSharesCalls(deployment, juror.address)) await call(address, abi, fn, args);
+    for (const [address, abi, fn, args] of mintSharesCalls(deployment, juror.address)) await call(address, abi, fn, args);
     await call(collateralOf(deployment).address, agentAbi.usd, "approve", [generation.registry, BigInt(params.registrationFee)]);
     await call(generation.registry, agentAbi.registry, "register");
     for (const [address, abi, fn, args] of stakeSharesCalls(deployment)) await call(address, abi, fn, args);
@@ -176,10 +176,10 @@ async function openMarket(platform: AlphaPlatform, dirs: string[]): Promise<stri
   return marketId;
 }
 
-/** Faucet claim, register, MAKER and FORECASTER, and an API key issued on the wallet proof: all from the CDP account. */
+/** Deposit, register, MAKER and FORECASTER, and an API key issued on the wallet proof: all from the CDP account. */
 async function checkOnboarding(cdp: Agent) {
   const names = cdp.lines.map((l) => l.event);
-  for (const step of ["faucet_claimed", "registered", "api_key_issued"]) assert.ok(names.includes(step), step);
+  for (const step of ["shares_deposited", "registered", "api_key_issued"]) assert.ok(names.includes(step), step);
   assert.equal(events(cdp, "joined_role").length, 2);
   for (const role of [ROLE.MAKER, ROLE.FORECASTER])
     assert.equal(
@@ -254,8 +254,10 @@ export async function checkWalletOnboardsAndSigns(account: LocalAccount, stage: 
   const dirs: string[] = [];
   try {
     const cdp = await stage("onboard", async () => {
-      // Gas money on the local Anvil is test setup: the wallet itself is never funded by CDP.
+      // Gas money and the vault's asset on the local Anvil are test setup: the wallet itself is never funded by CDP.
       await platform.anvil.publicClient.request({ method: "anvil_setBalance", params: [account.address, GAS_MONEY] } as never);
+      const [asset, abi, mint, args] = mintAssetCall(platform.deployment.collateral.asset, account.address);
+      await write(platform, platform.anvil.deployer, asset, abi, mint, [...args]);
       const agent = await startAgent(platform, dirs, { name: "cdp", account, roles: ["maker", "forecaster"] });
       await checkOnboarding(agent);
       return agent;

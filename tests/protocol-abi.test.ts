@@ -6,6 +6,7 @@ import {
   protocolAbi,
   type ProtocolContractName,
 } from "../packages/adapters/src/protocol-abi.js";
+import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.js";
 
 const compiled = (name: string) =>
   JSON.parse(
@@ -46,24 +47,8 @@ const artifacts: Record<ProtocolContractName, string> = {
   jurors: "BlinkJurors",
   markets: "BlinkMarkets",
   resolution: "BlinkResolution",
-  faucet: "BlinkFaucet",
-  busd: "BlinkTestUSD",
-  token: "BlinkToken",
-  governor: "BlinkGovernor",
   anchor: "BlinkAnchor",
-  priceSource: "FixedPriceSource",
 };
-// Governor is an OpenZeppelin base with 50+ functions; the module lists the ones callers use.
-const requiredGovernorFunctions = [
-  "propose",
-  "castVote",
-  "execute",
-  "state",
-  "successor",
-  "pendingSuccessor",
-  "successorEffectiveAt",
-];
-
 for (const [key, artifact] of Object.entries(artifacts)) {
   test(`${key} ABI equals ${artifact} signature by signature`, () => {
     const generated = new Map(
@@ -91,21 +76,16 @@ for (const [key, artifact] of Object.entries(artifacts)) {
       missing.filter((k) => !k.startsWith("function ")),
       [],
     );
-    if (key === "governor")
-      for (const name of requiredGovernorFunctions)
-        assert.ok(have.has(`function ${name}`), `governor.${name}`);
-    else assert.deepEqual(missing, []);
+    assert.deepEqual(missing, []);
   });
 }
 
-test("protocol ABI holds the delegation and anchor surface P2 reads", () => {
-  const names = (key: ProtocolContractName, type: string) =>
-    (protocolAbi[key] as Abi).flatMap((i) =>
-      i.type === type && "name" in i ? [i.name] : [],
-    );
+test("the anchor surface P2 reads is current, and the delegation surface is p2-alpha-1's", () => {
+  const names = (abi: Abi, type: string) =>
+    abi.flatMap((i) => (i.type === type && "name" in i ? [i.name] : []));
   for (const fn of ["delegate", "getVotes", "balanceOf", "approve"])
-    assert.ok(names("token", "function").includes(fn), fn);
-  assert.ok(names("governor", "event").includes("SuccessorAdopted"));
-  assert.deepEqual(names("anchor", "event"), ["Anchored"]);
-  assert.ok(names("anchor", "function").includes("anchoredAt"));
+    assert.ok(names(p2Alpha1Abi.token as Abi, "function").includes(fn), fn);
+  assert.ok(names(p2Alpha1Abi.governor as Abi, "event").includes("SuccessorAdopted"));
+  assert.deepEqual(names(protocolAbi.anchor as Abi, "event"), ["Anchored"]);
+  assert.ok(names(protocolAbi.anchor as Abi, "function").includes("anchoredAt"));
 });

@@ -8,6 +8,7 @@ import {
   type PublicClient,
 } from "viem";
 import { protocolAbi } from "../packages/adapters/src/protocol-abi.ts";
+import { protocolAbiFor } from "../packages/adapters/src/protocol-abi-generations.ts";
 import { protocolLogReader } from "../packages/adapters/src/protocol-log-reader.ts";
 import { postgresProtocolIndexStore } from "../packages/adapters/src/protocol-index-store.ts";
 import {
@@ -54,7 +55,7 @@ function verifier(chain: FakeChain) {
               : params[0].to === manifest.generation.jurors
                 ? "jurors"
                 : "markets";
-        const abi = protocolAbi[key] as Abi;
+        const abi = protocolAbiFor(manifest)[key];
         const { functionName: fn, args = [] } = decodeFunctionData({
           abi,
           data: params[0].data,

@@ -6,6 +6,7 @@ import { ensureShares } from "../../examples/agents/src/lib/session.ts";
 import type { AgentContext } from "../../examples/agents/src/lib/env.ts";
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
 import { protocolAbi, quoteStruct, startRfqStack } from "../helpers/rfq-stack.ts";
+import { mintAssetCall } from "../helpers/shares.ts";
 
 const WAD = 10n ** 18n;
 const vaultAbi = parseAbi([
@@ -31,10 +32,10 @@ test(
       await stack.depositMaker("maker", 10n * WAD);
       await stack.stakeJurors();
       const market = await stack.createOpenMarket();
-      // The taker's onboarding claimed the asset and deposited all of it: it holds shares, no asset.
+      // The taker's onboarding minted the asset and deposited all of it: it holds shares, no asset.
       assert.equal(await balance(asset, accounts.taker.address), 0n);
       const before = await balance(vault, accounts.taker.address);
-      assert.ok(before > 900n * WAD, "the claim of 1,000 bUSD became about 1,000 shares, less the fee and the stake");
+      assert.ok(before > 900n * WAD, "1,000 of the asset became about 1,000 shares, less the fee and the stake");
 
       const quote = await stack.quoteFor(market, accounts.maker.address, accounts.taker.address, {
         priceBps: "4300",
@@ -60,14 +61,14 @@ test(
       assert.equal(await balance(vault, accounts.taker.address), 0n);
       const assets = await balance(asset, accounts.taker.address);
       assert.equal(assets, owed);
-      assert.ok(assets > 900n * 10n ** 6n, "about a thousand bUSD");
+      assert.ok(assets > 900n * 10n ** 6n, "about a thousand of the asset");
     } finally {
       await stack.close();
     }
   },
 );
 
-test("ensureShares deposits the asset of an agent that holds no shares, and neither claims nor deposits for one that has enough", async () => {
+test("ensureShares deposits the asset of an agent that holds no shares, does nothing for one that has enough, and stops one that has neither", async () => {
   const anvil = await startAnvil();
   try {
     const d = await deployAlphaProtocol(anvil);
@@ -83,40 +84,40 @@ test("ensureShares deposits the asset of an agent that holds no shares, and neit
       }) as unknown as AgentContext;
     const balance = (token: string, who: keyof typeof anvil.accounts) =>
       anvil.publicClient.readContract({ address: token as Address, abi: erc20Abi, functionName: "balanceOf", args: [anvil.accounts[who].address] });
-    // The maker holds the claimed bUSD and no shares.
+    // The maker holds the asset and no shares.
     const maker = agent("maker");
+    const [at, abi, functionName, args] = mintAssetCall(asset, anvil.accounts.maker.address);
     await anvil.publicClient.waitForTransactionReceipt({
-      hash: await anvil.wallet(anvil.accounts.maker).writeContract({ address: d.shared.faucet as Address, abi: protocolAbi.faucet, functionName: "claim" }),
+      hash: await anvil.wallet(anvil.accounts.maker).writeContract({ address: at as Address, abi, functionName, args }),
     });
     assert.equal(await balance(asset, "maker"), 1_000n * 10n ** 6n);
     assert.equal(await balance(vault, "maker"), 0n);
     events.length = 0;
     await ensureShares(maker, 10n * WAD);
-    assert.deepEqual(events, ["shares_deposited"], "it deposits and does not claim");
+    assert.deepEqual(events, ["shares_deposited"]);
     assert.equal(await balance(asset, "maker"), 0n);
     // The vault's price is above one within seconds, so there are slightly fewer than 1,000 shares per 1,000 bUSD.
     const shares = (await balance(vault, "maker")) as bigint;
     assert.ok(shares > 990n * WAD && shares <= 1_000n * WAD, String(shares));
 
-    // With enough shares it does nothing: no claim (the faucet would refuse a second one) and no deposit.
+    // With enough shares it does nothing.
     events.length = 0;
     await ensureShares(maker, 10n * WAD);
     assert.deepEqual(events, []);
     assert.equal((await balance(vault, "maker")) as bigint, shares);
 
-    // An agent with nothing claims, then deposits what the faucet paid.
+    // An agent with nothing stops and sends nothing.
     const taker = agent("taker");
     events.length = 0;
-    await ensureShares(taker, 10n * WAD);
-    assert.deepEqual(events, ["faucet_claimed", "shares_deposited"]);
-    assert.ok(((await balance(vault, "taker")) as bigint) > 990n * WAD);
-    assert.equal(await balance(asset, "taker"), 0n);
+    await assert.rejects(ensureShares(taker, 10n * WAD), /INSUFFICIENT_FUNDS/);
+    assert.deepEqual(events, ["insufficient_funds"]);
+    assert.equal(await anvil.publicClient.getTransactionCount({ address: anvil.accounts.taker.address }), 0);
   } finally {
     await anvil.stop();
   }
 });
 
-test("the vault the helper deploys has 18 decimals and the shared bUSD as its asset", async () => {
+test("the vault the helper deploys has 18 decimals and the 6-decimal test USDC as its asset", async () => {
   const anvil = await startAnvil();
   try {
     const d = await deployAlphaProtocol(anvil);
@@ -124,8 +125,9 @@ test("the vault the helper deploys has 18 decimals and the shared bUSD as its as
     assert.equal(await anvil.publicClient.readContract({ address: vault as Address, abi: vaultAbi, functionName: "decimals" }), 18);
     assert.equal(
       (await anvil.publicClient.readContract({ address: vault as Address, abi: parseAbi(["function asset() view returns (address)"]), functionName: "asset" })).toLowerCase(),
-      d.shared.busd.toLowerCase(),
+      d.collateral.asset.toLowerCase(),
     );
+    assert.equal(await anvil.publicClient.readContract({ address: d.collateral.asset as Address, abi: erc20Abi, functionName: "decimals" }), 6);
   } finally {
     await anvil.stop();
   }

@@ -149,7 +149,7 @@ async function ensureTakerRole(ctx: AgentContext) {
   ctx.log("joined_role", { role: "trader" });
 }
 
-/** Gets the collateral for the most one fill can cost: claims and deposits when the agent holds less (see `ensureShares`). */
+/** Gets the collateral for the most one fill can cost, when the agent holds less (see `ensureShares`). */
 export async function ensureFunds(ctx: AgentContext, quantity: string) {
   const collateral = collateralOf(ctx.deployment);
   // All shares at nearly one whole unit each, plus the fee.

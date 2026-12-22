@@ -2,7 +2,7 @@
 pragma solidity 0.8.30;
 
 import {Vm, Clock} from "./ProtocolBase.sol";
-import {MockUSDC} from "./MockUSDC.sol";
+import {MockUSDC} from "../../src/testing/MockUSDC.sol";
 import {MockYieldVault} from "../../src/protocol/MockYieldVault.sol";
 
 contract MockYieldVaultTest {

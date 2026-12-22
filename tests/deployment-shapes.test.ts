@@ -43,11 +43,6 @@ import { UNIT_18 } from "./helpers/units.ts";
 
 const p2Alpha1 = () =>
   JSON.parse(readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"));
-/** The stage 1 deployer's shape: the house contracts and a vault. */
-const mixedManifest = () => ({
-  ...protocolManifest(),
-  collateral: { ...vaultManifest().collateral, asset: protocolManifest().shared.busd },
-});
 const parsed = (input: unknown) => {
   const result = parseProtocolDeployment(input);
   assert.ok(result.ok, result.ok ? "" : result.reason);
@@ -103,11 +98,17 @@ test("a vault manifest parses, counts in the share and has no house contracts", 
   });
 });
 
-test("a mixed manifest of the stage 1 deployer still parses", () => {
-  const manifest = parsed(mixedManifest());
-  assert.deepEqual(manifest, mixedManifest());
-  assert.equal(hasHouseContracts(manifest), true);
-  assert.equal(collateralOf(manifest).address, vaultManifest().collateral.vault);
+test("a house manifest with a collateral is refused: the two shapes do not mix", () => {
+  const { collateral } = vaultManifest();
+  assert.match(refusal({ ...protocolManifest(), collateral }), /INVALID_MANIFEST/);
+});
+
+test("the collateral of a deployment without one is its bUSD, so an anchor alone is not enough", () => {
+  const anchorOnly = { shared: { anchor: address(1) } };
+  // Typechecked, never run.
+  // @ts-expect-error neither a collateral nor shared.busd
+  const never = () => collateralOf(anchorOnly);
+  assert.equal(typeof never, "function");
 });
 
 const SLOTS = ["faucet", "busd", "token", "priceSource", "governor"] as const;
@@ -116,8 +117,7 @@ test("a vault manifest with one house field is refused, and the error names a fi
   for (const slot of SLOTS) {
     const manifest = vaultManifest();
     const reason = refusal({ ...manifest, shared: { ...manifest.shared, [slot]: address(40) } });
-    // shared.faucet selects the temporary mixed shape, which then misses the other slots.
-    assert.match(reason, slot === "faucet" ? /shared\.busd/ : new RegExp(`shared: .*"${slot}"`), slot);
+    assert.match(reason, new RegExp(`shared: .*"${slot}"`), slot);
   }
   assert.match(refusal({ ...vaultManifest(), governor: protocolManifest().governor }), /INVALID_MANIFEST: governor:/);
   assert.match(refusal({ ...vaultManifest(), tokenPriceMicros: 1 }), /INVALID_MANIFEST: tokenPriceMicros:/);
@@ -136,7 +136,7 @@ test("a house manifest without one house field is refused, and the error names i
 });
 
 test("a wrong field in any shape is named in the error", () => {
-  for (const manifest of [protocolManifest(), mixedManifest(), vaultManifest()]) {
+  for (const manifest of [protocolManifest(), vaultManifest()]) {
     assert.match(refusal({ ...manifest, treasury: "nope" }), /INVALID_MANIFEST: treasury:/);
     assert.match(
       refusal({ ...manifest, shared: { ...manifest.shared, anchor: zeroAddress } }),
@@ -144,12 +144,11 @@ test("a wrong field in any shape is named in the error", () => {
     );
     assert.match(refusal({ ...manifest, extra: 1 }), /"extra"/);
   }
-  for (const manifest of [mixedManifest(), vaultManifest()])
-    assert.match(
-      refusal({ ...manifest, collateral: { ...manifest.collateral, decimals: 6 } }),
-      /INVALID_MANIFEST: collateral\.decimals:/,
-    );
   const vault = vaultManifest();
+  assert.match(
+    refusal({ ...vault, collateral: { ...vault.collateral, decimals: 6 } }),
+    /INVALID_MANIFEST: collateral\.decimals:/,
+  );
   assert.match(
     refusal({ ...vault, generation: { ...vault.generation, jurors: vault.shared.anchor } }),
     /Duplicate contract address/,
@@ -274,6 +273,7 @@ test("the verifier runs no house check on a vault manifest", async () => {
     getCode: async () => "0x01",
     readContract: async ({ address: at, functionName }: { address: string; functionName: string }) => {
       if (functionName === "collateral") return collateral.vault;
+      if (functionName === "decimals" && at === collateral.asset) return 6;
       const answer = answers[functionName];
       if (answer === undefined) throw new Error("NOT_STUBBED " + at + " " + functionName);
       return answer;
@@ -287,21 +287,20 @@ test("the verifier runs no house check on a vault manifest", async () => {
   const immutables = expectedImmutables("BlinkRegistry", generation.registry, manifest);
   assert.equal("BlinkRegistry.token" in immutables, false);
   assert.equal("BlinkRegistry.priceSource" in immutables, false);
-  assert.throws(() => expectedImmutables("BlinkFaucet", address(3), manifest), /NO_HOUSE_CONTRACTS/);
 });
 
-test("the stage 1 deployer refuses to reuse a vault manifest before it sends anything", async () => {
+test("the deployer refuses to reuse a house manifest before it sends anything", async () => {
   const deployer = "0x" + "77".repeat(20) as `0x${string}`;
   const input = { deployer, nonce: 0, params: presets.alpha, treasury: address(2) as `0x${string}` };
-  const first = planProtocolDeployment(input);
+  const first = planProtocolDeployment({ ...input, asset: address(60) as `0x${string}` });
   const plan = planProtocolDeployment({ ...input, nonce: 20, shared: first.shared, collateral: first.collateral });
   await assert.rejects(
     deployProtocol(
       { account: { address: deployer } } as unknown as WalletClient,
       { getChainId: async () => 84532 } as unknown as PublicClient,
       plan,
-      { deploymentId: "gen-2", releaseCommit: "0".repeat(40), sharedFrom: vaultManifest() },
+      { deploymentId: "gen-2", releaseCommit: "0".repeat(40), sharedFrom: parsed(protocolManifest()) },
     ),
-    /SHARED_WITHOUT_HOUSE_CONTRACTS/,
+    /SHARED_WITHOUT_VAULT/,
   );
 });
