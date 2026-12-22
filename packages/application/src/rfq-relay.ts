@@ -19,7 +19,7 @@ import {
   type RfqStore,
   type SignatureVerifier,
 } from "@blink/ports";
-import { IdentityError, readFreshIndex } from "./identity.js";
+import { IdentityError, invalidRequest, readFreshIndex } from "./identity.js";
 import type { RouteService, ServiceRequest } from "./route-service.js";
 
 export const rfqPaths = [
@@ -56,10 +56,18 @@ export function createRfqService(deps: {
   >;
   verifier: SignatureVerifier;
   /**
-   * The generation's BlinkMarkets (the EIP-712 verifying contract), Params.maxFillShares and the unit:
-   * the base units of one whole collateral token (`collateralOf(deployment).unit`), with no default.
+   * The generation's BlinkMarkets (the EIP-712 verifying contract), Params.maxFillShares, the unit (the base
+   * units of one whole collateral token, `collateralOf(deployment).unit`, with no default) and, for a generation that
+   * charges a maker fee, Params.feeBps and Params.makerFeeShareBps. A manifest without makerFeeShareBps (p2-alpha-1)
+   * charges none.
    */
-  deployment: { markets: string; maxFillShares: number; unit: bigint };
+  deployment: {
+    markets: string;
+    maxFillShares: number;
+    unit: bigint;
+    feeBps?: number | undefined;
+    makerFeeShareBps?: number | undefined;
+  };
   /** Unix seconds; the host clock unless a test or harness supplies chain time. */
   now?: () => number | Promise<number>;
   newId?: () => string;
@@ -88,7 +96,7 @@ export function createRfqService(deps: {
     const taker = await caller(req);
     await requireFreshIndex();
     const body = RfqRequest.safeParse(req.body);
-    if (!body.success) throw new IdentityError(400, "INVALID_REQUEST");
+    if (!body.success) throw invalidRequest({ body });
     const quantity = BigInt(body.data.quantity);
     if (quantity < 1n || quantity > BigInt(deps.deployment.maxFillShares))
       throw refuse(400, "INVALID_REQUEST", {
@@ -232,7 +240,7 @@ export function createRfqService(deps: {
     const maker = await caller(req);
     await requireFreshIndex();
     const body = SignedQuote.safeParse(req.body);
-    if (!body.success) throw new IdentityError(400, "INVALID_REQUEST");
+    if (!body.success) throw invalidRequest({ body });
     const { quote, signature } = body.data;
     const rfq = await deps.store.get(req.params.id!);
     if (!rfq) throw new IdentityError(404, "NOT_FOUND");
@@ -263,7 +271,11 @@ export function createRfqService(deps: {
       const makerCost =
         BigInt(quote.quantity) * unit -
         BigInt(quote.quantity) * BigInt(quote.priceBps) * (unit / BPS);
-      if (BigInt(state.freeMicros) < makerCost)
+      // fillQuote takes the maker fee from the same free balance, on top of the cost.
+      const { feeBps = 0, makerFeeShareBps = 0 } = deps.deployment;
+      const makerFee =
+        (BigInt(quote.quantity) * unit * BigInt(feeBps) * BigInt(makerFeeShareBps)) / 100_000_000n;
+      if (BigInt(state.freeMicros) < makerCost + makerFee)
         throw new IdentityError(409, "INSUFFICIENT_MAKER_BALANCE");
       return now;
     };

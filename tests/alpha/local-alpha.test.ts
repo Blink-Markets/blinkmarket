@@ -21,6 +21,7 @@ import {
   forecastDigest,
   forecastLeaf,
   forecastTypedData,
+  minTakerFeeOf,
   verifySignedQuote,
 } from "../../packages/client/src/index.ts";
 import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
@@ -368,6 +369,7 @@ async function scenario(alpha: LocalAlpha) {
       rfq: { marketId: ref.marketId, side: "YES", quantity, taker: taker.address },
       now: await alpha.chainNow(),
       feeBps: trusted.params.feeBps,
+      minTakerFee: minTakerFeeOf(trusted.params),
     });
     await requireRemaining(alpha, `${label} approval: quote expiry`, expiresAt, RFQ_APPROVE_SECONDS);
     await requireRemaining(alpha, `${label} approval: market close`, closeAt, RFQ_APPROVE_SECONDS);

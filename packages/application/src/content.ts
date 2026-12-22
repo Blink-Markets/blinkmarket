@@ -71,7 +71,11 @@ export function createContentService(deps: {
     if (!mediaType) throw new IdentityError(415, "UNSUPPORTED_MEDIA_TYPE");
     const bytes = req.body;
     if (!(bytes instanceof Uint8Array) || bytes.length === 0)
-      throw new IdentityError(400, "INVALID_REQUEST");
+      throw new IdentityError(400, "INVALID_REQUEST", {
+        details: {
+          issues: [{ path: "body", message: "Expected a non-empty body" }],
+        },
+      });
     if (bytes.length > CONTENT_MAX_BYTES)
       throw new IdentityError(413, "PAYLOAD_TOO_LARGE");
     // An upload acts for an identity, so it needs the indexed registration of the key's wallet.

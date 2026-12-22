@@ -9,6 +9,7 @@ export * from "./exact.ts";
 export * from "./q19.ts";
 export * from "./maker.ts";
 export * from "./bound.ts";
+export * from "./schedule.ts";
 export * from "./resolution.ts";
 export * from "./credit.ts";
 export * from "./invariants.ts";

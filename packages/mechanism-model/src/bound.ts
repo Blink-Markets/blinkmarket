@@ -21,6 +21,7 @@
 import { WAD, mulDiv } from "./arith.ts";
 import { Formulas, type Algebra, type BoundSink } from "./bounty.ts";
 import { BountyRevert, ClockWentBackwards } from "./errors.ts";
+import { checkDuration } from "./schedule.ts";
 import type { VaultPort } from "./vault-port.ts";
 
 export interface BoundParams {
@@ -148,9 +149,13 @@ export class SecurityBound<N> implements BoundSink<N> {
 
   // ------------------------------------------------------------------------------------------ BlinkMarkets' calls
 
-  /** `createMarket`: the market's entry starts at its maxPayout; the mark is raised and the bound checked. */
-  createMarket(marketId: bigint, maxPayout: N, hardDeadline: bigint): void {
+  /**
+   * `createMarket`: the market's entry starts at its maxPayout; the mark is raised and the bound checked. `maxMarketDuration`
+   * is the market's class limit: a hard deadline further than that from now reverts `InvalidSchedule` (omitted: no limit).
+   */
+  createMarket(marketId: bigint, maxPayout: N, hardDeadline: bigint, maxMarketDuration?: bigint): void {
     if (this.entries.has(marketId)) throw new Error(`market ${marketId} already has a bound entry`);
+    if (maxMarketDuration !== undefined) checkDuration(this.time(), hardDeadline, maxMarketDuration);
     const A = this.algebra;
     this.apply(marketId, { shares: maxPayout, hardDeadline }, A.add(this.sumShares, maxPayout), A.add(this.sumShareSeconds, A.mul(maxPayout, A.int(hardDeadline))));
   }
@@ -177,6 +182,19 @@ export class SecurityBound<N> implements BoundSink<N> {
     this.entries = new Map(this.entries).set(marketId, { shares, hardDeadline: entry.hardDeadline });
     this.sumShares = s1;
     this.sumShareSeconds = s2;
+  }
+
+  /**
+   * A rejected creation challenge moved the market's hard deadline later by `shift` (`rejectedCreationRuling`): S2 gains the
+   * entry's shares x `shift`. Like `decrease` it never checks the bound, because the ruling cannot revert; the reserve it
+   * raises is checked at the next increase.
+   */
+  shiftHardDeadline(marketId: bigint, shift: bigint): void {
+    const entry = this.entryOf(marketId);
+    if (!entry) return;
+    const A = this.algebra;
+    this.entries = new Map(this.entries).set(marketId, { shares: entry.shares, hardDeadline: entry.hardDeadline + shift });
+    this.sumShareSeconds = A.add(this.sumShareSeconds, A.mul(entry.shares, A.int(shift)));
   }
 
   /** `finalize` or `cancel` of the market: its whole entry leaves both sums (spec 4.3). */

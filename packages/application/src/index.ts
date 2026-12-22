@@ -2,6 +2,7 @@ export {
   createIdentityService,
   IdentityError,
   identityPaths,
+  invalidRequest,
   type IdentityService,
   type WalletProof,
 } from "./identity.js";

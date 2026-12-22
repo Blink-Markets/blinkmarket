@@ -18,14 +18,7 @@ export const HealthDetails = z.strictObject({
 });
 export const HealthResponse = z.strictObject({
   status: z.enum(["ready", "not-ready"]),
-  tradingEnabled: z.boolean(),
-  reasons: z.array(
-    z.enum([
-      "TRADING_DISABLED",
-      "INDEXER_LAG",
-      "SERVICE_NOT_READY",
-    ]),
-  ),
+  reasons: z.array(z.enum(["INDEXER_LAG", "SERVICE_NOT_READY"])),
   details: HealthDetails.optional(),
 });
 export type HealthResponse = z.infer<typeof HealthResponse>;

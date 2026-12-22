@@ -43,7 +43,7 @@ interface IBlinkResolution {
 
     // proposals and challenges
     function propose(uint256 id, Outcome o, bytes32 evidenceHash, string calldata evidenceURI) external;
-    function challengeResult(uint256 id, bytes32 evidenceHash) external returns (uint256 disputeId);
+    function challengeResult(uint256 id, Outcome claim, bytes32 evidenceHash) external returns (uint256 disputeId);
     function challengeCreation(uint256 id, uint8 ground, bytes32 evidenceHash) external returns (uint256 disputeId);
     function finalizeUnchallenged(uint256 id) external;
     function finalizeTimeout(uint256 id) external;
@@ -54,11 +54,12 @@ interface IBlinkResolution {
     function settleRound(uint256 disputeId) external;
     function settleVote(uint256 disputeId, uint256 round, address juror) external;
     function getDispute(uint256 disputeId) external view returns (Dispute memory dispute, Round memory round);
-    function appeal(uint256 disputeId) external;
+    function appeal(uint256 disputeId, uint8 choice) external;
     function finalizeDispute(uint256 disputeId) external;
 
     // views read by BlinkMarkets
     function proposerOf(uint256 id) external view returns (address);
     function proposedOutcome(uint256 id) external view returns (Outcome);
     function bountyWinner(uint256 id) external view returns (address);
+    function undecided(uint256 id) external view returns (bool);
 }

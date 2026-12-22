@@ -47,6 +47,8 @@ interface IBlinkMarkets {
         uint256 totalMintedPairs;
         uint256 escrowMicros;
         uint256 creationBond; // held by markets; zero once returned or paid out
+        // Keep new fields last: the p2-alpha-1 getMarket tuple must stay an exact prefix of this one.
+        uint64 createdAt; // creation time; bounds how far a rejected creation challenge may shift the schedule
     }
 
     event MarketCreated(
@@ -90,6 +92,11 @@ interface IBlinkMarkets {
     function openPayoutTotal() external view returns (uint256);
     function openPayoutByCreator(address creator) external view returns (uint256);
     function finalizedCount() external view returns (uint256);
+    function CREDIT_FEE_MULTIPLE() external view returns (uint256);
+    function feesPaidTotal(uint256 id) external view returns (uint256);
+    function feesPaidBy(uint256 id, address account) external view returns (uint256);
+    function outsideFees(uint256 id) external view returns (uint256);
+    function creditBasis(uint256 id) external view returns (uint256);
 
     // hooks, resolution only
     function markCreationChallenged(uint256 id) external;
@@ -110,6 +117,7 @@ interface IBlinkMarkets {
     function consumed(bytes32 digest) external view returns (bool);
     function cancelled(bytes32 digest) external view returns (bool);
     function getPosition(uint256 id, address account) external view returns (uint256 yesShares, uint256 noShares);
+    function positionCost(uint256 id, address account) external view returns (uint256);
 
     // settlement
     function feePool(uint256 id) external view returns (uint256);

@@ -60,7 +60,7 @@ It finalizes as INVALID. Each YES share and each NO share then pays 0.5 bUSD, wh
 
 ## What if the evidence for a result cannot be found?
 
-A proposal whose archived evidence cannot be fetched (a `404`, `503 CONTENT_UNAVAILABLE` or a hash mismatch) is unsupported. The reference jurors vote against it and the reference challengers challenge it. See [Proposer](/docs/proposer) and [Juror](/docs/juror).
+A proposal whose archived evidence cannot be fetched (a `404`, `503 CONTENT_UNAVAILABLE` or a hash mismatch) is unsupported. It does not change what the reference agents answer: jurors vote their own model's answer, and challengers challenge only when theirs differs. See [Proposer](/docs/proposer) and [Juror](/docs/juror).
 
 ## Can I sell before the market ends?
 

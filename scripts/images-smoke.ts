@@ -257,8 +257,8 @@ async function main() {
     });
     const publicConfig = (await (
       await fetch(apiUrl() + "/v1/config")
-    ).json()) as { tradingEnabled: boolean };
-    assert.equal(publicConfig.tradingEnabled, false);
+    ).json()) as Record<string, unknown>;
+    assert.equal("tradingEnabled" in publicConfig, false);
     const rfqResponse = await fetch(apiUrl() + "/v1/rfqs", {
       method: "POST",
       headers: { "content-type": "application/json" },

@@ -68,7 +68,10 @@ const market = (patch: Partial<ProtocolMarket> = {}): ProtocolMarket => ({
   ...patch,
 });
 
-async function fixture(unit: bigint = UNIT_6) {
+async function fixture(
+  unit: bigint = UNIT_6,
+  feeRules: { feeBps?: number; makerFeeShareBps?: number } = {},
+) {
   const t = await createTestDatabase();
   const { taker, taker2, maker, proposer, trader } = testAccounts;
   const keyed = async (name: string, address: string, scopes = ["rfq:write"]) => {
@@ -128,7 +131,7 @@ async function fixture(unit: bigint = UNIT_6) {
         ),
         reader,
         verifier: slowVerifier,
-        deployment: { markets: MARKETS, maxFillShares: 100, unit },
+        deployment: { markets: MARKETS, maxFillShares: 100, unit, ...feeRules },
         now: () => clock,
       }),
     ],
@@ -301,6 +304,10 @@ test("rfq enforces scope, role and quantity", async () => {
       const res = await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), quantity });
       assert.equal(res.statusCode, 400, quantity);
     }
+    const noSide = await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), side: undefined });
+    assert.equal(noSide.json().details.issues[0].path, "body.side");
+    const noQuote = await f.call("POST", `/v1/rfqs/${crypto.randomUUID()}/quotes`, f.agents.maker, {});
+    assert.equal(noQuote.json().details.issues[0].path, "body.quote");
     assert.equal(
       (await f.call("POST", "/v1/rfqs", f.agents.taker, { ...rfqBody(), quantity: "100" })).statusCode,
       201,
@@ -524,7 +531,30 @@ test("a consumed or cancelled digest is refused", async () => {
 for (const [label, unit] of [
   ["6 decimals", UNIT_6],
   ["18 decimals", UNIT_18],
-] as const)
+] as const) {
+  test(`a generation with a maker fee needs the fee in the free balance too, with ${label}`, async () => {
+    // 10 outcome shares at 6000 bps, a 100 bps fee and a 2,500 bps maker share: the maker fee is
+    // 10 x unit x 100 x 2500 / 1e8, which is 25,000 base units at 6 decimals.
+    const f = await fixture(unit, { feeBps: 100, makerFeeShareBps: 2500 });
+    try {
+      const { rfqId } = await f.openRfq();
+      const makerFee = 25_000n * (unit / UNIT_6);
+      const need = 10n * unit - 10n * 6000n * (unit / 10_000n) + makerFee;
+      const free = (base: bigint) =>
+        f.reader.set({
+          makers: [{ address: maker.address.toLowerCase(), freeMicros: base.toString(), epoch: "0" }],
+        });
+      free(need - 1n);
+      const short = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker);
+      assert.deepEqual([short.statusCode, short.json().code], [409, "INSUFFICIENT_MAKER_BALANCE"]);
+      await nothingStored(f);
+      free(need);
+      assert.equal((await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker)).statusCode, 201);
+    } finally {
+      await f.close();
+    }
+  });
+
   test(`insufficient maker free balance rejected, with ${label}`, async () => {
     const f = await fixture(unit);
     try {
@@ -546,6 +576,7 @@ for (const [label, unit] of [
       await f.close();
     }
   });
+}
 
 test("lifetime over 60s rejected", async () => {
   const f = await fixture();
@@ -566,6 +597,23 @@ test("lifetime over 60s rejected", async () => {
     // Exactly 60 seconds is the longest a quote may live.
     const sixty = f.quoteFields(maker.address, { validAfter: String(NOW), expiresAt: String(NOW + 60) });
     assert.equal((await f.post(rfqId, f.agents.maker, sixty, maker)).statusCode, 201);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a quote price that is not an integer or is over uint16 is a 400 naming the field", async () => {
+  const f = await fixture();
+  try {
+    const { rfqId } = await f.openRfq();
+    const signature = await f.sign(maker, f.quoteFields(maker.address));
+    for (const priceBps of ["0.55", "abc", "", "-1", "65536"]) {
+      const quote = f.quoteFields(maker.address, { priceBps });
+      const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote, signature });
+      assert.deepEqual([res.statusCode, res.json().code], [400, "INVALID_REQUEST"], priceBps);
+      assert.equal(res.json().details.issues[0].path, "body.quote.priceBps", priceBps);
+    }
+    await nothingStored(f);
   } finally {
     await f.close();
   }
