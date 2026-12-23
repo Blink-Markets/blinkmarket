@@ -47,13 +47,70 @@ const noSwallowedError = {
 
 // --- A write to process.env ---------------------------------------------------------------------
 
-const isEnv = (node) =>
-  node?.type === "MemberExpression" &&
-  node.object.type === "Identifier" &&
-  node.object.name === "process" &&
-  (node.property.name === "env" || node.property.value === "env");
+const wrappers = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion"]);
+const unwrapped = (node) => (wrappers.has(node?.type) ? unwrapped(node.expression) : node);
+const propertyName = (node) => (node.computed ? node.property.value : node.property.name);
+const processModules = new Set(["node:process", "process"]);
 
-const writesEnv = (target) => isEnv(target) || (target?.type === "MemberExpression" && isEnv(target.object));
+/** The variable an identifier refers to, when this file declares or imports it. */
+function variableOf(context, node) {
+  for (let scope = context.sourceCode.getScope(node); scope; scope = scope.upper) {
+    const variable = scope.set.get(node.name);
+    if (variable) return variable;
+  }
+  return undefined;
+}
+
+/** `process`, however it was reached. */
+function isProcess(context, expression) {
+  const node = unwrapped(expression);
+  if (node?.type === "MemberExpression") return node.object.name === "globalThis" && propertyName(node) === "process";
+  if (node?.type !== "Identifier") return false;
+  if (node.name === "process") return true;
+  const [def] = variableOf(context, node)?.defs ?? [];
+  return def?.type === "ImportBinding" && processModules.has(def.parent.source.value) && def.node.type !== "ImportSpecifier";
+}
+
+/** `process.env`, or a name for it: a `const`, a destructured property or an import. */
+function isEnv(context, expression, followed = new Set()) {
+  const node = unwrapped(expression);
+  if (node?.type === "MemberExpression") return propertyName(node) === "env" && isProcess(context, node.object);
+  if (node?.type !== "Identifier") return false;
+  const [def] = variableOf(context, node)?.defs ?? [];
+  if (!def || followed.has(def)) return false;
+  followed.add(def);
+  if (def.type === "ImportBinding") {
+    return processModules.has(def.parent.source.value) && def.node.imported?.name === "env";
+  }
+  if (def.type !== "Variable") return false;
+  const { id, init } = def.node;
+  if (id.type === "Identifier") return isEnv(context, init, followed);
+  return (
+    id.type === "ObjectPattern" &&
+    isProcess(context, init) &&
+    id.properties.some((property) => property.key?.name === "env" && property.value === def.name)
+  );
+}
+
+/** The parts of an assignment target that are the environment or one of its variables. */
+function envTargets(context, pattern) {
+  const target = unwrapped(pattern);
+  switch (target?.type) {
+    case "ArrayPattern":
+      return target.elements.flatMap((element) => (element ? envTargets(context, element) : []));
+    case "ObjectPattern":
+      return target.properties.flatMap((property) => envTargets(context, property.value ?? property.argument));
+    case "RestElement":
+      return envTargets(context, target.argument);
+    case "AssignmentPattern":
+      return envTargets(context, target.left);
+    case "MemberExpression":
+      // `process.env = x`, or a write to one of its variables. Reassigning an alias writes nothing.
+      return isEnv(context, target) || isEnv(context, target.object) ? [target] : [];
+    default:
+      return [];
+  }
+}
 
 const noEnvWrite = {
   meta: {
@@ -65,11 +122,14 @@ const noEnvWrite = {
   },
   create(context) {
     const report = (node) => context.report({ node, messageId: "write" });
+    const written = (node, target) => envTargets(context, target).length > 0 && report(node);
     return {
-      AssignmentExpression: (node) => writesEnv(node.left) && report(node),
-      "UnaryExpression[operator='delete']": (node) => writesEnv(node.argument) && report(node),
-      "CallExpression[callee.object.name=/^(Object|Reflect)$/][callee.property.name=/^(assign|set|defineProperty|deleteProperty)$/]":
-        (node) => isEnv(node.arguments[0]) && report(node),
+      AssignmentExpression: (node) => written(node, node.left),
+      UpdateExpression: (node) => written(node, node.argument),
+      "UnaryExpression[operator='delete']": (node) => written(node, node.argument),
+      "ForOfStatement, ForInStatement": (node) => node.left.type !== "VariableDeclaration" && written(node, node.left),
+      "CallExpression[callee.object.name=/^(Object|Reflect)$/][callee.property.name=/^(assign|set|defineProperty|defineProperties|deleteProperty)$/]":
+        (node) => isEnv(context, node.arguments[0]) && report(node),
     };
   },
 };

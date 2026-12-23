@@ -52,6 +52,31 @@ test("a write to process.env is refused outside tests/helpers/", async () => {
     assert.deepEqual(await rules(inTest(body)), ["blink/no-env-write"], body);
   }
   assert.deepEqual(await rules(inTest("const env = { ...process.env, A: '1' };\n env.B = '2';")), []);
+  // The environment under another name, and the other ways to write to it.
+  for (const body of [
+    "const e = process.env;\n e.B = '1';",
+    "const e = process.env;\n const f = e;\n delete f.B;",
+    "const { env } = process;\n env.B = '1';",
+    "const e = process.env;\n Object.assign(e, { A: '1' });",
+    "[process.env.A] = ['1'];",
+    "({ a: process.env.A } = { a: '1' });",
+    "for (process.env.A of ['1']) assert.ok(process.env.A);",
+    "(process.env as Record<string, string>).A = '1';",
+    "globalThis.process.env.A = '1';",
+    "Object.defineProperties(process.env, {});",
+  ]) {
+    assert.deepEqual(await rules(inTest(body)), ["blink/no-env-write"], body);
+  }
+  for (const [from, body] of [
+    ['import { env } from "node:process";', "env.B = '1';"],
+    ['import { env as settings } from "process";', "delete settings.B;"],
+    ['import host from "node:process";', "host.env.B = '1';"],
+    ['import * as host from "node:process";', "host.env.B = '1';"],
+  ] as const) {
+    assert.deepEqual(await rules(`${from}\n${inTest(body)}`), ["blink/no-env-write"], `${from} ${body}`);
+  }
+  assert.deepEqual(await rules(inTest("const e = process.env.A;\n const copy = { e };\n copy.e = '2';")), []);
+  assert.deepEqual(await rules(inTest("const [a] = [process.env.A];\n let e = process.env;\n e = {};\n assert.ok(e, a);")), []);
   assert.deepEqual(await rules(inTest("process.env.A = '1';"), "tests/helpers/anvil.ts"), []);
 });
 
