@@ -291,19 +291,19 @@ export function t52() {
     for (const honest of range(1, 99, 1))
       for (const price of [5, 25, 50, 75, 95]) {
         for (const quantity of [1n, 10n]) {
-        const moved = (cost: number) => (cost < price ? cost : price);
-        const m = market(["party", "maker"]);
-        m.open({ maker: "party", taker: "alias", side: "YES", quantity, priceBps: bps(minted) });
-        let refused = false;
-        try {
-          m.sell({ maker: "maker", seller: "alias", side: "YES", quantity, priceBps: bps(price), minCost: quantity * BigInt(moved(honest)) * HUNDREDTH });
-        } catch (error) {
-          if (!(error instanceof PositionRevert) || error.error !== "CostTooLow") throw error;
-          refused = true;
-        }
-        offers++;
-        if (moved(honest) > moved(minted) && !refused) slippedThrough++;
-        if (moved(honest) <= moved(minted) && refused) honestRefused++;
+          const moved = (cost: number) => (cost < price ? cost : price);
+          const m = market(["party", "maker"]);
+          m.open({ maker: "party", taker: "alias", side: "YES", quantity, priceBps: bps(minted) });
+          let refused = false;
+          try {
+            m.sell({ maker: "maker", seller: "alias", side: "YES", quantity, priceBps: bps(price), minCost: quantity * BigInt(moved(honest)) * HUNDREDTH });
+          } catch (error) {
+            if (!(error instanceof PositionRevert) || error.error !== "CostTooLow") throw error;
+            refused = true;
+          }
+          offers++;
+          if (moved(honest) > moved(minted) && !refused) slippedThrough++;
+          if (moved(honest) <= moved(minted) && refused) honestRefused++;
         }
       }
 
@@ -335,18 +335,18 @@ export function t52() {
   // (3) and (4): the party mints with its alias, sells the YES half, and keeps the NO half.
   let [resold, betterThanOrdinary] = [0, 0];
   for (const quantity of [1n, 10n])
-  for (const minted of range(1, 99, 1))
-    for (const price of range(1, 99, 1)) {
-      const m = market(["party", "maker"]);
-      const start = m.wallet("party") + m.makerFree("party");
-      m.open({ maker: "party", taker: "alias", side: "YES", quantity, priceBps: bps(minted) });
-      m.sell({ maker: "maker", seller: "alias", side: "YES", quantity, priceBps: bps(price), minCost: 0n });
-      const net = (outcome: "YES" | "NO") => m.wallet("party") + m.makerFree("party") + m.wallet("alias") + owed(m, "party", outcome) + owed(m, "alias", outcome) - start;
-      // The ordinary position: NO bought at one less the price.
-      const paid = quantity * BigInt(100 - price) * HUNDREDTH;
-      resold++;
-      if (net("YES") > -paid || net("NO") > quantity * ONE - paid) betterThanOrdinary++;
-    }
+    for (const minted of range(1, 99, 1))
+      for (const price of range(1, 99, 1)) {
+        const m = market(["party", "maker"]);
+        const start = m.wallet("party") + m.makerFree("party");
+        m.open({ maker: "party", taker: "alias", side: "YES", quantity, priceBps: bps(minted) });
+        m.sell({ maker: "maker", seller: "alias", side: "YES", quantity, priceBps: bps(price), minCost: 0n });
+        const net = (outcome: "YES" | "NO") => m.wallet("party") + m.makerFree("party") + m.wallet("alias") + owed(m, "party", outcome) + owed(m, "alias", outcome) - start;
+        // The ordinary position: NO bought at one less the price.
+        const paid = quantity * BigInt(100 - price) * HUNDREDTH;
+        resold++;
+        if (net("YES") > -paid || net("NO") > quantity * ONE - paid) betterThanOrdinary++;
+      }
   const m = market(["party", "maker"]);
   m.open({ maker: "party", taker: "alias", side: "YES", quantity: 1n, priceBps: bps(1) });
   m.sell({ maker: "maker", seller: "alias", side: "YES", quantity: 1n, priceBps: bps(50), minCost: 0n });

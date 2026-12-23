@@ -24,6 +24,7 @@ The rule allows the sponsor's trades to pay, on INVALID, the larger of nothing a
 - **Where it comes from.** Without a sale, no order of purchases pays anything on INVALID: each cost comes back and no more. With sales, the trades pay exactly the sum of the gains of the sales above cost, in every order. So early exit is what lets a sponsor keep a gain through INVALID. That it keeps a realised gain was accepted with the criterion; that its losses do not count against it is the miss.
 - **What early exit does not change.** Selling at a loss pays the same on INVALID as keeping those shares. The refund of a loss comes from the refund at cost (O-47).
 - **What it means.** Whoever can force INVALID can trade on both outcomes, sell what gains and have the rest refunded.
+- **The sponsor needs no price move.** With a second account it can mint cheap shares and sell them to a maker (see T-52). The rule counts that as a realised gain, so these runs, which play one sponsor account, do not show it as a miss. A sponsor that controls the source forces INVALID at no cost, so the break-even chance of T-52 does not protect the maker from it.
 
 The criterion stays as registered. Whether to accept this result is the user's decision.
 

@@ -33,9 +33,12 @@ test("T-2: the recorded sweep, and one of its windows again", () => {
   assert.deepEqual([cells, pass, cellsProfitableAtOldSafeDepth], [1332, true, 1224]);
   assert.equal(Number(maxProfitAtOldSafeDepth).toFixed(2), "336.89");
   assert.deepEqual(literalFormula, { roundTripLoses: 108, cellsAboveTolerance: 36, cellsWithoutDepth: 72 });
+  const atMostTheTolerance = (text: string) => assert.ok(Number(text) <= 0.000001, text);
+  atMostTheTolerance(results["T-2"].maxProfitAtOrBelowNewSafeDepth);
   const one = t2WithExit(["1000"], [1]);
   assert.deepEqual([one.cells, one.pass, one.cellsProfitableAtOldSafeDepth], [37, true, 34]);
   assert.deepEqual(one.literalFormula, { roundTripLoses: 3, cellsAboveTolerance: 1, cellsWithoutDepth: 2 });
+  atMostTheTolerance(one.maxProfitAtOrBelowNewSafeDepth);
   assert.deepEqual(one.example, results["T-2"].example);
 });
 
