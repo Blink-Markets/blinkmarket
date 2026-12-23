@@ -77,6 +77,26 @@ test("a write to process.env is refused outside tests/helpers/", async () => {
   ] as const) {
     assert.deepEqual(await rules(`${from}\n${inTest(body)}`), ["blink/no-env-write"], `${from} ${body}`);
   }
+  // A name stands for the environment, or for `process`, when every value it is given is that one.
+  for (const body of [
+    "let e;\n e = process.env;\n e.A = '1';",
+    "let e = process.env;\n e = process.env;\n e.A = '1';",
+    "const px = process;\n px.env.A = '1';",
+    "let px;\n px = process;\n delete px.env.A;",
+    "const px = process;\n const { env } = px;\n env.A = '1';",
+    "let env;\n ({ env } = process);\n env.A = '1';",
+  ]) {
+    assert.deepEqual(await rules(inTest(body)), ["blink/no-env-write"], body);
+  }
+  for (const body of [
+    "let e = process.env;\n e = { ...e };\n e.A = '1';",
+    "let e;\n e = process.env;\n e = { ...e };\n e.A = '1';",
+    "let { env } = process;\n env = { ...env };\n env.A = '1';",
+    "let px = process;\n px = { ...px, env: {} };\n px.env.A = '1';",
+    "for (const e of [process.env.A]) { const copy = { e }; copy.e = '2'; }",
+  ]) {
+    assert.deepEqual(await rules(inTest(body)), [], body);
+  }
   assert.deepEqual(await rules(inTest("const e = process.env.A;\n const copy = { e };\n copy.e = '2';")), []);
   assert.deepEqual(await rules(inTest("const [a] = [process.env.A];\n let e = process.env;\n e = {};\n assert.ok(e, a);")), []);
   assert.deepEqual(await rules(inTest("process.env.A = '1';"), "tests/helpers/anvil.ts"), []);

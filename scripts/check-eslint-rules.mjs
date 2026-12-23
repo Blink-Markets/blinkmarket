@@ -62,34 +62,61 @@ function variableOf(context, node) {
   return undefined;
 }
 
+// A name stands for `process` or `process.env` when every value the file gives it is that one. It
+// may be written in its declaration or later, but a name that is also given anything else (a copy,
+// say) is not followed, for none of its writes.
+
+/** What a write reference gives its name: the value, and the property a destructuring takes of it. */
+function givenBy({ identifier, writeExpr }) {
+  const parent = identifier.parent;
+  const assigns = (node, target) =>
+    (node.type === "VariableDeclarator" && node.id === target && node.init === writeExpr) ||
+    (node.type === "AssignmentExpression" && node.operator === "=" && node.left === target);
+  if (assigns(parent, identifier)) return { value: writeExpr };
+  if (parent.type !== "Property" || parent.computed || parent.parent.type !== "ObjectPattern") return undefined;
+  if (!assigns(parent.parent.parent, parent.parent)) return undefined;
+  return { value: writeExpr, property: parent.key.name ?? parent.key.value };
+}
+
+/** Whether `variable` is written at all, and every value it is given passes `is`. */
+function alwaysGiven(variable, followed, is) {
+  if (followed.has(variable)) return false;
+  followed.add(variable);
+  const writes = variable.references.filter((reference) => reference.isWrite());
+  const all = writes.length > 0 && writes.every((reference) => {
+    const given = givenBy(reference);
+    return given !== undefined && is(given);
+  });
+  followed.delete(variable);
+  return all;
+}
+
 /** `process`, however it was reached. */
-function isProcess(context, expression) {
+function isProcess(context, expression, followed = new Set()) {
   const node = unwrapped(expression);
   if (node?.type === "MemberExpression") return node.object.name === "globalThis" && propertyName(node) === "process";
   if (node?.type !== "Identifier") return false;
   if (node.name === "process") return true;
-  const [def] = variableOf(context, node)?.defs ?? [];
-  return def?.type === "ImportBinding" && processModules.has(def.parent.source.value) && def.node.type !== "ImportSpecifier";
+  const variable = variableOf(context, node);
+  const [def] = variable?.defs ?? [];
+  if (def?.type === "ImportBinding") return processModules.has(def.parent.source.value) && def.node.type !== "ImportSpecifier";
+  if (def?.type !== "Variable") return false;
+  return alwaysGiven(variable, followed, ({ value, property }) => property === undefined && isProcess(context, value, followed));
 }
 
-/** `process.env`, or a name for it: a `const`, a destructured property or an import. */
+/** `process.env`, or a name for it: a variable, a destructured property or an import. */
 function isEnv(context, expression, followed = new Set()) {
   const node = unwrapped(expression);
   if (node?.type === "MemberExpression") return propertyName(node) === "env" && isProcess(context, node.object);
   if (node?.type !== "Identifier") return false;
-  const [def] = variableOf(context, node)?.defs ?? [];
-  if (!def || followed.has(def)) return false;
-  followed.add(def);
-  if (def.type === "ImportBinding") {
+  const variable = variableOf(context, node);
+  const [def] = variable?.defs ?? [];
+  if (def?.type === "ImportBinding") {
     return processModules.has(def.parent.source.value) && def.node.imported?.name === "env";
   }
-  if (def.type !== "Variable") return false;
-  const { id, init } = def.node;
-  if (id.type === "Identifier") return isEnv(context, init, followed);
-  return (
-    id.type === "ObjectPattern" &&
-    isProcess(context, init) &&
-    id.properties.some((property) => property.key?.name === "env" && property.value === def.name)
+  if (def?.type !== "Variable") return false;
+  return alwaysGiven(variable, followed, ({ value, property }) =>
+    property === undefined ? isEnv(context, value, followed) : property === "env" && isProcess(context, value),
   );
 }
 
