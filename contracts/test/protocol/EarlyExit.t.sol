@@ -9,11 +9,11 @@ import {IBlinkMarkets} from "../../src/protocol/interfaces/IBlinkMarkets.sol";
 import {Role, Outcome} from "../../src/protocol/BlinkTypes.sol";
 
 /// Selling to a maker and the automatic merge (spec O-50 to O-54), on the examples of the spec and at each refusal.
-contract EarlyExitTest is ProtocolScenario {
-    uint8 private constant YES = 0;
-    uint8 private constant NO = 1;
-    uint256 private id;
-    address private other;
+abstract contract EarlyExitBase is ProtocolScenario {
+    uint8 internal constant YES = 0;
+    uint8 internal constant NO = 1;
+    uint256 internal id;
+    address internal other;
 
     event PositionSold(
         uint256 indexed marketId, bytes32 indexed digest, address maker, address indexed seller, uint8 side,
@@ -36,18 +36,18 @@ contract EarlyExitTest is ProtocolScenario {
         _open(id);
     }
 
-    function _buy(uint256 key, address who, uint8 side, uint64 quantity, uint16 price) private {
+    function _buy(uint256 key, address who, uint8 side, uint64 quantity, uint16 price) internal {
         (IBlinkMarkets.Quote memory q, bytes memory sig) = _quoteAt(id, key, who, side, quantity, price);
         vm.prank(who); markets.fillQuote(q, sig);
     }
 
-    function _buyFails(bytes4 error, uint256 key, address who, uint8 side, uint64 quantity) private {
+    function _buyFails(bytes4 error, uint256 key, address who, uint8 side, uint64 quantity) internal {
         (IBlinkMarkets.Quote memory q, bytes memory sig) = _quoteAt(id, key, who, side, quantity, 5000);
         _refused(error, q, sig);
     }
 
     function _saleQuote(uint256 key, address who, uint8 side, uint64 quantity, uint16 price, uint256 minCost)
-        private returns (IBlinkMarkets.Quote memory q, bytes memory sig)
+        internal returns (IBlinkMarkets.Quote memory q, bytes memory sig)
     {
         (q,) = _quoteAt(id, key, who, side, quantity, price);
         q.action = 1;
@@ -55,22 +55,22 @@ contract EarlyExitTest is ProtocolScenario {
         sig = _signed(key, q);
     }
 
-    function _sell(uint256 key, address who, uint8 side, uint64 quantity, uint16 price) private {
+    function _sell(uint256 key, address who, uint8 side, uint64 quantity, uint16 price) internal {
         (IBlinkMarkets.Quote memory q, bytes memory sig) = _saleQuote(key, who, side, quantity, price, 0);
         vm.prank(who); markets.fillQuote(q, sig);
     }
 
-    function _sellFails(bytes4 error, uint256 key, address who, uint8 side, uint64 quantity, uint16 price, uint256 minCost) private {
+    function _sellFails(bytes4 error, uint256 key, address who, uint8 side, uint64 quantity, uint16 price, uint256 minCost) internal {
         (IBlinkMarkets.Quote memory q, bytes memory sig) = _saleQuote(key, who, side, quantity, price, minCost);
         _refused(error, q, sig);
     }
 
-    function _refused(bytes4 error, IBlinkMarkets.Quote memory q, bytes memory sig) private {
+    function _refused(bytes4 error, IBlinkMarkets.Quote memory q, bytes memory sig) internal {
         vm.expectRevert(error);
         vm.prank(q.taker); markets.fillQuote(q, sig);
     }
 
-    function _is(address who, uint256 yes, uint256 no, uint256 cost, uint256 refundOnly, uint256 deferred) private view {
+    function _is(address who, uint256 yes, uint256 no, uint256 cost, uint256 refundOnly, uint256 deferred) internal view {
         (uint256 y, uint256 n) = markets.getPosition(id, who);
         (uint256 r, uint256 d) = markets.positionClaims(id, who);
         eq(y, yes); eq(n, no); eq(r, refundOnly); eq(d, deferred);
@@ -78,10 +78,12 @@ contract EarlyExitTest is ProtocolScenario {
         require(markets.hasInterest(id, who) == (yes + no + cost + refundOnly + deferred != 0), "interest");
     }
 
-    function _finalize(Outcome outcome) private {
+    function _finalize(Outcome outcome) internal {
         vm.prank(address(resolution)); markets.finalize(id, outcome, address(this));
     }
+}
 
+contract EarlyExitTest is EarlyExitBase {
     function _redeems(address who, uint256 payout) private {
         uint256 before = shares.balanceOf(who);
         vm.prank(who); markets.redeem(id);
@@ -208,100 +210,6 @@ contract EarlyExitTest is ProtocolScenario {
         _sell(MAKER2_KEY, taker, YES, 1, 1);
         eq(shares.balanceOf(taker), before);
         eq(markets.feesPaidBy(id, taker) - seller, p.minTakerFee + ONE / 10_000);
-    }
-
-    function test_aSaleBelowMinCostOrAboveTheSharesHeldIsRefused() public {
-        _buy(MAKER_KEY, taker, YES, 10, 3000);
-        _sellFails(BlinkMarkets.CostTooLow.selector, MAKER2_KEY, taker, YES, 10, 7000, 3 * ONE + 1);
-        _sellFails(BlinkMarkets.NoPosition.selector, MAKER2_KEY, taker, YES, 11, 7000, 0);
-        _sellFails(BlinkMarkets.NoPosition.selector, MAKER2_KEY, taker, NO, 1, 7000, 0);
-        _sellFails(BlinkMarkets.InvalidQuantity.selector, MAKER2_KEY, taker, YES, 0, 7000, 0);
-        _sellFails(BlinkMarkets.InvalidTaker.selector, MAKER_KEY, maker, NO, 1, 7000, 0);
-        _is(taker, 10, 0, 3 * ONE, 0, 0);
-    }
-
-    function test_aSaleFollowsTheTimesOfBuying() public {
-        _buy(MAKER_KEY, taker, YES, 10, 3000);
-        uint64 closeAt = markets.getMarket(id).closeAt;
-        vm.warp(closeAt - 30);
-        _sell(MAKER2_KEY, taker, YES, 1, 5000);
-        vm.warp(closeAt);
-        _sellFails(BlinkMarkets.MarketClosed.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
-        vm.prank(address(resolution)); markets.setProposed(id);
-        _sellFails(BlinkMarkets.MarketNotOpen.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
-        vm.prank(address(resolution)); markets.setDisputed(id);
-        _sellFails(BlinkMarkets.MarketNotOpen.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
-        _finalize(Outcome.YES);
-        _sellFails(BlinkMarkets.MarketNotOpen.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
-        id = _create(10);
-        _sellFails(BlinkMarkets.MarketNotOpen.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
-        vm.startPrank(address(resolution));
-        markets.markCreationChallenged(id);
-        markets.resolveCreation(id, true, challenger, address(this));
-        vm.stopPrank();
-        _sellFails(BlinkMarkets.MarketNotOpen.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
-    }
-
-    function test_aSaleNeedsAFreshQuote() public {
-        _buy(MAKER_KEY, taker, YES, 10, 3000);
-        (IBlinkMarkets.Quote memory q, bytes memory sig) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, 0);
-        vm.prank(taker); markets.fillQuote(q, sig);
-        _refused(BlinkMarkets.QuoteAlreadyConsumed.selector, q, sig);
-        (q, sig) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, 0);
-        vm.prank(maker2); markets.cancelQuote(q);
-        _refused(BlinkMarkets.QuoteAlreadyCancelled.selector, q, sig);
-        (q, sig) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, 0);
-        vm.prank(maker2); markets.incrementMakerEpoch();
-        _refused(BlinkMarkets.EpochMismatch.selector, q, sig);
-    }
-
-    function test_theBuyerNeedsTheMakerRoleAndTheSellerNone() public {
-        _buy(MAKER_KEY, taker, YES, 10, 3000);
-        vm.prank(taker); registry.requestRoleExit(Role.TRADER);
-        _sell(MAKER2_KEY, taker, YES, 4, 5000);
-        _is(taker, 6, 0, 18 * ONE / 10, 0, 0);
-        // A maker holds shares too, and sells them like anyone.
-        _sell(MAKER2_KEY, maker, NO, 4, 5000);
-        vm.prank(maker2); registry.requestRoleExit(Role.MAKER);
-        _sellFails(BlinkMarkets.MissingRole.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
-    }
-
-    function test_aSignatureHoldsForOneActionAndOneCost() public {
-        _buy(MAKER_KEY, taker, YES, 10, 3000);
-        (IBlinkMarkets.Quote memory q, bytes memory sig) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, 0);
-        q.action = 0;
-        _refused(BlinkMarkets.InvalidSignature.selector, q, sig);
-        (q, sig) = _quoteAt(id, MAKER2_KEY, taker, YES, 1, 5000);
-        q.action = 1;
-        _refused(BlinkMarkets.InvalidSignature.selector, q, sig);
-        (q, sig) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, ONE / 10);
-        q.minCost = 0;
-        _refused(BlinkMarkets.InvalidSignature.selector, q, sig);
-        // An action that does not exist, and an opening quote with a cost, are refused although they are signed.
-        q.action = 2;
-        _refused(BlinkMarkets.InvalidAction.selector, q, _signed(MAKER2_KEY, q));
-        q.action = 0; q.minCost = 1;
-        _refused(BlinkMarkets.InvalidAction.selector, q, _signed(MAKER2_KEY, q));
-    }
-
-    function test_theOldDomainAndTheOldQuoteAreRefused() public {
-        (IBlinkMarkets.Quote memory q,) = _quoteAt(id, MAKER_KEY, taker, YES, 1, 5000);
-        bytes32 domainType = keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
-        bytes32 oldType = keccak256(
-            "Quote(uint256 marketId,bytes32 specHash,address maker,address taker,uint8 side,uint64 quantity,uint16 priceBps,uint64 validAfter,uint64 expiresAt,uint256 nonce,uint256 epoch)"
-        );
-        bytes32 newBody = keccak256(abi.encode(markets.QUOTE_TYPEHASH(), q));
-        bytes32 oldBody = keccak256(bytes.concat(abi.encode(oldType, q.marketId, q.specHash, q.maker, q.taker, q.side),
-            abi.encode(q.quantity, q.priceBps, q.validAfter, q.expiresAt, q.nonce, q.epoch)));
-        bytes32[2] memory versions = [keccak256("0.2"), keccak256("0.3")];
-        bytes32[2] memory bodies = [oldBody, newBody];
-        for (uint256 i; i < 4; ++i) {
-            bytes32 domain =
-                keccak256(abi.encode(domainType, keccak256("Blink RFQ"), versions[i / 2], block.chainid, address(markets)));
-            (uint8 v, bytes32 r, bytes32 s) = vm.sign(MAKER_KEY, keccak256(abi.encodePacked("\x19\x01", domain, bodies[i % 2])));
-            if (i < 3) { _refused(BlinkMarkets.InvalidSignature.selector, q, abi.encodePacked(r, s, v)); continue; }
-            vm.prank(taker); markets.fillQuote(q, abi.encodePacked(r, s, v));
-        }
     }
 
     function test_aMakerPaysBeforeItsMergeReleasesAnything() public {
@@ -440,5 +348,118 @@ contract EarlyExitTest is ProtocolScenario {
         _commit(dispute, j2, 0);
         _finalize(Outcome.NO);
         _redeems(maker, 4 * ONE / 10);
+    }
+}
+
+/// The refusals of a sale, in a contract of their own: together the two are too large to compile.
+contract EarlyExitRefusalTest is EarlyExitBase {
+    function test_aSaleBelowMinCostOrAboveTheSharesHeldIsRefused() public {
+        _buy(MAKER_KEY, taker, YES, 10, 3000);
+        _sellFails(BlinkMarkets.CostTooLow.selector, MAKER2_KEY, taker, YES, 10, 7000, 3 * ONE + 1);
+        _sellFails(BlinkMarkets.NoPosition.selector, MAKER2_KEY, taker, YES, 11, 7000, 0);
+        _sellFails(BlinkMarkets.NoPosition.selector, MAKER2_KEY, taker, NO, 1, 7000, 0);
+        _sellFails(BlinkMarkets.InvalidQuantity.selector, MAKER2_KEY, taker, YES, 0, 7000, 0);
+        _sellFails(BlinkMarkets.InvalidTaker.selector, MAKER_KEY, maker, NO, 1, 7000, 0);
+        _is(taker, 10, 0, 3 * ONE, 0, 0);
+    }
+
+    function test_aSaleFollowsTheTimesOfBuying() public {
+        _buy(MAKER_KEY, taker, YES, 10, 3000);
+        uint64 closeAt = markets.getMarket(id).closeAt;
+        vm.warp(closeAt - 30);
+        _sell(MAKER2_KEY, taker, YES, 1, 5000);
+        vm.warp(closeAt);
+        _sellFails(BlinkMarkets.MarketClosed.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
+        vm.prank(address(resolution)); markets.setProposed(id);
+        _sellFails(BlinkMarkets.MarketNotOpen.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
+        vm.prank(address(resolution)); markets.setDisputed(id);
+        _sellFails(BlinkMarkets.MarketNotOpen.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
+        _finalize(Outcome.YES);
+        _sellFails(BlinkMarkets.MarketNotOpen.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
+        id = _create(10);
+        _sellFails(BlinkMarkets.MarketNotOpen.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
+        vm.startPrank(address(resolution));
+        markets.markCreationChallenged(id);
+        markets.resolveCreation(id, true, challenger, address(this));
+        vm.stopPrank();
+        _sellFails(BlinkMarkets.MarketNotOpen.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
+    }
+
+    function test_aSaleNeedsAFreshQuote() public {
+        _buy(MAKER_KEY, taker, YES, 10, 3000);
+        (IBlinkMarkets.Quote memory q, bytes memory sig) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, 0);
+        vm.prank(taker); markets.fillQuote(q, sig);
+        _refused(BlinkMarkets.QuoteAlreadyConsumed.selector, q, sig);
+        (q, sig) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, 0);
+        vm.prank(maker2); markets.cancelQuote(q);
+        _refused(BlinkMarkets.QuoteAlreadyCancelled.selector, q, sig);
+        (q, sig) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, 0);
+        vm.prank(maker2); markets.incrementMakerEpoch();
+        _refused(BlinkMarkets.EpochMismatch.selector, q, sig);
+    }
+
+    function test_aSaleKeepsTheRulesOfTheQuoteItself() public {
+        _buy(MAKER_KEY, taker, YES, 10, 3000);
+        _sellFails(BlinkMarkets.InvalidSide.selector, MAKER2_KEY, taker, 2, 1, 5000, 0);
+        _sellFails(BlinkMarkets.InvalidPrice.selector, MAKER2_KEY, taker, YES, 1, 0, 0);
+        _sellFails(BlinkMarkets.InvalidPrice.selector, MAKER2_KEY, taker, YES, 1, 10_000, 0);
+        (IBlinkMarkets.Quote memory q,) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, 0);
+        q.specHash = keccak256("another spec");
+        _refused(BlinkMarkets.InvalidSpec.selector, q, _signed(MAKER2_KEY, q));
+        (q,) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, 0);
+        q.expiresAt = q.validAfter + 61;
+        _refused(BlinkMarkets.InvalidQuoteTime.selector, q, _signed(MAKER2_KEY, q));
+        q.expiresAt = uint64(block.timestamp);
+        q.validAfter = q.expiresAt - 1;
+        _refused(BlinkMarkets.InvalidQuoteTime.selector, q, _signed(MAKER2_KEY, q));
+    }
+
+    function test_theBuyerNeedsTheMakerRoleAndTheSellerNone() public {
+        _buy(MAKER_KEY, taker, YES, 10, 3000);
+        vm.prank(taker); registry.requestRoleExit(Role.TRADER);
+        _sell(MAKER2_KEY, taker, YES, 4, 5000);
+        _is(taker, 6, 0, 18 * ONE / 10, 0, 0);
+        // A maker holds shares too, and sells them like anyone.
+        _sell(MAKER2_KEY, maker, NO, 4, 5000);
+        vm.prank(maker2); registry.requestRoleExit(Role.MAKER);
+        _sellFails(BlinkMarkets.MissingRole.selector, MAKER2_KEY, taker, YES, 1, 5000, 0);
+    }
+
+    function test_aSignatureHoldsForOneActionAndOneCost() public {
+        _buy(MAKER_KEY, taker, YES, 10, 3000);
+        (IBlinkMarkets.Quote memory q, bytes memory sig) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, 0);
+        q.action = 0;
+        _refused(BlinkMarkets.InvalidSignature.selector, q, sig);
+        (q, sig) = _quoteAt(id, MAKER2_KEY, taker, YES, 1, 5000);
+        q.action = 1;
+        _refused(BlinkMarkets.InvalidSignature.selector, q, sig);
+        (q, sig) = _saleQuote(MAKER2_KEY, taker, YES, 1, 5000, ONE / 10);
+        q.minCost = 0;
+        _refused(BlinkMarkets.InvalidSignature.selector, q, sig);
+        // An action that does not exist, and an opening quote with a cost, are refused although they are signed.
+        q.action = 2;
+        _refused(BlinkMarkets.InvalidAction.selector, q, _signed(MAKER2_KEY, q));
+        q.action = 0; q.minCost = 1;
+        _refused(BlinkMarkets.InvalidAction.selector, q, _signed(MAKER2_KEY, q));
+    }
+
+    function test_theOldDomainAndTheOldQuoteAreRefused() public {
+        (IBlinkMarkets.Quote memory q,) = _quoteAt(id, MAKER_KEY, taker, YES, 1, 5000);
+        bytes32 domainType = keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+        bytes32 oldType = keccak256(
+            "Quote(uint256 marketId,bytes32 specHash,address maker,address taker,uint8 side,uint64 quantity,uint16 priceBps,uint64 validAfter,uint64 expiresAt,uint256 nonce,uint256 epoch)"
+        );
+        bytes32 newBody = keccak256(abi.encode(markets.QUOTE_TYPEHASH(), q));
+        bytes32 oldBody = keccak256(bytes.concat(abi.encode(oldType, q.marketId, q.specHash, q.maker, q.taker, q.side),
+            abi.encode(q.quantity, q.priceBps, q.validAfter, q.expiresAt, q.nonce, q.epoch)));
+        bytes32[2] memory versions = [keccak256("0.2"), keccak256("0.3")];
+        bytes32[2] memory bodies = [oldBody, newBody];
+        for (uint256 i; i < 4; ++i) {
+            bytes32 domain =
+                keccak256(abi.encode(domainType, keccak256("Blink RFQ"), versions[i / 2], block.chainid, address(markets)));
+            (uint8 v, bytes32 r, bytes32 s) = vm.sign(MAKER_KEY, keccak256(abi.encodePacked("\x19\x01", domain, bodies[i % 2])));
+            if (i < 3) { _refused(BlinkMarkets.InvalidSignature.selector, q, abi.encodePacked(r, s, v)); continue; }
+            vm.prank(taker); markets.fillQuote(q, abi.encodePacked(r, s, v));
+        }
     }
 }

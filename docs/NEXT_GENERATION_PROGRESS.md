@@ -263,7 +263,7 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 **Sizes.** `BlinkMarkets` is 22,193 bytes, 1,645 more, with 2,383 left. No external library is needed.
 
 **Verification.**
-- `pnpm test:contracts`: 465 passed. `PositionVectors` replays the 254 steps and 7 settlements of the reference model with equal amounts. The invariant suite sells and merges at random and checks I-26 to I-29.
+- `pnpm test:contracts`: 466 passed. `PositionVectors` replays the 254 steps and 7 settlements of the reference model with equal amounts. The invariant suite sells and merges at random and checks I-26 to I-29.
 - Eight faults put into the contracts one at a time were each caught: no cap on the cost moved, no deferred part, no refund-only part of a merge or of a seller, no `minCost` check, a juror conflict on shares only, the sale fee under the wrong account, and a merge that helps the maker pay.
 - `tests/early-exit-index.test.ts` replays the same vectors through the index.
 - `pnpm test:anvil`: 96 passed.
@@ -274,4 +274,4 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 
 **For Task 5.** The reference trader still remembers a full market for good, although a merge now makes room again.
 
-**Review.** Round 1, by an agent that did not write the change: no defect in either contract, after a separate fuzz of 1,000 runs with 60 steps each. Three Medium and two Low findings off chain. The index accepted a range that had lost its `PositionMerged`, because every amount matched, and stopped at the account's next fill; it now refuses such a range. Two groups of checks had no test that failed without them: what `p2-alpha-1` keeps in the relay, the API wiring, the verifier and the agents, and the new checks in the SDK, the log reader and the reducer. Tests now cover each, and the Anvil index test sells three times and buys the other side. The Lows were a doc and a comment. Round 2 is pending.
+**Review.** Round 1, by an agent that did not write the change: no defect in either contract, after a separate fuzz of 1,000 runs with 60 steps each. Three Medium and two Low findings off chain. The index accepted a range that had lost its `PositionMerged`, because every amount matched, and stopped at the account's next fill; it now refuses such a range. Two groups of checks had no test that failed without them: what `p2-alpha-1` keeps in the relay, the API wiring, the verifier and the agents, and the new checks in the SDK, the log reader and the reducer. Tests now cover each, and the Anvil index test sells three times and buys the other side. The Lows were a doc and a comment. Round 2 approved it, with three Lows, fixed here: sales had no test of their own for the side, price, times and spec hash that both actions share, and two sentences were wrong.

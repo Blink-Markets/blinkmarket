@@ -318,7 +318,7 @@ test(
         String(100n * UNIT_18 - 2n * UNIT_18 - makerFee),
       );
       // The taker sells YES back to the second maker at a loss, at a gain and for almost nothing, then buys NO against what is
-      // left. Every step merges on one side, and check() compares the index with the chain and with a rebuild.
+      // left. All but the third sale merge on one side, and check() compares the index with the chain and with a rebuild.
       const seller = anvil.accounts.taker.address.toLowerCase();
       let exits = filled;
       for (const [nonce, quantity, priceBps, action] of [
