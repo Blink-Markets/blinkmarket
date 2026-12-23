@@ -26,7 +26,7 @@ The rule allows the sponsor's trades to pay, on INVALID, the larger of nothing a
 - **What it means.** Whoever can force INVALID can trade on both outcomes, sell what gains and have the rest refunded.
 - **The sponsor needs no price move.** With a second account it can mint cheap shares and sell them to a maker (see T-52). The rule counts that as a realised gain, so these runs, which play one sponsor account, do not show it as a miss. A sponsor that controls the source forces INVALID at no cost, so the break-even chance of T-52 does not protect the maker from it.
 
-The criterion stays as registered. Whether to accept this result is the user's decision.
+**Decided by the user on 2026-12-23.** The testnet keeps the rules as they are. The criterion stays as registered, the result stays recorded as a miss, and the risk is disclosed. It must be decided again before mainnet, together with the stall of T-29 that costs nothing. A limit on the price above the cost was not chosen: it would also refuse holders who take a profit.
 
 ## T-52: what the shortfall limit does not bound
 

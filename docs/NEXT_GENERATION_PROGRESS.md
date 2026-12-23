@@ -323,7 +323,7 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 
 ### Task 6. The attack runs, and closing the stage
 
-**Status.** The runs are done. The stage is not closed: T-13b misses its rule as registered, and the user decides about it.
+**Status.** The runs are done. T-13b misses its rule as registered. On 2026-12-23 the user accepted that for the testnet, with the miss recorded and the risk disclosed; it must be decided again before mainnet. The stage closes when its pull requests are merged.
 
 **Scope.** T-2, T-13b, T-29, T-50, T-52 and T-53 under early exit (O-58). The criteria were registered in their own commit, and the user approved them on 2026-12-23 before any strategy ran.
 
