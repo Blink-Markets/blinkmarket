@@ -141,11 +141,40 @@ and at least once a quarter, the maintainer:
 - reviews the reviewers: how many merged changes needed a revert or a fix right after, how many
   findings came only after the merge, and which step missed them.
 
+## Static checks
+
+Rules that a machine reads before a reviewer does. "Blocks" fails `pnpm check`; "observes" only
+reports, as a new gate that judges by shape does (above). Each existing exception is named, with a
+reason, next to its rule, and those lists only shrink.
+
+| Rule | Where | Mode |
+| --- | --- | --- |
+| No focused test; a skip, `todo` or expected failure only when listed | `tests/repo-conventions.test.ts` | Blocks |
+| Fixed waits and retries in tests | `tests/repo-conventions.test.ts` | Observes |
+| Scripts, tests and images run the Node version in `.nvmrc` | `tests/toolchain.test.ts` | Blocks |
+| Paths and line numbers named in Markdown exist (plans and specs excepted) | `tests/repo-conventions.test.ts` | Observes |
+| Reliability triggers and CODEOWNERS patterns name files that exist | `tests/repo-conventions.test.ts` | Blocks |
+| The error reference names every error status and code the API answers | `tests/api-error-reference.test.ts` | Blocks |
+| A pull request's title and description | `.github/workflows/pr-description.yml` | Observes, not part of `ci-ok` |
+| In tests: a promise nothing waits for, a write to `process.env`, an unseeded property, an empty test, an assertion that cannot fail | `pnpm lint` (`eslint.config.mjs`) | Blocks |
+| In tests: a catch that drops the error, a test with no visible assertion | `pnpm lint` | Observes |
+| actionlint over the workflows, without shellcheck | `tests/workflow-lint.test.ts` | Blocks |
+
+- An observing rule of a test writes `OBSERVE <rule>` to the log and, on GitHub, to the job summary.
+  It blocks once its mode in the file named above says so.
+- Making the description check blocking takes two steps: set its mode to `enforce` in
+  `scripts/check-pr-description.ts`, and require its `report` job in the branch rules, since
+  `ci-ok` cannot wait for another workflow. It would then stay red until the review of the head is
+  recorded in the description.
+- pnpm downloads the pinned Node version when the machine has another one, and
+  `tests/workflow-lint.test.ts` downloads actionlint. Both need the network once.
+
 ## What is not enforced yet
 
 Stated so that nobody assumes more than there is:
 
-- The pull request template asks for the evidence; no check reads it.
+- The pull request template asks for the evidence; the check that reads it only reports, and it
+  cannot tell whether a result is true.
 - `package.json` defines what `pnpm check` and `pnpm test` run, and is not among the checks: a
   change to those scripts is caught by review, not by an owner rule.
 - A reliability trigger reads paths and changed lines only. It cannot see a rule that moved to a
