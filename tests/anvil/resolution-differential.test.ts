@@ -6,8 +6,9 @@
 // What the model's header leaves out, or takes from its host, and how this test treats it (never by a tolerance):
 //   creation challenges      not in the resolution sequences; the schedule test below covers their effect on the schedule.
 //   roles and credit         every bond poster holds its roles before the dispute. A lost bond also slashes the loser's role
-//                            stake to the treasury (`_settleBonds`, `slashRole`): the `RoleSlashed` amounts are moved in
-//                            the model's ledger. That leaves the role below its minimum, so the loser's next `propose` or
+//                            stake to the treasury (`_settleBonds`, `slashRole`): the test works out who is slashed, and by
+//                            how much, from the bonds it saw posted, compares that with the `RoleSlashed` events, and moves
+//                            those amounts in the model's ledger. That leaves the role below its minimum, so the loser's next `propose` or
 //                            `challengeResult` reverts `MissingRole` where the model names the state. A vote of the
 //                            decided round settled while the dispute was open is settled a second time once it is
 //                            final, for its credit only (`settleVote`, `creditSettled`):
@@ -23,7 +24,8 @@
 //   pending unstake          no juror asks to unstake.
 //   bounty stake (rule 12)   these contracts have no bounty, so no account has one.
 //   credit and phase-in      (the model's host and stakes) some scenarios switch the credit thresholds on, by writing the
-//                            markets' finalized counter, and give jurors credit as a registry reporter would.
+//                            markets' finalized counter, and give jurors credit as a registry reporter would. The credited
+//                            quorum scenarios also give and take credit after a round's snapshot, on both sides.
 //
 // Replay one scenario: DIFFERENTIAL_SCENARIO=<index> (and DIFFERENTIAL_SEED=<seed> for another run seed).
 import assert from "node:assert/strict";
@@ -47,6 +49,7 @@ import {
 } from "viem";
 import { loadProtocolArtifacts } from "../../packages/adapters/src/protocol-deployer.ts";
 import {
+  BountyRevert,
   IntegerAlgebra,
   ResolutionRevert,
   ShareLedger,
@@ -65,7 +68,7 @@ import { Prng, scenarioSeed } from "../../scripts/q13/prng.ts";
 import { deployAlphaProtocol, startAnvil, type Anvil } from "../helpers/anvil.ts";
 
 const RUN_SEED = BigInt(process.env.DIFFERENTIAL_SEED ?? "20261223");
-const SCENARIOS = 90;
+const SCENARIOS = 100;
 const SCHEDULE_CASES = 32;
 const REPLAY = process.env.DIFFERENTIAL_SCENARIO === undefined ? undefined : Number(process.env.DIFFERENTIAL_SCENARIO);
 
@@ -110,6 +113,31 @@ const STAKES: Partial<Record<Actor, bigint>> = {
 const EXACT: readonly (readonly Actor[])[] = [["J0"], ["J0", "J1"], ["J0", "J1", "J2"]];
 const BELOW: readonly (readonly Actor[])[] = [["J3"], ["J3", "J1"], ["J3", "J1", "J2"]];
 
+/**
+ * A credited round's quorum is the larger of its level's share of the eligible stake and the level-0 share of all the stake.
+ * For levels 1 and 2, who has credit and who makes the quorum, to the wei and one wei short, when each of the two decides.
+ */
+const CREDITED = {
+  // Little eligible stake (J0 to J3, then J0 and J3): the quorum is J0's 20% of all the stake at both levels.
+  floor: {
+    credit: { J0: 10n, J1: 5n, J2: 5n, J3: 10n },
+    topUp: undefined,
+    levels: [
+      { exact: ["J0"], below: ["J3"] },
+      { exact: ["J0"], below: ["J3"] },
+    ],
+  },
+  // Every juror is eligible, and J6's top-up makes that 1,000 units and 7 wei: 30% of it is J0 and J1, 40% is J0, J1 and J2.
+  share: {
+    credit: { J0: 10n, J1: 10n, J2: 10n, J3: 10n, J4: 10n, J5: 10n, J6: 10n },
+    topUp: { juror: "J6", amount: 100n * UNIT },
+    levels: [
+      { exact: ["J0", "J1"], below: ["J0", "J2"] },
+      { exact: ["J0", "J1", "J2"], below: ["J0", "J3"] },
+    ],
+  },
+} as const;
+
 // ---------------------------------------------------------------------------------------------------------------- chain
 
 interface Chain {
@@ -123,6 +151,9 @@ interface Chain {
   snapshot: string;
   params: ProtocolParams;
   model: ResolutionParams;
+  /** What set-up staked on every role, and the share of it a lost bond takes, from the deployed parameters. */
+  roleStake: bigint;
+  roleSlashBps: bigint;
 }
 
 let chain: Chain;
@@ -169,6 +200,16 @@ const events = (receipt: TransactionReceipt, eventName: string): Record<string, 
 
 async function setUp(): Promise<Chain> {
   const anvil = await startAnvil({ accountCount: 16 });
+  try {
+    return await deploy(anvil);
+  } catch (error) {
+    // Nothing else holds the node yet: left up, it keeps this file's process alive.
+    await anvil.stop();
+    throw error;
+  }
+}
+
+async function deploy(anvil: Anvil): Promise<Chain> {
   const deployment = await deployAlphaProtocol(anvil);
   const artifacts = await loadProtocolArtifacts();
   const abis = {
@@ -243,6 +284,8 @@ async function setUp(): Promise<Chain> {
     snapshot: await anvil.snapshot(),
     params: deployment.params,
     model: modelParams(p, CLASS_B),
+    roleStake,
+    roleSlashBps: BigInt(p.roleSlashBps),
   };
 }
 
@@ -326,6 +369,7 @@ const FLOOR: Record<string, number> = {
   "refused AlreadySettled": 10,
   "refused NoMoreAppeals": 3,
   "refused LosersPending": 3,
+  "refused MissingRole": 1,
   "outcome YES": 5,
   "outcome NO": 5,
   "outcome INVALID": 5,
@@ -343,6 +387,18 @@ const FLOOR: Record<string, number> = {
   "level 0 restarted one wei below the quorum": 5,
   "level 1 restarted one wei below the quorum": 5,
   "level 2 restarted one wei below the quorum": 5,
+  "credited level 1 decided with exactly the quorum, on the eligible share": 5,
+  "credited level 1 restarted one wei below the quorum, on the eligible share": 5,
+  "credited level 2 decided with exactly the quorum, on the eligible share": 5,
+  "credited level 2 restarted one wei below the quorum, on the eligible share": 5,
+  "credited level 1 decided with exactly the quorum, on the level-0 floor": 5,
+  "credited level 1 restarted one wei below the quorum, on the level-0 floor": 5,
+  "credited level 2 decided with exactly the quorum, on the level-0 floor": 5,
+  "credited level 2 restarted one wei below the quorum, on the level-0 floor": 5,
+  "commit refused: credit gained after the snapshot": 5,
+  "commit refused: credit lost after the snapshot": 5,
+  "role slashed for a lost bond": 20,
+  "slash to the treasury": 3,
   "stake added in the second a round starts": 3,
   "commit refused: the reveal would end after the hard deadline": 1,
   "commit with the reveal ending at the hard deadline": 2,
@@ -388,9 +444,14 @@ type Action =
   | { kind: "finalizeDispute" }
   | { kind: "finalizeTimeout" }
   | { kind: "settleVote"; juror: Actor; round: number }
-  | { kind: "topUpStake"; juror: Actor; amount: bigint };
+  | { kind: "topUpStake"; juror: Actor; amount: bigint }
+  /** What the markets contract reports to the registry for a juror, in credit units of the reported payout. */
+  | { kind: "reportGain" | "reportLoss"; juror: Actor; units: bigint };
 
 const show = (value: unknown): string => JSON.stringify(value, (_key, v) => (typeof v === "bigint" ? v.toString() : v));
+
+/** The levels whose round credit threshold `credit` meets. */
+const levelsFor = (credit: bigint): number[] => chain.model.roundCreditThreshold.flatMap((threshold, level) => (threshold !== 0n && credit >= threshold ? [level] : []));
 
 class Scenario {
   readonly log: string[] = [];
@@ -398,8 +459,10 @@ class Scenario {
   private decided: number | undefined;
   /** No noise, top-ups or early settlements: the stakes stay as `STAKES` has them, so the quorum boundaries hold. */
   quiet = false;
-  /** The bonds posted, in order, with the answer each stands on. */
-  private bonds: { backs: Outcome; amount: bigint }[] = [];
+  /** The bonds posted, in order, with the role each was posted in and the answer it stands on. */
+  private bonds: { poster: Address; role: number; backs: Outcome; amount: bigint }[] = [];
+  /** Each juror's credit in the registry, as this test has reported it. */
+  private readonly credit = new Map<Actor, bigint>();
   disputeId: bigint | undefined;
   /** What the contracts held at the last read. */
   private contracts: Awaited<ReturnType<Scenario["readContracts"]>> | undefined;
@@ -424,22 +487,30 @@ class Scenario {
   // ------------------------------------------------------------------------------------------ setup
 
   /** A fresh open market on both sides. `gaps` are the seconds between its deadlines. */
-  async start(options: { maxPairs: bigint; toClose: bigint; toProposalDeadline: bigint; hardSlack: bigint; position: boolean; credit?: "sparse" | "broad" }): Promise<void> {
+  async start(options: {
+    maxPairs: bigint;
+    toClose: bigint;
+    toProposalDeadline: bigint;
+    hardSlack: bigint;
+    position: boolean;
+    /** Switches the credit thresholds on. `sparse` and `broad` draw the jurors' credit; a record gives it. */
+    credit?: "sparse" | "broad" | Readonly<Partial<Record<Actor, bigint>>>;
+  }): Promise<void> {
     const { at, who, abis } = chain;
     this.now = await reset();
-    const credits = new Map<Actor, bigint>();
     if (options.credit) {
       await rpc(chain, "anvil_setStorageAt", [at.markets, chain.finalizedSlot, numberToHex(BigInt(chain.params.phaseInFinalizedMarkets), { size: 32 })]);
       // `sparse`: only the two smallest stakes have credit, too little for the gate to stand.
       for (const juror of options.credit === "sparse" ? (["J2", "J6"] as const) : JURORS) {
-        const credit = options.credit === "sparse" ? this.rng.pick([5n, 10n]) : this.rng.pick([0n, 5n, 10n, 20n]);
+        const drawn = () => (options.credit === "sparse" ? this.rng.pick([5n, 10n]) : this.rng.pick([0n, 5n, 10n, 20n]));
+        const credit = typeof options.credit === "string" ? drawn() : (options.credit[juror] ?? 0n);
         if (credit === 0n) continue;
         this.now += 1n;
         await chain.anvil.setNextTimestamp(this.now);
         await must(chain, at.markets, at.registry, abis.registry, "reportGain", [who[juror], ROLE.JUROR, credit * BigInt(chain.params.creditUnitMicros)]);
-        credits.set(juror, credit);
+        this.credit.set(juror, credit);
       }
-      this.log.push(`credited jurors: ${show(Object.fromEntries(credits))}`);
+      this.log.push(`credited jurors: ${show(Object.fromEntries(this.credit))}`);
     }
 
     const window = chain.model.resultChallengeWindow;
@@ -463,7 +534,8 @@ class Scenario {
     this.ledger = new ShareLedger<bigint>(algebra);
     for (const account of this.accounts()) this.ledger.mint(account, await read<bigint>(at.busd, abis.busd, "balanceOf", [account]));
     this.host = new SimpleResolutionHost({ hasStakeOf: () => false, boundSharesOf: () => 0n });
-    const maxPayout = await read<bigint>(at.markets, abis.markets, "maxPayout", [this.marketId]);
+    const maxPayout = options.maxPairs * 1_000_000n;
+    this.same("the market's maxPayout, a pair paying 1 bUSD", await read<bigint>(at.markets, abis.markets, "maxPayout", [this.marketId]), maxPayout);
     this.host.addMarket({ marketId: this.marketId, creator: who.creator, maxPayout, ...this.times });
     this.host.setPhasedIn(options.credit !== undefined);
     // `BlinkMarkets.finalize` returns the creation bond to the creator: outside the model.
@@ -474,10 +546,7 @@ class Scenario {
       const stake = STAKES[actor];
       if (stake !== undefined) this.stakes.setStake(who[actor], stake, 0n);
     }
-    for (const [juror, credit] of credits) {
-      const levels = chain.model.roundCreditThreshold.flatMap((threshold, level) => (threshold !== 0n && credit >= threshold ? [level] : []));
-      this.stakes.setEligibility(who[juror], levels, 0n);
-    }
+    for (const [juror, credit] of this.credit) this.stakes.setEligibility(who[juror], levelsFor(credit), 0n);
     this.res = new StylisedResolution(chain.model, this.host, this.stakes, this.ledger, {
       resolutionAccount: at.resolution,
       jurorsAccount: at.jurors,
@@ -586,6 +655,9 @@ class Scenario {
         return resolution("keeper", "settleVote", [dispute, BigInt(action.round), who[action.juror]]);
       case "topUpStake":
         return send(chain, who[action.juror], at.jurors, abis.jurors, "stake", [action.amount]);
+      case "reportGain":
+      case "reportLoss":
+        return send(chain, at.markets, at.registry, abis.registry, action.kind, [who[action.juror], ROLE.JUROR, action.units * BigInt(chain.params.creditUnitMicros)]);
     }
   }
 
@@ -622,6 +694,16 @@ class Scenario {
           case "topUpStake":
             this.stakes.setStake(who[action.juror], this.stakes.stakeNow(who[action.juror]) + action.amount, now);
             return undefined;
+          case "reportGain":
+          case "reportLoss": {
+            // Credit itself is outside the model: only the levels it meets from now on. A loss costs more than a gain brings.
+            const had = this.credit.get(action.juror) ?? 0n;
+            const lost = action.units * BigInt(chain.params.creditLossMultiplier);
+            const has = action.kind === "reportGain" ? had + action.units : had > lost ? had - lost : 0n;
+            this.credit.set(action.juror, has);
+            this.stakes.setEligibility(who[action.juror], levelsFor(has), now);
+            return has;
+          }
         }
       })();
       return { error: undefined, result };
@@ -681,7 +763,7 @@ class Scenario {
       accepted = false;
     } else if (roleGone) {
       this.same("a role a lost bond has slashed below its minimum", sent.error, "MissingRole");
-      assert.ok(this.callModel(action).error, "the model refuses the call too");
+      assert.equal(this.callModel(action).error, "InvalidState", "the model refuses the call too, by the market's state");
       count("refused MissingRole");
       accepted = false;
     } else {
@@ -700,6 +782,7 @@ class Scenario {
         count(accepted ? `ok ${action.kind}` : `refused ${outcome.error}`);
         if (accepted) this.accept(action, sent.receipt, (outcome as { result: any }).result, round, treasurySlashed);
         if (quorum && accepted) this.noteQuorum(quorum, (outcome as { result: any }).result.tied);
+        if (action.kind === "commitVote" && outcome.error === "InsufficientCredit") this.noteCreditRefusal(action.by);
         if (action.kind === "commitVote" && outcome.error === "DeadlineViolation" && this.disputeId !== undefined && !this.res.disputeOf(this.disputeId).settled) {
           const current = this.res.roundOf(this.disputeId);
           if (!current.settled && this.now < current.commitEnd && this.now < this.times.hardDeadline && current.revealEnd > this.times.hardDeadline)
@@ -711,27 +794,82 @@ class Scenario {
     return accepted;
   }
 
-  /** Counts the settlements that the quorum alone decided, one wei either way. */
-  private noteQuorum(round: { level: bigint; committedWeight: bigint; quorumWeight: bigint }, tied: boolean): void {
+  /** Counts the settlements that the quorum alone decided, one wei either way; for a credited round, which quorum. */
+  private noteQuorum(round: { level: bigint; creditThreshold: bigint; snapshotAt: bigint; committedWeight: bigint; quorumWeight: bigint }, tied: boolean): void {
     if (tied) return;
-    if (round.committedWeight === round.quorumWeight) count(`level ${round.level} decided with exactly the quorum`);
-    if (round.committedWeight === round.quorumWeight - 1n) count(`level ${round.level} restarted one wei below the quorum`);
+    let kind = "";
+    let on = "";
+    if (round.creditThreshold !== 0n) {
+      const level = Number(round.level);
+      const share = (this.stakes.eligibleStakeAt(level, round.snapshotAt) * chain.model.quorumBps[level]!) / BPS;
+      const floor = (this.stakes.totalStakeAt(round.snapshotAt) * chain.model.quorumBps[0]!) / BPS;
+      if (share === floor) return;
+      kind = "credited ";
+      on = share > floor ? ", on the eligible share" : ", on the level-0 floor";
+    }
+    if (round.committedWeight === round.quorumWeight) count(`${kind}level ${round.level} decided with exactly the quorum${on}`);
+    if (round.committedWeight === round.quorumWeight - 1n) count(`${kind}level ${round.level} restarted one wei below the quorum${on}`);
+  }
+
+  /** Which of the two credit checks at commit refused the juror on its own: its credit then, or its credit now. */
+  private noteCreditRefusal(by: Actor): void {
+    const round = this.res.roundOf(this.disputeId!);
+    const then = this.stakes.eligibleAt(chain.who[by], Number(round.level), round.snapshotAt);
+    const now = this.stakes.eligibleAt(chain.who[by], Number(round.level), this.now);
+    if (!then && now) count("commit refused: credit gained after the snapshot");
+    if (then && !now) count("commit refused: credit lost after the snapshot");
+  }
+
+  /**
+   * On a credited round just started: a juror without credit for its level gains it, and a juror with it loses it, so that
+   * each of the two checks at commit refuses one of them by itself. Both get their credit back before another round starts.
+   */
+  async changeCreditAfterSnapshot(gainer: Actor, loser: Actor): Promise<void> {
+    const threshold = this.res.roundOf(this.disputeId!).creditThreshold;
+    assert.ok(threshold > 0n, "the round is credited");
+    const multiplier = BigInt(chain.params.creditLossMultiplier);
+    const lossBelow = (credit: bigint) => (credit - threshold) / multiplier + 1n;
+    await this.act({ kind: "reportGain", juror: gainer, units: threshold }, this.now);
+    await this.act({ kind: "commitVote", by: gainer, choice: "YES" });
+    await this.act({ kind: "reportLoss", juror: gainer, units: (threshold + multiplier - 1n) / multiplier });
+    const had = this.credit.get(loser)!;
+    await this.act({ kind: "reportLoss", juror: loser, units: lossBelow(had) });
+    await this.act({ kind: "commitVote", by: loser, choice: "YES" });
+    await this.act({ kind: "reportGain", juror: loser, units: had - this.credit.get(loser)! });
+  }
+
+  /** The bonds a decided dispute lost: each of their posters loses part of its role stake, once per account and role. */
+  private slashedRoles(outcome: Outcome): { account: Address; role: number; amount: bigint }[] {
+    // The opening bond of a challenger who overturned the proposal to another answer than it claimed is returned.
+    const returned = this.bonds[0]!.backs !== outcome && this.bonds[1]!.backs !== outcome ? 1 : undefined;
+    const losers = new Map(this.bonds.filter((b, i) => b.backs !== outcome && i !== returned).map((b) => [`${b.poster}:${b.role}`, b]));
+    const amount = (chain.roleStake * chain.roleSlashBps) / BPS;
+    return [...losers.values()].map((b) => ({ account: b.poster, role: b.role, amount }));
   }
 
   /** What an accepted call returned or emitted, on both sides; and the test's own record of the dispute. */
   private accept(action: Action, receipt: TransactionReceipt, result: any, round: number, treasurySlashedBefore: bigint): void {
     const { at } = chain;
-    // Roles are outside the model: a lost bond also sends part of the loser's role stake to the treasury.
-    for (const slashed of events(receipt, "RoleSlashed")) {
-      this.ledger.transfer(at.registry, at.treasury, slashed.amount as bigint);
+    // Roles are outside the model: a lost bond also sends part of the loser's role stake to the treasury. Only a call that
+    // ends a dispute on a decided round loses bonds: not one that ends it undecided.
+    const dispute = this.disputeId === undefined ? undefined : this.res.disputeOf(this.disputeId);
+    const decides = action.kind === "finalizeDispute" || (action.kind === "finalizeTimeout" && dispute !== undefined && !dispute.timedOut);
+    // A timeout that returns the latest appeal's bond does not judge it.
+    if (action.kind === "finalizeTimeout" && decides && result.returnedBond > 0n) this.bonds.pop();
+    const slashes = decides ? this.slashedRoles(result.outcome) : [];
+    const listed = (rows: readonly Record<string, any>[]) => rows.map((r) => `${r.account} role ${r.role}: ${r.amount}`).sort();
+    this.same("the roles slashed for lost bonds", listed(events(receipt, "RoleSlashed")), listed(slashes));
+    for (const slashed of slashes) {
+      this.ledger.transfer(at.registry, at.treasury, slashed.amount);
       this.lostRoles.add(`${slashed.account}:${slashed.role}`);
+      count("role slashed for a lost bond");
     }
     switch (action.kind) {
       case "propose": {
         const [event] = events(receipt, "Proposed");
         this.same("the proposal's bond and challenge window", { bond: event!.bond, challengeEnd: event!.challengeEnd }, { bond: result.bond, challengeEnd: result.challengeEnd });
         this.sameBondRounding(event!.bond as bigint, chain.model.proposerBondBps);
-        this.bonds = [{ backs: action.outcome, amount: result.bond }];
+        this.bonds = [{ poster: chain.who[action.by], role: ROLE.PROPOSER, backs: action.outcome, amount: result.bond }];
         return;
       }
       case "challengeResult": {
@@ -739,7 +877,7 @@ class Scenario {
         const [event] = events(receipt, "DisputeOpened");
         this.same("the dispute and the challenger's bond", { disputeId: event!.disputeId, bond: event!.bond }, { disputeId: result.disputeId, bond: result.bond });
         this.sameBondRounding(event!.bond as bigint, chain.model.challengeBondBps);
-        this.bonds.push({ backs: action.claim, amount: result.bond });
+        this.bonds.push({ poster: chain.who[action.by], role: ROLE.CHALLENGER, backs: action.claim, amount: result.bond });
         this.newRound();
         return;
       }
@@ -747,7 +885,11 @@ class Scenario {
         const [event] = events(receipt, "Appealed");
         this.same("the appeal's bond and level", { bond: event!.bond, level: BigInt(event!.appealRound) }, { bond: result.bond, level: result.level });
         if (result.level === chain.model.maxRounds - 1n) count("appeal to the highest level");
-        this.bonds.push({ backs: action.choice, amount: result.bond });
+        this.sameCutRounding(event!.bond as bigint);
+        // A poster keeps the role of its first bond; a new one takes the side's.
+        const poster = chain.who[action.by];
+        const role = this.bonds.find((b) => b.poster === poster)?.role ?? (action.choice === this.bonds[0]!.backs ? ROLE.PROPOSER : ROLE.CHALLENGER);
+        this.bonds.push({ poster, role, backs: action.choice, amount: result.bond });
         this.newRound();
         return;
       }
@@ -782,7 +924,6 @@ class Scenario {
         this.noteBonds(result);
         return;
       case "finalizeTimeout": {
-        const dispute = this.disputeId === undefined ? undefined : this.res.disputeOf(this.disputeId);
         if (dispute && !dispute.timedOut) {
           count("timeout with a decided round");
           if (result.returnedBond > 0n) count("timeout returns a restarted appeal's bond");
@@ -809,6 +950,12 @@ class Scenario {
       }
       case "topUpStake":
         return;
+      case "reportGain":
+      case "reportLoss": {
+        const event = events(receipt, action.kind === "reportGain" ? "CreditGained" : "CreditLost")[0];
+        this.same("the juror's credit", event!.credit, result);
+        return;
+      }
     }
   }
 
@@ -821,6 +968,16 @@ class Scenario {
     const base = this.host.market(this.marketId).maxPayout;
     assert.equal((base * bps) % BPS, 0n, "a market's bond base divides evenly");
     this.same("the bond is floor(maxPayout x bps / 10,000)", bond, (base * bps) / BPS);
+    this.sameCutRounding(bond);
+  }
+
+  /**
+   * The model rounds the juror cut of a lost bond down, as `_settleBonds` does. Every bond on these contracts is a
+   * multiple of 50,000 micros (500 bps of whole bUSD), doubled by an appeal, so its cut divides evenly too and the
+   * direction cannot be observed here either: this pins that fact.
+   */
+  private sameCutRounding(bond: bigint): void {
+    assert.equal((bond * chain.model.jurorBondCutBps) % BPS, 0n, "a bond's juror cut divides evenly");
   }
 
   private noteBonds(result: { challengerWins: boolean; payouts: Map<string, bigint>; jurorCut: bigint; outcome: Outcome }): void {
@@ -1048,9 +1205,11 @@ class Scenario {
   }
 
   /** The votes of one round, by plan: who votes what, and who never reveals. */
-  private plan(level: number, kind: string): { juror: Actor; choice: Outcome; reveals: boolean }[] {
+  private plan(level: number, kind: string | readonly Actor[]): { juror: Actor; choice: Outcome; reveals: boolean }[] {
     const choice = this.rng.pick(OUTCOMES);
     const vote = (juror: Actor, c: Outcome = choice, reveals = true) => ({ juror, choice: c, reveals });
+    // A list of jurors: they agree and all reveal, so the quorum alone decides.
+    if (typeof kind !== "string") return kind.map((j) => vote(j));
     switch (kind) {
       case "exact":
         return EXACT[level]!.map((j) => vote(j));
@@ -1082,10 +1241,10 @@ class Scenario {
   }
 
   /** Commits, reveals and settles the current round, unless `stopAt` says to leave it where it is. */
-  async playRound(kind: string, stopAt: "commit" | "reveal" | "settled" = "settled"): Promise<void> {
+  async playRound(kind: string | readonly Actor[], stopAt: "commit" | "reveal" | "settled" = "settled"): Promise<void> {
     const round = this.res.roundOf(this.disputeId!);
     const votes = this.plan(Number(round.level), kind);
-    this.log.push(`round ${round.index} (level ${round.level}): plan ${kind}`);
+    this.log.push(`round ${round.index} (level ${round.level}): plan ${String(kind)}`);
     if (!this.quiet && kind !== "exact" && kind !== "below" && this.rng.chance(1, 6)) {
       const juror = this.rng.pick(JURORS);
       await this.act({ kind: "topUpStake", juror, amount: this.rng.between(1n, 20n) * UNIT + this.rng.between(0n, 9n) });
@@ -1206,7 +1365,7 @@ class Scenario {
 const DECIDING = ["exact", "all", "one wei", "exact", "all", "random"] as const;
 const RESTARTING = ["below", "tie", "split", "silent", "withheld", "below", "tie"] as const;
 const ANY = [...DECIDING, ...RESTARTING] as const;
-const FLAVORS = ["unchallenged", "single", "ladder", "ladder", "decided timeout", "undecided timeout", "chaos", "boundaries", "deadlines"] as const;
+const FLAVORS = ["unchallenged", "single", "ladder", "ladder", "decided timeout", "undecided timeout", "chaos", "boundaries", "deadlines", "credited boundaries"] as const;
 
 /** Plays scenario `index`; any failure, also one of the generator or of a transaction, says how to replay it. */
 async function play(index: number): Promise<void> {
@@ -1222,18 +1381,20 @@ async function play(index: number): Promise<void> {
 
 async function playFlavor(s: Scenario, index: number, rng: Prng): Promise<void> {
   const flavor = FLAVORS[index % FLAVORS.length]!;
-  // These two set exact sums and exact times, which noise, top-ups and credit would move.
-  s.quiet = flavor === "boundaries" || flavor === "deadlines";
+  // These three set exact sums and exact times, which noise, top-ups and drawn credit would move.
+  s.quiet = flavor === "boundaries" || flavor === "deadlines" || flavor === "credited boundaries";
   // Each other flavor runs both with and without the credit thresholds as the index advances.
   const cycle = Math.floor(index / FLAVORS.length);
-  const credit = s.quiet || cycle % 2 === 0 ? undefined : cycle % 4 === 3 ? "sparse" : "broad";
+  const credited = flavor === "credited boundaries" ? CREDITED[cycle % 2 === 0 ? "floor" : "share"] : undefined;
+  const credit = credited ? credited.credit : s.quiet || cycle % 2 === 0 ? undefined : cycle % 4 === 3 ? "sparse" : "broad";
   const short = flavor === "decided timeout" || flavor === "undecided timeout" || (flavor === "chaos" && rng.chance(1, 2));
-  s.log.push(`flavor ${flavor}${credit ? `, credit thresholds on, ${credit} credit` : ""}`);
+  s.log.push(`flavor ${flavor}${credit ? `, credit thresholds on, ${show(credit)} credit` : ""}`);
   await s.start({
     maxPairs: rng.pick([1n, 7n, 11n, 13n, 50n]),
     toClose: rng.between(3n, 40n),
     toProposalDeadline: rng.between(2n, 60n),
-    hardSlack: short ? rng.between(0n, 60n) : rng.between(600n, 2_000n),
+    // Two rounds at each credited level take longer than the schedule's minimum leaves.
+    hardSlack: short ? rng.between(0n, 60n) : rng.between(600n, 2_000n) + (credited ? 4n * (chain.model.commitSeconds + chain.model.revealSeconds) : 0n),
     position: rng.chance(1, 2),
     ...(credit ? { credit } : {}),
   });
@@ -1278,6 +1439,21 @@ async function playFlavor(s: Scenario, index: number, rng: Prng): Promise<void> 
       await s.playRound("below");
       await s.playRound("exact");
       if (BigInt(level) + 1n < chain.model.maxRounds) await s.appeal();
+    }
+    await s.finalizeDispute();
+  } else if (credited) {
+    // Level 0 admits everyone: decide it, then at each credited level a round one wei short of the quorum and one at it.
+    // As in `boundaries`, the first round's commit phase may be over by now; the second decides.
+    await s.playRound("below");
+    await s.playRound("exact");
+    if (credited.topUp) await s.act({ kind: "topUpStake", ...credited.topUp }, s.now + 1n);
+    for (const [step, appellant] of (["appellantA", "appellantB"] as const).entries()) {
+      const leading = s.res.roundOf(s.disputeId!).leadingChoice!;
+      await s.act({ kind: "appeal", by: appellant, choice: OUTCOMES.find((o) => o !== leading)! }, s.now + 1n);
+      // In the share case every juror has credit; the keeper has none, and no stake to move the quorum with.
+      await s.changeCreditAfterSnapshot(credited.topUp ? "keeper" : "J5", "J0");
+      await s.playRound(credited.levels[step]!.below);
+      await s.playRound(credited.levels[step]!.exact);
     }
     await s.finalizeDispute();
   } else if (flavor === "single" || flavor === "unchallenged") {
@@ -1428,8 +1604,9 @@ test("the model's schedule rules agree with createMarket, open and a rejected cr
     let modelError = "accepted";
     try {
       checkDuration(createdAt, times.hardDeadline, max);
-    } catch {
-      modelError = "InvalidSchedule";
+    } catch (error) {
+      if (!(error instanceof BountyRevert)) throw error;
+      modelError = error.error;
     }
     assert.equal(created.error ?? "accepted", modelError, `createMarket: ${context}`);
     if (created.error) {
