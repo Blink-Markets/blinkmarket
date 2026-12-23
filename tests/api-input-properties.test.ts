@@ -537,20 +537,63 @@ test("a path parameter longer than 100 characters is refused in a documented way
   );
 });
 
-test("a broken percent escape in a path is refused in a documented way", async () => {
-  const around = fc.stringMatching(/^[a-z0-9]{0,8}$/);
-  await refusedByScaffold(
-    withParams,
-    () =>
-      fc
-        .tuple(
-          around,
-          fc.constantFrom("%", "%z", "%zz", "%E0%A4%A", "%C3%28", "%FF"),
-          around,
-        )
-        .map((parts) => parts.join("")),
-    10,
-  );
+const around = fc.stringMatching(/^[a-z0-9]{0,8}$/);
+const join = (parts: string[]) => parts.join("");
+/** A path segment that decodeURIComponent throws on, by construction: `around` holds no "%". */
+const brokenSegment = fc.oneof(
+  fc
+    .tuple(
+      around,
+      fc.oneof(
+        // One byte over 0x7F: a lone or cut-off part of a sequence, or a byte UTF-8 never uses.
+        fc
+          .integer({ min: 0x80, max: 0xff })
+          .map((byte) => "%" + byte.toString(16)),
+        // A wrong second byte, a surrogate and an overlong form.
+        fc.constantFrom("%C3%28", "%ED%A0%80", "%C0%AF"),
+        // A "%" that two hex digits do not follow.
+        fc.stringMatching(/^%(%|[g-z]|[0-9a-fA-F][g-z])$/),
+      ),
+      around,
+    )
+    .map(join),
+  // Broken only at the end of the segment: a digit after it would complete the escape.
+  fc
+    .tuple(
+      around,
+      fc.oneof(fc.stringMatching(/^%[0-9a-fA-F]?$/), fc.constant("%E0%A4%A")),
+    )
+    .map(join),
+);
+
+// The router decodes the path before it looks for a route, so no route's own checks (credential,
+// media type, body size) get to answer: it is this one refusal for every method and path.
+test("a broken percent escape in a path is refused as an invalid request", async () => {
+  const app = buildApi();
+  app.log.level = "silent";
+  try {
+    for (const contract of withParams)
+      await fc.assert(
+        fc.asyncProperty(
+          requests(contract, { segment: () => brokenSegment }),
+          async (request) => {
+            assert.throws(
+              () => decodeURIComponent(request.url.split("?")[0]!),
+              URIError,
+              "the generated path decodes: " + request.url,
+            );
+            const res = await send(app, request);
+            const detail = described(request, res.statusCode, res.body);
+            assert.equal(res.statusCode, 400, detail);
+            assertApiError(res.body, detail);
+            assert.equal(res.json().code, "INVALID_REQUEST", detail);
+          },
+        ),
+        settings(20),
+      );
+  } finally {
+    await app.close();
+  }
 });
 
 // ---- real services -----------------------------------------------------------------------------
@@ -593,6 +636,9 @@ const knownOr =
         )
       : encodedParam(name);
 
+/** The statuses answered, and the error codes of the refusals. */
+type Seen = Set<number | string>;
+
 /**
  * Every answer is a success that matches the contract, or a refusal (4xx or 501) that is an
  * ApiError and leaves `snapshot` as it was.
@@ -603,7 +649,7 @@ async function answersCleanly(
   arbitrary: fc.Arbitrary<Generated>,
   snapshot: () => Promise<unknown>,
   numRuns: number,
-  seen: Set<number>,
+  seen: Seen,
 ) {
   await fc.assert(
     fc.asyncProperty(arbitrary, async (request) => {
@@ -626,6 +672,7 @@ async function answersCleanly(
         detail,
       );
       assertApiError(res.body, detail);
+      seen.add(res.json().code);
       assert.deepStrictEqual(
         await snapshot(),
         before,
@@ -635,9 +682,9 @@ async function answersCleanly(
     settings(numRuns),
   );
 }
-const assertSeen = (seen: Set<number>, expected: number[]) => {
-  for (const status of expected)
-    assert.ok(seen.has(status), `no generated request was answered ${status}`);
+const assertSeen = (seen: Seen, expected: (number | string)[]) => {
+  for (const answer of expected)
+    assert.ok(seen.has(answer), `no generated request was answered ${answer}`);
 };
 
 type Offchain = Awaited<ReturnType<typeof offchainFixture>>;
@@ -716,7 +763,7 @@ test("the content service answers cleanly and writes nothing when it refuses", a
         arbitrary: fc.constant(Buffer.alloc(CONTENT_MAX_BYTES + 1)),
       },
     );
-    const seen = new Set<number>();
+    const seen = new Set<number | string>();
     const [upload, download] = [
       contractAt("POST /v1/content"),
       contractAt("GET /v1/content/:hash"),
@@ -755,7 +802,7 @@ test("the suggestion service answers cleanly and writes nothing when it refuses"
       stranger,
       scopeless,
     ]);
-    const seen = new Set<number>();
+    const seen = new Set<number | string>();
     for (const [route, numRuns] of [
       ["POST /v1/suggestions", 150],
       ["GET /v1/suggestions", 60],
@@ -825,6 +872,12 @@ test("the forecast service answers cleanly and writes nothing when it refuses", 
     const authorization = credentials([a, b, c, wallet, outsider, readOnly]);
     const snapshot = async () => ({
       ...(await f.stored()),
+      // An admitted answer's Idempotency-Key is kept here; a refused one must stay free.
+      keys: (
+        await f.t.db.query(
+          `SELECT count(*)::text AS n FROM operations.idempotency_records`,
+        )
+      ).rows[0],
       windows: (
         await f.t.db.query(
           `SELECT count(*)::text AS n, count(merkle_root)::text AS roots FROM forecasts.windows`,
@@ -841,7 +894,7 @@ test("the forecast service answers cleanly and writes nothing when it refuses", 
               ? { id: [answer] }
               : { id: [open.id, closed.id] },
       );
-    const seen = new Set<number>();
+    const seen = new Set<number | string>();
     const contracts = contractsOf([
       "/v1/markets/:id/forecast-windows",
       "/v1/markets/:id/forecasts",
@@ -872,6 +925,33 @@ test("the forecast service answers cleanly and writes nothing when it refuses", 
             }
           : {}),
       });
+      // Part of the time an agent that may answer sends one of its signed answers under a key that
+      // recurs: the first is admitted, its other answer under that key is a conflict.
+      if (submit)
+        arbitrary = fc.oneof(
+          { weight: 6, arbitrary },
+          {
+            weight: 1,
+            arbitrary: fc
+              .constantFrom(
+                { agent: a, body: signed[0] },
+                { agent: a, body: signed[1] },
+                { agent: c, body: signed[4] },
+                { agent: c, body: signed[5] },
+              )
+              .map(({ agent, body }) => ({
+                route: "POST /v1/markets/:id/forecasts",
+                method: "POST" as const,
+                url: "/v1/markets/1/forecasts",
+                headers: {
+                  authorization: "Bearer " + agent.apiKey,
+                  "content-type": "application/json",
+                  "idempotency-key": "recurring-key",
+                },
+                payload: JSON.stringify(body),
+              })),
+          },
+        );
       // The list needs a windowId, which a generated query rarely names.
       if (contract.method === "GET" && contract.path.endsWith("/forecasts"))
         arbitrary = fc.oneof(
@@ -893,6 +973,7 @@ test("the forecast service answers cleanly and writes nothing when it refuses", 
       );
     }
     assertSeen(seen, [200, 201, 400, 401, 403, 404, 409, 413, 415]);
+    assertSeen(seen, ["IDEMPOTENCY_CONFLICT"]);
   } finally {
     await f.close();
   }
@@ -946,8 +1027,11 @@ async function txFixture() {
       (await t.db.query("SELECT count(*)::text AS n FROM chain.transactions"))
         .rows[0],
     async close() {
-      await app.close();
-      await t.close();
+      try {
+        await app.close();
+      } finally {
+        await t.close();
+      }
     },
   };
 }
@@ -960,7 +1044,7 @@ test("the transaction hint service answers cleanly and writes nothing when it re
       contractAt("POST /v1/transactions"),
       contractAt("GET /v1/transactions/:txHash"),
     ];
-    const seen = new Set<number>();
+    const seen = new Set<number | string>();
     const authorization = credentials(f.agents);
     await answersCleanly(
       f.app,
@@ -1109,7 +1193,6 @@ test("repeating a forecast submission or its withdrawal changes nothing", async 
 // Suggestions are documented as not idempotent, and a second claim is refused (409) by design.
 test("repeating an upload or a transaction hint changes nothing", async () => {
   const content = await openOffchain();
-  const transactions = await txFixture();
   // Bytes that are what their media type says, so that the upload is one that succeeds.
   const upload = fc.oneof(
     fc.record({
@@ -1124,50 +1207,58 @@ test("repeating an upload or a transaction hint changes nothing", async () => {
     }),
   );
   try {
-    await fc.assert(
-      fc.asyncProperty(upload, idempotencyKey, async ({ type, bytes }, key) => {
-        await repeatsItself(
-          content.app,
-          {
-            route: "POST /v1/content",
-            method: "POST",
-            url: "/v1/content",
-            headers: {
-              ...content.bearer(content.agents.creator),
-              "content-type": type,
-              "idempotency-key": key,
-            },
-            payload: Buffer.from(bytes),
+    const transactions = await txFixture();
+    try {
+      await fc.assert(
+        fc.asyncProperty(
+          upload,
+          idempotencyKey,
+          async ({ type, bytes }, key) => {
+            await repeatsItself(
+              content.app,
+              {
+                route: "POST /v1/content",
+                method: "POST",
+                url: "/v1/content",
+                headers: {
+                  ...content.bearer(content.agents.creator),
+                  "content-type": type,
+                  "idempotency-key": key,
+                },
+                payload: Buffer.from(bytes),
+              },
+              201,
+              () => offchainRows(content),
+            );
           },
-          201,
-          () => offchainRows(content),
-        );
-      }),
-      settings(40),
-    );
-    await fc.assert(
-      fc.asyncProperty(hex(32), idempotencyKey, async (txHash, key) => {
-        await repeatsItself(
-          transactions.app,
-          {
-            route: "POST /v1/transactions",
-            method: "POST",
-            url: "/v1/transactions",
-            headers: {
-              authorization: "Bearer " + transactions.taker.apiKey,
-              "content-type": "application/json",
-              "idempotency-key": key,
+        ),
+        settings(40),
+      );
+      await fc.assert(
+        fc.asyncProperty(hex(32), idempotencyKey, async (txHash, key) => {
+          await repeatsItself(
+            transactions.app,
+            {
+              route: "POST /v1/transactions",
+              method: "POST",
+              url: "/v1/transactions",
+              headers: {
+                authorization: "Bearer " + transactions.taker.apiKey,
+                "content-type": "application/json",
+                "idempotency-key": key,
+              },
+              payload: JSON.stringify({ txHash }),
             },
-            payload: JSON.stringify({ txHash }),
-          },
-          202,
-          transactions.rows,
-        );
-      }),
-      settings(40),
-    );
+            202,
+            transactions.rows,
+          );
+        }),
+        settings(40),
+      );
+    } finally {
+      await transactions.close();
+    }
   } finally {
     await content.close();
-    await transactions.close();
   }
 });
