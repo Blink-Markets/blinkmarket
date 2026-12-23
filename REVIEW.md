@@ -42,8 +42,10 @@ failure: the input or state, and what goes wrong.
 ## Severity
 
 - **Important:** wrong money movement or market result, a blocked user or role, lost data, a leaked
-  secret, or work that anyone can trigger without a limit. Also a public page, link or feature that
-  does not work for users, and a deployment or transaction sequence that can fail halfway.
+  secret, or work that anyone can trigger without a limit. An authorization bypass, even when no
+  funds or data are lost. Also a public page, link or feature that does not work for users, and a
+  deployment or transaction sequence that can fail halfway.
 - **Nit:** style, wording, invalid markup with no visible effect, and test-only robustness.
-- Do not report a limit that the code comments or `docs/` already describe as intended, unless the
-  change makes it worse.
+- Do not report a limit that code comments or `docs/` described as intended before this change,
+  unless the change makes it worse. Text that the change itself adds is not proof of intent. Still
+  report an Important failure that the text does not mention.
