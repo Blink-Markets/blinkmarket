@@ -149,7 +149,7 @@ test("on mobile the advantages start collapsed behind a show-all button and the 
 
 test("the home page lists the three newest testnet markets, read only when the section comes near, and links to all of them", async ({ page }) => {
   const api = await stubApi(page, {
-    "/v1/markets": { body: marketsPageBody([1, 2, 3, 4, 5].map((id) => listItem(String(id), { title: `Testnet question ${id}`, state: id === 4 ? "FINAL" : "OPEN" }))) },
+    "/v1/markets": { body: marketsPageBody([1, 2, 3, 4, 5].map((id) => listItem(String(id), { title: `Testnet question ${id}`, ...(id === 4 ? { state: "FINAL", finalOutcome: "YES" } : {}) }))) },
     "/v1/markets/freshness": { body: batchBody([batchItem("5"), batchItem("3")]) },
   });
   await page.goto("./", { waitUntil: "load" });
@@ -165,6 +165,7 @@ test("the home page lists the three newest testnet markets, read only when the s
   await expect(rows.getByRole("link")).toHaveText(["Testnet question 5", "Testnet question 4", "Testnet question 3"]);
   await expect(rows.first().getByRole("link")).toHaveAttribute("href", /\/markets\/live\/?\?id=5$/);
   await expect(rows.first().getByTestId("live-row-consensus")).toContainText("61.5%");
+  await expect(rows.getByTestId("live-row-state")).toHaveText(["State: Open", "State: Final · YES", "State: Open"]);
   await expect(section).toContainText("Base Sepolia testnet");
   await expect(section.getByRole("link", { name: "All testnet markets →" })).toHaveAttribute("href", href("/markets"));
   // One list request and one freshness request, for the open markets among the rows shown.

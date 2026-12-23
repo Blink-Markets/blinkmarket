@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { formatUnixUtc, type WindowView } from "../../content/market-view";
 import { ReaderError, getFreshness, getMarket, isMarketId } from "../../lib/api/reader.ts";
-import { stateNames, toWindowViews } from "../../lib/api/to-view.ts";
+import { stateLabel, toWindowViews } from "../../lib/api/to-view.ts";
 import { EvidenceChanges } from "./EvidenceChanges";
 import { ForecastChart } from "./ForecastChart";
 import { FreshnessLine } from "./FreshnessLine";
@@ -202,7 +202,7 @@ function Ready({ id, market, freshness, freshnessFailure, retry }: {
         </div>
         <div className={styles.fact}>
           <span className={`mono ${styles.label}`}>State</span>
-          <span className={styles.val}>{m.state === "FINAL" && m.finalOutcome !== null ? `Final · ${m.finalOutcome}` : stateNames[m.state]}</span>
+          <span className={styles.val}>{stateLabel(m)}</span>
         </div>
         <div className={styles.fact}>
           <span className={`mono ${styles.label}`}>Close</span>

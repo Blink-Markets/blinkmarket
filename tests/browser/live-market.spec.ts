@@ -200,12 +200,13 @@ test("a market whose spec cannot be read is shown as Market N with the reason co
 
 test("a market that is not open shows that forecasting ended, with no level", async ({ page }) => {
   await stubApi(page, {
-    "/v1/markets/7": { body: marketBody({ state: "FINAL" }) },
+    "/v1/markets/7": { body: marketBody({ state: "FINAL", finalOutcome: "INVALID" }) },
     "/v1/markets/7/freshness": { body: freshnessBody() },
   });
   await page.goto(live("7"));
   await expect(page.getByTestId("freshness-line")).toContainText("Forecasting ended at close; last window 2026-12-04");
   await expect(page.getByTestId("freshness-level")).toHaveCount(0);
+  await expect(page.locator("main")).toContainText("Final · INVALID");
 });
 
 test("a market still OPEN after its close time shows that forecasting ended, with no level, and keeps the API state", async ({ page }) => {

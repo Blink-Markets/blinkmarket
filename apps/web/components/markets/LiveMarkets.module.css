@@ -8,7 +8,7 @@
 
 .ledger { border-top: 2px solid var(--ink); margin-top: 28px; }
 .list { list-style: none; margin: 0; padding: 0; }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 180px 104px 220px; gap: 16px 24px; align-items: center; padding-block: 22px; border-bottom: 1px solid var(--rule); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) 72px 180px 128px 220px; gap: 16px 24px; align-items: center; padding-block: 22px; border-bottom: 1px solid var(--rule); }
 .row > * { min-width: 0; }
 .head { padding-block: 12px; color: var(--ink-soft); }
 .question { margin: 0; font-size: clamp(17px, 1.5vw, 20px); font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; overflow-wrap: anywhere; }
