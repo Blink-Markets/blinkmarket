@@ -807,6 +807,41 @@ test("the focus and skip finder leaves words that are not the test API alone", (
   assert.deepEqual(findFocusAndSkips("a.test.ts", clean), []);
 });
 
+test("the focus and skip finder follows a test function through a local re-export", () => {
+  const fixtures: Record<string, string> = {
+    "tests/fixture.ts": `export { test, test as check } from "node:test";\nexport const proxy = {};`,
+    "tests/browser/fixtures.ts": `import { test as base } from "@playwright/test";\nexport const test = base.extend({});\nexport default base.extend({});`,
+    "tests/chain.ts": `export * from "./fixture.ts";`,
+    "tests/local.mjs": `import { it } from "node:test";\nconst spec = it;\nexport { spec };`,
+  };
+  const kinds = (body: string) => findFocusAndSkips("tests/a.test.ts", body, (path) => fixtures[path]).map((hit) => hit.kind);
+  const forms: [string, FocusKind][] = [
+    [`import { test as t } from "./fixture";\nt.only("a", () => {});`, "only"],
+    [`import { check } from "./fixture.js";\ncheck("a", { skip: true }, () => {});`, "skip"],
+    [`import { test as t } from "./browser/fixtures";\nt.fixme("a", () => {});`, "fixme"],
+    [`import t from "./browser/fixtures";\nt.only("a", () => {});`, "only"],
+    [`import * as f from "./fixture";\nf.test.skip("a");`, "skip"],
+    [`import { test as t } from "./chain";\nt.todo("a");`, "todo"],
+    [`import { spec as s } from "./local.mjs";\ns.only("a");`, "only"],
+    [`const { test: t } = require("node:test");\nt.only("a", () => {});`, "only"],
+    [`const runner = await import("node:test");\nrunner.test.only("a");`, "only"],
+    [`import { mergeTests, test as base } from "@playwright/test";\nconst t = mergeTests(base, base);\nt.only("a", () => {});`, "only"],
+    [`import { skip as later } from "node:test";\nlater("a", () => {});`, "skip"],
+  ];
+  for (const [body, kind] of forms) assert.deepEqual(kinds(body), [kind], body);
+  // Something else the same module exports is not a test function.
+  assert.deepEqual(kinds(`import { proxy } from "./fixture";\nproxy.fail("x");`), []);
+});
+
+test("outside test files, a name is a test function only when a test framework gave it", () => {
+  const kinds = (path: string, body: string) => findFocusAndSkips(path, body).map((hit) => hit.kind);
+  const data = `const it = { skip: (n: number) => n };\nit.skip(2);\nconst suite = { only: 1 };\nconsole.log(suite.only);\ndescribe.skip("x");`;
+  assert.deepEqual(kinds("apps/web/lib/iterator.ts", data), []);
+  assert.deepEqual(kinds("packages/x/src/a.ts", `import { it } from "node:test";\nit.only("a");`), ["only"]);
+  assert.deepEqual(kinds("tests/helpers/x.ts", `it.only("a");`), ["only"]);
+  assert.deepEqual(kinds("examples/x/a.spec.ts", `test.only("a");`), ["only"]);
+});
+
 test("no test is focused, and only the listed tests are skipped", () => {
   assert.ok(codeFiles.length > 200, `code files found: ${codeFiles.length}`);
   const { unlisted, stale } = compareWithAllowlist(scanFocus(codeFiles), allowedSkips);

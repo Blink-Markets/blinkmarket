@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { posix } from "node:path";
 import ts from "typescript";
 
 // The analysers behind two rules of AGENTS.md, "Checks stay honest": no skipped or focused test,
@@ -18,9 +20,21 @@ const testModules = new Set(["node:test", "test", "@playwright/test"]);
 const timerModules = new Set(["node:timers/promises", "timers/promises"]);
 // What node:test and Playwright export that declares a test, a suite or a hook.
 const testExports = new Set(["test", "it", "describe", "suite", "before", "after", "beforeEach", "afterEach"]);
-// Names that mean a test function even without an import from those modules: a Playwright suite
-// often imports `test` from its own fixture file.
+// Names that mean a test function in a test file even when the import cannot be traced to those
+// modules. Elsewhere they are ordinary words.
 const conventionalTestNames = ["test", "it", "describe", "suite"];
+const isTestFile = (path: string): boolean => path.startsWith("tests/") || /\.(test|spec)\.[cm]?[jt]sx?$/.test(path);
+
+/** Reads a repository file, or nothing: how a test function is followed through a local re-export. */
+export type Read = (path: string) => string | undefined;
+
+const readRepository: Read = (path) => {
+  try {
+    return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  } catch {
+    return undefined;
+  }
+};
 
 const members: Record<string, FocusKind> = {
   only: "only",
@@ -82,45 +96,6 @@ function chain(expression: ts.Expression): { root: string; names: string[] } | u
   return base && { root: base.root, names: [...base.names, name] };
 }
 
-interface Imports {
-  testNames: Set<string>;
-  namespaces: Set<string>;
-  waitNames: Set<string>;
-  timerNamespaces: Set<string>;
-}
-
-function readImports(file: ts.SourceFile): Imports {
-  const found: Imports = {
-    testNames: new Set(conventionalTestNames),
-    namespaces: new Set(),
-    waitNames: new Set(),
-    timerNamespaces: new Set(),
-  };
-  for (const statement of file.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    const module = statement.moduleSpecifier.text;
-    const isTest = testModules.has(module);
-    const isTimer = timerModules.has(module);
-    if (!isTest && !isTimer) continue;
-    const clause = statement.importClause;
-    if (!clause) continue;
-    if (clause.name) (isTest ? found.testNames : found.timerNamespaces).add(clause.name.text);
-    const bindings = clause.namedBindings;
-    if (bindings && ts.isNamespaceImport(bindings)) {
-      (isTest ? found.namespaces : found.timerNamespaces).add(bindings.name.text);
-    } else if (bindings) {
-      for (const element of bindings.elements) {
-        const imported = (element.propertyName ?? element.name).text;
-        const local = element.name.text;
-        if (isTest && testExports.has(imported)) found.testNames.add(local);
-        if (isTimer && imported === "setTimeout") found.waitNames.add(local);
-        if (isTimer && imported === "scheduler") found.timerNamespaces.add(local);
-      }
-    }
-  }
-  return found;
-}
-
 /** Every `const name = value`, by name; a name declared twice keeps both values. */
 function declarations(file: ts.SourceFile): Map<string, ts.Expression[]> {
   const found = new Map<string, ts.Expression[]>();
@@ -144,34 +119,205 @@ function functionDeclarations(file: ts.SourceFile): Map<string, ts.FunctionLikeD
   return found;
 }
 
-// --- Focused and skipped tests ----------------------------------------------------------------
+// --- What a file imports ------------------------------------------------------------------------
 
-export function findFocusAndSkips(path: string, text: string): Finding<FocusKind>[] {
-  const file = parse(path, text);
-  const { testNames, namespaces } = readImports(file);
-  const values = declarations(file);
-  const functions = functionDeclarations(file);
+interface Imports {
+  /** Local names that are test functions, passed on from a test framework. */
+  testNames: Set<string>;
+  /** Namespace imports, by local name, with the members that are test functions. */
+  namespaces: Map<string, ReadonlySet<string>>;
+  /** Playwright's `mergeTests`, which builds a test function out of test functions. */
+  builders: Set<string>;
+  waitNames: Set<string>;
+  timerNamespaces: Set<string>;
+}
 
-  // Aliases: `const d = describe`, `test.extend({...})`, `url ? describe : describe.skip`.
-  const isTestValue = (expression: ts.Expression): boolean => {
-    const node = unwrap(expression);
-    if (ts.isConditionalExpression(node)) return isTestValue(node.whenTrue) || isTestValue(node.whenFalse);
-    if (ts.isCallExpression(node)) {
-      const callee = chain(node.expression);
-      return !!callee && testNames.has(callee.root) && callee.names.at(-1) === "extend";
-    }
-    const reference = chain(node);
-    return !!reference && testNames.has(reference.root) && reference.names.every((name) => name === "describe" || name in members);
+// Everything node:test offers on its namespace: the test functions and `only`, `skip`, `todo`.
+const frameworkMembers: ReadonlySet<string> = new Set([...testExports, "only", "skip", "todo"]);
+
+/** The file a relative specifier means, as TypeScript and Node would find it. */
+function resolveModule(from: string, specifier: string, read: Read): string | undefined {
+  if (!specifier.startsWith(".")) return undefined;
+  const base = posix.join(posix.dirname(from), specifier);
+  const typed = base.replace(/\.([mc]?)js$/, ".$1ts");
+  const candidates = [base, typed, `${base}.ts`, `${base}.tsx`, `${base}.mjs`, `${base}.js`, `${base}/index.ts`];
+  return candidates.find((path) => read(path) !== undefined);
+}
+
+/** `require("m")` or `import("m")` -> `m`. */
+function loadedModule(expression: ts.Expression): string | undefined {
+  const node = unwrap(expression);
+  if (!ts.isCallExpression(node)) return undefined;
+  const loads = node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require");
+  const [specifier] = node.arguments;
+  return loads && specifier && ts.isStringLiteralLike(specifier) ? specifier.text : undefined;
+}
+
+function readImports(file: ts.SourceFile, path: string, read: Read, seen: Map<string, Set<string>>): Imports {
+  const found: Imports = {
+    testNames: new Set(),
+    namespaces: new Map(),
+    builders: new Set(),
+    waitNames: new Set(),
+    timerNamespaces: new Set(),
   };
+  const framework = (imported: string, local: string) => {
+    if (testExports.has(imported)) found.testNames.add(local);
+    // `import { skip } from "node:test"` is `test.skip` under another name.
+    if (imported === "only" || imported === "skip" || imported === "todo") found.testNames.add(local);
+    if (imported === "mergeTests") found.builders.add(local);
+  };
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    const module = statement.moduleSpecifier.text;
+    const clause = statement.importClause;
+    if (!clause) continue;
+    const bindings = clause.namedBindings;
+    if (testModules.has(module)) {
+      if (clause.name) found.testNames.add(clause.name.text);
+      if (bindings && ts.isNamespaceImport(bindings)) found.namespaces.set(bindings.name.text, frameworkMembers);
+      else for (const element of bindings?.elements ?? []) framework((element.propertyName ?? element.name).text, element.name.text);
+    } else if (timerModules.has(module)) {
+      if (clause.name) found.timerNamespaces.add(clause.name.text);
+      if (bindings && ts.isNamespaceImport(bindings)) found.timerNamespaces.add(bindings.name.text);
+      else {
+        for (const element of bindings?.elements ?? []) {
+          const imported = (element.propertyName ?? element.name).text;
+          if (imported === "setTimeout") found.waitNames.add(element.name.text);
+          if (imported === "scheduler") found.timerNamespaces.add(element.name.text);
+        }
+      }
+    } else {
+      const target = resolveModule(path, module, read);
+      if (target === undefined) continue;
+      const exported = testExportsOf(target, read, seen);
+      if (exported.size === 0) continue;
+      if (clause.name && exported.has("default")) found.testNames.add(clause.name.text);
+      if (bindings && ts.isNamespaceImport(bindings)) found.namespaces.set(bindings.name.text, exported);
+      else {
+        for (const element of bindings?.elements ?? []) {
+          if (exported.has((element.propertyName ?? element.name).text)) found.testNames.add(element.name.text);
+        }
+      }
+    }
+  }
+  walk(file, (node) => {
+    if (!ts.isVariableDeclaration(node) || !node.initializer) return;
+    const module = loadedModule(node.initializer);
+    if (module === undefined || !testModules.has(module)) return;
+    if (ts.isIdentifier(node.name)) {
+      found.testNames.add(node.name.text);
+      found.namespaces.set(node.name.text, frameworkMembers);
+    } else if (ts.isObjectBindingPattern(node.name)) {
+      for (const element of node.name.elements) {
+        const imported = element.propertyName ?? element.name;
+        if (ts.isIdentifier(imported) && ts.isIdentifier(element.name)) framework(imported.text, element.name.text);
+      }
+    }
+  });
+  return found;
+}
+
+/** `only`, `skip` and `todo` imported by name from a test framework: local name to kind. */
+function bareImports(file: ts.SourceFile): Map<string, FocusKind> {
+  const found = new Map<string, FocusKind>();
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (!testModules.has(statement.moduleSpecifier.text) || !bindings || !ts.isNamedImports(bindings)) continue;
+    for (const element of bindings.elements) {
+      const imported = (element.propertyName ?? element.name).text;
+      if (imported === "only" || imported === "skip" || imported === "todo") found.set(element.name.text, members[imported]!);
+    }
+  }
+  return found;
+}
+
+/** Whether `expression` is a test function: an alias, a member, a choice of them or an extension. */
+function isTestValue(expression: ts.Expression, names: ReadonlySet<string>, imports: Imports): boolean {
+  const node = unwrap(expression);
+  if (ts.isConditionalExpression(node)) return isTestValue(node.whenTrue, names, imports) || isTestValue(node.whenFalse, names, imports);
+  if (ts.isCallExpression(node)) {
+    const callee = chain(node.expression);
+    if (!callee) return false;
+    if (imports.builders.has(callee.root) && callee.names.length === 0) return true;
+    return names.has(callee.root) && callee.names.at(-1) === "extend";
+  }
+  const reference = chain(node);
+  if (!reference) return false;
+  let rest = reference.names;
+  if (!names.has(reference.root)) {
+    if (!rest[0] || !imports.namespaces.get(reference.root)?.has(rest[0])) return false;
+    rest = rest.slice(1);
+  }
+  return rest.every((name) => name === "describe" || name in members);
+}
+
+/** Adds to `names` every `const` of the file that stands for one of them. */
+function followAliases(values: ReadonlyMap<string, ts.Expression[]>, names: Set<string>, imports: Imports): Set<string> {
   for (let grew = true; grew; ) {
     grew = false;
     for (const [name, initializers] of values) {
-      if (!testNames.has(name) && initializers.some(isTestValue)) {
-        testNames.add(name);
+      if (!names.has(name) && initializers.some((value) => isTestValue(value, names, imports))) {
+        names.add(name);
         grew = true;
       }
     }
   }
+  return names;
+}
+
+/** The names `path` exports that are test functions: passed on from a framework, or built from one. */
+function testExportsOf(path: string, read: Read, seen: Map<string, Set<string>>): Set<string> {
+  const known = seen.get(path);
+  if (known) return known;
+  const exported = new Set<string>();
+  seen.set(path, exported);
+  const file = parse(path, read(path) ?? "");
+  const imports = readImports(file, path, read, seen);
+  const names = followAliases(declarations(file), new Set(imports.testNames), imports);
+  for (const statement of file.statements) {
+    if (ts.isExportAssignment(statement)) {
+      if (!statement.isExportEquals && isTestValue(statement.expression, names, imports)) exported.add("default");
+    } else if (ts.isVariableStatement(statement)) {
+      if (!statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue;
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name) && names.has(declaration.name.text)) exported.add(declaration.name.text);
+      }
+    } else if (ts.isExportDeclaration(statement)) {
+      const from = statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier) ? statement.moduleSpecifier.text : undefined;
+      let source: ReadonlySet<string> = names;
+      if (from !== undefined) {
+        const target = resolveModule(path, from, read);
+        source = testModules.has(from) ? frameworkMembers : target === undefined ? new Set() : testExportsOf(target, read, seen);
+      }
+      const clause = statement.exportClause;
+      if (!clause) for (const name of source) name !== "default" && exported.add(name);
+      else if (ts.isNamedExports(clause)) {
+        for (const element of clause.elements) if (source.has((element.propertyName ?? element.name).text)) exported.add(element.name.text);
+      }
+    }
+  }
+  return exported;
+}
+
+// --- Focused and skipped tests ----------------------------------------------------------------
+
+export function findFocusAndSkips(path: string, text: string, read: Read = readRepository): Finding<FocusKind>[] {
+  const file = parse(path, text);
+  const imports = readImports(file, path, read, new Map());
+  const { namespaces } = imports;
+  const values = declarations(file);
+  const functions = functionDeclarations(file);
+  // Aliases: `const d = describe`, `test.extend({...})`, `url ? describe : describe.skip`.
+  const testNames = followAliases(
+    values,
+    new Set([...imports.testNames, ...(isTestFile(path) ? conventionalTestNames : [])]),
+    imports,
+  );
+  /** Whether `root.names…` starts from a test function. */
+  const startsAtTest = (root: string, names: readonly string[]): boolean =>
+    testNames.has(root) || (!!names[0] && !!namespaces.get(root)?.has(names[0]));
 
   const findings: Finding<FocusKind>[] = [];
   const seen = new Set<string>();
@@ -185,7 +331,7 @@ export function findFocusAndSkips(path: string, text: string): Finding<FocusKind
   const isTestCall = (call: ts.CallExpression, contexts: Set<string>): boolean => {
     const callee = chain(call.expression);
     if (!callee) return false;
-    if (testNames.has(callee.root) || namespaces.has(callee.root)) return true;
+    if (startsAtTest(callee.root, callee.names)) return true;
     return contexts.has(callee.root) && callee.names[0] === "test";
   };
 
@@ -230,14 +376,21 @@ export function findFocusAndSkips(path: string, text: string): Finding<FocusKind
     }
   };
 
+  // The local names under which node:test's own `only`, `skip` and `todo` were imported.
+  const bare = bareImports(file);
+
   const visit = (node: ts.Node, contexts: Set<string>): void => {
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const reference = chain(node);
       const name = reference?.names.at(-1);
       if (reference && name && Object.hasOwn(members, name)) {
-        const onTest = testNames.has(reference.root) || namespaces.has(reference.root);
-        if (onTest || contexts.has(reference.root)) report(node, members[name]!);
+        if (startsAtTest(reference.root, reference.names) || contexts.has(reference.root)) report(node, members[name]!);
       }
+    }
+    // `skip("name", ...)`, imported from node:test under this or another name.
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const imported = bare.get(node.expression.text);
+      if (imported) report(node, imported);
     }
     if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
       const source = chain(node.initializer);
@@ -350,7 +503,8 @@ function retriedAttempts(loop: Loop, isWait: (node: ts.Node) => boolean): ts.Try
 
 export function findWaitsAndRetries(path: string, text: string): Finding<WaitKind>[] {
   const file = parse(path, text);
-  const { waitNames, timerNamespaces } = readImports(file);
+  // Only the timer imports are read here: no re-export is followed.
+  const { waitNames, timerNamespaces } = readImports(file, path, () => undefined, new Map());
   const values = declarations(file);
   const functions = functionDeclarations(file);
   for (const [name, initializers] of values) {
