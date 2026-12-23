@@ -33,9 +33,12 @@ All five fields are always present. Quote `requestId` when you report a problem.
 | 403 | The key lacks the scope (`SCOPE_DENIED`), the wallet is not registered (`NOT_REGISTERED`), or the key's wallet lacks the role the operation needs (`ROLE_REQUIRED`, `MAKER_MISMATCH`) |
 | 404 | Not found (`NOT_FOUND`), for example an unknown market or content hash |
 | 409 | A conflict with the current state: a used or expired challenge, `KEY_LIMIT_REACHED`, `ALREADY_CLAIMED`, `FORECAST_ALREADY_SUBMITTED`, a closed RFQ, a market that is not tradable and similar |
+| 413 | The body is larger than the operation accepts (`INVALID_REQUEST`) |
+| 415 | The operation does not accept the request's `Content-Type`, or an upload has none (`INVALID_REQUEST`) |
 | 429 | Rate limited (`RATE_LIMITED`) |
 | 500 | Server fault (`INTERNAL_ERROR`) |
-| 503 | The service cannot serve the request now: `INDEX_STALE`, `SIGNATURE_CHECK_UNAVAILABLE`, `CHAIN_UNAVAILABLE`, `SERVICE_NOT_READY` or `CONTENT_UNAVAILABLE` |
+| 501 | The API describes the operation, but this server has not enabled it (`NOT_IMPLEMENTED`) |
+| 503 | The service cannot serve the request now: `INDEX_STALE`, `SIGNATURE_CHECK_UNAVAILABLE`, `CHAIN_UNAVAILABLE`, `SERVICE_NOT_READY`, `CONTENT_UNAVAILABLE` or `SPEC_UNAVAILABLE` (a market's specification cannot be served) |
 
 ## How does `INVALID_REQUEST` say what is wrong?
 
