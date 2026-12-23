@@ -136,6 +136,10 @@ export const areas = [
       /^tests\/(anvil|helpers)\//,
       /^scripts\/(deploy-|check-contracts|foundry|register-deployment|verify-deployment|rebuild-chain-index)/,
       /^scripts\/(alpha-serve\.ts$|alpha\/)/,
+      // The resolution differential compares the contracts with the mechanism model, on scenarios
+      // drawn from the Q13 harness's generator.
+      /^packages\/mechanism-model\/src\//,
+      /^scripts\/q13\/prng\.ts$/,
     ],
     commands: ["pnpm test:anvil"],
     ciJob: "contracts",

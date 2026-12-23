@@ -79,6 +79,17 @@ test("contract and chain paths map to the contract suites, and Solidity paths to
   }
 });
 
+// An Anvil suite compares the deployed contracts with the mechanism model on scenarios drawn from
+// the harness's generator, so a change to either can fail it. Forge sees neither.
+test("the mechanism model and its scenario generator map to the Anvil suites too", () => {
+  for (const path of ["packages/mechanism-model/src/index.ts", "packages/mechanism-model/src/resolution.ts", "scripts/q13/prng.ts"]) {
+    const commands = commandsFor([path]);
+    assert.ok(commands.includes("pnpm test:anvil"), path);
+    for (const command of forge) assert.ok(!commands.includes(command), `${path} -> ${command}`);
+  }
+  assert.ok(!commandsFor(["scripts/q13/run-all.ts"]).includes("pnpm test:anvil"), "only the generator, not the harness");
+});
+
 test("every path of the solidity row also starts the contracts job", () => {
   const solidity = areas.find((area) => area.id === "solidity")!;
   const contracts = areas.find((area) => area.id === "contracts")!;

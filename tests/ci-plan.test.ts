@@ -83,7 +83,8 @@ const samples: [name: string, paths: string[], expected: Record<string, string>]
       "packages/mechanism-model/src/resolution.ts",
       "tests/mechanism-model-resolution.test.ts",
     ],
-    selected("q13"),
+    // The Anvil suites compare the contracts with the model.
+    selected("q13", "contracts"),
   ],
   [
     "service packages (3d225cb)",
