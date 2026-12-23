@@ -29,6 +29,9 @@ export const outputNames = [
   ...areas.filter((area) => area.perPush && !area.always).map((area) => area.id),
 ];
 
+// A file name is data: escaped, it cannot break a log line and be read as a workflow command.
+const printable = (text) => JSON.stringify(text).slice(1, -1);
+
 const outputs = (value, mode) =>
   Object.fromEntries(outputNames.map((name) => [name, name === "check-mode" ? mode : value(name)]));
 
@@ -54,7 +57,7 @@ export function ciPlan({ eventName, paths, ignored }) {
     if (plan.full) {
       const why =
         plan.unknown.length > 0
-          ? `the table does not know ${plan.unknown[0]}`
+          ? `the table does not know ${printable(plan.unknown[0])}`
           : "the workflow, the pins, the manifests or the plan changed";
       return everything(why);
     }
@@ -91,8 +94,8 @@ function main(env) {
   const paths = eventName === "pull_request" ? pullRequestPaths(env.DEFAULT_BRANCH, env.HEAD_SHA) : null;
   if (paths !== null) {
     console.log("Changed paths:");
-    // A file name is data: escaped and prefixed, so it cannot be read as a workflow command.
-    for (const path of paths) console.log(`- ${JSON.stringify(path).slice(1, -1)}`);
+    // Escaped and prefixed.
+    for (const path of paths) console.log(`- ${printable(path)}`);
   }
   const plan = ciPlan({ eventName, paths, ignored: env.IGNORED });
   if (plan.reason !== null) console.log(`Everything runs in full: ${plan.reason}.`);

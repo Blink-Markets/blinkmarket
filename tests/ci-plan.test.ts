@@ -338,6 +338,19 @@ test("the script runs everything when the diff cannot be read or is empty, and s
   });
 });
 
+// An unknown path is named in the reason for the full run, and a file name may hold a newline.
+test("no line of the log is a workflow command that a file name wrote", () => {
+  inTempRepo((dir, git) => {
+    git("checkout", "-q", "-b", "topic");
+    const head = commit(dir, git, ["x\n::error::spoof"]);
+    const run = runScript(dir, pullRequest(head));
+    assert.deepEqual(run.outputs, everything, run.stdout);
+    const commands = run.stdout.split(/[\r\n]+/).filter((line) => line.trimStart().startsWith("::"));
+    assert.deepEqual(commands, [], run.stdout);
+    assert.match(run.stdout, /^Everything runs in full: the table does not know x\\n::error::spoof\.$/m);
+  });
+});
+
 test("the script needs no install: it imports only Node and its own neighbours", () => {
   const seen = new Set<string>();
   const queue = [script];
