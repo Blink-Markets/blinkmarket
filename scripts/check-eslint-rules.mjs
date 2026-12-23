@@ -489,7 +489,9 @@ function isNeverRead(context, node) {
         : undefined;
   if (target?.type !== "Identifier") return false;
   const variable = variableOf(context, target);
-  return Boolean(variable) && !variable.references.some((reference) => reference.isRead());
+  // Another module may read, and await, what is exported.
+  if (!variable || variable.defs[0]?.parent?.parent?.type === "ExportNamedDeclaration") return false;
+  return !variable.references.some((reference) => reference.isRead());
 }
 
 const noVacuousAssertion = {

@@ -45,6 +45,13 @@ test("a promise nothing waits for, and an await of no promise, are refused", asy
   ]) {
     assert.deepEqual(await rules(inTest(body)), [], body);
   }
+  // Another module may await what is exported.
+  for (const code of [
+    "export const settled = assert.rejects(async () => {});",
+    "export let settled;\nsettled = assert.rejects(async () => {});",
+  ]) {
+    assert.deepEqual(await rules(`${imports}${code}\n`), [], code);
+  }
   // node:test waits for what it registers. The exception also covers an unawaited subtest, which
   // the runner itself fails.
   assert.deepEqual(await rules(`${imports}test("t", () => assert.ok(Math.PI));\n`), []);
