@@ -64,11 +64,16 @@ The checks are the paths under "Checks" in [CODEOWNERS](../.github/CODEOWNERS): 
 and actions, CODEOWNERS itself, the pull request template, `REVIEW.md`, `.coderabbit.yaml`,
 `.claude/` except its skills, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, this page,
 `docs/AGENT_PROCESS.md`, `scripts/check-*`, `scripts/verify-plan*`,
-`scripts/reliability-checks.*`, `scripts/review-checks.mjs`, the tests that guard them and the
-Playwright configuration. The skills under `.claude/skills/` are how-to guides: they are fixed in
+`scripts/reliability-checks.*`, `scripts/review-checks.mjs`, the tests that guard them,
+`eslint.config.mjs` and the Playwright configuration. The skills under `.claude/skills/` are how-to guides: they are fixed in
 the pull request that finds them wrong.
 
 - A change to a check goes in its own pull request, apart from any code the check judges.
+- Two edits under those paths are not such a change, and ride with the change that causes them:
+  taking an entry out of an allowlist, or lowering its count, when the change removes what the
+  entry listed; and following a rename, of a file or of a test, in an allowlist, a trigger or
+  CODEOWNERS. CODEOWNERS still asks the owner to approve that pull request. Adding an entry,
+  raising a count or widening what a rule lets pass is a change to a check.
 - That pull request shows the check failing on a deliberate violation. An agent gets it reviewed
   and `ci-ok` green, then stops and hands it to the code owner, who merges it. When the owner is
   also the author, GitHub cannot take their approval, so they merge with the admin bypass after
@@ -178,8 +183,29 @@ fixed, which calls answer a request, and, for actionlint, another project's list
   `scripts/check-pr-description.ts`, and require its `report` job in the branch rules, since
   `ci-ok` cannot wait for another workflow. It would then stay red until the review of the head is
   recorded in the description.
-- pnpm downloads the pinned Node version when the machine has another one, and
-  `tests/workflow-lint.test.ts` downloads actionlint. Both need the network once.
+- pnpm fetches the pinned Node into its store on the first install, whatever Node the machine
+  has, so a cold store (a CI runner without a cache, an image build, the first video build) needs
+  nodejs.org once. Without access to it the install fails after retries, with warnings that name
+  the URL.
+- The lockfile records no musl build of that Node (resolving one asks
+  unofficial-builds.nodejs.org), so a musl base image, which no image here is, would need the
+  entry regenerated.
+- `tests/workflow-lint.test.ts` downloads actionlint from GitHub once.
+
+What these rules do not see, so that nobody takes them for more than they are:
+
+- Focus and skip: a computed member (`test[k]`), an options object given `skip` after it was
+  declared, a helper that is handed the test context and calls `skip()` on it, an early `return`
+  in a test, and a test declared under an `if`. A test function that a helper builds in another way
+  than an alias, `extend` or `mergeTests` is known only by the names `test`, `it`, `describe` and
+  `suite`.
+- Environment writes: one made to a parameter that is handed `process.env`, or to a value that is
+  only sometimes the environment (`env ?? process.env`).
+- Assertions that cannot fail: one on a variable that holds a constant, a value compared with
+  itself, and `notEqual` on constants.
+- Allowlists: a skip is listed by its test's title and a write by its variable's name, so a change
+  of the skip's condition, or a swap between two findings of one name (every computed name is
+  written `[expression]`), passes. Waits, retries and dead paths are only counted per file.
 
 ## What is not enforced yet
 
