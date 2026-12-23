@@ -820,6 +820,13 @@ test("the focus and skip finder reads focus, skip and todo in every form it can 
     [`test("a", async ({ page }) => { test.info().skip(); });`, "skip"],
   ];
   for (const [body, kind] of forms) assert.deepEqual(kinds(body), [kind], body);
+  // A body that registers itself, or one that registers it back, is read once on the way down.
+  for (const body of [
+    `async function check(t) { if (t.name === "root") await t.test("leaf", check); t.skip(); }\ntest("root", check);`,
+    `const a = (t) => t.test("b", b); const b = (t) => { t.test("a", a); t.skip(); };\ntest("root", a);`,
+  ]) {
+    assert.deepEqual(kinds(body), ["skip"], body);
+  }
   // An imported name is followed under any local name, and options that cannot be read are refused.
   assert.deepEqual(
     findFocusAndSkips("b.test.ts", `import { test as check } from "node:test";\ncheck.only("a", () => {});`).map((hit) => hit.kind),

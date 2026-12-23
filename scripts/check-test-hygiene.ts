@@ -474,6 +474,8 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
   // The local names under which node:test's own `only`, `skip` and `todo` were imported.
   const bare = bareImports(file);
 
+  // The bodies being read, so that one which registers itself is not entered again.
+  const active = new Set<ts.Node>();
   const visit = (node: ts.Node, contexts: Set<string>, title?: string): void => {
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const reference = chain(node);
@@ -507,13 +509,15 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
       for (const argument of node.arguments) {
         const value = unwrap(argument);
         const body = ts.isArrowFunction(value) || ts.isFunctionExpression(value) ? value : ts.isIdentifier(value) ? functions.get(value.text) : undefined;
-        if (!body) continue;
+        if (!body || active.has(body)) continue;
         const inner = new Set(contexts);
         for (const parameter of body.parameters) {
           if (ts.isIdentifier(parameter.name)) inner.add(parameter.name.text);
           else if (ts.isObjectBindingPattern(parameter.name)) checkBinding(parameter.name, own);
         }
+        active.add(body);
         visit(body, inner, own);
+        active.delete(body);
       }
       visit(node.expression, contexts, own);
       for (const argument of node.arguments) if (!ts.isFunctionLike(unwrap(argument))) visit(argument, contexts, own);
