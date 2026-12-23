@@ -166,7 +166,7 @@ test("the live page files carry no status words, platform names or invitations, 
 
 const TO_VIEW = "apps/web/lib/api/to-view.ts";
 const marketItem = (id: string, extra: Loose = {}): Loose => ({
-  market: { marketId: id, state: "OPEN", replay: false, ...extra },
+  market: { marketId: id, state: "OPEN", replay: false, finalOutcome: null, ...extra },
   spec: { ok: true, spec: { title: `Title ${id}`, question: "q" } },
 });
 
@@ -193,6 +193,20 @@ test("list rows are newest first and link to the live page by a validated id", a
   assert.equal(byId["007"].href, null);
   assert.equal(byId["0"].href, null);
   for (const r of rows) assert.equal(r.read, null);
+});
+
+test("a finished market's state names its outcome, in the list and on its page", async () => {
+  const view = await load(TO_VIEW);
+  const states = view.toLiveRows([
+    marketItem("1", { state: "FINAL", finalOutcome: "YES" }),
+    marketItem("2", { state: "FINAL", finalOutcome: "NO" }),
+    marketItem("3", { state: "FINAL", finalOutcome: "INVALID" }),
+    marketItem("4", { state: "FINAL" }),
+    marketItem("5", { state: "PROPOSED" }),
+  ]).map((r: Loose) => r.state);
+  assert.deepEqual(states, ["Proposed", "Final", "Final · INVALID", "Final · NO", "Final · YES"]);
+  // The market page takes the same words from the same place.
+  assert.match(read("components/markets/LiveMarket.tsx"), /\{stateLabel\(m\)\}/);
 });
 
 test("the batch asks about the open markets among the 20 newest, newest first, and never about an invalid id", async () => {

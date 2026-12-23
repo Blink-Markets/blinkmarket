@@ -212,4 +212,12 @@ The home page lists testnet markets where its sample markets used to be, at the 
 - **Code.** `components/markets/LiveMarkets.tsx` takes `newest`, the number of rows to show, and asks for the freshness of the open markets among those rows only. The page gives the heading. The list now loads when it comes within 400 px of the screen, on both pages, so a visitor who does not scroll that far makes no API request and downloads no reader.
 - **Tests.** `tests/browser/home.spec.ts` covers the three rows and their links, that nothing is read before the section comes near, the two requests, and the section when the API fails. The browser specs that scroll the home page stub the API.
 - **Verification.** The new node tests failed before the change and pass after it. The check that nothing is read early was seen failing with an observer that reports every element as on screen. Against the static export, the home, routes, reveal, footer, live-market and market-detail specs passed on Chromium and Firefox; WebKit was not run locally; CI runs it.
-- **Limits.** The list route returns the oldest markets first, 100 to a page, and the site reads one page. With more than 100 markets the section shows the newest of the first 100, and says so. A market that is not open shows no consensus and no freshness, as on `/markets`.
+- **Limits.** The list route returns the oldest markets first, 100 to a page, and the site reads one page. With more than 100 markets the section shows the newest of the first 100, and says so. Issue #161 tracks a newest-first order. A market that is not open shows no consensus and no freshness, as on `/markets`.
+
+## The outcome of a finished market in the list (2026-12-23)
+
+Every market on the testnet had finished, so the list showed "Final" and two empty columns for each of them. The State column now names the outcome.
+
+- **Page.** On the home page and `/markets`, a finished market shows "Final · YES", "Final · NO" or "Final · INVALID". The market page already did. A market the API gives no outcome for still shows its state alone.
+- **Code.** `stateLabel` in `lib/api/to-view.ts` gives the words to the list and to the market page. The State column is wider and the Mode column narrower by the same amount, so the longest outcome stays on one line.
+- **Tests.** A node test covers the three outcomes, a missing outcome and a state that is not final. Browser specs cover the home page, the market page and the one-line State column; the last one failed at the old width.

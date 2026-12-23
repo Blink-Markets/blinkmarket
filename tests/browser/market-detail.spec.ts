@@ -56,6 +56,21 @@ test("the markets list shows only what the API returned, and says so when there 
   await expect(page.locator('main a[href*="/markets/"]')).toHaveCount(0);
 });
 
+test("the outcome of a finished market fits the State column on one line", async ({ page }) => {
+  const outcomes = ["YES", "NO", "INVALID"];
+  await stubApi(page, { "/v1/markets": { body: marketsPageBody(outcomes.map((finalOutcome, i) => listItem(String(i + 1), { state: "FINAL", finalOutcome }))) } });
+  await page.goto("./markets");
+  const states = page.getByTestId("live-row-state");
+  await expect(states).toHaveText(["State: Final · INVALID", "State: Final · NO", "State: Final · YES"]);
+  // The words take one line when the text of the cell has a single line box.
+  const lines = await states.evaluateAll((els) => els.map((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el.lastChild!);
+    return range.getClientRects().length;
+  }));
+  expect(lines, "lines of each outcome").toEqual([1, 1, 1]);
+});
+
 test("a market page that does not exist returns 404", async ({ page }) => {
   for (const path of ["./markets/sample-01", "./markets/7"]) expect((await page.goto(path))?.status(), path).toBe(404);
 });

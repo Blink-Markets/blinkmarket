@@ -4,8 +4,7 @@ import { isMarketId, type listMarkets } from "./reader.ts";
 
 type MarketListItems = Awaited<ReturnType<typeof listMarkets>>["items"];
 
-/** A market state as shown. */
-export const stateNames: Record<MarketStateName, string> = {
+const stateNames: Record<MarketStateName, string> = {
   PENDING: "Pending",
   OPEN: "Open",
   PROPOSED: "Proposed",
@@ -13,6 +12,12 @@ export const stateNames: Record<MarketStateName, string> = {
   FINAL: "Final",
   CANCELLED: "Cancelled",
 };
+
+/** A market's state as shown: a finished market names its outcome. */
+export function stateLabel(market: Pick<MarketListItems[number]["market"], "state" | "finalOutcome">): string {
+  const name = stateNames[market.state];
+  return market.state === "FINAL" && market.finalOutcome !== null ? `${name} · ${market.finalOutcome}` : name;
+}
 
 /** The batch is asked about the open markets among this many of the newest. */
 export const LIVE_FRESHNESS_ROWS = 20;
@@ -31,7 +36,7 @@ export function toLiveRows(items: MarketListItems): LiveRowView[] {
         href: isMarketId(id) ? `/markets/live/?id=${id}` : null,
         title: item.spec.ok ? item.spec.spec.title : `Market ${id}`,
         mode: item.market.replay ? "REPLAY" : "LIVE",
-        state: stateNames[item.market.state],
+        state: stateLabel(item.market),
         open: item.market.state === "OPEN",
         read: null,
       };

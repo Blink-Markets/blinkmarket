@@ -59,7 +59,7 @@ export type LiveRowView = {
   /** The spec's title, else "Market N". */
   title: string;
   mode: "REPLAY" | "LIVE";
-  /** The state as shown. */
+  /** The state as shown; a finished market names its outcome. */
   state: string;
   open: boolean;
   /** Null when no freshness was read for this market (beyond the newest 20, not open, or its item had an error). */
