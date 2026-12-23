@@ -736,6 +736,7 @@ const allowedSkips: readonly Allowed<FocusKind>[] = [
   ["tests/cdp/cdp-wallet.test.ts", "skip", 1, "needs CDP credentials; run by hand (pnpm check:cdp-wallet), never by CI"],
   ["tests/images.test.mjs", "skip", 4, needsDocker],
   ["tests/repo-conventions.test.ts", "skip", 1, "a checkout without origin/main has no migration baseline; the conventions job fails instead"],
+  ["tests/workflow-lint.test.ts", "skip", 2, "a machine that cannot download actionlint; CI (the CI variable) fails instead"],
 ];
 
 const scanFocus = (files: readonly string[]) =>
