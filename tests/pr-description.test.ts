@@ -69,6 +69,15 @@ test("a missing, empty or untouched section is reported", () => {
   assert.equal(problems("").length, 4);
 });
 
+test("a heading inside a code block is text, and only the block's own fence closes it", () => {
+  for (const block of ["```text\n~~~\n```", "````\n```\n````", "```\n```js\n```", "~~~\n```\n~~~"]) {
+    assert.deepEqual(problems(body({ what: `Refuses a bad id.\n\n${block}` })), [], block);
+  }
+  // A fence with text after it closes nothing, so the headings up to the bare one stay inside.
+  const hidden = body({ what: "Text.\n\n```\n```js" }).replace("## Review", "```\n## Review");
+  assert.deepEqual(problems(hidden), ["section `Areas touched` is missing", "section `Verification` is missing"]);
+});
+
 test("a verification table without a result is reported", () => {
   const empty = "| Command | Result |\n| --- | --- |\n| `pnpm check` | |\n\nNot run, and why: none.";
   assert.deepEqual(problems(body({ verification: empty })), ["Verification: no table row has a result"]);

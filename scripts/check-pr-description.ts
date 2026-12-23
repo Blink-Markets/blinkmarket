@@ -24,10 +24,14 @@ const withoutComments = (text: string): string => text.replace(/\r/g, "").replac
 function sectionsOf(text: string): Map<string, { heading: string; content: string }> {
   const found = new Map<string, { heading: string; content: string }>();
   let current: { heading: string; content: string } | undefined;
-  let fenced = false;
+  let fence: string | undefined;
   for (const line of withoutComments(text).split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-    const heading = fenced ? undefined : /^##\s+(.+?)\s*$/.exec(line)?.[1];
+    const [, marker, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (marker) {
+      if (fence === undefined) fence = marker;
+      else if (marker.startsWith(fence) && rest!.trim() === "") fence = undefined;
+    }
+    const heading = fence !== undefined ? undefined : /^##\s+(.+?)\s*$/.exec(line)?.[1];
     if (heading) {
       current = { heading, content: "" };
       found.set(heading.toLowerCase(), current);
