@@ -66,6 +66,8 @@ test("a write to process.env is refused outside tests/helpers/", async () => {
     "(process.env as Record<string, string>).A = '1';",
     "globalThis.process.env.A = '1';",
     "Object.defineProperties(process.env, {});",
+    "process.loadEnvFile();",
+    "const px = process;\n px.loadEnvFile('.env');",
   ]) {
     assert.deepEqual(await rules(inTest(body)), ["blink/no-env-write"], body);
   }
@@ -74,6 +76,9 @@ test("a write to process.env is refused outside tests/helpers/", async () => {
     ['import { env as settings } from "process";', "delete settings.B;"],
     ['import host from "node:process";', "host.env.B = '1';"],
     ['import * as host from "node:process";', "host.env.B = '1';"],
+    ['import { loadEnvFile } from "node:process";', "loadEnvFile();"],
+    ['import { loadEnvFile as load } from "process";', "load('.env');"],
+    ['import host from "node:process";', "host.loadEnvFile();"],
   ] as const) {
     assert.deepEqual(await rules(`${from}\n${inTest(body)}`), ["blink/no-env-write"], `${from} ${body}`);
   }
@@ -94,6 +99,7 @@ test("a write to process.env is refused outside tests/helpers/", async () => {
     "let { env } = process;\n env = { ...env };\n env.A = '1';",
     "let px = process;\n px = { ...px, env: {} };\n px.env.A = '1';",
     "for (const e of [process.env.A]) { const copy = { e }; copy.e = '2'; }",
+    "const config = { loadEnvFile: () => 1 };\n config.loadEnvFile();",
   ]) {
     assert.deepEqual(await rules(inTest(body)), [], body);
   }
@@ -111,6 +117,7 @@ test("a write to process.env names what it writes, which an allowlist entry can 
     ["Object.assign(process.env, {});", "*"],
     ["Reflect.set(process.env, 'E', '1');", "E"],
     ["process.env = {};", "*"],
+    ["process.loadEnvFile();", "*"],
   ];
   for (const [body, name] of forms) {
     const [result] = await eslint.lintText(inTest(body), { filePath: "tests/brier.test.ts" });

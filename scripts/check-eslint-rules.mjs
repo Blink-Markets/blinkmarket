@@ -120,6 +120,15 @@ function isEnv(context, expression, followed = new Set()) {
   );
 }
 
+/** `process.loadEnvFile`, which writes what a file holds into the environment. */
+function isLoadEnvFile(context, expression) {
+  const node = unwrapped(expression);
+  if (node?.type === "MemberExpression") return propertyName(node) === "loadEnvFile" && isProcess(context, node.object);
+  if (node?.type !== "Identifier") return false;
+  const [def] = variableOf(context, node)?.defs ?? [];
+  return def?.type === "ImportBinding" && processModules.has(def.parent.source.value) && def.node.imported?.name === "loadEnvFile";
+}
+
 /** The parts of an assignment target that are the environment or one of its variables. */
 function envTargets(context, pattern) {
   const target = unwrapped(pattern);
@@ -169,6 +178,7 @@ const noEnvWrite = {
       AssignmentExpression: (node) => written(node.left),
       UpdateExpression: (node) => written(node.argument),
       "UnaryExpression[operator='delete']": (node) => written(node.argument),
+      CallExpression: (node) => isLoadEnvFile(context, node.callee) && report(node, "*"),
       "ForOfStatement, ForInStatement": (node) => node.left.type !== "VariableDeclaration" && written(node.left),
       "CallExpression[callee.object.name=/^(Object|Reflect)$/][callee.property.name=/^(assign|set|defineProperty|defineProperties|deleteProperty)$/]":
         (node) => {
