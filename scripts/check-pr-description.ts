@@ -30,7 +30,7 @@ function sectionsOf(text: string): Map<string, { heading: string; content: strin
   let current: { heading: string; content: string } | undefined;
   let fence: string | undefined;
   for (const line of withoutComments(text).split("\n")) {
-    const [, marker, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    const [, marker, rest] = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/.exec(line) ?? [];
     if (marker) {
       if (fence === undefined) fence = marker;
       else if (marker.startsWith(fence) && rest!.trim() === "") fence = undefined;

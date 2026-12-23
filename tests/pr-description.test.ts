@@ -114,6 +114,11 @@ test("Chinese outside quotes is reported, in the title and in the body", () => {
   assert.deepEqual(problems(body({ what: 'The user asked "\u4fee\u6b63" (fix it).' })), []);
 });
 
+test("a line that starts with inline code in three backticks opens no code block", () => {
+  assert.deepEqual(problems(body({ what: "```pnpm check``` passes." })), []);
+  assert.deepEqual(problems(body({ what: "````a ``` b```` is quoted." })), []);
+});
+
 test("a line number counts the lines of comments", () => {
   const what = "<!--\nwhat changes\n-->\n\u4fee\u6b63";
   assert.match(problems(body({ what }))[0] ?? "", /^description line 6: Chinese/);

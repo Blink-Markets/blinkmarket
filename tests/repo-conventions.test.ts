@@ -1226,6 +1226,8 @@ test("a code block is closed only by its own fence, with nothing after it", () =
   const repo: Repo = { files: ["docs/A.md"], ignored: () => new Set(), lines: () => 1 };
   const found = (body: string) => brokenReferences("docs/A.md", body, repo).map((hit) => hit.line);
   assert.deepEqual(found("```\n```ts\n`apps/in.ts`\n```\n`apps/out.ts`"), [5]);
+  // Backticks after the run make it inline code, not a fence.
+  assert.deepEqual(found("```pnpm check``` passes.\n`apps/out.ts`"), [2]);
   assert.deepEqual(found("````\n```\n~~~~\n`apps/in.ts`\n````  \n`apps/out.ts`"), [6]);
 });
 

@@ -64,7 +64,7 @@ function markdownReferences(markdown: string): Reference[] {
   const found: Reference[] = [];
   let fence: string | undefined;
   markdown.split("\n").forEach((text, index) => {
-    const [, marker, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(text) ?? [];
+    const [, marker, rest] = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/.exec(text) ?? [];
     if (marker) {
       if (fence === undefined) fence = marker;
       else if (marker.startsWith(fence) && rest!.trim() === "") fence = undefined;
