@@ -21,6 +21,12 @@ const inTest = (body: string) => `${imports}test("t", async () => {\n${body}\n  
 test("a promise nothing waits for, and an await of no promise, are refused", async () => {
   assert.deepEqual(await rules(inTest("async function f() {}\n f();")), ["@typescript-eslint/no-floating-promises"]);
   assert.deepEqual(await rules(inTest("assert.rejects(async () => {});")), ["@typescript-eslint/no-floating-promises"]);
+  // `void` says nobody waits, which in a test means the assertion cannot fail it.
+  assert.deepEqual(await rules(inTest("void assert.rejects(async () => {});")), ["@typescript-eslint/no-floating-promises"]);
+  assert.deepEqual(await rules(inTest("async function f() {}\n void f();")), ["@typescript-eslint/no-floating-promises"]);
+  assert.deepEqual(await rules(inTest("const p = Promise.resolve();\n p.then(() => 1, () => 2);")), []);
+  // With a rejection handled the promise cannot fail unseen (tests/postgres/rfq-relay.test.ts).
+  assert.deepEqual(await rules(inTest("const p = Promise.resolve();\n void p.then(() => 1, () => 2);")), []);
   assert.deepEqual(await rules(inTest("await 1;")), ["@typescript-eslint/await-thenable"]);
   // node:test waits for what it registers. The exception also covers an unawaited subtest, which
   // the runner itself fails.

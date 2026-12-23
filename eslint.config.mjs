@@ -29,7 +29,8 @@ export default tseslint.config(
     rules: {
       "@typescript-eslint/no-floating-promises": [
         "error",
-        { allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: nodeTestCalls }] },
+        // `void` would let an assertion run with nobody waiting for it.
+        { ignoreVoid: false, allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: nodeTestCalls }] },
       ],
       "@typescript-eslint/await-thenable": "error",
     },
