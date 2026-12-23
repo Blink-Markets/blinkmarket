@@ -90,7 +90,11 @@ function reviewProblem(review: string, headSha: string): string | undefined {
   return `Review: the reviewed commit ${named.at(-1)!.slice(0, 7)} is not the head ${head.slice(0, 7)}`;
 }
 
-/** Every problem is one line, and quotes the pull request's text only inside that line. */
+/**
+ * Every problem is one line, and quotes the pull request's text only inside that line: it never
+ * starts a line of the log with `::`, and the Actions runner's older `##[command]`, which it reads
+ * anywhere in a line, is broken up.
+ */
 export function descriptionProblems({ title, body, headSha, template }: Description): string[] {
   const problems: string[] = [];
   const add = (problem: string | undefined) => problem && problems.push(problem);
@@ -116,7 +120,7 @@ export function descriptionProblems({ title, body, headSha, template }: Descript
   for (const hit of chineseLines(withoutComments(body))) {
     add(`description line ${hit.line}: Chinese outside a quote or code span: ${hit.text}`);
   }
-  return problems.map((problem) => problem.replace(/[\r\n]+/g, " "));
+  return problems.map((problem) => problem.replace(/[\r\n]+/g, " ").replace(/##\[/g, "## ["));
 }
 
 function main(env: NodeJS.ProcessEnv): void {

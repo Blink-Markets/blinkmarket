@@ -121,6 +121,26 @@ test("the script reads the event from the environment and never fails while obse
   }
 });
 
+test("nothing the pull request wrote reaches the log as a workflow command", () => {
+  // The runner reads `##[command]` anywhere in a line, and `::command::` at the start of one. The
+  // lines with Chinese in them are the ones the report quotes.
+  const han = "\u4fee";
+  const output = execFileSync(process.execPath, ["scripts/check-pr-description.ts"], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      PR_TITLE: `${han} ##[add-mask]the`,
+      PR_BODY: `${han} text ##[error]boom\n::add-mask::${han}\n###[add-mask]${han}\r::add-mask::${han}`,
+      PR_HEAD_SHA: head,
+    },
+  });
+  // Quoted, and harmless: the words are still there to read.
+  for (const word of ["[add-mask]the", "[error]boom", "::add-mask::"]) assert.ok(output.includes(word), word);
+  assert.ok(!output.includes("##["), output);
+  const commands = output.split(/\r?\n|\r/).filter((line) => line.trimStart().startsWith("::"));
+  assert.deepEqual(commands.map((line) => line.split(" ")[0]), ["::warning"]);
+});
+
 test("the workflow hands the pull request's text to the script through the environment only", () => {
   const workflow = readFileSync(".github/workflows/pr-description.yml", "utf8");
   const commands = workflow.split("\n").filter((line) => /^\s*(- )?run:/.test(line));
