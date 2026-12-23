@@ -31,8 +31,9 @@ unverified changes can be found later.
 A pull request runs what its change needs, not all of CI. `scripts/ci-plan.mjs` decides from the
 table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
 
-- `conventions` always runs. A change to documentation and ownership paths alone runs nothing
-  else.
+- `conventions` always runs. A change to the paths on the documentation-only list alone (the
+  `ignored` list of the `changes` job in `ci.yml`) runs nothing else; other documentation, such as
+  a README or [Operations](OPERATIONS.md), still runs `check`.
 - The other jobs, and the web and service builds, run when the change touches their paths. In the
   `contracts` job the forge steps run only for a Solidity change.
 - The `check` job runs every step of `pnpm check` with a selection of the unit test files
@@ -48,7 +49,9 @@ Everything runs in full when the change is uncertain: the workflow, the composit
 manifest, the lockfile, a root TypeScript configuration, a runtime pin, `.gitattributes` or the
 plan's own scripts changed; a path no row knows; a diff that cannot be read or is empty; or a
 failed plan. A push to `main` is always complete, and so is a manual run (Actions > Blink checks
-> Run workflow, on any branch): start one when a selection worries you.
+> Run workflow, on any branch): start one when a selection worries you. It does not gate the pull
+request: GitHub does not count a manual run as its required check, and the run tests the branch
+head, not the merge with `main`. Read its result yourself.
 
 So a selection can miss, and the push run on `main` is where a miss shows (Pages does not deploy
 from a red run). When it is red after the pull request run was green, fix it forward. Then, if the
