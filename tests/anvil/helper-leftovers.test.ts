@@ -11,10 +11,11 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { createPublicClient, http, numberToHex } from "viem";
 
 const HELPER = new URL("../helpers/anvil.ts", import.meta.url).href;
-const WRAPPER = new URL("../../scripts/foundry.mjs", import.meta.url).pathname;
+const WRAPPER = fileURLToPath(new URL("../../scripts/foundry.mjs", import.meta.url));
 const BLOCKS = 600;
 
 /** Starts a node with the helper, has it write states, and then ends the way `argv[1]` says. */

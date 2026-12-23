@@ -973,9 +973,9 @@ class Scenario {
   }
 
   /**
-   * The model rounds the juror cut of a lost bond down, as `_settleBonds` does. Every bond on these contracts is a
-   * multiple of 50,000 micros (500 bps of whole bUSD), doubled by an appeal, so its cut divides evenly too and the
-   * direction cannot be observed here either: this pins that fact.
+   * The model rounds the juror cut of a lost bond down, as `_settleBonds` does. Every bond in this test (no poster has
+   * credit, so no discount) is a multiple of 50,000 micros (500 bps of whole bUSD), doubled by an appeal, so its cut
+   * divides evenly too and the direction cannot be observed here either: this pins that the cut divides evenly.
    */
   private sameCutRounding(bond: bigint): void {
     assert.equal((bond * chain.model.jurorBondCutBps) % BPS, 0n, "a bond's juror cut divides evenly");

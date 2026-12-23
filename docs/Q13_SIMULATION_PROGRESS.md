@@ -835,6 +835,16 @@ Not started. The user deferred it on 2026-12-05 until the testnet is live, and o
 
 Not started. The user deferred it on 2026-12-05 until the testnet is live.
 
+## Differential test of the resolution model (2026-12-23)
+
+**Scope.** `tests/anvil/resolution-differential.test.ts` sends the same seeded action sequences, with the same block time, to `StylisedResolution` with today's parameters and to the deployed contracts on a local Anvil. After every action it compares acceptance and error name, market and dispute state, the current round, every bUSD balance the resolution can move, every juror's stake and the treasury's slashed tokens. A second test compares the schedule rules of `schedule.ts` with `createMarket`, `open` and a rejected creation challenge. Both run in `pnpm test:anvil` (CI job `contracts`).
+
+**Results.** 100 scenarios, 4,548 actions, every coverage floor met, and no difference in the rules the model copies. Deliberate mutations are detected, each with a replayable seed and scenario: in the model, the quorum rounding, the strict majority, the appeal and commit deadline guards, the slash percentages, the credited quorum's floor and each of the two credit checks at commit; in the contract, a role slash for a winner.
+
+**What it led to.** `TODAYS_RESOLUTION.keeperReward` is now the presets' 100,000 (it was 0). The model header no longer claims that the test settles the bonds' rounding direction (`maxPayout = maxPairs x 1,000,000` always divides), nor lists a caller's tip on bonds. Anvil nodes started by the tests and by `scripts/foundry.mjs anvil` no longer leave their state folders behind.
+
+**Known limits.** Not compared: juror reward amounts; creation disputes beyond the schedule test; credit decay between a sync and a snapshot; pending unstake; `distributeFees` itself; bond or window discounts from poster credit; bounty stake (these contracts have none); the rounding direction of bonds and of the juror cut (unobservable with today's parameters). The next-generation contracts do not exist yet, so the test covers today's `BlinkResolution` only.
+
 ## State of the milestone
 
 The Q13 attack simulation is not complete. Tasks 1 to 9 are done; Task 8 is on main (`fe15aa7`) with CI green. Task 9's full scripted run has finished and its first report is [the Q13 simulation report](Q13_SIMULATION_REPORT.md), with its tables in [the results directory](superpowers/specs/2026-12-04-q13-simulation-results/README.md). Gate state: G1's scripted part does not pass (T-13b, T-29, T-30 and T-46 end FAIL, each kept by a user decision), G3 is met (10^6 scenarios at the picks, zero violations), G5 is met, G4's scripted part is met only in the sense that no pick causes a FAIL (G1 does not pass, and none of its four FAILs is caused by a pick), and G2 is pending. Tasks 10 (the LLM stages, which need `approval.json`, an API key and a spend limit before any model call) and 11 (the final report and the gate) are deferred by the user until the testnet is live. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.
