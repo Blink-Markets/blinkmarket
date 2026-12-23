@@ -33,7 +33,7 @@ function pinProblems(manifest: Manifest, lockfile: string, dockerfiles: Map<stri
     problems.push(`pnpm-lock.yaml does not lock node@runtime:${wanted}: run pnpm install`);
   }
   for (const [name, content] of dockerfiles) {
-    for (const match of content.matchAll(/\bnode:(\d+(?:\.\d+)*)-/g)) {
+    for (const match of content.matchAll(/\bnode:(\d+(?:\.\d+)*)(?!\.?\w)/g)) {
       if (match[1] !== wanted) problems.push(`${name} uses node:${match[1]}, not ${wanted}`);
     }
   }
@@ -66,6 +66,10 @@ test("a pin that drifts from .nvmrc is reported", () => {
   );
   assert.equal(pinProblems(manifest, "", images, "1.2.3").length, 1);
   assert.match(pinProblems(manifest, lockfile, new Map([["d", "FROM node:9-slim"]]), "1.2.3").join(), /node:9/);
+  for (const image of ["node:9", "node:9 AS runtime", "node:9.9@sha256:abc", '"node:9"', "node:9."]) {
+    assert.match(pinProblems(manifest, lockfile, new Map([["d", `FROM ${image}\n`]]), "1.2.3").join(), /node:9/, image);
+  }
+  assert.deepEqual(pinProblems(manifest, lockfile, new Map([["d", "FROM node:1.2.3@sha256:abc AS a\nCOPY --chown=node:node . .\n"]]), "1.2.3"), []);
 });
 
 test("the tests run on the Node version .nvmrc pins", () => {
