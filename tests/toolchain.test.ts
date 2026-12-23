@@ -22,6 +22,13 @@ interface Manifest {
   devDependencies?: Record<string, string>;
 }
 
+// A tag with a variant suffix is an image wherever it stands. Without one, `node:1000` is also a user,
+// a group or a port, so it counts only where an image is named: `FROM`, `--from=`, `image:` and the
+// start of a line (an argument of `docker run` on a line of its own).
+const taggedImage = /\bnode:(\d+(?:\.\d+)*)-/g;
+const untaggedImage =
+  /(?:^[ \t]*(?:FROM[ \t]+(?:--\S+[ \t]+)*)?|--from=|\bimage:[ \t]*)["']?(?:[\w.-]+(?::\d+)?\/)*node:(\d+(?:\.\d+)*)(?!-|\.?\w)/gm;
+
 // Where the pin is written again, and the ways it can be wrong there.
 function pinProblems(manifest: Manifest, lockfile: string, dockerfiles: Map<string, string>, wanted: string): string[] {
   const problems: string[] = [];
@@ -33,7 +40,7 @@ function pinProblems(manifest: Manifest, lockfile: string, dockerfiles: Map<stri
     problems.push(`pnpm-lock.yaml does not lock node@runtime:${wanted}: run pnpm install`);
   }
   for (const [name, content] of dockerfiles) {
-    for (const match of content.matchAll(/\bnode:(\d+(?:\.\d+)*)(?!\.?\w)/g)) {
+    for (const match of [taggedImage, untaggedImage].flatMap((image) => [...content.matchAll(image)])) {
       if (match[1] !== wanted) problems.push(`${name} uses node:${match[1]}, not ${wanted}`);
     }
   }
@@ -69,6 +76,13 @@ test("a pin that drifts from .nvmrc is reported", () => {
   for (const image of ["node:9", "node:9 AS runtime", "node:9.9@sha256:abc", '"node:9"', "node:9."]) {
     assert.match(pinProblems(manifest, lockfile, new Map([["d", `FROM ${image}\n`]]), "1.2.3").join(), /node:9/, image);
   }
+  // An image is also named on a line of its own in a script, as a build stage and under `image:`.
+  for (const line of ["  node:9 bash -c 'x'", "COPY --from=node:9 /a /b", "FROM --platform=linux/amd64 docker.io/library/node:9", "    image: node:9"]) {
+    assert.match(pinProblems(manifest, lockfile, new Map([["d", `${line}\n`]]), "1.2.3").join(), /node:9/, line);
+  }
+  // A user, a group and a port are not tags.
+  const other = "FROM node:1.2.3-slim\nUSER node:1000\nCOPY --chown=node:1000 . .\nRUN chown node:1000 /a\nENV RPC=http://node:8545/\n";
+  assert.deepEqual(pinProblems(manifest, lockfile, new Map([["d", other]]), "1.2.3"), []);
   assert.deepEqual(pinProblems(manifest, lockfile, new Map([["d", "FROM node:1.2.3@sha256:abc AS a\nCOPY --chown=node:node . .\n"]]), "1.2.3"), []);
 });
 
