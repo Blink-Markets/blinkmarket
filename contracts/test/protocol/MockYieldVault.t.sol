@@ -3,6 +3,7 @@ pragma solidity 0.8.30;
 
 import {Vm} from "./ProtocolBase.sol";
 import {MockUSDC} from "./MockUSDC.sol";
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {MockYieldVault} from "../../src/protocol/MockYieldVault.sol";
 
 // Reads the time through a call: a local copy of block.timestamp can go stale after vm.warp under viaIR.
@@ -10,10 +11,20 @@ contract Clock {
     function now_() external view returns (uint256) { return block.timestamp; }
 }
 
+contract DecimalsToken is ERC20("Other", "OTHER") {
+    uint8 private immutable _digits;
+
+    constructor(uint8 digits) { _digits = digits; }
+
+    function decimals() public view override returns (uint8) { return _digits; }
+    function mint(address to, uint256 amount) external { _mint(to, amount); }
+}
+
 contract MockYieldVaultTest {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     event ReserveFunded(address indexed from, uint256 assets);
     event Skimmed(uint256 assets);
+    event Accrued(uint256 interest, uint256 managed, uint256 reserve);
 
     uint256 internal constant USDC = 1_000_000; // one whole unit of the 6-decimal asset
     uint256 internal constant SHARE = 1e18;
@@ -153,6 +164,76 @@ contract MockYieldVaultTest {
         vault.skim();
     }
 
+    // A confiscation: tokens leave the vault without a call to it.
+    function test_skimOfAVaultShortOfItsBooksRevertsNothingToSkim() public {
+        vm.prank(address(vault));
+        require(usdc.transfer(alice, 1), "transfer");
+        vm.expectRevert(MockYieldVault.NothingToSkim.selector);
+        vault.skim();
+    }
+
+    function test_everyBookingEmitsAccrued() public {
+        _deposit(vault, alice, 5_000 * USDC); // 5,001 managed
+        _warp(30 days); // 16.441643 of interest
+        vm.expectEmit(false, false, false, true);
+        emit Accrued(16_441_643, 5_017_441_643, 83_558_357);
+        vault.fundReserve(0);
+
+        _fund(vault, bob, 20 * USDC);
+        _warp(30 days);
+        uint256 managed = vault.totalAssets();
+        uint256 left = vault.reserve();
+        vm.expectEmit(false, false, false, true);
+        emit Accrued(managed - 5_017_441_643, managed, left);
+        vm.prank(bob);
+        vault.deposit(20 * USDC, bob);
+
+        uint256 booked = managed + 20 * USDC;
+        _warp(30 days);
+        managed = vault.totalAssets();
+        left = vault.reserve();
+        vm.expectEmit(false, false, false, true);
+        emit Accrued(managed - booked, managed, left);
+        vm.prank(bob);
+        vault.redeem(SHARE, bob, bob);
+    }
+
+    function test_aCallThatBooksNoInterestEmitsNoAccrued() public {
+        _fund(vault, alice, 10 * USDC);
+        vm.recordLogs();
+        vault.fundReserve(0); // no time has passed
+        vm.prank(alice);
+        vault.deposit(10 * USDC, alice);
+        _warp(1); // 11 managed earn under one base unit a second
+        vault.fundReserve(0);
+        _expectNoAccrued();
+
+        _warp(3_000 * YEAR);
+        vault.fundReserve(0); // books the whole reserve
+        vm.getRecordedLogs();
+        _warp(30 days);
+        vault.fundReserve(0); // an empty reserve books nothing
+        _expectNoAccrued();
+    }
+
+    function _expectNoAccrued() internal {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            require(logs[i].topics[0] != Accrued.selector, "Accrued on a no-op");
+        }
+    }
+
+    function test_theConstructorRefusesAnAssetWithoutSixDecimals() public {
+        uint8[3] memory digits = [5, 7, 18];
+        for (uint256 i; i < 3; ++i) {
+            DecimalsToken token = new DecimalsToken(digits[i]);
+            token.mint(address(this), 1 * USDC);
+            token.approve(vm.computeCreateAddress(address(this), vm.getNonce(address(this))), 1 * USDC);
+            vm.expectRevert(MockYieldVault.WrongDecimals.selector);
+            new MockYieldVault(token, RATE, 1 * USDC, 0);
+        }
+    }
+
     function test_aLargeDepositAfterALongIdleTimeEarnsNothingForTheIdleTime() public {
         MockYieldVault v = _deploy(RATE, 1, 100 * USDC); // one base unit managed
         _warp(300 days);
@@ -188,6 +269,25 @@ contract MockYieldVaultTest {
         vault.redeem(10 * SHARE, bob, bob);
         vm.prank(bob);
         eq(vault.redeem(10 * SHARE, alice, bob), 10 * USDC); // to another address it works
+    }
+
+    // Accepted for a testnet: the vault cannot react, so everything in it is stuck while it is blacklisted.
+    function test_aBlacklistedVaultIsStuckUntilItIsTakenOffTheList() public {
+        uint256 shares = _deposit(vault, alice, 10 * USDC);
+        usdc.mint(address(vault), 1);
+        usdc.setBlacklisted(address(vault), true);
+        vm.expectRevert(MockUSDC.Blacklisted.selector);
+        vm.prank(alice);
+        vault.redeem(shares, alice, alice);
+        _fund(vault, bob, 1 * USDC);
+        vm.expectRevert(MockUSDC.Blacklisted.selector);
+        vm.prank(bob);
+        vault.deposit(1 * USDC, bob);
+        vm.expectRevert(MockUSDC.Blacklisted.selector);
+        vault.skim();
+        usdc.setBlacklisted(address(vault), false);
+        vm.prank(alice);
+        eq(vault.redeem(shares, alice, alice), 10 * USDC);
     }
 
     function test_theConstructorRefusesAWrongChainAZeroSeedAndARateAbove100Percent() public {
