@@ -106,4 +106,4 @@ A forecaster signs the `Forecast` typed data and submits it before the window de
 
 ## Pages
 
-The Web host provides the documentation site and a read-only view of the testnet markets, read from the public API in the visitor's browser. There is no trading, position or administration UI. The home page carries the advantages and the inline product introduction video.
+The Web host provides the documentation site and a read-only view of the testnet markets, read from the public API in the visitor's browser. There is no trading, position or administration UI. The home page carries the advantages, the newest testnet markets and the inline product introduction video.

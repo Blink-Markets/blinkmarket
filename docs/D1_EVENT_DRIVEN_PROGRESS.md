@@ -613,6 +613,8 @@ The `LIVE`/`REPLAY` tag follows section 2.9. A reviewer may prefer `TESTNET`.
 
 ### Task 9: the testnet markets section on `/markets`
 
+Updated 2026-12-23: the home page lists the newest testnet markets with the same component ([record](M4_WEB_SHOWCASE_DELIVERY.md#testnet-markets-on-the-home-page-2026-12-23)).
+
 **Scope.** `/markets` gains a "Testnet markets" section above the sample ledger, read from the public API in the visitor's browser. It is stacked on Task 8 and, like Task 8, does not merge before gate G1 (the API deployed and checked from the site's origin), because the page calls routes the deployed API may not have yet. It is built against a stubbed API.
 - The page heading is "Markets", with two sections, "Testnet markets" and "Sample markets". The sample ledger keeps its notice ("Sample data · REPLAY only · Companies are fictional") and its rows; its intro no longer says that the page uses static samples, and says that the samples are fixed examples, not API data.
 - `components/markets/LiveMarkets.tsx` (`"use client"`) reads `GET /v1/markets?limit=100` and shows the rows newest first (the route is oldest first by id; OQ19 (a)). When the response has a `next`, a line says that the first 100 markets are shown. A row has the title (the spec's, else "Market N"), the mode tag (`replay` gives REPLAY, else LIVE), the state, the latest consensus, a freshness word and a link to `/markets/live/?id=N`, built only from an id that passes `isMarketId`. A row with an id that does not pass has no link. No address from the API is a link, and no forecaster or spec text is drawn as HTML.

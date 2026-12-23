@@ -203,3 +203,12 @@ The testnet has markets of its own (21 on the public API on this date, 3 of them
 - **Tests.** `tests/web-market-view.test.ts` replaces `tests/web-sample-markets.test.ts`: it keeps the checks of the shared components, on windows shaped as the reader's mapper makes them, and fails when a page, component or content file names a sample market. `tests/browser/market-detail.spec.ts` now covers the chart, its tooltip and table, the change list and the layout on `/markets/live/` against a stubbed API.
 - **Verification.** The new tests failed before the change (10 failures) and pass after it. `pnpm check:changed`, `pnpm build:pages` and `check-pages-export` (30 key files, 63 internal URLs) passed. Against the static export, the whole browser suite passed on Chromium (114) and the home, routes and market specs on Firefox (87, and one timeout that passed when run again). WebKit was not run locally; CI runs it.
 - **Limits.** With no JavaScript, or when the API cannot be reached, `/markets` shows a message and no market.
+
+## Testnet markets on the home page (2026-12-23)
+
+The home page lists testnet markets where its sample markets used to be, at the owner's request.
+
+- **Page.** Between "Why Blink" and "The loop", a "Testnet markets" section shows the three newest markets with the rows of `/markets`, and links to the whole list.
+- **Code.** `components/markets/LiveMarkets.tsx` takes `newest`, the number of rows to show, and asks for the freshness of the open markets among those rows only. The page gives the heading. The list now loads when it comes within 400 px of the screen, on both pages, so a visitor who does not scroll that far makes no API request and downloads no reader.
+- **Tests.** `tests/browser/home.spec.ts` covers the three rows and their links, that nothing is read before the section comes near, the two requests, and the section when the API fails. The browser specs that scroll the home page stub the API.
+- **Limits.** The list route returns the oldest markets first, 100 to a page, and the site reads one page. With more than 100 markets the section shows the newest of the first 100, and says so. A market that is not open shows no consensus and no freshness, as on `/markets`.
