@@ -1,0 +1,96 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { ESLint } from "eslint";
+import { lintProblems } from "../scripts/check-lint.ts";
+
+// What the rules of eslint.config.mjs refuse. `pnpm lint` runs them over tests/.
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const eslint = new ESLint({ cwd: root });
+
+/** The rules that report `code`, read as the text of a test file of the TypeScript project. */
+async function rules(code: string, filePath = "tests/brier.test.ts"): Promise<string[]> {
+  const [result] = await eslint.lintText(code, { filePath });
+  return result!.messages.map((message) => message.ruleId ?? message.message).sort();
+}
+
+const imports = 'import { test } from "node:test";\nimport assert from "node:assert/strict";\n';
+const inTest = (body: string) => `${imports}test("t", async () => {\n${body}\n  assert.ok(Math.PI);\n});\n`;
+
+test("a promise nothing waits for, and an await of no promise, are refused", async () => {
+  assert.deepEqual(await rules(inTest("async function f() {}\n f();")), ["@typescript-eslint/no-floating-promises"]);
+  assert.deepEqual(await rules(inTest("assert.rejects(async () => {});")), ["@typescript-eslint/no-floating-promises"]);
+  assert.deepEqual(await rules(inTest("await 1;")), ["@typescript-eslint/await-thenable"]);
+  // node:test waits for what it registers. The exception also covers an unawaited subtest, which
+  // the runner itself fails.
+  assert.deepEqual(await rules(`${imports}test("t", () => assert.ok(Math.PI));\n`), []);
+});
+
+test("a catch that drops the error is refused", async () => {
+  for (const body of ["try { JSON.parse('{'); } catch {}", "try { JSON.parse('{'); } catch (error) { return; }", "await Promise.reject(new Error()).catch(() => undefined);"]) {
+    assert.deepEqual(await rules(inTest(body)), ["blink/no-swallowed-error"], body);
+  }
+  for (const body of [
+    "try { JSON.parse('{'); } catch (error) { assert.ok(error); }",
+    "try { JSON.parse('{'); } catch { throw new Error('bad'); }",
+    "try { JSON.parse('{'); } catch { assert.fail('bad'); }",
+    "await Promise.reject(new Error()).catch((error: unknown) => assert.ok(error));",
+  ]) {
+    assert.deepEqual(await rules(inTest(body)), [], body);
+  }
+});
+
+test("a write to process.env is refused outside tests/helpers/", async () => {
+  for (const body of ["process.env.A = '1';", "process.env['A'] ??= '1';", "delete process.env.A;", "Object.assign(process.env, { A: '1' });", "process.env = {};"]) {
+    assert.deepEqual(await rules(inTest(body)), ["blink/no-env-write"], body);
+  }
+  assert.deepEqual(await rules(inTest("const env = { ...process.env, A: '1' };\n env.B = '2';")), []);
+  assert.deepEqual(await rules(inTest("process.env.A = '1';"), "tests/helpers/anvil.ts"), []);
+});
+
+test("a fast-check property needs a fixed seed", async () => {
+  const property = (params: string, before = "") => `import * as fc from "fast-check";\n${imports}${before}test("t", () => {\n  fc.assert(fc.property(fc.nat(), (n) => assert.ok(n >= 0))${params});\n});\n`;
+  // fast-check is not installed here, so the type-aware rules are left out of the comparison.
+  const seed = async (code: string) => (await rules(code)).filter((rule) => rule === "blink/seeded-property");
+  for (const code of [property(""), property(", { numRuns: 5 }"), property(", { seed: Date.now() }"), property(", options", "const options = { numRuns: 5 };\n")]) {
+    assert.deepEqual(await seed(code), ["blink/seeded-property"], code);
+  }
+  for (const code of [
+    property(", { seed: 1 }"),
+    property(", { seed: SEED, numRuns: 5 }", "const SEED = 1;\n"),
+    property(", settings(5)", "const settings = (numRuns: number) => ({ seed: 1, numRuns });\n"),
+    property(", { ...settings, numRuns: 5 }", 'import { settings } from "./helpers/property.ts";\n'),
+  ]) {
+    assert.deepEqual(await seed(code), [], code);
+  }
+});
+
+test("an empty test, an assertion that cannot fail and a test without one are reported", async () => {
+  assert.deepEqual(await rules(`${imports}test("t", () => {});\n`), ["blink/no-empty-test"]);
+  for (const body of ["assert.ok(true);", "assert(1);", 'assert.equal("a", "a");']) {
+    assert.deepEqual(await rules(inTest(body)), ["blink/no-vacuous-assertion"], body);
+  }
+  assert.deepEqual(await rules(`${imports}test("t", () => { JSON.parse("1"); });\n`), ["blink/test-has-assertion"]);
+  assert.deepEqual(await rules(`${imports}const check = () => assert.ok(Math.PI);\ntest("t", () => { check(); });\n`), []);
+});
+
+test("a disable comment does not silence a rule", async () => {
+  const found = await rules(inTest("// eslint-disable-next-line blink/no-env-write\n process.env.A = '1';"));
+  assert.ok(found.includes("blink/no-env-write"), found.join());
+});
+
+test("errors above the allowlist fail, observed rules only report, and the list only shrinks", () => {
+  const message = (ruleId: string, severity: 1 | 2) => ({ ruleId, severity, line: 3, message: "m" });
+  const results = [{ filePath: `${root}tests/a.test.ts`, messages: [message("x/strict", 2), message("x/strict", 2), message("x/watched", 1)] }];
+  const { failures, observed } = lintProblems(root, results, [
+    ["tests/a.test.ts", "x/strict", 2, "why"],
+    ["tests/gone.test.ts", "x/watched", 1, "why"],
+  ], new Set(["x/watched"]));
+  assert.deepEqual(failures, []);
+  assert.equal(observed.length, 2, observed.join("\n"));
+  const strict = lintProblems(root, results, [["tests/a.test.ts", "x/strict", 3, "why"]], new Set(["x/watched"]));
+  assert.match(strict.failures.join(), /the allowlist says 3, the file has 2/);
+  const parse = lintProblems(root, [{ filePath: `${root}tests/a.test.ts`, messages: [{ ruleId: null, severity: 2, line: 1, message: "Parsing error" }] }], [], new Set());
+  assert.match(parse.failures.join(), /Parsing error/);
+});
