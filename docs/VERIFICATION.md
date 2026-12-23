@@ -37,9 +37,12 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
 - The other jobs, and the web and service builds, run when the change touches their paths. In the
   `contracts` job the forge steps run only for a Solidity change.
 - The `check` job runs every step of `pnpm check` with a selection of the unit test files
-  (`pnpm check:changed --ci`): the ones that reach a changed path through imports, spawned
-  scripts, paths named in the code and the compiled contracts they read, plus the ones whose
-  inputs that graph cannot see (`alwaysRunTests` in `scripts/check-changed-select.mjs`).
+  (`pnpm check:changed --ci`): the typechecks, `pnpm lint` over all of `tests/` (it is
+  type-aware, so a change under `packages/` can break a test that did not change), the contract
+  sizes and the package boundaries, whatever changed, and the test files that reach a changed path
+  through imports, spawned scripts, paths named in the code and the compiled contracts they read,
+  plus the ones whose inputs that graph cannot see (`alwaysRunTests` in
+  `scripts/check-changed-select.mjs`).
 
 The change is everything the pull request would bring to `main`: the diff from its merge base with
 `main`, whatever branch it is based on. A stacked pull request therefore runs what its whole stack
@@ -47,7 +50,8 @@ needs, not only what its own commits touch, because retargeting it to `main` sta
 
 Everything runs in full when the change is uncertain: the workflow, the composite actions, a
 manifest, the lockfile, a root TypeScript configuration, a runtime pin, `.gitattributes` or the
-plan's own scripts changed; a path no row knows; a diff that cannot be read or is empty; or a
+plan's own scripts changed; a path no row knows (`eslint.config.mjs` and the scripts of the
+[static checks](#static-checks) are such paths); a diff that cannot be read or is empty; or a
 failed plan. A push to `main` is always complete, and so is a manual run (Actions > Blink checks
 > Run workflow, on any branch): start one when a selection worries you. It does not gate the pull
 request: GitHub does not count a manual run as its required check, and the run tests the branch
@@ -190,6 +194,11 @@ and at least once a quarter, the maintainer:
 Rules that a machine reads before a reviewer does. "Blocks" fails `pnpm check`; "observes" only
 reports, as a new gate that judges by shape does (above). Each existing exception is named, with a
 reason, next to its rule, and those lists only shrink.
+
+A pull request is held to the blocking rules too: its `check` job runs `pnpm lint` whatever
+changed, the `conventions` job runs `tests/repo-conventions.test.ts`, and the other tests named
+below run when the change reaches what they read
+([what CI runs](#what-ci-runs)).
 
 | Rule | Where | Mode |
 | --- | --- | --- |

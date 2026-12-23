@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -160,6 +160,26 @@ test("a change to the workflow, the pins, the manifests or the plan itself runs 
     "scripts/check-changed.mjs",
     "scripts/check-changed-select.mjs",
   ]) {
+    assert.deepEqual(outputsFor([path, "docs/OPERATIONS.md"]), everything, path);
+  }
+});
+
+// No row knows the lint rules or the check scripts that pnpm test runs, so a pull request that
+// changes one is judged by the full pnpm check. A row that routed one has to say so here.
+test("a change to the lint rules or to a check that pnpm check runs, runs everything in full", () => {
+  for (const path of [
+    "eslint.config.mjs",
+    "scripts/check-lint.ts",
+    "scripts/check-eslint-rules.mjs",
+    "scripts/check-eslint-rules.d.mts",
+    "scripts/check-test-hygiene.ts",
+    "scripts/check-doc-paths.ts",
+    "scripts/check-english.ts",
+    "scripts/check-observe.ts",
+    "scripts/check-pr-description.ts",
+    "scripts/check-workflows.ts",
+  ]) {
+    assert.ok(existsSync(path), `${path} no longer exists`);
     assert.deepEqual(outputsFor([path, "docs/OPERATIONS.md"]), everything, path);
   }
 });
