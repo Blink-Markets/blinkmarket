@@ -60,7 +60,7 @@ test("a price below one basis point is no bid", () => {
 });
 
 /** A maker with 10 NO at 0.70 in market 1, a model that gives YES 0.73, and holders with 10 YES at 0.30. */
-function makerWith(options: { taker?: string; free?: bigint; refuse?: string } = {}) {
+function makerWith(options: { taker?: string; free?: bigint; refuse?: string; down?: { posts: number }; holds?: "both" } = {}) {
   const deployment = vaultManifest();
   const me = testAccounts.maker.address;
   const lines: Record<string, unknown>[] = [];
@@ -83,7 +83,7 @@ function makerWith(options: { taker?: string; free?: bigint; refuse?: string } =
       getLogs: async () => [],
       readContract: async ({ functionName, args }: { functionName: string; args: string[] }) => {
         const mine = args[1] === me;
-        if (functionName === "getPosition") return mine ? [0n, 10n] : [10n, 0n];
+        if (functionName === "getPosition") return options.holds === "both" ? [10n, 10n] : mine ? [0n, 10n] : [10n, 0n];
         if (functionName === "positionClaims") return [UNIT_18, 5n];
         // The refund-only claim is part of what positionCost answers, and not of the cost.
         if (functionName === "positionCost") return (mine ? 7n : 3n) * UNIT_18 + UNIT_18;
@@ -95,6 +95,7 @@ function makerWith(options: { taker?: string; free?: bigint; refuse?: string } =
       listRfqs: async () => ({ items: rfqs }),
       getMarket: async () => ({ market: { closeAt: 9000 }, spec: { ok: true, spec: {} } }),
       postQuote: async (_id: string, { quote }: { quote: Record<string, string> }) => {
+        if (options.down && options.down.posts-- > 0) throw new BlinkApiError(503, { code: "INDEX_STALE" } as never);
         if (options.refuse) throw new BlinkApiError(400, { code: options.refuse } as never);
         posted.push(quote);
       },
@@ -144,4 +145,38 @@ test("the maker passes its own request, one it cannot pay for, and one the relay
   const refused = makerWith({ refuse: "INVALID_QUOTE_TERMS" });
   await refused.tick(1000n, refused.ask("a", { quantity: "4" }), refused.ask("b", { quantity: "4" }));
   assert.deepEqual(refused.skipped(), [["a", "INVALID_QUOTE_TERMS"], ["b", "INVALID_QUOTE_TERMS"]]);
+});
+
+test("shares that an open quote to open would use up are not promised in a bid, in either order", async () => {
+  // The maker holds 10 NO. Selling 10 NO gives it 10 YES, which merge with them.
+  const first = makerWith();
+  await first.tick(1000n, first.ask("open", { action: "OPEN", side: "NO" }), first.ask("sale"));
+  assert.deepEqual(first.skipped(), [["sale", "NOT_HELD"]]);
+  const second = makerWith();
+  await second.tick(1000n, second.ask("sale"), second.ask("open", { action: "OPEN", side: "NO" }));
+  assert.deepEqual(second.skipped(), [["open", "SHARES_PROMISED"]]);
+  // Half of them each way fits, and so does an opening quote on the side that adds to them.
+  const both = makerWith();
+  await both.tick(1000n, both.ask("sale", { quantity: "5" }), both.ask("no", { action: "OPEN", side: "NO", quantity: "5" }), both.ask("yes", { action: "OPEN" }));
+  assert.deepEqual([both.posted.length, both.skipped()], [3, []]);
+});
+
+test("the count of open bids is kept by market and by side", async () => {
+  const m = makerWith();
+  await m.tick(1000n, m.ask("a"), m.ask("b", { marketId: "2" }));
+  assert.equal(m.posted.length, 2, "a bid in another market uses other shares");
+  // YES is what the maker does not hold: the request to sell NO fails on that, and an open bid for YES is not what stops it.
+  const flipped = makerWith({ holds: "both" });
+  await flipped.tick(1000n, flipped.ask("yes"), flipped.ask("no", { side: "NO" }));
+  assert.equal(flipped.posted.length, 2);
+});
+
+test("a bid whose post failed is sent again on the next tick", async () => {
+  const m = makerWith({ down: { posts: 1 } });
+  await assert.rejects(m.tick(1000n, m.ask("a", { quantity: "5" })), BlinkApiError);
+  await m.tick(1002n, m.ask("a", { quantity: "5" }));
+  assert.equal(m.posted.length, 1);
+  await m.tick(1004n, m.ask("b", { quantity: "5" }), m.ask("c", { quantity: "1" }));
+  assert.equal(m.posted.length, 2, "it is counted once");
+  assert.deepEqual(m.skipped(), [["c", "NOT_HELD"]]);
 });

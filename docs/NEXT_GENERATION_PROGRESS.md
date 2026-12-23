@@ -305,21 +305,21 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 **Scope.**
 - The maker bids on requests to sell: its probability less 3 points, less 5% of the shortfall, and nothing above a shortfall of 0.20 a share. It signs the cost it priced as `minCost`.
 - The trader sells before the close at a gain or when a bid is above its own probability, and may enter again. `BLINK_TRADE_EDGE_BPS` and `BLINK_TRADE_GAIN_BPS` change its limits. A sale in flight is saved and settled after a restart, as a fill is.
-- An agent with the roles `forecaster,trader` runs its model once: its trades use the probability of its latest forecast. Either name alone turns the other half off. On `p2-alpha-1` both roles work as before.
+- An agent with the roles `forecaster,trader` runs its model once: its trades use the probability of its newest forecast, submitted or waiting to be, for at most 48 hours. Either name alone turns the other half off. On `p2-alpha-1` both roles work as before.
 - The drill has a sixth scenario, `exit`: buy, sell, buy again, in a market that ends in YES and in one that ends in INVALID.
 
 **Decided here.**
-- The maker counts its open bids. Without this, two sales at the same time could both rely on the same shares of the other side, and the second would exceed the shortfall the maker had priced. A restart forgets the count, for at most the 30 seconds that a bid lives.
+- The maker counts its open quotes that use the same shares: bids, and opening quotes whose fill would merge those shares away. Without this, two fills could both rely on them, and the second would leave the maker with shares it cannot merge. A restart forgets the count, for at most the 30 seconds that a quote lives.
 - The trader looks at a market without an edge, and at a position it kept, once a minute, the market it asked about longest ago first, so that markets without an edge do not hold up the others. It also looks at a full market again, because a merge can make room.
 
 **Verification.**
-- `check:changed`: 2,222 tests pass; `pnpm test:anvil`: 97 passed.
-- The drill passes its six scenarios in 934 s on PGlite. In `exit` two traders buy at 0.68, sell at 0.87 before FINAL and buy again, and the maker's free balance grows by what its merges release less what it pays. The payouts match a replay of the events.
-- 35 faults put into the maker and the trader one at a time each fail at least one test.
+- `check:changed`: 2,233 tests pass; `pnpm test:anvil`: 97 passed.
+- The drill passes its six scenarios in 973 s on PGlite. In `exit` one trader in each market buys, sells at a gain before FINAL and buys again, and the maker's free balance grows by what its merges release less what it pays. The payouts match a replay of the events.
+- 56 faults put into the maker and the trader one at a time each fail at least one test.
 - `pnpm test:anvil` found a defect in the first version: markets without an edge came back to the head of the queue and could hold up the others for good.
 - Not run locally: the PostgreSQL and browser suites, and the drill on PostgreSQL. The nightly drill is pending until the change is on `main`.
 
-**Review.** Pending.
+**Review.** Round 1, by an agent that did not write the change: the amounts, the saved sale and `p2-alpha-1` are sound. Four Medium and four Low findings, all fixed here. About ten kept positions used up the relay's limit on open requests, so the trader entered no market and never offered its later positions. A bid did not count the maker's own opening quotes. A forecast traded however old it was. Six rules had no test that failed without them. The Lows: a bid whose post failed blocked its own retry, the `exit` scenario could fail by timing alone, a sale recorded as missed kept its market closed to the trader, and four sentences were out of date. Round 2 is pending.
 
 ### Task 6. The attack runs, and closing the stage
 

@@ -20,8 +20,22 @@ const MIN_LIFETIME_SECONDS = 10n;
 const DEPOSITED = "maker.deposited";
 /** The RFQs this process has dealt with: the relay holds one quote per maker per RFQ. */
 const answered = new WeakMap<AgentContext, Set<string>>();
-/** The bids of this process that can still be filled. A restart forgets them, and `makerStop` voids them. */
-const openBids = new WeakMap<AgentContext, { marketId: string; side: string; quantity: bigint; expiresAt: bigint }[]>();
+/**
+ * The quotes of this process that can still be filled, each with the side of the maker's own shares that it uses up. A bid for
+ * YES counts on the maker's NO. So does an opening quote that sells NO: the maker gets YES, and they merge. A restart forgets
+ * the list, and `makerStop` voids the quotes.
+ */
+type OpenQuote = { rfqId: string; marketId: string; uses: "YES" | "NO"; quantity: bigint; expiresAt: bigint; bid: boolean };
+const openQuotes = new WeakMap<AgentContext, OpenQuote[]>();
+const usesOf = (rfq: Rfq): "YES" | "NO" => (rfq.action === "SELL" ? (rfq.side === "YES" ? "NO" : "YES") : rfq.side);
+
+/** The other open quotes that use up the same shares as an answer to this request would. */
+function competing(ctx: AgentContext, rfq: Rfq, now: bigint): OpenQuote[] {
+  const open = (openQuotes.get(ctx) ?? []).filter((q) => q.expiresAt > now);
+  openQuotes.set(ctx, open);
+  return open.filter((q) => q.rfqId !== rfq.rfqId && q.marketId === rfq.marketId && q.uses === usesOf(rfq));
+}
+const total = (quotes: readonly OpenQuote[]) => quotes.reduce((sum, q) => sum + q.quantity, 0n);
 
 /** The maker's margin on a bid, the part of the shortfall it takes off the price, and the shortfall above which it does not bid. */
 const BID_MARGIN_BPS = 300;
@@ -60,14 +74,11 @@ export function bidFor(input: {
   return { priceBps, minCost: termsAt(priceBps).costMoved };
 }
 
-/** Reads both positions from the chain and prices a bid. Shares that another open bid counts on are not counted twice. */
+/** Reads both positions from the chain and prices a bid. Shares that another open quote uses are not counted twice. */
 async function bidOn(ctx: AgentContext, rfq: Rfq, worthBps: number, now: bigint) {
   if (rfq.taker.toLowerCase() === ctx.account.address.toLowerCase()) return "OWN_REQUEST";
-  const open = (openBids.get(ctx) ?? []).filter((b) => b.expiresAt > now);
-  openBids.set(ctx, open);
-  const reserved = open.filter((b) => b.marketId === rfq.marketId && b.side === rfq.side).reduce((sum, b) => sum + b.quantity, 0n);
-  const own = await holdingOf(ctx, rfq.marketId, ctx.account.address, rfq.side === "YES" ? "NO" : "YES");
-  if (own.held < reserved + BigInt(rfq.quantity)) return "NOT_HELD";
+  const own = await holdingOf(ctx, rfq.marketId, ctx.account.address, usesOf(rfq));
+  if (own.held < total(competing(ctx, rfq, now)) + BigInt(rfq.quantity)) return "NOT_HELD";
   const { unit } = collateralOf(ctx.deployment);
   const bid = bidFor({ quantity: rfq.quantity, worthBps, unit, own, seller: await holdingOf(ctx, rfq.marketId, rfq.taker, rfq.side) });
   if (typeof bid === "string") return bid;
@@ -243,6 +254,12 @@ async function quote(ctx: AgentContext, rfq: Rfq): Promise<string> {
   const sideBps = rfq.side === "YES" ? probabilityBps : 10_000 - probabilityBps;
   const bid = rfq.action === "SELL" ? await bidOn(ctx, rfq, sideBps, now) : undefined;
   if (typeof bid === "string") return bid;
+  if (!bid) {
+    // An opening quote needs no shares of the maker, but it must not use up those that an open bid counts on.
+    const others = competing(ctx, rfq, now);
+    if (others.some((q) => q.bid) && (await holdingOf(ctx, rfq.marketId, ctx.account.address, usesOf(rfq))).held < total(others) + BigInt(rfq.quantity))
+      return "SHARES_PROMISED";
+  }
   const priceBps = bid ? bid.priceBps : Math.min(9999, Math.max(1, sideBps + HALF_SPREAD_BPS));
   const epoch = await ctx.publicClient.readContract({
     address: markets(ctx),
@@ -265,8 +282,11 @@ async function quote(ctx: AgentContext, rfq: Rfq): Promise<string> {
     ...(bid ? { action: "1" as const, minCost: bid.minCost.toString() } : {}),
   };
   const signature = await ctx.walletClient.signTypedData(quoteTypedData(fields, ctx.deployment));
-  // Counted before it is sent: a lost answer can be a bid that is out.
-  if (bid) openBids.get(ctx)!.push({ marketId: rfq.marketId, side: rfq.side, quantity: BigInt(rfq.quantity), expiresAt });
+  // Counted before it is sent: a lost answer can be a quote that is out. A second answer to one request takes the place of the first.
+  openQuotes.set(ctx, [
+    ...(openQuotes.get(ctx) ?? []).filter((q) => q.rfqId !== rfq.rfqId),
+    { rfqId: rfq.rfqId, marketId: rfq.marketId, uses: usesOf(rfq), quantity: BigInt(rfq.quantity), expiresAt, bid: bid !== undefined },
+  ]);
   await ctx.client.postQuote(rfq.rfqId, { quote: fields, signature });
   ctx.log("quote_posted", { rfqId: rfq.rfqId, marketId: rfq.marketId, side: rfq.side, priceBps, ...(bid ? { action: "SELL" } : {}) });
   return "";

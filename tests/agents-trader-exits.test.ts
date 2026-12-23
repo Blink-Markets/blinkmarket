@@ -37,11 +37,13 @@ function world(options: { state?: AgentState; roles?: string[]; old?: boolean; l
   const unit = collateralOf(deployment).unit;
   const markets = deployment.generation.markets as Hex;
   const chain = { now: 1000n, held: 0n, side: 0, cost: 0n, refundOnly: 0n, consumed: new Set<string>(), crash: false };
-  const market = { state: "OPEN" as string, worthBps: 7000, askBps: 3000, bidBps: 0, room: true, refuse: "" };
+  const market = { state: "OPEN" as string, worthBps: 7000, askBps: 3000, bidBps: 0, room: true, refuse: "", closeAt: 5000, revert: false, relayLimit: false };
+  const postedAt: bigint[] = [];
   const state = options.state ?? emptyState();
   const lines: Record<string, unknown>[] = [];
   const requests: { action: string; side: string; quantity: string }[] = [];
   const sent: { action: number; priceBps: number }[] = [];
+  const asked: string[] = [];
   let modelRuns = 0;
   const ctx = {
     name: "trader",
@@ -60,7 +62,7 @@ function world(options: { state?: AgentState; roles?: string[]; old?: boolean; l
       estimateContractGas: async () => 100_000n,
       waitForTransactionReceipt: async () => {
         if (chain.crash) throw new Error("PROCESS_DIED");
-        return { status: "success", logs: [], transactionHash: "0x" + "12".repeat(32) };
+        return { status: market.revert ? "reverted" : "success", logs: [], transactionHash: "0x" + "12".repeat(32) };
       },
       getTransactionReceipt: async () => ({ status: "success", logs: [] }),
       readContract: async ({ functionName, args }: { functionName: string; args: string[] }) => {
@@ -78,6 +80,10 @@ function world(options: { state?: AgentState; roles?: string[]; old?: boolean; l
       writeContract: async ({ functionName, args }: { functionName: string; args: [{ action?: number; side: number; quantity: bigint; priceBps: number }] }) => {
         if (functionName === "fillQuote") {
           const [q] = args;
+          if (market.revert) {
+            sent.push({ action: q.action ?? 0, priceBps: q.priceBps });
+            return ("0x" + "ab".repeat(32)) as Hex;
+          }
           sent.push({ action: q.action ?? 0, priceBps: q.priceBps });
           const price = (q.quantity * BigInt(q.priceBps) * unit) / 10_000n;
           if (q.action === 1) {
@@ -95,12 +101,18 @@ function world(options: { state?: AgentState; roles?: string[]; old?: boolean; l
     },
     client: {
       listMarkets: async () => ({
-        items: market.state === "OPEN" ? [{ market: { marketId: "1", closeAt: 5000, maxPairs: "100", mintedPairs: "0", specHash: SPEC_HASH }, spec: { ok: true, spec: {} } }] : [],
+        items: market.state === "OPEN" ? [{ market: { marketId: "1", closeAt: market.closeAt, maxPairs: "100", mintedPairs: "0", specHash: SPEC_HASH }, spec: { ok: true, spec: {} } }] : [],
       }),
-      getMarket: async () => ({ market: { marketId: "1", state: market.state, specHash: SPEC_HASH, closeAt: 5000, finalOutcome: null }, spec: { ok: true, spec: {} } }),
-      createRfq: async (body: { side: string; quantity: string; action?: string }) => {
+      getMarket: async ({ marketId }: { marketId: string }) => ({ market: { marketId, state: market.state, specHash: SPEC_HASH, closeAt: market.closeAt, finalOutcome: null }, spec: { ok: true, spec: {} } }),
+      createRfq: async (body: { marketId: string; side: string; quantity: string; action?: string }) => {
+        if (market.relayLimit) {
+          // The relay: five open requests an account, of 30 seconds each.
+          if (postedAt.filter((at) => at > chain.now - 30n).length >= 5) throw new BlinkApiError(409, { code: "RFQ_LIMIT_REACHED", details: { maxOpen: 5 } } as never);
+          postedAt.push(chain.now);
+        }
         if (market.refuse) throw new BlinkApiError(400, { code: "INVALID_RFQ", details: { reason: market.refuse } } as never);
         requests.push({ action: body.action ?? "OPEN", side: body.side, quantity: body.quantity });
+        asked.push(`${body.action ?? "OPEN"}:${body.marketId}`);
         return { rfqId: String(requests.length - 1) };
       },
       listQuotes: async (rfqId: string) => {
@@ -119,7 +131,7 @@ function world(options: { state?: AgentState; roles?: string[]; old?: boolean; l
   } as unknown as AgentContext;
   const trader = createTrader({ quantity: "10", pollMs: 1, waitMs: { quotes: 20, receipt: 20, settle: 50, grace: 1 } });
   return {
-    chain, market, state, requests, sent, ctx,
+    chain, market, state, requests, asked, sent, ctx,
     modelRuns: () => modelRuns,
     events: (name: string) => lines.filter((l) => l["event"] === name),
     /** A tick `seconds` later: the trader asks for bids on a position once a minute. */
@@ -281,9 +293,113 @@ test("next to the forecaster the trader takes the forecast's probability and doe
   const w = world({ roles: ["forecaster", "trader"] });
   await w.tick();
   assert.deepEqual([w.requests.length, w.modelRuns()], [0, 0], "no forecast yet");
-  w.state.watch = { "1": { prior: { probabilityBps: 2000 } } } as never;
+  w.state.watch = { "1": { prior: { probabilityBps: 2000, answeredAt: Math.floor(Date.now() / 1000) } } } as never;
   w.market.askBps = 7000;
   await w.tick();
   assert.deepEqual(w.requests, [{ action: "OPEN", side: "NO", quantity: "10" }]);
   assert.equal(w.modelRuns(), 0);
+});
+
+test("a trader with many positions still enters markets, and offers every position in turn", async () => {
+  const w = world();
+  const held = Array.from({ length: 20 }, (_, i) => String(i + 100));
+  w.state.acted["trader.filled"] = [...held];
+  Object.assign(w.chain, { held: 10n, cost: 3n * UNIT_18 });
+  // Every bid is kept, and market 1 has no edge.
+  Object.assign(w.market, { relayLimit: true, bidBps: 5000, askBps: 6900 });
+  for (let at = 0; at < 900; at += 5) await w.tick(5);
+  const count = (what: string) => w.asked.filter((a) => a === what).length;
+  assert.ok(count("OPEN:1") >= 12, `asked for a price ${count("OPEN:1")} times in 15 minutes`);
+  for (const id of held) assert.ok(count(`SELL:${id}`) >= 3, `position ${id} was offered ${count(`SELL:${id}`)} times`);
+});
+
+test("a relay that refuses another request to sell does not keep the trader from its other work", async () => {
+  const w = world();
+  w.state.acted["trader.filled"] = ["100"];
+  Object.assign(w.chain, { held: 10n, cost: 3n * UNIT_18 });
+  const { createRfq } = w.ctx.client;
+  w.ctx.client.createRfq = (async (body: { action?: string }) => {
+    if (body.action === "SELL") throw new BlinkApiError(409, { code: "RFQ_LIMIT_REACHED", details: {} } as never);
+    return createRfq(body as never);
+  }) as never;
+  await w.tick();
+  assert.deepEqual(w.asked, ["OPEN:1"]);
+});
+
+test("a sale that reverted leaves the position, and it is offered again", async () => {
+  const w = world();
+  await w.tick();
+  Object.assign(w.market, { bidBps: 6600, revert: true });
+  await w.tick();
+  assert.equal(w.events("sale_missed").length, 1);
+  w.market.revert = false;
+  await w.tick();
+  assert.equal(w.events("sold").length, 1);
+});
+
+test("the gain is what is left after the fee", async () => {
+  const w = world();
+  // Bought for 3.00, sold for 3.60: a fifth, less the fixed fee.
+  await w.tick();
+  Object.assign(w.market, { bidBps: 3600, worthBps: 4000 });
+  await w.tick();
+  assert.deepEqual([w.events("sold").length, w.events("kept").length], [0, 1]);
+  w.market.bidBps = 3700;
+  await w.tick();
+  assert.equal(w.events("sold").length, 1);
+});
+
+test("the trader takes the best bid that is there after the grace period, not the first one", async () => {
+  const w = world();
+  await w.tick();
+  w.market.bidBps = 6600;
+  const { listQuotes } = w.ctx.client;
+  let reads = 0;
+  w.ctx.client.listQuotes = (async (rfqId: string) => {
+    const page = await listQuotes(rfqId);
+    if (++reads === 1) w.market.bidBps = 6800;
+    return page;
+  }) as never;
+  await w.tick();
+  assert.deepEqual(w.sent.at(-1), { action: 1, priceBps: 6800 });
+});
+
+test("the trader asks for no bid once a market is closed", async () => {
+  for (const closed of [{ state: "CLOSED" }, { closeAt: 1100 }]) {
+    const w = world();
+    await w.tick();
+    Object.assign(w.market, { bidBps: 6600, ...closed });
+    await w.tick();
+    assert.equal(w.requests.length, 1, JSON.stringify(closed));
+  }
+});
+
+test("a sale the agent did not record is found on the chain, and the market can be entered again", async () => {
+  const w = world();
+  await w.tick();
+  Object.assign(w.chain, { held: 0n, cost: 0n });
+  await w.tick();
+  assert.equal(w.sent.length, 1, "one empty answer can be a node that lags");
+  await w.tick();
+  await w.tick();
+  assert.deepEqual(w.sent.map((s) => s.action), [0, 0]);
+});
+
+test("a forecast trades while it is fresh, and the newest one counts, submitted or not", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const DAY = 86_400;
+  const note = (checkedAt: number) => JSON.stringify({ checkedAt });
+  const side = async (record: object) => {
+    const w = world({ roles: ["forecaster", "trader"] });
+    w.state.watch = { "1": record } as never;
+    await w.tick();
+    return w.requests[0]?.side;
+  };
+  const prior = (age: number) => ({ probabilityBps: 8000, answeredAt: now - age });
+  assert.equal(await side({ prior: prior(DAY) }), "YES");
+  assert.equal(await side({ prior: prior(3 * DAY) }), undefined, "too old");
+  assert.equal(await side({ prior: prior(DAY), intent: { probabilityBps: 2000, noteBytes: note(now - 60) } }), "NO");
+  assert.equal(await side({ prior: prior(DAY), kept: { w: { probabilityBps: 2000, noteBytes: note(now - 60) } } }), "NO");
+  assert.equal(await side({ prior: prior(60), intent: { probabilityBps: 2000, noteBytes: note(now - DAY) } }), "YES", "an older one waits to be sent");
+  assert.equal(await side({ intent: { probabilityBps: 2000, noteBytes: note(now - 3 * DAY) } }), undefined);
 });
