@@ -196,6 +196,8 @@ export const checks = [
       /^\.github\/(CODEOWNERS|pull_request_template\.md)$/,
       /^scripts\/(check-|verify-plan|reliability-checks|review-checks)/,
       /^tests\/(repo-conventions|check-changed|ci-workflow|verify-plan|reliability-checks)[^/]*\.ts$/,
+      /^tests\/(eslint|pr-description|toolchain|workflow-lint)\.test\.ts$/,
+      /^eslint\.config\.mjs$/,
       /^tests\/browser\/playwright\.config\.ts$/,
       /^(REVIEW|AGENTS|CLAUDE|CONTRIBUTING)\.md$/,
       /^docs\/(VERIFICATION|AGENT_PROCESS)\.md$/,
