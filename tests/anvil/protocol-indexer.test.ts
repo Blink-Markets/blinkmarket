@@ -274,11 +274,13 @@ test(
           expiresAt: time + 60n,
           nonce,
           epoch: 0n,
+          action: 0,
+          minCost: 0n,
         };
         const sig = await anvil.accounts[who].signTypedData({
           domain: {
             name: "Blink RFQ",
-            version: "0.2",
+            version: "0.3",
             chainId: 84532,
             verifyingContract: d.generation.markets as Hex,
           },
@@ -315,6 +317,47 @@ test(
         // 100 shares deposited, less the maker's cost of its one fill (2) and the maker fee on that fill's notional.
         String(100n * UNIT_18 - 2n * UNIT_18 - makerFee),
       );
+      // The taker sells YES back to the second maker at a loss, at a gain and for almost nothing, then buys NO against what is
+      // left. All but the third sale merge on one side, and check() compares the index with the chain and with a rebuild.
+      const seller = anvil.accounts.taker.address.toLowerCase();
+      let exits = filled;
+      for (const [nonce, quantity, priceBps, action] of [
+        [11n, 3n, 3000, 1],
+        [12n, 2n, 8000, 1],
+        [13n, 1n, 100, 1],
+        [14n, 5n, 3300, 0],
+      ] as const) {
+        const time = (await anvil.publicClient.getBlock()).timestamp;
+        const q = {
+          marketId: 1n,
+          specHash,
+          maker: anvil.accounts.trader.address,
+          taker: anvil.accounts.taker.address,
+          side: action === 1 ? 0 : 1,
+          quantity,
+          priceBps,
+          validAfter: time,
+          expiresAt: time + 60n,
+          nonce,
+          epoch: 0n,
+          action,
+          minCost: 0n,
+        };
+        const sig = await anvil.accounts.trader.signTypedData({
+          domain: { name: "Blink RFQ", version: "0.3", chainId: 84532, verifyingContract: d.generation.markets as Hex },
+          types: quoteTypes,
+          primaryType: "Quote",
+          message: q,
+        });
+        await write("taker", d.generation.markets, protocolAbi.markets, "fillQuote", [q, sig]);
+        exits = await check();
+      }
+      const left = exits.positions.get(`1:${seller}`)!;
+      // Ten YES at 0.6 less the six sold leave four, and they merge with four of the five NO.
+      assert.deepEqual([left.yesShares, left.noShares], ["0", "1"]);
+      // The sales at 0.3 and 0.01 moved less than their cost of 0.6 a share: 0.9 and 0.59 stay as a refund-only claim.
+      assert.equal(left.refundOnlyMicros, String((149n * UNIT_18) / 100n));
+      assert.ok(BigInt(left.saleFeesMicros!) > 0n);
       await anvil.setNextTimestamp(m.closeAt);
       await write(
         "proposer",
@@ -559,11 +602,13 @@ test(
           expiresAt: time + 60n,
           nonce,
           epoch: 0n,
+          action: 0,
+          minCost: 0n,
         };
         const sig = await A[who].signTypedData({
           domain: {
             name: "Blink RFQ",
-            version: "0.2",
+            version: "0.3",
             chainId: 84532,
             verifyingContract: d.generation.markets as Hex,
           },
@@ -794,9 +839,11 @@ test(
           expiresAt: time + 60n,
           nonce: 3n,
           epoch: (await view("markets", "makerEpoch", [A.maker.address])) as bigint,
+          action: 0,
+          minCost: 0n,
         };
         const sig = await A.maker.signTypedData({
-          domain: { name: "Blink RFQ", version: "0.2", chainId: 84532, verifyingContract: d.generation.markets as Hex },
+          domain: { name: "Blink RFQ", version: "0.3", chainId: 84532, verifyingContract: d.generation.markets as Hex },
           types: quoteTypes,
           primaryType: "Quote",
           message: q,

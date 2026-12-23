@@ -84,7 +84,7 @@ contract ContractWalletMakerTest is ProtocolBase {
     function _quote(address maker) private view returns (IBlinkMarkets.Quote memory) {
         return IBlinkMarkets.Quote(
             id, markets.getMarket(id).specHash, maker, taker, 0, 100, 6000,
-            uint64(block.timestamp), uint64(block.timestamp + 30), 1, markets.makerEpoch(maker)
+            uint64(block.timestamp), uint64(block.timestamp + 30), 1, markets.makerEpoch(maker), 0, 0
         );
     }
 

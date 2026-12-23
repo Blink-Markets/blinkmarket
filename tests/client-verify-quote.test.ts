@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { hashTypedData, verifyTypedData, type Hex } from "viem";
 import {
   DEFAULT_MIN_VALIDITY_SECONDS,
@@ -8,6 +9,7 @@ import {
   approvalFor,
   takerCostOf,
   feeOf,
+  quoteStruct,
   verifySignedQuote,
   type QuoteVerificationCode,
   type QuoteVerificationContext,
@@ -51,6 +53,8 @@ const messageOf = (q: QuoteFields) => ({
   expiresAt: BigInt(q.expiresAt),
   nonce: BigInt(q.nonce),
   epoch: BigInt(q.epoch),
+  action: 0,
+  minCost: 0n,
 });
 const typed = (
   q: QuoteFields,
@@ -58,7 +62,7 @@ const typed = (
 ) => ({
   domain: {
     name: "Blink RFQ",
-    version: domain.version ?? "0.2",
+    version: domain.version ?? "0.3",
     chainId: 84532,
     verifyingContract: domain.verifyingContract ?? MARKETS,
   },
@@ -141,9 +145,27 @@ test("a context without a unit does not compile, so a vault deployment is never 
   // @ts-expect-error `unit` is required: there is no default
   const missing: QuoteVerificationContext = withoutUnit;
   assert.equal(missing.unit, undefined);
-  // The deployment of the context needs only the chain and the generation.
-  const lean: QuoteVerificationContext = { ...ctx(), deployment: { chainId: deployment.chainId, generation: deployment.generation } };
+  // The deployment of the context needs only the chain, the generation and the pinned ABI hashes.
+  const lean: QuoteVerificationContext = { ...ctx(), deployment: { chainId: deployment.chainId, generation: deployment.generation, contracts: deployment.contracts } };
   assert.equal(lean.unit, UNIT_6);
+});
+
+test("a signed quote that would sell the taker's shares, or that names a least cost, is not an answer to a buy request", async () => {
+  for (const [patch, message] of [
+    [{ action: "1" }, { action: 1 }],
+    [{ minCost: "1" }, { minCost: 1n }],
+  ] as const) {
+    const quote = { ...baseQuote, ...patch };
+    const signature = await makerKey.signTypedData({ ...typed(baseQuote), message: { ...messageOf(baseQuote), ...message } });
+    await refused("TERMS_MISMATCH", quote, signature);
+  }
+});
+
+test("the struct sent to fillQuote has the fields of the deployment's contract", () => {
+  const p2 = JSON.parse(readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"));
+  assert.deepEqual(quoteStruct(baseQuote, deployment), messageOf(baseQuote));
+  const { action: _action, minCost: _minCost, ...frozen } = messageOf(baseQuote);
+  assert.deepEqual(quoteStruct(baseQuote, p2), frozen);
 });
 
 test("rejects domain 0.1", async () => {

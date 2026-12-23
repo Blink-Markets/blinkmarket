@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BaseError, ContractFunctionRevertedError, verifyTypedData, type Hex } from "viem";
 import { BlinkApiError, agentAbi } from "../packages/client/src/index.ts";
-import { quoteTypes } from "../packages/schemas/src/index.ts";
+import { collateralOf, quoteTypes } from "../packages/schemas/src/index.ts";
 import { testAccounts } from "./helpers/protocol-fixture.ts";
 import { protocolManifest } from "./helpers/protocol-index.ts";
 import type { AgentContext } from "../examples/agents/src/lib/env.ts";
@@ -37,7 +37,7 @@ function traderOn(items: ReturnType<typeof open>[]) {
         functionName === "hasRole"
           ? true
           : functionName === "getMarket"
-            ? { maxPairs: 100n, totalMintedPairs: 0n }
+            ? { maxPairs: 100n, escrowMicros: 0n }
             : 10n ** 30n,
     },
     walletClient: {},
@@ -90,6 +90,7 @@ test("no RFQ is posted when every OPEN market is full", async () => {
 function twoTraders() {
   const deployment = protocolManifest("trader-full-market");
   const markets = deployment.generation.markets as Hex;
+  const { unit } = collateralOf(deployment);
   const specHash = "0x" + "77".repeat(32);
   const chain = { minted: 0n, maxPairs: 10n, fillAttempts: 0 };
   const rfqs: { taker: string; marketId: string }[] = [];
@@ -115,7 +116,7 @@ function twoTraders() {
           if (functionName === "hasRole") return true;
           if (functionName === "consumed") return false;
           if (functionName === "getMarket")
-            return { maxPairs: chain.maxPairs, totalMintedPairs: chain.minted, state: 1 };
+            return { maxPairs: chain.maxPairs, escrowMicros: chain.minted * unit, state: 1 };
           return 10n ** 30n;
         },
       },
@@ -165,7 +166,7 @@ function twoTraders() {
         listQuotes: async (rfqId: string) => {
           const quote = quotesOf.get(rfqId)!;
           const signature = await testAccounts.maker.signTypedData({
-            domain: { name: "Blink RFQ", version: "0.2", chainId: deployment.chainId, verifyingContract: markets },
+            domain: { name: "Blink RFQ", version: "0.3", chainId: deployment.chainId, verifyingContract: markets },
             types: quoteTypes,
             primaryType: "Quote",
             message: {
@@ -180,6 +181,8 @@ function twoTraders() {
               expiresAt: BigInt(quote.expiresAt!),
               nonce: BigInt(quote.nonce!),
               epoch: BigInt(quote.epoch!),
+              action: 0,
+              minCost: 0n,
             },
           });
           return { items: [{ quote, signature }] };

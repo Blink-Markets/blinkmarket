@@ -4,8 +4,10 @@ import { readFileSync } from "node:fs";
 import {
   decodeFunctionResult,
   encodeFunctionResult,
+  keccak256,
   numberToHex,
   pad,
+  toBytes,
   type Abi,
   type AbiFunction,
   type PublicClient,
@@ -293,4 +295,11 @@ test("with the base-sepolia parameters the verifier wants Circle's USDC as the a
   assert.match(other?.detail ?? "", /not Circle's USDC 0x036CbD/);
   const withCircle = { ...base, collateral: { ...base.collateral, asset: circle } };
   assert.deepEqual(await collateralCheck(withCircle, rightAnswers(circle)), { name: "collateral", ok: true });
+});
+
+test("the verifier expects the quote domain of the deployment in the bytecode: 0.2 on p2-alpha-1, 0.3 after it", () => {
+  for (const [manifest, version] of [[p2Alpha1(), "0.2"], [vaultManifest() as unknown as VaultDeployment, "0.3"]] as const) {
+    const immutables = expectedImmutables("BlinkMarkets", manifest.generation.markets, manifest);
+    assert.equal(immutables["EIP712._hashedVersion"], keccak256(toBytes(version)), manifest.deploymentId);
+  }
 });

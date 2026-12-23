@@ -16,6 +16,8 @@ interface IBlinkMarkets {
         uint64 expiresAt;
         uint256 nonce;
         uint256 epoch;
+        uint8 action; // 0 opens a position for the taker, 1 sells the taker's shares to the maker
+        uint256 minCost; // a sale reverts when it moves less cost than this, and an opening quote has 0
     }
 
     struct CreateArgs {
@@ -117,7 +119,11 @@ interface IBlinkMarkets {
     function consumed(bytes32 digest) external view returns (bool);
     function cancelled(bytes32 digest) external view returns (bool);
     function getPosition(uint256 id, address account) external view returns (uint256 yesShares, uint256 noShares);
+    // What the account gets on INVALID: the cost of its open shares and its refund-only claims.
     function positionCost(uint256 id, address account) external view returns (uint256);
+    // Claims without shares: refundOnly pays on INVALID and is part of positionCost, deferred pays on YES or NO.
+    function positionClaims(uint256 id, address account) external view returns (uint256 refundOnly, uint256 deferred);
+    function hasInterest(uint256 id, address account) external view returns (bool);
 
     // settlement
     function feePool(uint256 id) external view returns (uint256);

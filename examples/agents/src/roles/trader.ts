@@ -22,10 +22,13 @@ import {
   agentAbi,
   collateralOf,
   feeOf,
+  marketsAbiFor,
   minTakerFeeOf,
+  quoteStruct,
   verifySignedQuote,
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
+import { hasInterest } from "../lib/interest.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import { ensureShares, send } from "../lib/session.ts";
 import { traderQuantityOf } from "../lib/sizes.ts";
@@ -101,12 +104,15 @@ async function lacksRoom(ctx: AgentContext, marketId: string, quantity: string):
     functionName: "getMarket",
     args: [BigInt(marketId)],
   });
-  return market.totalMintedPairs + BigInt(quantity) > BigInt(market.maxPairs);
+  // Without a merge the escrow is one unit a pair. Merged pairs leave it, and their deferred part stays.
+  const { unit } = collateralOf(ctx.deployment);
+  return market.escrowMicros + BigInt(quantity) * unit > BigInt(market.maxPairs) * unit;
 }
 
 /**
- * Remembers a full market and says so once. Pairs are never burned before FINAL, so the room does
- * not come back: the market is not quoted again, not even after a restart.
+ * Remembers a full market and says so once: the market is not quoted again, not even after a restart.
+ * On p2-alpha-1 the room never comes back. On later contracts a merge can make room, and this agent does
+ * not look again.
  */
 async function markFull(ctx: AgentContext, marketId: string, quantity: string) {
   actedOn(ctx, FULL).push(marketId);
@@ -207,7 +213,7 @@ async function sendFill(
   try {
     pending.txHash = await ctx.walletClient.writeContract({
       address: ctx.deployment.generation.markets as Hex,
-      abi: agentAbi.markets,
+      abi: marketsAbiFor(ctx.deployment),
       functionName: "fillQuote",
       args: [quote, signature],
     } as never);
@@ -256,13 +262,7 @@ async function settlePending(ctx: AgentContext, s: Settings) {
 
 /** True when the chain holds no position of this account in the market: nothing is left to redeem. */
 async function positionIsEmpty(ctx: AgentContext, marketId: string): Promise<boolean> {
-  const [yesShares, noShares] = await ctx.publicClient.readContract({
-    address: ctx.deployment.generation.markets as Hex,
-    abi: agentAbi.markets,
-    functionName: "getPosition",
-    args: [BigInt(marketId), ctx.account.address],
-  });
-  return yesShares === 0n && noShares === 0n;
+  return !(await hasInterest(ctx, marketId));
 }
 
 /**
@@ -446,19 +446,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
       ctx,
       s,
       marketId,
-      {
-        marketId: BigInt(q.marketId),
-        specHash: q.specHash as Hex,
-        maker: q.maker as Hex,
-        taker: q.taker as Hex,
-        side: Number(q.side),
-        quantity: BigInt(q.quantity),
-        priceBps: Number(q.priceBps),
-        validAfter: BigInt(q.validAfter),
-        expiresAt: BigInt(q.expiresAt),
-        nonce: BigInt(q.nonce),
-        epoch: BigInt(q.epoch),
-      },
+      quoteStruct(q, ctx.deployment),
       best.signature,
       best.digest,
     );

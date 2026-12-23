@@ -81,6 +81,11 @@ test("the API asks for TAKER and FORECASTER on p2-alpha-1, and for TRADER on the
   assert.deepEqual(roles(next), ["TRADER", "TRADER"]);
 });
 
+test("the API builds the signed quote by the rules of its deployment", () => {
+  assert.equal(serviceDeployments(live).rfq.rules, "p2-alpha-1");
+  assert.equal(serviceDeployments(next).rfq.rules, "current");
+});
+
 test("the index agrees with the chain on the roles of both generations", async () => {
   const block = "0x" + "b".repeat(64);
   for (const [deployment, joinedNumbers] of NUMBERS) {

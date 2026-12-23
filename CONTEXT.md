@@ -23,6 +23,9 @@ The approved design is `docs/superpowers/specs/2026-10-23-autonomous-market-desi
 
 **Trading**
 
+- **Merge**: One YES and one NO of the same account burned for collateral. It happens inside the fill that makes the pair (not on `p2-alpha-1`).
+- **Refund-only claim**: Money paid on INVALID and worth nothing on YES or NO. A seller at a loss keeps one.
+- **Deferred claim**: Money paid at FINAL on YES or NO and worth nothing on INVALID. A maker's spread often ends up here.
 - **RFQ**: A taker's request for a price on a market, side and quantity. It stays open 30 seconds, and several makers may answer. The platform relays it and prices nothing.
 - **Quote**: An EIP-712 quote signed by a maker for one taker. Signing it is not a fill and holds no funds. The taker checks it with `verifySignedQuote` and fills it on chain.
 - **Digest, epoch**: A quote's digest is UNUSED, CONSUMED or cancelled. A maker's epoch increase cancels all its older quotes.
