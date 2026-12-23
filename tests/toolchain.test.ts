@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+
+// "The pinned toolchain" (AGENTS.md). .nvmrc is the pin; package.json's devEngines.runtime makes
+// pnpm run every script with that Node, whatever `node` the shell has. These tests fail when the
+// pin is bypassed (a bare `node` on another version) and when the places that repeat it drift.
+
+const read = (path: string): string => readFileSync(path, "utf8");
+const pinned = read(".nvmrc").trim();
+
+function versionProblem(running: string, wanted: string): string | undefined {
+  return running === `v${wanted}`
+    ? undefined
+    : `tests run on Node ${running}, but .nvmrc pins v${wanted}: run them through pnpm (pnpm test, pnpm check), ` +
+        "which downloads and uses the pinned version, or switch Node with your version manager.";
+}
+
+interface Manifest {
+  engines?: { node?: string };
+  devEngines?: { runtime?: { name?: string; version?: string; onFail?: string } };
+}
+
+// Where the pin is written again, and the ways it can be wrong there.
+function pinProblems(manifest: Manifest, lockfile: string, dockerfiles: Map<string, string>, wanted: string): string[] {
+  const problems: string[] = [];
+  const runtime = manifest.devEngines?.runtime;
+  if (runtime?.name !== "node" || runtime.version !== wanted || runtime.onFail !== "download") {
+    problems.push(`package.json devEngines.runtime must be node ${wanted} with onFail "download"`);
+  }
+  if (!lockfile.includes(`node@runtime:${wanted}:`)) {
+    problems.push(`pnpm-lock.yaml does not lock node@runtime:${wanted}: run pnpm install`);
+  }
+  for (const [name, content] of dockerfiles) {
+    for (const match of content.matchAll(/\bnode:(\d+(?:\.\d+)*)-/g)) {
+      if (match[1] !== wanted) problems.push(`${name} uses node:${match[1]}, not ${wanted}`);
+    }
+  }
+  return problems;
+}
+
+const imageFiles = (): Map<string, string> =>
+  new Map(
+    [...readdirSync("infra").filter((name) => name.startsWith("Dockerfile.")).map((name) => `infra/${name}`), "scripts/video-docker.sh"].map(
+      (path) => [path, read(path)],
+    ),
+  );
+
+test("a Node version other than the pinned one is refused with both versions named", () => {
+  assert.equal(versionProblem("v22.23.1", "22.23.1"), undefined);
+  const message = versionProblem("v22.24.0", "22.23.1");
+  assert.match(message ?? "", /v22\.24\.0.*v22\.23\.1/);
+  assert.equal(message?.includes("\n"), false);
+});
+
+test("a pin that drifts from .nvmrc is reported", () => {
+  const manifest = { devEngines: { runtime: { name: "node", version: "1.2.3", onFail: "download" } } };
+  const lockfile = "  node@runtime:1.2.3:\n";
+  const images = new Map([["infra/Dockerfile.x", "FROM node:1.2.3-slim\n"]]);
+  assert.deepEqual(pinProblems(manifest, lockfile, images, "1.2.3"), []);
+  assert.equal(pinProblems({}, lockfile, images, "1.2.3").length, 1);
+  assert.equal(
+    pinProblems({ devEngines: { runtime: { name: "node", version: "1.2.3", onFail: "warn" } } }, lockfile, images, "1.2.3").length,
+    1,
+  );
+  assert.equal(pinProblems(manifest, "", images, "1.2.3").length, 1);
+  assert.match(pinProblems(manifest, lockfile, new Map([["d", "FROM node:9-slim"]]), "1.2.3").join(), /node:9/);
+});
+
+test("the tests run on the Node version .nvmrc pins", () => {
+  assert.equal(versionProblem(process.version, pinned), undefined);
+});
+
+test("package.json, the lockfile and the images pin the Node version .nvmrc does", () => {
+  const manifest = JSON.parse(read("package.json")) as Manifest;
+  assert.deepEqual(pinProblems(manifest, read("pnpm-lock.yaml"), imageFiles(), pinned), []);
+});
