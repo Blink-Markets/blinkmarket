@@ -434,19 +434,19 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
 
   // Options objects, followed through `a ? b : c`, spreads and local constants. What cannot be
   // followed (an import, a parameter, a call) is reported: it could skip or focus the test.
-  const checkOptions = (expression: ts.Expression, at: ts.Node, title: string | undefined, followed: Set<ts.Node>): void => {
+  const checkOptions = (expression: ts.Expression, at: ts.Node, title: string | undefined, followed: Set<ts.Node>, keyed: boolean): void => {
     const node = unwrap(expression);
     if (followed.has(node)) return;
     followed.add(node);
     if (ts.isObjectLiteralExpression(node)) {
       for (const property of node.properties) {
         if (ts.isSpreadAssignment(property)) {
-          checkOptions(property.expression, at, title, followed);
+          checkOptions(property.expression, at, title, followed, keyed);
           continue;
         }
         const name = keyOf(property.name);
-        // A computed key that is no literal could be any of them.
-        if (name === undefined) report(at, "opaque-options", title);
+        // A computed key that is no literal could be any of them, where the call takes test options.
+        if (name === undefined && !keyed) report(at, "opaque-options", title);
         if (name === undefined || !Object.hasOwn(optionNames, name)) continue;
         if (ts.isPropertyAssignment(property)) {
           const value = property.initializer;
@@ -455,13 +455,13 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
         report(property, optionNames[name]!, title);
       }
     } else if (ts.isConditionalExpression(node)) {
-      checkOptions(node.whenTrue, at, title, followed);
-      checkOptions(node.whenFalse, at, title, followed);
+      checkOptions(node.whenTrue, at, title, followed, keyed);
+      checkOptions(node.whenFalse, at, title, followed, keyed);
     } else if (ts.isBinaryExpression(node)) {
-      checkOptions(node.right, at, title, followed);
+      checkOptions(node.right, at, title, followed, keyed);
     } else if (ts.isIdentifier(node) && node.text !== "undefined") {
       const initializers = values.get(node.text);
-      if (initializers) for (const value of initializers) checkOptions(value, at, title, followed);
+      if (initializers) for (const value of initializers) checkOptions(value, at, title, followed, keyed);
       else if (!functions.has(node.text)) report(at, "opaque-options", title);
     } else if (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       report(at, "opaque-options", title);
@@ -490,12 +490,14 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
     }
     if (ts.isCallExpression(node) && isTestCall(node, contexts)) {
       const own = titleOf(node) ?? title;
+      // These take fixtures or settings under any name, none of which skips or focuses a test.
+      const keyed = ["use", "extend", "configure"].includes(chain(node.expression)?.names.at(-1) ?? "");
       node.arguments.forEach((argument, index) => {
         const value = unwrap(argument);
         if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value) || ts.isFunctionLike(value)) return;
         // In `name, options, body`, whatever stands before the body is the options.
         const beforeBody = index < node.arguments.length - 1;
-        if (ts.isObjectLiteralExpression(value) || (beforeBody && index > 0)) checkOptions(value, argument, own, new Set());
+        if (ts.isObjectLiteralExpression(value) || (beforeBody && index > 0)) checkOptions(value, argument, own, new Set(), keyed);
       });
       // The parameters of the body are test contexts (`t.skip()`, Playwright's `testInfo`).
       for (const argument of node.arguments) {
