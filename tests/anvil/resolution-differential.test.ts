@@ -960,9 +960,9 @@ class Scenario {
   }
 
   /**
-   * The model's header says its bonds round down as `BlinkResolution` does. The contract's base is `maxPairs` x 1,000,000
-   * micros, a multiple of 10,000, so on these contracts floor and ceiling give the same bond whatever the bps: the
-   * direction cannot be observed here, and this pins that fact and the value.
+   * The model's header says its bonds round down as `BlinkResolution` does, and that today's contracts cannot show the
+   * direction: their base is `maxPairs` x 1,000,000 micros, a multiple of 10,000, so floor and ceiling give the same bond
+   * whatever the bps. This pins that fact and the value.
    */
   private sameBondRounding(bond: bigint, bps: bigint): void {
     const base = this.host.market(this.marketId).maxPayout;

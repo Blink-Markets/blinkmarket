@@ -250,7 +250,7 @@ The largest account drift was 439,730,919,469 base units, against a bound of 65,
 - The five test files: `tests/mechanism-model-bound.test.ts`, `-maker`, `-resolution`, `-credit` and `-q19`.
 
 **Departures from the plan and spec-silent choices.**
-- Bonds round down as `BlinkResolution` does, while spec 4.0 rule 1 would round up. The differential test arbitrates, and the difference is at most 1 base unit.
+- Bonds round down as `BlinkResolution` does, while spec 4.0 rule 1 would round up; the difference is at most 1 base unit on an opening bond. It cannot be observed on today's contracts: their base, maxPayout = maxPairs x 1,000,000, always divides evenly and an appeal doubles the last bond, so the differential test checks the bond's value and that it divides evenly. The direction matters only for a base that does not divide, such as the bound shares of OQ-14 (b), which no deployed contract has.
 - Fee shares are redirected only on INVALID, as OQ-29 (d) reads.
 - Resolution covers result disputes only, with a sealed choice and no hash.
 - The Q19 "accepting window" is the first window whose `commitEnd` is after now. `specHash` is passed as an argument.

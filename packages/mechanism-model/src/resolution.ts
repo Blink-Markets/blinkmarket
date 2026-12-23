@@ -7,9 +7,12 @@
 //
 // What it copies:
 //   bonds        floor(base x bps / 10,000), rounded down as `BlinkResolution` does, where spec 4.0 rule 1 (what a
-//                participant pays in rounds up) would round up; the differential test against the contracts arbitrates.
-//                The base is maxPayout (today) or the market's bound shares (OQ-14 (b)), read
-//                at the call; a challenge doubles nothing, an appeal doubles the last bond.
+//                participant pays in rounds up) would round up. The base is maxPayout (today) or the market's bound shares
+//                (OQ-14 (b)), read at the call; a challenge doubles nothing, an appeal doubles the last bond. With today's
+//                base, maxPayout = maxPairs x 1,000,000, the product always divides evenly and an appeal doubles the last
+//                bond, so the rounding direction cannot be observed on today's contracts: the differential test against them
+//                checks the bond's value and that it divides evenly. The direction matters only for a base that does not
+//                divide, such as the bound shares of OQ-14 (b), which no deployed contract has.
 //   rounds       a round has commit, reveal and appeal phases; a snapshot of the stake one second before it starts; a quorum
 //                of quorumBps[level] of the snapshot's total stake (20%, 30%, 40%, 50%), rounded down; a round below quorum,
 //                or tied, restarts at the same level; an appeal raises the level; at most `maxRounds` levels.
