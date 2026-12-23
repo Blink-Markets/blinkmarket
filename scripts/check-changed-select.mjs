@@ -30,6 +30,7 @@ export const alwaysRunTests = [
   { file: "tests/check-changed.test.ts", reason: "because it selects from the whole tree as it is" },
   { file: "tests/verify-plan.test.ts", reason: "because it routes every tracked file through the table" },
   { file: "tests/mechanism-model-isolation.test.ts", reason: "because it walks the tree for who imports the model" },
+  { file: "tests/eslint.test.ts", reason: "because ESLint reads eslint.config.mjs by its name", when: /^eslint\.config\.mjs$/ },
   {
     file: "tests/deploy-preflight.test.ts",
     reason: "because it reads the source of every script the runbook names",

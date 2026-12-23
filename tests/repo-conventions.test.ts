@@ -5,6 +5,25 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import {
+  brokenReferences,
+  deadOwnerPatterns,
+  gitIgnored,
+  pathsInProse,
+  type PathKind,
+  type Repo,
+} from "../scripts/check-doc-paths.ts";
+import { chineseLines, hanPattern } from "../scripts/check-english.ts";
+import { judge, type Mode } from "../scripts/check-observe.ts";
+import {
+  compareWithAllowlist,
+  findFocusAndSkips,
+  findWaitsAndRetries,
+  type Allowed,
+  type FocusKind,
+  type WaitKind,
+} from "../scripts/check-test-hygiene.ts";
+import { checks as reliabilityChecks } from "../scripts/reliability-checks.mjs";
 
 // Conventions that AGENTS.md and CONTRIBUTING.md used to state only in prose. Each test names the
 // rule it enforces, so a failure explains what to change.
@@ -28,46 +47,6 @@ const legacyChineseMarkdown = [
   "docs/superpowers/specs/2026-11-17-long-horizon-review/prediction-markets-and-agent-commerce.md",
   "docs/superpowers/specs/2026-11-17-long-horizon-review/reopened-decisions-proposals.md",
 ];
-
-const hanPattern = /\p{Script=Han}/u;
-
-// Text that may stay in Chinese inside an English document: a link to a zh-TW companion, inline
-// code, and quoted words (quoted user words, literal product copy).
-function withoutAllowedChinese(line: string): string {
-  return line
-    .replace(/\[[^\]]*\]\([^)]*\.zh-TW\.md[^)]*\)/g, "")
-    .replace(/(`+)[^`]*\1/g, "")
-    .replace(/"[^"]*"/g, "")
-    .replace(/\u201c[^\u201d]*\u201d/g, "")
-    .replace(/\u300c[^\u300d]*\u300d/g, "")
-    .replace(/(?<![\p{L}\p{N}])'[^']*'(?![\p{L}\p{N}])/gu, "");
-}
-
-function chineseLines(text: string): { line: number; text: string }[] {
-  const found: { line: number; text: string }[] = [];
-  let fence: { char: string; length: number } | undefined;
-  text.split("\n").forEach((raw, index) => {
-    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(raw);
-    if (marker !== null) {
-      const run = marker[1]!;
-      if (fence === undefined) {
-        fence = { char: run[0]!, length: run.length };
-        return;
-      }
-      // A closing fence uses the same character, is at least as long as the opening one and
-      // carries no text after it; any other fence-looking line is content of the open block.
-      if (run[0] === fence.char && run.length >= fence.length && marker[2]!.trim() === "") {
-        fence = undefined;
-      }
-      return;
-    }
-    if (fence !== undefined || /^\s*>/.test(raw)) return;
-    if (hanPattern.test(withoutAllowedChinese(raw))) {
-      found.push({ line: index + 1, text: raw.trim().slice(0, 80) });
-    }
-  });
-  return found;
-}
 
 test("internal markdown is English; Chinese appears only in quotes, code, blockquotes and zh-TW links", () => {
   const markdown = trackedFiles.filter(
@@ -737,3 +716,598 @@ for (const name of ["domain", "schemas", "client"]) {
     }
   });
 }
+
+// --- Checks stay honest: no focused or skipped test ------------------------------------------
+
+const codeFile = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const codeFiles = trackedFiles.filter((path) => codeFile.test(path));
+
+// Skips that stand on purpose, each named by its test's title. A name only leaves the list; a
+// focused test is never allowed.
+const needsPostgres = "needs a real PostgreSQL (TEST_POSTGRES_ADMIN_URL); the CI job that sets it runs the suite";
+const needsDocker = "needs a Docker daemon; no CI job builds the images (docs/DEVELOPMENT.md), so CI does not run it";
+const viewportOnly = "the behaviour exists at one viewport size: the other Playwright projects have nothing to check";
+const noActionlint = "a machine that cannot download actionlint; CI (the CI variable) fails instead";
+const allowedSkips: readonly Allowed<FocusKind>[] = [
+  [
+    "tests/alpha/autonomous.test.ts",
+    "skip",
+    [
+      "every autonomous scenario passes",
+      "drill reports a stalled scenario by name",
+      "a stalled market response reaches cleanup and writes a failure report",
+    ],
+    needsPostgres + " (nightly drill)",
+  ],
+  ["tests/alpha/local-alpha.test.ts", "skip", ["infrastructure alone serves a normal market lifecycle for independent actors"], needsPostgres + " (alpha-local)"],
+  ["tests/browser/home.spec.ts", "skip", ["on mobile the advantages start collapsed behind a show-all button and the hero CTA shows"], viewportOnly],
+  ["tests/browser/market-detail.spec.ts", "skip", ["the chart marks each window with changes and each all-carried window, and its tooltip names both"], viewportOnly],
+  ["tests/browser/nav.spec.ts", "skip", ["docs sidebar details is collapsible on mobile"], viewportOnly],
+  ["tests/browser/spine.spec.ts", "skip", ["how-it-works spine fully draws after scrolling chapters through"], "the spine is not displayed below 760px: nothing to measure there"],
+  ["tests/cdp/cdp-wallet.test.ts", "skip", ["CDP server account onboards and signs every agent payload"], "needs CDP credentials; run by hand (pnpm check:cdp-wallet), never by CI"],
+  [
+    "tests/images.test.mjs",
+    "skip",
+    [
+      'name + " image runs as a non-root user"',
+      'name + " image holds only its bundle and no secret or source"',
+      'name + " entry fails closed without configuration"',
+      'name + " healthcheck uses /health/live and the stub reports healthy"',
+    ],
+    needsDocker,
+  ],
+  [
+    "tests/repo-conventions.test.ts",
+    "skip",
+    ["no migration or pinned checksum that exists on the base branch has changed"],
+    "a checkout without origin/main has no migration baseline; the conventions job fails instead",
+  ],
+  [
+    "tests/workflow-lint.test.ts",
+    "skip",
+    ["actionlint refuses a workflow with a broken job reference and expression", "every workflow passes actionlint"],
+    noActionlint,
+  ],
+];
+
+const scanFocus = (files: readonly string[]) =>
+  new Map(files.map((path) => [path, findFocusAndSkips(path, readText(path))]));
+
+test("the focus and skip finder reads focus, skip and todo in every form it can be written", () => {
+  const kinds = (body: string) =>
+    findFocusAndSkips("a.test.ts", `import { test, describe, it, beforeEach } from "node:test";\n${body}`).map((hit) => hit.kind);
+  const forms: [string, FocusKind][] = [
+    [`test.only("a", () => {});`, "only"],
+    [`it.only("a", () => {});`, "only"],
+    [`describe.only("a", () => {});`, "only"],
+    [`test["only"]("a", () => {});`, "only"],
+    [`test("a", { only: true }, () => {});`, "only"],
+    [`const focused = it.only; focused("a", () => {});`, "only"],
+    [`const { only } = test;`, "only"],
+    [`(<any>test).only("a", () => {});`, "only"],
+    [`(test as any).only("a", () => {});`, "only"],
+    [`let d; d = test; d.only("a");`, "only"],
+    [`let d; d ??= describe; d.only("a", () => {});`, "only"],
+    [`const [r] = [test]; r.only("a");`, "only"],
+    [`let r; [r] = [it]; r.only("a");`, "only"],
+    [`const o = { run: test }; o.run.only("a");`, "only"],
+    [`const o = { test }; o.test.only("a");`, "only"],
+    [`const o = { run: test }; const d = o.run; d.only("a");`, "only"],
+    [`test("a", async (t) => { t.runOnly(true); });`, "only"],
+    [`test.skip("a", () => {});`, "skip"],
+    [`test("a", { skip: true }, () => {});`, "skip"],
+    [`const o = { skip: true }; test("a", o || {}, () => {});`, "skip"],
+    [`const o = { only: true }; test("a", o ?? {}, () => {});`, "only"],
+    [`const o = { todo: true }; test("a", { ...(o || {}) }, () => {});`, "todo"],
+    [`test("a", process.env.X && { skip: true } || {}, () => {});`, "skip"],
+    [`test.describe.skip("a", () => {});`, "skip"],
+    [`test("a", { ["skip"]: true }, () => {});`, "skip"],
+    [`test("a", { [\`only\`]: true }, () => {});`, "only"],
+    [`test("a", { ["todo" as const]: "later" }, () => {});`, "todo"],
+    [`test("a", { skip: process.env.X ? false : "no X", timeout: 5 }, () => {});`, "skip"],
+    [`const skip = !process.env.X; test("a", { skip }, () => {});`, "skip"],
+    [`const options = { skip: "later" }; test("a", options, () => {});`, "skip"],
+    [`const base = { skip: true }; test("a", { ...base }, () => {});`, "skip"],
+    [`test("a", process.env.X ? {} : { skip: true }, () => {});`, "skip"],
+    [`const suite = process.env.X ? describe : describe.skip;`, "skip"],
+    [`beforeEach((t) => t.skip());`, "skip"],
+    [`test("a", async (context) => { await context.test("b", (sub) => sub.skip("why")); });`, "skip"],
+    [`test("a", async ({ skip }) => skip());`, "skip"],
+    [`const body = (t) => t.skip(); test("a", body);`, "skip"],
+    [`test.todo("a");`, "todo"],
+    [`test("a", { todo: "later" }, () => {});`, "todo"],
+    [`test("a", (t) => { t.todo(); });`, "todo"],
+    [`test.fixme("a", () => {});`, "fixme"],
+    [`test.describe.fixme("a", () => {});`, "fixme"],
+    [`test.fail("a", () => {});`, "expected-failure"],
+    [`test("a", async ({ page }, info) => { info.fixme(); });`, "fixme"],
+    [`test("a", async ({ page }) => { test.info().skip(); });`, "skip"],
+  ];
+  for (const [body, kind] of forms) assert.deepEqual(kinds(body), [kind], body);
+  // A body that registers itself, or one that registers it back, is read once on the way down.
+  for (const body of [
+    `async function check(t) { if (t.name === "root") await t.test("leaf", check); t.skip(); }\ntest("root", check);`,
+    `const a = (t) => t.test("b", b); const b = (t) => { t.test("a", a); t.skip(); };\ntest("root", a);`,
+  ]) {
+    assert.deepEqual(kinds(body), ["skip"], body);
+  }
+  // An imported name is followed under any local name, and options that cannot be read are refused.
+  assert.deepEqual(
+    findFocusAndSkips("b.test.ts", `import { test as check } from "node:test";\ncheck.only("a", () => {});`).map((hit) => hit.kind),
+    ["only"],
+  );
+  assert.deepEqual(
+    findFocusAndSkips("c.spec.ts", `import * as runner from "node:test";\nrunner.test.skip("a");`).map((hit) => hit.kind),
+    ["skip"],
+  );
+  for (const body of [
+    `import { pg } from "./x.ts"; test("a", pg, () => {});`,
+    `test("a", needs("pg"), () => {});`,
+    // A key that is computed, and no literal, could be `skip`.
+    `test("a", { [key]: true }, () => {});`,
+    `const key = "skip"; test("a", { [key]: true }, () => {});`,
+    `test("a", { ["sk" + "ip"]: true }, () => {});`,
+    // The same unreadable objects on a call that declares a test.
+    `test("a", { ...devices["iPhone 13"] }, () => {});`,
+    `test.describe("a", options, () => {});`,
+    // Either side of `||` and `??` can be the value.
+    `test("a", needs("pg") || {}, () => {});`,
+    `test("a", host.options ?? { timeout: 1 }, () => {});`,
+    // What `extend` returns, or a property of that name, declares a test like any other.
+    `test.extend(fx)("a", options, () => {});`,
+    `test.extend(fx)("a", { [key]: true }, () => {});`,
+    `const o = { use: test }; o.use("a", { [key]: true }, () => {});`,
+    `const o = { extend: test }; o.extend("a", { [key]: true }, () => {});`,
+  ]) {
+    assert.deepEqual(kinds(body), ["opaque-options"], body);
+  }
+  assert.deepEqual(kinds(`test("a", { ["skip"]: false, ["timeout"]: 5, [1]: 2 }, () => {});`), []);
+});
+
+test("the focus and skip finder leaves words that are not the test API alone", () => {
+  const clean = `
+    import { test } from "node:test";
+    // test.only("a") in a comment, and test.skip too
+    const text = 'it.only("a", { skip: true })';
+    const decision = { skip: "CONFLICTED" };
+    const holder = { run: test, queue: new Queue() };
+    holder.queue.skip();
+    const [first, second] = [test, new Queue()];
+    second.skip();
+    let later;
+    later = new Queue();
+    later.only();
+    assert.fail(decision.skip);
+    const limit = 5;
+    test("skip only todo", { timeout: limit, concurrency: false }, async (t) => {
+      const queue = new Queue({ skip: 1 });
+      queue.skip();
+      await t.test("b", { skip: false }, () => assert.equal(input.skip?.(1), undefined));
+    });
+    // These take fixtures and settings, none of which can skip or focus a test.
+    test("off", { skip: false as const, only: (false), todo: undefined as never }, () => {});
+    test("off", { skip: false satisfies boolean }, () => {});
+    test.use({ [name]: 1 });
+    test.extend({ [fixture]: async ({}, use) => use(1) });
+    test.describe.configure({ [key]: "serial" });
+    test.use({ ...devices["iPhone 13"] });
+    test.use(options);
+    test.use({ ...options, ...device() });
+    base.extend(fixtures).extend({ ...more.fixtures });
+    test.describe.configure(process.env.CI ? settings() : { ...serial });
+  `;
+  assert.deepEqual(findFocusAndSkips("a.test.ts", clean), []);
+});
+
+test("the focus and skip finder follows a test function through a local re-export", () => {
+  const fixtures: Record<string, string> = {
+    "tests/fixture.ts": `export { test, test as check } from "node:test";\nexport const proxy = {};`,
+    "tests/browser/fixtures.ts": `import { test as base } from "@playwright/test";\nexport const test = base.extend({});\nexport default base.extend({});`,
+    "tests/chain.ts": `export * from "./fixture.ts";`,
+    "tests/namespace.ts": `export * as ns from "node:test";`,
+    "tests/renamed.ts": `export * as ns from "./fixture.ts";`,
+    "tests/local.mjs": `import { it } from "node:test";\nconst spec = it;\nexport { spec };`,
+  };
+  const kinds = (body: string) => findFocusAndSkips("tests/a.test.ts", body, (path) => fixtures[path]).map((hit) => hit.kind);
+  const forms: [string, FocusKind][] = [
+    [`import { test as t } from "./fixture";\nt.only("a", () => {});`, "only"],
+    [`import { check } from "./fixture.js";\ncheck("a", { skip: true }, () => {});`, "skip"],
+    [`import { test as t } from "./browser/fixtures";\nt.fixme("a", () => {});`, "fixme"],
+    [`import t from "./browser/fixtures";\nt.only("a", () => {});`, "only"],
+    [`import * as f from "./fixture";\nf.test.skip("a");`, "skip"],
+    [`import { test as t } from "./chain";\nt.todo("a");`, "todo"],
+    [`import { spec as s } from "./local.mjs";\ns.only("a");`, "only"],
+    [`const { test: t } = require("node:test");\nt.only("a", () => {});`, "only"],
+    [`const runner = await import("node:test");\nrunner.test.only("a");`, "only"],
+    [`import { mergeTests, test as base } from "@playwright/test";\nconst t = mergeTests(base, base);\nt.only("a", () => {});`, "only"],
+    [`import { skip as later } from "node:test";\nlater("a", () => {});`, "skip"],
+    [`import nt = require("node:test");\nnt.only("a", () => {});`, "only"],
+    [`import { ns } from "./namespace";\nns.test.only("a");`, "only"],
+    [`import { ns } from "./namespace";\nconst d = ns.describe;\nd.skip("a");`, "skip"],
+    [`import { ns } from "./renamed";\nns.check.only("a");`, "only"],
+    [`import * as all from "./namespace";\nall.ns.test.only("a");`, "only"],
+    [`const runner = require("node:test");\nconst t = runner.test;\nt.only("a");`, "only"],
+  ];
+  for (const [body, kind] of forms) assert.deepEqual(kinds(body), [kind], body);
+  // A modifier keeps its kind through a load at run time and through another name.
+  for (const body of [
+    `const { skip: later } = await import("node:test");\nlater("a", () => {});`,
+    `const { skip: later } = require("node:test");\nlater("a", () => {});`,
+  ]) {
+    assert.ok(kinds(body).includes("skip"), body);
+  }
+  assert.deepEqual(kinds(`import { skip } from "node:test";\nconst later = skip;\nconst last = later;\nlast("a", () => {});`), ["skip"]);
+  assert.deepEqual(kinds(`const { join: later } = await import("node:path");\nlater("a", "b");`), []);
+  // Something else the same module exports is not a test function.
+  assert.deepEqual(kinds(`import { proxy } from "./fixture";\nproxy.fail("x");`), []);
+  assert.deepEqual(kinds(`import { ns } from "./renamed";\nns.proxy.fail("x");`), []);
+});
+
+test("outside test files, a name is a test function only when a test framework gave it", () => {
+  const kinds = (path: string, body: string) => findFocusAndSkips(path, body).map((hit) => hit.kind);
+  const data = `const it = { skip: (n: number) => n };\nit.skip(2);\nconst suite = { only: 1 };\nconsole.log(suite.only);\ndescribe.skip("x");`;
+  assert.deepEqual(kinds("apps/web/lib/iterator.ts", data), []);
+  assert.deepEqual(kinds("packages/x/src/a.ts", `import { it } from "node:test";\nit.only("a");`), ["only"]);
+  assert.deepEqual(kinds("tests/helpers/x.ts", `it.only("a");`), ["only"]);
+  assert.deepEqual(kinds("examples/x/a.spec.ts", `test.only("a");`), ["only"]);
+});
+
+test("no test is focused, and only the listed tests are skipped", () => {
+  assert.ok(codeFiles.length > 200, `code files found: ${codeFiles.length}`);
+  const { unlisted, stale } = compareWithAllowlist(scanFocus(codeFiles), allowedSkips);
+  assert.deepEqual(
+    unlisted,
+    [],
+    "AGENTS.md, Checks stay honest: a focused test silently drops the others, and a skipped test checks " +
+      "nothing. Remove it. A suite that cannot run without an outside service goes in allowedSkips with its reason.",
+  );
+  assert.deepEqual(stale, [], "the skip allowlist only shrinks");
+  assert.equal(allowedSkips.filter(([, kind]) => kind === "only").length, 0, "a focused test is never allowed");
+});
+
+test("an allowlist entry covers its count and no more, and a stale one is reported", () => {
+  const found = new Map([["a.test.ts", [{ line: 1, kind: "skip" as const, text: "x" }, { line: 2, kind: "skip" as const, text: "y" }]]]);
+  assert.deepEqual(compareWithAllowlist(found, [["a.test.ts", "skip", 2, "r"]]), { unlisted: [], stale: [] });
+  assert.match(compareWithAllowlist(found, [["a.test.ts", "skip", 1, "r"]]).unlisted.join(), /2 found, 1 allowed/);
+  assert.match(compareWithAllowlist(found, [["a.test.ts", "skip", 3, "r"]]).stale.join(), /says 3, the file has 2/);
+  assert.match(compareWithAllowlist(found, []).unlisted.join(), /a\.test\.ts:1: x/);
+});
+
+test("an entry that names its subjects is not satisfied by another one in the same file", () => {
+  const skip = (line: number, subject: string) => ({ line, kind: "skip" as const, text: "x", subject });
+  const found = new Map([["a.test.ts", [skip(1, "first"), skip(2, "second")]]]);
+  assert.deepEqual(compareWithAllowlist(found, [["a.test.ts", "skip", ["second", "first"], "r"]]), { unlisted: [], stale: [] });
+  const swapped = compareWithAllowlist(found, [["a.test.ts", "skip", ["first", "third"], "r"]]);
+  assert.match(swapped.unlisted.join(), /a\.test\.ts:2: x \[second\]/);
+  assert.match(swapped.stale.join(), /names `third`/);
+  // One name covers one finding.
+  assert.match(compareWithAllowlist(found, [["a.test.ts", "skip", ["first"], "r"]]).unlisted.join(), /\[second\]/);
+});
+
+test("a skip is named by its test's title, or by its reason outside a test", () => {
+  const subjects = (body: string) =>
+    findFocusAndSkips("a.test.ts", `import { test, describe, beforeEach } from "node:test";\n${body}`).map((hit) => hit.subject);
+  const forms: [string, string][] = [
+    [`test("a name", { skip: true }, () => {});`, "a name"],
+    [`test(name + " image", { skip: true }, () => {});`, `name + " image"`],
+    [`describe.skip("a suite", () => {});`, "a suite"],
+    [`test("outer", () => { test.skip(flag, "375px only"); });`, "outer"],
+    [`test("outer", (t) => { t.skip("why"); });`, "outer"],
+    [`beforeEach((t) => t.skip("why"));`, "why"],
+  ];
+  for (const [body, subject] of forms) assert.deepEqual(subjects(body), [subject], body);
+});
+
+// --- Checks stay honest: no sleep and no retry ------------------------------------------------
+
+// Observing (docs/VERIFICATION.md): the finder judges by shape (what a timer's callback does, what
+// a loop's condition and exits read), and a new legitimate shape would otherwise block correct
+// work. Enforce once its reports over ten pull requests show no such case.
+const waitRuleMode: Mode = "observe";
+
+const apiBackoff = "waits as long as the API's Retry-After asks, a bounded number of times, as the agent loop does";
+const nothingHappens = "a window in which nothing must happen: no event marks its end";
+const allowedWaits: readonly Allowed<WaitKind>[] = [
+  ["tests/agents-runtime.test.ts", "fixed-wait", 1, "a fake role that is slow on purpose, to stop the agent during its tick"],
+  ["tests/agents-watch.test.ts", "fixed-wait", 3, "fake sources that answer slowly or in a set order"],
+  ["tests/alerts.test.ts", "fixed-wait", 2, "orders two queued jobs by time, and " + nothingHappens],
+  ["tests/alpha-lifecycle.test.ts", "fixed-wait", 3, "lets late callbacks and a hanging request run; after a stop, " + nothingHappens],
+  ["tests/anvil/agents-market-roles.test.ts", "retry-loop", 1, apiBackoff],
+  ["tests/anvil/agents-market-roles.test.ts", "fixed-wait", 1, "long enough for a paused heartbeat to have mined: " + nothingHappens],
+  ["tests/anvil/agents-resolution-roles.test.ts", "retry-loop", 3, apiBackoff + "; the index wait; a timestamp a heartbeat block can overtake"],
+  ["tests/anvil/agents-resolution-roles.test.ts", "fixed-wait", 1, "ticks spread over time that must send nothing"],
+  ["tests/anvil/agents-session.test.ts", "fixed-wait", 2, "aligns with a wall-clock second and delays a submission, to force a gas checkpoint"],
+  ["tests/anvil/client-agent-restart.test.ts", "fixed-wait", 1, nothingHappens],
+  ["tests/anvil/client-agent-uncertain-fill.test.ts", "fixed-wait", 1, nothingHappens],
+  ["tests/browser/home.spec.ts", "fixed-wait", 1, nothingHappens],
+  ["tests/browser/live-market.spec.ts", "fixed-wait", 1, nothingHappens + " (a stale answer must not replace the page)"],
+  ["tests/browser/playwright.config.ts", "retries-setting", 1, "one retry in CI, reported as flaky (docs/VERIFICATION.md, not enforced yet)"],
+  ["tests/browser/reveal.spec.ts", "fixed-wait", 1, "debt: waits for reveal transitions before reading opacity; could poll the opacities"],
+  ["tests/browser/spine.spec.ts", "fixed-wait", 1, "paces scrolling so that a scroll-driven animation sees each position"],
+  ["tests/cdp/cdp-wallet.test.ts", "retry-loop", 1, apiBackoff],
+  ["tests/cdp/fixtures/leak.mjs", "fixed-wait", 1, "a fixture that must stay alive until its unhandled rejection kills it"],
+  ["tests/helpers/anvil.ts", "retry-loop", 1, "polls a starting Anvil until it answers, with a bound"],
+  ["tests/helpers/rpc-fault-proxy.ts", "fixed-wait", 1, "injects the fault under test: an answer that arrives late"],
+  ["tests/indexer-config.test.ts", "fixed-wait", 1, "past the request timeout, the signal must still not be aborted"],
+  ["tests/llm-agent-tools.test.ts", "fixed-wait", 1, "a fake receipt that takes time, so that parallel writes can overlap"],
+  ["tests/market-freshness.test.ts", "fixed-wait", 6, "debt: lets gated computations start before reading which did; could wait on the gate"],
+  ["tests/postgres/chain-indexer.test.ts", "retry-loop", 1, "DROP DATABASE waits out backends that are still exiting, that error only"],
+  ["tests/postgres/rfq-relay.test.ts", "fixed-wait", 1, "debt: assumes the insert is blocked after 500 ms; could poll pg_stat_activity"],
+  ["tests/worker-runtime.test.ts", "fixed-wait", 3, nothingHappens + "; a handler slow enough for a heartbeat"],
+];
+
+test("the wait and retry finder reports fixed waits and retries in every form", () => {
+  const kinds = (body: string) => findWaitsAndRetries("a.test.ts", body).map((hit) => hit.kind);
+  const timers = `import { setTimeout as delay, scheduler } from "node:timers/promises";\nimport timers from "node:timers/promises";\n`;
+  const sleep = `const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n`;
+  for (const body of [
+    `await new Promise((r) => setTimeout(r, 100));`,
+    `await new Promise((resolve) => { setTimeout(() => resolve(1), 100); });`,
+    `${timers}await delay(5);`,
+    `${timers}await timers.setTimeout(5);`,
+    `${timers}await scheduler.wait(5);`,
+    `${sleep}await sleep(5);`,
+    `${sleep}const settle = () => sleep(25);\nawait settle();`,
+    `async function pause() { await new Promise((r) => setTimeout(r, 9)); }\nawait pause();`,
+    `const wait = promisify(setTimeout);\nawait wait(5);`,
+    `await page.waitForTimeout(300);`,
+    `Atomics.wait(cell, 0, 0, 100);`,
+    `${sleep}for (let i = 0; i < 3; i++) { await run(); await sleep(10); }`,
+    `${sleep}for (const x of items) await sleep(10);`,
+  ]) {
+    assert.deepEqual(kinds(body), ["fixed-wait"], body);
+  }
+  for (const body of [
+    `for (;;) { try { return await run(); } catch (error) { if (!busy(error)) throw error; } }`,
+    `for (let i = 0; i < 5; i++) { try { await send(); break; } catch {} }`,
+    `${sleep}while (!up) { try { up = await ping(); } catch { await sleep(50); } }`,
+    `for (const attempt of [1, 2, 3]) { try { return await run(); } catch {} }`,
+  ]) {
+    assert.deepEqual(kinds(body), ["retry-loop"], body);
+  }
+  for (const body of [`test.describe.configure({ retries: 2 });`, `const c = { maxRetries: 3 };`, `http(url, { retryCount: 1 });`]) {
+    assert.deepEqual(kinds(body), ["retries-setting"], body);
+  }
+});
+
+test("the wait and retry finder lets timeouts, deadlines and polling pass", () => {
+  const clean = `
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // await sleep(5) in a comment; "await sleep(5)" in a string
+    const text = "await sleep(5)";
+    setTimeout(() => controller.abort(), 20);
+    await new Promise((_, reject) => setTimeout(() => reject(new Error("late")), 5000));
+    await new Promise((resolve) => { child.once("exit", resolve); setTimeout(() => resolve("late"), 5); });
+    await Promise.race([done, new Promise((r) => setTimeout(r, 5000))]);
+    await Promise.race([done, sleep(5000)]);
+    while (!ready()) await sleep(5);
+    for (let i = 0; i < 600 && !seen(); i++) await sleep(5);
+    for (let i = 0; i < 100; i++) { if (await ok()) return; await sleep(5); }
+    for (;;) { if (await ok()) break; if (Date.now() > deadline) throw new Error("x"); await sleep(5); }
+    for (const field of fields) { try { return read(error, field); } catch {} }
+    while (running) { try { await sync(); } catch (error) { failed = error; return; } await sleep(5); }
+    run({ sleep: async (ms) => void slept.push(ms), retries: 0, maxRetries: 0, retry: 900n });
+    await input.sleep(5);
+  `;
+  assert.deepEqual(findWaitsAndRetries("a.test.ts", clean), []);
+});
+
+test("an observing rule reports and passes; an enforcing one fails", () => {
+  const dir = mkdtempSync(join(tmpdir(), "conventions-observe-"));
+  try {
+    const summary = join(dir, "summary.md");
+    const lines: string[] = [];
+    const print = (line: string) => void lines.push(line);
+    judge("observe", "r", [], "advice", print, summary);
+    assert.equal(existsSync(summary), false, "nothing to report writes nothing");
+    judge("observe", "r", ["a.ts:1"], "advice", print, summary);
+    assert.deepEqual(lines, ["OBSERVE r (would fail when enforced): a.ts:1", "OBSERVE r: advice"]);
+    assert.match(readText(summary), /r would fail[^]*advice[^]*a\.ts:1/);
+    assert.throws(() => judge("enforce", "r", ["a"], "advice"), /advice/);
+    judge("enforce", "r", [], "advice");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("tests do not sleep or retry, apart from the listed cases", () => {
+  const testFiles = codeFiles.filter((path) => path.startsWith("tests/"));
+  assert.ok(testFiles.length > 150, `test files found: ${testFiles.length}`);
+  const found = new Map(testFiles.map((path) => [path, findWaitsAndRetries(path, readText(path))]));
+  const { unlisted, stale } = compareWithAllowlist(found, allowedWaits);
+  judge(
+    waitRuleMode,
+    "test-waits",
+    [...unlisted, ...stale],
+    "AGENTS.md, Checks stay honest: a test waits for the state it needs (a polling loop with a deadline), " +
+      "not for a time, and does not run the operation again until it passes. A case that must, goes in " +
+      "allowedWaits with its reason; that list only shrinks.",
+  );
+});
+
+// --- Paths named in the repository's text exist -----------------------------------------------
+
+// Observing (docs/VERIFICATION.md): what reads as a path is a judgement, and a branch name, a file
+// of another project or a name written at run time can read as one. Enforce once ten pull requests
+// report no such case. The trigger patterns and CODEOWNERS below are exact, and block.
+const docPathRuleMode: Mode = "observe";
+
+// Not scanned: plans and specs describe files that are still to be written.
+const plannedFileDocs = /^docs\/superpowers\/(plans|specs)\//;
+
+// Files written at run time that documents name by their bare name; .gitignore cannot say where.
+const generatedNames = new Map([
+  ["HANDOFF.md", "a working note in the git-ignored handoff folder"],
+  ["approval.json", "the owner's approval file for a paid model run, written by hand and not committed"],
+  ["markets/live/index.html", "a page of the static web export"],
+  ["phase-invariants.json", "written by the Q13 full run"],
+  ["phase-strategies.json", "written by the Q13 full run"],
+  ["run.json", "converted demo run; only the invented sample is committed"],
+  ["run/summary.json", "written by the agent fleet's run"],
+  ["scripts/q13/llm/approval.json", "the same approval file by its path"],
+  ["state.json", "a reference agent's saved state"],
+]);
+
+// References to files that are gone, or that live elsewhere. These documents record finished work,
+// mostly of the removed v0.1 design; a count only goes down.
+const v01Record = "a record of the v0.1 design, whose files P2 removed";
+const deliveryRecord = "a delivery or progress record that names files later removed or renamed";
+const deadReferences: readonly Allowed<PathKind>[] = [
+  [".superpowers/sdd/2026-10-15-public-alpha-readiness/task-A6-report.md", "missing-path", 1, deliveryRecord],
+  ["CONTRIBUTING.md", "missing-path", 2, "two example branch names, which read like paths"],
+  ["contracts/README.md", "missing-path", 1, "names the v0.1 contract it says was removed"],
+  ["docs/ACCEPTANCE_MATRIX.md", "missing-path", 32, v01Record],
+  ["docs/D1_EVENT_DRIVEN_PROGRESS.md", "missing-path", 9, deliveryRecord],
+  ["docs/FLEET_TESTNET_RUN_DELIVERY.md", "missing-path", 2, "files of the separate fleet repository"],
+  ["docs/M2_APPROVAL_DELIVERY.md", "missing-path", 1, v01Record],
+  ["docs/M2_CHAIN_INDEXER.md", "missing-path", 6, v01Record],
+  ["docs/M2_CREATION_POLLER.md", "missing-path", 1, v01Record],
+  ["docs/M2_FOUNDATION_SEAMS.md", "missing-path", 3, v01Record],
+  ["docs/M2_IDENTITY_DELIVERY.md", "missing-path", 1, v01Record],
+  ["docs/M2_RFQ.md", "missing-path", 21, v01Record],
+  ["docs/M2_SIGNER.md", "missing-path", 26, v01Record],
+  ["docs/M3_EVIDENCE_FETCHER.md", "missing-path", 1, v01Record],
+  ["docs/M3_INTERNAL_TRADER.md", "missing-path", 11, v01Record],
+  ["docs/M3_JOBS_BUDGETS.md", "missing-path", 5, v01Record],
+  ["docs/M3_RESEARCH_WORKERS.md", "missing-path", 12, v01Record],
+  ["docs/M3_RESOLUTION.md", "missing-path", 1, v01Record],
+  ["docs/M4_WEB_SHOWCASE_DELIVERY.md", "missing-path", 16, v01Record],
+  ["docs/M5_ALERTS.md", "missing-path", 1, deliveryRecord],
+  ["docs/M5_CLIENT_SDK.md", "missing-path", 7, v01Record],
+  ["docs/M5_DEMO_SCRIPT.md", "missing-path", 4, v01Record],
+  ["docs/M5_DEPLOYMENT_TOOLING.md", "missing-path", 2, v01Record],
+  ["docs/M5_LOCAL_ALPHA.md", "missing-path", 3, v01Record],
+  ["docs/M5_RESTORE_DRILL.md", "missing-path", 3, v01Record],
+  ["docs/M5_SERVICE_IMAGES.md", "missing-path", 5, v01Record],
+  ["docs/P2_OFFCHAIN_PROGRESS.md", "missing-path", 14, deliveryRecord],
+  ["docs/P2_OFFCHAIN_PROTOCOL.md", "missing-path", 33, "the table of what P2 removed"],
+  ["docs/P3_AGENTS_PROGRESS.md", "missing-path", 8, deliveryRecord],
+  ["docs/Q13_SIMULATION_PROGRESS.md", "missing-path", 1, "`-g4.test.ts` is the end of a range of file names"],
+  ["video/README.md", "missing-path", 1, "a file inside the Remotion package"],
+];
+
+const lineCounts = new Map<string, number>();
+const thisRepo: Repo = {
+  files: trackedFiles,
+  ignored: (paths) => gitIgnored(paths),
+  lines: (path) => {
+    if (!lineCounts.has(path)) lineCounts.set(path, readText(path).split("\n").length);
+    return lineCounts.get(path)!;
+  },
+};
+
+test("a reference to a missing file, or past the end of one, is reported", () => {
+  const repo: Repo = {
+    files: ["apps/a/src/x.ts", "apps/a/src/y.ts", "docs/A.md", "scripts/check-one.mjs"],
+    ignored: (paths) => new Set(paths.filter((path) => path.startsWith("apps/a/out/"))),
+    lines: () => 10,
+  };
+  const found = (body: string, doc = "docs/A.md") =>
+    brokenReferences(doc, body, repo, new Set(["state.json"])).map((hit) => `${hit.kind} ${hit.text}`);
+  assert.deepEqual(found("see `apps/a/src/gone.ts`"), ["missing-path apps/a/src/gone.ts"]);
+  assert.deepEqual(found("see `gone.ts` and `apps/a/src/{x,z}.ts`"), ["missing-path gone.ts", "missing-path apps/a/src/{x,z}.ts"]);
+  assert.deepEqual(found("`scripts/gone-*`"), ["missing-path scripts/gone-*"]);
+  assert.deepEqual(found("[x](../apps/a/gone.md) and [y](B.md#part)"), ["missing-path ../apps/a/gone.md", "missing-path B.md#part"]);
+  assert.deepEqual(found("`apps/a/src/x.ts:11`, `x.ts:3-12`"), [
+    "line-out-of-range apps/a/src/x.ts:11",
+    "line-out-of-range x.ts:3-12",
+  ]);
+  assert.deepEqual(
+    found(
+      "`apps/a/src/x.ts`, `apps/a/`, `x.ts:10`, `src/y.ts`, `apps/a/src/{x,y}.ts`, `scripts/check-*`, " +
+        "`apps/a/out/app.js`, `state.json`, `/v1/markets`, `@blink/client`, `<name>.json`, `.ts`, `a/b`, " +
+        "`pnpm test`, [s](https://example.com/a.md), [h](#part), [ok](A.md)\n```\n`apps/gone.ts`\n```",
+    ),
+    [],
+  );
+});
+
+test("a code block is closed only by its own fence, with nothing after it", () => {
+  const repo: Repo = { files: ["docs/A.md"], ignored: () => new Set(), lines: () => 1 };
+  const found = (body: string) => brokenReferences("docs/A.md", body, repo).map((hit) => hit.line);
+  assert.deepEqual(found("```\n```ts\n`apps/in.ts`\n```\n`apps/out.ts`"), [5]);
+  // Backticks after the run make it inline code, not a fence.
+  assert.deepEqual(found("```pnpm check``` passes.\n`apps/out.ts`"), [2]);
+  assert.deepEqual(found("````\n```\n~~~~\n`apps/in.ts`\n````  \n`apps/out.ts`"), [6]);
+});
+
+test("only the .gitignore files of the repository excuse a missing path", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "ignored-"));
+  try {
+    execFileSync("git", ["init", "--quiet"], { cwd: checkout });
+    writeFileSync(join(checkout, ".gitignore"), "out/\n*.log\n!keep.log\n");
+    writeFileSync(join(checkout, ".git/info/exclude"), "local.ts\nkeep.log\n");
+    const found = gitIgnored(["out/a.js", "a.log", "keep.log", "local.ts", "src/b.ts"], checkout);
+    assert.deepEqual([...found].sort(), ["a.log", "out/a.js"]);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("paths in prose and CODEOWNERS patterns that match nothing are reported", () => {
+  const repo: Repo = { files: ["tests/a.test.ts", "scripts/check-one.mjs"], ignored: () => new Set(), lines: () => 1 };
+  assert.deepEqual(pathsInProse("Evidence: tests/a.test.ts and tests/gone.test.ts (pnpm test).", repo), [
+    "tests/a.test.ts",
+    "tests/gone.test.ts",
+  ]);
+  const owners = "# c\n/scripts/check-*  @o\n/tests/  @o\n/tests/a.test.ts @o\n/gone/  @o\n/scripts/no-*  @o\n";
+  assert.deepEqual(deadOwnerPatterns(owners, repo.files), ["/gone/", "/scripts/no-*"]);
+  // As in .gitignore: a slash inside a pattern anchors it to the root, `**/` can be no directory,
+  // and a name with no slash, or with one at its end only, matches at any depth.
+  const tree = [".nvmrc", "docs/x.md", "sub/docs/y.md", "a/logs/f", "b/c/d.ts"];
+  const patterns = (lines: string[]) => deadOwnerPatterns(lines.map((line) => `${line} @o`).join("\n"), tree);
+  assert.deepEqual(patterns([".nvmrc", "docs/x.md", "**/.nvmrc", "**/logs", "b/**/d.ts", "b/**/c/", "logs/", "y.md", "*.md", "a/logs/"]), []);
+  assert.deepEqual(patterns(["docs/y.md", "c/d.ts", "c/*"]), ["docs/y.md", "c/d.ts", "c/*"]);
+});
+
+test("the paths that Markdown names exist, apart from the recorded dead references", () => {
+  const markdown = trackedFiles.filter((path) => path.endsWith(".md") && !plannedFileDocs.test(path));
+  assert.ok(markdown.length > 50, `markdown files scanned: ${markdown.length}`);
+  const generated = new Set(generatedNames.keys());
+  const found = new Map(markdown.map((path) => [path, brokenReferences(path, readText(path), thisRepo, generated)]));
+  const { unlisted, stale } = compareWithAllowlist(found, deadReferences);
+  const unused = [...generatedNames.keys()].filter((name) => !markdown.some((path) => readText(path).includes("`" + name + "`")));
+  judge(
+    docPathRuleMode,
+    "documentation-paths",
+    [...unlisted, ...stale, ...unused.map((name) => `generatedNames: no document names ${name}: remove it`)],
+    "A path named in a document must exist, and a line number must be inside the file. Fix the " +
+      "reference; a name written at run time goes in generatedNames.",
+  );
+});
+
+// A trigger that guards a place where no file is tracked yet.
+const emptyTriggers = new Set(["check-still-fails ^\\.claude\\/(?!skills\\/)"]);
+
+test("the reliability checks and CODEOWNERS name files that exist", () => {
+  const dead: string[] = [];
+  // Which words of a sentence are paths is a judgement, so these only report.
+  const named: string[] = [];
+  for (const check of reliabilityChecks) {
+    for (const pattern of check.paths) {
+      const key = `${check.id} ${pattern.source}`;
+      const matched = trackedFiles.some((path) => pattern.test(path));
+      if (matched === emptyTriggers.has(key)) dead.push(`${key}: ${matched ? "now matches: remove the exception" : "matches no file"}`);
+    }
+    for (const text of [check.title, check.check, ...check.sources.map((source) => source.note)]) {
+      for (const path of pathsInProse(text, thisRepo)) {
+        if (!trackedFiles.includes(path)) named.push(`${check.id} names ${path}`);
+      }
+    }
+  }
+  assert.deepEqual(dead, [], "scripts/reliability-checks.mjs points at files that do not exist");
+  assert.deepEqual(deadOwnerPatterns(readText(".github/CODEOWNERS"), trackedFiles), [], "CODEOWNERS patterns match no file");
+  judge(docPathRuleMode, "documentation-paths", named, "scripts/reliability-checks.mjs names a file that does not exist");
+});
+
+// --- The pull request template ----------------------------------------------------------------
+
+// Here and not beside the script's other tests: a template-only pull request runs only this file.
+test("the pull request template still has the sections its description check reads", () => {
+  const template = readText(".github/pull_request_template.md");
+  for (const heading of ["Verification", "Review"]) {
+    assert.match(template, new RegExp(`^## ${heading}$`, "m"), `scripts/check-pr-description.ts reads "${heading}"`);
+  }
+  assert.match(template, /^\| Command \| Result \|$/m, "the verification table");
+  assert.match(template, /^Not run, and why:$/m, "the line that asks for what did not run");
+});

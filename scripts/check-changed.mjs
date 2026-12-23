@@ -13,7 +13,9 @@ import { changedPaths, readDocsOnlyPattern } from "./verify-plan-areas.mjs";
 
 // Verifies the changed scope, not the whole repository. Locally it is the cheap check before a
 // push. A pull request runs it with --ci in the `check` job (unless scripts/ci-plan.mjs asks for
-// the full `pnpm check`), and the push to main runs the full `pnpm check`.
+// the full `pnpm check`), and the push to main runs the full `pnpm check`. `pnpm lint` runs
+// whatever changed, in both forms: it is type-aware, so a change under packages/ can break a test
+// file that nothing touched.
 //   node scripts/check-changed.mjs                  paths changed against origin/main (or main),
 //                                                   plus staged, unstaged and untracked files
 //   node scripts/check-changed.mjs --base <ref>     compare against <ref> instead
@@ -78,6 +80,8 @@ function report(result, summarize) {
   if (!result.ok) {
     if (result.output !== "") console.log(result.output.trimEnd());
   }
+  // The lint passes with what its observing rules found; under --ci that is in the log already.
+  else if (result.label === "lint" && /^OBSERVE /m.test(result.output)) console.log(result.output.trimEnd());
   else if (summarize) {
     const lines = result.output
       .split("\n")
@@ -139,7 +143,7 @@ const order = executionOrder(plan, graph);
 // machine; a local run caps it and runs the typechecks next to the tests.
 const concurrency = options.ci ? "default" : testConcurrency(availableParallelism());
 const typechecks = order.typechecks.map((name) => `typecheck ${name}`);
-const steps = [...typechecks, ...(order.contractsFirst ? ["check:contracts"] : []), "check:boundaries"];
+const steps = [...typechecks, "lint", ...(order.contractsFirst ? ["check:contracts"] : []), "check:boundaries"];
 console.log(`Checks: ${steps.join(", ")}`);
 console.log(`Tests: ${plan.tests.length} of ${total} files${plan.docsOnly ? " (docs-only change)" : ""}`);
 for (const entry of plan.tests) {
@@ -153,7 +157,7 @@ for (const entry of plan.tests) {
 // next to a test run whose file concurrency is capped.
 console.log(
   `Run order: ${order.contractsFirst ? "check:contracts first; then " : ""}` +
-    `${[...typechecks, "check:boundaries"].join(", ")} one after another, ${options.ci ? "then" : "next to"} the tests ` +
+    `${[...typechecks, "lint", "check:boundaries"].join(", ")} one after another, ${options.ci ? "then" : "next to"} the tests ` +
     `(node --test concurrency ${concurrency})`,
 );
 if (options.dryRun) process.exit(0);
@@ -175,6 +179,9 @@ const tsc = (name, project) =>
     { inherit: options.ci },
   );
 const projects = { root: undefined, web: "apps/web", video: "video" };
+// What `pnpm lint` runs.
+const lint = () =>
+  execute("lint", process.execPath, ["--import", "tsx", "scripts/check-lint.ts"], { inherit: options.ci });
 const boundaries = () =>
   execute("check:boundaries", process.execPath, ["scripts/check-boundaries.mjs"], { inherit: options.ci });
 // In CI the output streams, so a test that hangs until the job's time limit is visible in the log.
@@ -206,6 +213,7 @@ if (!contractsFailed) {
   const serial = async () => {
     const results = [];
     for (const name of order.typechecks) results.push(await tsc(name, projects[name]));
+    results.push(await lint());
     results.push(await boundaries());
     return results;
   };

@@ -9,9 +9,9 @@ name: Blink checks
 # request.
 # The decision is scripts/ci-plan.mjs on the table of scripts/verify-plan-areas.mjs, which
 # `pnpm verify:plan` prints. On a pull request, a job runs when the change touches its paths, and
-# the check job runs the unit tests that the change reaches (`pnpm check:changed --ci`) instead of
-# all of them; a change to the paths on the documentation-only list (in the changes job) alone runs
-# only conventions.
+# the check job keeps every other step of `pnpm check`, the lint among them, and runs the unit
+# tests that the change reaches (`pnpm check:changed --ci`) instead of all of them; a change to the
+# paths on the documentation-only list (in the changes job) alone runs only conventions.
 # A pull request is judged by everything it would bring to the default branch (the diff from its
 # merge base with that branch), not by its delta to its own base. A stacked pull request (based on
 # another task branch) therefore runs what its whole stack needs: retargeting it to main starts
@@ -125,9 +125,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.check != 'false'
     runs-on: ubuntu-latest
-    # Typechecks, contract sizes, the unit tests (about 15 minutes for all of them), boundaries
-    # and the builds.
-    timeout-minutes: 20
+    # Typechecks, lint, contract sizes, the unit tests (about 15 minutes for all of them),
+    # boundaries and the builds.
+    # Full runs have taken about 750 to 1120 seconds, depending on the runner.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:

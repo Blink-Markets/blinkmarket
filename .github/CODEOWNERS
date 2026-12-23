@@ -40,6 +40,11 @@
 /tests/helpers/ci-workflow.ts                @BrianHuang813
 /tests/verify-plan.test.ts                   @BrianHuang813
 /tests/reliability-checks.test.ts            @BrianHuang813
+/tests/eslint.test.ts                        @BrianHuang813
+/tests/pr-description.test.ts                @BrianHuang813
+/tests/toolchain.test.ts                     @BrianHuang813
+/tests/workflow-lint.test.ts                 @BrianHuang813
+/eslint.config.mjs                           @BrianHuang813
 /tests/browser/playwright.config.ts          @BrianHuang813
 
 # Database migrations

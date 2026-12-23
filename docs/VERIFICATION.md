@@ -37,9 +37,12 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
 - The other jobs, and the web and service builds, run when the change touches their paths. In the
   `contracts` job the forge steps run only for a Solidity change.
 - The `check` job runs every step of `pnpm check` with a selection of the unit test files
-  (`pnpm check:changed --ci`): the ones that reach a changed path through imports, spawned
-  scripts, paths named in the code and the compiled contracts they read, plus the ones whose
-  inputs that graph cannot see (`alwaysRunTests` in `scripts/check-changed-select.mjs`).
+  (`pnpm check:changed --ci`): the typechecks, `pnpm lint` over all of `tests/` (it is
+  type-aware, so a change under `packages/` can break a test that did not change), the contract
+  sizes and the package boundaries, whatever changed, and the test files that reach a changed path
+  through imports, spawned scripts, paths named in the code and the compiled contracts they read,
+  plus the ones whose inputs that graph cannot see (`alwaysRunTests` in
+  `scripts/check-changed-select.mjs`).
 
 The change is everything the pull request would bring to `main`: the diff from its merge base with
 `main`, whatever branch it is based on. A stacked pull request therefore runs what its whole stack
@@ -47,7 +50,8 @@ needs, not only what its own commits touch, because retargeting it to `main` sta
 
 Everything runs in full when the change is uncertain: the workflow, the composite actions, a
 manifest, the lockfile, a root TypeScript configuration, a runtime pin, `.gitattributes` or the
-plan's own scripts changed; a path no row knows; a diff that cannot be read or is empty; or a
+plan's own scripts changed; a path no row knows (`eslint.config.mjs` and the scripts of the
+[static checks](#static-checks) are such paths); a diff that cannot be read or is empty; or a
 failed plan. A push to `main` is always complete, and so is a manual run (Actions > Blink checks
 > Run workflow, on any branch): start one when a selection worries you. It does not gate the pull
 request: GitHub does not count a manual run as its required check, and the run tests the branch
@@ -98,10 +102,19 @@ and actions, CODEOWNERS itself, the pull request template, `REVIEW.md`, `.codera
 `.claude/` except its skills, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, this page,
 `docs/AGENT_PROCESS.md`, `scripts/check-*`, `scripts/verify-plan*`,
 `scripts/ci-plan.*`, `scripts/reliability-checks.*`, `scripts/review-checks.mjs`, the tests that
-guard them and the Playwright configuration. The skills under `.claude/skills/` are how-to guides: they are fixed in
+guard them, `eslint.config.mjs` and the Playwright configuration. The skills under `.claude/skills/`
+are how-to guides: they are fixed in
 the pull request that finds them wrong.
 
 - A change to a check goes in its own pull request, apart from any code the check judges.
+- Three edits under those paths are not such a change, and ride with the change that causes them:
+  taking an entry out of an allowlist, or lowering its count, when the change removes what the
+  entry listed; following a rename, of a file or of a test, in an allowlist, a trigger or
+  CODEOWNERS; and, when a change moves the `@playwright/test` version, moving the image tag of the
+  `browsers` job in `.github/workflows/ci.yml` to it in the same pull request
+  (`tests/ci-workflow.test.ts` ties the two). CODEOWNERS still asks the owner to approve that pull
+  request. Adding an entry, raising a count or widening what a rule lets pass is a change to a
+  check.
 - That pull request shows the check failing on a deliberate violation. An agent gets it reviewed
   and `ci-ok` green, then stops and hands it to the code owner, who merges it. When the owner is
   also the author, GitHub cannot take their approval, so they merge with the admin bypass after
@@ -122,6 +135,11 @@ A new blocking check first runs without blocking: it reports what it would have 
 CI log or in the pull request. Read those reports over at least ten pull requests, fix the false
 positives, then make it blocking in a pull request that links the reports. A gate that turns out
 to block correct work goes back to observe mode first and is repaired second.
+
+One exception. A check that judges nothing (an exact comparison with no heuristic: each finding is
+a fact about what is written) and passes on the whole tree when it is added, apart from the
+exceptions it lists by name with a reason, may block at once. A check that judges by shape,
+inferring what code does or what a word means, observes first.
 
 ## Review
 
@@ -174,11 +192,96 @@ and at least once a quarter, the maintainer:
 - reviews the reviewers: how many merged changes needed a revert or a fix right after, how many
   findings came only after the merge, and which step missed them.
 
+## Static checks
+
+Rules that a machine reads before a reviewer does. "Blocks" fails `pnpm check`; "observes" only
+reports, as a new gate that judges by shape does (above). Each existing exception is named, with a
+reason, next to its rule, and those lists only shrink.
+
+A pull request is held to the blocking rules too: its `check` job runs `pnpm lint` whatever
+changed, the `conventions` job runs `tests/repo-conventions.test.ts`, and the other tests named
+below run when the change reaches what they read
+([what CI runs](#what-ci-runs)).
+
+| Rule | Where | Mode |
+| --- | --- | --- |
+| No focused test; a skip, `todo` or expected failure only when listed | `tests/repo-conventions.test.ts` | Blocks |
+| Fixed waits and retries in tests | `tests/repo-conventions.test.ts` | Observes |
+| Scripts, tests and images run the Node version in `.nvmrc` | `tests/toolchain.test.ts` | Blocks |
+| Paths and line numbers named in Markdown exist (plans and specs excepted), and paths named in the reliability checks' text | `tests/repo-conventions.test.ts` | Observes |
+| Reliability triggers and CODEOWNERS patterns match files that exist | `tests/repo-conventions.test.ts` | Blocks |
+| The error reference lists every error status the HTTP contracts and the running app give | `tests/api-error-reference.test.ts` | Blocks |
+| The error reference names every status and code the API's sources spell out | `tests/api-error-reference.test.ts` | Observes |
+| A pull request's title and description | `.github/workflows/pr-description.yml` | Observes, not part of `ci-ok` |
+| In tests: a promise nothing waits for, a write to `process.env`, an empty test, an assertion that cannot fail | `pnpm lint` (`eslint.config.mjs`) | Blocks |
+| In tests: an unseeded property, a catch that drops the error, a test with no visible assertion | `pnpm lint` | Observes |
+| actionlint over the workflows, without shellcheck | `tests/workflow-lint.test.ts` | Observes |
+
+The blocking rules count as exact (the exception above) on these terms. The focus and skip rule
+takes `test`, `it`, `describe` and `suite` in a test file for test functions, and refuses options
+it cannot read instead of guessing what they hold (not those of a call of `use`, `extend` or
+`configure` with one argument, which takes fixtures or settings and cannot skip or focus a test).
+The two promise rules take the type checker's
+verdict. The observing ones judge: what a wait is for, which words are a path, whether a seed is
+fixed, which calls answer a request, and, for actionlint, another project's lists of what exists.
+
+- An observing rule of a test writes `OBSERVE <rule>` to the log and, on GitHub, to the job summary.
+  It blocks once its mode in the file named above says so.
+- Making the description check blocking takes two steps: set its mode to `enforce` in
+  `scripts/check-pr-description.ts`, and require its `report` job in the branch rules, since
+  `ci-ok` cannot wait for another workflow. It would then stay red until the review of the head is
+  recorded in the description.
+- pnpm fetches the pinned Node into its store on the first install, whatever Node the machine
+  has, so a cold store (a CI runner without a cache, an image build, the first video build) needs
+  nodejs.org once. Without access to it the install fails after retries, with warnings that name
+  the URL.
+- The lockfile records no musl build of that Node (resolving one asks
+  unofficial-builds.nodejs.org), so a musl base image, which no image here is, would need the
+  entry regenerated.
+- `tests/workflow-lint.test.ts` downloads actionlint from GitHub once.
+
+What these rules do not see, so that nobody takes them for more than they are:
+
+- Focus and skip: a computed member (`test[k]`); a test function held deeper than one array element
+  or object property (`a[0].only`, `o.a.run.only`), put into a property after the object was
+  declared, taken out of an object by destructuring, or handed to a parameter; an options object
+  given `skip` after it was declared; `only`, `skip` or `todo` re-exported by a local module and
+  called under that name; a helper that is handed the test context and calls `skip()` on
+  it; an early `return` in a test; and a test declared under an `if`. A test function that a helper
+  builds in another way than an alias, `extend` or `mergeTests` is known only by the names `test`,
+  `it`, `describe` and `suite`.
+- Empty tests: a subtest with no function written in the call (`t.test("a")`, or a body passed by
+  name) in a helper or behind a wrapper, and one there on a context under another name than `t` or
+  `context`.
+- Environment writes: one made to a parameter that is handed `process.env`, to a value that is only
+  sometimes the environment (`env ?? process.env`), through a name that was also given some other
+  value (when the use and every write are in one function, only the writes before the use count, if
+  there are any, going by position in the text: after `let e = {};`, a loop that writes through `e`
+  and only then assigns it `process.env` passes; otherwise every write counts, so a copy assigned
+  anywhere passes it), through an array element or an object property that holds the environment,
+  through a `process` got from `require` or `import()`, and through another name for `loadEnvFile`.
+- Promises: a stored one that is never read is refused only when it is `assert.rejects` or
+  `doesNotReject` put straight into a variable, and is not exported (an exported one that nobody
+  awaits passes). An async callback handed to a parameter that ignores what it returns
+  (`[1].forEach(async …)`) passes: the lint rule for that, `no-misused-promises`, also refuses the
+  async request handlers of the tests' HTTP servers.
+- Dropped errors: a handler passed by name, and a `then` whose rejection handler answers with a
+  value or whose result is kept.
+- Assertions that cannot fail: one on a variable that holds a constant, a value compared with
+  itself, and `notEqual` on constants.
+- Documented paths: a directory listed only in a checkout's local git excludes makes the files below
+  it count as not ignored there, even when a `.gitignore` of the repository covers them (CI has no
+  such file).
+- Allowlists: a skip is listed by its test's title and a write by its variable's name, so a change
+  of the skip's condition, or a swap between two findings of one name (every computed name is
+  written `[expression]`), passes. Waits, retries and dead paths are only counted per file.
+
 ## What is not enforced yet
 
 Stated so that nobody assumes more than there is:
 
-- The pull request template asks for the evidence; no check reads it.
+- The pull request template asks for the evidence; the check that reads it only reports, and it
+  cannot tell whether a result is true.
 - `package.json` defines what `pnpm check` and `pnpm test` run, and is not among the checks: a
   change to those scripts is caught by review, not by an owner rule.
 - A reliability trigger reads paths and changed lines only. It cannot see a rule that moved to a

@@ -588,10 +588,46 @@ test("a change to the workflows, the pins or the plan itself falls back to the f
   }
 });
 
+// The tests that hold a blocking rule, by what they judge or are made of. A selection that leaves
+// one out would let the change it should refuse, or a change to the rule itself, pass.
+test("a change to a check, or to what a check reads, is never judged by a selection that leaves it out", () => {
+  const judges: Record<string, string[]> = {
+    "eslint.config.mjs": ["tests/eslint.test.ts"],
+    "scripts/check-lint.ts": ["tests/eslint.test.ts"],
+    "scripts/check-eslint-rules.mjs": ["tests/eslint.test.ts"],
+    "scripts/check-test-hygiene.ts": ["tests/repo-conventions.test.ts", "tests/eslint.test.ts"],
+    "scripts/check-doc-paths.ts": ["tests/repo-conventions.test.ts"],
+    "scripts/check-english.ts": ["tests/repo-conventions.test.ts", "tests/pr-description.test.ts"],
+    "scripts/check-observe.ts": [
+      "tests/repo-conventions.test.ts",
+      "tests/api-error-reference.test.ts",
+      "tests/eslint.test.ts",
+      "tests/workflow-lint.test.ts",
+    ],
+    "scripts/check-pr-description.ts": ["tests/pr-description.test.ts"],
+    "scripts/check-workflows.ts": ["tests/workflow-lint.test.ts"],
+    ".github/pull_request_template.md": ["tests/repo-conventions.test.ts"],
+    "infra/Dockerfile.api": ["tests/toolchain.test.ts"],
+    "scripts/video-docker.sh": ["tests/toolchain.test.ts"],
+    "apps/web/content/docs/errors.md": ["tests/api-error-reference.test.ts"],
+    "apps/api/src/server.ts": ["tests/api-error-reference.test.ts"],
+    "packages/application/src/identity.ts": ["tests/api-error-reference.test.ts"],
+    "packages/runtime/src/index.ts": ["tests/api-error-reference.test.ts"],
+    "packages/schemas/src/index.ts": ["tests/api-error-reference.test.ts"],
+  };
+  const graph = loadRepo(".");
+  for (const [path, tests] of Object.entries(judges)) {
+    assert.ok(graph.exists.has(path) || graph.nodes.has(path), `${path} no longer exists`);
+    const plan = planCheck([path], graph, docsOnly);
+    const chosen = plan.tests.map((entry) => entry.file);
+    for (const file of tests) assert.ok(plan.full !== null || chosen.includes(file), `${path} would not run ${file}`);
+  }
+});
+
 // `--ci` is what a pull request runs: the steps of `pnpm check`, with only the unit tests selected.
 test("--ci keeps every step of pnpm check and selects the tests", () => {
   const output = run("--dry-run", "--ci", "--files", "docs/ROADMAP.md");
-  assert.match(output, /^Checks: typecheck root, typecheck web, typecheck video, check:contracts, check:boundaries$/m);
+  assert.match(output, /^Checks: typecheck root, typecheck web, typecheck video, lint, check:contracts, check:boundaries$/m);
   assert.match(output, /^Tests: \d+ of \d+ files/m);
   assert.match(output, /Run order: .*one after another.*node --test concurrency default/);
 });
@@ -658,7 +694,8 @@ test("the tests whose inputs the graph cannot see run for every change that coul
   const chosen = (path: string) => planCheck([path], graph, docsOnly).tests;
   for (const entry of alwaysRunTests) {
     assert.ok(graph.exists.has(entry.file), `${entry.file} exists`);
-    const path = entry.when === undefined ? "packages/notifications/src/index.ts" : "scripts/new-tool.ts";
+    const triggers = ["scripts/new-tool.ts", "eslint.config.mjs"];
+    const path = entry.when === undefined ? "packages/notifications/src/index.ts" : triggers.find((name) => entry.when!.test(name))!;
     const found = chosen(path).find((test) => test.file === entry.file);
     assert.ok(found?.reasons.includes(`always runs, ${entry.reason}`), entry.file);
   }
@@ -667,6 +704,7 @@ test("the tests whose inputs the graph cannot see run for every change that coul
     [
       "tests/check-changed.test.ts",
       "tests/deploy-preflight.test.ts",
+      "tests/eslint.test.ts",
       "tests/mechanism-model-isolation.test.ts",
       "tests/repo-conventions.test.ts",
       "tests/verify-plan.test.ts",
@@ -681,13 +719,17 @@ test("the tests whose inputs the graph cannot see run for every change that coul
 // The dry runs above print the plan and run nothing. These run `--ci`, the gate of a selected pull
 // request, in a throwaway repository: the real command and selector, with every step a stub that
 // records that it ran and fails when FAIL_STEP names it.
-const gateSteps = ["check:contracts", "typecheck root", "typecheck web", "typecheck video", "check:boundaries", "tests"];
+const gateSteps = ["check:contracts", "typecheck root", "typecheck web", "typecheck video", "lint", "check:boundaries", "tests"];
 
 const recordStep = (name: string) =>
   `require("node:fs").appendFileSync(process.env.STEP_LOG, ${name} + "\\n");\n` +
   `if (process.env.FAIL_STEP === ${name}) process.exit(1);\n`;
 
-function inGateRepo(body: (gate: (failStep: string, ...args: string[]) => { status: number | null; stdout: string; ran: string[] }) => void): void {
+type Gate = (failStep: string, ...args: string[]) => { status: number | null; stdout: string; ran: string[] };
+
+/** `gate` is the command as a pull request runs it, with `--ci`; `local` is the same without it. */
+/** `lintPrints` is added to the lint's stub. */
+function inGateRepo(body: (gate: Gate, local: Gate) => void, lintPrints = ""): void {
   const dir = mkdtempSync(join(tmpdir(), "check-changed-gate-"));
   try {
     const write = (path: string, content: string, mode = 0o644) => {
@@ -715,6 +757,10 @@ function inGateRepo(body: (gate: (failStep: string, ...args: string[]) => { stat
         `const name = "typecheck " + (at === -1 ? "root" : process.argv[at + 1].replace("apps/", ""));\n` +
         recordStep("name"),
     );
+    write(
+      "scripts/check-lint.ts",
+      `import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\n${recordStep('"lint"')}${lintPrints}`,
+    );
     // The selector parses with the real compiler; only its command line is a stub.
     const typescript = createRequire(import.meta.url).resolve("typescript");
     write("node_modules/typescript/index.js", `module.exports = require(${JSON.stringify(typescript)});\n`);
@@ -729,18 +775,19 @@ function inGateRepo(body: (gate: (failStep: string, ...args: string[]) => { stat
     write("bin/pnpm", '#!/bin/sh\necho "pnpm $*" >> "$STEP_LOG"\n[ "$FAIL_STEP" != "pnpm $*" ]\n', 0o755);
     execFileSync("git", ["init", "-q"], { cwd: dir });
 
-    body((failStep, ...args) => {
+    const run = (flags: string[]): Gate => (failStep, ...args) => {
       const log = join(dir, "bin", "steps.log");
       writeFileSync(log, "");
       // Inside a test run, `node --test` would skip the files it is given and pass.
       const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-      const result = spawnSync(process.execPath, ["scripts/check-changed.mjs", "--ci", ...args], {
+      const result = spawnSync(process.execPath, ["scripts/check-changed.mjs", ...flags, ...args], {
         cwd: dir,
         env: { ...env, PATH: `${join(dir, "bin")}${delimiter}${env["PATH"]}`, STEP_LOG: log, FAIL_STEP: failStep },
         encoding: "utf8",
       });
       return { status: result.status, stdout: result.stdout, ran: readFileSync(log, "utf8").split("\n").filter(Boolean) };
-    });
+    };
+    body(run(["--ci"]), run([]));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -781,6 +828,36 @@ test("--ci falls back to pnpm check and fails when that fails", () => {
   });
 });
 
+// The lint is type-aware: making a function of a package async breaks tests that no change under
+// tests/ touched. So it runs whatever changed, locally too.
+test("the lint runs, and can fail the run, whatever the change touches", () => {
+  inGateRepo((gate, local) => {
+    for (const [mode, run] of [["--ci", gate], ["local", local]] as const) {
+      for (const changed of ["packages/domain/src/math.ts", "docs/notes.md", "tests/step.test.ts"]) {
+        const passed = run("", "--files", changed);
+        assert.equal(passed.status, 0, `${mode} ${changed}\n${passed.stdout}`);
+        assert.ok(passed.ran.includes("lint"), `${mode} ${changed}\n${passed.stdout}`);
+        const failed = run("lint", "--files", changed);
+        assert.equal(failed.status, 1, `${mode} ${changed}\n${failed.stdout}`);
+        assert.match(failed.stdout, /check:changed FAILED \(lint\)/, `${mode} ${changed}`);
+      }
+    }
+    // Locally the other steps run next to the tests; among themselves they keep the order of check.
+    const { ran } = local("", "--files", "tests/step.test.ts");
+    assert.deepEqual(ran.filter((step) => step !== "tests"), ["typecheck root", "lint", "check:boundaries"]);
+  });
+  assert.match(run("--dry-run", "--files", "docs/ROADMAP.md"), /^Checks: lint, (check:contracts, )?check:boundaries$/m);
+});
+
+// scripts/check-lint.ts reports an observing rule and passes, so the verdict alone would hide it.
+test("a local run shows what the lint only observes", () => {
+  inGateRepo((_gate, local) => {
+    const run = local("", "--files", "tests/step.test.ts");
+    assert.equal(run.status, 0, run.stdout);
+    assert.match(run.stdout, /^ok {3}lint .*\nOBSERVE lint \(would fail when enforced\): a rule\n {4}tests\/a\.test\.ts:1: why$/m);
+  }, 'console.log("OBSERVE lint (would fail when enforced): a rule\\n    tests/a.test.ts:1: why");\n');
+});
+
 // `--ci` lists its steps itself, so a step added to `pnpm check` would run on the push to main and
 // on no selected pull request. This holds the two lists together: the commands of `check`, through
 // the package scripts they call, against the steps a real `--ci` run takes.
@@ -790,6 +867,7 @@ const ciStepFor: Record<string, string> = {
   "pnpm --filter @blink/video typecheck > tsc --noEmit": "typecheck video",
   "node scripts/check-contracts.mjs": "check:contracts",
   "node scripts/check-boundaries.mjs": "check:boundaries",
+  "node --import tsx scripts/check-lint.ts": "lint",
   // The unit tests, which the selection replaces.
   "node --import tsx --test tests/*.test.ts": "tests",
 };
@@ -828,8 +906,8 @@ test("--ci runs every step of pnpm check, the unit tests as a selection", () => 
     const { ran } = gate("", "--files", "tests/step.test.ts");
     assert.deepEqual(notRunByCi(scripts["check"]!, ran), []);
     // A step that check gains and --ci lacks is named.
-    const missed = notRunByCi(`${scripts["check"]} && pnpm lint`, ran);
+    const missed = notRunByCi(`${scripts["check"]} && pnpm test:anvil`, ran);
     assert.equal(missed.length, 1);
-    assert.match(missed[0]!, /^pnpm check runs "pnpm lint"/);
+    assert.match(missed[0]!, /^pnpm check runs "pnpm test:anvil"/);
   });
 });

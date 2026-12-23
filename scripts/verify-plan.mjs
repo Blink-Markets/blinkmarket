@@ -58,7 +58,7 @@ if (paths.length > 0) {
     const note = check
       ? plan.full
         ? "; CI runs the full pnpm check"
-        : "; CI runs pnpm check:changed --ci --base <default branch>: every step of pnpm check, with the selected tests"
+        : "; CI runs pnpm check:changed --ci --base <default branch>: every step of pnpm check, lint included, with the selected tests"
       : step.note === ""
         ? ""
         : `; ${step.note}`;

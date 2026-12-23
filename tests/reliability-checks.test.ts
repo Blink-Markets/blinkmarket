@@ -122,6 +122,15 @@ test("the paths of the checks trigger check-still-fails, and the verify skill do
     ".github/pull_request_template.md",
     ".claude/settings.json",
     "tests/browser/playwright.config.ts",
+    "eslint.config.mjs",
+    "tests/eslint.test.ts",
+    "tests/pr-description.test.ts",
+    "tests/toolchain.test.ts",
+    "tests/workflow-lint.test.ts",
+    "scripts/ci-plan.mjs",
+    "scripts/ci-plan.d.mts",
+    "tests/ci-plan.test.ts",
+    "tests/helpers/ci-workflow.ts",
   ]) {
     assert.ok(ids([{ path }]).includes("check-still-fails"), path);
   }

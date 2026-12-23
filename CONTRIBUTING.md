@@ -41,7 +41,7 @@ Catch up with `main` by rebasing only before the first push. Once a branch is pu
 
 - Fix the cause; never weaken the check (no skipped or deleted test, sleep, retry or looser assertion).
 - If the same check still fails after three attempts, stop and bring in a person, with what you tried.
-- A change to a check itself (the "Checks" paths in [CODEOWNERS](.github/CODEOWNERS)) goes in its own pull request, which the code owner merges. An agent gets it reviewed and `ci-ok` green and then hands it over; when the owner is also the author, GitHub cannot take their approval, so they merge with the admin bypass after the recorded review.
+- A change to a check itself (the "Checks" paths in [CODEOWNERS](.github/CODEOWNERS)) goes in its own pull request, except the edits [docs/VERIFICATION.md](docs/VERIFICATION.md#a-change-cannot-change-its-own-judge) lists as riding with their cause. The code owner merges that pull request. An agent gets it reviewed and `ci-ok` green and then hands it over; when the owner is also the author, GitHub cannot take their approval, so they merge with the admin bypass after the recorded review.
 
 The reasons, and the rules for flaky tests and new gates, are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
