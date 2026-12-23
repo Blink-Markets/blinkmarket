@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { changedPaths, planFor, readDocsOnlyPattern } from "./verify-plan-areas.mjs";
 
-// Prints the verification commands a change must run, from the paths it touches. Locally the
-// `pnpm check` row is `pnpm check:changed`; CI runs the full `pnpm check` on every pull request.
+// Prints the verification commands a change must run, from the paths it touches: what a pull
+// request runs for them (scripts/ci-plan.mjs takes the same table). Locally the `pnpm check` row is
+// `pnpm check:changed`, unless the change runs everything in full.
 //   node scripts/verify-plan.mjs                  paths changed against origin/main (or main),
 //                                                 plus staged, unstaged and untracked files
 //   node scripts/verify-plan.mjs --base <ref>     compare against <ref> instead
@@ -43,16 +44,25 @@ if (paths.length === 0) {
       "Report the skip and that reason. The lints below still run, in CI and here.",
   );
 }
+if (plan.full) {
+  const why =
+    plan.unknown.length > 0
+      ? `the table does not know ${plan.unknown[0]}`
+      : "the workflow, the pins, the manifests, the lockfile or the plan changed";
+  console.log(`Uncertain change (${why}), so every job runs in full, in CI and here.`);
+}
 if (paths.length > 0) {
   console.log("Commands to run, in order:");
   for (const step of plan.steps) {
-    const local = step.command === "pnpm check";
-    const note = local
-      ? "; CI runs the full pnpm check, locally it is pnpm check:changed"
+    const check = step.command === "pnpm check";
+    const note = check
+      ? plan.full
+        ? "; CI runs the full pnpm check"
+        : "; CI runs pnpm check:changed --ci --base <default branch>: every step of pnpm check, with the selected tests"
       : step.note === ""
         ? ""
         : `; ${step.note}`;
-    console.log(`  ${local ? "pnpm check:changed" : step.command}`);
+    console.log(`  ${check && !plan.full ? "pnpm check:changed" : step.command}`);
     console.log(`      ${step.areas.join("; ")} (CI job: ${step.ciJob}${note})`);
   }
 }

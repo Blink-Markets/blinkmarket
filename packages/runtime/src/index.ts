@@ -1,4 +1,4 @@
-import Fastify from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 
 const ROLE_KEY_NAME = /PRIVATE_KEY|MNEMONIC|KEY_FILE|SEED/i;
 const BARE_KEY_VALUE = /^0x[0-9a-fA-F]{64}$/;
@@ -20,6 +20,29 @@ export function assertNoRoleKeys(
   }
 }
 
+// The one answer to a request that failed before or outside a route's own handling: the API's error
+// envelope. It takes the status from the error and never repeats the error's text, which can hold
+// what the client sent.
+function answerError(
+  error: unknown,
+  request: FastifyRequest,
+  reply: FastifyReply,
+): void {
+  const status =
+    typeof error === "object" && error !== null && "statusCode" in error
+      ? error.statusCode
+      : undefined;
+  const code =
+    typeof status === "number" && status >= 400 && status < 500 ? status : 500;
+  reply.code(code).send({
+    code: code === 500 ? "INTERNAL_ERROR" : "INVALID_REQUEST",
+    message: code === 500 ? "Internal server error" : "Invalid request",
+    requestId: request.id,
+    retryable: false,
+    details: {},
+  });
+}
+
 export function createService(
   name: string,
   stage = "architecture",
@@ -36,6 +59,9 @@ export function createService(
     // framework's own limit (100 characters by default) would answer first with its raw 414, so it
     // is set to Node's limit for the whole request head.
     routerOptions: { maxParamLength: 16_384 },
+    // A URL the router refuses (a percent escape it cannot decode) reaches neither a route nor the
+    // error handler; without this the framework writes its own body.
+    frameworkErrors: answerError,
     logger: { redact: ["req.headers.authorization", "req.headers.cookie"] },
   });
   app.get("/health/live", async () => ({
@@ -55,23 +81,7 @@ export function createService(
       reason: "Business adapters are not connected",
     });
   });
-  app.setErrorHandler((error, request, reply) => {
-    const status =
-      typeof error === "object" && error !== null && "statusCode" in error
-        ? error.statusCode
-        : undefined;
-    const code =
-      typeof status === "number" && status >= 400 && status < 500
-        ? status
-        : 500;
-    reply.code(code).send({
-      code: code === 500 ? "INTERNAL_ERROR" : "INVALID_REQUEST",
-      message: code === 500 ? "Internal server error" : "Invalid request",
-      requestId: request.id,
-      retryable: false,
-      details: {},
-    });
-  });
+  app.setErrorHandler(answerError);
   app.setNotFoundHandler((request, reply) =>
     reply.code(404).send({
       code: "NOT_FOUND",

@@ -58,7 +58,7 @@ A `400 INVALID_REQUEST` that comes from a schema check lists the problems in `de
 }
 ```
 
-Fix the named field and send the request again. A body that is not valid JSON, or is empty, is also `INVALID_REQUEST`, but `details` is empty. A request that is refused for a reason other than its shape, such as a quantity outside the allowed range, names that reason in `details` instead.
+Fix the named field and send the request again. A body that is not valid JSON, or is empty, is also `INVALID_REQUEST`, and so is a path with a percent escape that cannot be decoded, such as `/v1/markets/%`; for these `details` is empty. A request that is refused for a reason other than its shape, such as a quantity outside the allowed range, names that reason in `details` instead.
 
 ## Which codes will an agent meet?
 
