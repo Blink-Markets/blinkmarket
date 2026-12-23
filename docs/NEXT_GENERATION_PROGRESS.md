@@ -290,10 +290,10 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 **Found on the way.** The reference maker would have answered a request to sell with a quote to open. The relay refuses that quote, and the maker then left every later request of the tick unanswered. It now passes such a request; buying shares back is Task 5.
 
 **Verification.**
-- `check:changed` passes with 2,197 tests; `pnpm test:anvil`: 97 passed.
+- `check:changed`: 2,200 tests pass; `pnpm test:anvil`: 97 passed.
 - On a local chain a holder asks to sell through the relay, two makers bid, and the wallet receives exactly what `verifySignedQuote` said.
 - A reorg across a sale restores the state before it.
-- 17 faults put into the relay, the store, the SDK and the reference maker one at a time each fail at least one test.
+- 27 faults put into the relay, the store, the SDK and the reference maker one at a time each fail at least one test.
 - Not run locally: the PostgreSQL suites, the browser suites and the autonomous drill.
 
-**Review.** Not reviewed yet.
+**Review.** Round 1, by an agent that did not write the change: the amounts match the contract. Four Medium and three Low findings. The SDK checked something else when a JavaScript caller left out part of a sale, answered too much without `minTakerFee`, and a bid without `minCost` was signed as 0; each is an error now. Four rules had no test that failed without them, and have one now. The Lows: a maker could bid on its own request, `p2-alpha-1` took the new field with its default, and the agents' README did not name the skipped requests. Round 2 is pending.

@@ -168,7 +168,8 @@ test("a bid is verified with what the seller receives, moves and keeps", async (
     return makerKey.signTypedData({ ...typed(q), message: { ...messageOf(q), action: Number(q.action), minCost: BigInt(minCost) } });
   };
   const saleCtx = (patch: object = {}) => ({
-    ...ctx({ minTakerFee: 1000n }),
+    ...ctx(),
+    minTakerFee: 1000n,
     rfq: { marketId: "1", side: "YES" as const, quantity: "10", taker, action: "SELL" as const },
     // 20 shares that cost 12 units: 10 of them cost 6.
     position: { shares: 20n, cost: 12_000_000n },
@@ -198,6 +199,22 @@ test("a bid is verified with what the seller receives, moves and keeps", async (
   // p2-alpha-1 knows no sale.
   const p2 = JSON.parse(readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"));
   await assert.rejects(verifySignedQuote(saleQuote, signature, saleCtx({ deployment: p2 })), code("TERMS_MISMATCH"));
+});
+
+test("a caller that leaves out part of a sale gets an error, never a check of something else", async () => {
+  const sale = { ...ctx({ minTakerFee: 1000n }), rfq: { marketId: "1", side: "YES", quantity: "10", taker, action: "SELL" }, position: { shares: 10n, cost: 4_000_000n } };
+  const opening = await sign(baseQuote);
+  // What a JavaScript caller can do.
+  const verify = (quote: QuoteFields, signature: Hex, context: object) => verifySignedQuote(quote, signature, context as unknown as QuoteVerificationContext);
+  const { position: _position, ...noPosition } = sale;
+  await assert.rejects(verify(baseQuote, opening, noPosition), /position/);
+  const { minTakerFee: _floor, ...noFloor } = sale;
+  await assert.rejects(verify(baseQuote, opening, noFloor), /minTakerFee/);
+  await assert.rejects(verify(baseQuote, opening, { ...sale, rfq: { ...sale.rfq, action: "sell" } }), /action/);
+  // A bid that does not name its least cost cannot be signed or verified.
+  const silent = { ...baseQuote, action: "1" as const };
+  assert.throws(() => quoteStruct(silent, deployment), /minCost/);
+  await assert.rejects(verify(silent, opening, sale), (error: unknown) => error instanceof QuoteVerificationError && error.code === "TERMS_MISMATCH");
 });
 
 test("the struct sent to fillQuote has the fields of the deployment's contract", () => {

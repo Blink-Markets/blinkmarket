@@ -119,8 +119,8 @@ export function createRfqService(deps: {
     const quantity = BigInt(body.data.quantity);
     const action = body.data.action ?? "OPEN";
     const { rules } = deps.deployment;
-    if (action === "SELL" && rules === "p2-alpha-1")
-      throw refuse(400, "INVALID_REQUEST", { reason: "SALE_UNSUPPORTED", generation: rules });
+    if (body.data.action !== undefined && rules === "p2-alpha-1")
+      throw refuse(400, "INVALID_REQUEST", { reason: "ACTION_UNSUPPORTED", generation: rules });
     if (action === "OPEN" && (quantity < 1n || quantity > BigInt(deps.deployment.maxFillShares)))
       throw refuse(400, "INVALID_REQUEST", {
         reason: "QUANTITY_RANGE",
@@ -280,6 +280,8 @@ export function createRfqService(deps: {
       if (status === "CANCELLED") throw new IdentityError(409, "QUOTE_CANCELLED");
       const { unit } = deps.deployment;
       if (position) {
+        // A seller needs no role, so a maker can ask to sell; BlinkMarkets refuses it as its own buyer.
+        if (maker === rfq.taker) throw refuse(400, "INVALID_QUOTE_TERMS", { reason: "OWN_REQUEST" });
         if (position.held < BigInt(quote.quantity))
           throw refuse(409, "RFQ_CLOSED", { reason: "NOT_ENOUGH_SHARES", held: position.held.toString() });
         const { proceeds, costMoved } = saleTermsOf(position, quote, unit);

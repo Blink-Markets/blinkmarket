@@ -148,7 +148,7 @@ export const QuoteFields = z.strictObject({
   epoch: Uint256,
   action: z.enum(["0", "1"]).optional(),
   minCost: Uint256.optional(),
-});
+}).refine((q) => q.action !== "1" || q.minCost !== undefined, { message: "a bid needs a minCost", path: ["minCost"] });
 export type QuoteFields = z.infer<typeof QuoteFields>;
 export const SignedQuote = z.strictObject({
   quote: QuoteFields,
@@ -470,7 +470,7 @@ const contracts = [
       idempotencyKey: false,
       bodyLimit: RFQ_BODY_MAX_BYTES,
       description:
-        "Needs the rfq:write scope and the role that fills quotes (TAKER on p2-alpha-1, else TRADER) in the indexed current generation; refused with 503 INDEX_STALE while the index lags. The market must be OPEN before its close time (409 MARKET_NOT_TRADABLE) and 1 <= quantity <= maxFillShares. With `action` SELL the caller sells shares it holds: it needs no role, it must hold the quantity on that side, and maxFillShares does not apply; p2-alpha-1 refuses it (reason SALE_UNSUPPORTED). An RFQ stays open 30 seconds; a taker may hold 5 open RFQs. Not idempotent: each call creates an RFQ. The platform only relays: it never prices, signs or fills.",
+        "Needs the rfq:write scope and the role that fills quotes (TAKER on p2-alpha-1, else TRADER) in the indexed current generation; refused with 503 INDEX_STALE while the index lags. The market must be OPEN before its close time (409 MARKET_NOT_TRADABLE) and 1 <= quantity <= maxFillShares. With `action` SELL the caller sells shares it holds: it needs no role, it must hold the quantity on that side, and maxFillShares does not apply; p2-alpha-1 refuses the field (reason ACTION_UNSUPPORTED). An RFQ stays open 30 seconds; a taker may hold 5 open RFQs. Not idempotent: each call creates an RFQ. The platform only relays: it never prices, signs or fills.",
     },
   ),
   operation("GET", "/v1/rfqs", z.strictObject({ items: z.array(RfqView), next: z.string().nullable() }), {
@@ -490,7 +490,7 @@ const contracts = [
       idempotencyKey: false,
       bodyLimit: RFQ_BODY_MAX_BYTES,
       description:
-        "Needs the rfq:write scope and the MAKER role. The quote must equal the RFQ's taker, market, side, quantity and action, name the caller as maker, be signed by the maker (EOA, or ERC-1271 for a contract wallet; ERC-6492 wrappers are refused), live at most 60 seconds, expire after now and no later than the market close, carry the maker's current epoch, have an unused digest and be covered by the maker's free balance (the whole price for a sale). The minCost of a sale must not be above the cost it moves (reason MIN_COST). One quote per maker per RFQ, 20 per RFQ. The fields and signature bytes are stored and returned unchanged. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused quote is never stored.",
+        "Needs the rfq:write scope and the MAKER role. The quote must equal the RFQ's taker, market, side, quantity and action, name the caller as maker, be signed by the maker (EOA, or ERC-1271 for a contract wallet; ERC-6492 wrappers are refused), live at most 60 seconds, expire after now and no later than the market close, carry the maker's current epoch, have an unused digest and be covered by the maker's free balance (the whole price for a sale). A sale quote must name its minCost, which must not be above the cost it moves (reason MIN_COST). One quote per maker per RFQ, 20 per RFQ. The fields and signature bytes are stored and returned unchanged. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused quote is never stored.",
     },
   ),
   operation(

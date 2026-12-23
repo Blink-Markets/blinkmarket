@@ -100,7 +100,9 @@ export type VerifiedQuote = {
   maxCost: bigint;
 };
 /** To check a bid for shares the taker holds. */
-export type SaleVerificationContext = Omit<QuoteVerificationContext, "rfq"> & {
+export type SaleVerificationContext = Omit<QuoteVerificationContext, "rfq" | "minTakerFee"> & {
+  /** Params.minTakerFee, which every generation with sales has. Without it `received` would be too high, so it is required. */
+  minTakerFee: bigint;
   rfq: Omit<QuoteVerificationContext["rfq"], "action"> & { action: "SELL" };
   /**
    * What the seller holds on that side, and the cost of its open shares without its claims: on chain `positionCost` less the
@@ -197,7 +199,12 @@ export async function verifySignedQuote(
     throw new QuoteVerificationError(code);
   };
   const { deployment, market, rfq } = ctx;
-  const selling = ctx.rfq.action === "SELL" ? (ctx as SaleVerificationContext).position : undefined;
+  const sellerCtx = ctx.rfq.action === "SELL" ? (ctx as SaleVerificationContext) : undefined;
+  // The types say all this. A JavaScript caller that leaves a part out must not have something else checked.
+  if (!sellerCtx && ctx.rfq.action !== undefined && ctx.rfq.action !== "OPEN") throw new TypeError("rfq.action is OPEN or SELL");
+  if (sellerCtx && sellerCtx.position === undefined) throw new TypeError("a sale needs the seller's position");
+  if (sellerCtx && sellerCtx.minTakerFee === undefined) throw new TypeError("a sale needs Params.minTakerFee");
+  const selling = sellerCtx?.position;
   if (deployment.chainId !== CHAIN_ID) return fail("DEPLOYMENT_MISMATCH");
   if (ctx.maker !== undefined && lower(quote.maker) !== lower(ctx.maker))
     return fail("MAKER_MISMATCH");
@@ -249,7 +256,7 @@ export async function verifySignedQuote(
   if (!valid) return fail("SIGNATURE_INVALID");
 
   if (sale) {
-    const floor = ctx.minTakerFee ?? 0n;
+    const floor = sellerCtx!.minTakerFee;
     const fee = floor < sale.proceeds ? floor : sale.proceeds;
     return { digest: hashTypedData(typed), ...sale, fee, received: sale.proceeds - fee };
   }
