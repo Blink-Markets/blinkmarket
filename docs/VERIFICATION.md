@@ -107,11 +107,14 @@ are how-to guides: they are fixed in
 the pull request that finds them wrong.
 
 - A change to a check goes in its own pull request, apart from any code the check judges.
-- Two edits under those paths are not such a change, and ride with the change that causes them:
+- Three edits under those paths are not such a change, and ride with the change that causes them:
   taking an entry out of an allowlist, or lowering its count, when the change removes what the
-  entry listed; and following a rename, of a file or of a test, in an allowlist, a trigger or
-  CODEOWNERS. CODEOWNERS still asks the owner to approve that pull request. Adding an entry,
-  raising a count or widening what a rule lets pass is a change to a check.
+  entry listed; following a rename, of a file or of a test, in an allowlist, a trigger or
+  CODEOWNERS; and, when a change moves the `@playwright/test` version, moving the image tag of the
+  `browsers` job in `.github/workflows/ci.yml` to it in the same pull request
+  (`tests/ci-workflow.test.ts` ties the two). CODEOWNERS still asks the owner to approve that pull
+  request. Adding an entry, raising a count or widening what a rule lets pass is a change to a
+  check.
 - That pull request shows the check failing on a deliberate violation. An agent gets it reviewed
   and `ci-ok` green, then stops and hands it to the code owner, who merges it. When the owner is
   also the author, GitHub cannot take their approval, so they merge with the admin bypass after
