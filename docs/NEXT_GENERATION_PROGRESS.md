@@ -328,12 +328,13 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 **Scope.** T-2, T-13b, T-29, T-50, T-52 and T-53 under early exit (O-58). The criteria were registered in their own commit, and the user approved them on 2026-12-23 before any strategy ran.
 
 **Results** ([details](superpowers/specs/2026-12-23-q13-early-exit-results/README.md)).
-- T-2, T-50, T-52 and T-53 meet their rules, and every prediction worked out by hand holds. T-29 meets the rule for early exit, and its row still fails as before.
-- T-13b: INVALID cancels the losses of a sponsor's trades and leaves its realised gains. The registered rule allows only the sum of both, which 4,048 of 52,373 orders pass. Keeping the losing shares gives the same, so early exit does not create it.
+- T-2, T-50, T-52 and T-53 meet their rules, and every prediction worked out by hand holds. T-2 does so with a losing round trip counted as 0; the registered formula, word for word, gives too deep a number in 36 cells and none in 72. T-29 meets the rule for early exit, and its row still fails as before.
+- T-13b: INVALID cancels the losses of a sponsor's trades and leaves its realised gains. The registered rule allows only the sum of both, which 4,048 of 52,373 orders pass. Without a sale the trades pay nothing on INVALID, so early exit is what lets a gain be kept; the refund of the losses is the older rule O-47.
+- T-52: the shortfall limit of 0.20 bounds the loss of the maker's pair and not the other party's gain. That party gains above a chance of INVALID that is 3.06% at the lowest.
 - The safe depth of a maker that follows a baseline falls from 14.4 to 9.4 shares in the worked example. The depth rule of the bounty stage has to use the new number.
 
 **Room left.** `BlinkMarkets` is 22,193 bytes, with 2,383 left. `BlinkResolution` is 23,914 bytes, with 662 left.
 
-**Verification.** `tests/q13-early-exit.test.ts` pins the hash of the criteria and repeats all but the two long sweeps.
+**Verification.** `tests/q13-early-exit.test.ts` pins the hash of the criteria and repeats every run but the full sweep of T-2, of which it repeats one window.
 
-**Review.** Pending.
+**Review.** Round 1, by an agent that did not write the change, asked for changes: one High (the break-even chance of T-52 was given as 1 in 6, from the maker's shortfall instead of the party's gain) and three Medium (the reading of the T-2 formula was not disclosed, the text on T-13b left out that early exit is the source of the kept gain, and the tests did not protect the results of T-2 and T-13b). All are fixed here, with three Lows. Round 2 is pending.

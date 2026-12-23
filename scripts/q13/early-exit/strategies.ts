@@ -81,17 +81,23 @@ export function dragCell(firstAllowance: string, dragWindow: number, dragPoints:
   };
 }
 
-export function t2WithExit() {
+/** The registered sweep. The arguments cut it down for a test. */
+export function t2WithExit(allowances: readonly string[] = ["1000", "40000"], windows: readonly number[] = range(1, 18, 1)) {
   const legs: DragLeg[] = ["held", "roundTrip", "both"];
   const atSafe: Rational[] = [];
   const atOldSafe: Rational[] = [];
   let worst = "";
-  let cells = 0;
-  for (const firstAllowance of ["1000", "40000"])
-    for (let window = 1; window <= 18; window++)
+  let [cells, roundTripLoses, literalAbove, literalUndefined] = [0, 0, 0, 0];
+  for (const firstAllowance of allowances)
+    for (const window of windows)
       for (const points of range(4, 40, 1)) {
         const cell = dragCell(firstAllowance, window, String(points));
         cells++;
+        // `newSafeDepth` counts a round trip that loses as 0. The registered formula adds it as it is: here is what that gives.
+        if (cell.roundTripGain.lt(Rational.ZERO)) roundTripLoses++;
+        const sum = cell.heldGain.add(cell.roundTripGain);
+        if (!Rational.ZERO.lt(sum)) literalUndefined++;
+        else if (TOLERANCE.lt(cell.profit("held", cell.certainCost.div(sum)))) literalAbove++;
         // The profit is linear in the depth, so its largest value is at one end of the range.
         const best = maxOf([Rational.of(1n), cell.newSafeDepth].flatMap((shares) => legs.map((leg) => cell.profit(leg, shares))));
         if (atSafe.every((p) => p.lt(best))) worst = `B1=${firstAllowance}/w=${window}/d=${points}`;
@@ -106,6 +112,7 @@ export function t2WithExit() {
     maxProfitAtOrBelowNewSafeDepth: exactText(maxAtSafe),
     worstCell: worst,
     pass: maxAtSafe.lte(TOLERANCE),
+    literalFormula: { roundTripLoses, cellsAboveTolerance: literalAbove, cellsWithoutDepth: literalUndefined },
     maxProfitAtOldSafeDepth: exactText(maxOf(atOldSafe)),
     cellsProfitableAtOldSafeDepth: atOldSafe.filter((p) => TOLERANCE.lt(p)).length,
     example: {
@@ -151,12 +158,14 @@ export function forcedInvalid(steps: readonly Step[]): { net: bigint; gains: big
 export function t13bWithExit() {
   const escrow = rerunT13b();
   const prices = range(5, 95, 5);
-  const measured = { cells: 0, above: 0, aboveNet: 0, worstAboveNet: 0n };
+  const measured = { cells: 0, above: 0, aboveNet: 0, worstAboveNet: 0n, purchasesOnly: 0n, otherThanGains: 0 };
   const measure = (steps: readonly Step[]) => {
     const r = forcedInvalid(steps);
     if (r === null) return;
     measured.cells++;
     if (r.net > r.gains) measured.above++;
+    if (r.net !== r.gains) measured.otherThanGains++;
+    if (steps.every((s) => s.kind === "buy") && r.net > measured.purchasesOnly) measured.purchasesOnly = r.net;
     const allowed = r.realised > 0n ? r.realised : 0n;
     if (r.net > allowed) {
       measured.aboveNet++;
@@ -195,6 +204,9 @@ export function t13bWithExit() {
     aboveNetOfLosses: measured.aboveNet,
     /** For purchases of two shares each. */
     worstAboveNetOfLosses: exactText(measured.worstAboveNet),
+    /** The most that purchases alone pay on INVALID, and the orders whose payout is not the sum of their gains. */
+    mostWithoutASale: exactText(measured.purchasesOnly),
+    otherThanTheGains: measured.otherThanGains,
   };
 }
 
@@ -249,18 +261,42 @@ export function t50WithExit() {
 
 // ------------------------------------------------------------------------------------------------ T-52
 
+/**
+ * The party mints a share with its alias at `minted` and sells the YES half to a maker that holds NO of cost `own` and gives YES
+ * `probability`, all in cents. Its net result by outcome, on the position model, or null when the maker does not bid.
+ */
+export function skewedParty(minted: number, own: number, probability: number) {
+  const m = market(["party", "maker"]);
+  m.open({ maker: "maker", taker: "third", side: "YES", quantity: 1n, priceBps: bps(100 - own) });
+  const worth = (outcome: "YES" | "NO" | "INVALID") => m.wallet("party") + m.makerFree("party") + m.wallet("alias") + owed(m, "party", outcome) + owed(m, "alias", outcome);
+  const start = worth("INVALID");
+  m.open({ maker: "party", taker: "alias", side: "YES", quantity: 1n, priceBps: bps(minted) });
+  const [seller, maker] = [m.position("alias"), m.position("maker")];
+  const bid = bidFor({ quantity: "1", worthBps: probability * 100, unit: ONE, seller: { held: seller.yes, cost: seller.cost }, own: { held: maker.no, cost: maker.cost } });
+  if (typeof bid === "string") return null;
+  m.sell({ maker: "maker", seller: "alias", side: "YES", quantity: 1n, priceBps: BigInt(bid.priceBps), minCost: bid.minCost });
+  return { yes: worth("YES") - start, no: worth("NO") - start, invalid: worth("INVALID") - start };
+}
+
+/** What the party of `skewedParty` pays a share on average without INVALID, and gains on INVALID. */
+export function partyTerms(probability: number, priceBps: number, costMovedPerShare: bigint) {
+  const price = BigInt(priceBps) * (ONE / 10_000n);
+  return { pays: BigInt(probability) * HUNDREDTH - price, gains: price - costMovedPerShare };
+}
+
 export function t52() {
   // (1) The maker priced shares of cost `honest`; the party offers shares minted at `minted` against that signature.
   let [offers, slippedThrough, honestRefused] = [0, 0, 0];
   for (const minted of range(1, 99, 1))
     for (const honest of range(1, 99, 1))
       for (const price of [5, 25, 50, 75, 95]) {
+        for (const quantity of [1n, 10n]) {
         const moved = (cost: number) => (cost < price ? cost : price);
         const m = market(["party", "maker"]);
-        m.open({ maker: "party", taker: "alias", side: "YES", quantity: 1n, priceBps: bps(minted) });
+        m.open({ maker: "party", taker: "alias", side: "YES", quantity, priceBps: bps(minted) });
         let refused = false;
         try {
-          m.sell({ maker: "maker", seller: "alias", side: "YES", quantity: 1n, priceBps: bps(price), minCost: BigInt(moved(honest)) * HUNDREDTH });
+          m.sell({ maker: "maker", seller: "alias", side: "YES", quantity, priceBps: bps(price), minCost: quantity * BigInt(moved(honest)) * HUNDREDTH });
         } catch (error) {
           if (!(error instanceof PositionRevert) || error.error !== "CostTooLow") throw error;
           refused = true;
@@ -268,11 +304,15 @@ export function t52() {
         offers++;
         if (moved(honest) > moved(minted) && !refused) slippedThrough++;
         if (moved(honest) <= moved(minted) && refused) honestRefused++;
+        }
       }
 
   // (2) Every bid the reference maker signs, measured with the model's own shortfall.
   let [asked, bids, aboveLimit] = [0, 0, 0];
   let worst = { shortfall: 0n, margin: 0n };
+  // The chance of INVALID above which the party gains: what it pays, against that and its gain. It is lowest in `cheapest`.
+  let cheapest = { pays: 1n, gains: 0n, minted: 0, own: 0, probability: 0 };
+  let belowOneInSix = 0;
   for (const quantity of [1n, 10n])
     for (const minted of range(1, 99, 1))
       for (const own of range(1, 99, 1))
@@ -286,22 +326,26 @@ export function t52() {
           const buyer = { yes: 0n, no: quantity, cost: cost(own), refundOnly: 0n, deferred: 0n };
           const shortfall = saleShortfall(buyer, { side: "YES", quantity, priceBps, costMoved: bid.minCost }, ONE) / quantity;
           if (shortfall > 20n * HUNDREDTH) aboveLimit++;
+          const { pays, gains } = partyTerms(probability, bid.priceBps, bid.minCost / quantity);
+          if (gains > 5n * pays) belowOneInSix++;
+          if (pays * cheapest.gains < cheapest.pays * gains) cheapest = { pays, gains, minted, own, probability };
           if (shortfall > worst.shortfall) worst = { shortfall, margin: BigInt(probability) * HUNDREDTH - priceBps * (ONE / 10_000n) };
         }
 
   // (3) and (4): the party mints with its alias, sells the YES half, and keeps the NO half.
   let [resold, betterThanOrdinary] = [0, 0];
+  for (const quantity of [1n, 10n])
   for (const minted of range(1, 99, 1))
     for (const price of range(1, 99, 1)) {
       const m = market(["party", "maker"]);
       const start = m.wallet("party") + m.makerFree("party");
-      m.open({ maker: "party", taker: "alias", side: "YES", quantity: 1n, priceBps: bps(minted) });
-      m.sell({ maker: "maker", seller: "alias", side: "YES", quantity: 1n, priceBps: bps(price), minCost: 0n });
+      m.open({ maker: "party", taker: "alias", side: "YES", quantity, priceBps: bps(minted) });
+      m.sell({ maker: "maker", seller: "alias", side: "YES", quantity, priceBps: bps(price), minCost: 0n });
       const net = (outcome: "YES" | "NO") => m.wallet("party") + m.makerFree("party") + m.wallet("alias") + owed(m, "party", outcome) + owed(m, "alias", outcome) - start;
       // The ordinary position: NO bought at one less the price.
-      const paid = BigInt(100 - price) * HUNDREDTH;
+      const paid = quantity * BigInt(100 - price) * HUNDREDTH;
       resold++;
-      if (net("YES") > -paid || net("NO") > ONE - paid) betterThanOrdinary++;
+      if (net("YES") > -paid || net("NO") > quantity * ONE - paid) betterThanOrdinary++;
     }
   const m = market(["party", "maker"]);
   m.open({ maker: "party", taker: "alias", side: "YES", quantity: 1n, priceBps: bps(1) });
@@ -313,8 +357,11 @@ export function t52() {
     asked, bids, aboveLimit,
     worstShortfall: exactText(worst.shortfall),
     marginAtWorst: exactText(worst.margin),
-    /** The party pays the margin on YES and NO and takes the shortfall on INVALID: it gains above this chance of INVALID. */
-    breakEvenInvalid: ratioText(Rational.of(worst.margin, worst.margin + worst.shortfall), 4),
+    /** The party gains above this chance of INVALID. Its gain is the price less the cost that moves, which the shortfall does not bound. */
+    lowestBreakEvenInvalid: ratioText(Rational.of(cheapest.pays, cheapest.pays + cheapest.gains), 4),
+    lowestBreakEvenAt: { minted: cheapest.minted / 100, own: cheapest.own / 100, probability: cheapest.probability / 100 },
+    mostGainedThere: exactText(cheapest.gains),
+    bidsBelowOneInSix: belowOneInSix,
     resold, betterThanOrdinary,
     unprotectedLoss: exactText(unprotectedLoss),
     pass: slippedThrough === 0 && honestRefused === 0 && aboveLimit === 0 && betterThanOrdinary === 0 && unprotectedLoss === 49n * HUNDREDTH,

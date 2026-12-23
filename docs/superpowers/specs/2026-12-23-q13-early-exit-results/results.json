@@ -5,6 +5,11 @@
     "maxProfitAtOrBelowNewSafeDepth": "-0.000000000000000001",
     "worstCell": "B1=1000/w=1/d=6",
     "pass": true,
+    "literalFormula": {
+      "roundTripLoses": 108,
+      "cellsAboveTolerance": 36,
+      "cellsWithoutDepth": 72
+    },
     "maxProfitAtOldSafeDepth": "336.887768345237018952",
     "cellsProfitableAtOldSafeDepth": 1224,
     "example": {
@@ -25,7 +30,9 @@
     "sequences": 52373,
     "aboveGains": 0,
     "aboveNetOfLosses": 4048,
-    "worstAboveNetOfLosses": "1.6"
+    "worstAboveNetOfLosses": "1.6",
+    "mostWithoutASale": "0",
+    "otherThanTheGains": 0
   },
   "T-29": {
     "cells": 2584,
@@ -136,7 +143,7 @@
     }
   ],
   "T-52": {
-    "offers": 49005,
+    "offers": 98010,
     "slippedThrough": 0,
     "honestRefused": 0,
     "asked": 1881792,
@@ -144,8 +151,15 @@
     "aboveLimit": 0,
     "worstShortfall": "0.2",
     "marginAtWorst": "0.04",
-    "breakEvenInvalid": "0.1667",
-    "resold": 9801,
+    "lowestBreakEvenInvalid": "0.0306",
+    "lowestBreakEvenAt": {
+      "minted": 0.01,
+      "own": 0.99,
+      "probability": 0.99
+    },
+    "mostGainedThere": "0.95",
+    "bidsBelowOneInSix": 298236,
+    "resold": 19602,
     "betterThanOrdinary": 0,
     "unprotectedLoss": "0.49",
     "pass": true
