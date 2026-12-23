@@ -135,6 +135,11 @@ test("the changes job installs nothing", () => {
   );
 });
 
+test("the changes job checks out the full history, which the plan diffs against", () => {
+  const checkout = workflow.jobs.changes!.steps?.find((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.equal(checkout?.with?.["fetch-depth"], 0, "the plan diffs against the merge base with the default branch");
+});
+
 test("the check job runs the full pnpm check unless the plan says selected, then the selected tests", () => {
   const job = workflow.jobs.check!;
   const steps = job.steps ?? [];
