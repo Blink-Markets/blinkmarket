@@ -103,11 +103,20 @@ test("a fast-check property needs a fixed seed", async () => {
   const property = (params: string, before = "") => `import * as fc from "fast-check";\n${imports}${before}test("t", () => {\n  fc.assert(fc.property(fc.nat(), (n) => assert.ok(n >= 0))${params});\n});\n`;
   // fast-check is not installed here, so the type-aware rules are left out of the comparison.
   const seed = async (code: string) => (await rules(code)).filter((rule) => rule === "blink/seeded-property");
+  // A computed key may not be `seed`, and a spread alone brings none.
+  for (const code of [
+    property(', { [seed]: 1 }', 'const seed = "numRuns";\n'),
+    property(', { ["seed"]: 1 }'),
+    property(", { ...{ numRuns: 5 } }"),
+  ]) {
+    assert.deepEqual(await seed(code), ["blink/seeded-property"], code);
+  }
   for (const code of [property(""), property(", { numRuns: 5 }"), property(", { seed: Date.now() }"), property(", options", "const options = { numRuns: 5 };\n")]) {
     assert.deepEqual(await seed(code), ["blink/seeded-property"], code);
   }
   for (const code of [
     property(", { seed: 1 }"),
+    property(', { "seed": 1 }'),
     property(", { seed: SEED, numRuns: 5 }", "const SEED = 1;\n"),
     property(", settings(5)", "const settings = (numRuns: number) => ({ seed: 1, numRuns });\n"),
     property(", { ...settings, numRuns: 5 }", 'import { settings } from "./helpers/property.ts";\n'),

@@ -185,7 +185,9 @@ const seededProperty = {
           return node.properties.some((property) =>
             property.type === "SpreadElement"
               ? seeded(property.argument, depth + 1)
-              : property.key.name === "seed" && !/Math\.|Date|random|crypto/i.test(context.sourceCode.getText(property.value)),
+              : !property.computed &&
+                (property.key.name ?? property.key.value) === "seed" &&
+                !/Math\.|Date|random|crypto/i.test(context.sourceCode.getText(property.value)),
           );
         case "Identifier": {
           const { imported, value } = definitionOf(node);
