@@ -827,6 +827,23 @@ test("the suggestion service answers cleanly and writes nothing when it refuses"
   }
 });
 
+/**
+ * What the forecast service has stored: the fixture's row counts, and the idempotency records
+ * themselves, because the API may update those in place. Every column is compared, in primary key
+ * order: neither a replay nor a refusal may change any of them.
+ */
+const forecastRows = async (
+  f: Awaited<ReturnType<typeof forecastFixture>>,
+) => ({
+  ...(await f.stored()),
+  keys: (
+    await f.t.db.query<{ record: { key: string } }>(
+      `SELECT to_jsonb(r) AS record FROM operations.idempotency_records r
+        ORDER BY operator_id,endpoint_scope,key`,
+    )
+  ).rows.map((row) => row.record),
+});
+
 test("the forecast service answers cleanly and writes nothing when it refuses", async () => {
   const f = await forecastFixture();
   try {
@@ -886,13 +903,8 @@ test("the forecast service answers cleanly and writes nothing when it refuses", 
       }
     const authorization = credentials([a, b, c, wallet, outsider, readOnly]);
     const snapshot = async () => ({
-      ...(await f.stored()),
-      // An admitted answer's Idempotency-Key is kept here; a refused one must stay free.
-      keys: (
-        await f.t.db.query(
-          `SELECT count(*)::text AS n FROM operations.idempotency_records`,
-        )
-      ).rows[0],
+      // An admitted answer's Idempotency-Key is kept in these; a refused one must stay free.
+      ...(await forecastRows(f)),
       windows: (
         await f.t.db.query(
           `SELECT count(*)::text AS n, count(merkle_root)::text AS roots FROM forecasts.windows`,
@@ -1167,7 +1179,8 @@ test("repeating a forecast submission or its withdrawal changes nothing", async 
             authorization: "Bearer " + f.agents.a.apiKey,
             "idempotency-key": `${windows}-${key}`.slice(0, 128),
           };
-          const before = await f.stored();
+          const before = await forecastRows(f);
+          const rows = () => forecastRows(f);
           await repeatsItself(
             f.app,
             {
@@ -1180,9 +1193,16 @@ test("repeating a forecast submission or its withdrawal changes nothing", async 
               ),
             },
             201,
-            f.stored,
+            rows,
           );
-          assert.equal((await f.stored()).submissions, before.submissions + 1);
+          const submitted = await rows();
+          assert.equal(submitted.submissions, before.submissions + 1);
+          // One record is added for the key, and the earlier ones are as they were.
+          assert.equal(submitted.keys.length, before.keys.length + 1);
+          assert.deepStrictEqual(
+            submitted.keys.filter((r) => r.key !== headers["idempotency-key"]),
+            before.keys,
+          );
           const list = await f.get(
             `/v1/markets/1/forecasts?windowId=${window.id}`,
             f.agents.a,
@@ -1198,9 +1218,11 @@ test("repeating a forecast submission or its withdrawal changes nothing", async 
               headers,
             },
             200,
-            f.stored,
+            rows,
           );
-          assert.equal((await f.stored()).annotations, before.annotations + 1);
+          const withdrawn = await rows();
+          assert.equal(withdrawn.annotations, before.annotations + 1);
+          assert.deepStrictEqual(withdrawn.keys, submitted.keys);
         },
       ),
       settings(15),
