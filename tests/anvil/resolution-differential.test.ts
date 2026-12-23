@@ -20,8 +20,8 @@
 //   keeper reward            its escrow is the host's (creation is outside the model): the markets contract's balance. The
 //                            finalizing caller gets the creator's `keeperReward` and no tip from the bonds, which the
 //                            balance comparison checks to the micro.
-//   challenge window         no bond poster has credit, so the window is `resultChallengeWindow` of the market's class and
-//                            `registry.bondFor` takes no discount.
+//   challenge window         no poster has proposer or challenger credit when it posts, so the window is
+//                            `resultChallengeWindow` of the market's class and `registry.bondFor` takes no discount.
 //   pending unstake          no juror asks to unstake.
 //   bounty stake (rule 12)   these contracts have no bounty, so no account has one.
 //   credit and phase-in      (the model's host and stakes) some scenarios switch the credit thresholds on, by writing the
@@ -974,8 +974,9 @@ class Scenario {
 
   /**
    * The model rounds the juror cut of a lost bond down, as `_settleBonds` does. Every bond in this test (no poster has
-   * credit, so no discount) is a multiple of 50,000 micros (500 bps of whole bUSD), doubled by an appeal, so its cut
-   * divides evenly too and the direction cannot be observed here either: this pins that the cut divides evenly.
+   * proposer or challenger credit when it posts, so no discount) is a multiple of 50,000 micros (500 bps of whole bUSD),
+   * doubled by an appeal, so its cut divides evenly too and the direction cannot be observed here either: this pins that
+   * the cut divides evenly.
    */
   private sameCutRounding(bond: bigint): void {
     assert.equal((bond * chain.model.jurorBondCutBps) % BPS, 0n, "a bond's juror cut divides evenly");
