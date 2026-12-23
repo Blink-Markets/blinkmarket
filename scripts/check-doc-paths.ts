@@ -24,12 +24,13 @@ export function gitIgnored(paths: readonly string[], cwd = "."): Set<string> {
   if (asked.length === 0) return new Set();
   try {
     // Only the repository's own ignore rules: a machine's global excludes must not change a result.
-    const out = execFileSync("git", ["-c", "core.excludesFile=/dev/null", "check-ignore", "--no-index", "--stdin"], {
+    const out = execFileSync("git", ["-c", "core.excludesFile=/dev/null", "check-ignore", "--verbose", "--no-index", "--stdin"], {
       cwd,
       input: asked.join("\n"),
       encoding: "utf8",
     });
-    return new Set(out.split("\n").filter(Boolean));
+    // `source:line:pattern<tab>path`. A checkout's .git/info/exclude is local too, and `!` keeps a file.
+    return new Set(out.split("\n").flatMap((line) => /^[^\t]*\.gitignore:\d+:(?!!)[^\t]*\t(.+)$/.exec(line)?.[1] ?? []));
   } catch (error) {
     if ((error as { status?: number }).status === 1) return new Set(); // nothing is ignored
     throw error;
