@@ -360,6 +360,19 @@ function testBody(context, node) {
   return isTestCall(context, node) ? node.arguments.findLast(isFunction)?.body : undefined;
 }
 
+/** The body of the function a test call is handed by name, when the name can only stand for that one. */
+function namedBody(context, node) {
+  const last = node.arguments.at(-1);
+  if (last?.type !== "Identifier" || !isTestCall(context, node)) return undefined;
+  const variable = variableOf(context, last);
+  if (variable?.defs.length !== 1) return undefined;
+  const [def] = variable.defs;
+  const writes = variable.references.filter((reference) => reference.isWrite()).length;
+  if (def.type === "FunctionName") return writes === 0 ? def.node.body : undefined;
+  const value = def.type === "Variable" && def.node.id === def.name ? unwrapped(def.node.init) : undefined;
+  return isFunction(value) && writes === 1 ? value.body : undefined;
+}
+
 /**
  * The value of an expression that is the same on every run, as `{ value }`; undefined when it is
  * not known.
@@ -454,7 +467,7 @@ const noEmptyTest = {
   create(context) {
     return {
       CallExpression(node) {
-        const body = testBody(context, node);
+        const body = testBody(context, node) ?? namedBody(context, node);
         if (body ? isEmptyBody(context, body) : hasNoBody(context, node)) context.report({ node, messageId: "empty" });
       },
     };

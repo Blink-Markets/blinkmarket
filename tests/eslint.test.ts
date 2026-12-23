@@ -229,6 +229,25 @@ test("a test that checks nothing is reported however it is written", async () =>
     const found = (await rules(`${imports}${body}\n`)).filter((rule) => rule === "blink/no-empty-test");
     assert.deepEqual(found, ["blink/no-empty-test"], body);
   }
+  // An empty body passed by name is as empty as one written in the call.
+  for (const body of [
+    'const body = () => {};\ntest("t", body);',
+    'function body() {}\ntest("t", body);',
+    'test("t", { timeout: 1 }, body);\nasync function body() { return; }',
+    'const body = async () => undefined;\ntest("t", body);',
+  ]) {
+    const found = (await rules(`${imports}${body}\n`)).filter((rule) => rule === "blink/no-empty-test");
+    assert.deepEqual(found, ["blink/no-empty-test"], body);
+  }
+  // Not when the name may stand for another body by then.
+  for (const body of [
+    'let body = () => {};\nbody = () => assert.ok(Math.PI);\ntest("t", body);',
+    'function body() {}\nbody = () => assert.ok(Math.PI);\ntest("t", body);',
+    'const run = (body = () => {}) => test("t", body);\nassert.ok(run);',
+  ]) {
+    const found = (await rules(`${imports}${body}\n`)).filter((rule) => rule === "blink/no-empty-test");
+    assert.deepEqual(found, [], body);
+  }
   // A subtest is a `test` of the context a test body is given, under whatever name.
   for (const body of [
     'test("t", async (t) => { await t.test("sub", (inner) => inner.test("deeper")); });',
