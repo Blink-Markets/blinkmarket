@@ -8,6 +8,8 @@ This slice adds a **read-only, illustrated showcase site** in `apps/web` (Next.j
 
 Updated 2026-12-12: "no live API calls" describes this slice as first built. Since then a browser reader of the public API has been added to `apps/web` (still no wallet, no key and no trading), under the [live-freshness plan](superpowers/plans/2026-12-08-direction-1-live-freshness.md); the [progress record](D1_EVENT_DRIVEN_PROGRESS.md) says which of its pages have landed. The sentences below stay as the record of the first slice.
 
+Updated 2026-12-22: the sample markets described below are gone from the site ([Sample markets removed](#sample-markets-removed-2026-12-22)).
+
 Design references: [spec](superpowers/specs/2026-10-08-web-showcase-design.md), [plan](superpowers/plans/2026-10-08-web-showcase.md), [approved mockup](superpowers/specs/assets/2026-10-08-web-showcase-mockup.html).
 
 ## Scope
@@ -191,3 +193,31 @@ The whole site was read against the review of 2026-11-17 (`docs/superpowers/spec
 - **Deployment status.** The pages record generation `p2-alpha-1` on Base Sepolia ([deployment page](../apps/web/content/docs/deployment.md)).
 - **Video.** Not changed. It shows no URL, its copy ("Scroll through the future", "Free to read") already matches the encyclopedia framing, and its example question is a computable one.
 - **Verification.** `pnpm check` passed (669 tests, 0 failures, dependency boundaries passed). `pnpm build:pages` and `check-pages-export` passed (24 key files, 81 internal URLs). `tests/browser/home.spec.ts` passed on Chromium only (12 of 12, desktop and mobile), run locally against the static export; Firefox and WebKit run in CI. The advantages section was screenshot and looked at at 1440, 900 and 390 px.
+
+## Sample markets removed (2026-12-22)
+
+The testnet has markets of its own (21 on the public API on this date, 3 of them open), so the site no longer shows invented ones.
+
+- **Pages.** The home page loses its "Fictional market examples" section, and its first button reads "Browse markets". `/markets` is the testnet markets list alone. The six `/markets/sample-0N/` pages are gone and return the site's 404 page; the sitemap no longer lists them.
+- **Code.** `content/sample-markets.ts`, `content/sample-freshness.ts`, `components/MarketLedger.tsx` and `app/markets/[id]` are deleted. The chart, the change list and the freshness line lose what only a sample could fill: the `sample` wording, the last-fill series, and a change's summary, forecaster moves and snapshot hash. The API returns none of these, so a live market page reads as before.
+- **Tests.** `tests/web-market-view.test.ts` replaces `tests/web-sample-markets.test.ts`: it keeps the checks of the shared components, on windows shaped as the reader's mapper makes them, and fails when a page, component or content file names a sample market. `tests/browser/market-detail.spec.ts` now covers the chart, its tooltip and table, the change list and the layout on `/markets/live/` against a stubbed API.
+- **Verification.** The new tests failed before the change (10 failures) and pass after it. `pnpm check:changed`, `pnpm build:pages` and `check-pages-export` (30 key files, 63 internal URLs) passed. Against the static export, the whole browser suite passed on Chromium (114) and the home, routes and market specs on Firefox (87, and one timeout that passed when run again). WebKit was not run locally; CI runs it.
+- **Limits.** With no JavaScript, or when the API cannot be reached, `/markets` shows a message and no market.
+
+## Testnet markets on the home page (2026-12-23)
+
+The home page lists testnet markets where its sample markets used to be, at the owner's request.
+
+- **Page.** Between "Why Blink" and "The loop", a "Testnet markets" section shows the three newest markets with the rows of `/markets`, and links to the whole list.
+- **Code.** `components/markets/LiveMarkets.tsx` takes `newest`, the number of rows to show, and asks for the freshness of the open markets among those rows only. The page gives the heading. The list now loads when it comes within 400 px of the screen, on both pages, so a visitor who does not scroll that far makes no API request and downloads no reader.
+- **Tests.** `tests/browser/home.spec.ts` covers the three rows and their links, that nothing is read before the section comes near, the two requests, and the section when the API fails. The browser specs that scroll the home page stub the API.
+- **Verification.** The new node tests failed before the change and pass after it. The check that nothing is read early was seen failing with an observer that reports every element as on screen. Against the static export, the home, routes, reveal, footer, live-market and market-detail specs passed on Chromium and Firefox; WebKit was not run locally; CI runs it.
+- **Limits.** The list route returns the oldest markets first, 100 to a page, and the site reads one page. With more than 100 markets the section shows the newest of the first 100, and says so. Issue #161 tracks a newest-first order. A market that is not open shows no consensus and no freshness, as on `/markets`.
+
+## The outcome of a finished market in the list (2026-12-23)
+
+Every market on the testnet had finished, so the list showed "Final" and two empty columns for each of them. The State column now names the outcome.
+
+- **Page.** On the home page and `/markets`, a finished market shows "Final · YES", "Final · NO" or "Final · INVALID". The market page already did. A market the API gives no outcome for still shows its state alone.
+- **Code.** `stateLabel` in `lib/api/to-view.ts` gives the words to the list and to the market page. The State column is wider and the Mode column narrower by the same amount, so the longest outcome stays on one line.
+- **Tests.** A node test covers the three outcomes, a missing outcome and a state that is not final. Browser specs cover the home page, the market page and the one-line State column; the last one failed at the old width.

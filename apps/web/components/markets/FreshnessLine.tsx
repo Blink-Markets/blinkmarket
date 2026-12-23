@@ -18,24 +18,20 @@ type Props = {
   lastWindow: string;
   /** Sources the latest window's answers reported as changed. */
   changedSources: number;
-  /** True when the values are sample data. */
-  sample?: boolean;
 };
 
 // Window times and the level come from the platform's clock; "new analysis" and "changed" are what the
 // forecasters reported, and the line says so.
-export function FreshnessLine({ freshness, open, lastWindow, changedSources, sample = false }: Props) {
-  const notice = sample ? <span className={styles.sample}>Sample data</span> : null;
+export function FreshnessLine({ freshness, open, lastWindow, changedSources }: Props) {
   if (!open || freshness === null) {
     return (
       <p className={styles.line} data-testid="freshness-line">
         <span>Forecasting ended at close; last window {lastWindow}</span>
-        {notice}
       </p>
     );
   }
   const latest = freshness.latestWindow;
-  // Answers the reader could not read a note from: always 0 for a sample.
+  // Answers the reader could not read a note from.
   const unreadable = latest.noNote + latest.unfetched;
   return (
     <p className={styles.line} data-testid="freshness-line">
@@ -45,7 +41,6 @@ export function FreshnessLine({ freshness, open, lastWindow, changedSources, sam
       <span>{latest.analysed} of {latest.answers} {latest.answers === 1 ? "answer" : "answers"} reported a new analysis</span>
       {unreadable > 0 && <span>{count(unreadable, "answer", "answers")} without a readable note</span>}
       <span>{count(changedSources, "source", "sources")} changed (reported)</span>
-      {notice}
     </p>
   );
 }

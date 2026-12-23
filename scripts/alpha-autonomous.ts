@@ -16,6 +16,7 @@ import { rebuildChainProjection } from "../packages/application/src/chain-indexe
 import { postgresProtocolIndexStore } from "../packages/adapters/src/protocol-index-store.ts";
 import { protocolAbi } from "./local-alpha.ts";
 import { ALPHA_FORECAST_SCHEDULE, startAlphaPlatform } from "./alpha/platform.ts";
+import { expectedRedeemPayout } from "./alpha/expected-payout.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, "tmp/alpha-autonomous");
@@ -236,6 +237,7 @@ async function main() {
     const redeem = async (key: typeof scenarios[number]) => {
       const fills = await event("markets", "QuoteFilled", { marketId: BigInt(ids[key]!) });
       const outcome = (await api.getMarket({ marketId: ids[key]! })).market.finalOutcome;
+      assert.ok(outcome, `${key} has no final outcome to redeem`);
       const makers = actors.filter((actor) => actor.roles.includes("maker") && fills.some((fill) => fill.args.maker.toLowerCase() === actor.account.address.toLowerCase()));
       for (const trader of [...traders, ...makers]) {
         const redeemed = await waitFor(`${key} redemption ${trader.name}`, deadlineFor(key), async () => {
@@ -248,7 +250,8 @@ async function main() {
         assert.deepEqual(chainPosition, [0n, 0n], `${trader.name} position remains after redeem`);
         const receipt = (await event("markets", "PositionRedeemed", { marketId: BigInt(ids[key]!), account: trader.account.address }))[0]!;
         const yes = BigInt(receipt.args.yes), no = BigInt(receipt.args.no);
-        assert.equal(payout, outcome === "YES" ? yes * 1_000_000n : outcome === "NO" ? no * 1_000_000n : (yes + no) * 500_000n);
+        // The contracts refund an INVALID market at cost, so the expectation comes from the fills, not from the API row.
+        assert.equal(payout, expectedRedeemPayout({ outcome, account: trader.account.address, yes, no, fills: fills.map((fill) => ({ taker: fill.args.taker, maker: fill.args.maker, takerCost: BigInt(fill.args.takerCost), makerCost: BigInt(fill.args.makerCost) })) }));
       }
       for (const maker of actors.filter((actor) => actor.roles.includes("maker"))) {
         const position = await platform!.anvil.publicClient.readContract({ address: deployment.generation.markets as Address, abi: agentAbi.markets, functionName: "getPosition", args: [BigInt(ids[key]!), maker.account.address] });
