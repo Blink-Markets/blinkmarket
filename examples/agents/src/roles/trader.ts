@@ -113,12 +113,23 @@ async function viewOf(ctx: AgentContext, marketId: string, specHash: string, spe
   return ctx.model.probabilityBps({ marketId: BigInt(marketId), specHash: specHash as Hex, spec });
 }
 
+/** When a saved note was made, or null for one that cannot be read: a damaged record must not stop the trader. */
+function checkedAtOf(noteBytes: string): number | null {
+  try {
+    const at = (JSON.parse(noteBytes) as { checkedAt?: unknown } | null)?.checkedAt;
+    return typeof at === "number" ? at : null;
+  } catch {
+    return null;
+  }
+}
+
 function forecastOf(ctx: AgentContext, marketId: string): number | null {
   const record = ctx.state.data.watch?.[marketId];
   if (!record) return null;
-  const waiting = [record.intent, ...Object.values(record.kept ?? {})].flatMap((intent) =>
-    intent ? [{ at: (JSON.parse(intent.noteBytes) as { checkedAt: number }).checkedAt, probabilityBps: intent.probabilityBps }] : [],
-  );
+  const waiting = [record.intent, ...Object.values(record.kept ?? {})].flatMap((intent) => {
+    const at = intent ? checkedAtOf(intent.noteBytes) : null;
+    return intent && at !== null ? [{ at, probabilityBps: intent.probabilityBps }] : [];
+  });
   const submitted = record.prior ? [{ at: record.prior.answeredAt, probabilityBps: record.prior.probabilityBps }] : [];
   const newest = [...submitted, ...waiting].reduce<{ at: number; probabilityBps: number } | null>((a, b) => (a && a.at >= b.at ? a : b), null);
   return newest && Date.now() / 1000 - newest.at <= FORECAST_MAX_AGE_SECONDS ? newest.probabilityBps : null;
@@ -559,6 +570,8 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     } catch (error) {
       // The role may not be indexed yet: the next tick tries again.
       if (isRefusal(error, "ROLE_REQUIRED")) return;
+      // Its requests to sell share the limit with this one: a later tick has room again.
+      if (canSell(ctx) && isRefusal(error, "RFQ_LIMIT_REACHED")) return;
       throw error;
     }
     // A price can come back: later contracts let the trader enter again, so there it looks again after a while.
