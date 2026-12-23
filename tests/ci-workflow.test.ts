@@ -413,12 +413,19 @@ test("changes counts a deletion outside the ignored paths and every non-pull-req
 // The job runs the plan script of the pull request itself. A change to the plan is judged without
 // it, so a broken or too narrow new plan cannot skip the checks that would show it.
 test("a pull request that changes the plan is not judged by it: no output, so everything runs", () => {
-  for (const path of ["scripts/ci-plan.mjs", "scripts/verify-plan-areas.mjs"]) {
-    const skipsAll = 'require("node:fs");\nprocess.exit(0);\n';
-    const run = classifyResult("pull_request", { [path]: skipsAll, "AGENTS.md": "x\n" });
+  // Each is a plan that works and skips the check job, so only the guard keeps it from deciding.
+  const skipsCheck: Record<string, string> = {
+    "scripts/ci-plan.mjs":
+      'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.GITHUB_OUTPUT, "check=false\\n");\n',
+    "scripts/verify-plan-areas.mjs":
+      "export const areas = [];\n" +
+      "export const planFor = () => ({ skipCheck: true, full: false, unknown: [], areas: [] });\n",
+  };
+  for (const [path, plan] of Object.entries(skipsCheck)) {
+    const run = classifyResult("pull_request", { [path]: plan, "AGENTS.md": "x\n" });
     assert.equal(run.status, 0, `${path}: ${run.stderr}`);
     assert.equal(run.output, "", path);
-    assert.match(run.stdout, /every job runs in full/, path);
+    assert.match(run.stdout, /^The plan changed, or the diff cannot be read, so every job runs in full\.$/m, path);
   }
 });
 
