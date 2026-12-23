@@ -34,8 +34,11 @@ pnpm exec playwright screenshot --viewport-size=1440,900 --wait-for-timeout=3000
 - The market pages read an API from the browser, and a local run has none that allows its
   origin, so they show "The API could not be reached" (`pnpm alpha:serve` sends no CORS headers
   and creates no market). Verify them with the Playwright specs that stub the API
-  (`tests/browser/live-market.spec.ts`, `market-detail.spec.ts`, fixtures in `live-fixtures.ts`):
-  `pnpm test:browsers`, and read the screenshots it keeps for a failure.
+  (`tests/browser/live-market.spec.ts`, `market-detail.spec.ts`, fixtures in `live-fixtures.ts`).
+  A passing run keeps no screenshot, so to look at the page add a temporary
+  `await page.screenshot({ path: "<file>.png", fullPage: true });` to the test that opens it,
+  run that test alone (about 20 seconds), and remove the line before the commit:
+  `pnpm exec playwright test -c tests/browser/playwright.config.ts market-detail.spec.ts --project=chromium-desktop -g "<test title>"`
 - Then the suites: `pnpm test:browsers` (builds first; all three engines), and
   `pnpm build:pages && node scripts/check-pages-export.mjs` for the static export.
 - A change to how a page is produced also changes its siblings: the raw markdown under

@@ -76,6 +76,7 @@ the pull request that finds them wrong.
 - A review uses the review guide and the reliability list of the base branch, not the copies in
   the pull request. When a pull request changes `scripts/reliability-checks.mjs` or
   `scripts/review-checks.mjs`, run the base branch's command on it: from a checkout of the base,
+  after `pnpm install --frozen-lockfile` there,
   `node scripts/review-checks.mjs --cwd <the pull request's checkout>`.
 - An approval belongs to a commit. GitHub dismisses an approving review when a commit is pushed
   after it (the branch rules do this). An agent's review is text in the pull request, which
