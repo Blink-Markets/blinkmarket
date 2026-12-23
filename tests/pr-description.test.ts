@@ -117,8 +117,8 @@ test("Chinese outside quotes is reported, in the title and in the body", () => {
 test("a line number counts the lines of comments", () => {
   const what = "<!--\nwhat changes\n-->\n\u4fee\u6b63";
   assert.match(problems(body({ what }))[0] ?? "", /^description line 6: Chinese/);
-  const verification = `<!--\n-->\n${sections.verification}\n\n- the drill: not run`;
-  const line = body({ verification }).split("\n").indexOf("- the drill: not run") + 1;
+  const verification = `<!--\n-->\n${sections.verification}\n\n- drill: not run`;
+  const line = body({ verification }).split("\n").indexOf("- drill: not run") + 1;
   assert.deepEqual(problems(body({ verification })), [`\`not run\` without a reason, on line ${line} of the description`]);
 });
 

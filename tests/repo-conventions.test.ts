@@ -1229,6 +1229,19 @@ test("a code block is closed only by its own fence, with nothing after it", () =
   assert.deepEqual(found("````\n```\n~~~~\n`apps/in.ts`\n````  \n`apps/out.ts`"), [6]);
 });
 
+test("only the .gitignore files of the repository excuse a missing path", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "ignored-"));
+  try {
+    execFileSync("git", ["init", "--quiet"], { cwd: checkout });
+    writeFileSync(join(checkout, ".gitignore"), "out/\n*.log\n!keep.log\n");
+    writeFileSync(join(checkout, ".git/info/exclude"), "local.ts\nkeep.log\n");
+    const found = gitIgnored(["out/a.js", "a.log", "keep.log", "local.ts", "src/b.ts"], checkout);
+    assert.deepEqual([...found].sort(), ["a.log", "out/a.js"]);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
 test("paths in prose and CODEOWNERS patterns that match nothing are reported", () => {
   const repo: Repo = { files: ["tests/a.test.ts", "scripts/check-one.mjs"], ignored: () => new Set(), lines: () => 1 };
   assert.deepEqual(pathsInProse("Evidence: tests/a.test.ts and tests/gone.test.ts (pnpm test).", repo), [
