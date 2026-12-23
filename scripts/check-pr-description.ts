@@ -20,6 +20,10 @@ export interface Description {
 
 const withoutComments = (text: string): string => text.replace(/\r/g, "").replace(/<!--[\s\S]*?-->/g, "");
 
+/** Without the text of comments but with their lines, for a report that names a line. */
+const blankedComments = (text: string): string =>
+  text.replace(/\r/g, "").replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ""));
+
 /** The `## ` sections of a text, by heading in lower case. Headings inside code fences are text. */
 function sectionsOf(text: string): Map<string, { heading: string; content: string }> {
   const found = new Map<string, { heading: string; content: string }>();
@@ -64,7 +68,7 @@ const gives = (reason: string): boolean =>
   (reason.replace(/`[^`]*`/g, "").replace(/\bnot[ -]run\b|\b(locally|here|yet)\b/gi, "").match(/[A-Za-z]{2,}/g) ?? []).length >= 2;
 
 function unreasoned(body: string): string[] {
-  const lines = withoutComments(body).split("\n");
+  const lines = blankedComments(body).split("\n");
   const found: string[] = [];
   lines.forEach((line, index) => {
     if (!/\bnot[ -]run\b/i.test(line)) return;
@@ -121,7 +125,7 @@ export function descriptionProblems({ title, body, headSha, template }: Descript
   if (review !== undefined) add(reviewProblem(review, headSha));
 
   for (const hit of chineseLines(title)) add(`title: Chinese outside a quote or code span: ${hit.text}`);
-  for (const hit of chineseLines(withoutComments(body))) {
+  for (const hit of chineseLines(blankedComments(body))) {
     add(`description line ${hit.line}: Chinese outside a quote or code span: ${hit.text}`);
   }
   return problems.map((problem) => problem.replace(/[\r\n]+/g, " ").replace(/##\[/g, "## ["));
