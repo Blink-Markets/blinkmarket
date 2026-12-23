@@ -158,19 +158,17 @@ test("a write to process.env names what it writes, which an allowlist entry can 
 });
 
 test("a fast-check property needs a fixed seed", async () => {
-  const property = (params: string, before = "") => `import * as fc from "fast-check";\n${imports}${before}test("t", () => {\n  fc.assert(fc.property(fc.nat(), (n) => assert.ok(n >= 0))${params});\n});\n`;
-  // fast-check is not installed here, so the type-aware rules are left out of the comparison.
-  const seed = async (code: string) => (await rules(code)).filter((rule) => rule === "blink/seeded-property");
+  const property = (params: string, before = "") => `import * as fc from "fast-check";\n${imports}${before}test("t", async () => {\n  await fc.assert(fc.property(fc.nat(), (n) => assert.ok(n >= 0))${params});\n});\n`;
   // A computed key may not be `seed`, and a spread alone brings none.
   for (const code of [
     property(', { [seed]: 1 }', 'const seed = "numRuns";\n'),
     property(', { ["seed"]: 1 }'),
     property(", { ...{ numRuns: 5 } }"),
   ]) {
-    assert.deepEqual(await seed(code), ["blink/seeded-property"], code);
+    assert.deepEqual(await rules(code), ["blink/seeded-property"], code);
   }
   for (const code of [property(""), property(", { numRuns: 5 }"), property(", { seed: Date.now() }"), property(", options", "const options = { numRuns: 5 };\n")]) {
-    assert.deepEqual(await seed(code), ["blink/seeded-property"], code);
+    assert.deepEqual(await rules(code), ["blink/seeded-property"], code);
   }
   for (const code of [
     property(", { seed: 1 }"),
@@ -179,7 +177,7 @@ test("a fast-check property needs a fixed seed", async () => {
     property(", settings(5)", "const settings = (numRuns: number) => ({ seed: 1, numRuns });\n"),
     property(", { ...settings, numRuns: 5 }", 'import { settings } from "./helpers/property.ts";\n'),
   ]) {
-    assert.deepEqual(await seed(code), [], code);
+    assert.deepEqual(await rules(code), [], code);
   }
 });
 
@@ -305,7 +303,7 @@ test("a rule that infers what code means only reports; the others fail", async (
     return result!.messages.filter((message) => message.ruleId?.startsWith("blink/")).map((message) => [message.ruleId, message.severity]);
   };
   // Whether a seed expression is fixed is read from its text and from where a helper comes.
-  const unseeded = `import * as fc from "fast-check";\n${imports}test("t", () => {\n  fc.assert(fc.property(fc.nat(), (n) => assert.ok(n >= 0)));\n});\n`;
+  const unseeded = `import * as fc from "fast-check";\n${imports}test("t", async () => {\n  await fc.assert(fc.property(fc.nat(), (n) => assert.ok(n >= 0)));\n});\n`;
   assert.deepEqual(await severities(unseeded), [["blink/seeded-property", 1]]);
   assert.deepEqual(await severities(inTest("process.env.A = '1';")), [["blink/no-env-write", 2]]);
   assert.deepEqual(await severities(`${imports}test("t", () => {});\n`), [["blink/no-empty-test", 2]]);
