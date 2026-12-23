@@ -220,16 +220,21 @@ const arbitraryLeaf: Leaf = (name, def) =>
   fc.oneof(valid(name, def), anyText, fc.anything({ maxDepth: 2 }));
 
 const wellFormed = (text: string) => Buffer.from(text, "utf8").toString("utf8");
-/** A path parameter no longer than the router's default limit of 100 characters. */
-const shortParam = (name: string): fc.Arbitrary<string> =>
+/** A path parameter longer than the 100 characters a framework router takes by default. */
+const longText = fc.string({
+  unit: fc.constantFrom("1", "a", "é", "/", "%"),
+  minLength: 101,
+  maxLength: 3000,
+});
+const pathParam = (name: string): fc.Arbitrary<string> =>
   fc
     .oneof(
-      valid(name).map(String),
-      anyText,
-      fc.string({ unit: "grapheme", maxLength: 50 }),
+      { weight: 5, arbitrary: valid(name).map(String) },
+      { weight: 5, arbitrary: anyText },
+      { weight: 5, arbitrary: fc.string({ unit: "grapheme", maxLength: 50 }) },
+      { weight: 1, arbitrary: longText },
     )
-    .map(wellFormed)
-    .filter((value) => value.length <= 100);
+    .map(wellFormed);
 
 function queryString(contract: HttpContract): fc.Arbitrary<string> {
   const keys = [
@@ -341,7 +346,7 @@ type Parts = {
   authorization?: fc.Arbitrary<string | undefined>;
   body?: fc.Arbitrary<string | Buffer | undefined>;
 };
-const encodedShort = (name: string) => shortParam(name).map(encodeURIComponent);
+const encodedParam = (name: string) => pathParam(name).map(encodeURIComponent);
 const anyAuthorization = fc.option(fc.stringMatching(/^[ -~]{0,80}$/), {
   nil: undefined,
 });
@@ -352,7 +357,7 @@ function requests(
   parts: Parts = {},
 ): fc.Arbitrary<Generated> {
   const names = Object.keys(contract.params.shape);
-  const segments = fc.tuple(...names.map(parts.segment ?? encodedShort));
+  const segments = fc.tuple(...names.map(parts.segment ?? encodedParam));
   const post = contract.method === "POST";
   // A route that takes no body mostly gets none, so that requests reach its handler.
   const body =
@@ -527,14 +532,7 @@ test("every route refuses generated parameters, queries and bodies in a document
 test("a path parameter longer than 100 characters is refused in a documented way", async () => {
   await refusedByScaffold(
     withParams,
-    () =>
-      fc
-        .string({
-          unit: fc.constantFrom("1", "a", "é", "/", "%"),
-          minLength: 101,
-          maxLength: 3000,
-        })
-        .map(encodeURIComponent),
+    () => longText.map(encodeURIComponent),
     10,
   );
 });
@@ -591,9 +589,9 @@ const knownOr =
     known[name]
       ? fc.oneof(
           { weight: 3, arbitrary: fc.constantFrom(...known[name]!) },
-          { weight: 1, arbitrary: encodedShort(name) },
+          { weight: 1, arbitrary: encodedParam(name) },
         )
-      : encodedShort(name);
+      : encodedParam(name);
 
 /**
  * Every answer is a success that matches the contract, or a refusal (4xx or 501) that is an
@@ -921,6 +919,7 @@ async function txFixture() {
     services: [
       createTxTrackingService({
         store: postgresTxTrackingStore(t.pool),
+        chain: { exists: async () => true },
         identity: createIdentityService(
           postgresIdentityStore(t.pool),
           identityCrypto,
