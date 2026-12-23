@@ -58,7 +58,7 @@ Standalone backend bundles: `pnpm build:services` (API, worker and indexer). To 
 
 A PostgreSQL 17.6 container (the same image as CI) is enough for the PostgreSQL suites; point `TEST_POSTGRES_ADMIN_URL` at an administrator login with CREATEDB and CREATEROLE. The PostgreSQL suites run serially because historical migrations create cluster-wide roles that migration 0025 drops. Measured results are in [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md#verification).
 
-`pnpm verify:plan` prints the commands for the paths you changed (`pnpm check:changed` stands in for `pnpm check` locally). CI and the Pages deploy are described in the header comments of `.github/workflows/ci.yml` and `.github/workflows/pages.yml`; the nightly autonomous drill is `.github/workflows/autonomous.yml`. `scripts/check-contracts.mjs` caches a passing compile in `contracts/artifacts/.inputs.sha256`; delete that file to force a recompile.
+`pnpm verify:plan` prints the commands for the paths you changed (`pnpm check:changed` stands in for `pnpm check` locally). `pnpm review:checks` prints the reliability checks the change triggers (`--all` prints the whole list). How to start each part of the system and look at a change in it is in the [verify skill](../.claude/skills/verify/SKILL.md); the rules for evidence are in [Verification](VERIFICATION.md). CI and the Pages deploy are described in the header comments of `.github/workflows/ci.yml` and `.github/workflows/pages.yml`; the nightly autonomous drill is `.github/workflows/autonomous.yml`. `scripts/check-contracts.mjs` caches a passing compile in `contracts/artifacts/.inputs.sha256`; delete that file to force a recompile.
 
 ## Protocol ABI generations
 
