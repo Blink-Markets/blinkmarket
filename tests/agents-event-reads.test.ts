@@ -198,20 +198,6 @@ test("a maker deposits exactly once when the scan is complete and the chain hold
   assert.equal(chain.callsOf("writeContract:depositMaker"), 1, "no second deposit");
 });
 
-test("a maker that does not buy shares back passes a request to sell and goes on to the next one", async () => {
-  const chain = new FakeLogChain();
-  const agent = await makerAgent(chain, LONG_HEAD - 100);
-  agent.ctx.state.data.acted["maker.deposited"] = [DEPOSIT.toString()];
-  const asked: string[] = [];
-  withClient(agent, {
-    listRfqs: async () => ({ items: [{ rfqId: "sale", marketId: "1", action: "SELL" }, { rfqId: "open", marketId: "2", action: "OPEN" }] }),
-    getMarket: async ({ marketId }: { marketId: string }) => (asked.push(marketId), { spec: { ok: false } }),
-  });
-  await maker(agent.ctx);
-  assert.deepEqual(asked, ["2"]);
-  assert.deepEqual(events(agent, "quote_skipped").map((l) => [l.rfqId, l.reason]), [["sale", "SALE"], ["open", "UNREADABLE_SPEC"]]);
-});
-
 test("a maker finds the markets of its fills over several chunks and keeps only its own, a few ticks after a restart too", async () => {
   const chain = new FakeLogChain();
   const origin = LONG_HEAD - 9 * RANGE;

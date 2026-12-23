@@ -1,12 +1,13 @@
 // The maker. It deposits a working balance once (by a saved nonce, so a deposit cannot land twice), then answers every open RFQ in a market where its
 // model has a view with a signed quote: the model's probability for the RFQ's side, plus a fixed
-// half-spread, living 30 seconds. The platform only relays the quote; the taker verifies and fills it.
+// half-spread, living 30 seconds. A holder that asks to sell gets a bid (`bidFor`), for shares that pair with the maker's own. The platform only relays the quote; the taker verifies and fills it.
 // On shutdown `makerStop` raises the maker epoch, which voids every quote still out.
 import { randomBytes } from "node:crypto";
 import { type Hex } from "viem";
-import { BlinkApiError, agentAbi, collateralOf, quoteTypedData } from "@blink/client";
+import { BlinkApiError, agentAbi, collateralOf, quoteTypedData, saleTermsOf } from "@blink/client";
 import type { AgentContext, AgentDeployment } from "../lib/env.ts";
 import { confirmedHead, scanEvents, withScanBudget } from "../lib/events.ts";
+import { holdingOf } from "../lib/interest.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import { send } from "../lib/session.ts";
 import { makerBalanceUnitsOf } from "../lib/sizes.ts";
@@ -19,6 +20,60 @@ const MIN_LIFETIME_SECONDS = 10n;
 const DEPOSITED = "maker.deposited";
 /** The RFQs this process has dealt with: the relay holds one quote per maker per RFQ. */
 const answered = new WeakMap<AgentContext, Set<string>>();
+/** The bids of this process that can still be filled. A restart forgets them, and `makerStop` voids them. */
+const openBids = new WeakMap<AgentContext, { marketId: string; side: string; quantity: bigint; expiresAt: bigint }[]>();
+
+/** The maker's margin on a bid, the part of the shortfall it takes off the price, and the shortfall above which it does not bid. */
+const BID_MARGIN_BPS = 300;
+const SHORTFALL_DISCOUNT_BPS = 500n;
+const MAX_SHORTFALL_BPS = 2000n;
+
+/**
+ * The price and the `minCost` of a bid for shares worth `worthBps`, or why there is none (spec O-57). The shortfall is what the
+ * maker would lose on INVALID and on no other outcome: the price above the cost that moves, or what the pair cost below one
+ * unit, whichever is less. `own` is what the maker holds of the other side; the shares pair with it and merge at once.
+ * It is worked out at the price before the discount, where it is highest, so the bid is never too generous.
+ */
+export function bidFor(input: {
+  quantity: string;
+  worthBps: number;
+  unit: bigint;
+  seller: { held: bigint; cost: bigint };
+  own: { held: bigint; cost: bigint };
+}): { priceBps: number; minCost: bigint } | "NOT_HELD" | "SELLER_SHARES" | "NO_PRICE" | "SHORTFALL" {
+  const { seller, own, unit } = input;
+  const quantity = BigInt(input.quantity);
+  if (own.held < quantity) return "NOT_HELD";
+  if (seller.held < quantity) return "SELLER_SHARES";
+  const termsAt = (priceBps: number) => saleTermsOf(seller, { quantity: input.quantity, priceBps: String(priceBps) }, unit);
+  const highest = input.worthBps - BID_MARGIN_BPS;
+  if (highest < 1) return "NO_PRICE";
+  const { proceeds, costMoved } = termsAt(highest);
+  const notional = quantity * unit;
+  const belowPair = notional - (own.cost * quantity) / own.held - costMoved;
+  const abovePrice = proceeds - costMoved;
+  const least = belowPair < abovePrice ? belowPair : abovePrice;
+  const shortfall = least > 0n ? least : 0n;
+  if (shortfall * 10_000n > notional * MAX_SHORTFALL_BPS) return "SHORTFALL";
+  const priceBps = highest - Number((shortfall * SHORTFALL_DISCOUNT_BPS + notional - 1n) / notional);
+  if (priceBps < 1) return "NO_PRICE";
+  return { priceBps, minCost: termsAt(priceBps).costMoved };
+}
+
+/** Reads both positions from the chain and prices a bid. Shares that another open bid counts on are not counted twice. */
+async function bidOn(ctx: AgentContext, rfq: Rfq, worthBps: number, now: bigint) {
+  if (rfq.taker.toLowerCase() === ctx.account.address.toLowerCase()) return "OWN_REQUEST";
+  const open = (openBids.get(ctx) ?? []).filter((b) => b.expiresAt > now);
+  openBids.set(ctx, open);
+  const reserved = open.filter((b) => b.marketId === rfq.marketId && b.side === rfq.side).reduce((sum, b) => sum + b.quantity, 0n);
+  const own = await holdingOf(ctx, rfq.marketId, ctx.account.address, rfq.side === "YES" ? "NO" : "YES");
+  if (own.held < reserved + BigInt(rfq.quantity)) return "NOT_HELD";
+  const { unit } = collateralOf(ctx.deployment);
+  const bid = bidFor({ quantity: rfq.quantity, worthBps, unit, own, seller: await holdingOf(ctx, rfq.marketId, rfq.taker, rfq.side) });
+  if (typeof bid === "string") return bid;
+  const free = await ctx.publicClient.readContract({ address: markets(ctx), abi: agentAbi.markets, functionName: "makerFree", args: [ctx.account.address] });
+  return free < BigInt(rfq.quantity) * BigInt(bid.priceBps) * (unit / 10_000n) ? "NO_BALANCE" : bid;
+}
 
 /** What the maker deposits: 10 times the trader's quantity in whole units of the collateral (100, or 100,000,000 base units, on p2-alpha-1). */
 export const workingBalanceOf = (deployment: AgentDeployment): bigint =>
@@ -173,8 +228,6 @@ type Rfq = Awaited<ReturnType<AgentContext["client"]["listRfqs"]>>["items"][numb
 
 /** Signs and posts a quote for the RFQ, or says why not (the reason is logged). */
 async function quote(ctx: AgentContext, rfq: Rfq): Promise<string> {
-  // This maker does not buy shares back yet. A quote to open would be refused and stop the tick.
-  if (rfq.action === "SELL") return "SALE";
   const detail = await ctx.client.getMarket({ marketId: rfq.marketId });
   if (!detail.spec.ok) return "UNREADABLE_SPEC";
   const probabilityBps = await ctx.model.probabilityBps({
@@ -188,7 +241,9 @@ async function quote(ctx: AgentContext, rfq: Rfq): Promise<string> {
   if (expiresAt - now < MIN_LIFETIME_SECONDS) return "CLOSING";
   // The price is the taker's price for the side it asked for: our probability of that side, plus the spread.
   const sideBps = rfq.side === "YES" ? probabilityBps : 10_000 - probabilityBps;
-  const priceBps = Math.min(9999, Math.max(1, sideBps + HALF_SPREAD_BPS));
+  const bid = rfq.action === "SELL" ? await bidOn(ctx, rfq, sideBps, now) : undefined;
+  if (typeof bid === "string") return bid;
+  const priceBps = bid ? bid.priceBps : Math.min(9999, Math.max(1, sideBps + HALF_SPREAD_BPS));
   const epoch = await ctx.publicClient.readContract({
     address: markets(ctx),
     abi: agentAbi.markets,
@@ -207,10 +262,13 @@ async function quote(ctx: AgentContext, rfq: Rfq): Promise<string> {
     expiresAt: expiresAt.toString(),
     nonce: BigInt("0x" + randomBytes(16).toString("hex")).toString(),
     epoch: epoch.toString(),
+    ...(bid ? { action: "1" as const, minCost: bid.minCost.toString() } : {}),
   };
   const signature = await ctx.walletClient.signTypedData(quoteTypedData(fields, ctx.deployment));
+  // Counted before it is sent: a lost answer can be a bid that is out.
+  if (bid) openBids.get(ctx)!.push({ marketId: rfq.marketId, side: rfq.side, quantity: BigInt(rfq.quantity), expiresAt });
   await ctx.client.postQuote(rfq.rfqId, { quote: fields, signature });
-  ctx.log("quote_posted", { rfqId: rfq.rfqId, marketId: rfq.marketId, side: rfq.side, priceBps });
+  ctx.log("quote_posted", { rfqId: rfq.rfqId, marketId: rfq.marketId, side: rfq.side, priceBps, ...(bid ? { action: "SELL" } : {}) });
   return "";
 }
 
@@ -230,8 +288,12 @@ export const maker: RoleTick = (ctx) =>
         skipped = await quote(ctx, rfq);
       } catch (error) {
         // Another quote of ours is there already, or the RFQ ended while we priced it: not a failure.
-        if (!(error instanceof BlinkApiError && error.status === 409 && ["QUOTE_ALREADY_POSTED", "RFQ_CLOSED"].includes(error.body.code)))
-          throw error;
+        // The index can also know a newer position of the seller than the bid was priced on.
+        const passed =
+          error instanceof BlinkApiError &&
+          ((error.status === 409 && ["QUOTE_ALREADY_POSTED", "RFQ_CLOSED"].includes(error.body.code)) ||
+            (rfq.action === "SELL" && error.body.code === "INVALID_QUOTE_TERMS"));
+        if (!passed) throw error;
         skipped = error.body.code;
       }
       seen.add(rfq.rfqId);
