@@ -17,8 +17,9 @@
 //                            settled while a losing vote of that level is unsettled (`settleVote`, `LosersPending`): the test
 //                            expects that refusal and does not ask the model.
 //   creation bond            `BlinkMarkets.finalize` returns it to the creator: moved in the model's ledger.
-//   caller's tip on bonds    `BlinkResolution` takes none from the bonds: the finalizing caller gets the creator's
-//                            `keeperReward` and nothing else, which the balance comparison checks to the micro.
+//   keeper reward            its escrow is the host's (creation is outside the model): the markets contract's balance. The
+//                            finalizing caller gets the creator's `keeperReward` and no tip from the bonds, which the
+//                            balance comparison checks to the micro.
 //   challenge window         no bond poster has credit, so the window is `resultChallengeWindow` of the market's class and
 //                            `registry.bondFor` takes no discount.
 //   pending unstake          no juror asks to unstake.

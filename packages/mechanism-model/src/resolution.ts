@@ -2,8 +2,8 @@
 // resolution need, from today's contract (`BlinkResolution.sol`: `propose`, `challengeResult`, `commitVote`, `revealVote`,
 // `settleRound`, `appeal`, `finalizeDispute`, `finalizeTimeout`, `settleVote`, `_settleBonds`) and from
 // `BlinkMarkets.distributeFees`, and leaves the rest out: creation challenges, roles and credit, the proposer's challenge
-// window by market class, the caller's tip on bonds, juror rewards, and the pending-unstake part of a slash. A commitment to a
-// vote is sealed by construction (the choice stays inside the model until `revealVote`), so its hash is not modelled.
+// window by market class, juror rewards, and the pending-unstake part of a slash. A commitment to a vote is sealed by
+// construction (the choice stays inside the model until `revealVote`), so its hash is not modelled.
 //
 // What it copies:
 //   bonds        floor(base x bps / 10,000), rounded down as `BlinkResolution` does, where spec 4.0 rule 1 (what a
@@ -56,6 +56,7 @@
 //                backs one), and the challenger's opening bond is returned when the proposal is overturned to an answer it
 //                did not claim. Generation p2-alpha-1 had YES and NO only (`invalidOutcome` false).
 //   keeper       the call that finalizes the market is paid `keeperReward` from the creator's escrow, once (`keeperReward`).
+//                Its caller gets no tip from the bonds; the caller's tip is on fees (`callerTipBps`, `distributeFees`).
 //   fee shares   what an INVALID market hands to the jurors (the creator's, the unwon proposal's and the overturn share,
 //                `BlinkMarkets.sol:413`, `:417`, `:421`) goes to the treasury under OQ-29 (d).
 
