@@ -171,6 +171,26 @@ test("a test that checks nothing is reported however it is written", async () =>
     const found = (await rules(`${imports}${body}\n`)).filter((rule) => rule === "blink/no-empty-test");
     assert.deepEqual(found, ["blink/no-empty-test"], body);
   }
+  // A subtest is a `test` of the context a test body is given, under whatever name.
+  for (const body of [
+    'test("t", async (t) => { await t.test("sub", (inner) => inner.test("deeper")); });',
+    'const body = async (t) => { await t.test("sub", () => {}); };\ntest("t", body);',
+    'async function body(given) { await given.test("sub"); }\ntest("t", body);',
+  ]) {
+    const found = (await rules(`${imports}${body}\n`)).filter((rule) => rule === "blink/no-empty-test");
+    assert.deepEqual(found, ["blink/no-empty-test"], body);
+  }
+  // Another object's `test` method, such as a regular expression's, is not one.
+  for (const body of [
+    'const t = /a/;\ntest("t", () => assert.ok(t.test("a")));',
+    'const context = /a/;\ntest("t", () => assert.ok(context.test("a")));',
+    'test("t", ({ pattern }) => assert.ok(pattern.test("a")));',
+    'const matches = (t) => t.test("a");\ntest("t", () => assert.ok(matches(/a/)));',
+    'function body(t) { t.test("a", body); }\nassert.ok(body);',
+  ]) {
+    const found = (await rules(`${imports}${body}\n`)).filter((rule) => rule === "blink/no-empty-test");
+    assert.deepEqual(found, [], body);
+  }
   // Imported under another name, from node:test or from a helper.
   for (const code of [
     'import { it as run } from "node:test";\nrun("t", () => {});',

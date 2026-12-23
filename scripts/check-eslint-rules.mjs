@@ -289,14 +289,37 @@ function importedTest(context, expression, followed = new Set()) {
   return (imported === "test" || imported === "it") && (testModules.has(source) || isTestHelper(context, source));
 }
 
-const isSubtest = (context, node) =>
-  node.callee.type === "MemberExpression" && /^(t|context)\.test$/.test(context.sourceCode.getText(node.callee));
+/** `t.test(...)`, where `t` is the context a test body is given: its first parameter. */
+function isSubtest(context, node, seen = new Set()) {
+  if (node.callee.type !== "MemberExpression" || propertyName(node.callee) !== "test") return false;
+  const object = unwrapped(node.callee.object);
+  if (object.type !== "Identifier") return false;
+  const [def] = variableOf(context, object)?.defs ?? [];
+  return def?.type === "Parameter" && def.node.params[0] === def.name && isTestBody(context, def.node, seen);
+}
+
+/** Whether a test call runs `fn`: written there, or passed to it by name. */
+function isTestBody(context, fn, seen) {
+  if (seen.has(fn)) return false;
+  seen.add(fn);
+  if (fn.parent.type === "CallExpression" && fn.parent.arguments.includes(fn)) return isTestCall(context, fn.parent, seen);
+  const declaring = fn.id ? fn : fn.parent.type === "VariableDeclarator" ? fn.parent : undefined;
+  return (declaring ? context.sourceCode.getDeclaredVariables(declaring) : []).some((variable) =>
+    variable.references.some(({ identifier }) => {
+      const call = identifier.parent;
+      return call.type === "CallExpression" && call.arguments.includes(identifier) && isTestCall(context, call, seen);
+    }),
+  );
+}
+
+const isTestCall = (context, node, seen) =>
+  isSubtest(context, node, seen) ||
+  testNames.test(context.sourceCode.getText(node.callee)) ||
+  importedTest(context, node.callee);
 
 /** The body of a `test(...)` call, when `node` is one. */
 function testBody(context, node) {
-  const named = isSubtest(context, node) || testNames.test(context.sourceCode.getText(node.callee));
-  if (!named && !importedTest(context, node.callee)) return undefined;
-  return node.arguments.findLast(isFunction)?.body;
+  return isTestCall(context, node) ? node.arguments.findLast(isFunction)?.body : undefined;
 }
 
 /**
