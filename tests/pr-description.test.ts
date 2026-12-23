@@ -93,6 +93,10 @@ test("a `not run` without a reason is reported", () => {
     assert.deepEqual(problems(table(result)), [], result);
   }
   assert.match(problems(table("1 passed", ""))[0] ?? "", /^`not run` without a reason/);
+  for (const note of ["not run locally", "Not run here yet.", "`pnpm test:alpha`"]) {
+    assert.match(problems(table("1 passed", note))[0] ?? "", /^`not run` without a reason/, note);
+  }
+  assert.deepEqual(problems(table("1 passed", "not run locally; CI ran it")), []);
   assert.deepEqual(problems(table("1 passed", "\n\n- the drill runs nightly")), []);
 });
 

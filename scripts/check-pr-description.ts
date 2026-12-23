@@ -78,7 +78,8 @@ function unreasoned(body: string): string[] {
       const next = lines.slice(index + 1);
       const end = next.findIndex((other) => /^#/.test(other));
       const below = next.slice(0, end < 0 ? undefined : end).join(" ");
-      explained = /\bnone\b|[A-Za-z]{2,}\W+[A-Za-z]{2,}/i.test(`${label[1]} ${below}`);
+      const written = `${label[1]} ${below}`;
+      explained = /\bnone\b/i.test(written) || (/[A-Za-z]{2,}\W+[A-Za-z]{2,}/.test(written) && gives(written));
     } else if (line.trim().startsWith("|")) {
       // The first cell names the command; the reason belongs to the cells after it.
       explained = gives(line.split("|").slice(2).join(" "));
