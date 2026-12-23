@@ -461,6 +461,9 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
       checkOptions(node.whenTrue, at, title, followed, fixtures);
       checkOptions(node.whenFalse, at, title, followed, fixtures);
     } else if (ts.isBinaryExpression(node)) {
+      // `a || b` and `a ?? b` can be `a`; `a && b` is an object only when it is `b`.
+      const either = node.operatorToken.kind === ts.SyntaxKind.BarBarToken || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken;
+      if (either) checkOptions(node.left, at, title, followed, fixtures);
       checkOptions(node.right, at, title, followed, fixtures);
     } else if (ts.isIdentifier(node) && node.text !== "undefined") {
       const initializers = values.get(node.text);

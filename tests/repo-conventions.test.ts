@@ -796,6 +796,10 @@ test("the focus and skip finder reads focus, skip and todo in every form it can 
     [`test("a", async (t) => { t.runOnly(true); });`, "only"],
     [`test.skip("a", () => {});`, "skip"],
     [`test("a", { skip: true }, () => {});`, "skip"],
+    [`const o = { skip: true }; test("a", o || {}, () => {});`, "skip"],
+    [`const o = { only: true }; test("a", o ?? {}, () => {});`, "only"],
+    [`const o = { todo: true }; test("a", { ...(o || {}) }, () => {});`, "todo"],
+    [`test("a", process.env.X && { skip: true } || {}, () => {});`, "skip"],
     [`test.describe.skip("a", () => {});`, "skip"],
     [`test("a", { ["skip"]: true }, () => {});`, "skip"],
     [`test("a", { [\`only\`]: true }, () => {});`, "only"],
@@ -846,6 +850,9 @@ test("the focus and skip finder reads focus, skip and todo in every form it can 
     // The same unreadable objects on a call that declares a test.
     `test("a", { ...devices["iPhone 13"] }, () => {});`,
     `test.describe("a", options, () => {});`,
+    // Either side of `||` and `??` can be the value.
+    `test("a", needs("pg") || {}, () => {});`,
+    `test("a", host.options ?? { timeout: 1 }, () => {});`,
     // What `extend` returns, or a property of that name, declares a test like any other.
     `test.extend(fx)("a", options, () => {});`,
     `test.extend(fx)("a", { [key]: true }, () => {});`,
