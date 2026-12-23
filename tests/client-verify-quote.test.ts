@@ -210,6 +210,9 @@ test("a caller that leaves out part of a sale gets an error, never a check of so
   await assert.rejects(verify(baseQuote, opening, noPosition), /position/);
   const { minTakerFee: _floor, ...noFloor } = sale;
   await assert.rejects(verify(baseQuote, opening, noFloor), /minTakerFee/);
+  // "Not found" is often null.
+  for (const empty of [null, 0, {}]) await assert.rejects(verify(baseQuote, opening, { ...sale, position: empty }), /position/);
+  await assert.rejects(verify(baseQuote, opening, { ...sale, minTakerFee: null }), /minTakerFee/);
   await assert.rejects(verify(baseQuote, opening, { ...sale, rfq: { ...sale.rfq, action: "sell" } }), /action/);
   // A bid that does not name its least cost cannot be signed or verified.
   const silent = { ...baseQuote, action: "1" as const };

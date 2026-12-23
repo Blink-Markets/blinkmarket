@@ -202,8 +202,9 @@ export async function verifySignedQuote(
   const sellerCtx = ctx.rfq.action === "SELL" ? (ctx as SaleVerificationContext) : undefined;
   // The types say all this. A JavaScript caller that leaves a part out must not have something else checked.
   if (!sellerCtx && ctx.rfq.action !== undefined && ctx.rfq.action !== "OPEN") throw new TypeError("rfq.action is OPEN or SELL");
-  if (sellerCtx && sellerCtx.position === undefined) throw new TypeError("a sale needs the seller's position");
-  if (sellerCtx && sellerCtx.minTakerFee === undefined) throw new TypeError("a sale needs Params.minTakerFee");
+  if (sellerCtx && (typeof sellerCtx.position?.shares !== "bigint" || typeof sellerCtx.position.cost !== "bigint"))
+    throw new TypeError("a sale needs the seller's position");
+  if (sellerCtx && typeof sellerCtx.minTakerFee !== "bigint") throw new TypeError("a sale needs Params.minTakerFee");
   const selling = sellerCtx?.position;
   if (deployment.chainId !== CHAIN_ID) return fail("DEPLOYMENT_MISMATCH");
   if (ctx.maker !== undefined && lower(quote.maker) !== lower(ctx.maker))
@@ -216,7 +217,7 @@ export async function verifySignedQuote(
     BigInt(quote.quantity) !== BigInt(rfq.quantity) ||
     lower(quote.specHash) !== lower(market.specHash) ||
     // A quote that would sell the taker's shares does not answer a request to buy, nor the other way round.
-    !(selling ? isSaleQuote : isOpeningQuote)(quote, resolutionRulesOf(deployment))
+    !(sellerCtx ? isSaleQuote : isOpeningQuote)(quote, resolutionRulesOf(deployment))
   )
     return fail("TERMS_MISMATCH");
   const price = BigInt(quote.priceBps);
