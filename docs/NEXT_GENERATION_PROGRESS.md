@@ -314,7 +314,7 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 
 **Verification.**
 - `check:changed`: 2,237 tests pass; `pnpm test:anvil`: 97 passed.
-- The drill passes its six scenarios in  s on PGlite. In `exit` one trader in each market buys, sells at a gain before FINAL and buys again, and the maker's free balance grows by what its merges release less what it pays. The payouts match a replay of the events.
+- The drill passes its six scenarios in 968 s on PGlite. In `exit` one trader in each market buys, sells at a gain before FINAL and buys again, and the maker's free balance grows by what its merges release less what it pays. The payouts match a replay of the events.
 - 58 faults put into the maker and the trader one at a time each fail at least one test.
 - `pnpm test:anvil` found a defect in the first version: markets without an edge came back to the head of the queue and could hold up the others for good.
 - Not run locally: the PostgreSQL and browser suites, and the drill on PostgreSQL. The nightly drill is pending until the change is on `main`.
