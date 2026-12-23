@@ -839,6 +839,11 @@ test("the focus and skip finder reads focus, skip and todo in every form it can 
     // The same unreadable objects on a call that declares a test.
     `test("a", { ...devices["iPhone 13"] }, () => {});`,
     `test.describe("a", options, () => {});`,
+    // What `extend` returns, or a property of that name, declares a test like any other.
+    `test.extend(fx)("a", options, () => {});`,
+    `test.extend(fx)("a", { [key]: true }, () => {});`,
+    `const o = { use: test }; o.use("a", { [key]: true }, () => {});`,
+    `const o = { extend: test }; o.extend("a", { [key]: true }, () => {});`,
   ]) {
     assert.deepEqual(kinds(body), ["opaque-options"], body);
   }

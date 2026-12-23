@@ -494,7 +494,8 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
     if (ts.isCallExpression(node) && isTestCall(node, contexts)) {
       const own = titleOf(node) ?? title;
       // These take fixtures or settings, which cannot skip or focus a test, so need not be readable.
-      const fixtures = ["use", "extend", "configure"].includes(chain(node.expression)?.names.at(-1) ?? "");
+      // They take one argument. A call with more declares a test, such as `test.extend(f)("a", options, body)`.
+      const fixtures = node.arguments.length === 1 && ["use", "extend", "configure"].includes(chain(node.expression)?.names.at(-1) ?? "");
       node.arguments.forEach((argument, index) => {
         const value = unwrap(argument);
         if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value) || ts.isFunctionLike(value)) return;

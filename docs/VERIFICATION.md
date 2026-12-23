@@ -219,8 +219,9 @@ below run when the change reaches what they read
 
 The blocking rules count as exact (the exception above) on these terms. The focus and skip rule
 takes `test`, `it`, `describe` and `suite` in a test file for test functions, and refuses options
-it cannot read instead of guessing what they hold (not those of `use`, `extend` and `configure`,
-which take fixtures or settings and cannot skip or focus a test). The two promise rules take the type checker's
+it cannot read instead of guessing what they hold (not those of a call of `use`, `extend` or
+`configure` with one argument, which takes fixtures or settings and cannot skip or focus a test).
+The two promise rules take the type checker's
 verdict. The observing ones judge: what a wait is for, which words are a path, whether a seed is
 fixed, which calls answer a request, and, for actionlint, another project's lists of what exists.
 
@@ -253,15 +254,16 @@ What these rules do not see, so that nobody takes them for more than they are:
   `context`.
 - Environment writes: one made to a parameter that is handed `process.env`, to a value that is only
   sometimes the environment (`env ?? process.env`), through a name that was also given some other
-  value (when the use and every write are in one function, only the writes before the use count,
-  going by position in the text: one that a loop runs before the environment is assigned further
-  down passes; otherwise every write counts, so a copy assigned anywhere passes it), through an
-  array element or an object property that holds the environment, through a `process` got from
-  `require` or `import()`, and through another name for `loadEnvFile`.
+  value (when the use and every write are in one function, only the writes before the use count, if
+  there are any, going by position in the text: after `let e = {};`, a loop that writes through `e`
+  and only then assigns it `process.env` passes; otherwise every write counts, so a copy assigned
+  anywhere passes it), through an array element or an object property that holds the environment,
+  through a `process` got from `require` or `import()`, and through another name for `loadEnvFile`.
 - Promises: a stored one that is never read is refused only when it is `assert.rejects` or
-  `doesNotReject` put straight into a variable. An async callback handed to a parameter that ignores
-  what it returns (`[1].forEach(async …)`) passes: the lint rule for that, `no-misused-promises`,
-  also refuses the async request handlers of the tests' HTTP servers.
+  `doesNotReject` put straight into a variable, and is not exported (an exported one that nobody
+  awaits passes). An async callback handed to a parameter that ignores what it returns
+  (`[1].forEach(async …)`) passes: the lint rule for that, `no-misused-promises`, also refuses the
+  async request handlers of the tests' HTTP servers.
 - Dropped errors: a handler passed by name, and a `then` whose rejection handler answers with a
   value or whose result is kept.
 - Assertions that cannot fail: one on a variable that holds a constant, a value compared with
