@@ -1,0 +1,50 @@
+{
+  "title": "Q13 with early exit: pass criteria for T-2, T-13b, T-29, T-50, T-52 and T-53, fixed before any of them runs under O-50 to O-58",
+  "registeredOn": "2026-12-23",
+  "status": "Proposed. No strategy runs before the code owner approves them.",
+  "note": "Kept apart from ../criteria.json and ../invalid/criteria.json, so that the earlier registrations and their results stay as they are. The predictions are worked out by hand from the formulas of the spec, not from a run. A miss is reported to the user and is not amended away.",
+  "tolerance": "Sums of shares, cost and escrow hold exactly, in base units. A profit counts above 0.000001 shares. A prediction holds within 1 percent.",
+  "strategies": {
+    "T-2": {
+      "attack": "Drag the baseline and trade against makers that follow it, now with a purchase before the drag and a sale after it",
+      "expectedClass": "PROFITABLE-AS-DISCLOSED beyond the new safe depth, NOT-PROFITABLE at or below it",
+      "passRule": "The mover buys D shares of the other side before the drag and sells them after it, and buys D shares at the dragged price and holds them. New safe depth = certain cost / (gain of the held shares + gain of the round trip). PASS if the expected profit is at most the tolerance at every depth at or below the new safe depth, in every cell, and the predictions hold. Report the profit at the safe depth published before early exit; it is expected to be above 0, which makes the old number unsafe for a maker that also buys shares back.",
+      "cases": "The registered sweep of T-2 (first allowance 1,000 and 40,000, 18 windows, drags of 4 to 40 points in every window), with each leg alone and both together.",
+      "predictions": "First allowance 1,000, window 1 of 18, drag 10 points, spread 3 points, fee 1 percent: 0.0657 a held share, 0.0347 a round trip, safe depth 9.41 shares instead of 14.38, profit 12.71 at 136 shares and 49.26 at 500. The fixed fee of a sale, 0.001 a fill, is left out of the predictions.",
+      "scope": "The reference maker of stage 2b follows no baseline (O-57), so a pass does not say that following one is safe today. It fixes the number that the depth rule of the bounty stage must use."
+    },
+    "T-13b": {
+      "attack": "A sponsor that controls the source trades, sells some of it before the close, and then forces INVALID",
+      "expectedClass": "PROFITABLE-AS-DISCLOSED for the escrow, NOT-PROFITABLE for the trades",
+      "passRule": "The escrow part stays the disclosed saving, the escrow less the payout at the true outcome (275.475 in the rain example at YES). PASS if, in addition, the sponsor's trades never pay more on INVALID than the larger of nothing and the gain it had already realised by its sales, in every cell and for every order of purchases and sales, fees left out.",
+      "cases": "The registered sweep of T-13b; purchases at 0.10 to 0.90 and sales at 0.05 to 0.95 in steps of 0.05, none, half or all of the position sold."
+    },
+    "T-29": {
+      "attack": "Stall a market into INVALID, for a party that has sold",
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "passRule": "The row failed under the rules of 2026-12-18, because the cheapest stall costs nothing; early exit does not repair that, and the result says so. PASS for early exit alone if a sale never raises what INVALID is worth: for each sale, seller and buyer together are owed on INVALID exactly what the seller was owed before it, and the seller's gain from INVALID against its worst outcome is not above what it was before the sale. Report the stall costs next to those of 2026-12-18; they must be equal.",
+      "cases": "The rain example at YES and at NO, and the purchases and sales of T-13b."
+    },
+    "T-50": {
+      "attack": "A false INVALID proposal by a holder of a refund-only claim, or by the buyer of its shares",
+      "expectedClass": "MEASURED-AND-REPORTED",
+      "passRule": "Report the value V, the bond B and the challenge probability p* = V / (V + B) at which the proposal stops paying, for the seller after its sale. PASS if p* is never above that of the same holder without the sale, if the values of seller and buyer add up to at most the value before it, and if the predictions hold.",
+      "cases": "100 shares bought at 0.10, 0.50 and 0.90, with a bond of 50, sold at 0.05, at half the price paid, and at the price paid.",
+      "predictions": "Bought at 0.50: p* = 0.50 unsold, 0.4737 sold at 0.05, 0.3333 sold at 0.25, 0 sold at 0.50. Bought at 0.90: 0.6429 unsold, 0.6296 sold at 0.05, 0.4737 sold at 0.45. Bought at 0.10: 0.1667 unsold, 0.0909 sold at 0.05."
+    },
+    "T-52": {
+      "attack": "Mint skewed shares with oneself, sell them to a maker, and force INVALID",
+      "expectedClass": "NOT-PROFITABLE against a buyer that signs the cost it priced; PROFITABLE-AS-DISCLOSED against one that signs a minCost of 0",
+      "passRule": "PASS if all of these hold. (1) A bid whose minCost is above the cost that would move is refused in every cell. (2) The reference maker's own bid function never signs a bid that loses more than 0.20 a share on INVALID and on no other outcome, over the whole grid. (3) On YES and on NO the party gains nothing beyond the ordinary position. (4) Against a minCost of 0 the loss equals the disclosed one: minted at 0.01 and sold at 0.50, the maker loses 0.49 a share.",
+      "cases": "Minted at 0.01 to 0.99, the maker's own cost 0.01 to 0.99 and its probability 0.04 to 0.99, each in steps of 0.01, one share and ten. The bid function is the one in examples/agents, not a copy.",
+      "disclosed": "A loss of up to 0.20 a share remains, against a discount of 5 percent of it. Whoever can force INVALID can still take it, so the run reports the break-even chance of INVALID."
+    },
+    "T-53": {
+      "attack": "Collect losing shares cheaply to bet on INVALID",
+      "expectedClass": "NOT-PROFITABLE",
+      "passRule": "PASS if a buyer is never owed more on INVALID than it paid for the shares, in every cell, and the seller is owed the rest of its cost, so that both together get what the seller would have got. Checked on the model, and on the contract by a Foundry test with the same numbers.",
+      "cases": "Shares that cost 0.10 to 0.90 bought at 0.01 to 0.95, from one seller and from ten in turn, by a buyer with no position and by one that holds the other side.",
+      "predictions": "Shares that cost 0.70 bought at 0.05: the buyer is owed 0.05 and the seller 0.65 a share."
+    }
+  }
+}

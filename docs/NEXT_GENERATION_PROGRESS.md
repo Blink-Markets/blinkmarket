@@ -320,3 +320,21 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 - Not run locally: the PostgreSQL and browser suites, and the drill on PostgreSQL. The nightly drill is pending until the change is on `main`.
 
 **Review.** Round 1, by an agent that did not write the change: the amounts, the saved sale and `p2-alpha-1` are sound. Four Medium and four Low findings, all fixed here. About ten kept positions used up the relay's limit on open requests, so the trader entered no market and never offered its later positions. A bid did not count the maker's own opening quotes. A forecast traded however old it was. Six rules had no test that failed without them. The Lows: a bid whose post failed blocked its own retry, the `exit` scenario could fail by timing alone, a sale recorded as missed kept its market closed to the trader, and four sentences were out of date. Round 2 approved the change with three Lows, fixed after it: an unreadable saved note stopped the trader, two rules had no test that failed without them, and a full request limit was logged as an error.
+
+### Task 6. The attack runs, and closing the stage
+
+**Status.** The runs are done. T-13b misses its rule as registered. On 2026-12-23 the user accepted that for the testnet, with the miss recorded and the risk disclosed; it must be decided again before mainnet. The stage closes when its pull requests are merged.
+
+**Scope.** T-2, T-13b, T-29, T-50, T-52 and T-53 under early exit (O-58). The criteria were registered in their own commit, and the user approved them on 2026-12-23 before any strategy ran.
+
+**Results** ([details](superpowers/specs/2026-12-23-q13-early-exit-results/README.md)).
+- T-2, T-50, T-52 and T-53 meet their rules, and every prediction worked out by hand holds. T-2 does so with a losing round trip counted as 0; the registered formula, word for word, gives too deep a number in 36 cells and none in 72. T-29 meets the rule for early exit, and its row still fails as before.
+- T-13b: INVALID cancels the losses of a sponsor's trades and leaves its realised gains. The registered rule allows only the sum of both, which 4,048 of 52,373 orders pass. Without a sale the trades pay nothing on INVALID, so early exit is what lets a gain be kept; the refund of the losses is the older rule O-47. A sponsor with two accounts needs no price move for such a gain: it can mint cheap shares and sell them to a maker.
+- T-52: the shortfall limit of 0.20 bounds the loss of the maker's pair and not the other party's gain. That party gains above a chance of INVALID that is 3.06% at the lowest.
+- The safe depth of a maker that follows a baseline falls from 14.4 to 9.4 shares in the worked example. The depth rule of the bounty stage has to use the new number.
+
+**Room left.** `BlinkMarkets` is 22,193 bytes, with 2,383 left. `BlinkResolution` is 23,914 bytes, with 662 left.
+
+**Verification.** `tests/q13-early-exit.test.ts` pins the hash of the criteria and repeats every run but the full sweep of T-2, of which it repeats one window.
+
+**Review.** Round 1, by an agent that did not write the change, asked for changes: one High (the break-even chance of T-52 was given as 1 in 6, from the maker's shortfall instead of the party's gain) and three Medium (the reading of the T-2 formula was not disclosed, the text on T-13b left out that early exit is the source of the kept gain, and the tests did not protect the results of T-2 and T-13b). All are fixed here, with three Lows. Round 2 approved the change with three Lows, fixed after it: the case of the sponsor with two accounts was not stated, the main number of T-2 was not pinned, and an indentation.
