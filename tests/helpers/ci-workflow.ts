@@ -18,6 +18,7 @@ export type Step = {
 export type Job = {
   needs?: string | string[];
   if?: string;
+  container?: string | { image?: string; options?: string };
   env?: Record<string, string>;
   outputs?: Record<string, string>;
   steps?: Step[];
@@ -54,17 +55,13 @@ export function holds(expression: string | undefined, outputs: Record<string, st
   return operator === "==" ? actual === value : actual !== value;
 }
 
-/** Steps that prepare the runner and verify nothing: the browser install and the OS lookup. */
-const prepares = (step: Step): boolean =>
-  step.id === "os" || (step.run?.startsWith("pnpm exec playwright install") ?? false);
-
 /** Every verification command of the planned and the always-run jobs that `outputs` starts. */
 export function commandsRun(outputs: Record<string, string>): { job: string; command: string }[] {
   const run: { job: string; command: string }[] = [];
   for (const [name, job] of Object.entries(workflow.jobs)) {
     if (name === "changes" || name === "ci-ok" || !holds(job.if, outputs)) continue;
     for (const step of job.steps ?? []) {
-      if (step.run === undefined || prepares(step) || !holds(step.if, outputs)) continue;
+      if (step.run === undefined || !holds(step.if, outputs)) continue;
       // `if: failure()` uploads carry no command, so every step here has a plan condition or none.
       run.push({ job: name, command: step.run.trim() });
     }

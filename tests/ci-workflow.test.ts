@@ -109,8 +109,8 @@ test("no step of the plan's jobs has a condition that could skip it without the 
   for (const name of [...gated, alwaysRun]) {
     for (const step of workflow.jobs[name]!.steps ?? []) {
       if (step.if === undefined) continue;
-      // The browser install steps follow the cache, and the report upload follows a failure.
-      if (step.if === "failure()" || step.if.startsWith("steps.pw-cache.outputs.cache-hit")) {
+      // The report upload follows a failure.
+      if (step.if === "failure()") {
         assert.ok(!/^pnpm (test|check|build|q13|drill|alpha)/.test(step.run ?? ""), `${name}: ${step.run}`);
         continue;
       }
@@ -201,6 +201,21 @@ test("a Pages run that deploys nothing does not take the concurrency group of th
     assert.ok(needsOf(job).length > 0, `${name} needs an earlier job`);
     assert.doesNotMatch(job.if ?? "", /always\(\)|failure\(\)|cancelled\(\)/, name);
   }
+});
+
+// The image holds the browsers and their system packages for one Playwright version, so a version
+// bump has to move the image with it.
+test("the browsers job runs in the Playwright image of the pinned version and installs no browser", () => {
+  const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { devDependencies: Record<string, string> };
+  const version = manifest.devDependencies["@playwright/test"]!;
+  assert.match(version, /^\d+\.\d+\.\d+$/, "an exact version, so one image matches it");
+  const job = workflow.jobs.browsers!;
+  // The user owns the workspace and HOME, which Firefox requires; Chromium needs the host's IPC.
+  assert.deepEqual(job.container, {
+    image: `mcr.microsoft.com/playwright:v${version}-noble`,
+    options: "--user 1001 --ipc=host",
+  });
+  for (const step of job.steps ?? []) assert.doesNotMatch(step.run ?? "", /playwright (install|install-deps)/);
 });
 
 // With continue-on-error a failed step or job reports success, so ci-ok passes what failed.

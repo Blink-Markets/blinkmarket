@@ -236,30 +236,20 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
-    # Usually 3-4 minutes with the browser cache; one hung run took 51 minutes on GitHub's
-    # 6-hour default. 20 minutes still covers a cold browser install.
+    # The Playwright image holds the three browsers and their system packages, so no run fetches
+    # them: installing the packages from a slow mirror took this job past its time limit. The tag
+    # is the @playwright/test version of package.json, and tests/ci-workflow.test.ts holds the two
+    # together. The options follow Playwright's guidance for job containers: the runner's user, so
+    # that HOME and the workspace are its own (Firefox refuses to start otherwise), and the host's
+    # IPC, without which Chromium can run out of memory.
+    container:
+      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      options: --user 1001 --ipc=host
+    # One hung run took 51 minutes on GitHub's 6-hour default.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      # Playwright downloads browser builds per OS release, and ubuntu-latest moves between
-      # releases (24.04 -> 26.04 in November 2026). A key without the release restored the
-      # 24.04 WebKit onto 26.04, where it fails to load libicudata.so.74.
-      - name: Read the OS release
-        id: os
-        run: echo "release=$(. /etc/os-release && echo "${ID}-${VERSION_ID}")" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.os.outputs.release }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Install Playwright browsers
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
-      - name: Install Playwright system dependencies
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: pnpm exec playwright install-deps chromium firefox webkit
       - run: pnpm test:browsers
       - name: GitHub Pages export builds and links resolve
         run: pnpm build:pages && node scripts/check-pages-export.mjs
