@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import {
   alwaysRunTests,
@@ -675,4 +676,107 @@ test("the tests whose inputs the graph cannot see run for every change that coul
   assert.deepEqual(chosen("docs/ROADMAP.md").filter((test) => test.reasons.some((r) => r.startsWith("always runs"))).map((test) => test.file), [
     "tests/repo-conventions.test.ts",
   ]);
+});
+
+// The dry runs above print the plan and run nothing. These run `--ci`, the gate of a selected pull
+// request, in a throwaway repository: the real command and selector, with every step a stub that
+// records that it ran and fails when FAIL_STEP names it.
+const gateSteps = ["check:contracts", "typecheck root", "typecheck web", "typecheck video", "check:boundaries", "tests"];
+
+const recordStep = (name: string) =>
+  `require("node:fs").appendFileSync(process.env.STEP_LOG, ${name} + "\\n");\n` +
+  `if (process.env.FAIL_STEP === ${name}) process.exit(1);\n`;
+
+function inGateRepo(body: (gate: (failStep: string, ...args: string[]) => { status: number | null; stdout: string; ran: string[] }) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "check-changed-gate-"));
+  try {
+    const write = (path: string, content: string, mode = 0o644) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), content, { mode });
+    };
+    for (const path of [
+      "scripts/check-changed.mjs",
+      "scripts/check-changed-select.mjs",
+      "scripts/verify-plan-areas.mjs",
+      ".github/workflows/ci.yml",
+    ]) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      copyFileSync(path, join(dir, path));
+    }
+    write("package.json", '{ "type": "module" }\n');
+    write(".gitignore", "node_modules/\nbin/\n");
+    for (const name of ["check:contracts", "check:boundaries"]) {
+      const script = `scripts/${name.replace(":", "-")}.mjs`;
+      write(script, `import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\n${recordStep(JSON.stringify(name))}`);
+    }
+    write(
+      "node_modules/typescript/bin/tsc",
+      `const at = process.argv.indexOf("-p");\n` +
+        `const name = "typecheck " + (at === -1 ? "root" : process.argv[at + 1].replace("apps/", ""));\n` +
+        recordStep("name"),
+    );
+    // The selector parses with the real compiler; only its command line is a stub.
+    const typescript = createRequire(import.meta.url).resolve("typescript");
+    write("node_modules/typescript/index.js", `module.exports = require(${JSON.stringify(typescript)});\n`);
+    symlinkSync(realpathSync("node_modules/tsx"), join(dir, "node_modules/tsx"), "junction");
+    write(
+      "tests/step.test.ts",
+      `import { appendFileSync } from "node:fs";\nimport { test } from "node:test";\n` +
+        `test("step", () => {\n  appendFileSync(process.env["STEP_LOG"]!, "tests\\n");\n` +
+        `  if (process.env["FAIL_STEP"] === "tests") throw new Error("failing on purpose");\n});\n`,
+    );
+    // The full fallback runs `pnpm check`.
+    write("bin/pnpm", '#!/bin/sh\necho "pnpm $*" >> "$STEP_LOG"\n[ "$FAIL_STEP" != "pnpm $*" ]\n', 0o755);
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+
+    body((failStep, ...args) => {
+      const log = join(dir, "bin", "steps.log");
+      writeFileSync(log, "");
+      // Inside a test run, `node --test` would skip the files it is given and pass.
+      const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+      const result = spawnSync(process.execPath, ["scripts/check-changed.mjs", "--ci", ...args], {
+        cwd: dir,
+        env: { ...env, PATH: `${join(dir, "bin")}${delimiter}${env["PATH"]}`, STEP_LOG: log, FAIL_STEP: failStep },
+        encoding: "utf8",
+      });
+      return { status: result.status, stdout: result.stdout, ran: readFileSync(log, "utf8").split("\n").filter(Boolean) };
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("--ci runs every step, one after another, and passes when they all do", () => {
+  inGateRepo((gate) => {
+    const run = gate("", "--files", "tests/step.test.ts");
+    assert.equal(run.status, 0, run.stdout);
+    assert.deepEqual(run.ran, gateSteps, run.stdout);
+    assert.match(run.stdout, /^check:changed passed/m);
+  });
+});
+
+test("--ci fails when any one of its steps fails", () => {
+  inGateRepo((gate) => {
+    for (const step of gateSteps) {
+      const run = gate(step, "--files", "tests/step.test.ts");
+      assert.equal(run.status, 1, `${step}\n${run.stdout}`);
+      // Without the compiled contracts nothing after them is worth running.
+      assert.deepEqual(run.ran, step === "check:contracts" ? [step] : gateSteps, `${step}\n${run.stdout}`);
+      const label = step === "tests" ? "tests (1 files)" : step;
+      assert.ok(run.stdout.includes(`check:changed FAILED (${label})`), `${step}\n${run.stdout}`);
+    }
+  });
+});
+
+test("--ci falls back to pnpm check and fails when that fails", () => {
+  inGateRepo((gate) => {
+    const fallbacks = [["--files", "package.json"], ["--files"], ["--base", "refs/remotes/origin/"]];
+    for (const args of fallbacks) {
+      for (const [failStep, status] of [["", 0], ["pnpm check", 1]] as const) {
+        const run = gate(failStep, ...args);
+        assert.equal(run.status, status, `${args.join(" ")}\n${run.stdout}`);
+        assert.deepEqual(run.ran, ["pnpm check"], `${args.join(" ")}\n${run.stdout}`);
+      }
+    }
+  });
 });
