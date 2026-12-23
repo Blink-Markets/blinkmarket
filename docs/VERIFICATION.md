@@ -240,13 +240,25 @@ fixed, which calls answer a request, and, for actionlint, another project's list
 
 What these rules do not see, so that nobody takes them for more than they are:
 
-- Focus and skip: a computed member (`test[k]`), an options object given `skip` after it was
-  declared, a helper that is handed the test context and calls `skip()` on it, an early `return`
-  in a test, and a test declared under an `if`. A test function that a helper builds in another way
-  than an alias, `extend` or `mergeTests` is known only by the names `test`, `it`, `describe` and
-  `suite`.
-- Environment writes: one made to a parameter that is handed `process.env`, or to a value that is
-  only sometimes the environment (`env ?? process.env`).
+- Focus and skip: a computed member (`test[k]`); a test function held deeper than one array element
+  or object property (`a[0].only`, `o.a.run.only`), put into a property after the object was
+  declared, taken out of an object by destructuring, or handed to a parameter; an options object
+  given `skip` after it was declared; a helper that is handed the test context and calls `skip()` on
+  it; an early `return` in a test; and a test declared under an `if`. A test function that a helper
+  builds in another way than an alias, `extend` or `mergeTests` is known only by the names `test`,
+  `it`, `describe` and `suite`.
+- Empty tests: a subtest of a test context that was handed on to a helper.
+- Environment writes: one made to a parameter that is handed `process.env`, to a value that is only
+  sometimes the environment (`env ?? process.env`), through a name that is also given some other
+  value (a write made before a copy is assigned to it included), through an array element or an
+  object property that holds the environment, through a `process` got from `require` or `import()`,
+  and through another name for `loadEnvFile`.
+- Promises: a stored one that is never read is refused only when it is `assert.rejects` or
+  `doesNotReject` put straight into a variable. An async callback handed to a parameter that ignores
+  what it returns (`[1].forEach(async …)`) passes: the lint rule for that, `no-misused-promises`,
+  also refuses the async request handlers of the tests' HTTP servers.
+- Dropped errors: a handler passed by name, and a `then` whose rejection handler answers with a
+  value or whose result is kept.
 - Assertions that cannot fail: one on a variable that holds a constant, a value compared with
   itself, and `notEqual` on constants.
 - Allowlists: a skip is listed by its test's title and a write by its variable's name, so a change
