@@ -1,6 +1,6 @@
 // The trader, the RFQ taker. Each tick it settles any fill still in flight, redeems the markets it
-// bought into that are FINAL, and otherwise takes one OPEN market it has not traded yet and has a
-// view on: post an RFQ for the side its model favours, verify the quotes makers send back, and, if
+// bought into that are FINAL, sells a position when a bid meets its limits (not on p2-alpha-1), and
+// otherwise takes one OPEN market it holds nothing in and has a view on: post an RFQ for the side its model favours, verify the quotes makers send back, and, if
 // the best one leaves the model an edge of at least MIN_EDGE_BPS, approve exactly what it can cost
 // and fill it on chain. A market whose spec cannot be read, or that the model has no view on, is
 // never traded: there is no valuation to hold a price against. The wallet, registration and API key
@@ -41,6 +41,11 @@ const DEFAULT_EDGE_BPS = 500;
 const DEFAULT_GAIN_BPS = 2000;
 /** How long the trader waits before it asks again for bids on a position it kept, or for a price in a market without an edge, in chain time. */
 const PRICE_CHECK_SECONDS = 60n;
+/** The relay holds five open requests an account, for 30 seconds each. The trader keeps two of them for entering markets. */
+const RFQ_SECONDS = 30n;
+const MAX_OPEN_SALE_REQUESTS = 3;
+/** The oldest forecast that the trader still trades on: one missed daily window is allowed for. */
+const FORECAST_MAX_AGE_SECONDS = 48 * 3600;
 const MAX_RFQ_ATTEMPTS = 3;
 /** Market ids this trader has filled, redeemed, and (p2-alpha-1 only) passed on for lack of an edge (`state.acted`). */
 const FILLED = "trader.filled";
@@ -99,12 +104,24 @@ const canSell = (ctx: AgentContext) => resolutionRulesOf(ctx.deployment) !== "p2
 const edgeOf = (ctx: AgentContext) => ctx.tradeEdgeBps ?? DEFAULT_EDGE_BPS;
 
 /**
- * This agent's probability of YES. Next to the forecaster it is the probability of its latest forecast, so that one run of the
- * model decides both, and there is none before the first one. Alone the trader asks the model.
+ * This agent's probability of YES. Next to the forecaster it is that of its newest forecast, submitted or still waiting to be, so
+ * that one run of the model decides both. There is none before the first forecast, and none while the newest one is too old.
+ * Alone the trader asks the model.
  */
 async function viewOf(ctx: AgentContext, marketId: string, specHash: string, spec: Parameters<AgentContext["model"]["probabilityBps"]>[0]["spec"]) {
-  if (canSell(ctx) && ctx.roles?.includes("forecaster")) return ctx.state.data.watch?.[marketId]?.prior?.probabilityBps ?? null;
+  if (canSell(ctx) && ctx.roles?.includes("forecaster")) return forecastOf(ctx, marketId);
   return ctx.model.probabilityBps({ marketId: BigInt(marketId), specHash: specHash as Hex, spec });
+}
+
+function forecastOf(ctx: AgentContext, marketId: string): number | null {
+  const record = ctx.state.data.watch?.[marketId];
+  if (!record) return null;
+  const waiting = [record.intent, ...Object.values(record.kept ?? {})].flatMap((intent) =>
+    intent ? [{ at: (JSON.parse(intent.noteBytes) as { checkedAt: number }).checkedAt, probabilityBps: intent.probabilityBps }] : [],
+  );
+  const submitted = record.prior ? [{ at: record.prior.answeredAt, probabilityBps: record.prior.probabilityBps }] : [];
+  const newest = [...submitted, ...waiting].reduce<{ at: number; probabilityBps: number } | null>((a, b) => (a && a.at >= b.at ? a : b), null);
+  return newest && Date.now() / 1000 - newest.at <= FORECAST_MAX_AGE_SECONDS ? newest.probabilityBps : null;
 }
 
 /** Why the trader sells everything at a bid, or null when it keeps its shares (spec O-57). `received` is after the fee. */
@@ -369,6 +386,8 @@ export async function redeemFinal(ctx: AgentContext, filled = actedOn(ctx, FILLE
 const askedForPrice = new WeakMap<AgentContext, Map<string, bigint>>();
 /** When this process last asked for bids on a position, by market id. */
 const askedForBids = new WeakMap<AgentContext, Map<string, bigint>>();
+/** When this process first saw no shares in a market it should hold some in, by market id. */
+const foundEmpty = new WeakMap<AgentContext, Map<string, bigint>>();
 
 /**
  * Asks for bids on one position and sells all of it when the best bid meets `exitReason`. Answers whether it sent a sale. The
@@ -380,9 +399,14 @@ async function sellOne(ctx: AgentContext, s: Settings): Promise<boolean> {
   const { params } = deployment;
   const asked = askedForBids.get(ctx) ?? new Map<string, bigint>();
   askedForBids.set(ctx, asked);
+  const empty = foundEmpty.get(ctx) ?? new Map<string, bigint>();
+  foundEmpty.set(ctx, empty);
   const done = [...actedOn(ctx, EXITED), ...actedOn(ctx, REDEEMED)];
-  for (const marketId of actedOn(ctx, FILLED).filter((id) => !done.includes(id))) {
+  // The position asked about longest ago comes first.
+  const last = (id: string) => Number(asked.get(id) ?? 0n);
+  for (const marketId of actedOn(ctx, FILLED).filter((id) => !done.includes(id)).sort((a, b) => last(a) - last(b))) {
     const now = await chainSeconds(ctx);
+    if ([...asked.values()].filter((at) => now - at < RFQ_SECONDS).length >= MAX_OPEN_SALE_REQUESTS) return false;
     if (now - (asked.get(marketId) ?? 0n) < PRICE_CHECK_SECONDS) continue;
     const { market, spec } = await client.getMarket({ marketId });
     if (market.state !== "OPEN" || BigInt(market.closeAt) <= now || !spec.ok) continue;
@@ -391,7 +415,18 @@ async function sellOne(ctx: AgentContext, s: Settings): Promise<boolean> {
     const taker = ctx.account.address;
     const yes = await holdingOf(ctx, marketId, taker, "YES");
     const [side, position] = yes.held > 0n ? (["YES", yes] as const) : (["NO", await holdingOf(ctx, marketId, taker, "NO")] as const);
-    if (position.held === 0n) continue;
+    if (position.held === 0n) {
+      // A sale that landed although it was recorded as missed. One empty answer can come from a node that lags.
+      const since = empty.get(marketId) ?? now;
+      empty.set(marketId, since);
+      if (now - since < PRICE_CHECK_SECONDS) continue;
+      empty.delete(marketId);
+      actedOn(ctx, EXITED).push(marketId);
+      await ctx.state.save();
+      ctx.log("position_gone", { marketId });
+      continue;
+    }
+    empty.delete(marketId);
     const quantity = position.held.toString();
     const worthBps = side === "YES" ? view : 10_000 - view;
     let rfq: Awaited<ReturnType<typeof client.createRfq>>;
@@ -400,6 +435,8 @@ async function sellOne(ctx: AgentContext, s: Settings): Promise<boolean> {
     } catch (error) {
       // The purchase may not be indexed yet: asked again on the next tick.
       if (error instanceof BlinkApiError && error.body.details?.["reason"] === "NOT_ENOUGH_SHARES") continue;
+      // Other requests of this account are open. The rest of the tick goes on.
+      if (isRefusal(error, "RFQ_LIMIT_REACHED")) return false;
       throw error;
     }
     // Only a request that was posted starts the wait.
