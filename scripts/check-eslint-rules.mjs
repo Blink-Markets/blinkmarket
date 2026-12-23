@@ -113,24 +113,42 @@ function envTargets(context, pattern) {
   }
 }
 
+/** What a write is to: a variable's name, `[expression]` for a computed one, `*` for all of them. */
+function writtenName(context, key) {
+  if (key?.type === "Literal") return String(key.value);
+  return key ? `[${context.sourceCode.getText(key)}]` : "*";
+}
+
+function envName(context, target) {
+  if (isEnv(context, target)) return "*";
+  return target.computed ? writtenName(context, target.property) : target.property.name;
+}
+
 const noEnvWrite = {
   meta: {
     type: "problem",
     schema: [],
     messages: {
-      write: "A write to process.env outlives the test. Pass the environment to what you start, or use a helper in tests/helpers/.",
+      // scripts/check-lint.ts reads the name between the backticks.
+      write: "`{{name}}`: a write to process.env outlives the test. Pass the environment to what you start, or use a helper in tests/helpers/.",
     },
   },
   create(context) {
-    const report = (node) => context.report({ node, messageId: "write" });
-    const written = (node, target) => envTargets(context, target).length > 0 && report(node);
+    const report = (node, name) => context.report({ node, messageId: "write", data: { name } });
+    const written = (pattern) => {
+      for (const target of envTargets(context, pattern)) report(target, envName(context, target));
+    };
     return {
-      AssignmentExpression: (node) => written(node, node.left),
-      UpdateExpression: (node) => written(node, node.argument),
-      "UnaryExpression[operator='delete']": (node) => written(node, node.argument),
-      "ForOfStatement, ForInStatement": (node) => node.left.type !== "VariableDeclaration" && written(node, node.left),
+      AssignmentExpression: (node) => written(node.left),
+      UpdateExpression: (node) => written(node.argument),
+      "UnaryExpression[operator='delete']": (node) => written(node.argument),
+      "ForOfStatement, ForInStatement": (node) => node.left.type !== "VariableDeclaration" && written(node.left),
       "CallExpression[callee.object.name=/^(Object|Reflect)$/][callee.property.name=/^(assign|set|defineProperty|defineProperties|deleteProperty)$/]":
-        (node) => isEnv(context, node.arguments[0]) && report(node),
+        (node) => {
+          const [target, key] = node.arguments;
+          const several = ["assign", "defineProperties"].includes(node.callee.property.name);
+          if (isEnv(context, target)) report(node, writtenName(context, several ? undefined : key));
+        },
     };
   },
 };

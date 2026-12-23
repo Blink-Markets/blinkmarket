@@ -722,21 +722,52 @@ for (const name of ["domain", "schemas", "client"]) {
 const codeFile = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const codeFiles = trackedFiles.filter((path) => codeFile.test(path));
 
-// Skips that stand on purpose. A count only goes down; a focused test is never allowed.
+// Skips that stand on purpose, each named by its test's title. A name only leaves the list; a
+// focused test is never allowed.
 const needsPostgres = "needs a real PostgreSQL (TEST_POSTGRES_ADMIN_URL); the CI job that sets it runs the suite";
 const needsDocker = "needs a Docker daemon; no CI job builds the images (docs/DEVELOPMENT.md), so CI does not run it";
 const viewportOnly = "the behaviour exists at one viewport size: the other Playwright projects have nothing to check";
+const noActionlint = "a machine that cannot download actionlint; CI (the CI variable) fails instead";
 const allowedSkips: readonly Allowed<FocusKind>[] = [
-  ["tests/alpha/autonomous.test.ts", "skip", 3, needsPostgres + " (nightly drill)"],
-  ["tests/alpha/local-alpha.test.ts", "skip", 1, needsPostgres + " (alpha-local)"],
-  ["tests/browser/home.spec.ts", "skip", 1, viewportOnly],
-  ["tests/browser/market-detail.spec.ts", "skip", 1, viewportOnly],
-  ["tests/browser/nav.spec.ts", "skip", 1, viewportOnly],
-  ["tests/browser/spine.spec.ts", "skip", 1, "the spine is not displayed below 760px: nothing to measure there"],
-  ["tests/cdp/cdp-wallet.test.ts", "skip", 1, "needs CDP credentials; run by hand (pnpm check:cdp-wallet), never by CI"],
-  ["tests/images.test.mjs", "skip", 4, needsDocker],
-  ["tests/repo-conventions.test.ts", "skip", 1, "a checkout without origin/main has no migration baseline; the conventions job fails instead"],
-  ["tests/workflow-lint.test.ts", "skip", 2, "a machine that cannot download actionlint; CI (the CI variable) fails instead"],
+  [
+    "tests/alpha/autonomous.test.ts",
+    "skip",
+    [
+      "every autonomous scenario passes",
+      "drill reports a stalled scenario by name",
+      "a stalled market response reaches cleanup and writes a failure report",
+    ],
+    needsPostgres + " (nightly drill)",
+  ],
+  ["tests/alpha/local-alpha.test.ts", "skip", ["infrastructure alone serves a normal market lifecycle for independent actors"], needsPostgres + " (alpha-local)"],
+  ["tests/browser/home.spec.ts", "skip", ["on mobile the advantages start collapsed behind a show-all button and the hero CTA shows"], viewportOnly],
+  ["tests/browser/market-detail.spec.ts", "skip", ["the chart marks each window with changes and each all-carried window, and its tooltip names both"], viewportOnly],
+  ["tests/browser/nav.spec.ts", "skip", ["docs sidebar details is collapsible on mobile"], viewportOnly],
+  ["tests/browser/spine.spec.ts", "skip", ["how-it-works spine fully draws after scrolling chapters through"], "the spine is not displayed below 760px: nothing to measure there"],
+  ["tests/cdp/cdp-wallet.test.ts", "skip", ["CDP server account onboards and signs every agent payload"], "needs CDP credentials; run by hand (pnpm check:cdp-wallet), never by CI"],
+  [
+    "tests/images.test.mjs",
+    "skip",
+    [
+      'name + " image runs as a non-root user"',
+      'name + " image holds only its bundle and no secret or source"',
+      'name + " entry fails closed without configuration"',
+      'name + " healthcheck uses /health/live and the stub reports healthy"',
+    ],
+    needsDocker,
+  ],
+  [
+    "tests/repo-conventions.test.ts",
+    "skip",
+    ["no migration or pinned checksum that exists on the base branch has changed"],
+    "a checkout without origin/main has no migration baseline; the conventions job fails instead",
+  ],
+  [
+    "tests/workflow-lint.test.ts",
+    "skip",
+    ["actionlint refuses a workflow with a broken job reference and expression", "every workflow passes actionlint"],
+    noActionlint,
+  ],
 ];
 
 const scanFocus = (files: readonly string[]) =>
@@ -861,6 +892,31 @@ test("an allowlist entry covers its count and no more, and a stale one is report
   assert.match(compareWithAllowlist(found, [["a.test.ts", "skip", 1, "r"]]).unlisted.join(), /2 found, 1 allowed/);
   assert.match(compareWithAllowlist(found, [["a.test.ts", "skip", 3, "r"]]).stale.join(), /says 3, the file has 2/);
   assert.match(compareWithAllowlist(found, []).unlisted.join(), /a\.test\.ts:1: x/);
+});
+
+test("an entry that names its subjects is not satisfied by another one in the same file", () => {
+  const skip = (line: number, subject: string) => ({ line, kind: "skip" as const, text: "x", subject });
+  const found = new Map([["a.test.ts", [skip(1, "first"), skip(2, "second")]]]);
+  assert.deepEqual(compareWithAllowlist(found, [["a.test.ts", "skip", ["second", "first"], "r"]]), { unlisted: [], stale: [] });
+  const swapped = compareWithAllowlist(found, [["a.test.ts", "skip", ["first", "third"], "r"]]);
+  assert.match(swapped.unlisted.join(), /a\.test\.ts:2: x \[second\]/);
+  assert.match(swapped.stale.join(), /names `third`/);
+  // One name covers one finding.
+  assert.match(compareWithAllowlist(found, [["a.test.ts", "skip", ["first"], "r"]]).unlisted.join(), /\[second\]/);
+});
+
+test("a skip is named by its test's title, or by its reason outside a test", () => {
+  const subjects = (body: string) =>
+    findFocusAndSkips("a.test.ts", `import { test, describe, beforeEach } from "node:test";\n${body}`).map((hit) => hit.subject);
+  const forms: [string, string][] = [
+    [`test("a name", { skip: true }, () => {});`, "a name"],
+    [`test(name + " image", { skip: true }, () => {});`, `name + " image"`],
+    [`describe.skip("a suite", () => {});`, "a suite"],
+    [`test("outer", () => { test.skip(flag, "375px only"); });`, "outer"],
+    [`test("outer", (t) => { t.skip("why"); });`, "outer"],
+    [`beforeEach((t) => t.skip("why"));`, "why"],
+  ];
+  for (const [body, subject] of forms) assert.deepEqual(subjects(body), [subject], body);
 });
 
 // --- Checks stay honest: no sleep and no retry ------------------------------------------------

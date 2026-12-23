@@ -80,6 +80,25 @@ test("a write to process.env is refused outside tests/helpers/", async () => {
   assert.deepEqual(await rules(inTest("process.env.A = '1';"), "tests/helpers/anvil.ts"), []);
 });
 
+test("a write to process.env names what it writes, which an allowlist entry can require", async () => {
+  const forms: [string, string][] = [
+    ["process.env.A = '1';", "A"],
+    ["delete process.env['B'];", "B"],
+    ["const e = process.env;\n e.C = '1';", "C"],
+    ["const name = 'D';\n process.env[name] = '1';", "[name]"],
+    ["Object.assign(process.env, {});", "*"],
+    ["Reflect.set(process.env, 'E', '1');", "E"],
+    ["process.env = {};", "*"],
+  ];
+  for (const [body, name] of forms) {
+    const [result] = await eslint.lintText(inTest(body), { filePath: "tests/brier.test.ts" });
+    assert.deepEqual(result!.messages.map((message) => message.message.split(":")[0]), [`\`${name}\``], body);
+  }
+  const results = [{ filePath: `${root}tests/a.test.ts`, messages: [{ ruleId: "blink/no-env-write", severity: 2, line: 1, message: "`A`: a write" }] }];
+  assert.deepEqual(lintProblems(root, results, [["tests/a.test.ts", "blink/no-env-write", ["A"], "why"]], new Set()).failures, []);
+  assert.equal(lintProblems(root, results, [["tests/a.test.ts", "blink/no-env-write", ["B"], "why"]], new Set()).failures.length, 2);
+});
+
 test("a fast-check property needs a fixed seed", async () => {
   const property = (params: string, before = "") => `import * as fc from "fast-check";\n${imports}${before}test("t", () => {\n  fc.assert(fc.property(fc.nat(), (n) => assert.ok(n >= 0))${params});\n});\n`;
   // fast-check is not installed here, so the type-aware rules are left out of the comparison.

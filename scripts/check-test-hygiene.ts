@@ -14,6 +14,8 @@ export interface Finding<Kind extends string = string> {
   line: number;
   kind: Kind;
   text: string;
+  /** What the finding is about (a test's title, a variable), for an allowlist entry to name. */
+  subject?: string;
 }
 
 const testModules = new Set(["node:test", "test", "@playwright/test"]);
@@ -321,10 +323,28 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
 
   const findings: Finding<FocusKind>[] = [];
   const seen = new Set<string>();
-  const report = (node: ts.Node, kind: FocusKind) => {
+  /** `title` is that of the test around `node`; a skip outside one is known by its reason. */
+  const report = (node: ts.Node, kind: FocusKind, title: string | undefined) => {
     const key = `${node.pos}:${node.end}:${kind}`;
-    if (!seen.has(key)) findings.push(finding(file, node, kind));
+    if (seen.has(key)) return;
     seen.add(key);
+    const found = finding(file, node, kind);
+    findings.push({ ...found, subject: title ?? reasonOf(node) ?? found.text });
+  };
+
+  /** The last string handed to the call `node` is, or is the callee of. */
+  const reasonOf = (node: ts.Node): string | undefined => {
+    const call = ts.isCallExpression(node) ? node : ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent : undefined;
+    return call?.arguments.map(unwrap).filter(ts.isStringLiteralLike).at(-1)?.text;
+  };
+
+  /** What a declaring call is called: its title, or the source of the expression that stands for it. */
+  const titleOf = (call: ts.CallExpression): string | undefined => {
+    const [first, ...rest] = call.arguments.map(unwrap);
+    if (!first || ts.isFunctionLike(first)) return undefined;
+    if (ts.isStringLiteralLike(first)) return first.text;
+    const declares = rest.some((argument) => ts.isFunctionLike(argument) || ts.isObjectLiteralExpression(argument));
+    return declares ? first.getText(file).replace(/\s+/g, " ") : undefined;
   };
 
   /** Whether `call` declares a test, suite or hook; `contexts` are the test-context names in scope. */
@@ -335,23 +355,23 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
     return contexts.has(callee.root) && callee.names[0] === "test";
   };
 
-  const checkBinding = (pattern: ts.ObjectBindingPattern) => {
+  const checkBinding = (pattern: ts.ObjectBindingPattern, title: string | undefined) => {
     for (const element of pattern.elements) {
       const name = element.propertyName ?? element.name;
-      if (ts.isIdentifier(name) && Object.hasOwn(members, name.text)) report(element, members[name.text]!);
+      if (ts.isIdentifier(name) && Object.hasOwn(members, name.text)) report(element, members[name.text]!, title);
     }
   };
 
   // Options objects, followed through `a ? b : c`, spreads and local constants. What cannot be
   // followed (an import, a parameter, a call) is reported: it could skip or focus the test.
-  const checkOptions = (expression: ts.Expression, at: ts.Node, followed: Set<ts.Node>): void => {
+  const checkOptions = (expression: ts.Expression, at: ts.Node, title: string | undefined, followed: Set<ts.Node>): void => {
     const node = unwrap(expression);
     if (followed.has(node)) return;
     followed.add(node);
     if (ts.isObjectLiteralExpression(node)) {
       for (const property of node.properties) {
         if (ts.isSpreadAssignment(property)) {
-          checkOptions(property.expression, at, followed);
+          checkOptions(property.expression, at, title, followed);
           continue;
         }
         const name = property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : "";
@@ -360,49 +380,50 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
           const value = property.initializer;
           if (value.kind === ts.SyntaxKind.FalseKeyword || (ts.isIdentifier(value) && value.text === "undefined")) continue;
         }
-        report(property, optionNames[name]!);
+        report(property, optionNames[name]!, title);
       }
     } else if (ts.isConditionalExpression(node)) {
-      checkOptions(node.whenTrue, at, followed);
-      checkOptions(node.whenFalse, at, followed);
+      checkOptions(node.whenTrue, at, title, followed);
+      checkOptions(node.whenFalse, at, title, followed);
     } else if (ts.isBinaryExpression(node)) {
-      checkOptions(node.right, at, followed);
+      checkOptions(node.right, at, title, followed);
     } else if (ts.isIdentifier(node) && node.text !== "undefined") {
       const initializers = values.get(node.text);
-      if (initializers) for (const value of initializers) checkOptions(value, at, followed);
-      else if (!functions.has(node.text)) report(at, "opaque-options");
+      if (initializers) for (const value of initializers) checkOptions(value, at, title, followed);
+      else if (!functions.has(node.text)) report(at, "opaque-options", title);
     } else if (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-      report(at, "opaque-options");
+      report(at, "opaque-options", title);
     }
   };
 
   // The local names under which node:test's own `only`, `skip` and `todo` were imported.
   const bare = bareImports(file);
 
-  const visit = (node: ts.Node, contexts: Set<string>): void => {
+  const visit = (node: ts.Node, contexts: Set<string>, title?: string): void => {
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const reference = chain(node);
       const name = reference?.names.at(-1);
       if (reference && name && Object.hasOwn(members, name)) {
-        if (startsAtTest(reference.root, reference.names) || contexts.has(reference.root)) report(node, members[name]!);
+        if (startsAtTest(reference.root, reference.names) || contexts.has(reference.root)) report(node, members[name]!, title);
       }
     }
     // `skip("name", ...)`, imported from node:test under this or another name.
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       const imported = bare.get(node.expression.text);
-      if (imported) report(node, imported);
+      if (imported) report(node, imported, titleOf(node) ?? title);
     }
     if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
       const source = chain(node.initializer);
-      if (source && (testNames.has(source.root) || contexts.has(source.root))) checkBinding(node.name);
+      if (source && (testNames.has(source.root) || contexts.has(source.root))) checkBinding(node.name, title);
     }
     if (ts.isCallExpression(node) && isTestCall(node, contexts)) {
+      const own = titleOf(node) ?? title;
       node.arguments.forEach((argument, index) => {
         const value = unwrap(argument);
         if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value) || ts.isFunctionLike(value)) return;
         // In `name, options, body`, whatever stands before the body is the options.
         const beforeBody = index < node.arguments.length - 1;
-        if (ts.isObjectLiteralExpression(value) || (beforeBody && index > 0)) checkOptions(value, argument, new Set());
+        if (ts.isObjectLiteralExpression(value) || (beforeBody && index > 0)) checkOptions(value, argument, own, new Set());
       });
       // The parameters of the body are test contexts (`t.skip()`, Playwright's `testInfo`).
       for (const argument of node.arguments) {
@@ -412,15 +433,15 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
         const inner = new Set(contexts);
         for (const parameter of body.parameters) {
           if (ts.isIdentifier(parameter.name)) inner.add(parameter.name.text);
-          else if (ts.isObjectBindingPattern(parameter.name)) checkBinding(parameter.name);
+          else if (ts.isObjectBindingPattern(parameter.name)) checkBinding(parameter.name, own);
         }
-        visit(body, inner);
+        visit(body, inner, own);
       }
-      visit(node.expression, contexts);
-      for (const argument of node.arguments) if (!ts.isFunctionLike(unwrap(argument))) visit(argument, contexts);
+      visit(node.expression, contexts, own);
+      for (const argument of node.arguments) if (!ts.isFunctionLike(unwrap(argument))) visit(argument, contexts, own);
       return;
     }
-    node.forEachChild((child) => visit(child, contexts));
+    node.forEachChild((child) => visit(child, contexts, title));
   };
   visit(file, new Set());
   // A body named by identifier is visited once from its test call and once where it is declared;
@@ -604,8 +625,11 @@ export function findWaitsAndRetries(path: string, text: string): Finding<WaitKin
 
 // --- Allowlists that only shrink ----------------------------------------------------------------
 
-/** `count` findings of one kind in one file, and why they are allowed. */
-export type Allowed<Kind extends string = string> = readonly [path: string, kind: Kind, count: number, reason: string];
+/**
+ * The findings of one kind that one file may have, and why: how many, or the subject of each, so
+ * that one violation cannot be swapped for another.
+ */
+export type Allowed<Kind extends string = string> = readonly [path: string, kind: Kind, allowed: number | readonly string[], reason: string];
 
 /**
  * What differs between the findings and the allowlist: findings above an entry's count (or with no
@@ -617,21 +641,43 @@ export function compareWithAllowlist<Kind extends string>(
 ): { unlisted: string[]; stale: string[] } {
   const unlisted: string[] = [];
   const stale: string[] = [];
-  const budget = new Map(allowed.map(([path, kind, count]) => [`${path} ${kind}`, count]));
+  const budget = new Map(allowed.map(([path, kind, limit]) => [`${path} ${kind}`, limit]));
   const counts = new Map<string, Finding<Kind>[]>();
   for (const [path, list] of findings) {
     for (const item of list) counts.set(`${path} ${item.kind}`, [...(counts.get(`${path} ${item.kind}`) ?? []), item]);
   }
+  /** The names of `names` that no item of `list` uses up, and the items that no name covers. */
+  const match = (list: readonly Finding<Kind>[], names: readonly string[]) => {
+    const unused = [...names];
+    const uncovered = list.filter((item) => {
+      const at = unused.indexOf(item.subject ?? "");
+      if (at < 0) return true;
+      unused.splice(at, 1);
+      return false;
+    });
+    return { unused, uncovered };
+  };
+  const where = (path: string, list: readonly Finding<Kind>[]) =>
+    list.map((item) => `\n    ${path}:${item.line}: ${item.text}${item.subject === undefined ? "" : ` [${item.subject}]`}`).join("");
   for (const [key, list] of counts) {
     const limit = budget.get(key) ?? 0;
-    if (list.length <= limit) continue;
     const [path, kind] = key.split(" ") as [string, string];
-    const where = list.map((item) => `\n    ${path}:${item.line}: ${item.text}`).join("");
-    unlisted.push(`${kind} in ${path}: ${list.length} found, ${limit} allowed${where}`);
+    if (typeof limit === "number") {
+      if (list.length > limit) unlisted.push(`${kind} in ${path}: ${list.length} found, ${limit} allowed${where(path, list)}`);
+    } else {
+      const { uncovered } = match(list, limit);
+      if (uncovered.length > 0) unlisted.push(`${kind} in ${path}: not on the allowlist${where(path, uncovered)}`);
+    }
   }
-  for (const [path, kind, count] of allowed) {
-    const found = counts.get(`${path} ${kind}`)?.length ?? 0;
-    if (found < count) stale.push(`${path} ${kind}: the allowlist says ${count}, the file has ${found}: lower or remove the entry`);
+  for (const [path, kind, limit] of allowed) {
+    const list = counts.get(`${path} ${kind}`) ?? [];
+    if (typeof limit === "number") {
+      if (list.length < limit) stale.push(`${path} ${kind}: the allowlist says ${limit}, the file has ${list.length}: lower or remove the entry`);
+    } else {
+      for (const name of match(list, limit).unused) {
+        stale.push(`${path} ${kind}: the allowlist names \`${name}\`, which the file no longer has: remove it`);
+      }
+    }
   }
   return { unlisted, stale };
 }

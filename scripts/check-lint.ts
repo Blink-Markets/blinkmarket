@@ -15,11 +15,21 @@ const restore = "saves the value and restores it in the same test";
 const byCallee = "the assertions are in the body the test passes to a helper";
 
 export const allowedLint: readonly Allowed[] = [
-  ["tests/agents-forecaster-events.test.ts", "blink/no-env-write", 4, restore],
-  ["tests/agents-watch.test.ts", "blink/no-env-write", 4, restore],
-  ["tests/cdp/cdp-wallet.test.ts", "blink/no-env-write", 2, "turns the SDK's reporting off for the whole file; never runs in CI"],
-  ["tests/llm-agent-sdk.test.ts", "blink/no-env-write", 3, restore],
-  ["tests/q13-llm-budget.test.ts", "blink/no-env-write", 6, restore],
+  ["tests/agents-forecaster-events.test.ts", "blink/no-env-write", ["[name]", "[name]", "[name]", "*"], restore],
+  ["tests/agents-watch.test.ts", "blink/no-env-write", ["[name]", "[name]", "[name]", "[name]"], restore],
+  [
+    "tests/cdp/cdp-wallet.test.ts",
+    "blink/no-env-write",
+    ["DISABLE_CDP_ERROR_REPORTING", "DISABLE_CDP_USAGE_TRACKING"],
+    "turns the SDK's reporting off for the whole file; never runs in CI",
+  ],
+  ["tests/llm-agent-sdk.test.ts", "blink/no-env-write", ["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"], restore],
+  [
+    "tests/q13-llm-budget.test.ts",
+    "blink/no-env-write",
+    ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_LOG", "ANTHROPIC_AUTH_TOKEN", "[name]", "[name]"],
+    restore,
+  ],
 
   ["tests/agents-forecaster-events.test.ts", "blink/no-swallowed-error", 4, "debt: a failing tick passes if the outcome holds; " + optional],
   ["tests/alpha-lifecycle.test.ts", "blink/no-swallowed-error", 3, `${probe}; ${optional}`],
@@ -72,7 +82,9 @@ export function lintProblems(root: string, results: readonly Result[], allowed: 
         continue;
       }
       const list = findings.get(path) ?? [];
-      list.push({ line: message.line, kind: message.ruleId, text: message.message });
+      // A message that opens with a name in backticks says what it is about.
+      const subject = /^`([^`]+)`: /.exec(message.message)?.[1];
+      list.push({ line: message.line, kind: message.ruleId, text: message.message, ...(subject === undefined ? {} : { subject }) });
       findings.set(path, list);
     }
   }
