@@ -80,6 +80,8 @@ function report(result, summarize) {
   if (!result.ok) {
     if (result.output !== "") console.log(result.output.trimEnd());
   }
+  // The lint passes with what its observing rules found; under --ci that is in the log already.
+  else if (result.label === "lint" && /^OBSERVE /m.test(result.output)) console.log(result.output.trimEnd());
   else if (summarize) {
     const lines = result.output
       .split("\n")

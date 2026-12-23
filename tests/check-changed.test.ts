@@ -728,7 +728,8 @@ const recordStep = (name: string) =>
 type Gate = (failStep: string, ...args: string[]) => { status: number | null; stdout: string; ran: string[] };
 
 /** `gate` is the command as a pull request runs it, with `--ci`; `local` is the same without it. */
-function inGateRepo(body: (gate: Gate, local: Gate) => void): void {
+/** `lintPrints` is added to the lint's stub. */
+function inGateRepo(body: (gate: Gate, local: Gate) => void, lintPrints = ""): void {
   const dir = mkdtempSync(join(tmpdir(), "check-changed-gate-"));
   try {
     const write = (path: string, content: string, mode = 0o644) => {
@@ -758,7 +759,7 @@ function inGateRepo(body: (gate: Gate, local: Gate) => void): void {
     );
     write(
       "scripts/check-lint.ts",
-      `import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\n${recordStep('"lint"')}`,
+      `import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\n${recordStep('"lint"')}${lintPrints}`,
     );
     // The selector parses with the real compiler; only its command line is a stub.
     const typescript = createRequire(import.meta.url).resolve("typescript");
@@ -846,6 +847,15 @@ test("the lint runs, and can fail the run, whatever the change touches", () => {
     assert.deepEqual(ran.filter((step) => step !== "tests"), ["typecheck root", "lint", "check:boundaries"]);
   });
   assert.match(run("--dry-run", "--files", "docs/ROADMAP.md"), /^Checks: lint, (check:contracts, )?check:boundaries$/m);
+});
+
+// scripts/check-lint.ts reports an observing rule and passes, so the verdict alone would hide it.
+test("a local run shows what the lint only observes", () => {
+  inGateRepo((_gate, local) => {
+    const run = local("", "--files", "tests/step.test.ts");
+    assert.equal(run.status, 0, run.stdout);
+    assert.match(run.stdout, /^ok {3}lint .*\nOBSERVE lint \(would fail when enforced\): a rule\n {4}tests\/a\.test\.ts:1: why$/m);
+  }, 'console.log("OBSERVE lint (would fail when enforced): a rule\\n    tests/a.test.ts:1: why");\n');
 });
 
 // `--ci` lists its steps itself, so a step added to `pnpm check` would run on the push to main and
