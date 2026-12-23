@@ -96,9 +96,9 @@ test("the reviewed commit has to be the head", () => {
 });
 
 test("Chinese outside quotes is reported, in the title and in the body", () => {
-  assert.equal(problems(body({ what: "修正一個錯誤" })).length, 1);
-  assert.equal(problems(body(), "fix: 修正 the id").length, 1);
-  assert.deepEqual(problems(body({ what: 'The user asked "修正" (fix it).' })), []);
+  assert.equal(problems(body({ what: "\u4fee\u6b63\u4e00\u500b\u932f\u8aa4" })).length, 1);
+  assert.equal(problems(body(), "fix: \u4fee\u6b63 the id").length, 1);
+  assert.deepEqual(problems(body({ what: 'The user asked "\u4fee\u6b63" (fix it).' })), []);
 });
 
 test("the script reads the event from the environment and never fails while observing", () => {
@@ -110,7 +110,7 @@ test("the script reads the event from the environment and never fails while obse
       env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: summary, ...env },
     });
   try {
-    const bad = run({ PR_TITLE: "Stuff\n::error::injected", PR_BODY: "修正\n::stop-commands::x", PR_HEAD_SHA: head });
+    const bad = run({ PR_TITLE: "Stuff\n::error::injected", PR_BODY: "\u4fee\u6b63\n::stop-commands::x", PR_HEAD_SHA: head });
     assert.match(bad, /OBSERVE pr-description \(would fail when enforced\): title/);
     // Text of the pull request never starts a line of the log, where it would be read as a command.
     assert.deepEqual(bad.split("\n").filter((line) => line.startsWith("::")).map((line) => line.split(" ")[0]), ["::warning"]);
