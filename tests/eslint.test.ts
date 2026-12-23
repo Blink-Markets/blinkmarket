@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import { lintProblems } from "../scripts/check-lint.ts";
@@ -200,6 +202,24 @@ test("an assertion on constants is reported, however it is imported or written",
   for (const body of ["assert.ok(!Math.PI);", "assert.ok(false);", "assert.equal(1, 2);", "assert.ok([1].every(Boolean));", "assert.equal(Math.PI, Math.PI);"]) {
     assert.deepEqual(await rules(inTest(body)), [], body);
   }
+});
+
+test("what git ignores under tests/, such as a Playwright report, is not read", async () => {
+  const probe = mkdtempSync(join(root, "tests/.lint-probe-"));
+  try {
+    for (const file of ["kept.js", "playwright-report/trace/bundle.js", "test-results/output.js"]) {
+      mkdirSync(dirname(join(probe, file)), { recursive: true });
+      writeFileSync(join(probe, file), "export {};\n");
+    }
+    const read = (await eslint.lintFiles([relative(root, probe)])).map((result) => relative(probe, result.filePath));
+    assert.deepEqual(read, ["kept.js"]);
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+  for (const path of ["tests/browser/playwright-report/trace/index.js", "tests/browser/test-results/a.js", "tests/tmp/a.ts"]) {
+    assert.equal(await eslint.isPathIgnored(path), true, path);
+  }
+  assert.equal(await eslint.isPathIgnored("tests/brier.test.ts"), false);
 });
 
 test("a disable comment does not silence a rule", async () => {
