@@ -784,6 +784,15 @@ test("the focus and skip finder reads focus, skip and todo in every form it can 
     [`test("a", { only: true }, () => {});`, "only"],
     [`const focused = it.only; focused("a", () => {});`, "only"],
     [`const { only } = test;`, "only"],
+    [`(<any>test).only("a", () => {});`, "only"],
+    [`(test as any).only("a", () => {});`, "only"],
+    [`let d; d = test; d.only("a");`, "only"],
+    [`let d; d ??= describe; d.only("a", () => {});`, "only"],
+    [`const [r] = [test]; r.only("a");`, "only"],
+    [`let r; [r] = [it]; r.only("a");`, "only"],
+    [`const o = { run: test }; o.run.only("a");`, "only"],
+    [`const o = { test }; o.test.only("a");`, "only"],
+    [`const o = { run: test }; const d = o.run; d.only("a");`, "only"],
     [`test("a", async (t) => { t.runOnly(true); });`, "only"],
     [`test.skip("a", () => {});`, "skip"],
     [`test("a", { skip: true }, () => {});`, "skip"],
@@ -838,6 +847,13 @@ test("the focus and skip finder leaves words that are not the test API alone", (
     // test.only("a") in a comment, and test.skip too
     const text = 'it.only("a", { skip: true })';
     const decision = { skip: "CONFLICTED" };
+    const holder = { run: test, queue: new Queue() };
+    holder.queue.skip();
+    const [first, second] = [test, new Queue()];
+    second.skip();
+    let later;
+    later = new Queue();
+    later.only();
     assert.fail(decision.skip);
     const limit = 5;
     test("skip only todo", { timeout: limit, concurrency: false }, async (t) => {
@@ -854,6 +870,8 @@ test("the focus and skip finder follows a test function through a local re-expor
     "tests/fixture.ts": `export { test, test as check } from "node:test";\nexport const proxy = {};`,
     "tests/browser/fixtures.ts": `import { test as base } from "@playwright/test";\nexport const test = base.extend({});\nexport default base.extend({});`,
     "tests/chain.ts": `export * from "./fixture.ts";`,
+    "tests/namespace.ts": `export * as ns from "node:test";`,
+    "tests/renamed.ts": `export * as ns from "./fixture.ts";`,
     "tests/local.mjs": `import { it } from "node:test";\nconst spec = it;\nexport { spec };`,
   };
   const kinds = (body: string) => findFocusAndSkips("tests/a.test.ts", body, (path) => fixtures[path]).map((hit) => hit.kind);
@@ -869,10 +887,17 @@ test("the focus and skip finder follows a test function through a local re-expor
     [`const runner = await import("node:test");\nrunner.test.only("a");`, "only"],
     [`import { mergeTests, test as base } from "@playwright/test";\nconst t = mergeTests(base, base);\nt.only("a", () => {});`, "only"],
     [`import { skip as later } from "node:test";\nlater("a", () => {});`, "skip"],
+    [`import nt = require("node:test");\nnt.only("a", () => {});`, "only"],
+    [`import { ns } from "./namespace";\nns.test.only("a");`, "only"],
+    [`import { ns } from "./namespace";\nconst d = ns.describe;\nd.skip("a");`, "skip"],
+    [`import { ns } from "./renamed";\nns.check.only("a");`, "only"],
+    [`import * as all from "./namespace";\nall.ns.test.only("a");`, "only"],
+    [`const runner = require("node:test");\nconst t = runner.test;\nt.only("a");`, "only"],
   ];
   for (const [body, kind] of forms) assert.deepEqual(kinds(body), [kind], body);
   // Something else the same module exports is not a test function.
   assert.deepEqual(kinds(`import { proxy } from "./fixture";\nproxy.fail("x");`), []);
+  assert.deepEqual(kinds(`import { ns } from "./renamed";\nns.proxy.fail("x");`), []);
 });
 
 test("outside test files, a name is a test function only when a test framework gave it", () => {

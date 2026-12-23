@@ -85,6 +85,7 @@ function unwrap(node: ts.Expression): ts.Expression {
     ts.isAsExpression(node) ||
     ts.isSatisfiesExpression(node) ||
     ts.isNonNullExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
     ts.isAwaitExpression(node)
   ) {
     return unwrap(node.expression);
@@ -113,6 +114,35 @@ function declarations(file: ts.SourceFile): Map<string, ts.Expression[]> {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       found.set(node.name.text, [...(found.get(node.name.text) ?? []), node.initializer]);
     }
+  });
+  return found;
+}
+
+const assigning = new Set([
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+  ts.SyntaxKind.QuestionQuestionEqualsToken,
+]);
+
+/**
+ * Every value a name is given that a test function can travel by: `const a = b`, `a = b`, and the
+ * elements of `[a] = [b]`.
+ */
+function aliasValues(file: ts.SourceFile): Map<string, ts.Expression[]> {
+  const found = new Map<string, ts.Expression[]>();
+  const add = (target: ts.Node, value: ts.Expression): void => {
+    if (ts.isIdentifier(target)) found.set(target.text, [...(found.get(target.text) ?? []), value]);
+    const source = unwrap(value);
+    if (!(ts.isArrayBindingPattern(target) || ts.isArrayLiteralExpression(target)) || !ts.isArrayLiteralExpression(source)) return;
+    target.elements.forEach((element, index) => {
+      const item = source.elements[index];
+      if (item && !ts.isOmittedExpression(element)) add(ts.isBindingElement(element) ? element.name : element, item);
+    });
+  };
+  walk(file, (node) => {
+    if (ts.isVariableDeclaration(node) && node.initializer) add(node.name, node.initializer);
+    if (ts.isBinaryExpression(node) && assigning.has(node.operatorToken.kind)) add(node.left, node.right);
   });
   return found;
 }
@@ -163,7 +193,7 @@ function loadedModule(expression: ts.Expression): string | undefined {
   return loads && specifier && ts.isStringLiteralLike(specifier) ? specifier.text : undefined;
 }
 
-function readImports(file: ts.SourceFile, path: string, read: Read, seen: Map<string, Set<string>>): Imports {
+function readImports(file: ts.SourceFile, path: string, read: Read, seen: Map<string, TestExports>): Imports {
   const found: Imports = {
     testNames: new Set(),
     namespaces: new Map(),
@@ -178,6 +208,14 @@ function readImports(file: ts.SourceFile, path: string, read: Read, seen: Map<st
     if (imported === "mergeTests") found.builders.add(local);
   };
   for (const statement of file.statements) {
+    // `import nt = require("node:test")`.
+    if (ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference)) {
+      const specifier = statement.moduleReference.expression;
+      if (ts.isStringLiteral(specifier) && testModules.has(specifier.text)) {
+        found.testNames.add(statement.name.text);
+        found.namespaces.set(statement.name.text, frameworkMembers);
+      }
+    }
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
     const module = statement.moduleSpecifier.text;
     const clause = statement.importClause;
@@ -203,10 +241,14 @@ function readImports(file: ts.SourceFile, path: string, read: Read, seen: Map<st
       const exported = testExportsOf(target, read, seen);
       if (exported.size === 0) continue;
       if (clause.name && exported.has("default")) found.testNames.add(clause.name.text);
-      if (bindings && ts.isNamespaceImport(bindings)) found.namespaces.set(bindings.name.text, exported);
+      if (bindings && ts.isNamespaceImport(bindings)) found.namespaces.set(bindings.name.text, new Set(exported.keys()));
       else {
         for (const element of bindings?.elements ?? []) {
-          if (exported.has((element.propertyName ?? element.name).text)) found.testNames.add(element.name.text);
+          const imported = (element.propertyName ?? element.name).text;
+          if (!exported.has(imported)) continue;
+          const members = exported.get(imported);
+          if (members) found.namespaces.set(element.name.text, members);
+          else found.testNames.add(element.name.text);
         }
       }
     }
@@ -256,14 +298,15 @@ function isTestValue(expression: ts.Expression, names: ReadonlySet<string>, impo
   const reference = chain(node);
   if (!reference) return false;
   let rest = reference.names;
-  if (!names.has(reference.root)) {
-    if (!rest[0] || !imports.namespaces.get(reference.root)?.has(rest[0])) return false;
-    rest = rest.slice(1);
-  }
+  if (rest[0] && imports.namespaces.get(reference.root)?.has(rest[0])) rest = rest.slice(1);
+  else if (!names.has(reference.root)) return false;
   return rest.every((name) => name === "describe" || name in members);
 }
 
-/** Adds to `names` every `const` of the file that stands for one of them. */
+/**
+ * Adds to `names` every variable of the file that stands for one of them, and to the namespaces
+ * every object that holds one in a property (`{ run: test }`).
+ */
 function followAliases(values: ReadonlyMap<string, ts.Expression[]>, names: Set<string>, imports: Imports): Set<string> {
   for (let grew = true; grew; ) {
     grew = false;
@@ -272,39 +315,58 @@ function followAliases(values: ReadonlyMap<string, ts.Expression[]>, names: Set<
         names.add(name);
         grew = true;
       }
+      for (const property of initializers.map(unwrap).filter(ts.isObjectLiteralExpression).flatMap((object) => [...object.properties])) {
+        const held = ts.isShorthandPropertyAssignment(property) ? property.name : ts.isPropertyAssignment(property) ? property.initializer : undefined;
+        const key = keyOf(property.name);
+        const members = imports.namespaces.get(name);
+        if (!held || !key || members?.has(key) || !isTestValue(held, names, imports)) continue;
+        imports.namespaces.set(name, new Set([...(members ?? []), key]));
+        grew = true;
+      }
     }
   }
   return names;
 }
 
+/** A module's exports by name: a test function, or (`export * as ns`) a namespace with its members. */
+type TestExports = Map<string, ReadonlySet<string> | undefined>;
+
 /** The names `path` exports that are test functions: passed on from a framework, or built from one. */
-function testExportsOf(path: string, read: Read, seen: Map<string, Set<string>>): Set<string> {
+function testExportsOf(path: string, read: Read, seen: Map<string, TestExports>): TestExports {
   const known = seen.get(path);
   if (known) return known;
-  const exported = new Set<string>();
+  const exported: TestExports = new Map();
   seen.set(path, exported);
   const file = parse(path, read(path) ?? "");
   const imports = readImports(file, path, read, seen);
-  const names = followAliases(declarations(file), new Set(imports.testNames), imports);
+  const names = followAliases(aliasValues(file), new Set(imports.testNames), imports);
   for (const statement of file.statements) {
     if (ts.isExportAssignment(statement)) {
-      if (!statement.isExportEquals && isTestValue(statement.expression, names, imports)) exported.add("default");
+      if (!statement.isExportEquals && isTestValue(statement.expression, names, imports)) exported.set("default", undefined);
     } else if (ts.isVariableStatement(statement)) {
       if (!statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue;
       for (const declaration of statement.declarationList.declarations) {
-        if (ts.isIdentifier(declaration.name) && names.has(declaration.name.text)) exported.add(declaration.name.text);
+        if (ts.isIdentifier(declaration.name) && names.has(declaration.name.text)) exported.set(declaration.name.text, undefined);
       }
     } else if (ts.isExportDeclaration(statement)) {
       const from = statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier) ? statement.moduleSpecifier.text : undefined;
-      let source: ReadonlySet<string> = names;
+      let source: TestExports = new Map([...names].map((name) => [name, undefined]));
       if (from !== undefined) {
         const target = resolveModule(path, from, read);
-        source = testModules.has(from) ? frameworkMembers : target === undefined ? new Set() : testExportsOf(target, read, seen);
+        source = testModules.has(from)
+          ? new Map([...frameworkMembers].map((name) => [name, undefined]))
+          : target === undefined ? new Map() : testExportsOf(target, read, seen);
       }
       const clause = statement.exportClause;
-      if (!clause) for (const name of source) name !== "default" && exported.add(name);
-      else if (ts.isNamedExports(clause)) {
-        for (const element of clause.elements) if (source.has((element.propertyName ?? element.name).text)) exported.add(element.name.text);
+      if (!clause) {
+        for (const [name, members] of source) if (name !== "default") exported.set(name, members);
+      } else if (ts.isNamespaceExport(clause)) {
+        if (source.size > 0) exported.set(clause.name.text, new Set(source.keys()));
+      } else {
+        for (const element of clause.elements) {
+          const name = (element.propertyName ?? element.name).text;
+          if (source.has(name)) exported.set(element.name.text, source.get(name));
+        }
       }
     }
   }
@@ -321,7 +383,7 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
   const functions = functionDeclarations(file);
   // Aliases: `const d = describe`, `test.extend({...})`, `url ? describe : describe.skip`.
   const testNames = followAliases(
-    values,
+    aliasValues(file),
     new Set([...imports.testNames, ...(isTestFile(path) ? conventionalTestNames : [])]),
     imports,
   );
