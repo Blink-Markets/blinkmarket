@@ -40,6 +40,10 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
   scripts, paths named in the code and the compiled contracts they read, plus the ones whose
   inputs that graph cannot see (`alwaysRunTests` in `scripts/check-changed-select.mjs`).
 
+The change is everything the pull request would bring to `main`: the diff from its merge base with
+`main`, whatever branch it is based on. A stacked pull request therefore runs what its whole stack
+needs, not only what its own commits touch, because retargeting it to `main` starts no new run.
+
 Everything runs in full when the change is uncertain: the workflow, the composite actions, a
 manifest, the lockfile, a root TypeScript configuration, a runtime pin, `.gitattributes` or the
 plan's own scripts changed; a path no row knows; a diff that cannot be read or is empty; or a

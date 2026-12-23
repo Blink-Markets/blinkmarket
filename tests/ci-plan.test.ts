@@ -212,6 +212,12 @@ test("a path on the documentation-only list next to code does not skip the code'
 
 const script = resolve("scripts/ci-plan.mjs");
 
+/** What a full-history checkout calls the default branch. */
+const publishMain = (git: (...args: string[]) => string) => git("update-ref", "refs/remotes/origin/main", "main");
+
+/** The step's env for a pull request whose head is `head`. */
+const pullRequest = (head: string) => ({ EVENT_NAME: "pull_request", DEFAULT_BRANCH: "main", HEAD_SHA: head });
+
 function inTempRepo(body: (dir: string, git: (...args: string[]) => string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), "ci-plan-"));
   try {
@@ -227,6 +233,7 @@ function inTempRepo(body: (dir: string, git: (...args: string[]) => string) => v
     writeFileSync(join(dir, "seed.txt"), "seed\n");
     git("add", "-A");
     git("commit", "-q", "-m", "base");
+    publishMain(git);
     body(dir, git);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -262,42 +269,64 @@ function runScript(dir: string, env: Record<string, string>) {
 
 test("the script reads the three-dot diff and writes every output once", () => {
   inTempRepo((dir, git) => {
-    const base = git("rev-parse", "HEAD");
     git("checkout", "-q", "-b", "topic");
     const head = commit(dir, git, ["apps/web/app/\u4e2d.tsx"]);
-    // The base moves on after the topic branched: those files are not the pull request's.
-    git("checkout", "-q", "main");
-    const movedBase = commit(dir, git, ["contracts/src/OnMain.sol"]);
-    for (const baseSha of [base, movedBase]) {
-      const run = runScript(dir, { EVENT_NAME: "pull_request", BASE_SHA: baseSha, HEAD_SHA: head });
+    const check = () => {
+      const run = runScript(dir, pullRequest(head));
       assert.equal(run.status, 0, run.stdout);
       assert.deepEqual(run.outputs, selected("web"), run.stdout);
       assert.equal(run.lines.length, outputNames.length);
       assert.match(run.stdout, /apps\/web\/app\/\u4e2d\.tsx/, "the log lists the changed paths");
-    }
+    };
+    check();
+    // Main moves on after the topic branched: those files are not the pull request's.
+    git("checkout", "-q", "main");
+    commit(dir, git, ["contracts/src/OnMain.sol"]);
+    publishMain(git);
+    check();
+  });
+});
+
+test("a stacked pull request gets the jobs its whole stack needs, not those of its own delta", () => {
+  inTempRepo((dir, git) => {
+    git("checkout", "-q", "-b", "parent");
+    const parent = commit(dir, git, ["contracts/src/A.sol", "packages/client/src/index.ts"]);
+    git("checkout", "-q", "-b", "child");
+    const head = commit(dir, git, ["apps/web/app/page.tsx"]);
+    // The event of a stacked pull request names the parent as its base; the plan does not read it.
+    const run = runScript(dir, { ...pullRequest(head), BASE_SHA: parent });
+    assert.deepEqual(run.outputs, selected("web", "services", "solidity", "contracts", "alpha-local"), run.stdout);
   });
 });
 
 test("the script counts both sides of a rename", () => {
   inTempRepo((dir, git) => {
-    const base = commit(dir, git, ["contracts/src/A.sol"]);
+    commit(dir, git, ["contracts/src/A.sol"]);
+    publishMain(git);
     git("checkout", "-q", "-b", "topic");
     mkdirSync(join(dir, "docs"), { recursive: true });
     git("mv", "contracts/src/A.sol", "docs/ROADMAP.md");
     git("commit", "-q", "-m", "move");
-    const run = runScript(dir, { EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: git("rev-parse", "HEAD") });
+    const run = runScript(dir, pullRequest(git("rev-parse", "HEAD")));
     assert.deepEqual(run.outputs, selected("solidity", "contracts", "alpha-local"), run.stdout);
   });
 });
 
 test("the script runs everything when the diff cannot be read or is empty, and says why", () => {
   inTempRepo((dir, git) => {
-    const head = git("rev-parse", "HEAD");
+    const main = git("rev-parse", "HEAD");
+    git("checkout", "-q", "-b", "topic");
+    const head = commit(dir, git, ["apps/web/app/page.tsx"]);
+    // A local branch is not what the checkout calls the default branch.
+    git("branch", "local-only", "main");
     const cases: Record<string, Record<string, string>> = {
-      "an unknown base": { EVENT_NAME: "pull_request", BASE_SHA: "0".repeat(40), HEAD_SHA: head },
-      "no base": { EVENT_NAME: "pull_request", HEAD_SHA: head },
-      "an empty diff": { EVENT_NAME: "pull_request", BASE_SHA: head, HEAD_SHA: head },
-      "no docs-only pattern": { EVENT_NAME: "pull_request", BASE_SHA: head, HEAD_SHA: head, IGNORED: "" },
+      "a default branch that does not exist": { ...pullRequest(head), DEFAULT_BRANCH: "no-such-branch" },
+      "a default branch that is only local": { ...pullRequest(head), DEFAULT_BRANCH: "local-only" },
+      "no default branch": { EVENT_NAME: "pull_request", HEAD_SHA: head },
+      "no head": { EVENT_NAME: "pull_request", DEFAULT_BRANCH: "main" },
+      "an unknown head": pullRequest("0".repeat(40)),
+      "an empty diff": pullRequest(main),
+      "no docs-only pattern": { ...pullRequest(head), IGNORED: "" },
       "no event": {},
     };
     for (const [label, env] of Object.entries(cases)) {

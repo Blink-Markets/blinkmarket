@@ -11,10 +11,14 @@ name: Blink checks
 # `pnpm verify:plan` prints. On a pull request, a job runs when the change touches its paths, and
 # the check job runs the unit tests that the change reaches (`pnpm check:changed --ci`) instead of
 # all of them; a change to documentation or ownership paths alone runs only conventions.
+# A pull request is judged by everything it would bring to the default branch (the diff from its
+# merge base with that branch), not by its delta to its own base. A stacked pull request (based on
+# another task branch) therefore runs what its whole stack needs: retargeting it to main starts
+# no new run, so its ci-ok has to hold for main already.
 # Everything runs in full on a push to main, on a manual run (Actions > Blink checks > Run
 # workflow, on any branch), and on a pull request whose change is uncertain: the workflow, the
 # pins, the manifests, the lockfile or the plan itself changed, a path no row knows, a diff that
-# cannot be read, or a failed plan. A job or the full check is skipped only on an output that says
+# cannot be read (the default branch cannot be resolved, for one), or a failed plan. A job or the full check is skipped only on an output that says
 # so, never on a missing one.
 # Pushes run only on main, because every change arrives through a pull request: a topic branch
 # is checked once, by its pull request, not twice. Pushes to main keep their paths-ignore:
@@ -64,12 +68,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # The merge base of the pull request is needed for the three-dot diff.
+          # The default branch and its merge base with the head, for the three-dot diff.
           fetch-depth: 0
       - id: diff
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.head_ref }}
         # A pull request's branch must be named <area>/<short-topic> (more /sub-topic parts
@@ -88,7 +92,7 @@ jobs:
             fi
           fi
           if [ "$EVENT_NAME" = "pull_request" ] &&
-            ! git diff --quiet --no-renames "$BASE_SHA...$HEAD_SHA" -- scripts/ci-plan.mjs scripts/verify-plan-areas.mjs; then
+            ! git diff --quiet --no-renames "refs/remotes/origin/$DEFAULT_BRANCH...$HEAD_SHA" -- scripts/ci-plan.mjs scripts/verify-plan-areas.mjs; then
             echo "The plan changed, or the diff cannot be read, so every job runs in full."
             exit 0
           fi
@@ -124,16 +128,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # check:changed diffs the checked-out merge commit against the pull request's base.
+          # check:changed diffs the checked-out merge commit against the default branch.
           fetch-depth: 0
       - uses: ./.github/actions/setup
       - run: pnpm check
         if: needs.changes.outputs.check-mode != 'selected'
       # Every step of pnpm check, with only the unit tests that the change reaches.
-      - run: pnpm check:changed --ci --base "$BASE_SHA"
+      - run: pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"
         if: needs.changes.outputs.check-mode == 'selected'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       - run: pnpm build
         if: needs.changes.outputs.web != 'false'
       - run: pnpm build:services

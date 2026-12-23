@@ -13,6 +13,7 @@ import {
   parseCondition,
   unplannedJobs,
   workflow,
+  type Step,
   type Workflow,
 } from "./helpers/ci-workflow.ts";
 
@@ -142,15 +143,15 @@ test("the check job runs the full pnpm check unless the plan says selected, then
   const full = steps.find((step) => step.run === "pnpm check");
   assert.equal(full?.if, "needs.changes.outputs.check-mode != 'selected'");
   const selected = steps.find((step) => step.run?.startsWith("pnpm check:changed"));
-  assert.equal(selected?.run, 'pnpm check:changed --ci --base "$BASE_SHA"');
+  assert.equal(selected?.run, 'pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"');
   assert.equal(selected?.if, "needs.changes.outputs.check-mode == 'selected'");
-  assert.equal(selected?.env?.BASE_SHA, "${{ github.event.pull_request.base.sha }}");
+  assert.deepEqual(selected?.env, { DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}" });
   const commands = (outputs: Record<string, string>) =>
     commandsRun(outputs).filter((entry) => entry.job === "check").map((entry) => entry.command);
   const builds = ["pnpm build", "pnpm build:services", "pnpm test:service-build"];
   // Nothing written (the plan failed): the full check and every build.
   assert.deepEqual(commands({}), ["pnpm check", ...builds]);
-  const run = ['pnpm check:changed --ci --base "$BASE_SHA"'];
+  const run = ['pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"'];
   const selectedRun = (web: string, services: string) =>
     commands({ check: "true", "check-mode": "selected", web, services });
   assert.deepEqual(selectedRun("false", "false"), run);
@@ -223,10 +224,29 @@ test("ci-ok fails on a failed or cancelled job and accepts skipped ones", () => 
   assert.notEqual(runCiOk(["failure", "skipped", "skipped"]).status, 0);
 });
 
-// Run the changes script against a throwaway repository.
+// The base of a pull request is another task branch when it is stacked, and retargeting it to main
+// later starts no new run, so nothing may be judged against that base.
+test("neither the plan nor the check job reads the pull request's own base", () => {
+  assert.doesNotMatch(ciText, /github\.base_ref|pull_request\.base\b/);
+});
+
+// The step's env, with every expression answered from a fake event, so a run takes each value
+// from where the workflow takes it.
+function stepEnv(step: Step, event: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(step.env ?? {}).map(([name, value]) => {
+      const expression = /^\$\{\{ (.+) \}\}$/.exec(value)?.[1];
+      assert.ok(expression !== undefined && expression in event, `${name}: the fake event does not answer ${value}`);
+      return [name, event[expression]!];
+    }),
+  );
+}
+
+// Run the changes script against a throwaway repository, where refs/remotes/origin/main is main.
 // Options: `moves` renames tracked files on the topic branch (git mv); `baseAdvance` adds a
-// commit to main after the topic branched and passes that new tip as the base SHA, the way a
-// pull request's base moves when main gets new commits.
+// commit to main after the topic branched, the way main moves on under an open pull request;
+// `parent` puts a commit on another task branch and stacks the topic on it, so that branch is
+// the pull request's base.
 // `code` is the old docs-only question, read from the plan: whether the `check` job runs.
 const codeOf = (output: string): string => {
   const lines = output.split("\n");
@@ -239,6 +259,7 @@ function classify(
   options: {
     moves?: Record<string, string>;
     baseAdvance?: Record<string, string>;
+    parent?: Record<string, string>;
     headRef?: string;
   } = {},
 ): string {
@@ -254,8 +275,10 @@ function classifyResult(
   options: {
     moves?: Record<string, string>;
     baseAdvance?: Record<string, string>;
+    parent?: Record<string, string>;
     headRef?: string;
     planScripts?: boolean;
+    defaultBranch?: string;
   } = {},
 ): { status: number | null; stderr: string; stdout: string; output: string } {
   const dir = mkdtempSync(join(tmpdir(), "ci-changes-"));
@@ -280,7 +303,21 @@ function classifyResult(
     }
     git("add", "-A");
     git("commit", "-q", "-m", "base");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    const commit = (changes: Record<string, string>, message: string) => {
+      for (const [path, content] of Object.entries(changes)) {
+        execFileSync("mkdir", ["-p", join(dir, path, "..")]);
+        writeFileSync(join(dir, path), content);
+      }
+      git("add", "-A");
+      git("commit", "-q", "-m", message);
+    };
     let base = git("rev-parse", "HEAD");
+    if (options.parent !== undefined) {
+      git("checkout", "-q", "-b", "parent");
+      commit(options.parent, "parent task");
+      base = git("rev-parse", "HEAD");
+    }
     git("checkout", "-q", "-b", "topic");
     for (const [from, to] of Object.entries(options.moves ?? {})) {
       execFileSync("mkdir", ["-p", join(dir, to, "..")]);
@@ -300,25 +337,25 @@ function classifyResult(
     const head = git("rev-parse", "HEAD");
     if (options.baseAdvance !== undefined) {
       git("checkout", "-q", "main");
-      for (const [path, content] of Object.entries(options.baseAdvance)) {
-        execFileSync("mkdir", ["-p", join(dir, path, "..")]);
-        writeFileSync(join(dir, path), content);
-      }
-      git("add", "-A");
-      git("commit", "-q", "-m", "main moves on");
+      commit(options.baseAdvance, "main moves on");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
       base = git("rev-parse", "HEAD");
       git("checkout", "-q", "topic");
     }
     const output = join(dir, ".gh-output");
     writeFileSync(output, "");
+    const step = workflow.jobs.changes!.steps!.find((candidate) => candidate.id === "diff")!;
     const result = spawnSync("bash", ["-c", stepRun("changes", "diff")], {
       cwd: dir,
       env: {
         ...env,
-        EVENT_NAME: eventName,
-        BASE_SHA: base,
-        HEAD_SHA: head,
-        HEAD_REF: options.headRef ?? "docs/example-topic",
+        ...stepEnv(step, {
+          "github.event_name": eventName,
+          "github.event.repository.default_branch": options.defaultBranch ?? "main",
+          "github.event.pull_request.base.sha": base,
+          "github.event.pull_request.head.sha": head,
+          "github.head_ref": options.headRef ?? "docs/example-topic",
+        }),
         GITHUB_OUTPUT: output,
       },
       encoding: "utf8",
@@ -436,6 +473,28 @@ test("changes diffs against the merge base when the base branch has moved on", (
     ),
     "code=false",
   );
+});
+
+test("a stacked pull request is judged by everything it would bring to main, not by its own delta", () => {
+  const delta = { "AGENTS.md": "x\n" };
+  assert.equal(classify("pull_request", delta), "code=false");
+  assert.equal(classify("pull_request", delta, { parent: { "src/on-parent.ts": "export {};\n" } }), "code=true");
+});
+
+test("a stacked pull request whose parent branch changes the plan is not judged by it", () => {
+  const run = classifyResult("pull_request", { "AGENTS.md": "x\n" }, { parent: { "scripts/ci-plan.mjs": "process.exit(0);\n" } });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.output, "");
+  assert.match(run.stdout, /The plan changed/);
+});
+
+test("a default branch that cannot be resolved runs everything in full", () => {
+  for (const defaultBranch of ["no-such-branch", ""]) {
+    const run = classifyResult("pull_request", { "AGENTS.md": "x\n" }, { defaultBranch });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.output, "", defaultBranch);
+    assert.match(run.stdout, /every job runs in full/, defaultBranch);
+  }
 });
 
 test("a pull request from a branch named <area>/<short-topic>, with optional further /sub-topics, passes", () => {

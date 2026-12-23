@@ -8,6 +8,11 @@ import { areas, planFor } from "./verify-plan-areas.mjs";
 // its own or a step in the `check` job, plus `check-mode`: `selected` (the `check` job runs the
 // unit tests the change reaches) or `full` (the whole `pnpm check`).
 //
+// The change is everything the pull request would bring to the default branch: the diff from the
+// merge base of origin/<default branch> and its head, whatever its own base is. A stacked pull
+// request (based on another task branch) can be retargeted to the default branch without a new run,
+// so judging only its delta would leave the checks of the branches below it never run for it.
+//
 // Whatever is uncertain runs everything in full: an event that is not a pull request, a diff that
 // cannot be read or is empty, a change to the workflow, the pins, the manifests or the plan itself,
 // a path the table does not know, and any error here. The workflow skips a job only on an output
@@ -15,8 +20,8 @@ import { areas, planFor } from "./verify-plan-areas.mjs";
 // everything.
 //
 // It imports only Node, because the job installs nothing.
-// Reads EVENT_NAME, BASE_SHA, HEAD_SHA, IGNORED (the documentation-only pattern) and appends to
-// GITHUB_OUTPUT.
+// Reads EVENT_NAME, DEFAULT_BRANCH, HEAD_SHA, IGNORED (the documentation-only pattern) and appends
+// to GITHUB_OUTPUT.
 
 export const outputNames = [
   "check",
@@ -60,11 +65,15 @@ export function ciPlan({ eventName, paths, ignored }) {
   }
 }
 
-/** The paths of the pull request (three-dot, both sides of a rename), or null when git cannot say. */
-function pullRequestPaths(base, head) {
-  if (!base || !head) return null;
+/**
+ * The paths the pull request would bring to the default branch (three-dot, both sides of a
+ * rename), or null when git cannot say, an unresolved default branch included.
+ */
+function pullRequestPaths(defaultBranch, head) {
+  if (!defaultBranch || !head) return null;
+  const range = `refs/remotes/origin/${defaultBranch}...${head}`;
   try {
-    return execFileSync("git", ["diff", "-z", "--name-only", "--no-renames", `${base}...${head}`], {
+    return execFileSync("git", ["diff", "-z", "--name-only", "--no-renames", range], {
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
@@ -79,7 +88,7 @@ function pullRequestPaths(base, head) {
 
 function main(env) {
   const eventName = env.EVENT_NAME ?? "";
-  const paths = eventName === "pull_request" ? pullRequestPaths(env.BASE_SHA, env.HEAD_SHA) : null;
+  const paths = eventName === "pull_request" ? pullRequestPaths(env.DEFAULT_BRANCH, env.HEAD_SHA) : null;
   if (paths !== null) {
     console.log("Changed paths:");
     // A file name is data: escaped and prefixed, so it cannot be read as a workflow command.

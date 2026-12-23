@@ -348,7 +348,7 @@ test("the command prints each command with its area, and the skip reason for doc
 
 test("the command says how CI runs the check: the selected tests, or the full pnpm check", () => {
   const selected = run("--files", "apps/web/app/page.tsx");
-  assert.match(selected, /pnpm check:changed\n.*CI runs pnpm check:changed --ci --base <base>/);
+  assert.match(selected, /pnpm check:changed\n.*CI runs pnpm check:changed --ci --base <default branch>/);
   for (const path of ["package.json", "scripts/new-tool.ts"]) {
     const full = run("--files", path);
     assert.match(full, /every job runs in full/);
@@ -368,7 +368,7 @@ test("the command works from any directory inside the repository", () => {
 
 // The table must list what CI runs: a command added to a CI job but not to the table (or the
 // reverse) would send a contributor to the wrong verification.
-const selectedCheck = 'pnpm check:changed --ci --base "$BASE_SHA"';
+const selectedCheck = 'pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"';
 
 test("the table's commands equal the run commands of the CI jobs", () => {
   const ciCommands = new Set(commandsRun({}).map((entry) => entry.command));
