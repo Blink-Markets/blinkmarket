@@ -130,8 +130,9 @@ export interface ResolutionParams {
   readonly invalidOutcome: boolean;
   /**
    * `keeperReward`: the fixed amount the creator escrowed at creation, paid to the caller of the call that finalizes the
-   * market (`finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`). 100,000 (0.10 bUSD) in the testnet presets. It is
-   * paid from `accounts.keeperEscrowAccount`, which the engine does not fund: creation is outside this model. Zero pays nothing.
+   * market (`finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`). The default is the testnet presets' 100,000
+   * (0.10 bUSD in bUSD micros; a ledger in another unit scales it); generation p2-alpha-1 paid none. It is paid from
+   * `accounts.keeperEscrowAccount`, which the engine does not fund: creation is outside this model. Zero pays nothing.
    */
   readonly keeperReward: bigint;
 }
@@ -171,7 +172,7 @@ export const TODAYS_RESOLUTION: ResolutionParams = Object.freeze({
   requireRevealBeforeHardDeadline: true,
   finalizeUnchallengedAfterDeadline: true,
   invalidOutcome: true,
-  keeperReward: 0n,
+  keeperReward: 100_000n,
 });
 
 /** The quorum of a level: floor(total stake at the snapshot x quorumBps[level] / 10,000) (`settleRound`). */

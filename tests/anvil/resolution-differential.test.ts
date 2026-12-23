@@ -1557,12 +1557,8 @@ async function aroundTheHardDeadline(s: Scenario, variant: number): Promise<void
 
 // ---------------------------------------------------------------------------------------------------------------- tests
 
-test("TODAYS_RESOLUTION is the Base Sepolia preset, class 0, but for the keeper reward", () => {
-  const p = presets.baseSepolia;
-  // The model's default pays no keeper reward; the preset escrows 100,000 micros. The resolution test takes the deployed value.
-  assert.equal(TODAYS_RESOLUTION.keeperReward, 0n);
-  assert.equal(p.keeperReward, "100000");
-  assert.deepEqual(modelParams(p, 0), { ...TODAYS_RESOLUTION, keeperReward: 100_000n });
+test("TODAYS_RESOLUTION is the Base Sepolia preset, class 0", () => {
+  assert.deepEqual(modelParams(presets.baseSepolia, 0), TODAYS_RESOLUTION);
 });
 
 test("the resolution model agrees with BlinkResolution after every action of generated sequences", async (t) => {
