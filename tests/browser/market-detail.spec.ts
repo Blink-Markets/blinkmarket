@@ -62,8 +62,13 @@ test("the outcome of a finished market fits the State column on one line", async
   await page.goto("./markets");
   const states = page.getByTestId("live-row-state");
   await expect(states).toHaveText(["State: Final · INVALID", "State: Final · NO", "State: Final · YES"]);
-  const heights = await states.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
-  expect(new Set(heights).size, `one line each: ${heights.join(", ")}`).toBe(1);
+  // The words take one line when the text of the cell has a single line box.
+  const lines = await states.evaluateAll((els) => els.map((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el.lastChild!);
+    return range.getClientRects().length;
+  }));
+  expect(lines, "lines of each outcome").toEqual([1, 1, 1]);
 });
 
 test("a market page that does not exist returns 404", async ({ page }) => {
