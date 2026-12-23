@@ -148,6 +148,67 @@ test(
 );
 
 test(
+  "a holder sells back through the relay, and receives what the SDK said",
+  { timeout: 300_000 },
+  async () => {
+    const { stack, accounts, wallet, market, key, as } = await setup();
+    try {
+      const marketId = String(market.marketId);
+      const holder = accounts.taker.address;
+      const params = stack.d.params;
+      const vault = collateralOf(stack.d).address;
+      const opening = await stack.quoteFor(market, accounts.maker.address, holder, { priceBps: "6000" });
+      await stack.write(accounts.taker, vault, erc20Abi, "approve", [stack.markets, 10n * UNIT_18]);
+      await stack.write(accounts.taker, stack.markets, protocolAbi.markets, "fillQuote", [quoteStruct(opening), await stack.sign(accounts.maker, opening)]);
+      await stack.sync();
+
+      // Two of the five shares that cost 0.6 each: the EOA maker bids 0.2, the wallet maker 0.35.
+      const rfq = await as(key.taker).createRfq({ marketId, side: "YES", quantity: "2", action: "SELL" });
+      assert.deepEqual((await as(key.maker).listRfqs()).items.map((r) => [r.rfqId, r.action]), [[rfq.rfqId, "SELL"]]);
+      const bid = (maker: Address, priceBps: string, minCost: bigint) =>
+        stack.quoteFor(market, maker, holder, { quantity: "2", priceBps, action: "1", minCost: String(minCost) });
+      const low = await bid(accounts.maker.address, "2000", 0n);
+      await as(key.maker).postQuote(rfq.rfqId, { quote: low, signature: await stack.sign(accounts.maker, low) });
+      const moved = (7n * UNIT_18) / 10n;
+      const greedy = await bid(wallet, "3500", moved + 1n);
+      await assert.rejects(as(key.wallet).postQuote(rfq.rfqId, { quote: greedy, signature: await stack.sign(accounts.trader, greedy) }), refusal("INVALID_QUOTE_TERMS"));
+      const high = await bid(wallet, "3500", moved);
+      await as(key.wallet).postQuote(rfq.rfqId, { quote: high, signature: await stack.sign(accounts.trader, high) });
+      const best = (await as(key.taker).listQuotes(rfq.rfqId)).items[0]!;
+      assert.equal(best.quote.priceBps, "3500");
+
+      const [shares] = await stack.mread("getPosition", [market.marketId, holder]);
+      const [refundOnly] = await stack.mread("positionClaims", [market.marketId, holder]);
+      const sale = await verifySignedQuote(best.quote, best.signature as Hex, {
+        publicClient: stack.anvil.publicClient,
+        deployment: stack.d,
+        unit: collateralOf(stack.d).unit,
+        market: (await stack.publicReader.market(marketId))!,
+        rfq: { marketId, side: "YES", quantity: "2", taker: holder, action: "SELL" },
+        position: { shares, cost: (await stack.mread<bigint>("positionCost", [market.marketId, holder])) - refundOnly },
+        now: (await stack.anvil.publicClient.getBlock()).timestamp,
+        feeBps: params.feeBps,
+        minTakerFee: minTakerFeeOf(params),
+      });
+      const balance = () => stack.read<bigint>(vault, erc20Abi, "balanceOf", [holder]);
+      const before = await balance();
+      await stack.write(accounts.taker, stack.markets, protocolAbi.markets, "fillQuote", [quoteStruct(best.quote), best.signature]);
+      assert.equal((await balance()) - before, sale.received);
+      assert.equal(sale.received, moved - minTakerFeeOf(params));
+      await stack.sync();
+      assert.equal(await stack.publicReader.digest(sale.digest), "CONSUMED");
+      const position = (await as(key.taker).getPositions({ address: holder })).items[0]!;
+      assert.deepEqual([position.yesShares, position.costMicros, position.refundOnlyMicros], ["3", String((18n * UNIT_18) / 10n), String(sale.refundOnly)]);
+      // INVALID pays the open cost and the claim: 1.8 and 0.5.
+      assert.deepEqual(position.payoutsMicros, { YES: String(3n * UNIT_18), NO: "0", INVALID: String((23n * UNIT_18) / 10n) });
+      assert.equal((await as(key.taker).getMakerStats(wallet)).quotesFilled, 1);
+    } finally {
+      await stack.close();
+    }
+  },
+);
+
+test(
   "relay and BlinkMarkets agree on contract-wallet quotes",
   { timeout: 300_000 },
   async () => {

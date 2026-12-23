@@ -334,6 +334,24 @@ for (const [label, unit] of [
     }
   });
 
+test("a position with a cost shows its claims and what each outcome pays, and one of p2-alpha-1 keeps its fields", async () => {
+  const base = { account: address(1), yesShares: "5", noShares: "0", takerBoughtShares: "0", redeemedPayoutMicros: "0" };
+  const reader = fakeProtocolReader({
+    ...seeded(),
+    markets: [readMarket(1, { state: "OPEN" }), readMarket(2, { state: "OPEN" })] as ProtocolMarket[],
+    positions: [{ marketId: "1", ...base, costMicros: "2", refundOnlyMicros: "3", deferredMicros: "4" }, { marketId: "2", ...base }],
+  });
+  const app = api(reader, {}, vaultManifest());
+  try {
+    const { items } = parse("/v1/accounts/:address/positions", (await app.inject(`/v1/accounts/${address(1)}/positions`)).json());
+    assert.deepEqual(items[0].payoutsMicros, { YES: String(5n * UNIT_18 + 4n), NO: "4", INVALID: "5" });
+    assert.deepEqual([items[0].costMicros, items[0].refundOnlyMicros, items[0].deferredMicros, items[0].payoutMicros], ["2", "3", "4", null]);
+    assert.equal("payoutsMicros" in items[1], false);
+  } finally {
+    await app.close();
+  }
+});
+
 for (const [label, readDeployment] of [
   ["is not registered", async () => null],
   ["cannot be read", async (): Promise<ProtocolDeployment | null> => { throw new Error("DB_DOWN"); }],

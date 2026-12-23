@@ -173,9 +173,11 @@ export const quoteTypes = {
 type Hex = `0x${string}`;
 /**
  * A quote as the tuple `fillQuote` takes and the EIP-712 message signs. The current contracts have two more fields than
- * p2-alpha-1; a quote that leaves them out opens a position (action 0, minCost 0).
+ * p2-alpha-1; a quote that leaves them out opens a position (action 0, minCost 0). A bid has to name its least cost, also when
+ * it is 0: it is the maker's only protection against shares that refund almost nothing on INVALID.
  */
 export function quoteStructOf(quote: Omit<Quote, "side"> & { side: string }, rules: ResolutionRules) {
+  if (quote.action === "1" && quote.minCost === undefined) throw new Error("a bid needs a minCost; \"0\" accepts any cost");
   return {
     marketId: BigInt(quote.marketId),
     specHash: quote.specHash as Hex,
@@ -206,6 +208,21 @@ export function quoteTypedDataOf(quote: Parameters<typeof quoteStructOf>[0], mar
     primaryType: "Quote" as const,
     message: quoteStructOf(quote, rules) as ReturnType<typeof quoteStructOf> & { action: number; minCost: bigint },
   };
+}
+/** Whether a quote buys the taker's shares and names its least cost. p2-alpha-1 has no such quote. */
+export const isSaleQuote = (quote: { action?: string | undefined; minCost?: string | undefined }, rules: ResolutionRules) =>
+  rules !== "p2-alpha-1" && quote.action === "1" && quote.minCost !== undefined;
+/**
+ * What a sale moves, as BlinkMarkets works it out: the maker takes over the cost of the shares up to the price, and the rest
+ * stays with the seller as a refund-only claim. `held` is what the seller has on that side, and has to be at least the quantity;
+ * `cost` is the cost of its open shares, without its claims.
+ */
+export function saleTermsOf(position: { held: bigint; cost: bigint }, quote: { quantity: string; priceBps: string }, unit: bigint) {
+  const quantity = BigInt(quote.quantity);
+  const proceeds = quantity * BigInt(quote.priceBps) * (unit / 10_000n);
+  const cost = (position.cost * quantity) / position.held;
+  const costMoved = cost < proceeds ? cost : proceeds;
+  return { proceeds, costMoved, refundOnly: cost - costMoved };
 }
 /** Whether a quote opens a position. p2-alpha-1 knows no other quote, and its quotes do not name the two later fields. */
 export const isOpeningQuote = (quote: { action?: string | undefined; minCost?: string | undefined }, rules: ResolutionRules) =>

@@ -200,6 +200,16 @@ export function createMarketReadService(
                 ...p,
                 marketState: market.state,
                 finalOutcome: market.finalOutcome,
+                // A p2-alpha-1 position has no cost, and its answer keeps its fields.
+                ...(p.costMicros === undefined
+                  ? {}
+                  : {
+                      payoutsMicros: {
+                        YES: positionPayout(p, "YES", deps.unit).toString(),
+                        NO: positionPayout(p, "NO", deps.unit).toString(),
+                        INVALID: positionPayout(p, "INVALID", deps.unit).toString(),
+                      },
+                    }),
                 payoutMicros:
                   market.state === "FINAL" ? positionPayout(p, market.finalOutcome!, deps.unit).toString() : null,
               };

@@ -119,15 +119,18 @@ export const MAX_QUOTE_LIFETIME_SECONDS = 60;
 export const RFQ_BODY_MAX_BYTES = 20_000;
 /** A forecast body: five short fields and a signature of up to 8192 bytes. */
 export const FORECAST_BODY_MAX_BYTES = 20_000;
+export const RfqAction = z.enum(["OPEN", "SELL"]);
 export const RfqRequest = z.strictObject({
   marketId: PositiveUint256,
   side: Side,
   quantity: Uint64.refine((v) => BigInt(v) > 0n, "quantity must be positive"),
+  /** OPEN, the default, asks makers to sell shares of the side; SELL asks them to buy shares the caller holds. */
+  action: RfqAction.optional(),
 });
 /**
  * The fields of the EIP-712 Quote, as the maker signed them (decimal strings, side "0" for
- * YES and "1" for NO). `action` and `minCost` belong to the generation after p2-alpha-1, and only "0" is relayed. Range rules (price, lifetime, epoch) are checked by the relay so that each
- * refusal carries its own code.
+ * YES and "1" for NO). `action` ("0" opens, "1" buys the taker's shares) and `minCost`
+ * belong to the generation after p2-alpha-1. Range rules (price, lifetime, epoch) are checked by the relay so that each refusal carries its own code.
  */
 export const QuoteFields = z.strictObject({
   marketId: PositiveUint256,
@@ -145,7 +148,7 @@ export const QuoteFields = z.strictObject({
   epoch: Uint256,
   action: z.enum(["0", "1"]).optional(),
   minCost: Uint256.optional(),
-});
+}).refine((q) => q.action !== "1" || q.minCost !== undefined, { message: "a bid needs a minCost", path: ["minCost"] });
 export type QuoteFields = z.infer<typeof QuoteFields>;
 export const SignedQuote = z.strictObject({
   quote: QuoteFields,
@@ -157,6 +160,8 @@ export const RfqView = z.strictObject({
   marketId: PositiveUint256,
   specHash: Hash,
   side: Side,
+  /** Absent on p2-alpha-1, where every request opens a position. */
+  action: RfqAction.optional(),
   quantity: Uint64,
   taker: Address,
   expiresAt: z.number().int().min(0),
@@ -465,7 +470,7 @@ const contracts = [
       idempotencyKey: false,
       bodyLimit: RFQ_BODY_MAX_BYTES,
       description:
-        "Needs the rfq:write scope and the role that fills quotes (TAKER on p2-alpha-1, else TRADER) in the indexed current generation; refused with 503 INDEX_STALE while the index lags. The market must be OPEN before its close time (409 MARKET_NOT_TRADABLE) and 1 <= quantity <= maxFillShares. An RFQ stays open 30 seconds; a taker may hold 5 open RFQs. Not idempotent: each call creates an RFQ. The platform only relays: it never prices, signs or fills.",
+        "Needs the rfq:write scope and the role that fills quotes (TAKER on p2-alpha-1, else TRADER) in the indexed current generation; refused with 503 INDEX_STALE while the index lags. The market must be OPEN before its close time (409 MARKET_NOT_TRADABLE) and 1 <= quantity <= maxFillShares. With `action` SELL the caller sells shares it holds: it needs no role, it must hold the quantity on that side, and maxFillShares does not apply; p2-alpha-1 refuses the field (reason ACTION_UNSUPPORTED). An RFQ stays open 30 seconds; a taker may hold 5 open RFQs. Not idempotent: each call creates an RFQ. The platform only relays: it never prices, signs or fills.",
     },
   ),
   operation("GET", "/v1/rfqs", z.strictObject({ items: z.array(RfqView), next: z.string().nullable() }), {
@@ -485,7 +490,7 @@ const contracts = [
       idempotencyKey: false,
       bodyLimit: RFQ_BODY_MAX_BYTES,
       description:
-        "Needs the rfq:write scope and the MAKER role. The quote must equal the RFQ's taker, market, side and quantity, name the caller as maker, be signed by the maker (EOA, or ERC-1271 for a contract wallet; ERC-6492 wrappers are refused), live at most 60 seconds, expire after now and no later than the market close, carry the maker's current epoch, have an unused digest and be covered by the maker's free balance. One quote per maker per RFQ, 20 per RFQ. The fields and signature bytes are stored and returned unchanged. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused quote is never stored.",
+        "Needs the rfq:write scope and the MAKER role. The quote must equal the RFQ's taker, market, side, quantity and action, name the caller as maker, be signed by the maker (EOA, or ERC-1271 for a contract wallet; ERC-6492 wrappers are refused), live at most 60 seconds, expire after now and no later than the market close, carry the maker's current epoch, have an unused digest and be covered by the maker's free balance (the whole price for a sale). A sale quote must name its minCost, which must not be above the cost it moves (reason MIN_COST). One quote per maker per RFQ, 20 per RFQ. The fields and signature bytes are stored and returned unchanged. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused quote is never stored.",
     },
   ),
   operation(
@@ -495,12 +500,12 @@ const contracts = [
     {
       access: "rfq:write",
       description:
-        "Only the RFQ's taker (the key's wallet). Quotes ordered by priceBps ascending, then arrival, exactly as the makers posted them. Verify each one (see @blink/client verifySignedQuote) before approving or filling.",
+        "Only the RFQ's taker (the key's wallet). Quotes ordered by priceBps ascending, or descending for a sale, then arrival, exactly as the makers posted them. Verify each one (see @blink/client verifySignedQuote) before approving or filling.",
     },
   ),
   operation("GET", "/v1/makers/:address/stats", MakerStats, {
     description:
-      "Public and informational only: quotes relayed, quotes filled (matched by digest against QuoteFilled) and quotes cancelled before they expired (matched against QuoteCancelled). It gates nothing and quotes that bypass the relay are invisible to it.",
+      "Public and informational only: quotes relayed, quotes filled (matched by digest against QuoteFilled and PositionSold) and quotes cancelled before they expired (matched against QuoteCancelled). It gates nothing and quotes that bypass the relay are invisible to it.",
   }),
   operation(
     "POST",

@@ -107,6 +107,8 @@ export const PositionView = z.strictObject({
   saleFeesMicros: Uint256.optional(),
   marketState: MarketStateName,
   finalOutcome: OutcomeName.nullable(),
+  /** What redeeming would pay on each outcome. Absent on p2-alpha-1. */
+  payoutsMicros: z.strictObject({ YES: Uint256, NO: Uint256, INVALID: Uint256 }).optional(),
   /** What redeeming now pays: set once the market is FINAL, null before. */
   payoutMicros: Uint256.nullable(),
 });

@@ -416,6 +416,186 @@ test("on p2-alpha-1 the relay takes the quote of 11 fields under domain 0.2, and
   }
 });
 
+/** A seller that holds no role that fills quotes: 10 YES that cost 7 units, and a claim that no sale moves. */
+const seller = (patch: Record<string, string> = {}) => ({
+  marketId: "1",
+  account: proposer.address.toLowerCase(),
+  yesShares: "10",
+  noShares: "0",
+  takerBoughtShares: "0",
+  redeemedPayoutMicros: "0",
+  costMicros: "7000000",
+  refundOnlyMicros: "9000000",
+  ...patch,
+});
+const signSale = (q: Record<string, string>) =>
+  maker.signTypedData({
+    domain: { name: "Blink RFQ", version: "0.3", chainId: 84532, verifyingContract: MARKETS as Hex },
+    types: quoteTypes,
+    primaryType: "Quote",
+    message: {
+      marketId: 1n, specHash: SPEC_HASH as Hex, maker: maker.address, taker: proposer.address, side: Number(q.side), quantity: BigInt(q.quantity!),
+      priceBps: Number(q.priceBps), validAfter: BigInt(q.validAfter!), expiresAt: BigInt(q.expiresAt!), nonce: BigInt(q.nonce!), epoch: 0n,
+      action: Number(q.action), minCost: BigInt(q.minCost!),
+    },
+  });
+const saleBody = (patch: Record<string, string> = {}) => ({ marketId: "1", side: "YES", quantity: "10", action: "SELL", ...patch });
+
+test("a holder without a role asks to sell what it holds, and makers see that it is a sale", async () => {
+  const f = await fixture();
+  try {
+    f.reader.set({ positions: [seller()] });
+    const ask = (body: object) => f.call("POST", "/v1/rfqs", f.agents.maker2, body);
+    for (const patch of [{ quantity: "11" }, { side: "NO" }, { side: "NO", quantity: "1" }]) {
+      const res = await ask(saleBody(patch));
+      assert.deepEqual([res.statusCode, res.json().code, res.json().details.reason], [400, "INVALID_REQUEST", "NOT_ENOUGH_SHARES"]);
+    }
+    assert.equal((await ask(saleBody({ quantity: "0" }))).statusCode, 400);
+    // To open a position it still needs the role.
+    const { action: _action, ...open } = saleBody();
+    assert.equal((await ask(open)).json().code, "ROLE_REQUIRED");
+    await nothingStored(f, 0);
+    const { rfqId } = await f.openRfq(saleBody(), f.agents.maker2);
+    const opened = await f.openRfq();
+    const listed = (await f.call("GET", "/v1/rfqs", f.agents.maker)).json();
+    contract("GET", "/v1/rfqs").response.parse(listed);
+    assert.deepEqual(
+      listed.items.map((r: { rfqId: string; action: string }) => [r.rfqId, r.action]),
+      [[rfqId, "SELL"], [opened.rfqId, "OPEN"]],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("the cap on one fill is for opening: a holder can ask to sell more", async () => {
+  const f = await fixture();
+  try {
+    f.reader.set({ positions: [seller({ yesShares: "101" })] });
+    await f.openRfq(saleBody({ quantity: "101" }), f.agents.maker2);
+    const open = await f.call("POST", "/v1/rfqs", f.agents.taker, { marketId: "1", side: "YES", quantity: "101" });
+    assert.equal(open.json().details.reason, "QUANTITY_RANGE");
+  } finally {
+    await f.close();
+  }
+});
+
+test("a bid is checked against the seller's cost and the maker's balance", async () => {
+  const f = await fixture();
+  try {
+    f.reader.set({ positions: [seller()] });
+    const { rfqId } = await f.openRfq(saleBody(), f.agents.maker2);
+    const bid = async (patch: Record<string, string>) => {
+      const q = { ...f.quoteFields(maker.address, {}, proposer.address), action: "1", minCost: "0", ...patch };
+      const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote: q, signature: await signSale(q) });
+      return [res.statusCode, res.json().code, res.json().details];
+    };
+    assert.deepEqual(await bid({ action: "0" }), [400, "QUOTE_MISMATCH", { field: "action" }]);
+    // At 0.60 the sale moves 6 of the 7 units: the price is the limit. At 0.90 it moves all 7: the cost is.
+    for (const [priceBps, moved] of [["6000", 6_000_000], ["9000", 7_000_000]] as const)
+      assert.deepEqual(await bid({ priceBps, minCost: String(moved + 1) }), [400, "INVALID_QUOTE_TERMS", { reason: "MIN_COST", costMoved: String(moved) }]);
+    // The maker pays the whole price, 6 units, and no fee. The cover of an opening fill, 4 units, is not enough.
+    const free = (freeMicros: string) => f.reader.set({ makers: [{ address: maker.address.toLowerCase(), freeMicros, epoch: "0" }] });
+    free("5999999");
+    assert.equal((await bid({ minCost: "6000000" }))[1], "INSUFFICIENT_MAKER_BALANCE");
+    free("6000000");
+    // The holder sold some of its shares elsewhere since it asked.
+    f.reader.set({ positions: [seller({ yesShares: "9" })] });
+    assert.deepEqual(await bid({}), [409, "RFQ_CLOSED", { reason: "NOT_ENOUGH_SHARES", held: "9" }]);
+    f.reader.set({ positions: [seller()] });
+    await nothingStored(f, 1, 0);
+    assert.equal((await bid({ minCost: "6000000" }))[0], 201);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a holder sells in the market it asked for, whatever it holds in others", async () => {
+  const f = await fixture();
+  try {
+    f.reader.set({ markets: [market(), market({ marketId: "2" })], positions: [seller({ marketId: "2" })] });
+    const ask = (body: object) => f.call("POST", "/v1/rfqs", f.agents.maker2, body);
+    assert.equal((await ask(saleBody())).json().details.reason, "NOT_ENOUGH_SHARES", "shares of market 2 do not sell in market 1");
+    f.reader.set({ positions: [seller({ yesShares: "1" }), seller({ marketId: "2" })] });
+    assert.equal((await ask(saleBody({ marketId: "2" }))).statusCode, 201);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a bid is checked again after a slow signature check, rounds the cost down, and names its least cost", async () => {
+  const f = await fixture();
+  try {
+    f.reader.set({ positions: [seller({ costMicros: "7000001" })] });
+    const { rfqId } = await f.openRfq(saleBody({ quantity: "3" }), f.agents.maker2);
+    const bid = async (patch: Record<string, string>, agent = f.agents.maker) => {
+      const q = { ...f.quoteFields(maker.address, { quantity: "3", priceBps: "9000" }, proposer.address), action: "1", minCost: "0", ...patch };
+      return f.call("POST", `/v1/rfqs/${rfqId}/quotes`, agent, { quote: q, signature: await signSale(q) });
+    };
+    // 3 of 10 shares that cost 7,000,001 cost 2,100,000.3, and the contract rounds down.
+    assert.deepEqual((await bid({ minCost: "2100001" })).json().details, { reason: "MIN_COST", costMoved: "2100000" });
+    // Without a least cost the maker has no protection against shares that refund nothing: it has to say so.
+    const { minCost: _minCost, ...unsaid } = { ...f.quoteFields(maker.address, { quantity: "3" }, proposer.address), action: "1", minCost: "0" };
+    const silent = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote: unsaid, signature: await signSale({ ...unsaid, minCost: "0" }) });
+    assert.deepEqual([silent.statusCode, silent.json().code], [400, "INVALID_REQUEST"]);
+    // BlinkMarkets refuses a seller that is the maker.
+    const own = await bid({ maker: proposer.address }, f.agents.maker2);
+    assert.deepEqual([own.json().code, own.json().details], ["INVALID_QUOTE_TERMS", { reason: "OWN_REQUEST" }]);
+    f.hooks.whileVerifying = () => f.reader.set({ positions: [seller({ yesShares: "2" })] });
+    assert.deepEqual((await bid({})).json().details, { reason: "NOT_ENOUGH_SHARES", held: "2" });
+    await nothingStored(f, 1, 0);
+    delete f.hooks.whileVerifying;
+    f.reader.set({ positions: [seller({ costMicros: "7000001" })] });
+    assert.equal((await bid({ minCost: "2100000" })).statusCode, 201);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a maker fee does not lower what a maker can bid", async () => {
+  const f = await fixture(UNIT_6, { feeBps: 100, makerFeeShareBps: 2500 });
+  try {
+    f.reader.set({ positions: [seller()], makers: [{ address: maker.address.toLowerCase(), freeMicros: "6000000", epoch: "0" }] });
+    const { rfqId } = await f.openRfq(saleBody(), f.agents.maker2);
+    const q = { ...f.quoteFields(maker.address, {}, proposer.address), action: "1", minCost: "0" };
+    const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote: q, signature: await signSale(q) });
+    assert.equal(res.statusCode, 201, res.body);
+  } finally {
+    await f.close();
+  }
+});
+
+test("p2-alpha-1 refuses a request to sell and says why, and its open list keeps its fields", async () => {
+  const f = await fixture(UNIT_6, {}, "p2-alpha-1");
+  try {
+    f.reader.set({ positions: [seller()] });
+    const res = await f.call("POST", "/v1/rfqs", f.agents.maker2, saleBody());
+    assert.deepEqual([res.statusCode, res.json().code, res.json().details], [400, "INVALID_REQUEST", { reason: "ACTION_UNSUPPORTED", generation: "p2-alpha-1" }]);
+    // The field itself is unknown there, as it was before.
+    assert.equal((await f.call("POST", "/v1/rfqs", f.agents.taker, { marketId: "1", side: "YES", quantity: "10", action: "OPEN" })).statusCode, 400);
+    await f.openRfq();
+    const [item] = (await f.call("GET", "/v1/rfqs", f.agents.maker)).json().items;
+    assert.deepEqual(Object.keys(item).sort(), ["expiresAt", "marketId", "quantity", "rfqId", "side", "specHash", "taker"]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("bids for a sale are listed highest first, then by arrival", async () => {
+  const f = await fixture();
+  try {
+    const store = postgresRfqStore(f.t.pool, "d1", () => NOW);
+    const id = crypto.randomUUID();
+    await store.create({ id, marketId: "1", specHash: SPEC_HASH, side: "YES", action: "SELL", quantity: "10", taker: taker.address.toLowerCase(), createdAt: NOW, expiresAt: NOW + 30 }, 5);
+    for (const [n, priceBps] of [[1, 5500], [2, 6000], [3, 6000], [4, 100]] as const)
+      await store.addQuote({ rfqId: id, maker: "0x" + String(n).repeat(40), digest: hash(n), priceBps, expiresAt: NOW + 30, quote: JSON.stringify({ n }), signature: "0x1111" }, 20);
+    assert.deepEqual((await store.quotes(id)).map((q) => JSON.parse(q.quote).n), [2, 3, 1, 4]);
+    assert.equal((await store.get(id))?.action, "SELL");
+  } finally {
+    await f.close();
+  }
+});
+
 test("quote with modified field rejected", async () => {
   const f = await fixture();
   try {
@@ -484,7 +664,7 @@ test("quote signed by another maker rejected", async () => {
       },
     });
     // A quote that would sell the taker's shares, or that names a least cost, does not answer a request to open.
-    for (const patch of [{ action: "1" }, { action: "0", minCost: "1" }]) {
+    for (const patch of [{ action: "1", minCost: "0" }, { action: "0", minCost: "1" }]) {
       const other = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote: { ...q, ...patch }, signature: old });
       assert.deepEqual([other.json().code, other.json().details], ["QUOTE_MISMATCH", { field: "action" }]);
     }
@@ -856,6 +1036,13 @@ test("maker stats count fills and early cancels", async () => {
     await f.t.setRole("blink_api");
     const counted = await f.call("GET", `/v1/makers/${maker.address}/stats`, null);
     assert.deepEqual(counted.json(), { quotesRelayed: 4, quotesFilled: 1, quotesCancelledBeforeExpiry: 1 });
+    // A bid that a holder sold to is a filled quote too.
+    await f.t.db.query("RESET ROLE");
+    await block(5, NOW + 7);
+    await event(5, "PositionSold", digests[3]!);
+    await f.t.setRole("blink_api");
+    const sold = await f.call("GET", `/v1/makers/${maker.address}/stats`, null);
+    assert.deepEqual(sold.json(), { quotesRelayed: 4, quotesFilled: 2, quotesCancelledBeforeExpiry: 1 });
     const none = await f.call("GET", `/v1/makers/0x${"ab".repeat(20)}/stats`, null);
     assert.deepEqual(none.json(), { quotesRelayed: 0, quotesFilled: 0, quotesCancelledBeforeExpiry: 0 });
   } finally {
