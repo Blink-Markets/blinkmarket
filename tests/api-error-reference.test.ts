@@ -85,9 +85,9 @@ const computedCodes = ["INVALID_CURSOR", "UNAUTHORIZED", "IDEMPOTENCY_CONFLICT",
 // framework refuses such requests first, with INVALID_REQUEST, so the reference does not list them.
 const codesOutsideErrorCode = ["PAYLOAD_TOO_LARGE", "UNSUPPORTED_MEDIA_TYPE"];
 
-// Defect, to shrink: the framework answers a URL it cannot decode with a body of its own, not an
-// ApiError, because the service sets no handler for it (packages/runtime/src/index.ts).
-const statusesWithoutErrorShape = [400];
+// Every answer of the framework is an ApiError, the one to a URL it cannot decode included. A status
+// listed here would be a body of the framework's own.
+const statusesWithoutErrorShape: number[] = [];
 
 /** What the web framework answers before or instead of a handler. */
 async function frameworkAnswers(): Promise<{ status: number; shaped: boolean }[]> {
