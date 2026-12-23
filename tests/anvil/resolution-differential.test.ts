@@ -27,9 +27,6 @@
 //
 // Replay one scenario: DIFFERENTIAL_SCENARIO=<index> (and DIFFERENTIAL_SEED=<seed> for another run seed).
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, before, test } from "node:test";
 import {
   createPublicClient,
@@ -69,7 +66,6 @@ import { deployAlphaProtocol, startAnvil, type Anvil } from "../helpers/anvil.ts
 
 const RUN_SEED = BigInt(process.env.DIFFERENTIAL_SEED ?? "20261223");
 const SCENARIOS = 90;
-const SCENARIOS_PER_NODE = 30;
 const SCHEDULE_CASES = 32;
 const REPLAY = process.env.DIFFERENTIAL_SCENARIO === undefined ? undefined : Number(process.env.DIFFERENTIAL_SCENARIO);
 
@@ -131,25 +127,6 @@ interface Chain {
 
 let chain: Chain;
 
-/**
- * Anvil keeps the states of past blocks under $HOME/.foundry and leaves them there when it is stopped. This file mines
- * thousands of blocks, about a gigabyte of states in all, so its node gets a home of its own, removed with it, and a new
- * node takes over every `SCENARIOS_PER_NODE` scenarios to keep what is on disk at once small.
- */
-let anvilHome: string;
-
-async function startNode(): Promise<Anvil> {
-  anvilHome = await mkdtemp(join(tmpdir(), "blink-differential-"));
-  const home = process.env.HOME;
-  process.env.HOME = anvilHome;
-  try {
-    return await startAnvil({ accountCount: 16 });
-  } finally {
-    if (home === undefined) delete process.env.HOME;
-    else process.env.HOME = home;
-  }
-}
-
 interface Sent {
   readonly receipt: TransactionReceipt;
   /** The custom error's name when the call reverted. */
@@ -191,7 +168,7 @@ const events = (receipt: TransactionReceipt, eventName: string): Record<string, 
   (parseEventLogs({ abi: chain.abis.all, logs: receipt.logs, eventName } as never) as unknown as { args: Record<string, any> }[]).map((log) => log.args);
 
 async function setUp(): Promise<Chain> {
-  const anvil = await startNode();
+  const anvil = await startAnvil({ accountCount: 16 });
   const deployment = await deployAlphaProtocol(anvil);
   const artifacts = await loadProtocolArtifacts();
   const abis = {
@@ -291,7 +268,6 @@ function modelParams(p: Record<string, any>, cls: number): ResolutionParams {
 
 async function tearDown(): Promise<void> {
   await chain?.anvil.stop();
-  if (anvilHome) await rm(anvilHome, { recursive: true, force: true });
 }
 
 before(async () => {
@@ -1417,13 +1393,7 @@ test("the resolution model agrees with BlinkResolution after every action of gen
   coverage.clear();
   let actions = 0;
   const indexes = REPLAY === undefined ? Array.from({ length: SCENARIOS }, (_, i) => i) : [REPLAY];
-  for (const [played, index] of indexes.entries()) {
-    if (played > 0 && played % SCENARIOS_PER_NODE === 0) {
-      await tearDown();
-      chain = await setUp();
-    }
-    await play(index);
-  }
+  for (const index of indexes) await play(index);
   for (const [key, n] of coverage) if (key.startsWith("ok ") || key.startsWith("refused ") || key === "second settlement for credit") actions += n;
   t.diagnostic(`run seed ${RUN_SEED}: ${indexes.length} scenarios, ${actions} actions`);
   t.diagnostic(show(Object.fromEntries([...coverage].sort(([a], [b]) => a.localeCompare(b)))));
