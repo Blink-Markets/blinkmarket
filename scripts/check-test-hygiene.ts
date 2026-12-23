@@ -48,6 +48,14 @@ const members: Record<string, FocusKind> = {
 };
 const optionNames: Record<string, FocusKind> = { only: "only", skip: "skip", todo: "todo" };
 
+/** The name a property is written under; undefined when only running the code would tell. */
+function keyOf(key: ts.PropertyName | undefined): string | undefined {
+  if (!key) return "";
+  if (!ts.isComputedPropertyName(key)) return key.text;
+  const expression = unwrap(key.expression);
+  return ts.isStringLiteralLike(expression) || ts.isNumericLiteral(expression) ? expression.text : undefined;
+}
+
 function parse(path: string, text: string): ts.SourceFile {
   const kind = /\.[jt]sx$/.test(path) ? ts.ScriptKind.TSX : /\.[mc]?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
   return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind);
@@ -374,8 +382,10 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
           checkOptions(property.expression, at, title, followed);
           continue;
         }
-        const name = property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : "";
-        if (!Object.hasOwn(optionNames, name)) continue;
+        const name = keyOf(property.name);
+        // A computed key that is no literal could be any of them.
+        if (name === undefined) report(at, "opaque-options", title);
+        if (name === undefined || !Object.hasOwn(optionNames, name)) continue;
         if (ts.isPropertyAssignment(property)) {
           const value = property.initializer;
           if (value.kind === ts.SyntaxKind.FalseKeyword || (ts.isIdentifier(value) && value.text === "undefined")) continue;

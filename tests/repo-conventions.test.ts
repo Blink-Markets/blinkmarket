@@ -787,6 +787,9 @@ test("the focus and skip finder reads focus, skip and todo in every form it can 
     [`test("a", async (t) => { t.runOnly(true); });`, "only"],
     [`test.skip("a", () => {});`, "skip"],
     [`test("a", { skip: true }, () => {});`, "skip"],
+    [`test("a", { ["skip"]: true }, () => {});`, "skip"],
+    [`test("a", { [\`only\`]: true }, () => {});`, "only"],
+    [`test("a", { ["todo" as const]: "later" }, () => {});`, "todo"],
     [`test("a", { skip: process.env.X ? false : "no X", timeout: 5 }, () => {});`, "skip"],
     [`const skip = !process.env.X; test("a", { skip }, () => {});`, "skip"],
     [`const options = { skip: "later" }; test("a", options, () => {});`, "skip"],
@@ -816,9 +819,17 @@ test("the focus and skip finder reads focus, skip and todo in every form it can 
     findFocusAndSkips("c.spec.ts", `import * as runner from "node:test";\nrunner.test.skip("a");`).map((hit) => hit.kind),
     ["skip"],
   );
-  for (const body of [`import { pg } from "./x.ts"; test("a", pg, () => {});`, `test("a", needs("pg"), () => {});`]) {
+  for (const body of [
+    `import { pg } from "./x.ts"; test("a", pg, () => {});`,
+    `test("a", needs("pg"), () => {});`,
+    // A key that is computed, and no literal, could be `skip`.
+    `test("a", { [key]: true }, () => {});`,
+    `const key = "skip"; test("a", { [key]: true }, () => {});`,
+    `test("a", { ["sk" + "ip"]: true }, () => {});`,
+  ]) {
     assert.deepEqual(kinds(body), ["opaque-options"], body);
   }
+  assert.deepEqual(kinds(`test("a", { ["skip"]: false, ["timeout"]: 5, [1]: 2 }, () => {});`), []);
 });
 
 test("the focus and skip finder leaves words that are not the test API alone", () => {
