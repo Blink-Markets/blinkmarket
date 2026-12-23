@@ -245,7 +245,8 @@ What these rules do not see, so that nobody takes them for more than they are:
 - Focus and skip: a computed member (`test[k]`); a test function held deeper than one array element
   or object property (`a[0].only`, `o.a.run.only`), put into a property after the object was
   declared, taken out of an object by destructuring, or handed to a parameter; an options object
-  given `skip` after it was declared; a helper that is handed the test context and calls `skip()` on
+  given `skip` after it was declared; `only`, `skip` or `todo` re-exported by a local module and
+  called under that name; a helper that is handed the test context and calls `skip()` on
   it; an early `return` in a test; and a test declared under an `if`. A test function that a helper
   builds in another way than an alias, `extend` or `mergeTests` is known only by the names `test`,
   `it`, `describe` and `suite`.
