@@ -168,6 +168,41 @@ test("a person can start the full set, and doing so cancels no push run", () => 
   );
 });
 
+// A workflow-level concurrency group is taken when a run starts, before the condition of any job,
+// and keeps only one pending run. Every completed CI run on main starts pages.yml, so a run whose
+// jobs all skip must stay out of the group the deploys wait in, or it cancels the waiting one.
+test("a Pages run that deploys nothing does not take the concurrency group of the deploys", () => {
+  const pages = parse(readFileSync(".github/workflows/pages.yml", "utf8")) as Workflow;
+  const gate = pages.jobs.changes!.if!;
+  const group = /^\$\{\{ (.+) \}\}$/.exec(pages.concurrency?.group ?? "")?.[1];
+  assert.ok(group, "the group is an expression");
+  assert.equal(pages.concurrency?.["cancel-in-progress"], false, "a deploy that runs is not cancelled");
+  // The two expressions use only what GitHub and JavaScript read alike, and format().
+  const evaluate = (expression: string, github: unknown): unknown =>
+    new Function("github", "format", `return (${expression});`)(github, (text: string, value: unknown) =>
+      text.replace("{0}", String(value)),
+    );
+  const runs: [label: string, eventName: string, ciRun: Record<string, string> | undefined, deploys: boolean][] = [
+    ["a green push run of CI", "workflow_run", { conclusion: "success", event: "push" }, true],
+    ["a red push run", "workflow_run", { conclusion: "failure", event: "push" }, false],
+    ["a cancelled push run", "workflow_run", { conclusion: "cancelled", event: "push" }, false],
+    ["a manual CI run on main", "workflow_run", { conclusion: "success", event: "workflow_dispatch" }, false],
+    ["a pull request from a branch named main", "workflow_run", { conclusion: "success", event: "pull_request" }, false],
+    ["a manual deploy", "workflow_dispatch", undefined, true],
+  ];
+  for (const [label, eventName, ciRun, deploys] of runs) {
+    const github = { event_name: eventName, run_id: 7, event: { workflow_run: ciRun } };
+    assert.equal(evaluate(gate, github), deploys, label);
+    assert.equal(evaluate(group, github), deploys ? "pages" : "pages-skipped-7", label);
+  }
+  // A skipped changes job skips the rest: each needs it, and none runs whatever its needs did.
+  for (const [name, job] of Object.entries(pages.jobs)) {
+    if (name === "changes") continue;
+    assert.ok(needsOf(job).length > 0, `${name} needs an earlier job`);
+    assert.doesNotMatch(job.if ?? "", /always\(\)|failure\(\)|cancelled\(\)/, name);
+  }
+});
+
 test("ci-ok always runs and needs every other job", () => {
   const ciOk = workflow.jobs["ci-ok"]!;
   assert.match(String(ciOk.if), /always\(\)/);
