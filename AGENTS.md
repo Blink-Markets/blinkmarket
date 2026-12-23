@@ -25,8 +25,9 @@ branch rules and `.github/CODEOWNERS`. This file holds what they cannot check.
 - Never make a check pass by weakening it: no skipped or deleted test, sleep, retry or looser
   assertion (a flaky test: see VERIFICATION.md). If the same check still fails after three
   attempts at the cause, stop and ask a person.
-- A change to a check (the "Checks" paths in CODEOWNERS) goes in its own pull request. An agent
-  gets it reviewed and `ci-ok` green, then hands it to the code owner, who merges it.
+- A change to a check (the "Checks" paths in CODEOWNERS) goes in its own pull request, except the
+  edits VERIFICATION.md lists as riding with their cause. An agent gets it reviewed and `ci-ok`
+  green, then hands it to the code owner, who merges it.
 - A miss becomes a rule, and rules are pruned: [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## Stage checkpoints
