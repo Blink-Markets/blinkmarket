@@ -203,6 +203,19 @@ test("a Pages run that deploys nothing does not take the concurrency group of th
   }
 });
 
+// With continue-on-error a failed step or job reports success, so ci-ok passes what failed.
+test("no job and no step of the workflow, or of its setup action, may fail and pass", () => {
+  const action = parse(readFileSync(".github/actions/setup/action.yml", "utf8")) as { runs: { steps: Step[] } };
+  const entries: [label: string, entry: object][] = [
+    ...Object.entries(workflow.jobs).flatMap(([name, job]): [string, object][] => [
+      [name, job],
+      ...(job.steps ?? []).map((step, index): [string, object] => [`${name} step ${index + 1}`, step]),
+    ]),
+    ...action.runs.steps.map((step, index): [string, object] => [`setup action step ${index + 1}`, step]),
+  ];
+  for (const [label, entry] of entries) assert.ok(!("continue-on-error" in entry), label);
+});
+
 test("ci-ok always runs and needs every other job", () => {
   const ciOk = workflow.jobs["ci-ok"]!;
   assert.match(String(ciOk.if), /always\(\)/);
