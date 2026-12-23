@@ -8,6 +8,7 @@ export * from "./bounty.ts";
 export * from "./exact.ts";
 export * from "./q19.ts";
 export * from "./maker.ts";
+export * from "./positions.ts";
 export * from "./bound.ts";
 export * from "./schedule.ts";
 export * from "./resolution.ts";
