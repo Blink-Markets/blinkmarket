@@ -571,6 +571,28 @@ test("fixture model answers only from its own beliefs", async () => {
   });
 });
 
+test("a belief can change a while after the agent first looked at the market", async () => {
+  await withTemp(async (dir) => {
+    const raw = worldJson() as unknown as { agents: Record<string, { beliefs: Record<string, object> }> };
+    const withChanges = (changes: unknown) => {
+      const copy = structuredClone(raw);
+      copy.agents["alice"]!.beliefs["gas"] = { probabilityBps: 7000, changes };
+      return parseWorld(copy, dir);
+    };
+    let now = 5_000_000;
+    const alice = fixtureModel(withChanges([{ afterSeconds: 40, probabilityBps: 9000 }, { afterSeconds: 90, probabilityBps: 6000 }]), "alice", () => now);
+    const gas = view(withChanges([]), "gas");
+    const seen: (number | null)[] = [];
+    for (const seconds of [0, 39, 40, 89, 90]) {
+      now = 5_000_000 + seconds * 1000;
+      seen.push(await alice.probabilityBps(gas));
+    }
+    assert.deepEqual(seen, [7000, 7000, 9000, 9000, 6000]);
+    for (const bad of [{}, [{ afterSeconds: 0, probabilityBps: 1 }], [{ afterSeconds: 5 }], [{ afterSeconds: 9, probabilityBps: 1 }, { afterSeconds: 9, probabilityBps: 2 }]])
+      assert.throws(() => withChanges(bad), /WORLD_INVALID/);
+  });
+});
+
 test("the fixture model's new methods answer from the agent's own beliefs only", async () => {
   await withTemp(async (dir) => {
     await writeFile(join(dir, "results.txt"), "GAAP gross margin was 61.25% in the quarter.");
@@ -698,6 +720,21 @@ test("BLINK_LOG_CONFIRMATIONS is unset by default and must be a plain integer fr
         new Error("INVALID_ENV:BLINK_LOG_CONFIRMATIONS"),
         value,
       );
+  } finally {
+    await node.close();
+  }
+});
+
+test("BLINK_TRADE_EDGE_BPS and BLINK_TRADE_GAIN_BPS are unset by default and must be plain integers in their ranges", async () => {
+  const node = await stubNode(84532);
+  try {
+    const base = environment(node.url);
+    const unset = await loadAgentEnv({ ...base, BLINK_TRADE_EDGE_BPS: "", BLINK_TRADE_GAIN_BPS: " " });
+    assert.deepEqual([unset.tradeEdgeBps, unset.tradeGainBps], [undefined, undefined]);
+    const set = await loadAgentEnv({ ...base, BLINK_TRADE_EDGE_BPS: "9999", BLINK_TRADE_GAIN_BPS: "1000000" });
+    assert.deepEqual([set.tradeEdgeBps, set.tradeGainBps], [9999, 1_000_000]);
+    for (const [name, values] of [["BLINK_TRADE_EDGE_BPS", ["0", "-1", "1.5", "10000", "abc"]], ["BLINK_TRADE_GAIN_BPS", ["0", "2e3", "1000001"]]] as const)
+      for (const value of values) await assert.rejects(loadAgentEnv({ ...base, [name]: value }), new Error(`INVALID_ENV:${name}`), value);
   } finally {
     await node.close();
   }

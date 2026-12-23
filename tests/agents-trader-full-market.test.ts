@@ -25,6 +25,7 @@ function traderOn(items: ReturnType<typeof open>[]) {
     log,
     account: { address: "0x" + "aa".repeat(20) },
     deployment: {
+      contracts: {},
       generation: { markets: "0x" + "bb".repeat(20), registry: "0x" + "cc".repeat(20) },
       shared: { busd: "0x" + "dd".repeat(20), faucet: "0x" + "ee".repeat(20) },
       params: { feeBps: "100", minRoleStake: "1000000", registrationFee: "1000000", maxFillShares: 100 },
@@ -74,6 +75,16 @@ test("a market with exactly the room for the quantity is still traded", async ()
   const { ctx, rfqMarkets } = traderOn([open("1", "100", "90")]);
   await assert.rejects(createTrader({ pollMs: 1, waitMs: { quotes: 50 } })(ctx), BlinkApiError);
   assert.deepEqual(rfqMarkets, ["1"]);
+});
+
+test("a market looked at a minute ago does not keep the others from their turn", async () => {
+  const { ctx, rfqMarkets } = traderOn([open("1", "100", "0"), open("2", "100", "0")]);
+  let now = 1000n;
+  ctx.publicClient.getBlock = (async () => ({ timestamp: now })) as never;
+  const tick = () => assert.rejects(createTrader({ pollMs: 1, waitMs: { quotes: 50 } })(ctx), BlinkApiError);
+  // Nobody quotes either market. By the second and third tick the first one could be asked for again.
+  for (; now < 1300n; now += 61n) await tick();
+  assert.deepEqual(rfqMarkets, ["1", "2", "1", "2", "1"]);
 });
 
 test("no RFQ is posted when every OPEN market is full", async () => {

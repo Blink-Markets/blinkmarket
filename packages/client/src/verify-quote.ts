@@ -177,6 +177,9 @@ export const quoteTypedData = (
   deployment: Pick<ProtocolDeployment, "generation" | "contracts">,
 ) => quoteTypedDataOf(quote, deployment.generation.markets, resolutionRulesOf(deployment));
 
+/** What a sale moves, for a maker that prices a bid and for a seller that compares bids. */
+export { saleTermsOf };
+
 /** The tuple `fillQuote` and `cancelQuote` take, for the ABI of `marketsAbiFor(deployment)`. */
 export const quoteStruct = (quote: QuoteFields, deployment: Pick<ProtocolDeployment, "contracts">) =>
   quoteStructOf(quote, resolutionRulesOf(deployment));

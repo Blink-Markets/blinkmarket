@@ -410,6 +410,7 @@ export {
   quoteStruct,
   quoteTypedData,
   verifySignedQuote,
+  saleTermsOf,
   type QuoteVerificationCode,
   type QuoteVerificationContext,
   type VerifiedQuote,

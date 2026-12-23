@@ -3,8 +3,8 @@ import { join } from "node:path";
 import type { Hex } from "viem";
 import { isCanonicalHttpsUrl, isEtag, isLastModified, isMediaType } from "./fetcher.ts";
 
-/** A fill that was sent and whose outcome this agent has not learned yet (see roles/trader.ts). */
-export type PendingFill = { digest: Hex; expiresAt: string; txHash?: Hex };
+/** A fill that was sent and whose outcome this agent has not learned yet (see roles/trader.ts). A sale has its `action` and why it was made. */
+export type PendingFill = { digest: Hex; expiresAt: string; txHash?: Hex; action?: "SELL"; reason?: string };
 
 /**
  * The creation transaction of an intent: its nonce, and the numbers (as decimal strings) that were computed once and sent.
