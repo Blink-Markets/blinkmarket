@@ -1,0 +1,163 @@
+{
+  "criteriaSha256": "2469962da14c1294e4f3c8181ee2bfb601ea90966b635d1ac1ac29d76e72e327",
+  "T-2": {
+    "cells": 1332,
+    "maxProfitAtOrBelowNewSafeDepth": "-0.000000000000000001",
+    "worstCell": "B1=1000/w=1/d=6",
+    "pass": true,
+    "maxProfitAtOldSafeDepth": "336.887768345237018952",
+    "cellsProfitableAtOldSafeDepth": 1224,
+    "example": {
+      "heldGain": "0.0657",
+      "roundTripGain": "0.0347",
+      "oldSafeDepth": "14.375105699306612527",
+      "newSafeDepth": "9.406817175741478516",
+      "profitAt136": "12.708955555555555555",
+      "profitAt500": "49.254555555555555555"
+    }
+  },
+  "T-13b": {
+    "escrowCells": 96,
+    "maxEscrowSaving": 16494,
+    "escrowCellsAboveDisclosure": 0,
+    "singleSaleCells": 663,
+    "singleSaleAbove": 0,
+    "sequences": 52373,
+    "aboveGains": 0,
+    "aboveNetOfLosses": 4048,
+    "worstAboveNetOfLosses": "1.6"
+  },
+  "T-29": {
+    "cells": 2584,
+    "sumChanged": 0,
+    "valueRose": 0,
+    "pass": true,
+    "stall": [
+      {
+        "valueSponsor": "275.475",
+        "valueForecasters": "0",
+        "cheapestForSponsor": "T-13b",
+        "costForSponsor": "0",
+        "costT45": "0",
+        "costT46Cheapest": "0",
+        "excess": "275.475"
+      },
+      {
+        "valueSponsor": "0",
+        "valueForecasters": "291.625",
+        "cheapestForSponsor": "T-13b",
+        "costForSponsor": "0",
+        "costT45": "0",
+        "costT46Cheapest": "0",
+        "excess": "291.625"
+      }
+    ]
+  },
+  "T-50": [
+    {
+      "boughtAt": 0.1,
+      "soldAt": 0.05,
+      "unsold": "0.1667",
+      "sold": "0.0909",
+      "sellerValue": "5",
+      "buyerValue": "5",
+      "valueBefore": "10",
+      "pass": true
+    },
+    {
+      "boughtAt": 0.1,
+      "soldAt": 0.1,
+      "unsold": "0.1667",
+      "sold": "0.0000",
+      "sellerValue": "0",
+      "buyerValue": "10",
+      "valueBefore": "10",
+      "pass": true
+    },
+    {
+      "boughtAt": 0.5,
+      "soldAt": 0.05,
+      "unsold": "0.5000",
+      "sold": "0.4737",
+      "sellerValue": "45",
+      "buyerValue": "5",
+      "valueBefore": "50",
+      "pass": true
+    },
+    {
+      "boughtAt": 0.5,
+      "soldAt": 0.25,
+      "unsold": "0.5000",
+      "sold": "0.3333",
+      "sellerValue": "25",
+      "buyerValue": "25",
+      "valueBefore": "50",
+      "pass": true
+    },
+    {
+      "boughtAt": 0.5,
+      "soldAt": 0.5,
+      "unsold": "0.5000",
+      "sold": "0.0000",
+      "sellerValue": "0",
+      "buyerValue": "50",
+      "valueBefore": "50",
+      "pass": true
+    },
+    {
+      "boughtAt": 0.9,
+      "soldAt": 0.05,
+      "unsold": "0.6429",
+      "sold": "0.6296",
+      "sellerValue": "85",
+      "buyerValue": "5",
+      "valueBefore": "90",
+      "pass": true
+    },
+    {
+      "boughtAt": 0.9,
+      "soldAt": 0.45,
+      "unsold": "0.6429",
+      "sold": "0.4737",
+      "sellerValue": "45",
+      "buyerValue": "45",
+      "valueBefore": "90",
+      "pass": true
+    },
+    {
+      "boughtAt": 0.9,
+      "soldAt": 0.9,
+      "unsold": "0.6429",
+      "sold": "0.0000",
+      "sellerValue": "0",
+      "buyerValue": "90",
+      "valueBefore": "90",
+      "pass": true
+    }
+  ],
+  "T-52": {
+    "offers": 49005,
+    "slippedThrough": 0,
+    "honestRefused": 0,
+    "asked": 1881792,
+    "bids": 1577792,
+    "aboveLimit": 0,
+    "worstShortfall": "0.2",
+    "marginAtWorst": "0.04",
+    "breakEvenInvalid": "0.1667",
+    "resold": 9801,
+    "betterThanOrdinary": 0,
+    "unprotectedLoss": "0.49",
+    "pass": true
+  },
+  "T-53": {
+    "cells": 12920,
+    "overpaid": 0,
+    "sumChanged": 0,
+    "example": {
+      "buyer": "0.05",
+      "seller": "0.65"
+    },
+    "pass": true
+  }
+}

@@ -320,3 +320,20 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 - Not run locally: the PostgreSQL and browser suites, and the drill on PostgreSQL. The nightly drill is pending until the change is on `main`.
 
 **Review.** Pending.
+
+### Task 6. The attack runs, and closing the stage
+
+**Status.** The runs are done. The stage is not closed: T-13b misses its rule as registered, and the user decides about it.
+
+**Scope.** T-2, T-13b, T-29, T-50, T-52 and T-53 under early exit (O-58). The criteria were registered in their own commit, and the user approved them on 2026-12-23 before any strategy ran.
+
+**Results** ([details](superpowers/specs/2026-12-23-q13-early-exit-results/README.md)).
+- T-2, T-50, T-52 and T-53 meet their rules, and every prediction worked out by hand holds. T-29 meets the rule for early exit, and its row still fails as before.
+- T-13b: INVALID cancels the losses of a sponsor's trades and leaves its realised gains. The registered rule allows only the sum of both, which 4,048 of 52,373 orders pass. Keeping the losing shares gives the same, so early exit does not create it.
+- The safe depth of a maker that follows a baseline falls from 14.4 to 9.4 shares in the worked example. The depth rule of the bounty stage has to use the new number.
+
+**Room left.** `BlinkMarkets` is 22,193 bytes, with 2,383 left. `BlinkResolution` is 23,914 bytes, with 662 left.
+
+**Verification.** `tests/q13-early-exit.test.ts` pins the hash of the criteria and repeats all but the two long sweeps.
+
+**Review.** Pending.
