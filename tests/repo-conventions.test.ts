@@ -1222,6 +1222,13 @@ test("a reference to a missing file, or past the end of one, is reported", () =>
   );
 });
 
+test("a code block is closed only by its own fence, with nothing after it", () => {
+  const repo: Repo = { files: ["docs/A.md"], ignored: () => new Set(), lines: () => 1 };
+  const found = (body: string) => brokenReferences("docs/A.md", body, repo).map((hit) => hit.line);
+  assert.deepEqual(found("```\n```ts\n`apps/in.ts`\n```\n`apps/out.ts`"), [5]);
+  assert.deepEqual(found("````\n```\n~~~~\n`apps/in.ts`\n````  \n`apps/out.ts`"), [6]);
+});
+
 test("paths in prose and CODEOWNERS patterns that match nothing are reported", () => {
   const repo: Repo = { files: ["tests/a.test.ts", "scripts/check-one.mjs"], ignored: () => new Set(), lines: () => 1 };
   assert.deepEqual(pathsInProse("Evidence: tests/a.test.ts and tests/gone.test.ts (pnpm test).", repo), [
