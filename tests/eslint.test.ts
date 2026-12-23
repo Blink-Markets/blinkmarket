@@ -106,6 +106,74 @@ test("an empty test, an assertion that cannot fail and a test without one are re
   assert.deepEqual(await rules(`${imports}const check = () => assert.ok(Math.PI);\ntest("t", () => { check(); });\n`), []);
 });
 
+test("a test that checks nothing is reported however it is written", async () => {
+  const empty = [
+    'test("t");',
+    'test("t", { timeout: 1 });',
+    'test("t", () => undefined);',
+    'test("t", async () => void 0);',
+    'test("t", () => null);',
+    'test("t", () => { return; });',
+    'test("t", async () => { ; });',
+    'test("t", (t) => t.test("sub"));',
+  ];
+  for (const body of empty) {
+    const found = (await rules(`${imports}${body}\n`)).filter((rule) => rule === "blink/no-empty-test");
+    assert.deepEqual(found, ["blink/no-empty-test"], body);
+  }
+  // Imported under another name, from node:test or from a helper.
+  for (const code of [
+    'import { it as run } from "node:test";\nrun("t", () => {});',
+    'import { it as run } from "node:test";\nrun("t");',
+    'import * as runner from "node:test";\nrunner.test("t", () => {});',
+    'import { test as check } from "./helpers/fixture.ts";\ncheck("t", () => {});',
+    'import { test } from "node:test";\nconst run = test;\nrun("t", () => {});',
+  ]) {
+    const found = (await rules(`${code}\n`)).filter((rule) => rule === "blink/no-empty-test");
+    assert.deepEqual(found, ["blink/no-empty-test"], code);
+  }
+  // Not a test without a body: a body passed by name, another function called `test`, a skip.
+  for (const code of [
+    `${imports}const body = () => assert.ok(Math.PI);\ntest("t", body);`,
+    `${imports}test("t", () => assert.ok(Math.PI));\ntest.skip(Boolean(process.env.A), "why");`,
+    'const test = (value: string) => value;\ntest("t");',
+    'import { test } from "../scripts/brier.ts";\ntest("t");',
+  ]) {
+    assert.deepEqual((await rules(`${code}\n`)).filter((rule) => rule === "blink/no-empty-test"), [], code);
+  }
+});
+
+test("an assertion on constants is reported, however it is imported or written", async () => {
+  for (const body of [
+    "assert.ok(!false);",
+    "assert.ok(1 + 1);",
+    "assert.ok(!!'a' || Math.PI);",
+    "assert.ok([]);",
+    "assert.ok({});",
+    "assert.ok(() => Math.PI);",
+    "assert.equal(-1, -1);",
+    "assert.strictEqual(undefined, undefined);",
+    "assert.deepEqual([1, 2], [1, 2]);",
+    "assert.equal(1, 1.0);",
+    "assert.strict.ok(true);",
+  ]) {
+    assert.deepEqual(await rules(inTest(body)), ["blink/no-vacuous-assertion"], body);
+  }
+  for (const [from, body] of [
+    ['import { ok } from "node:assert/strict";', "ok(true);"],
+    ['import { ok as sure } from "node:assert";', "sure(!0);"],
+    ['import { strictEqual as same } from "node:assert";', "same(2, 2);"],
+    ['import { strict as check } from "node:assert";', "check.ok(true);"],
+    ['import check from "assert";', "check(true);"],
+  ] as const) {
+    assert.deepEqual(await rules(`${from}\n${inTest(body)}`), ["blink/no-vacuous-assertion"], `${from} ${body}`);
+  }
+  // These can fail, or always do.
+  for (const body of ["assert.ok(!Math.PI);", "assert.ok(false);", "assert.equal(1, 2);", "assert.ok([1].every(Boolean));", "assert.equal(Math.PI, Math.PI);"]) {
+    assert.deepEqual(await rules(inTest(body)), [], body);
+  }
+});
+
 test("a disable comment does not silence a rule", async () => {
   const found = await rules(inTest("// eslint-disable-next-line blink/no-env-write\n process.env.A = '1';"));
   assert.ok(found.includes("blink/no-env-write"), found.join());

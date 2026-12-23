@@ -1,5 +1,6 @@
 // The repository's own ESLint rules for tests/ (eslint.config.mjs). Each one refuses a way a test
 // can pass without having checked anything, or can disturb the tests that run after it.
+import { dirname, relative, resolve, sep } from "node:path";
 
 /** Whether anything under `node` satisfies `found`. */
 function contains(context, node, found) {
@@ -210,40 +211,173 @@ const seededProperty = {
 // --- Tests that check nothing -------------------------------------------------------------------
 
 const testNames = /^(test|it)(\.(only|skip|todo|fixme|serial))?$/;
+const testModules = new Set(["node:test", "test", "@playwright/test"]);
+const assertModules = new Set(["node:assert", "node:assert/strict", "assert", "assert/strict"]);
+
+/** A relative import of a file under tests/, such as a fixture that passes `test` on. */
+const isTestHelper = (context, source) =>
+  source.startsWith(".") && relative(context.cwd, resolve(dirname(context.filename), source)).split(sep)[0] === "tests";
+
+/** Whether `callee` is a test function because an import made it one, under this or another name. */
+function importedTest(context, expression, followed = new Set()) {
+  const node = unwrapped(expression);
+  if (node?.type === "MemberExpression") {
+    const name = propertyName(node);
+    if (["only", "serial"].includes(name)) return importedTest(context, node.object, followed);
+    const [def] = node.object.type === "Identifier" ? (variableOf(context, node.object)?.defs ?? []) : [];
+    return (
+      (name === "test" || name === "it") &&
+      def?.node.type === "ImportNamespaceSpecifier" &&
+      testModules.has(def.parent.source.value)
+    );
+  }
+  if (node?.type !== "Identifier") return false;
+  const [def] = variableOf(context, node)?.defs ?? [];
+  if (!def || followed.has(def)) return false;
+  followed.add(def);
+  if (def.type === "Variable") return def.node.id.type === "Identifier" && importedTest(context, def.node.init, followed);
+  if (def.type !== "ImportBinding") return false;
+  const source = def.parent.source.value;
+  const imported = def.node.type === "ImportDefaultSpecifier" && source === "node:test" ? "test" : def.node.imported?.name;
+  return (imported === "test" || imported === "it") && (testModules.has(source) || isTestHelper(context, source));
+}
+
+const isSubtest = (context, node) =>
+  node.callee.type === "MemberExpression" && /^(t|context)\.test$/.test(context.sourceCode.getText(node.callee));
 
 /** The body of a `test(...)` call, when `node` is one. */
 function testBody(context, node) {
-  const subtest = node.callee.type === "MemberExpression" && /^(t|context)\.test$/.test(context.sourceCode.getText(node.callee));
-  if (!subtest && !testNames.test(context.sourceCode.getText(node.callee))) return undefined;
+  const named = isSubtest(context, node) || testNames.test(context.sourceCode.getText(node.callee));
+  if (!named && !importedTest(context, node.callee)) return undefined;
   return node.arguments.findLast(isFunction)?.body;
 }
 
+/**
+ * The value of an expression that is the same on every run, as `{ value }`; undefined when it is
+ * not known.
+ */
+function constant(context, expression) {
+  const node = unwrapped(expression);
+  switch (node?.type) {
+    case "Literal":
+      return { value: node.value };
+    case "TemplateLiteral":
+      return node.expressions.length === 0 ? { value: node.quasis[0].value.cooked } : undefined;
+    case "Identifier":
+      if (variableOf(context, node)?.defs.length) return undefined;
+      return ["undefined", "NaN", "Infinity"].includes(node.name) ? { value: globalThis[node.name] } : undefined;
+    case "ArrowFunctionExpression":
+    case "FunctionExpression":
+      return { value: node };
+    case "ArrayExpression":
+      return node.elements.every((element) => element && constant(context, element)) ? { value: node } : undefined;
+    case "ObjectExpression":
+      return node.properties.every((property) => property.value && !property.computed && constant(context, property.value))
+        ? { value: node }
+        : undefined;
+    case "UnaryExpression": {
+      const operand = constant(context, node.argument);
+      if (!operand || typeof operand.value === "object") return undefined;
+      const apply = { "!": (v) => !v, "-": (v) => -v, "+": (v) => +v, void: () => undefined, typeof: (v) => typeof v };
+      return apply[node.operator] && { value: apply[node.operator](operand.value) };
+    }
+    case "BinaryExpression": {
+      const [left, right] = [constant(context, node.left), constant(context, node.right)];
+      const primitive = (side) => side && ["number", "string", "boolean"].includes(typeof side.value);
+      if (!primitive(left) || !primitive(right)) return undefined;
+      const apply = {
+        "+": (a, b) => a + b,
+        "-": (a, b) => a - b,
+        "*": (a, b) => a * b,
+        "===": (a, b) => a === b,
+        "!==": (a, b) => a !== b,
+        "<": (a, b) => a < b,
+        ">": (a, b) => a > b,
+        "<=": (a, b) => a <= b,
+        ">=": (a, b) => a >= b,
+      };
+      return apply[node.operator] && { value: apply[node.operator](left.value, right.value) };
+    }
+    case "LogicalExpression": {
+      const left = constant(context, node.left);
+      if (!left) return undefined;
+      const takesLeft = node.operator === "||" ? Boolean(left.value) : node.operator === "&&" ? !left.value : left.value != null;
+      return takesLeft ? left : constant(context, node.right);
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** A body that does nothing: no statement, or only constants to return. */
+const isEmptyBody = (context, body) =>
+  body.type === "BlockStatement"
+    ? body.body.every(
+        (statement) =>
+          statement.type === "EmptyStatement" ||
+          (statement.type === "ReturnStatement" && (!statement.argument || constant(context, statement.argument))),
+      )
+    : Boolean(constant(context, body));
+
+const isText = (node) =>
+  (node?.type === "Literal" && typeof node.value === "string") ||
+  node?.type === "TemplateLiteral" ||
+  (node?.type === "BinaryExpression" && node.operator === "+" && (isText(node.left) || isText(node.right)));
+
+/** `test("name")`, with options at most. A skip or todo is the business of the skip allowlist. */
+const hasNoBody = (context, node) =>
+  (isSubtest(context, node) || importedTest(context, node.callee)) &&
+  isText(node.arguments[0]) &&
+  node.arguments.slice(1).every(
+    (argument) =>
+      argument.type === "ObjectExpression" &&
+      !argument.properties.some((property) => ["skip", "todo"].includes(property.key?.name ?? property.key?.value)),
+  );
+
 const noEmptyTest = {
-  meta: { type: "problem", schema: [], messages: { empty: "This test has an empty body: it passes whatever the code does." } },
+  meta: { type: "problem", schema: [], messages: { empty: "This test does nothing: it passes whatever the code does." } },
   create(context) {
     return {
       CallExpression(node) {
         const body = testBody(context, node);
-        if (body?.type === "BlockStatement" && body.body.length === 0) context.report({ node, messageId: "empty" });
+        if (body ? isEmptyBody(context, body) : hasNoBody(context, node)) context.report({ node, messageId: "empty" });
       },
     };
   },
 };
 
+/** Which function of node:assert `callee` is, whatever it was imported as; `assert` itself is `ok`. */
+function assertion(context, callee) {
+  if (callee.type === "MemberExpression") {
+    if (assertion(context, callee.object) !== "ok") return undefined;
+    return propertyName(callee) === "strict" ? "ok" : propertyName(callee);
+  }
+  if (callee.type !== "Identifier") return undefined;
+  const [def] = variableOf(context, callee)?.defs ?? [];
+  if (def?.type !== "ImportBinding" || !assertModules.has(def.parent.source.value)) {
+    return callee.name === "assert" ? "ok" : undefined;
+  }
+  const imported = def.node.imported?.name;
+  return imported === undefined || imported === "default" || imported === "strict" ? "ok" : imported;
+}
+
+const equalities = new Set(["equal", "strictEqual", "deepEqual", "deepStrictEqual"]);
+
 const noVacuousAssertion = {
   meta: { type: "problem", schema: [], messages: { vacuous: "This assertion cannot fail." } },
   create(context) {
-    const constant = (node) => node?.type === "Literal" || (node?.type === "TemplateLiteral" && node.expressions.length === 0);
     return {
       CallExpression(node) {
-        const name = context.sourceCode.getText(node.callee);
+        const name = assertion(context, node.callee);
         const [first, second] = node.arguments;
-        const alwaysTrue = /^assert(\.ok)?$/.test(name) && constant(first) && Boolean(first.value ?? first.quasis);
+        const value = name && constant(context, first);
+        if (!value) return;
+        const alwaysTrue = name === "ok" && Boolean(value.value);
+        const other = equalities.has(name) && constant(context, second);
         const alwaysEqual =
-          /^assert\.(equal|strictEqual|deepEqual|deepStrictEqual)$/.test(name) &&
-          constant(first) &&
-          constant(second) &&
-          context.sourceCode.getText(first) === context.sourceCode.getText(second);
+          other &&
+          (context.sourceCode.getText(first) === context.sourceCode.getText(second) ||
+            (typeof value.value !== "object" && Object.is(value.value, other.value)));
         if (alwaysTrue || alwaysEqual) context.report({ node, messageId: "vacuous" });
       },
     };
@@ -264,13 +398,15 @@ const testHasAssertion = {
     const checks = (node) =>
       node.type === "ThrowStatement" ||
       (node.type === "CallExpression" &&
-        (/assert|expect/i.test(context.sourceCode.getText(node.callee)) || asserting.has(node.callee.name)));
+        (/assert|expect/i.test(context.sourceCode.getText(node.callee)) ||
+          assertion(context, node.callee) !== undefined ||
+          asserting.has(node.callee.name)));
     return {
       FunctionDeclaration: (node) => node.id && local.set(node.id.name, node.body),
       "VariableDeclarator[id.type='Identifier']": (node) => isFunction(node.init) && local.set(node.id.name, node.init.body),
       CallExpression(node) {
         const body = testBody(context, node);
-        if (body && !(body.type === "BlockStatement" && body.body.length === 0)) tests.push({ node, body });
+        if (body && !isEmptyBody(context, body)) tests.push({ node, body });
       },
       "Program:exit"() {
         for (let grown = true; grown; ) {
