@@ -16,6 +16,7 @@ import type {
   ServiceResponse,
 } from "../packages/application/src/route-service.js";
 import {
+  ApiError,
   ConfigResponse,
   PublicDeployment,
 } from "../packages/schemas/src/index.js";
@@ -195,6 +196,19 @@ test("a market id longer than Fastify's param limit is 400 INVALID_REQUEST", asy
         assert.notEqual(res.json().code, "FST_ERR_MAX_PARAM_LENGTH", path);
       }
     }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a path with a broken percent escape is 400 INVALID_REQUEST", async () => {
+  const app = buildApi({});
+  try {
+    const res = await app.inject("/v1/markets/%");
+    assert.equal(res.statusCode, 400, res.body);
+    const error = ApiError.parse(res.json());
+    assert.equal(error.code, "INVALID_REQUEST");
+    assert.equal(error.retryable, false);
   } finally {
     await app.close();
   }
