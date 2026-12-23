@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addedLines, checks, matchingChecks } from "./reliability-checks.mjs";
+import { changedLines, checks, matchingChecks } from "./reliability-checks.mjs";
 import { changedPaths } from "./verify-plan-areas.mjs";
 
 // Prints the reliability checks a change triggers (scripts/reliability-checks.mjs), for the author
@@ -56,8 +56,17 @@ try {
   const ref = base ?? (refExists("origin/main") ? "origin/main" : "main");
   const mergeBase = git("merge-base", ref, "HEAD").trim();
   // The working tree against the merge base: committed, staged and unstaged edits in one diff.
-  const added = addedLines(git("-c", "core.quotePath=false", "diff", "--no-renames", "--no-ext-diff", "-U0", mergeBase));
-  changes = paths.map((path) => ({ path, added: added.get(path) ?? untracked(path) }));
+  // The prefix and colour options undo any setting of the person's git that changes the format.
+  const lines = changedLines(
+    git(
+      "-c", "core.quotePath=false", "diff", "--no-renames", "--no-ext-diff", "--no-color",
+      "--src-prefix=a/", "--dst-prefix=b/", "-U0", mergeBase,
+    ),
+  );
+  // Only an untracked file is new as a whole. A tracked path with no diff lines changed its mode
+  // or is binary.
+  const untracked = new Set(git("ls-files", "-z", "--others", "--exclude-standard").split("\0"));
+  changes = paths.map((path) => ({ path, lines: lines.get(path) ?? (untracked.has(path) ? wholeFile(path) : []) }));
 } catch (error) {
   const detail = String(error.stderr ?? error.message).trim().split("\n")[0];
   console.error(`The change could not be read against ${base ?? "origin/main or main"}: ${detail.replace(/\.$/, "")}. Pass --base <ref>.`);
@@ -73,8 +82,7 @@ function refExists(ref) {
   }
 }
 
-// A path with no diff entry is untracked (every line is new), deleted or binary (no lines).
-function untracked(path) {
+function wholeFile(path) {
   try {
     const text = readFileSync(join(cwd, path), "utf8");
     return text.includes("\0") ? [] : text.split("\n");
@@ -91,6 +99,6 @@ if (matches.length === 0) {
   console.log(`Reliability checks triggered: ${matches.length} of ${checks.length}. Answer each in the pull request, with its evidence.`);
   for (const match of matches) {
     const shown = match.paths.slice(0, 3).join(", ") + (match.paths.length > 3 ? `, and ${match.paths.length - 3} more` : "");
-    print(match.check, [shown + (match.line === undefined ? "" : ` (added: ${match.line.slice(0, 100)})`)]);
+    print(match.check, [shown + (match.line === undefined ? "" : ` (changed line: ${match.line.slice(0, 100)})`)]);
   }
 }

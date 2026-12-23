@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addedLines, checks, matchingChecks } from "../scripts/reliability-checks.mjs";
+import { changedLines, checks, matchingChecks } from "../scripts/reliability-checks.mjs";
 
 // The reliability checklist (docs/VERIFICATION.md, "Reliability checks"): each item has a trigger
 // read from the diff, a check for the reviewer, and the pull requests or issues behind it.
@@ -13,8 +13,8 @@ import { addedLines, checks, matchingChecks } from "../scripts/reliability-check
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = join(root, "scripts", "review-checks.mjs");
 
-function ids(changes: { path: string; added?: string[] }[]): string[] {
-  return matchingChecks(changes.map((change) => ({ added: [], ...change }))).map((match) => match.check.id);
+function ids(changes: { path: string; lines?: string[] }[]): string[] {
+  return matchingChecks(changes.map((change) => ({ lines: [], ...change }))).map((match) => match.check.id);
 }
 
 test("every item has an id, a trigger, a check and at least one traceable source", () => {
@@ -33,29 +33,29 @@ test("every item has an id, a trigger, a check and at least one traceable source
   }
 });
 
-test("an item without an added-line pattern matches on the path alone", () => {
+test("an item without a line pattern matches on the path alone", () => {
   assert.ok(ids([{ path: "examples/agents/src/roles/trader.ts" }]).includes("agent-loop-cannot-wedge"));
   assert.ok(ids([{ path: "contracts/src/protocol/BlinkJurors.sol" }]).includes("contract-change-mirrored-offchain"));
 });
 
-test("an item with an added-line pattern needs a matching added line in a triggering file", () => {
+test("an item with a line pattern needs a matching added or removed line in a triggering file", () => {
   const path = "contracts/src/protocol/BlinkResolution.sol";
-  assert.ok(!ids([{ path, added: ["uint256 x = 1;"] }]).includes("contract-deadline-reachable"));
+  assert.ok(!ids([{ path, lines: ["uint256 x = 1;"] }]).includes("contract-deadline-reachable"));
   assert.ok(
-    ids([{ path, added: ["if (block.timestamp > appealEnd) revert TooLate();"] }]).includes("contract-deadline-reachable"),
+    ids([{ path, lines: ["if (block.timestamp > appealEnd) revert TooLate();"] }]).includes("contract-deadline-reachable"),
   );
   // The matching line must be in a file the item's paths name, not anywhere in the change.
   assert.ok(
     !ids([
-      { path, added: ["uint256 x = 1;"] },
-      { path: "docs/ROADMAP.md", added: ["block.timestamp"] },
+      { path, lines: ["uint256 x = 1;"] },
+      { path: "docs/ROADMAP.md", lines: ["block.timestamp"] },
     ]).includes("contract-deadline-reachable"),
   );
 });
 
-test("a match says which paths and which added line triggered it", () => {
+test("a match says which paths and which changed line triggered it", () => {
   const [match] = matchingChecks([
-    { path: "examples/agents/src/lib/send.ts", added: ["const hash = await wallet.writeContract(request);"] },
+    { path: "examples/agents/src/lib/send.ts", lines: ["const hash = await wallet.writeContract(request);"] },
   ]).filter((found) => found.check.id === "tx-send-once");
   assert.ok(match !== undefined);
   assert.deepEqual(match.paths, ["examples/agents/src/lib/send.ts"]);
@@ -63,7 +63,7 @@ test("a match says which paths and which added line triggered it", () => {
 });
 
 test("a change to documentation and planning notes matches no item", () => {
-  assert.deepEqual(ids([{ path: "docs/ROADMAP.md", added: ["deadline fee reward"] }, { path: "README.md" }]), []);
+  assert.deepEqual(ids([{ path: "docs/ROADMAP.md", lines: ["deadline fee reward"] }, { path: "README.md" }]), []);
 });
 
 test("a change to the checks themselves asks for proof that the check still fails", () => {
@@ -72,7 +72,7 @@ test("a change to the checks themselves asks for proof that the check still fail
   }
 });
 
-test("addedLines reads the added lines of a unified diff per file, without the markers", () => {
+test("changedLines reads the added and the removed lines of a unified diff per file, without the markers", () => {
   const diff = [
     "diff --git a/a.ts b/a.ts",
     "--- a/a.ts",
@@ -81,16 +81,57 @@ test("addedLines reads the added lines of a unified diff per file, without the m
     "+const one = 1;",
     "+++counter;",
     "-const gone = 0;",
+    "---counter;",
     "diff --git a/dir/b c.ts b/dir/b c.ts",
     "--- /dev/null",
     "+++ b/dir/b c.ts",
     "@@ -0,0 +1 @@",
     "+export {};",
+    "diff --git a/old.ts b/old.ts",
+    "--- a/old.ts",
+    "+++ /dev/null",
+    "@@ -1 +0,0 @@",
+    "-await wallet.sendTransaction(tx);",
   ].join("\n");
-  assert.deepEqual(addedLines(diff), new Map([
-    ["a.ts", ["const one = 1;", "++counter;"]],
+  assert.deepEqual(changedLines(diff), new Map([
+    ["a.ts", ["const one = 1;", "++counter;", "const gone = 0;", "--counter;"]],
     ["dir/b c.ts", ["export {};"]],
+    ["old.ts", ["await wallet.sendTransaction(tx);"]],
   ]));
+});
+
+test("removing a guard triggers the item, not only adding one", () => {
+  const diff = [
+    "diff --git a/contracts/src/protocol/BlinkResolution.sol b/contracts/src/protocol/BlinkResolution.sol",
+    "--- a/contracts/src/protocol/BlinkResolution.sol",
+    "+++ b/contracts/src/protocol/BlinkResolution.sol",
+    "@@ -10 +9,0 @@",
+    "-        if (block.timestamp > appealEnd) revert TooLate();",
+  ].join("\n");
+  const changes = [...changedLines(diff)].map(([path, lines]) => ({ path, lines }));
+  assert.ok(matchingChecks(changes).some((match) => match.check.id === "contract-deadline-reachable"));
+});
+
+test("the paths of the checks trigger check-still-fails, and the verify skill does not", () => {
+  for (const path of [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "CONTRIBUTING.md",
+    "docs/VERIFICATION.md",
+    "docs/AGENT_PROCESS.md",
+    ".github/pull_request_template.md",
+    ".claude/settings.json",
+    "tests/browser/playwright.config.ts",
+  ]) {
+    assert.ok(ids([{ path }]).includes("check-still-fails"), path);
+  }
+  assert.ok(!ids([{ path: ".claude/skills/verify/SKILL.md" }]).includes("check-still-fails"));
+});
+
+test("the API input item covers every application module that takes caller input", () => {
+  for (const name of ["content", "forecasts", "rfq-relay", "suggestions", "identity", "tx-tracking"]) {
+    assert.ok(ids([{ path: `packages/application/src/${name}.ts` }]).includes("api-refuses-bad-input"), name);
+  }
 });
 
 function git(cwd: string, ...args: string[]): void {
@@ -135,6 +176,28 @@ test("the command lists the items a change triggers, from committed, unstaged an
     const all = run("--all");
     assert.equal(all.status, 0, all.stderr);
     for (const check of checks) assert.ok(all.stdout.includes(check.id), check.id);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unrelated edit to a tracked file is not read as if the whole file were new", () => {
+  const dir = mkdtempSync(join(tmpdir(), "review-checks-"));
+  try {
+    git(dir, "init", "-q", "-b", "main");
+    write(dir, "examples/agents/src/lib/send.ts", "await wallet.sendTransaction(tx);\nexport const a = 1;\n");
+    write(dir, "examples/agents/src/lib/mode.ts", "await wallet.sendTransaction(tx);\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-q", "-m", "base");
+    // Settings of the person's git that change how a diff is printed must not change the result.
+    git(dir, "config", "diff.mnemonicPrefix", "true");
+    git(dir, "config", "color.diff", "always");
+    write(dir, "examples/agents/src/lib/send.ts", "await wallet.sendTransaction(tx);\nexport const a = 2;\n");
+    chmodSync(join(dir, "examples/agents/src/lib/mode.ts"), 0o755);
+    const result = spawnSync(process.execPath, [script, "--base", "main", "--cwd", dir], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /agent-loop-cannot-wedge/);
+    assert.doesNotMatch(result.stdout, /tx-send-once/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

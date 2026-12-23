@@ -31,9 +31,11 @@ pnpm exec playwright screenshot --viewport-size=1440,900 --wait-for-timeout=3000
 
 - Look at the screenshot, at 1440x900 and at 375x812. Sections fade in on load, so a shot taken
   without `--wait-for-timeout` shows a half-empty page.
-- The market pages read an API. With no API they show "The API could not be reached"; to fill
-  them, start the local platform (next section) and the web with
-  `NEXT_PUBLIC_BLINK_API_URL=<BLINK_API_URL>`.
+- The market pages read an API from the browser, and a local run has none that allows its
+  origin, so they show "The API could not be reached" (`pnpm alpha:serve` sends no CORS headers
+  and creates no market). Verify them with the Playwright specs that stub the API
+  (`tests/browser/live-market.spec.ts`, `market-detail.spec.ts`, fixtures in `live-fixtures.ts`):
+  `pnpm test:browsers`, and read the screenshots it keeps for a failure.
 - Then the suites: `pnpm test:browsers` (builds first; all three engines), and
   `pnpm build:pages && node scripts/check-pages-export.mjs` for the static export.
 - A change to how a page is produced also changes its siblings: the raw markdown under
@@ -92,4 +94,5 @@ pnpm test:anvil                       # off-chain code against the contracts on 
 
 ## Keep this file true
 
-When a step here is wrong, slow or missing, fix this file in the same pull request and say so.
+When a step here is wrong, slow or missing, fix this file in the pull request that found it and
+say so. It is a how-to guide, not one of the checks, so it needs no pull request of its own.

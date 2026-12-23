@@ -60,18 +60,27 @@ A unit test is still right for a small pure function. It is not evidence that a 
 
 ## A change cannot change its own judge
 
-The checks are: `.github/workflows/`, `.github/actions/`, `.github/CODEOWNERS`, `REVIEW.md`,
-`.coderabbit.yaml`, `.claude/`, `AGENTS.md`, `CONTRIBUTING.md`, this page, the pull request
-template, `scripts/check-*`, `scripts/verify-plan*`, `scripts/reliability-checks.mjs`,
-`scripts/review-checks.mjs` and the tests that guard them. They are listed under "Checks" in
-[CODEOWNERS](../.github/CODEOWNERS).
+The checks are the paths under "Checks" in [CODEOWNERS](../.github/CODEOWNERS): the CI workflows
+and actions, CODEOWNERS itself, the pull request template, `REVIEW.md`, `.coderabbit.yaml`,
+`.claude/` except its skills, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, this page,
+`docs/AGENT_PROCESS.md`, `scripts/check-*`, `scripts/verify-plan*`,
+`scripts/reliability-checks.*`, `scripts/review-checks.mjs`, the tests that guard them and the
+Playwright configuration. The skills under `.claude/skills/` are how-to guides: they are fixed in
+the pull request that finds them wrong.
 
 - A change to a check goes in its own pull request, apart from any code the check judges.
-- That pull request shows the check failing on a deliberate violation, and is approved and merged
-  by the code owner. An agent does not merge it with the admin bypass.
-- A review uses the review guide of the base branch, not the one in the pull request.
-- An approval belongs to a commit. A push after the approval dismisses it (the branch rules do
-  this), and the review section of the pull request names the commit that was reviewed.
+- That pull request shows the check failing on a deliberate violation. An agent gets it reviewed
+  and `ci-ok` green, then stops and hands it to the code owner, who merges it. When the owner is
+  also the author, GitHub cannot take their approval, so they merge with the admin bypass after
+  the recorded review.
+- A review uses the review guide and the reliability list of the base branch, not the copies in
+  the pull request. When a pull request changes `scripts/reliability-checks.mjs` or
+  `scripts/review-checks.mjs`, run the base branch's command on it: from a checkout of the base,
+  `node scripts/review-checks.mjs --cwd <the pull request's checkout>`.
+- An approval belongs to a commit. GitHub dismisses an approving review when a commit is pushed
+  after it (the branch rules do this). An agent's review is text in the pull request, which
+  nothing dismisses: it names the commit it read, and whoever merges confirms that the head is
+  still that commit.
 
 ## A new gate starts in observe mode
 
@@ -97,7 +106,7 @@ to block correct work goes back to observe mode first and is repaired second.
 
 [`scripts/reliability-checks.mjs`](../scripts/reliability-checks.mjs) is the list of lessons from
 past bugs. Each item has a trigger read from the diff (paths, and sometimes a pattern in the added
-lines), a check phrased as a question with the evidence that answers it, and the pull requests or
+or removed lines), a check phrased as a question with the evidence that answers it, and the pull requests or
 issues behind it. `pnpm review:checks` prints only the items a change triggers, usually none to
 seven, so nobody has to remember past failures. The author answers each in the pull request; the
 reviewer checks the answers.
@@ -136,6 +145,10 @@ and at least once a quarter, the maintainer:
 Stated so that nobody assumes more than there is:
 
 - The pull request template asks for the evidence; no check reads it.
+- `package.json` defines what `pnpm check` and `pnpm test` run, and is not among the checks: a
+  change to those scripts is caught by review, not by an owner rule.
+- A reliability trigger reads paths and changed lines only. It cannot see a rule that moved to a
+  file it does not name.
 - `pnpm review:checks` is run by the author and the reviewer; CI does not run it.
 - The Playwright suites retry once in CI. A test that passes only on the retry is reported as
   flaky and is handled as one.

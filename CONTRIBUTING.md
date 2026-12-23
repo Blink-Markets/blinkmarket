@@ -31,17 +31,17 @@ Every change goes through a pull request, and every step leaves evidence in it.
 5. **Run it.** Start what you changed and use it as its user would, following the [verify skill](.claude/skills/verify/SKILL.md). Keep what you saw: output, a response, a screenshot.
 6. **Cheap checks before the push.** `pnpm check:changed`, then the commands `pnpm verify:plan` lists. `pnpm review:checks` lists the reliability checks your diff triggers; answer each. A command that cannot run on your machine is reported as not run, with the reason; its CI job covers it.
 7. **Open the pull request** and fill in the [template](.github/pull_request_template.md) with the real results. A finished change that must wait for another pull request is opened as a draft that names the blocker.
-8. **Review.** One reviewer who is not the author reviews the final commit against [REVIEW.md](REVIEW.md). Important findings are fixed and reviewed again, at most two rounds; a push after an approval dismisses it.
-9. **Merge** when `ci-ok` is green and the reviewer approved. The merge is a squash, so the title becomes the commit subject: imperative, descriptive, with a scoped prefix when history uses one (`contracts:`, `docs:`, `feat(q13):`).
+8. **Review.** One reviewer who is not the author reviews the final commit against [REVIEW.md](REVIEW.md). Important findings are fixed and reviewed again, at most two rounds. An approval is for one commit: a push after it needs a new look, and GitHub dismisses an approving review then. An agent's review is recorded in the pull request with the commit it read.
+9. **Merge** when `ci-ok` is green, the reviewer approved and the head is the commit that was reviewed. A pull request that changes a check is merged by the code owner (see "When a check fails"). The merge is a squash, so the title becomes the commit subject: imperative, descriptive, with a scoped prefix when history uses one (`contracts:`, `docs:`, `feat(q13):`).
 10. **After the merge**, confirm the push run on `main` is green, and fix forward in a new pull request if it is not. When a bug got past these steps, [turn the miss into a rule](docs/VERIFICATION.md#a-miss-becomes-a-rule).
 
 Catch up with `main` by rebasing only before the first push. Once a branch is pushed, merge `main` into it and never force-push, so pushed history is never rewritten. A stacked branch (based on another task branch) catches up the same way, bottom up: merge `main` into the lowest branch, then each branch into the one above it.
 
 ## When a check fails
 
-- Fix the cause; never weaken the check (no skipped test, sleep, retry or looser assertion).
+- Fix the cause; never weaken the check (no skipped or deleted test, sleep, retry or looser assertion).
 - If the same check still fails after three attempts, stop and bring in a person, with what you tried.
-- A change to a check itself (the "Checks" paths in [CODEOWNERS](.github/CODEOWNERS)) goes in its own pull request, which the code owner approves and merges.
+- A change to a check itself (the "Checks" paths in [CODEOWNERS](.github/CODEOWNERS)) goes in its own pull request, which the code owner merges. An agent gets it reviewed and `ci-ok` green and then hands it over; when the owner is also the author, GitHub cannot take their approval, so they merge with the admin bypass after the recorded review.
 
 The reasons, and the rules for flaky tests and new gates, are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 

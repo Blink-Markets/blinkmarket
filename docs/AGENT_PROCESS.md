@@ -43,7 +43,7 @@ Working notes live in `.claude/handoff/` (git-ignored) and are never committed.
   line with the commit, the user's decisions and the next step. A new session reads its
   last lines first.
 - Per task: `<task>-brief.md`, `<task>-review-<n>.md`, `<task>-fix-brief-<n>.md`, and
-  `<task>-records.md` for figures, findings, decisions and Lows. Rules shared by a
+  `<task>-records.md` for figures, findings, decisions and Nits. Rules shared by a
   milestone go in one common file that every brief points to. Agents are pointed at the
   brief, not given a pasted copy.
 - Move anything durable from the notes into the progress document at the stage checkpoint.

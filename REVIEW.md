@@ -9,7 +9,9 @@ failure: the input or state, and what goes wrong.
 - Read the pull request's "How it was run" and "Verification" sections first. A changed flow
   that nobody ran, or a result with no command behind it, is a finding.
 - Run `pnpm review:checks` (the list is `scripts/reliability-checks.mjs`). It prints the lessons
-  from past bugs that this diff triggers. Check the author's answer to each one.
+  from past bugs that this diff triggers. Check the author's answer to each one. When the pull
+  request changes that list or the command, run the base branch's copy instead
+  (docs/VERIFICATION.md).
 - A change that weakens a check to pass it (a skipped or deleted test, a sleep, a retry, a looser
   assertion) is Important.
 - In a second round, start from the first round's findings and their fixes, not from scratch.

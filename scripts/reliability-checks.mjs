@@ -2,11 +2,12 @@
 // a check for the author and the reviewer, and the pull requests or issues behind it.
 // `pnpm review:checks` prints the items a change triggers; docs/VERIFICATION.md says how an item is
 // added and removed. An item needs a source: the same failure in two pull requests or issues, or one
-// serious bug. `added` is optional: when set, a triggering file must also add a matching line.
+// serious bug. `lines` is optional: when set, a triggering file must also add or remove a matching
+// line (removing a guard matters as much as adding one).
 
 /**
  * @typedef {{ ref: string, note: string }} Source
- * @typedef {{ id: string, title: string, paths: RegExp[], added?: RegExp, check: string, sources: Source[] }} Check
+ * @typedef {{ id: string, title: string, paths: RegExp[], lines?: RegExp, check: string, sources: Source[] }} Check
  */
 
 const protocolContracts = /^contracts\/src\/protocol\/.*\.sol$/;
@@ -17,7 +18,7 @@ export const checks = [
     id: "contract-deadline-reachable",
     title: "Every accepted contract action can still finish before its deadline",
     paths: [/^contracts\/src\/protocol\/(BlinkMarkets|BlinkResolution)\.sol$/],
-    added: /block\.timestamp|Deadline|Seconds|Window|openAt|closeAt|appealEnd|Duration/,
+    lines: /block\.timestamp|Deadline|Seconds|Window|openAt|closeAt|appealEnd|Duration/,
     check:
       "After this action, can every remaining step (commit, reveal, appeal, finalize, timeout) still happen before the " +
       "final deadline, and is every duration a caller chooses bounded? Evidence: Foundry tests at the exact boundary " +
@@ -52,7 +53,7 @@ export const checks = [
       /^packages\/client\/src\/agent-abi\.ts$/,
       /^packages\/schemas\/src\/(protocol-params|deployment)[^/]*\.ts$/,
     ],
-    added: /\bstruct\b|\bevent\b|Params|abiHash|resolutionRules/,
+    lines: /\bstruct\b|\bevent\b|Params|abiHash|resolutionRules/,
     check:
       "Can p2-alpha-1 still be read, indexed and verified with its own frozen ABI and manifest, and is new behaviour " +
       "chosen per generation? Evidence: tests/protocol-abi-generations.test.ts and tests/deployment-verifier-generations.test.ts.",
@@ -80,7 +81,7 @@ export const checks = [
     id: "tx-send-once",
     title: "A crash, timeout or parallel call cannot send twice or lose a send",
     paths: [/^examples\/(agents|llm-agent)\/src\/.*\.ts$/, /^apps\/worker\/src\/.*\.ts$/],
-    added: /writeContract|sendTransaction|sendRawTransaction|nonce|waitForTransactionReceipt/,
+    lines: /writeContract|sendTransaction|sendRawTransaction|nonce|waitForTransactionReceipt/,
     check:
       "For a receipt timeout, a crash between save and send, a replaced transaction and two concurrent writes: what is " +
       "sent again, and with which nonce? Evidence: fake-chain tests (tests/agents-send.test.ts, tests/agents-event-reads.test.ts).",
@@ -98,7 +99,7 @@ export const checks = [
       /^packages\/application\/src\/.*\.ts$/,
       /^tests\/(alpha|anvil)\/.*\.ts$/,
     ],
-    added: /getLogs|getContractEvents|listMarkets|cursor|confirmations|startBlock|indexedBlock/,
+    lines: /getLogs|getContractEvents|listMarkets|cursor|confirmations|startBlock|indexedBlock/,
     check:
       "If this read is 30 seconds or a few blocks behind, or the node limits the log range, what wrong decision or " +
       "permanent skip follows? Evidence: a test with a lagging or range-limited fake node, or a wait for the indexed state.",
@@ -113,7 +114,7 @@ export const checks = [
     id: "economic-input-not-gameable",
     title: "One party with many addresses or tiny calls cannot farm or delay rewards",
     paths: [/^contracts\/src\/protocol\/(BlinkMarkets|BlinkResolution|BlinkJurors|BlinkRegistry)\.sol$/],
-    added: /credit|reward|fee|quorum|stake|Bound|reportGain|reportLoss|reviewed/i,
+    lines: /credit|reward|fee|quorum|stake|Bound|reportGain|reportLoss|reviewed/i,
     check:
       "What does this cost an attacker who plays both sides, uses extra addresses, abstains or repeats a minimal call, " +
       "against what it gains? Evidence: an adversarial Foundry test and the Q13 threat row it touches.",
@@ -128,7 +129,7 @@ export const checks = [
     title: "API routes refuse input that is malformed, unknown or claims too much",
     paths: [
       /^apps\/api\/src\/.*\.ts$/,
-      /^packages\/application\/src\/(content|forecast|rfq|transaction|tx-)[^/]*\.ts$/,
+      /^packages\/application\/src\/(content|forecast|rfq|suggestions|identity|tx-)[^/]*\.ts$/,
       /^packages\/schemas\/src\/http\.ts$/,
     ],
     check:
@@ -158,7 +159,7 @@ export const checks = [
     id: "public-claims-match-behaviour",
     title: "Status flags and public docs say what the system really does",
     paths: [/^apps\/web\/content\/docs\/.*\.md$/, /^apps\/api\/src\/.*\.ts$/, /^packages\/domain\/src\/modules\.ts$/],
-    added: /enabled|planned|status|never|always|cannot|is not/i,
+    lines: /enabled|planned|status|never|always|cannot|is not/i,
     check:
       "Is each new or neighbouring claim or hardcoded flag true for the deployed generation, and do the sibling " +
       "outputs (raw markdown, llms.txt, OpenAPI) agree? Evidence: the contract line or the route behind each claim.",
@@ -177,7 +178,7 @@ export const checks = [
       /^packages\/domain\/src\/network-policy\.ts$/,
       /^examples\/(agents|llm-agent)\/src\/.*\.ts$/,
     ],
-    added: /fetch\(|https?\.request|lookup|BASE_URL|API_KEY|AUTH_TOKEN|RPC_URL|Accept-Encoding/,
+    lines: /fetch\(|https?\.request|lookup|BASE_URL|API_KEY|AUTH_TOKEN|RPC_URL|Accept-Encoding/,
     check:
       "Which host receives each secret, is the URL redacted from errors and transcripts, is the peer address checked " +
       "after the connection, and are the body size and decompression bounded? Evidence: tests against a stub server.",
@@ -189,13 +190,18 @@ export const checks = [
   {
     id: "check-still-fails",
     title: "A changed check still runs, and still fails, where it is meant to",
+    // The "Checks" paths of .github/CODEOWNERS; tests/reliability-checks.test.ts keeps a sample in step.
     paths: [
       /^\.github\/(workflows|actions)\//,
-      /^\.github\/CODEOWNERS$/,
+      /^\.github\/(CODEOWNERS|pull_request_template\.md)$/,
       /^scripts\/(check-|verify-plan|reliability-checks|review-checks)/,
       /^tests\/(repo-conventions|check-changed|ci-workflow|verify-plan|reliability-checks)[^/]*\.ts$/,
-      /^(REVIEW\.md|\.coderabbit\.yaml)$/,
-      /^\.claude\//,
+      /^tests\/browser\/playwright\.config\.ts$/,
+      /^(REVIEW|AGENTS|CLAUDE|CONTRIBUTING)\.md$/,
+      /^docs\/(VERIFICATION|AGENT_PROCESS)\.md$/,
+      /^\.coderabbit\.yaml$/,
+      // The skills are how-to guides and are fixed in the pull request that finds them wrong.
+      /^\.claude\/(?!skills\/)/,
     ],
     check:
       "Show the check failing on a deliberate violation, and that CI does not skip it. If a path filter changed, do " +
@@ -210,9 +216,9 @@ export const checks = [
 ];
 
 /**
- * The items `changes` trigger, in list order, with the triggering paths and, for an item with an
- * `added` pattern, the first matching added line.
- * @param {{ path: string, added: string[] }[]} changes
+ * The items `changes` trigger, in list order, with the triggering paths and, for an item with a
+ * `lines` pattern, the first matching changed line.
+ * @param {{ path: string, lines: string[] }[]} changes
  * @returns {{ check: Check, paths: string[], line: string | undefined }[]}
  */
 export function matchingChecks(changes) {
@@ -220,39 +226,48 @@ export function matchingChecks(changes) {
   for (const check of checks) {
     const inScope = changes.filter((change) => check.paths.some((pattern) => pattern.test(change.path)));
     if (inScope.length === 0) continue;
-    if (check.added === undefined) {
+    if (check.lines === undefined) {
       matches.push({ check, paths: inScope.map((change) => change.path), line: undefined });
       continue;
     }
-    const pattern = check.added;
-    const hits = inScope.filter((change) => change.added.some((line) => pattern.test(line)));
+    const pattern = check.lines;
+    const hits = inScope.filter((change) => change.lines.some((line) => pattern.test(line)));
     if (hits.length === 0) continue;
-    const line = hits[0].added.find((text) => pattern.test(text));
+    const line = hits[0].lines.find((text) => pattern.test(text));
     matches.push({ check, paths: hits.map((change) => change.path), line: line?.trim() });
   }
   return matches;
 }
 
 /**
- * The added lines of a unified diff (`git diff --no-renames`), by path, without the `+` marker.
+ * The added and removed lines of a unified diff, by path, without the `+` and `-` markers. The
+ * diff must use the a/ and b/ prefixes and no colour (review-checks.mjs passes the options).
  * @param {string} diff
  * @returns {Map<string, string[]>}
  */
-export function addedLines(diff) {
+export function changedLines(diff) {
   const byPath = new Map();
+  let oldPath;
   let current;
   let inHunk = false;
+  const name = (header, prefix) => {
+    const target = header.slice(4).replace(/\t$/, "");
+    return target === "/dev/null" ? undefined : target.replace(prefix, "");
+  };
   for (const line of diff.split("\n")) {
     if (line.startsWith("diff --git ")) {
+      oldPath = undefined;
       current = undefined;
       inHunk = false;
+    } else if (!inHunk && line.startsWith("--- ")) {
+      oldPath = name(line, /^a\//);
     } else if (!inHunk && line.startsWith("+++ ")) {
-      const target = line.slice(4).replace(/\t$/, "");
-      current = target === "/dev/null" ? undefined : target.replace(/^b\//, "");
+      // A deleted file has no new name: its removed lines are filed under the old one.
+      current = name(line, /^b\//) ?? oldPath;
       if (current !== undefined) byPath.set(current, []);
     } else if (line.startsWith("@@")) {
       inHunk = true;
-    } else if (inHunk && current !== undefined && line.startsWith("+")) {
+    } else if (inHunk && current !== undefined && (line.startsWith("+") || line.startsWith("-"))) {
       byPath.get(current).push(line.slice(1));
     }
   }

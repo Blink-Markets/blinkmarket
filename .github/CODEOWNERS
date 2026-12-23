@@ -20,6 +20,8 @@
 /REVIEW.md                                   @BrianHuang813
 /.coderabbit.yaml                            @BrianHuang813
 /.claude/                                    @BrianHuang813
+# The skills are how-to guides, fixed in the pull request that finds them wrong: no owner.
+/.claude/skills/
 /AGENTS.md                                   @BrianHuang813
 /CLAUDE.md                                   @BrianHuang813
 /CONTRIBUTING.md                             @BrianHuang813
@@ -35,6 +37,7 @@
 /tests/check-changed.test.ts                 @BrianHuang813
 /tests/verify-plan.test.ts                   @BrianHuang813
 /tests/reliability-checks.test.ts            @BrianHuang813
+/tests/browser/playwright.config.ts          @BrianHuang813
 
 # Database migrations
 /packages/adapters/migrations/               @BrianHuang813
