@@ -452,7 +452,7 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
         if (name === undefined) unreadable();
         if (name === undefined || !Object.hasOwn(optionNames, name)) continue;
         if (ts.isPropertyAssignment(property)) {
-          const value = property.initializer;
+          const value = unwrap(property.initializer);
           if (value.kind === ts.SyntaxKind.FalseKeyword || (ts.isIdentifier(value) && value.text === "undefined")) continue;
         }
         report(property, optionNames[name]!, title);

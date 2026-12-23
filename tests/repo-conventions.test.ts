@@ -878,6 +878,8 @@ test("the focus and skip finder leaves words that are not the test API alone", (
       await t.test("b", { skip: false }, () => assert.equal(input.skip?.(1), undefined));
     });
     // These take fixtures and settings, none of which can skip or focus a test.
+    test("off", { skip: false as const, only: (false), todo: undefined as never }, () => {});
+    test("off", { skip: false satisfies boolean }, () => {});
     test.use({ [name]: 1 });
     test.extend({ [fixture]: async ({}, use) => use(1) });
     test.describe.configure({ [key]: "serial" });
