@@ -7,7 +7,7 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 ## Decisions during delivery
 
 - **2026-12-17, the creator's exposure limit.** `creatorExposureMultiple` is 5: a creator's open markets may pay out at most 5 times the creator's stake, times the credit multiplier (stage 1 plan, OQ1).
-- **2026-12-17, pull requests stay drafts.** The user: "可以開始實作。但先維持draft PR，主要是要先等線上issue都處理過" (English gloss: "you can start implementing, but keep the pull requests as drafts for now, mainly to wait until the open issues are dealt with"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified.
+- **2026-12-17, draft pull requests until the open issues are dealt with.** The user: "這些下一代合約的改動可以先做發draft但不合併，等到issue都處理好再進行接上主線合併" (English gloss: "the next-generation contract changes can be done now and opened as drafts, but not merged; once the issues are all dealt with, connect them to the main line and merge"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified. Each task's branch starts from the branch of the task before it, and its pull request targets that branch, so the diffs stay separate.
 - **2026-12-20, stage 1 is merged.** The contract issues are dealt with, and the user agreed to bring the stage 1 pull requests up to `main` and merge them in order, each after a review and a green `ci-ok`. Later stages stay drafts.
 
 ## Stage 1. Unit of account
@@ -16,7 +16,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 1. Contract tests count in units
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Merged in #112 (`e882b6b`).
 
 **Scope.** Every collateral amount in 14 files of `contracts/test/protocol` is a multiple of `ONE` (one whole unit) or `MICRO` (a millionth of it), both defined in `ProtocolBase.sol`. The script of the plan converted 278 literals in 13 files; the rest was converted by hand. `Faucet.t.sol` keeps its real 6-decimal amounts. Nothing under `contracts/src` changed.
 
@@ -34,3 +34,20 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - Review of the update: the code is sound, and the reviewer asked for this note.
 
 **For Task 3.** The 9 failures are the three `Faucet.t.sol` tests that read `busd` from the base, the contract wallet's `setUp` (it must deposit into the vault), the two attack-cost rounding tests, `test_feeRoundingConservesPool` (it moves to the 6-decimal suite), the juror dust in `test_normalPath`, and the 6-decimal hostile token.
+
+### Task 2. `MockYieldVault`
+
+**Status.** Implemented, in a draft pull request.
+
+**Scope.** `contracts/src/protocol/MockYieldVault.sol`, its suite, and `MockUSDC.sol`, a 6-decimal test token with a blacklist. Nothing uses the vault yet. Beyond the plan, `reserve()` takes off the interest that is due but not booked, so `totalAssets()` plus `reserve()` is the vault's balance at any time, apart from stray transfers. The constructor emits `ReserveFunded`.
+
+**Verification.**
+- `pnpm test:contracts` on the branch before it took Task 1: 350 passed, 0 failed, 21 of them new. The suite also passes with 5,000 fuzz runs. The vault's runtime is 4,746 bytes.
+- 17 faults were put into the contract one at a time, and at least one test fails for each.
+- `pnpm alpha:local` was not run locally. CI ran it.
+- After the update to `main` on 2026-12-20: 408 passed, the 387 of Task 1 and the vault's 21. The vault and its suite did not change.
+- After the four Low and Informational items of the pull request review on 2026-12-22: a booking emits `Accrued`, the constructor refuses an asset without 6 decimals, `skim` reverts `NothingToSkim` when the balance is short, and the asset assumptions are in the NatSpec. 413 passed, 26 of them the vault's; the vault's suite also passes with 5,000 fuzz runs. The vault's runtime is 4,815 bytes.
+
+**Review.** Adversarial, two rounds, both approved. The four Low findings of the first round are fixed. In 20,000 fuzz runs the reviewer found no way to profit from the vault or to make another holder lose.
+
+**Known and accepted.** While the vault holds only its seed of 1 USDC, 10,000 one-wei mints cost 0.01 USDC and raise the price by 1%. The money goes to the holders. With 5,001 USDC in the vault the same calls raise it by 0.0002%.
