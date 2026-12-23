@@ -127,7 +127,8 @@ jobs:
     runs-on: ubuntu-latest
     # Typechecks, lint, contract sizes, the unit tests (about 15 minutes for all of them),
     # boundaries and the builds.
-    timeout-minutes: 20
+    # Full runs have taken about 750 to 1120 seconds, depending on the runner.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
