@@ -269,6 +269,9 @@ What these rules do not see, so that nobody takes them for more than they are:
   value or whose result is kept.
 - Assertions that cannot fail: one on a variable that holds a constant, a value compared with
   itself, and `notEqual` on constants.
+- Documented paths: a directory listed only in a checkout's local git excludes makes the files below
+  it count as not ignored there, even when a `.gitignore` of the repository covers them (CI has no
+  such file).
 - Allowlists: a skip is listed by its test's title and a write by its variable's name, so a change
   of the skip's condition, or a swap between two findings of one name (every computed name is
   written `[expression]`), passes. Waits, retries and dead paths are only counted per file.
