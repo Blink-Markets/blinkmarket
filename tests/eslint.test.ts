@@ -300,6 +300,20 @@ test("an assertion on constants is reported, however it is imported or written",
   ] as const) {
     assert.deepEqual(await rules(`${from}\n${inTest(body)}`), ["blink/no-vacuous-assertion"], `${from} ${body}`);
   }
+  // Two writings of an object are the same to a deep comparison only, and two of a function never.
+  for (const body of [
+    "assert.strictEqual([], []);",
+    "assert.equal({}, {});",
+    "assert.strictEqual(/a/, /a/);",
+    "assert.strictEqual(() => 1, () => 1);",
+    "assert.deepStrictEqual(() => 1, () => 1);",
+    "assert.deepEqual([{ run: () => 1 }], [{ run: () => 1 }]);",
+  ]) {
+    assert.deepEqual(await rules(inTest(body)), [], body);
+  }
+  for (const body of ["assert.deepEqual([], []);", "assert.deepStrictEqual({ a: [/a/] }, { a: [/a/] });", "assert.strictEqual(null, null);"]) {
+    assert.deepEqual(await rules(inTest(body)), ["blink/no-vacuous-assertion"], body);
+  }
   // These can fail, or always do.
   for (const body of ["assert.ok(!Math.PI);", "assert.ok(false);", "assert.equal(1, 2);", "assert.ok([1].every(Boolean));", "assert.equal(Math.PI, Math.PI);"]) {
     assert.deepEqual(await rules(inTest(body)), [], body);

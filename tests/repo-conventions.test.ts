@@ -929,6 +929,15 @@ test("the focus and skip finder follows a test function through a local re-expor
     [`const runner = require("node:test");\nconst t = runner.test;\nt.only("a");`, "only"],
   ];
   for (const [body, kind] of forms) assert.deepEqual(kinds(body), [kind], body);
+  // A modifier keeps its kind through a load at run time and through another name.
+  for (const body of [
+    `const { skip: later } = await import("node:test");\nlater("a", () => {});`,
+    `const { skip: later } = require("node:test");\nlater("a", () => {});`,
+  ]) {
+    assert.ok(kinds(body).includes("skip"), body);
+  }
+  assert.deepEqual(kinds(`import { skip } from "node:test";\nconst later = skip;\nconst last = later;\nlast("a", () => {});`), ["skip"]);
+  assert.deepEqual(kinds(`const { join: later } = await import("node:path");\nlater("a", "b");`), []);
   // Something else the same module exports is not a test function.
   assert.deepEqual(kinds(`import { proxy } from "./fixture";\nproxy.fail("x");`), []);
   assert.deepEqual(kinds(`import { ns } from "./renamed";\nns.proxy.fail("x");`), []);

@@ -512,9 +512,13 @@ const noVacuousAssertion = {
         if (!value) return;
         const alwaysTrue = name === "ok" && Boolean(value.value);
         const other = equalities.has(name) && constant(context, second);
+        // An object written twice is two objects: equal only to a deep comparison, and not when it
+        // holds a function, which that compares by reference.
+        const isObject = typeof value.value === "object" && value.value !== null;
         const alwaysEqual =
           other &&
-          (context.sourceCode.getText(first) === context.sourceCode.getText(second) ||
+          ((context.sourceCode.getText(first) === context.sourceCode.getText(second) &&
+            (!isObject || (name.startsWith("deep") && !contains(context, first, isFunction)))) ||
             (typeof value.value !== "object" && Object.is(value.value, other.value)));
         if (alwaysTrue || alwaysEqual) context.report({ node, messageId: "vacuous" });
       },

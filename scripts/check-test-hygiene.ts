@@ -476,6 +476,17 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
 
   // The local names under which node:test's own `only`, `skip` and `todo` were imported.
   const bare = bareImports(file);
+  // The same under another name: `const later = skip`.
+  for (let grew = bare.size > 0; grew; ) {
+    grew = false;
+    for (const [name, initializers] of aliasValues(file)) {
+      if (bare.has(name)) continue;
+      for (const value of initializers.map(unwrap)) {
+        const kind = ts.isIdentifier(value) ? bare.get(value.text) : undefined;
+        if (kind) grew = Boolean(bare.set(name, kind));
+      }
+    }
+  }
 
   // The bodies being read, so that one which registers itself is not entered again.
   const active = new Set<ts.Node>();
@@ -494,7 +505,9 @@ export function findFocusAndSkips(path: string, text: string, read: Read = readR
     }
     if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
       const source = chain(node.initializer);
-      if (source && (testNames.has(source.root) || contexts.has(source.root))) checkBinding(node.name, title);
+      // Also `await import("node:test")` and `require("node:test")`, which no name stands for.
+      const loaded = testModules.has(loadedModule(node.initializer) ?? "");
+      if (loaded || (source && (testNames.has(source.root) || contexts.has(source.root)))) checkBinding(node.name, title);
     }
     if (ts.isCallExpression(node) && isTestCall(node, contexts)) {
       const own = titleOf(node) ?? title;
