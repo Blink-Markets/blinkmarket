@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { compareWithAllowlist, findFocusAndSkips, type Allowed, type FocusKind } from "../scripts/check-test-hygiene.ts";
 
 // Conventions that AGENTS.md and CONTRIBUTING.md used to state only in prose. Each test names the
 // rule it enforces, so a failure explains what to change.
@@ -737,3 +738,113 @@ for (const name of ["domain", "schemas", "client"]) {
     }
   });
 }
+
+// --- Checks stay honest: no focused or skipped test ------------------------------------------
+
+const codeFile = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const codeFiles = trackedFiles.filter((path) => codeFile.test(path));
+
+// Skips that stand on purpose. A count only goes down; a focused test is never allowed.
+const needsPostgres = "needs a real PostgreSQL (TEST_POSTGRES_ADMIN_URL); the CI job that sets it runs the suite";
+const needsDocker = "needs a Docker daemon; no CI job builds the images (docs/DEVELOPMENT.md), so CI does not run it";
+const viewportOnly = "the behaviour exists at one viewport size: the other Playwright projects have nothing to check";
+const allowedSkips: readonly Allowed<FocusKind>[] = [
+  ["tests/alpha/autonomous.test.ts", "skip", 3, needsPostgres + " (nightly drill)"],
+  ["tests/alpha/local-alpha.test.ts", "skip", 1, needsPostgres + " (alpha-local)"],
+  ["tests/browser/home.spec.ts", "skip", 1, viewportOnly],
+  ["tests/browser/market-detail.spec.ts", "skip", 1, viewportOnly],
+  ["tests/browser/nav.spec.ts", "skip", 1, viewportOnly],
+  ["tests/browser/spine.spec.ts", "skip", 1, "the spine is not displayed below 760px: nothing to measure there"],
+  ["tests/cdp/cdp-wallet.test.ts", "skip", 1, "needs CDP credentials; run by hand (pnpm check:cdp-wallet), never by CI"],
+  ["tests/images.test.mjs", "skip", 4, needsDocker],
+  ["tests/repo-conventions.test.ts", "skip", 1, "a checkout without origin/main has no migration baseline; the conventions job fails instead"],
+];
+
+const scanFocus = (files: readonly string[]) =>
+  new Map(files.map((path) => [path, findFocusAndSkips(path, readText(path))]));
+
+test("the focus and skip finder reads focus, skip and todo in every form it can be written", () => {
+  const kinds = (body: string) =>
+    findFocusAndSkips("a.test.ts", `import { test, describe, it, beforeEach } from "node:test";\n${body}`).map((hit) => hit.kind);
+  const forms: [string, FocusKind][] = [
+    [`test.only("a", () => {});`, "only"],
+    [`it.only("a", () => {});`, "only"],
+    [`describe.only("a", () => {});`, "only"],
+    [`test["only"]("a", () => {});`, "only"],
+    [`test("a", { only: true }, () => {});`, "only"],
+    [`const focused = it.only; focused("a", () => {});`, "only"],
+    [`const { only } = test;`, "only"],
+    [`test("a", async (t) => { t.runOnly(true); });`, "only"],
+    [`test.skip("a", () => {});`, "skip"],
+    [`test("a", { skip: true }, () => {});`, "skip"],
+    [`test("a", { skip: process.env.X ? false : "no X", timeout: 5 }, () => {});`, "skip"],
+    [`const skip = !process.env.X; test("a", { skip }, () => {});`, "skip"],
+    [`const options = { skip: "later" }; test("a", options, () => {});`, "skip"],
+    [`const base = { skip: true }; test("a", { ...base }, () => {});`, "skip"],
+    [`test("a", process.env.X ? {} : { skip: true }, () => {});`, "skip"],
+    [`const suite = process.env.X ? describe : describe.skip;`, "skip"],
+    [`beforeEach((t) => t.skip());`, "skip"],
+    [`test("a", async (context) => { await context.test("b", (sub) => sub.skip("why")); });`, "skip"],
+    [`test("a", async ({ skip }) => skip());`, "skip"],
+    [`const body = (t) => t.skip(); test("a", body);`, "skip"],
+    [`test.todo("a");`, "todo"],
+    [`test("a", { todo: "later" }, () => {});`, "todo"],
+    [`test("a", (t) => { t.todo(); });`, "todo"],
+    [`test.fixme("a", () => {});`, "fixme"],
+    [`test.describe.fixme("a", () => {});`, "fixme"],
+    [`test.fail("a", () => {});`, "expected-failure"],
+    [`test("a", async ({ page }, info) => { info.fixme(); });`, "fixme"],
+    [`test("a", async ({ page }) => { test.info().skip(); });`, "skip"],
+  ];
+  for (const [body, kind] of forms) assert.deepEqual(kinds(body), [kind], body);
+  // An imported name is followed under any local name, and options that cannot be read are refused.
+  assert.deepEqual(
+    findFocusAndSkips("b.test.ts", `import { test as check } from "node:test";\ncheck.only("a", () => {});`).map((hit) => hit.kind),
+    ["only"],
+  );
+  assert.deepEqual(
+    findFocusAndSkips("c.spec.ts", `import * as runner from "node:test";\nrunner.test.skip("a");`).map((hit) => hit.kind),
+    ["skip"],
+  );
+  for (const body of [`import { pg } from "./x.ts"; test("a", pg, () => {});`, `test("a", needs("pg"), () => {});`]) {
+    assert.deepEqual(kinds(body), ["opaque-options"], body);
+  }
+});
+
+test("the focus and skip finder leaves words that are not the test API alone", () => {
+  const clean = `
+    import { test } from "node:test";
+    // test.only("a") in a comment, and test.skip too
+    const text = 'it.only("a", { skip: true })';
+    const decision = { skip: "CONFLICTED" };
+    assert.fail(decision.skip);
+    const limit = 5;
+    test("skip only todo", { timeout: limit, concurrency: false }, async (t) => {
+      const queue = new Queue({ skip: 1 });
+      queue.skip();
+      await t.test("b", { skip: false }, () => assert.equal(input.skip?.(1), undefined));
+    });
+  `;
+  assert.deepEqual(findFocusAndSkips("a.test.ts", clean), []);
+});
+
+test("no test is focused, and only the listed tests are skipped", () => {
+  assert.ok(codeFiles.length > 200, `code files found: ${codeFiles.length}`);
+  const { unlisted, stale } = compareWithAllowlist(scanFocus(codeFiles), allowedSkips);
+  assert.deepEqual(
+    unlisted,
+    [],
+    "AGENTS.md, Checks stay honest: a focused test silently drops the others, and a skipped test checks " +
+      "nothing. Remove it. A suite that cannot run without an outside service goes in allowedSkips with its reason.",
+  );
+  assert.deepEqual(stale, [], "the skip allowlist only shrinks");
+  assert.equal(allowedSkips.filter(([, kind]) => kind === "only").length, 0, "a focused test is never allowed");
+});
+
+test("an allowlist entry covers its count and no more, and a stale one is reported", () => {
+  const found = new Map([["a.test.ts", [{ line: 1, kind: "skip" as const, text: "x" }, { line: 2, kind: "skip" as const, text: "y" }]]]);
+  assert.deepEqual(compareWithAllowlist(found, [["a.test.ts", "skip", 2, "r"]]), { unlisted: [], stale: [] });
+  assert.match(compareWithAllowlist(found, [["a.test.ts", "skip", 1, "r"]]).unlisted.join(), /2 found, 1 allowed/);
+  assert.match(compareWithAllowlist(found, [["a.test.ts", "skip", 3, "r"]]).stale.join(), /says 3, the file has 2/);
+  assert.match(compareWithAllowlist(found, []).unlisted.join(), /a\.test\.ts:1: x/);
+});
