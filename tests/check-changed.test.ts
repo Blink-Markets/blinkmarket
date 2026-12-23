@@ -780,3 +780,56 @@ test("--ci falls back to pnpm check and fails when that fails", () => {
     }
   });
 });
+
+// `--ci` lists its steps itself, so a step added to `pnpm check` would run on the push to main and
+// on no selected pull request. This holds the two lists together: the commands of `check`, through
+// the package scripts they call, against the steps a real `--ci` run takes.
+const ciStepFor: Record<string, string> = {
+  "tsc --noEmit": "typecheck root",
+  "pnpm --filter @blink/web typecheck > tsc --noEmit": "typecheck web",
+  "pnpm --filter @blink/video typecheck > tsc --noEmit": "typecheck video",
+  "node scripts/check-contracts.mjs": "check:contracts",
+  "node scripts/check-boundaries.mjs": "check:boundaries",
+  // The unit tests, which the selection replaces.
+  "node --import tsx --test tests/*.test.ts": "tests",
+};
+
+/** The commands a package script ends up running, each with the step of `script` it came from. */
+function commandsOf(script: string): { step: string; command: string }[] {
+  const scriptsOf = (path: string): Record<string, string> =>
+    (JSON.parse(readFileSync(path, "utf8")) as { scripts: Record<string, string> }).scripts;
+  const root = scriptsOf("package.json");
+  const expand = (command: string): string[] => {
+    const own = /^pnpm ([\w:-]+)$/.exec(command)?.[1];
+    if (own !== undefined && root[own] !== undefined) return root[own].split("&&").flatMap((part) => expand(part.trim()));
+    const workspace = /^pnpm --filter @blink\/(web) typecheck$|^pnpm --filter @blink\/(video) typecheck$/.exec(command);
+    if (workspace !== null) {
+      const path = workspace[1] !== undefined ? "apps/web/package.json" : "video/package.json";
+      return scriptsOf(path)["typecheck"]!.split("&&").map((part) => `${command} > ${part.trim()}`);
+    }
+    return [command];
+  };
+  return script.split("&&").flatMap((step) => expand(step.trim()).map((command) => ({ step: step.trim(), command })));
+}
+
+/** Why `--ci` misses a part of the `check` script, one line for each command it does not run. */
+const notRunByCi = (check: string, ran: string[]): string[] =>
+  commandsOf(check)
+    .filter(({ command }) => !ran.includes(ciStepFor[command] ?? ""))
+    .map(
+      ({ step, command }) =>
+        `pnpm check runs "${step}" (${command}), which check:changed --ci does not: a selected pull request ` +
+        "would skip it. Add it to scripts/check-changed.mjs, and name it in ciStepFor in this test.",
+    );
+
+test("--ci runs every step of pnpm check, the unit tests as a selection", () => {
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string> };
+  inGateRepo((gate) => {
+    const { ran } = gate("", "--files", "tests/step.test.ts");
+    assert.deepEqual(notRunByCi(scripts["check"]!, ran), []);
+    // A step that check gains and --ci lacks is named.
+    const missed = notRunByCi(`${scripts["check"]} && pnpm lint`, ran);
+    assert.equal(missed.length, 1);
+    assert.match(missed[0]!, /^pnpm check runs "pnpm lint"/);
+  });
+});
