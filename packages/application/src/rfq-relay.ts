@@ -7,7 +7,9 @@ import {
   RfqRequest,
   SignedQuote,
   isOpeningQuote,
+  isSaleQuote,
   quoteTypedDataOf,
+  saleTermsOf,
   type ProtocolMarket,
   type ResolutionRules,
   type RoleName,
@@ -55,7 +57,7 @@ export function createRfqService(deps: {
   };
   reader: Pick<
     ProtocolReader,
-    "health" | "hasRole" | "market" | "maker" | "digest"
+    "health" | "hasRole" | "market" | "maker" | "digest" | "positions"
   >;
   verifier: SignatureVerifier;
   /**
@@ -95,6 +97,16 @@ export function createRfqService(deps: {
       throw refuse(403, "ROLE_REQUIRED", { role });
   };
 
+  /** What the holder has on one side of a market, and the cost of it. */
+  async function holding(address: string, marketId: string, side: "YES" | "NO") {
+    const { items } = await deps.reader.positions(address, { after: String(BigInt(marketId) - 1n), limit: 1 });
+    const position = items[0]?.marketId === marketId ? items[0] : undefined;
+    return {
+      held: BigInt((side === "YES" ? position?.yesShares : position?.noShares) ?? "0"),
+      cost: BigInt(position?.costMicros ?? "0"),
+    };
+  }
+
   // Every relay write refuses first when the index lags, whatever else is wrong with it.
   const requireFreshIndex = () =>
     readFreshIndex(deps.reader, async () => undefined);
@@ -105,14 +117,23 @@ export function createRfqService(deps: {
     const body = RfqRequest.safeParse(req.body);
     if (!body.success) throw invalidRequest({ body });
     const quantity = BigInt(body.data.quantity);
-    if (quantity < 1n || quantity > BigInt(deps.deployment.maxFillShares))
+    const action = body.data.action ?? "OPEN";
+    const { rules } = deps.deployment;
+    if (action === "SELL" && rules === "p2-alpha-1")
+      throw refuse(400, "INVALID_REQUEST", { reason: "SALE_UNSUPPORTED", generation: rules });
+    if (action === "OPEN" && (quantity < 1n || quantity > BigInt(deps.deployment.maxFillShares)))
       throw refuse(400, "INVALID_REQUEST", {
         reason: "QUANTITY_RANGE",
         maxFillShares: deps.deployment.maxFillShares,
       });
     const now = await clock();
     const market = await readFreshIndex(deps.reader, async () => {
-      await requireRole(taker, deps.deployment.tradeRole);
+      // A holder needs its shares and no role: a maker, or an address that left its role, can hold some.
+      if (action === "OPEN") await requireRole(taker, deps.deployment.tradeRole);
+      else {
+        const { held } = await holding(taker, body.data.marketId, body.data.side);
+        if (held < quantity) throw refuse(400, "INVALID_REQUEST", { reason: "NOT_ENOUGH_SHARES", held: held.toString() });
+      }
       return deps.reader.market(body.data.marketId);
     });
     if (!market) throw new IdentityError(404, "NOT_FOUND");
@@ -125,6 +146,7 @@ export function createRfqService(deps: {
         marketId: body.data.marketId,
         specHash: lower(market.specHash),
         side: body.data.side,
+        action,
         quantity: quantity.toString(),
         taker,
         createdAt: now,
@@ -160,6 +182,7 @@ export function createRfqService(deps: {
     marketId: r.marketId,
     specHash: r.specHash,
     side: r.side,
+    ...(deps.deployment.rules === "p2-alpha-1" ? {} : { action: r.action }),
     quantity: r.quantity,
     taker: r.taker,
     expiresAt: r.expiresAt,
@@ -182,8 +205,7 @@ export function createRfqService(deps: {
       lower(quote.specHash) !== lower(market.specHash)
     )
       throw mismatch("specHash");
-    // Every RFQ asks to open a position so far.
-    if (!isOpeningQuote(quote, deps.deployment.rules)) throw mismatch("action");
+    if (!(rfq.action === "SELL" ? isSaleQuote : isOpeningQuote)(quote, deps.deployment.rules)) throw mismatch("action");
     const terms = (reason: string) => refuse(400, "INVALID_QUOTE_TERMS", { reason });
     const price = BigInt(quote.priceBps);
     if (price < 1n || price > 9999n) throw terms("PRICE");
@@ -239,12 +261,13 @@ export function createRfqService(deps: {
     const look = async () => {
       const now = await clock();
       if (rfq.expiresAt <= now) throw new IdentityError(409, "RFQ_CLOSED");
-      const { market, state, status } = await readFreshIndex(deps.reader, async () => {
+      const { market, state, status, position } = await readFreshIndex(deps.reader, async () => {
         await requireRole(maker, "MAKER");
         return {
           market: await deps.reader.market(rfq.marketId),
           state: await deps.reader.maker(maker),
           status: await deps.reader.digest(digest),
+          position: rfq.action === "SELL" ? await holding(rfq.taker, rfq.marketId, rfq.side) : null,
         };
       });
       if (!market) throw new IdentityError(404, "NOT_FOUND");
@@ -256,6 +279,16 @@ export function createRfqService(deps: {
       if (status === "CONSUMED") throw new IdentityError(409, "QUOTE_CONSUMED");
       if (status === "CANCELLED") throw new IdentityError(409, "QUOTE_CANCELLED");
       const { unit } = deps.deployment;
+      if (position) {
+        if (position.held < BigInt(quote.quantity))
+          throw refuse(409, "RFQ_CLOSED", { reason: "NOT_ENOUGH_SHARES", held: position.held.toString() });
+        const { proceeds, costMoved } = saleTermsOf(position, quote, unit);
+        if (BigInt(quote.minCost ?? "0") > costMoved)
+          throw refuse(400, "INVALID_QUOTE_TERMS", { reason: "MIN_COST", costMoved: costMoved.toString() });
+        // The maker pays the whole price and no fee, before its own merge gives anything back.
+        if (BigInt(state.freeMicros) < proceeds) throw new IdentityError(409, "INSUFFICIENT_MAKER_BALANCE");
+        return now;
+      }
       const makerCost =
         BigInt(quote.quantity) * unit -
         BigInt(quote.quantity) * BigInt(quote.priceBps) * (unit / BPS);

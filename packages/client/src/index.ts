@@ -332,7 +332,7 @@ export function createBlinkClient(
     /** Maker: `{ quote, signature }` for an RFQ. */
     postQuote: (rfqId: string, input: unknown) =>
       call("POST", "/v1/rfqs/:id/quotes", { params: { id: rfqId }, body: input }),
-    /** Taker: the RFQ's quotes, cheapest first, exactly as the makers posted them. Verify each one. */
+    /** Taker: the RFQ's quotes, cheapest first (highest first for a sale), exactly as the makers posted them. Verify each one. */
     listQuotes: (rfqId: string) =>
       call("GET", "/v1/rfqs/:id/quotes", { params: { id: rfqId } }),
     /** Public and informational: quotes relayed, filled and cancelled before expiry. */
@@ -413,6 +413,8 @@ export {
   type QuoteVerificationCode,
   type QuoteVerificationContext,
   type VerifiedQuote,
+  type SaleVerificationContext,
+  type VerifiedSale,
 } from "./verify-quote.ts";
 export {
   agentAbi,

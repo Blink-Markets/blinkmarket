@@ -173,6 +173,8 @@ type Rfq = Awaited<ReturnType<AgentContext["client"]["listRfqs"]>>["items"][numb
 
 /** Signs and posts a quote for the RFQ, or says why not (the reason is logged). */
 async function quote(ctx: AgentContext, rfq: Rfq): Promise<string> {
+  // This maker does not buy shares back yet. A quote to open would be refused and stop the tick.
+  if (rfq.action === "SELL") return "SALE";
   const detail = await ctx.client.getMarket({ marketId: rfq.marketId });
   if (!detail.spec.ok) return "UNREADABLE_SPEC";
   const probabilityBps = await ctx.model.probabilityBps({

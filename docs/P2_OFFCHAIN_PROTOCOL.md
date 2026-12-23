@@ -56,6 +56,7 @@ Migrations added by P2:
 | `0036_canonical_score_outcomes` | Replaces the unique index on `analytics.score_entries` (evaluation versions after `v1`) so it includes the outcome: one score per window, scorer, forecaster, evaluation version and outcome, and corrected outcomes stay append-only |
 | `0037_deadline_alert_families` | Widens the alert family list for `deadline_far` and `round_restarted_near_deadline` |
 | `0038_trader_role` | Widens the role list of `protocol.account_roles` and `protocol.credit` for TRADER |
+| `0039_rfq_sales` | Adds `rfq.requests.action` (`OPEN` or `SELL`) and puts `PositionSold` in the digest index of the maker stats |
 
 ## Self-serve identity
 
@@ -74,19 +75,21 @@ Writes that act for an identity also need the matching role in the indexed curre
 The relay stores and returns maker-signed quote fields and signature bytes unchanged, and it never prices a quote (`packages/application/src/rfq-relay.ts`, migration `0032`).
 
 - `POST /v1/rfqs` needs `rfq:write` and the role that fills quotes: TAKER on `p2-alpha-1`, TRADER on later generations (`participantRolesOf`). An RFQ stays open 30 seconds, a taker holds at most 5 open RFQs, and an RFQ holds at most 20 quotes, one per maker.
+- `action` in the body is `OPEN` (the default) or `SELL`. A request to sell needs no role. It needs the shares: the caller must hold the quantity on that side in the index (`NOT_ENOUGH_SHARES`), and `maxFillShares` does not apply. `p2-alpha-1` refuses it with the reason `SALE_UNSUPPORTED` and the name of the generation. `GET /v1/rfqs` shows the action, except on `p2-alpha-1`.
+- A bid for a sale has `action` "1". The relay refuses it when the maker's free balance is below the whole price, or when its `minCost` is above the cost that the sale would move (`INVALID_QUOTE_TERMS`, reason `MIN_COST`, with `costMoved`). When the seller no longer holds the shares, the answer is `RFQ_CLOSED` with the reason `NOT_ENOUGH_SHARES`.
 - `GET /v1/rfqs` and `POST /v1/rfqs/:id/quotes` need `rfq:write` and the MAKER role.
-- A quote is accepted only if: the RFQ is open; taker, market, side and quantity equal the RFQ's; the spec hash equals the indexed market's; the quote names the caller as maker and is signed (ECDSA for a maker without code, ERC-1271 for a contract wallet, the same rule as `BlinkMarkets.fillQuote`); `0 < priceBps < 10000`; the lifetime is at most 60 seconds; expiry is after now and not after the market closes; the epoch is the maker's current one; the digest is UNUSED; the maker's free balance covers `quantity x unit - takerCost`, where `unit` is the base units of one whole collateral token of the deployment (`collateralOf(deployment).unit`, 1,000,000 for a deployment without a `collateral` field).
-- The signed fields and the domain follow the deployment (`quoteTypedDataOf` in `@blink/schemas`): 11 fields and version 0.2 on `p2-alpha-1`, 13 and version 0.3 after it. A quote that leaves out `action` and `minCost` opens a position. Requests to sell are not relayed yet, so a quote with another `action` or `minCost` than "0" is refused with `QUOTE_MISMATCH`, and so is one that names either field on `p2-alpha-1`.
+- A quote is accepted only if: the RFQ is open; taker, market, side, quantity and action equal the RFQ's; the spec hash equals the indexed market's; the quote names the caller as maker and is signed (ECDSA for a maker without code, ERC-1271 for a contract wallet, the same rule as `BlinkMarkets.fillQuote`); `0 < priceBps < 10000`; the lifetime is at most 60 seconds; expiry is after now and not after the market closes; the epoch is the maker's current one; the digest is UNUSED; the maker's free balance covers `quantity x unit - takerCost`, where `unit` is the base units of one whole collateral token of the deployment (`collateralOf(deployment).unit`, 1,000,000 for a deployment without a `collateral` field).
+- The signed fields and the domain follow the deployment (`quoteTypedDataOf` in `@blink/schemas`): 11 fields and version 0.2 on `p2-alpha-1`, 13 and version 0.3 after it. A quote that leaves out `action` and `minCost` opens a position. An opening quote with a `minCost` is refused with `QUOTE_MISMATCH`, and so is a quote that names either field on `p2-alpha-1`.
 - The relay runs the checks above, except the signature, first; then it verifies the signature; then it runs them again (clock, RFQ openness, quote expiry, market tradability, index health, epoch, digest, balance), and the store re-checks under the per-RFQ lock that the RFQ is still open.
 - Every refusal happens before anything is stored. Writes answer `503 INDEX_STALE` while the index lags more than 30 seconds.
-- Quotes go only to the RFQ's taker, cheapest first. The relay may refuse to relay (censorship); it cannot forge or modify a quote.
+- Quotes go only to the RFQ's taker, cheapest first, or highest first for a sale. The relay may refuse to relay (censorship); it cannot forge or modify a quote.
 - ERC-6492 wrappers and high-s signatures are refused for quotes, because `BlinkMarkets.fillQuote` rejects them: a wrapped quote could never fill.
-- `@blink/client` `verifySignedQuote` is how the taker checks a quote itself; its context carries the same required `unit`. `approvalFor(quote, feeBps, unit)` gives the fee-inclusive allowance, with `unit` from `collateralOf(deployment)` (1,000,000 for a deployment without a `collateral` field).
+- `@blink/client` `verifySignedQuote` is how the taker checks a quote itself; its context carries the same required `unit`. `approvalFor(quote, feeBps, unit)` gives the fee-inclusive allowance, with `unit` from `collateralOf(deployment)` (1,000,000 for a deployment without a `collateral` field). For a bid the context has `action: "SELL"` and the seller's `position`, and the answer is what the seller receives after the fee, the cost that moves and the refund-only claim that stays. A sale needs no allowance.
 - `POST /v1/transactions` and `GET /v1/transactions/:txHash` track a transaction for the protocol generation: the sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor. Statuses are UNKNOWN, INCLUDED, FINALIZED, REVERTED and REORGED.
 
 ### Maker-stats decision
 
-Maker credit is an off-chain informational read model only. `GET /v1/makers/:address/stats` (public) counts `quotesRelayed`, `quotesFilled` and `quotesCancelledBeforeExpiry`. It has no effect on funds or limits and gates nothing. It is not computed on chain, because quotes that bypass the relay are invisible to it, so no wash-resistant signal exists (see [P1](P1_PROTOCOL_CONTRACTS.md)).
+Maker credit is an off-chain informational read model only. `GET /v1/makers/:address/stats` (public) counts `quotesRelayed`, `quotesFilled` (sales included) and `quotesCancelledBeforeExpiry`. It has no effect on funds or limits and gates nothing. It is not computed on chain, because quotes that bypass the relay are invisible to it, so no wash-resistant signal exists (see [P1](P1_PROTOCOL_CONTRACTS.md)).
 
 ## Content store and suggestions
 
@@ -137,7 +140,7 @@ The protocol read routes (deployment, templates, markets, resolution, accounts) 
 | Deployment and templates | `/v1/deployment`, `/v1/templates` |
 | Markets | `/v1/markets?state=`, `/v1/markets/:id`, `/v1/markets/:id/spec`, `/v1/markets/:id/fees` |
 | Resolution | `/v1/markets/:id/disputes`, `/v1/disputes/:id` |
-| Accounts | `/v1/accounts/:address` (roles, credit decayed to the request time, juror state), `/v1/accounts/:address/positions` (shares, cost, refund-only and deferred claims, and what redeeming pays once FINAL) |
+| Accounts | `/v1/accounts/:address` (roles, credit decayed to the request time, juror state), `/v1/accounts/:address/positions` (shares, cost, refund-only and deferred claims, what redeeming would pay on each outcome, and what it pays once FINAL) |
 | Forecasts | `/v1/markets/:id/forecast-windows`, `/v1/markets/:id/forecasts`, `/v1/forecast-windows/:id` and `/proof`, `/v1/markets/:id/consensus`, `/v1/forecasters`, `/v1/forecasters/:address`, `/v1/metrics` |
 | Relay | `/v1/makers/:address/stats` |
 

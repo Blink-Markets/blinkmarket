@@ -11,7 +11,9 @@ import {
 import {
   CHAIN_ID,
   isOpeningQuote,
+  isSaleQuote,
   quoteStructOf,
+  saleTermsOf,
   quoteTypedDataOf,
   type ProtocolDeployment,
   type ProtocolMarket,
@@ -29,7 +31,10 @@ export type QuoteVerificationCode =
   | "NOT_YET_VALID"
   | "EXPIRED"
   | "AFTER_CLOSE"
-  | "SIGNATURE_INVALID";
+  | "SIGNATURE_INVALID"
+  /** Sales only: the seller holds fewer shares, or the sale would move less cost than the maker asks for. */
+  | "INSUFFICIENT_SHARES"
+  | "COST_TOO_LOW";
 
 export class QuoteVerificationError extends Error {
   constructor(public readonly code: QuoteVerificationCode) {
@@ -70,6 +75,7 @@ export type QuoteVerificationContext = {
     side: "YES" | "NO";
     quantity: string;
     taker: string;
+    action?: "OPEN" | undefined;
   };
   /** Chain time in seconds (the latest block's timestamp), never the host clock. */
   now: bigint;
@@ -92,6 +98,28 @@ export type VerifiedQuote = {
   fee: bigint;
   /** takerCost + fee: what the taker's allowance must cover. */
   maxCost: bigint;
+};
+/** To check a bid for shares the taker holds. */
+export type SaleVerificationContext = Omit<QuoteVerificationContext, "rfq"> & {
+  rfq: Omit<QuoteVerificationContext["rfq"], "action"> & { action: "SELL" };
+  /**
+   * What the seller holds on that side, and the cost of its open shares without its claims: on chain `positionCost` less the
+   * refund-only part of `positionClaims`, in the API `costMicros`.
+   */
+  position: { shares: bigint; cost: bigint };
+};
+export type VerifiedSale = {
+  /** The EIP-712 digest BlinkMarkets records as consumed. */
+  digest: Hex;
+  /** quantity x price, which the maker pays. */
+  proceeds: bigint;
+  /** Params.minTakerFee, and never more than the proceeds. */
+  fee: bigint;
+  /** proceeds - fee: what arrives in the seller's wallet. A sale needs no allowance. */
+  received: bigint;
+  /** The cost that goes to the maker, and the part that stays with the seller and is paid on INVALID only. */
+  costMoved: bigint;
+  refundOnly: bigint;
 };
 
 /**
@@ -158,15 +186,18 @@ export const quoteStruct = (quote: QuoteFields, deployment: Pick<ProtocolDeploym
  * contract-wallet maker (ERC-1271) verifies like an EOA. It is async: a caller that forgets to
  * await gets a promise, not a quote it may use.
  */
+export async function verifySignedQuote(quote: QuoteFields, signature: Hex, ctx: SaleVerificationContext): Promise<VerifiedSale>;
+export async function verifySignedQuote(quote: QuoteFields, signature: Hex, ctx: QuoteVerificationContext): Promise<VerifiedQuote>;
 export async function verifySignedQuote(
   quote: QuoteFields,
   signature: Hex,
-  ctx: QuoteVerificationContext,
-): Promise<VerifiedQuote> {
+  ctx: QuoteVerificationContext | SaleVerificationContext,
+): Promise<VerifiedQuote | VerifiedSale> {
   const fail = (code: QuoteVerificationCode): never => {
     throw new QuoteVerificationError(code);
   };
   const { deployment, market, rfq } = ctx;
+  const selling = ctx.rfq.action === "SELL" ? (ctx as SaleVerificationContext).position : undefined;
   if (deployment.chainId !== CHAIN_ID) return fail("DEPLOYMENT_MISMATCH");
   if (ctx.maker !== undefined && lower(quote.maker) !== lower(ctx.maker))
     return fail("MAKER_MISMATCH");
@@ -177,8 +208,8 @@ export async function verifySignedQuote(
     quote.side !== (rfq.side === "YES" ? "0" : "1") ||
     BigInt(quote.quantity) !== BigInt(rfq.quantity) ||
     lower(quote.specHash) !== lower(market.specHash) ||
-    // The taker asked to open a position: a quote that would sell its shares is not an answer.
-    !isOpeningQuote(quote, resolutionRulesOf(deployment))
+    // A quote that would sell the taker's shares does not answer a request to buy, nor the other way round.
+    !(selling ? isSaleQuote : isOpeningQuote)(quote, resolutionRulesOf(deployment))
   )
     return fail("TERMS_MISMATCH");
   const price = BigInt(quote.priceBps);
@@ -197,6 +228,10 @@ export async function verifySignedQuote(
   if (left <= 0n || left < (ctx.minValiditySeconds ?? DEFAULT_MIN_VALIDITY_SECONDS))
     return fail("EXPIRED");
 
+  if (selling && selling.shares < BigInt(quote.quantity)) return fail("INSUFFICIENT_SHARES");
+  const sale = selling && saleTermsOf({ held: selling.shares, cost: selling.cost }, quote, ctx.unit);
+  if (sale && sale.costMoved < BigInt(quote.minCost ?? "0")) return fail("COST_TOO_LOW");
+
   const typed = quoteTypedData(quote, deployment);
   // BlinkMarkets takes ECDSA (no code) or ERC-1271 (code), never an ERC-6492 wrapper; viem's
   // validator would accept one, so the same rule is applied here, not a looser one.
@@ -213,6 +248,11 @@ export async function verifySignedQuote(
   });
   if (!valid) return fail("SIGNATURE_INVALID");
 
+  if (sale) {
+    const floor = ctx.minTakerFee ?? 0n;
+    const fee = floor < sale.proceeds ? floor : sale.proceeds;
+    return { digest: hashTypedData(typed), ...sale, fee, received: sale.proceeds - fee };
+  }
   const takerCost = takerCostOf(quote, ctx.unit);
   const fee = feeOf(takerCost, ctx.feeBps, ctx.minTakerFee);
   return {

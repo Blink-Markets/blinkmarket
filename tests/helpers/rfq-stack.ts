@@ -68,8 +68,8 @@ export const quoteStruct = (q: QuoteFields) => ({
   expiresAt: BigInt(q.expiresAt),
   nonce: BigInt(q.nonce),
   epoch: BigInt(q.epoch),
-  action: 0,
-  minCost: 0n,
+  action: Number(q.action ?? "0"),
+  minCost: BigInt(q.minCost ?? "0"),
 });
 
 /**

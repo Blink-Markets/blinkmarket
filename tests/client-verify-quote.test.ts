@@ -161,6 +161,45 @@ test("a signed quote that would sell the taker's shares, or that names a least c
   }
 });
 
+test("a bid is verified with what the seller receives, moves and keeps", async () => {
+  const saleQuote = { ...baseQuote, action: "1" as const, minCost: "3000000" };
+  const signSale = (minCost: string, patch: Partial<QuoteFields> = {}) => {
+    const q = { ...saleQuote, minCost, ...patch };
+    return makerKey.signTypedData({ ...typed(q), message: { ...messageOf(q), action: Number(q.action), minCost: BigInt(minCost) } });
+  };
+  const saleCtx = (patch: object = {}) => ({
+    ...ctx({ minTakerFee: 1000n }),
+    rfq: { marketId: "1", side: "YES" as const, quantity: "10", taker, action: "SELL" as const },
+    // 20 shares that cost 12 units: 10 of them cost 6.
+    position: { shares: 20n, cost: 12_000_000n },
+    ...patch,
+  });
+  const signature = await signSale("3000000");
+  // At 0.40 the price is 4 units, below the cost of 6: 4 move and 2 stay as a refund-only claim.
+  const sale = await verifySignedQuote(saleQuote, signature, saleCtx());
+  assert.deepEqual(
+    { ...sale, digest: undefined },
+    { digest: undefined, proceeds: 4_000_000n, fee: 1000n, received: 3_999_000n, costMoved: 4_000_000n, refundOnly: 2_000_000n },
+  );
+  assert.equal(sale.digest, hashTypedData({ ...typed(saleQuote), message: { ...messageOf(saleQuote), action: 1, minCost: 3_000_000n } }));
+  // The fee is the floor, never a share of the price, and never more than the price.
+  assert.equal((await verifySignedQuote(saleQuote, signature, saleCtx({ feeBps: 5000 }))).fee, 1000n);
+  const tiny = await verifySignedQuote(saleQuote, signature, saleCtx({ minTakerFee: 5_000_000n }));
+  assert.deepEqual([tiny.fee, tiny.received], [4_000_000n, 0n]);
+  // A gain moves the cost and leaves nothing.
+  const gain = await verifySignedQuote(saleQuote, signature, saleCtx({ position: { shares: 10n, cost: 3_000_000n } }));
+  assert.deepEqual([gain.costMoved, gain.refundOnly], [3_000_000n, 0n]);
+
+  const code = (expected: QuoteVerificationCode) => (error: unknown) => error instanceof QuoteVerificationError && error.code === expected;
+  await assert.rejects(verifySignedQuote(saleQuote, signature, saleCtx({ position: { shares: 9n, cost: 9_000_000n } })), code("INSUFFICIENT_SHARES"));
+  await assert.rejects(verifySignedQuote(saleQuote, signature, saleCtx({ position: { shares: 10n, cost: 2_999_999n } })), code("COST_TOO_LOW"));
+  await assert.rejects(verifySignedQuote({ ...saleQuote, minCost: "0" }, signature, saleCtx()), code("SIGNATURE_INVALID"));
+  await assert.rejects(verifySignedQuote(baseQuote, await sign(baseQuote), saleCtx()), code("TERMS_MISMATCH"), "an offer to open");
+  // p2-alpha-1 knows no sale.
+  const p2 = JSON.parse(readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"));
+  await assert.rejects(verifySignedQuote(saleQuote, signature, saleCtx({ deployment: p2 })), code("TERMS_MISMATCH"));
+});
+
 test("the struct sent to fillQuote has the fields of the deployment's contract", () => {
   const p2 = JSON.parse(readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"));
   assert.deepEqual(quoteStruct(baseQuote, deployment), messageOf(baseQuote));

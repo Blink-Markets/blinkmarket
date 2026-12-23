@@ -275,3 +275,25 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 **For Task 5.** The reference trader still remembers a full market for good, although a merge now makes room again.
 
 **Review.** Round 1, by an agent that did not write the change: no defect in either contract, after a separate fuzz of 1,000 runs with 60 steps each. Three Medium and two Low findings off chain. The index accepted a range that had lost its `PositionMerged`, because every amount matched, and stopped at the account's next fill; it now refuses such a range. Two groups of checks had no test that failed without them: what `p2-alpha-1` keeps in the relay, the API wiring, the verifier and the agents, and the new checks in the SDK, the log reader and the reducer. Tests now cover each, and the Anvil index test sells three times and buys the other side. The Lows were a doc and a comment. Round 2 approved it, with three Lows, fixed here: sales had no test of their own for the side, price, times and spec hash that both actions share, and two sentences were wrong.
+
+### Task 4. Requests to sell, bids and their check
+
+**Status.** Implemented, in a draft pull request on Task 3. The index, the log reader and the signed quote of this task came with Task 3.
+
+**Scope.**
+- `POST /v1/rfqs` takes `action`. A request to sell needs the shares and no role, and the cap on one fill does not apply. Migration 0039 stores the action.
+- The relay refuses a bid that the maker's balance does not cover, or whose `minCost` is above the cost that the sale would move. Bids are listed highest first.
+- `verifySignedQuote` checks a bid and answers what the seller receives, the cost that moves and the claim that stays.
+- The positions route shows what each outcome pays. A sold bid counts as filled in the maker statistics.
+- `p2-alpha-1` refuses a request to sell and names the generation. Its other answers keep their fields.
+
+**Found on the way.** The reference maker would have answered a request to sell with a quote to open. The relay refuses that quote, and the maker then left every later request of the tick unanswered. It now passes such a request; buying shares back is Task 5.
+
+**Verification.**
+- `check:changed` passes with 2,197 tests; `pnpm test:anvil`: 97 passed.
+- On a local chain a holder asks to sell through the relay, two makers bid, and the wallet receives exactly what `verifySignedQuote` said.
+- A reorg across a sale restores the state before it.
+- 17 faults put into the relay, the store, the SDK and the reference maker one at a time each fail at least one test.
+- Not run locally: the PostgreSQL suites, the browser suites and the autonomous drill.
+
+**Review.** Not reviewed yet.

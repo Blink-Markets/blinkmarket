@@ -207,6 +207,20 @@ export function quoteTypedDataOf(quote: Parameters<typeof quoteStructOf>[0], mar
     message: quoteStructOf(quote, rules) as ReturnType<typeof quoteStructOf> & { action: number; minCost: bigint },
   };
 }
+/** Whether a quote buys the taker's shares. p2-alpha-1 has no such quote. */
+export const isSaleQuote = (quote: { action?: string | undefined }, rules: ResolutionRules) => rules !== "p2-alpha-1" && quote.action === "1";
+/**
+ * What a sale moves, as BlinkMarkets works it out: the maker takes over the cost of the shares up to the price, and the rest
+ * stays with the seller as a refund-only claim. `held` is what the seller has on that side, and has to be at least the quantity;
+ * `cost` is the cost of its open shares, without its claims.
+ */
+export function saleTermsOf(position: { held: bigint; cost: bigint }, quote: { quantity: string; priceBps: string }, unit: bigint) {
+  const quantity = BigInt(quote.quantity);
+  const proceeds = quantity * BigInt(quote.priceBps) * (unit / 10_000n);
+  const cost = (position.cost * quantity) / position.held;
+  const costMoved = cost < proceeds ? cost : proceeds;
+  return { proceeds, costMoved, refundOnly: cost - costMoved };
+}
 /** Whether a quote opens a position. p2-alpha-1 knows no other quote, and its quotes do not name the two later fields. */
 export const isOpeningQuote = (quote: { action?: string | undefined; minCost?: string | undefined }, rules: ResolutionRules) =>
   rules === "p2-alpha-1"
