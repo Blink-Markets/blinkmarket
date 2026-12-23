@@ -1,47 +1,38 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
+import { outputNames } from "../scripts/ci-plan.mjs";
+import {
+  ciText,
+  commandsRun,
+  needsOf,
+  parseCondition,
+  unplannedJobs,
+  workflow,
+  type Workflow,
+} from "./helpers/ci-workflow.ts";
 
 // The CI workflow is the one required status check of the pull-request flow
 // (CONTRIBUTING.md). A required check that never reports blocks a pull request, so the
 // workflow must always run on pull requests and finish in one always-running job, ci-ok.
 
-type Step = { id?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
-type Job = {
-  needs?: string | string[];
-  if?: string;
-  env?: Record<string, string>;
-  steps?: Step[];
-};
-type Workflow = {
-  on: Record<
-    string,
-    { "paths-ignore"?: string[]; branches?: string[] } | null
-  >;
-  concurrency?: unknown;
-  jobs: Record<string, Job>;
-};
-
-const workflow = parse(
-  readFileSync(".github/workflows/ci.yml", "utf8"),
-) as Workflow;
-
-const needsOf = (job: Job): string[] =>
-  job.needs === undefined
-    ? []
-    : Array.isArray(job.needs)
-      ? job.needs
-      : [job.needs];
-
 // `conventions` is the one job that always runs; every other job is gated on the changes job.
 const alwaysRun = "conventions";
-const gated = Object.keys(workflow.jobs).filter(
-  (name) => name !== "changes" && name !== "ci-ok" && name !== alwaysRun,
-);
+const gated = Object.keys(workflow.jobs).filter((name) => !unplannedJobs.includes(name));
+
+// The plan output that gates each job.
+const gates: Record<string, string> = {
+  check: "check",
+  "q13-invariants": "q13",
+  postgres: "postgres",
+  "alpha-local": "alpha-local",
+  contracts: "contracts",
+  browsers: "web",
+};
 
 function stepRun(jobName: string, stepId: string): string {
   const step = workflow.jobs[jobName]?.steps?.find((s) => s.id === stepId);
@@ -90,20 +81,90 @@ test("no run script interpolates a ${{ }} expression; values come through env", 
   }
 });
 
-test("every job but changes and ci-ok needs changes and skips when it says no", () => {
+test("every job but changes, conventions and ci-ok needs changes and takes its condition from the plan", () => {
   assert.ok(workflow.jobs.changes, "a changes job exists");
   assert.ok(workflow.jobs["ci-ok"], "a ci-ok job exists");
-  assert.ok(gated.length >= 6, `gated jobs: ${gated.join(", ")}`);
+  assert.deepEqual([...gated].sort(), Object.keys(gates).sort(), "a new job needs a gate in the plan");
   for (const name of gated) {
     const job = workflow.jobs[name]!;
     assert.ok(needsOf(job).includes("changes"), `${name} needs changes`);
-    assert.match(
-      job.if ?? "",
-      /needs\.changes\.outputs\.code\s*==\s*'true'/,
-      `${name} runs only when changes found code`,
-    );
+    // `!= 'false'`, not `== 'true'`: an output the plan did not write runs the job.
+    assert.equal(job.if, `needs.changes.outputs.${gates[name]} != 'false'`, `${name} is gated by the plan`);
   }
   assert.deepEqual(needsOf(workflow.jobs.changes!), []);
+});
+
+test("changes publishes every output of the plan, and the workflow reads no other", () => {
+  assert.deepEqual(
+    workflow.jobs.changes!.outputs,
+    Object.fromEntries(outputNames.map((name) => [name, `\${{ steps.diff.outputs.${name} }}`])),
+  );
+  const read = [...ciText.matchAll(/needs\.changes\.outputs\.([a-z0-9-]+)/g)].map((match) => match[1]!);
+  assert.ok(read.length >= outputNames.length);
+  for (const name of read) assert.ok(outputNames.includes(name), `the plan has no output ${name}`);
+});
+
+test("no step of the plan's jobs has a condition that could skip it without the plan saying so", () => {
+  for (const name of [...gated, alwaysRun]) {
+    for (const step of workflow.jobs[name]!.steps ?? []) {
+      if (step.if === undefined) continue;
+      // The browser install steps follow the cache, and the report upload follows a failure.
+      if (step.if === "failure()" || step.if.startsWith("steps.pw-cache.outputs.cache-hit")) {
+        assert.ok(!/^pnpm (test|check|build|q13|drill|alpha)/.test(step.run ?? ""), `${name}: ${step.run}`);
+        continue;
+      }
+      assert.ok(outputNames.includes(parseCondition(step.if).output), `${name}: ${step.if}`);
+    }
+  }
+});
+
+test("the forge steps follow the solidity output, the Anvil suites run with the job", () => {
+  const commands = (outputs: Record<string, string>) =>
+    commandsRun(outputs).filter((entry) => entry.job === "contracts").map((entry) => entry.command);
+  const all = ["pnpm check:contracts", "pnpm test:contracts", "pnpm test:anvil", "pnpm test:contracts:seeds"];
+  assert.deepEqual(commands({}), all);
+  assert.deepEqual(commands({ contracts: "true", solidity: "true" }), all);
+  assert.deepEqual(commands({ contracts: "true", solidity: "false" }), ["pnpm check:contracts", "pnpm test:anvil"]);
+});
+
+test("the changes job installs nothing", () => {
+  assert.deepEqual(
+    (workflow.jobs.changes!.steps ?? []).filter((step) => step.uses !== undefined).map((step) => step.uses),
+    ["actions/checkout@v4"],
+  );
+});
+
+test("the check job runs the full pnpm check unless the plan says selected, then the selected tests", () => {
+  const job = workflow.jobs.check!;
+  const steps = job.steps ?? [];
+  const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.equal(checkout?.with?.["fetch-depth"], 0, "check:changed diffs against the base");
+  const full = steps.find((step) => step.run === "pnpm check");
+  assert.equal(full?.if, "needs.changes.outputs.check-mode != 'selected'");
+  const selected = steps.find((step) => step.run?.startsWith("pnpm check:changed"));
+  assert.equal(selected?.run, 'pnpm check:changed --ci --base "$BASE_SHA"');
+  assert.equal(selected?.if, "needs.changes.outputs.check-mode == 'selected'");
+  assert.equal(selected?.env?.BASE_SHA, "${{ github.event.pull_request.base.sha }}");
+  const commands = (outputs: Record<string, string>) =>
+    commandsRun(outputs).filter((entry) => entry.job === "check").map((entry) => entry.command);
+  const builds = ["pnpm build", "pnpm build:services", "pnpm test:service-build"];
+  // Nothing written (the plan failed): the full check and every build.
+  assert.deepEqual(commands({}), ["pnpm check", ...builds]);
+  const run = ['pnpm check:changed --ci --base "$BASE_SHA"'];
+  const selectedRun = (web: string, services: string) =>
+    commands({ check: "true", "check-mode": "selected", web, services });
+  assert.deepEqual(selectedRun("false", "false"), run);
+  assert.deepEqual(selectedRun("true", "false"), [...run, "pnpm build"]);
+  assert.deepEqual(selectedRun("false", "true"), [...run, "pnpm build:services", "pnpm test:service-build"]);
+});
+
+test("a person can start the full set, and doing so cancels no push run", () => {
+  assert.ok("workflow_dispatch" in workflow.on, "workflow_dispatch trigger");
+  assert.match(
+    workflow.concurrency?.group ?? "",
+    /github\.event_name == 'workflow_dispatch'/,
+    "a manual run on main has its own group, so it does not cancel the push run that pages.yml waits for",
+  );
 });
 
 test("ci-ok always runs and needs every other job", () => {
@@ -166,6 +227,12 @@ test("ci-ok fails on a failed or cancelled job and accepts skipped ones", () => 
 // Options: `moves` renames tracked files on the topic branch (git mv); `baseAdvance` adds a
 // commit to main after the topic branched and passes that new tip as the base SHA, the way a
 // pull request's base moves when main gets new commits.
+// `code` is the old docs-only question, read from the plan: whether the `check` job runs.
+const codeOf = (output: string): string => {
+  const lines = output.split("\n");
+  return lines.find((line) => line.startsWith("check="))?.replace("check=", "code=") ?? "";
+};
+
 function classify(
   eventName: string,
   files: Record<string, string | null>,
@@ -177,7 +244,7 @@ function classify(
 ): string {
   const run = classifyResult(eventName, files, options);
   assert.equal(run.status, 0, run.stderr);
-  return run.output;
+  return codeOf(run.output);
 }
 
 // The same run, returning the exit status and stderr so a test can expect a failure.
@@ -188,6 +255,7 @@ function classifyResult(
     moves?: Record<string, string>;
     baseAdvance?: Record<string, string>;
     headRef?: string;
+    planScripts?: boolean;
   } = {},
 ): { status: number | null; stderr: string; stdout: string; output: string } {
   const dir = mkdtempSync(join(tmpdir(), "ci-changes-"));
@@ -203,6 +271,13 @@ function classifyResult(
       execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
     git("init", "-q", "-b", "main");
     writeFileSync(join(dir, "seed.txt"), "seed\n");
+    // The step runs the plan script of the checked-out tree.
+    if (options.planScripts !== false) {
+      mkdirSync(join(dir, "scripts"));
+      for (const name of ["ci-plan.mjs", "verify-plan-areas.mjs"]) {
+        copyFileSync(join("scripts", name), join(dir, "scripts", name));
+      }
+    }
     git("add", "-A");
     git("commit", "-q", "-m", "base");
     let base = git("rev-parse", "HEAD");
@@ -298,6 +373,29 @@ test("changes counts a deletion outside the ignored paths and every non-pull-req
   assert.equal(classify("workflow_dispatch", { "AGENTS.md": "x\n" }), "code=true");
 });
 
+// The job runs the plan script of the pull request itself. A change to the plan is judged without
+// it, so a broken or too narrow new plan cannot skip the checks that would show it.
+test("a pull request that changes the plan is not judged by it: no output, so everything runs", () => {
+  for (const path of ["scripts/ci-plan.mjs", "scripts/verify-plan-areas.mjs"]) {
+    const skipsAll = 'require("node:fs");\nprocess.exit(0);\n';
+    const run = classifyResult("pull_request", { [path]: skipsAll, "AGENTS.md": "x\n" });
+    assert.equal(run.status, 0, `${path}: ${run.stderr}`);
+    assert.equal(run.output, "", path);
+    assert.match(run.stdout, /every job runs in full/, path);
+  }
+});
+
+test("a change step without a working plan script succeeds with no outputs, so every job runs in full", () => {
+  const run = classifyResult("pull_request", { "apps/web/app/page.tsx": "x\n" }, { planScripts: false });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.output, "");
+  assert.match(run.stdout, /::warning::/);
+  const commands = commandsRun({}).map((entry) => entry.command);
+  for (const command of ["pnpm check", "pnpm build", "pnpm test:anvil", "pnpm test:browsers", "pnpm alpha:local"]) {
+    assert.ok(commands.includes(command), command);
+  }
+});
+
 test("changes treats near-miss paths as code", () => {
   const docsOnly = { "docs/ROADMAP.md": "x\n", "AGENTS.md": "x\n" };
   assert.equal(classify("pull_request", docsOnly), "code=false");
@@ -351,7 +449,7 @@ test("a pull request from a branch named <area>/<short-topic>, with optional fur
   ]) {
     const result = classifyResult("pull_request", { "AGENTS.md": "x\n" }, { headRef });
     assert.equal(result.status, 0, `${headRef}: ${result.stderr}`);
-    assert.equal(result.output, "code=false", headRef);
+    assert.equal(codeOf(result.output), "code=false", headRef);
   }
 });
 
@@ -383,7 +481,7 @@ test("the branch name is not checked outside pull requests, and reaches the scri
   for (const eventName of ["push", "workflow_dispatch"]) {
     const result = classifyResult(eventName, { "AGENTS.md": "x\n" }, { headRef: "Not A Topic Name" });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.output, "code=true");
+    assert.equal(codeOf(result.output), "code=true");
   }
   const env = workflow.jobs.changes!.steps!.find((step) => step.id === "diff")!.env!;
   assert.equal(env.HEAD_REF, "${{ github.head_ref }}");
