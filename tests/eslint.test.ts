@@ -222,6 +222,19 @@ test("what git ignores under tests/, such as a Playwright report, is not read", 
   assert.equal(await eslint.isPathIgnored("tests/brier.test.ts"), false);
 });
 
+// docs/VERIFICATION.md: only a rule that states a fact about the code may block from the start.
+test("a rule that infers what code means only reports; the others fail", async () => {
+  const severities = async (code: string) => {
+    const [result] = await eslint.lintText(code, { filePath: "tests/brier.test.ts" });
+    return result!.messages.filter((message) => message.ruleId?.startsWith("blink/")).map((message) => [message.ruleId, message.severity]);
+  };
+  // Whether a seed expression is fixed is read from its text and from where a helper comes.
+  const unseeded = `import * as fc from "fast-check";\n${imports}test("t", () => {\n  fc.assert(fc.property(fc.nat(), (n) => assert.ok(n >= 0)));\n});\n`;
+  assert.deepEqual(await severities(unseeded), [["blink/seeded-property", 1]]);
+  assert.deepEqual(await severities(inTest("process.env.A = '1';")), [["blink/no-env-write", 2]]);
+  assert.deepEqual(await severities(`${imports}test("t", () => {});\n`), [["blink/no-empty-test", 2]]);
+});
+
 test("a disable comment does not silence a rule", async () => {
   const found = await rules(inTest("// eslint-disable-next-line blink/no-env-write\n process.env.A = '1';"));
   assert.ok(found.includes("blink/no-env-write"), found.join());

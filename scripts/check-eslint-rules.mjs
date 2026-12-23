@@ -454,6 +454,7 @@ export default {
   },
 };
 
-// Rules that only report (docs/VERIFICATION.md, "A new gate starts in observe mode"). Most of what
-// these two find is a deliberate idiom or an assertion elsewhere; remove one here to enforce it.
-export const observing = ["blink/no-swallowed-error", "blink/test-has-assertion"];
+// Rules that only report (docs/VERIFICATION.md, "A new gate starts in observe mode"); remove one
+// here to enforce it. Most of what the first two find is a deliberate idiom or an assertion
+// elsewhere. The third judges by shape whether a seed is fixed, and has no code to judge yet.
+export const observing = ["blink/no-swallowed-error", "blink/test-has-assertion", "blink/seeded-property"];

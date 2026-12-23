@@ -1050,7 +1050,7 @@ test("tests do not sleep or retry, apart from the listed cases", () => {
 
 // Observing (docs/VERIFICATION.md): what reads as a path is a judgement, and a branch name, a file
 // of another project or a name written at run time can read as one. Enforce once ten pull requests
-// report no such case. The triggers and CODEOWNERS below are exact, and block.
+// report no such case. The trigger patterns and CODEOWNERS below are exact, and block.
 const docPathRuleMode: Mode = "observe";
 
 // Not scanned: plans and specs describe files that are still to be written.
@@ -1174,6 +1174,8 @@ const emptyTriggers = new Set(["check-still-fails ^\\.claude\\/(?!skills\\/)"]);
 
 test("the reliability checks and CODEOWNERS name files that exist", () => {
   const dead: string[] = [];
+  // Which words of a sentence are paths is a judgement, so these only report.
+  const named: string[] = [];
   for (const check of reliabilityChecks) {
     for (const pattern of check.paths) {
       const key = `${check.id} ${pattern.source}`;
@@ -1182,12 +1184,13 @@ test("the reliability checks and CODEOWNERS name files that exist", () => {
     }
     for (const text of [check.title, check.check, ...check.sources.map((source) => source.note)]) {
       for (const path of pathsInProse(text, thisRepo)) {
-        if (!trackedFiles.includes(path)) dead.push(`${check.id} names ${path}`);
+        if (!trackedFiles.includes(path)) named.push(`${check.id} names ${path}`);
       }
     }
   }
   assert.deepEqual(dead, [], "scripts/reliability-checks.mjs points at files that do not exist");
   assert.deepEqual(deadOwnerPatterns(readText(".github/CODEOWNERS"), trackedFiles), [], "CODEOWNERS patterns match no file");
+  judge(docPathRuleMode, "documentation-paths", named, "scripts/reliability-checks.mjs names a file that does not exist");
 });
 
 // --- The pull request template ----------------------------------------------------------------

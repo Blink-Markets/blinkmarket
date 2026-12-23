@@ -90,6 +90,11 @@ CI log or in the pull request. Read those reports over at least ten pull request
 positives, then make it blocking in a pull request that links the reports. A gate that turns out
 to block correct work goes back to observe mode first and is repaired second.
 
+One exception. A check that judges nothing (an exact comparison with no heuristic: each finding is
+a fact about what is written) and passes on the whole tree when it is added, apart from the
+exceptions it lists by name with a reason, may block at once. A check that judges by shape,
+inferring what code does or what a word means, observes first.
+
 ## Review
 
 - One reviewer who is not the author, tuned by [REVIEW.md](../REVIEW.md). A second reviewer on
@@ -152,13 +157,20 @@ reason, next to its rule, and those lists only shrink.
 | No focused test; a skip, `todo` or expected failure only when listed | `tests/repo-conventions.test.ts` | Blocks |
 | Fixed waits and retries in tests | `tests/repo-conventions.test.ts` | Observes |
 | Scripts, tests and images run the Node version in `.nvmrc` | `tests/toolchain.test.ts` | Blocks |
-| Paths and line numbers named in Markdown exist (plans and specs excepted) | `tests/repo-conventions.test.ts` | Observes |
-| Reliability triggers and CODEOWNERS patterns name files that exist | `tests/repo-conventions.test.ts` | Blocks |
-| The error reference names every error status and code the API answers | `tests/api-error-reference.test.ts` | Blocks |
+| Paths and line numbers named in Markdown exist (plans and specs excepted), and paths named in the reliability checks' text | `tests/repo-conventions.test.ts` | Observes |
+| Reliability triggers and CODEOWNERS patterns match files that exist | `tests/repo-conventions.test.ts` | Blocks |
+| The error reference lists every error status the HTTP contracts and the running app give | `tests/api-error-reference.test.ts` | Blocks |
+| The error reference names every status and code the API's sources spell out | `tests/api-error-reference.test.ts` | Observes |
 | A pull request's title and description | `.github/workflows/pr-description.yml` | Observes, not part of `ci-ok` |
-| In tests: a promise nothing waits for, a write to `process.env`, an unseeded property, an empty test, an assertion that cannot fail | `pnpm lint` (`eslint.config.mjs`) | Blocks |
-| In tests: a catch that drops the error, a test with no visible assertion | `pnpm lint` | Observes |
-| actionlint over the workflows, without shellcheck | `tests/workflow-lint.test.ts` | Blocks |
+| In tests: a promise nothing waits for, a write to `process.env`, an empty test, an assertion that cannot fail | `pnpm lint` (`eslint.config.mjs`) | Blocks |
+| In tests: an unseeded property, a catch that drops the error, a test with no visible assertion | `pnpm lint` | Observes |
+| actionlint over the workflows, without shellcheck | `tests/workflow-lint.test.ts` | Observes |
+
+The blocking rules count as exact (the exception above) on these terms. The focus and skip rule
+takes `test`, `it`, `describe` and `suite` in a test file for test functions, and refuses options
+it cannot read instead of guessing what they hold. The two promise rules take the type checker's
+verdict. The observing ones judge: what a wait is for, which words are a path, whether a seed is
+fixed, which calls answer a request, and, for actionlint, another project's lists of what exists.
 
 - An observing rule of a test writes `OBSERVE <rule>` to the log and, on GitHub, to the job summary.
   It blocks once its mode in the file named above says so.

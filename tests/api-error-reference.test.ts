@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
+import { judge, type Mode } from "../scripts/check-observe.ts";
 import { buildApi } from "../apps/api/src/server.js";
 import { ApiError, ErrorCode, generateOpenApi } from "../packages/schemas/src/index.js";
 
@@ -13,6 +14,11 @@ import { ApiError, ErrorCode, generateOpenApi } from "../packages/schemas/src/in
 /** Where an HTTP answer of the API is chosen. */
 const servingFolders = ["apps/api/src", "packages/application/src", "packages/runtime/src"];
 const page = "apps/web/content/docs/errors.md";
+
+// What the contracts and the running app answer is exact, and blocks. What the sources spell out is
+// read by the names of the calls that refuse, a judgement by shape: it observes
+// (docs/VERIFICATION.md).
+const sourceReadingMode: Mode = "observe";
 
 interface Answers {
   statuses: Set<number>;
@@ -151,8 +157,6 @@ test("the error reference names every error status and code the API answers", as
       if (name.endsWith(".ts")) answersIn(`${folder}/${name}`, readFileSync(join(folder, name), "utf8"), answers);
     }
   }
-  assert.deepEqual(answers.computed.sort(), computedRefusals, "a refusal whose status or code is computed: see computedRefusals");
-
   const contracts = Object.values(generateOpenApi().paths).flatMap((path) =>
     Object.values(path).flatMap((operation) => Object.keys((operation as { responses: object }).responses).map(Number)),
   );
@@ -160,15 +164,30 @@ test("the error reference names every error status and code the API answers", as
   const shapeless = framework.filter((answer) => !answer.shaped).map((answer) => answer.status);
   assert.deepEqual(shapeless.sort(), statusesWithoutErrorShape, "answers without the error shape: see statusesWithoutErrorShape");
 
-  const statuses = [...answers.statuses, ...contracts, ...framework.map((answer) => answer.status)].filter((status) => status >= 400);
+  const declared = [...contracts, ...framework.map((answer) => answer.status)].filter((status) => status >= 400);
+  const markdown = readFileSync(page, "utf8");
+  assert.ok(declared.includes(415), "the contracts and the app were not read");
+  assert.deepEqual(missingFrom(markdown, declared, []), [], `name these in ${page}`);
+
+  const spelled = [...answers.statuses].filter((status) => status >= 400);
   const known = new Set<string>(ErrorCode.options);
   const all = [...answers.codes, ...computedCodes];
-  assert.deepEqual(
-    all.filter((code) => !known.has(code)).sort(),
-    codesOutsideErrorCode,
-    "a code the API answers belongs in ErrorCode (packages/schemas/src/core.ts)",
-  );
   const codes = all.filter((code) => known.has(code));
-  assert.ok(codes.length > 30 && statuses.includes(415), "the sources were not read");
-  assert.deepEqual(missingFrom(readFileSync(page, "utf8"), statuses, codes), [], `name these in ${page}`);
+  assert.ok(codes.length > 30 && spelled.length > 5, "the sources were not read");
+  /** What one list holds and the other does not. */
+  const differ = (found: string[], listed: string[], name: string) => [
+    ...found.filter((item) => !listed.includes(item)).map((item) => `not in ${name}: ${item}`),
+    ...listed.filter((item) => !found.includes(item)).map((item) => `no longer found, remove from ${name}: ${item}`),
+  ];
+  judge(
+    sourceReadingMode,
+    "error-reference",
+    [
+      ...differ(answers.computed, computedRefusals, "computedRefusals"),
+      // A code the API answers belongs in ErrorCode (packages/schemas/src/core.ts).
+      ...differ([...new Set(all.filter((code) => !known.has(code)))], codesOutsideErrorCode, "codesOutsideErrorCode"),
+      ...missingFrom(markdown, spelled, codes),
+    ],
+    `name each status and code in ${page}; a computed refusal goes in computedRefusals once checked by hand`,
+  );
 });
