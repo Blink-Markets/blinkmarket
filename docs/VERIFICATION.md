@@ -17,14 +17,47 @@ the checks are trustworthy, so most of this page is about keeping them so.
 | 2 | The change run in the real system, and what was seen | The [verify skill](../.claude/skills/verify/SKILL.md) |
 | 3 | The cheap checks, before the push | `pnpm check:changed`, then the commands `pnpm verify:plan` lists |
 | 4 | The reliability checks the diff triggers, each answered | `pnpm review:checks` |
-| 5 | The full checks | CI: `ci-ok` on the pull request |
+| 5 | The checks the change needs | CI: `ci-ok` on the pull request ([what it runs](#what-ci-runs)) |
 | 6 | One review of the final commit | [REVIEW.md](../REVIEW.md) |
-| 7 | After the merge | The push run on `main`; the nightly autonomous drill |
+| 7 | After the merge | The complete run: the push run on `main`; the nightly autonomous drill |
 
 Steps 1 to 4 come before the pull request: a bug the author could have caught must not spend
 review and CI time. The pull request records each step with its real result. A step that was not
 done is written as "not run" or "none", with the reason; an empty field is not allowed, so that
 unverified changes can be found later.
+
+## What CI runs
+
+A pull request runs what its change needs, not all of CI. `scripts/ci-plan.mjs` decides from the
+table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
+
+- `conventions` always runs. A change to the paths on the documentation-only list alone (the
+  `ignored` list of the `changes` job in `ci.yml`) runs nothing else; other documentation, such as
+  a README or [Operations](OPERATIONS.md), still runs `check`.
+- The other jobs, and the web and service builds, run when the change touches their paths. In the
+  `contracts` job the forge steps run only for a Solidity change.
+- The `check` job runs every step of `pnpm check` with a selection of the unit test files
+  (`pnpm check:changed --ci`): the ones that reach a changed path through imports, spawned
+  scripts, paths named in the code and the compiled contracts they read, plus the ones whose
+  inputs that graph cannot see (`alwaysRunTests` in `scripts/check-changed-select.mjs`).
+
+The change is everything the pull request would bring to `main`: the diff from its merge base with
+`main`, whatever branch it is based on. A stacked pull request therefore runs what its whole stack
+needs, not only what its own commits touch, because retargeting it to `main` starts no new run.
+
+Everything runs in full when the change is uncertain: the workflow, the composite actions, a
+manifest, the lockfile, a root TypeScript configuration, a runtime pin, `.gitattributes` or the
+plan's own scripts changed; a path no row knows; a diff that cannot be read or is empty; or a
+failed plan. A push to `main` is always complete, and so is a manual run (Actions > Blink checks
+> Run workflow, on any branch): start one when a selection worries you. It does not gate the pull
+request: GitHub does not count a manual run as its required check, and the run tests the branch
+head, not the merge with `main`. Read its result yourself.
+
+So a selection can miss, and the push run on `main` is where a miss shows (Pages does not deploy
+from a red run). When it is red after the pull request run was green, fix it forward. Then, if the
+pull request run had skipped the failing job or test file, the plan missed: add the path to its
+row, or the test to `alwaysRunTests`, with a test that fails without the addition, in its own pull
+request. A flaky or already red test is not a miss of the plan; treat it as below.
 
 ## Which test to write
 
@@ -64,8 +97,8 @@ The checks are the paths under "Checks" in [CODEOWNERS](../.github/CODEOWNERS): 
 and actions, CODEOWNERS itself, the pull request template, `REVIEW.md`, `.coderabbit.yaml`,
 `.claude/` except its skills, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, this page,
 `docs/AGENT_PROCESS.md`, `scripts/check-*`, `scripts/verify-plan*`,
-`scripts/reliability-checks.*`, `scripts/review-checks.mjs`, the tests that guard them and the
-Playwright configuration. The skills under `.claude/skills/` are how-to guides: they are fixed in
+`scripts/ci-plan.*`, `scripts/reliability-checks.*`, `scripts/review-checks.mjs`, the tests that
+guard them and the Playwright configuration. The skills under `.claude/skills/` are how-to guides: they are fixed in
 the pull request that finds them wrong.
 
 - A change to a check goes in its own pull request, apart from any code the check judges.
@@ -154,3 +187,5 @@ Stated so that nobody assumes more than there is:
 - The Playwright suites retry once in CI. A test that passes only on the retry is reported as
   flaky and is handled as one.
 - The autonomous drill and the image smoke test do not run per pull request.
+- A pull request runs a selection. A path built at run time that neither the test selection nor the
+  table can see is caught only by the push run on `main`.

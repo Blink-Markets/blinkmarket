@@ -29,12 +29,15 @@
 /docs/AGENT_PROCESS.md                       @BrianHuang813
 # The check scripts and the tests that guard them
 /scripts/check-*                             @BrianHuang813
+/scripts/ci-plan.*                           @BrianHuang813
 /scripts/verify-plan*                        @BrianHuang813
 /scripts/reliability-checks.*                @BrianHuang813
 /scripts/review-checks.mjs                   @BrianHuang813
 /tests/repo-conventions.test.ts              @BrianHuang813
 /tests/ci-workflow.test.ts                   @BrianHuang813
 /tests/check-changed.test.ts                 @BrianHuang813
+/tests/ci-plan.test.ts                       @BrianHuang813
+/tests/helpers/ci-workflow.ts                @BrianHuang813
 /tests/verify-plan.test.ts                   @BrianHuang813
 /tests/reliability-checks.test.ts            @BrianHuang813
 /tests/browser/playwright.config.ts          @BrianHuang813

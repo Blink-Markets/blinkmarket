@@ -11,8 +11,9 @@ import {
 } from "./check-changed-select.mjs";
 import { changedPaths, readDocsOnlyPattern } from "./verify-plan-areas.mjs";
 
-// The local check: verifies the changed scope, not the whole repository. CI runs the full
-// `pnpm check` on every pull request (ci-ok is the merge gate), so locally this is enough.
+// Verifies the changed scope, not the whole repository. Locally it is the cheap check before a
+// push. A pull request runs it with --ci in the `check` job (unless scripts/ci-plan.mjs asks for
+// the full `pnpm check`), and the push to main runs the full `pnpm check`.
 //   node scripts/check-changed.mjs                  paths changed against origin/main (or main),
 //                                                   plus staged, unstaged and untracked files
 //   node scripts/check-changed.mjs --base <ref>     compare against <ref> instead
@@ -20,23 +21,30 @@ import { changedPaths, readDocsOnlyPattern } from "./verify-plan-areas.mjs";
 //   node scripts/check-changed.mjs --explain        also say why each test file was chosen
 //   node scripts/check-changed.mjs --dry-run        print the plan, run nothing
 //   node scripts/check-changed.mjs --all            run the full `pnpm check`
+//   node scripts/check-changed.mjs --ci             as CI runs it: every step of `pnpm check`, one
+//                                                   after another with their output, and only the
+//                                                   unit test files selected; an empty diff runs
+//                                                   the full check
 // It falls back to the full `pnpm check` when a change touches what everything depends on
-// (manifests, lockfile, TypeScript configuration, runtime pins), when the import graph cannot be
-// built or the changed paths cannot be read (for example the base ref does not exist). The test
-// selection follows imports, spawned scripts and string literals that name a path; a path built
-// at run time in a way no literal shows can be missed, which is why CI runs the full check.
+// (manifests, lockfile, TypeScript configuration, runtime pins, the CI workflow and the plan
+// itself), when the import graph cannot be built or the changed paths cannot be read (for example
+// the base ref does not exist). The test selection follows imports, spawned scripts and string
+// literals that name a path; a path built at run time in a way no literal shows can be missed, so
+// the tests whose inputs the graph cannot see always run (`alwaysRunTests`), and the push to main
+// runs the full check.
 
 // Every path below is relative to the repository root, so run from there whatever the directory.
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 
-const usage = "usage: check-changed.mjs [--base <ref> | --files <path>...] [--explain] [--dry-run] [--all]";
+const usage = "usage: check-changed.mjs [--base <ref> | --files <path>...] [--explain] [--dry-run] [--all] [--ci]";
 const args = process.argv.slice(2);
-const options = { explain: false, dryRun: false, all: false, base: undefined, files: undefined };
+const options = { explain: false, dryRun: false, all: false, ci: false, base: undefined, files: undefined };
 for (let index = 0; index < args.length; index += 1) {
   const arg = args[index];
   if (arg === "--explain") options.explain = true;
   else if (arg === "--dry-run") options.dryRun = true;
   else if (arg === "--all") options.all = true;
+  else if (arg === "--ci") options.ci = true;
   else if (arg === "--base" && args[index + 1] !== undefined && options.files === undefined) {
     options.base = args[(index += 1)];
   } else if (arg === "--files" && options.base === undefined) {
@@ -67,7 +75,9 @@ function execute(label, command, commandArgs, { inherit = false } = {}) {
 
 function report(result, summarize) {
   console.log(`${result.ok ? "ok  " : "FAIL"} ${result.label} (${seconds(result.ms)})`);
-  if (!result.ok) console.log(result.output.trimEnd());
+  if (!result.ok) {
+    if (result.output !== "") console.log(result.output.trimEnd());
+  }
   else if (summarize) {
     const lines = result.output
       .split("\n")
@@ -101,6 +111,8 @@ if (options.files !== undefined) {
 
 console.log(`Changed paths: ${paths.length}`);
 if (paths.length === 0) {
+  // In CI an empty diff is not expected, and "nothing to verify" would pass the check job.
+  if (options.ci) process.exit(await runFull("no changed path to select from"));
   console.log("Nothing changed, so nothing to verify.");
   process.exit(0);
 }
@@ -115,10 +127,17 @@ try {
   process.exit(await runFull(`the import graph could not be built (${error.message})`));
 }
 if (plan.full !== null) process.exit(await runFull(plan.full));
+// A pull request keeps every other step of `pnpm check`: together they take about a minute.
+if (options.ci) {
+  plan.typecheck = { root: true, web: true, video: true };
+  plan.contracts = true;
+}
 
 const total = unitTestFiles(graph).length;
 const order = executionOrder(plan, graph);
-const concurrency = testConcurrency(availableParallelism());
+// CI runs the tests as `pnpm test` does, with node's default file concurrency and alone on the
+// machine; a local run caps it and runs the typechecks next to the tests.
+const concurrency = options.ci ? "default" : testConcurrency(availableParallelism());
 const typechecks = order.typechecks.map((name) => `typecheck ${name}`);
 const steps = [...typechecks, ...(order.contractsFirst ? ["check:contracts"] : []), "check:boundaries"];
 console.log(`Checks: ${steps.join(", ")}`);
@@ -134,7 +153,7 @@ for (const entry of plan.tests) {
 // next to a test run whose file concurrency is capped.
 console.log(
   `Run order: ${order.contractsFirst ? "check:contracts first; then " : ""}` +
-    `${[...typechecks, "check:boundaries"].join(", ")} one after another, next to the tests ` +
+    `${[...typechecks, "check:boundaries"].join(", ")} one after another, ${options.ci ? "then" : "next to"} the tests ` +
     `(node --test concurrency ${concurrency})`,
 );
 if (options.dryRun) process.exit(0);
@@ -142,21 +161,44 @@ if (options.dryRun) process.exit(0);
 const cache = "node_modules/.cache/blink-check";
 mkdirSync(cache, { recursive: true });
 const tsc = (name, project) =>
-  execute(`typecheck ${name}`, process.execPath, [
-    "node_modules/typescript/bin/tsc",
-    "--noEmit",
-    "--incremental",
-    "--tsBuildInfoFile",
-    `${cache}/${name}.tsbuildinfo`,
-    ...(project === undefined ? [] : ["-p", project]),
-  ]);
+  execute(
+    `typecheck ${name}`,
+    process.execPath,
+    [
+      "node_modules/typescript/bin/tsc",
+      "--noEmit",
+      "--incremental",
+      "--tsBuildInfoFile",
+      `${cache}/${name}.tsbuildinfo`,
+      ...(project === undefined ? [] : ["-p", project]),
+    ],
+    { inherit: options.ci },
+  );
 const projects = { root: undefined, web: "apps/web", video: "video" };
+const boundaries = () =>
+  execute("check:boundaries", process.execPath, ["scripts/check-boundaries.mjs"], { inherit: options.ci });
+// In CI the output streams, so a test that hangs until the job's time limit is visible in the log.
+const runTests = () =>
+  execute(
+    `tests (${plan.tests.length} files)`,
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--test",
+      ...(options.ci ? [] : [`--test-concurrency=${concurrency}`]),
+      ...plan.tests.map((entry) => entry.file),
+    ],
+    { inherit: options.ci },
+  );
 
 const finished = [];
 let contractsFailed = false;
 // The tests that read compiled contracts need the artifacts; the script skips solc when its stamp is current.
 if (order.contractsFirst) {
-  const result = await execute("check:contracts", process.execPath, ["scripts/check-contracts.mjs"]);
+  const result = await execute("check:contracts", process.execPath, ["scripts/check-contracts.mjs"], {
+    inherit: options.ci,
+  });
   finished.push(result);
   contractsFailed = !result.ok;
 }
@@ -164,24 +206,25 @@ if (!contractsFailed) {
   const serial = async () => {
     const results = [];
     for (const name of order.typechecks) results.push(await tsc(name, projects[name]));
-    results.push(await execute("check:boundaries", process.execPath, ["scripts/check-boundaries.mjs"]));
+    results.push(await boundaries());
     return results;
   };
-  const tests = execute(`tests (${plan.tests.length} files)`, process.execPath, [
-    "--import",
-    "tsx",
-    "--test",
-    `--test-concurrency=${concurrency}`,
-    ...plan.tests.map((entry) => entry.file),
-  ]);
-  finished.push(...(await Promise.all([serial(), tests])).flat());
+  if (options.ci) {
+    finished.push(...(await serial()));
+    finished.push(await runTests());
+  } else {
+    finished.push(...(await Promise.all([serial(), runTests()])).flat());
+  }
 }
 
 console.log("");
+// Under --ci the output is already in the log, so these lines only repeat each step's verdict.
 for (const result of finished) report(result, result.label.startsWith("tests"));
 const failed = finished.filter((result) => !result.ok);
 console.log(
   `\n${failed.length === 0 ? "check:changed passed" : `check:changed FAILED (${failed.map((r) => r.label).join(", ")})`} in ${seconds(Date.now() - started)}.` +
-    " CI runs the full pnpm check on the pull request.",
+    (options.ci
+      ? " The push to main runs the full pnpm check."
+      : " A pull request runs this selection with every other step of pnpm check (--ci)."),
 );
 process.exit(failed.length === 0 ? 0 : 1);

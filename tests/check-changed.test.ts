@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import {
+  alwaysRunTests,
   conventionsTest,
   createGraph,
   fullSuiteTriggers,
@@ -20,8 +22,9 @@ import {
 import { readDocsOnlyPattern } from "../scripts/verify-plan-areas.mjs";
 
 // scripts/check-changed.mjs picks the typechecks, test files and gates that a change needs, so a
-// local run is not the full `pnpm check` (CI runs that on every pull request). These tests pin
-// the selection rules on a toy repository, then guard the real one.
+// local run is not the full `pnpm check`. A pull request runs it with `--ci`, which keeps every
+// step of `pnpm check` and selects only the test files. These tests pin the selection rules on a
+// toy repository, then guard the real one.
 
 const docsOnly = readDocsOnlyPattern(readFileSync(".github/workflows/ci.yml", "utf8"));
 
@@ -450,7 +453,10 @@ test("a test is selected when a file it imports changes", () => {
   for (const file of unitTestFiles(repo)) {
     const imported = [...(repo.nodes.get(file)?.edges ?? [])].filter((edge) => repo.nodes.has(edge));
     for (const edge of imported.slice(0, 2)) {
-      assert.ok(real(edge).includes(file), `${file} should be selected when ${edge} changes`);
+      // A change to the plan's own scripts runs the whole `pnpm check`, this file included.
+      const plan = planCheck([edge], repo, docsOnly);
+      const runs = plan.full !== null || plan.tests.some((entry) => entry.file === file);
+      assert.ok(runs, `${file} should be selected when ${edge} changes`);
     }
   }
 });
@@ -568,4 +574,262 @@ test("the command prints its run order and the node --test concurrency cap", () 
 
 test("the command rejects unknown flags", () => {
   assert.throws(() => run("--bogus"), /status 2|Command failed/);
+});
+
+test("a change to the workflows, the pins or the plan itself falls back to the full pnpm check", () => {
+  for (const path of [
+    ".github/workflows/ci.yml",
+    ".gitattributes",
+    "scripts/ci-plan.mjs",
+    "scripts/verify-plan-areas.mjs",
+    "scripts/check-changed-select.mjs",
+  ]) {
+    assert.notEqual(planCheck([path], toy(), docsOnly).full, null, path);
+  }
+});
+
+// `--ci` is what a pull request runs: the steps of `pnpm check`, with only the unit tests selected.
+test("--ci keeps every step of pnpm check and selects the tests", () => {
+  const output = run("--dry-run", "--ci", "--files", "docs/ROADMAP.md");
+  assert.match(output, /^Checks: typecheck root, typecheck web, typecheck video, check:contracts, check:boundaries$/m);
+  assert.match(output, /^Tests: \d+ of \d+ files/m);
+  assert.match(output, /Run order: .*one after another.*node --test concurrency default/);
+});
+
+test("--ci runs the full pnpm check when the diff is empty, where a local run has nothing to do", () => {
+  assert.match(run("--dry-run", "--ci", "--files"), /Running the full pnpm check: no changed path/);
+  assert.match(run("--dry-run", "--files"), /Nothing changed/);
+});
+
+// The compiled artifacts are generated and ignored by git, so no literal leads from a test that
+// reads them to the Solidity they are compiled from. Pull requests #78, #84 and #109 changed a
+// contract and failed only in protocol-abi.test.ts, which the selection had left out.
+test("a contract source change selects the tests that read the compiled artifacts", () => {
+  const graph = createGraph({
+    sources: {
+      "tests/abi.test.ts": `readFileSync("contracts/artifacts/Market.json");`,
+      "tests/via-helper.test.ts": `import "./helpers/h.ts";`,
+      "tests/helpers/h.ts": `export const dir = new URL("../../contracts/artifacts/", import.meta.url);`,
+      "tests/other.test.ts": `export {};`,
+    },
+    others: ["contracts/src/protocol/Market.sol"],
+  });
+  for (const changed of ["contracts/src/protocol/Market.sol", "contracts/src/protocol/Deleted.sol", "scripts/check-contracts.mjs"]) {
+    const files = selected([changed], graph);
+    assert.ok(files.includes("tests/abi.test.ts"), changed);
+    assert.ok(files.includes("tests/via-helper.test.ts"), changed);
+    assert.ok(!files.includes("tests/other.test.ts"), changed);
+  }
+  assert.ok(!selected(["contracts/test/Market.t.sol"], graph).includes("tests/abi.test.ts"));
+  for (const path of ["contracts/src/protocol/BlinkJurors.sol", "contracts/src/protocol/BlinkMarkets.sol"]) {
+    assert.ok(real(path).includes("tests/protocol-abi.test.ts"), path);
+  }
+});
+
+test("a test that loads a module through a computed specifier reaches what that module imports", () => {
+  const graph = createGraph({
+    sources: {
+      "tests/load.test.ts": `const load = (p: string) => import(pathToFileURL(resolve(p)).href);\nawait load("apps/web/lib/view.ts");`,
+      "tests/reads.test.ts": `readFileSync("apps/web/lib/view.ts", "utf8");`,
+      "apps/web/lib/view.ts": `import "./dep.ts";`,
+      "apps/web/lib/dep.ts": "export {};",
+    },
+  });
+  const changed = selected(["apps/web/lib/dep.ts"], graph);
+  assert.ok(changed.includes("tests/load.test.ts"));
+  assert.ok(!changed.includes("tests/reads.test.ts"), "reading a file's text runs nothing of it");
+});
+
+test("a JSON file is found by its directory, as other data files are", () => {
+  const graph = createGraph({
+    sources: {
+      "tests/db.test.ts": `import "../packages/adapters/src/db.ts";`,
+      "packages/adapters/src/db.ts": `export const dir = new URL("../migrations", import.meta.url);`,
+    },
+    others: ["packages/adapters/migrations/checksums.json"],
+  });
+  assert.ok(selected(["packages/adapters/migrations/checksums.json"], graph).includes("tests/db.test.ts"));
+});
+
+// Traced while running: these read the tree by listing directories, walking every tracked file
+// or reading files named only at run time, so no import or literal says which changes matter.
+test("the tests whose inputs the graph cannot see run for every change that could reach them", () => {
+  const graph = loadRepo(".");
+  const chosen = (path: string) => planCheck([path], graph, docsOnly).tests;
+  for (const entry of alwaysRunTests) {
+    assert.ok(graph.exists.has(entry.file), `${entry.file} exists`);
+    const path = entry.when === undefined ? "packages/notifications/src/index.ts" : "scripts/new-tool.ts";
+    const found = chosen(path).find((test) => test.file === entry.file);
+    assert.ok(found?.reasons.includes(`always runs, ${entry.reason}`), entry.file);
+  }
+  assert.deepEqual(
+    alwaysRunTests.map((entry) => entry.file).sort(),
+    [
+      "tests/check-changed.test.ts",
+      "tests/deploy-preflight.test.ts",
+      "tests/mechanism-model-isolation.test.ts",
+      "tests/repo-conventions.test.ts",
+      "tests/verify-plan.test.ts",
+    ],
+  );
+  // Documentation alone skips the check job in CI, so only the repository rules run for it.
+  assert.deepEqual(chosen("docs/ROADMAP.md").filter((test) => test.reasons.some((r) => r.startsWith("always runs"))).map((test) => test.file), [
+    "tests/repo-conventions.test.ts",
+  ]);
+});
+
+// The dry runs above print the plan and run nothing. These run `--ci`, the gate of a selected pull
+// request, in a throwaway repository: the real command and selector, with every step a stub that
+// records that it ran and fails when FAIL_STEP names it.
+const gateSteps = ["check:contracts", "typecheck root", "typecheck web", "typecheck video", "check:boundaries", "tests"];
+
+const recordStep = (name: string) =>
+  `require("node:fs").appendFileSync(process.env.STEP_LOG, ${name} + "\\n");\n` +
+  `if (process.env.FAIL_STEP === ${name}) process.exit(1);\n`;
+
+function inGateRepo(body: (gate: (failStep: string, ...args: string[]) => { status: number | null; stdout: string; ran: string[] }) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "check-changed-gate-"));
+  try {
+    const write = (path: string, content: string, mode = 0o644) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), content, { mode });
+    };
+    for (const path of [
+      "scripts/check-changed.mjs",
+      "scripts/check-changed-select.mjs",
+      "scripts/verify-plan-areas.mjs",
+      ".github/workflows/ci.yml",
+    ]) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      copyFileSync(path, join(dir, path));
+    }
+    write("package.json", '{ "type": "module" }\n');
+    write(".gitignore", "node_modules/\nbin/\n");
+    for (const name of ["check:contracts", "check:boundaries"]) {
+      const script = `scripts/${name.replace(":", "-")}.mjs`;
+      write(script, `import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\n${recordStep(JSON.stringify(name))}`);
+    }
+    write(
+      "node_modules/typescript/bin/tsc",
+      `const at = process.argv.indexOf("-p");\n` +
+        `const name = "typecheck " + (at === -1 ? "root" : process.argv[at + 1].replace("apps/", ""));\n` +
+        recordStep("name"),
+    );
+    // The selector parses with the real compiler; only its command line is a stub.
+    const typescript = createRequire(import.meta.url).resolve("typescript");
+    write("node_modules/typescript/index.js", `module.exports = require(${JSON.stringify(typescript)});\n`);
+    symlinkSync(realpathSync("node_modules/tsx"), join(dir, "node_modules/tsx"), "junction");
+    write(
+      "tests/step.test.ts",
+      `import { appendFileSync } from "node:fs";\nimport { test } from "node:test";\n` +
+        `test("step", () => {\n  appendFileSync(process.env["STEP_LOG"]!, "tests\\n");\n` +
+        `  if (process.env["FAIL_STEP"] === "tests") throw new Error("failing on purpose");\n});\n`,
+    );
+    // The full fallback runs `pnpm check`.
+    write("bin/pnpm", '#!/bin/sh\necho "pnpm $*" >> "$STEP_LOG"\n[ "$FAIL_STEP" != "pnpm $*" ]\n', 0o755);
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+
+    body((failStep, ...args) => {
+      const log = join(dir, "bin", "steps.log");
+      writeFileSync(log, "");
+      // Inside a test run, `node --test` would skip the files it is given and pass.
+      const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+      const result = spawnSync(process.execPath, ["scripts/check-changed.mjs", "--ci", ...args], {
+        cwd: dir,
+        env: { ...env, PATH: `${join(dir, "bin")}${delimiter}${env["PATH"]}`, STEP_LOG: log, FAIL_STEP: failStep },
+        encoding: "utf8",
+      });
+      return { status: result.status, stdout: result.stdout, ran: readFileSync(log, "utf8").split("\n").filter(Boolean) };
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("--ci runs every step, one after another, and passes when they all do", () => {
+  inGateRepo((gate) => {
+    const run = gate("", "--files", "tests/step.test.ts");
+    assert.equal(run.status, 0, run.stdout);
+    assert.deepEqual(run.ran, gateSteps, run.stdout);
+    assert.match(run.stdout, /^check:changed passed/m);
+  });
+});
+
+test("--ci fails when any one of its steps fails", () => {
+  inGateRepo((gate) => {
+    for (const step of gateSteps) {
+      const run = gate(step, "--files", "tests/step.test.ts");
+      assert.equal(run.status, 1, `${step}\n${run.stdout}`);
+      // Without the compiled contracts nothing after them is worth running.
+      assert.deepEqual(run.ran, step === "check:contracts" ? [step] : gateSteps, `${step}\n${run.stdout}`);
+      const label = step === "tests" ? "tests (1 files)" : step;
+      assert.ok(run.stdout.includes(`check:changed FAILED (${label})`), `${step}\n${run.stdout}`);
+    }
+  });
+});
+
+test("--ci falls back to pnpm check and fails when that fails", () => {
+  inGateRepo((gate) => {
+    const fallbacks = [["--files", "package.json"], ["--files"], ["--base", "refs/remotes/origin/"]];
+    for (const args of fallbacks) {
+      for (const [failStep, status] of [["", 0], ["pnpm check", 1]] as const) {
+        const run = gate(failStep, ...args);
+        assert.equal(run.status, status, `${args.join(" ")}\n${run.stdout}`);
+        assert.deepEqual(run.ran, ["pnpm check"], `${args.join(" ")}\n${run.stdout}`);
+      }
+    }
+  });
+});
+
+// `--ci` lists its steps itself, so a step added to `pnpm check` would run on the push to main and
+// on no selected pull request. This holds the two lists together: the commands of `check`, through
+// the package scripts they call, against the steps a real `--ci` run takes.
+const ciStepFor: Record<string, string> = {
+  "tsc --noEmit": "typecheck root",
+  "pnpm --filter @blink/web typecheck > tsc --noEmit": "typecheck web",
+  "pnpm --filter @blink/video typecheck > tsc --noEmit": "typecheck video",
+  "node scripts/check-contracts.mjs": "check:contracts",
+  "node scripts/check-boundaries.mjs": "check:boundaries",
+  // The unit tests, which the selection replaces.
+  "node --import tsx --test tests/*.test.ts": "tests",
+};
+
+/** The commands a package script ends up running, each with the step of `script` it came from. */
+function commandsOf(script: string): { step: string; command: string }[] {
+  const scriptsOf = (path: string): Record<string, string> =>
+    (JSON.parse(readFileSync(path, "utf8")) as { scripts: Record<string, string> }).scripts;
+  const root = scriptsOf("package.json");
+  const expand = (command: string): string[] => {
+    const own = /^pnpm ([\w:-]+)$/.exec(command)?.[1];
+    if (own !== undefined && root[own] !== undefined) return root[own].split("&&").flatMap((part) => expand(part.trim()));
+    const workspace = /^pnpm --filter @blink\/(web) typecheck$|^pnpm --filter @blink\/(video) typecheck$/.exec(command);
+    if (workspace !== null) {
+      const path = workspace[1] !== undefined ? "apps/web/package.json" : "video/package.json";
+      return scriptsOf(path)["typecheck"]!.split("&&").map((part) => `${command} > ${part.trim()}`);
+    }
+    return [command];
+  };
+  return script.split("&&").flatMap((step) => expand(step.trim()).map((command) => ({ step: step.trim(), command })));
+}
+
+/** Why `--ci` misses a part of the `check` script, one line for each command it does not run. */
+const notRunByCi = (check: string, ran: string[]): string[] =>
+  commandsOf(check)
+    .filter(({ command }) => !ran.includes(ciStepFor[command] ?? ""))
+    .map(
+      ({ step, command }) =>
+        `pnpm check runs "${step}" (${command}), which check:changed --ci does not: a selected pull request ` +
+        "would skip it. Add it to scripts/check-changed.mjs, and name it in ciStepFor in this test.",
+    );
+
+test("--ci runs every step of pnpm check, the unit tests as a selection", () => {
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string> };
+  inGateRepo((gate) => {
+    const { ran } = gate("", "--files", "tests/step.test.ts");
+    assert.deepEqual(notRunByCi(scripts["check"]!, ran), []);
+    // A step that check gains and --ci lacks is named.
+    const missed = notRunByCi(`${scripts["check"]} && pnpm lint`, ran);
+    assert.equal(missed.length, 1);
+    assert.match(missed[0]!, /^pnpm check runs "pnpm lint"/);
+  });
 });

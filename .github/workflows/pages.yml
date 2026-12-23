@@ -9,8 +9,9 @@
 # After a successful deploy of a changed site, the tag job pushes the annotated tag site-YYYY-MM-DD-<7-char sha> (UTC date of
 # the commit), whose message lists the subjects of the commits since the previous tag that touched site inputs. One tag per
 # real site change, none for a failed deploy or for a dispatch that redeploys unchanged content. Each tag also gets a GitHub
-# Release with the same notes (created only when none exists, so a re-run after a failed release step heals). Runs are
-# serialized by the concurrency group, so the previous run's tag exists before the next run looks for its baseline.
+# Release with the same notes (created only when none exists, so a re-run after a failed release step heals). Runs that
+# deploy are serialized by the concurrency group, so the previous run's tag exists before the next run looks for its
+# baseline.
 name: Deploy web to GitHub Pages
 on:
   workflow_run:
@@ -23,8 +24,11 @@ permissions:
   contents: read
   pages: write
   id-token: write
+# A group is taken when a run starts, before the condition of any job, and keeps only one pending run. A run that
+# deploys nothing (CI ended red, or was not a push run) gets a group of its own, so it cannot drop a deploy that waits.
+# The expression repeats the condition of the changes job; tests/ci-workflow.test.ts holds the two together.
 concurrency:
-  group: pages
+  group: ${{ (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) && 'pages' || format('pages-skipped-{0}', github.run_id) }}
   cancel-in-progress: false
 jobs:
   changes:
