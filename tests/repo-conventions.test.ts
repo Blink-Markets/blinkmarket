@@ -5,6 +5,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import {
+  brokenReferences,
+  deadOwnerPatterns,
+  gitIgnored,
+  pathsInProse,
+  type PathKind,
+  type Repo,
+} from "../scripts/check-doc-paths.ts";
 import { judge, type Mode } from "../scripts/check-observe.ts";
 import {
   compareWithAllowlist,
@@ -14,6 +22,7 @@ import {
   type FocusKind,
   type WaitKind,
 } from "../scripts/check-test-hygiene.ts";
+import { checks as reliabilityChecks } from "../scripts/reliability-checks.mjs";
 
 // Conventions that AGENTS.md and CONTRIBUTING.md used to state only in prose. Each test names the
 // rule it enforces, so a failure explains what to change.
@@ -982,4 +991,148 @@ test("tests do not sleep or retry, apart from the listed cases", () => {
       "not for a time, and does not run the operation again until it passes. A case that must, goes in " +
       "allowedWaits with its reason; that list only shrinks.",
   );
+});
+
+// --- Paths named in the repository's text exist -----------------------------------------------
+
+// Observing (docs/VERIFICATION.md): what reads as a path is a judgement, and a branch name, a file
+// of another project or a name written at run time can read as one. Enforce once ten pull requests
+// report no such case. The triggers and CODEOWNERS below are exact, and block.
+const docPathRuleMode: Mode = "observe";
+
+// Not scanned: plans and specs describe files that are still to be written.
+const plannedFileDocs = /^docs\/superpowers\/(plans|specs)\//;
+
+// Files written at run time that documents name by their bare name; .gitignore cannot say where.
+const generatedNames = new Map([
+  ["HANDOFF.md", "a working note in the git-ignored handoff folder"],
+  ["approval.json", "the owner's approval file for a paid model run, written by hand and not committed"],
+  ["markets/live/index.html", "a page of the static web export"],
+  ["phase-invariants.json", "written by the Q13 full run"],
+  ["phase-strategies.json", "written by the Q13 full run"],
+  ["run.json", "converted demo run; only the invented sample is committed"],
+  ["run/summary.json", "written by the agent fleet's run"],
+  ["scripts/q13/llm/approval.json", "the same approval file by its path"],
+  ["state.json", "a reference agent's saved state"],
+]);
+
+// References to files that are gone, or that live elsewhere. These documents record finished work,
+// mostly of the removed v0.1 design; a count only goes down.
+const v01Record = "a record of the v0.1 design, whose files P2 removed";
+const deliveryRecord = "a delivery or progress record that names files later removed or renamed";
+const deadReferences: readonly Allowed<PathKind>[] = [
+  [".superpowers/sdd/2026-10-15-public-alpha-readiness/task-A6-report.md", "missing-path", 1, deliveryRecord],
+  ["CONTRIBUTING.md", "missing-path", 2, "two example branch names, which read like paths"],
+  ["contracts/README.md", "missing-path", 1, "names the v0.1 contract it says was removed"],
+  ["docs/ACCEPTANCE_MATRIX.md", "missing-path", 32, v01Record],
+  ["docs/D1_EVENT_DRIVEN_PROGRESS.md", "missing-path", 9, deliveryRecord],
+  ["docs/FLEET_TESTNET_RUN_DELIVERY.md", "missing-path", 2, "files of the separate fleet repository"],
+  ["docs/M2_APPROVAL_DELIVERY.md", "missing-path", 1, v01Record],
+  ["docs/M2_CHAIN_INDEXER.md", "missing-path", 6, v01Record],
+  ["docs/M2_CREATION_POLLER.md", "missing-path", 1, v01Record],
+  ["docs/M2_FOUNDATION_SEAMS.md", "missing-path", 3, v01Record],
+  ["docs/M2_IDENTITY_DELIVERY.md", "missing-path", 1, v01Record],
+  ["docs/M2_RFQ.md", "missing-path", 21, v01Record],
+  ["docs/M2_SIGNER.md", "missing-path", 26, v01Record],
+  ["docs/M3_EVIDENCE_FETCHER.md", "missing-path", 1, v01Record],
+  ["docs/M3_INTERNAL_TRADER.md", "missing-path", 11, v01Record],
+  ["docs/M3_JOBS_BUDGETS.md", "missing-path", 5, v01Record],
+  ["docs/M3_RESEARCH_WORKERS.md", "missing-path", 12, v01Record],
+  ["docs/M3_RESOLUTION.md", "missing-path", 1, v01Record],
+  ["docs/M4_WEB_SHOWCASE_DELIVERY.md", "missing-path", 16, v01Record],
+  ["docs/M5_ALERTS.md", "missing-path", 1, deliveryRecord],
+  ["docs/M5_CLIENT_SDK.md", "missing-path", 7, v01Record],
+  ["docs/M5_DEMO_SCRIPT.md", "missing-path", 4, v01Record],
+  ["docs/M5_DEPLOYMENT_TOOLING.md", "missing-path", 2, v01Record],
+  ["docs/M5_LOCAL_ALPHA.md", "missing-path", 3, v01Record],
+  ["docs/M5_RESTORE_DRILL.md", "missing-path", 3, v01Record],
+  ["docs/M5_SERVICE_IMAGES.md", "missing-path", 5, v01Record],
+  ["docs/P2_OFFCHAIN_PROGRESS.md", "missing-path", 14, deliveryRecord],
+  ["docs/P2_OFFCHAIN_PROTOCOL.md", "missing-path", 33, "the table of what P2 removed"],
+  ["docs/P3_AGENTS_PROGRESS.md", "missing-path", 8, deliveryRecord],
+  ["docs/Q13_SIMULATION_PROGRESS.md", "missing-path", 1, "`-g4.test.ts` is the end of a range of file names"],
+  ["video/README.md", "missing-path", 1, "a file inside the Remotion package"],
+];
+
+const lineCounts = new Map<string, number>();
+const thisRepo: Repo = {
+  files: trackedFiles,
+  ignored: (paths) => gitIgnored(paths),
+  lines: (path) => {
+    if (!lineCounts.has(path)) lineCounts.set(path, readText(path).split("\n").length);
+    return lineCounts.get(path)!;
+  },
+};
+
+test("a reference to a missing file, or past the end of one, is reported", () => {
+  const repo: Repo = {
+    files: ["apps/a/src/x.ts", "apps/a/src/y.ts", "docs/A.md", "scripts/check-one.mjs"],
+    ignored: (paths) => new Set(paths.filter((path) => path.startsWith("apps/a/out/"))),
+    lines: () => 10,
+  };
+  const found = (body: string, doc = "docs/A.md") =>
+    brokenReferences(doc, body, repo, new Set(["state.json"])).map((hit) => `${hit.kind} ${hit.text}`);
+  assert.deepEqual(found("see `apps/a/src/gone.ts`"), ["missing-path apps/a/src/gone.ts"]);
+  assert.deepEqual(found("see `gone.ts` and `apps/a/src/{x,z}.ts`"), ["missing-path gone.ts", "missing-path apps/a/src/{x,z}.ts"]);
+  assert.deepEqual(found("`scripts/gone-*`"), ["missing-path scripts/gone-*"]);
+  assert.deepEqual(found("[x](../apps/a/gone.md) and [y](B.md#part)"), ["missing-path ../apps/a/gone.md", "missing-path B.md#part"]);
+  assert.deepEqual(found("`apps/a/src/x.ts:11`, `x.ts:3-12`"), [
+    "line-out-of-range apps/a/src/x.ts:11",
+    "line-out-of-range x.ts:3-12",
+  ]);
+  assert.deepEqual(
+    found(
+      "`apps/a/src/x.ts`, `apps/a/`, `x.ts:10`, `src/y.ts`, `apps/a/src/{x,y}.ts`, `scripts/check-*`, " +
+        "`apps/a/out/app.js`, `state.json`, `/v1/markets`, `@blink/client`, `<name>.json`, `.ts`, `a/b`, " +
+        "`pnpm test`, [s](https://example.com/a.md), [h](#part), [ok](A.md)\n```\n`apps/gone.ts`\n```",
+    ),
+    [],
+  );
+});
+
+test("paths in prose and CODEOWNERS patterns that match nothing are reported", () => {
+  const repo: Repo = { files: ["tests/a.test.ts", "scripts/check-one.mjs"], ignored: () => new Set(), lines: () => 1 };
+  assert.deepEqual(pathsInProse("Evidence: tests/a.test.ts and tests/gone.test.ts (pnpm test).", repo), [
+    "tests/a.test.ts",
+    "tests/gone.test.ts",
+  ]);
+  const owners = "# c\n/scripts/check-*  @o\n/tests/  @o\n/tests/a.test.ts @o\n/gone/  @o\n/scripts/no-*  @o\n";
+  assert.deepEqual(deadOwnerPatterns(owners, repo.files), ["/gone/", "/scripts/no-*"]);
+});
+
+test("the paths that Markdown names exist, apart from the recorded dead references", () => {
+  const markdown = trackedFiles.filter((path) => path.endsWith(".md") && !plannedFileDocs.test(path));
+  assert.ok(markdown.length > 50, `markdown files scanned: ${markdown.length}`);
+  const generated = new Set(generatedNames.keys());
+  const found = new Map(markdown.map((path) => [path, brokenReferences(path, readText(path), thisRepo, generated)]));
+  const { unlisted, stale } = compareWithAllowlist(found, deadReferences);
+  const unused = [...generatedNames.keys()].filter((name) => !markdown.some((path) => readText(path).includes("`" + name + "`")));
+  judge(
+    docPathRuleMode,
+    "documentation-paths",
+    [...unlisted, ...stale, ...unused.map((name) => `generatedNames: no document names ${name}: remove it`)],
+    "A path named in a document must exist, and a line number must be inside the file. Fix the " +
+      "reference; a name written at run time goes in generatedNames.",
+  );
+});
+
+// A trigger that guards a place where no file is tracked yet.
+const emptyTriggers = new Set(["check-still-fails ^\\.claude\\/(?!skills\\/)"]);
+
+test("the reliability checks and CODEOWNERS name files that exist", () => {
+  const dead: string[] = [];
+  for (const check of reliabilityChecks) {
+    for (const pattern of check.paths) {
+      const key = `${check.id} ${pattern.source}`;
+      const matched = trackedFiles.some((path) => pattern.test(path));
+      if (matched === emptyTriggers.has(key)) dead.push(`${key}: ${matched ? "now matches: remove the exception" : "matches no file"}`);
+    }
+    for (const text of [check.title, check.check, ...check.sources.map((source) => source.note)]) {
+      for (const path of pathsInProse(text, thisRepo)) {
+        if (!trackedFiles.includes(path)) dead.push(`${check.id} names ${path}`);
+      }
+    }
+  }
+  assert.deepEqual(dead, [], "scripts/reliability-checks.mjs points at files that do not exist");
+  assert.deepEqual(deadOwnerPatterns(readText(".github/CODEOWNERS"), trackedFiles), [], "CODEOWNERS patterns match no file");
 });
