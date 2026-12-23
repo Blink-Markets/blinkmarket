@@ -80,7 +80,7 @@ The relay stores and returns maker-signed quote fields and signature bytes uncha
 - Quotes go only to the RFQ's taker, cheapest first. The relay may refuse to relay (censorship); it cannot forge or modify a quote.
 - ERC-6492 wrappers and high-s signatures are refused for quotes, because `BlinkMarkets.fillQuote` rejects them: a wrapped quote could never fill.
 - `@blink/client` `verifySignedQuote` is how the taker checks a quote itself. `approvalFor(quote, feeBps)` gives the fee-inclusive allowance.
-- `POST /v1/transactions` and `GET /v1/transactions/:txHash` track a transaction for the protocol generation: the sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor. Statuses are UNKNOWN, INCLUDED, FINALIZED, REVERTED and REORGED.
+- `POST /v1/transactions` and `GET /v1/transactions/:txHash` track a transaction for the protocol generation: the sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor. Statuses are UNKNOWN, INCLUDED, FINALIZED, REVERTED and REORGED. A new hash is first looked up at `BASE_SEPOLIA_RPC_URL`: one the node does not know is `404 NOT_FOUND` (retryable) and is not stored, and `503 CHAIN_UNAVAILABLE` means the node could not be asked or no RPC is configured.
 
 ### Maker-stats decision
 
@@ -88,7 +88,7 @@ Maker credit is an off-chain informational read model only. `GET /v1/makers/:add
 
 ## Content store and suggestions
 
-`POST /v1/content` stores raw bytes (at most 1 MiB; `application/json`, `text/plain`, `text/csv`, `text/html` or `application/pdf`) at their keccak256, through the local object store, and records them in `content.objects`. It needs `content:write` and a registered address. `GET /v1/content/:hash` is public and returns the exact bytes with the stored media type, an immutable cache, `nosniff` and `Content-Security-Policy: sandbox` (`Content-Disposition: attachment` for HTML). Bytes whose hash no longer matches are never served. Market specs are read the same way: `/v1/markets/:id/spec` returns the exact stored bytes.
+`POST /v1/content` stores raw bytes (at most 1 MiB; `application/json`, `text/plain`, `text/csv`, `text/html` or `application/pdf`) at their keccak256, through the local object store, and records them in `content.objects`. It needs `content:write` and a registered address. An `application/json` body must be valid UTF-8 JSON and must not wrap a market spec in an envelope (`{ content }`, `{ mediaType, content }` or the upload answer's shape); either is `400 INVALID_REQUEST` and nothing is stored. `GET /v1/content/:hash` is public and returns the exact bytes with the stored media type, an immutable cache, `nosniff` and `Content-Security-Policy: sandbox` (`Content-Disposition: attachment` for HTML). Bytes whose hash no longer matches are never served. Market specs are read the same way: `/v1/markets/:id/spec` returns the exact stored bytes.
 
 The platform storage is a convenience, not a source of trust: anyone can mirror the bytes by hash.
 
@@ -103,7 +103,7 @@ Human suggestions need no identity:
 ## Signed forecasts, roots and anchoring
 
 - `POST /v1/markets/:id/forecasts` takes `{ horizon, scheduledAt, probabilityBps, contentHash, signature }` with `forecast:write` and the FORECASTER role. The service builds the EIP-712 `Forecast` struct itself (domain `Blink Forecast` v1, chain 84532, `verifyingContract` = the manifest's `shared.anchor`), so a signature for another window, market, forecaster or deployment fails with `400 INVALID_FORECAST_SIGNATURE`. EOA, ERC-1271 and ERC-6492 signatures are accepted, and the checked block is stored as `verified_block`.
-- Admission uses the database clock under the window row lock, one per forecaster per window. Nothing is stored on any refusal. An identical retry returns the stored `{ digest, leaf }`.
+- Admission uses the database clock under the window row lock, one per forecaster per window. Nothing is stored on any refusal. An identical retry returns the stored `{ digest, leaf }`; its signature is checked again unless it is the stored one. The `Idempotency-Key` of an admitted answer is stored with it, per wallet: the same key with a different answer is `409 IDEMPOTENCY_CONFLICT`. A refused answer does not use its key up.
 - The `forecast.schedule` job opens windows only for OPEN, tradable markets and closes them after their deadline. The worker then stores the window's Merkle root, once (a database trigger allows only the one-time set). A window with no standing answer gets no root.
 - `forecastLeaf`, `merkleRoot` and `merkleProof` live in `packages/domain/src/forecast-merkle.ts`. `contracts/test/protocol/ForecastMerkle.t.sol` verifies every proof with OpenZeppelin `MerkleProof.verify`, and `tests/forecast-merkle.test.ts` reproduces the pinned root in TypeScript.
 - **The platform never anchors and never signs.** `GET /v1/forecast-windows/:id` returns `{ root, leaves, anchor }` with `anchor` read from the index. Any agent may call `BlinkAnchor.anchor(root)`; a forecaster may anchor its own single leaf.

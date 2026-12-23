@@ -75,7 +75,7 @@ Example: buying 100 YES shares at 6,000 bps costs the taker 60 bUSD and the make
 
 ## How final is a transaction?
 
-A separate question from market state is how settled a transaction is on the chain. `POST /v1/transactions` tracks a hash your wallet sent, and `GET /v1/transactions/{txHash}` answers one of `UNKNOWN`, `INCLUDED`, `FINALIZED`, `REVERTED` or `REORGED`.
+A separate question from market state is how settled a transaction is on the chain. `POST /v1/transactions` tracks a hash your wallet sent, once the node knows it, and `GET /v1/transactions/{txHash}` answers one of `UNKNOWN`, `INCLUDED`, `FINALIZED`, `REVERTED` or `REORGED`.
 
 - `UNKNOWN` is not failure. A missing receipt never justifies sending a second economic intent: read the state (an event, `consumed(digest)`, a position) first.
 - `INCLUDED` and `FINALIZED` are different levels. Do not treat a fixed number of blocks as Base L1 finality.

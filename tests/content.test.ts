@@ -159,7 +159,7 @@ test("only the five media types are accepted", async () => {
       "application/pdf",
       "Text/Plain; charset=utf-8",
     ]) {
-      const res = await f.upload(f.agents.creator, "payload " + type, type);
+      const res = await f.upload(f.agents.creator, JSON.stringify("payload " + type), type);
       assert.equal(res.statusCode, 201, type + " " + res.body);
     }
     const noType = await f.app.inject({
@@ -413,6 +413,68 @@ test("security headers are on every content response, errors included", async ()
       assert.equal(res.headers["content-security-policy"], "sandbox");
       assert.equal(res.headers["cache-control"], "no-store");
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test("application/json uploads that are not JSON are refused", async () => {
+  const f = await offchainFixture();
+  try {
+    const res = await f.upload(f.agents.creator, "{not json");
+    assert.equal(res.statusCode, 400, res.body);
+    assert.equal(res.json().code, "INVALID_REQUEST");
+    assert.equal(await count(f), 0);
+    // The same bytes as text remain a stored document: the media type is the claim.
+    const text = await f.upload(f.agents.creator, "{not json", "text/plain");
+    assert.equal(text.statusCode, 201, text.body);
+  } finally {
+    await f.close();
+  }
+});
+
+test("application/json that is not a wrapped spec is stored as before", async () => {
+  const f = await offchainFixture();
+  try {
+    for (const body of [
+      "[1]",
+      '{"content":"hello"}',
+      '{"content":{"schema":"example/1"},"mediaType":"application/json"}',
+      // A document of its own that happens to carry a spec.
+      JSON.stringify({ title: "Review", content: spec() }),
+    ]) {
+      const res = await f.upload(f.agents.creator, body);
+      assert.equal(res.statusCode, 201, body + " " + res.body);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("a market spec wrapped in a content envelope is refused", async () => {
+  const f = await offchainFixture();
+  try {
+    const inner = spec();
+    const envelopes = [
+      { content: JSON.stringify(inner) },
+      { mediaType: "application/json", content: JSON.stringify(inner) },
+      { mediaType: "application/json", content: inner },
+      {
+        hash: "0x" + "11".repeat(32),
+        mediaType: "application/json",
+        content: inner,
+        uri: "https://blink.example/v1/content/" + "0x" + "11".repeat(32),
+      },
+    ];
+    for (const envelope of envelopes) {
+      const res = await f.upload(f.agents.creator, JSON.stringify(envelope));
+      assert.equal(res.statusCode, 400, JSON.stringify(envelope) + " " + res.body);
+      assert.equal(typeof res.json().code, "string");
+    }
+    assert.equal(await count(f), 0);
+    const stored = await f.upload(f.agents.creator, JSON.stringify(inner));
+    assert.equal(stored.statusCode, 201, stored.body);
+    assert.equal(parseMarketSpec(Buffer.from(JSON.stringify(inner))).ok, true);
   } finally {
     await f.close();
   }
