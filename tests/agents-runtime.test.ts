@@ -703,6 +703,21 @@ test("BLINK_LOG_CONFIRMATIONS is unset by default and must be a plain integer fr
   }
 });
 
+test("BLINK_TRADE_EDGE_BPS and BLINK_TRADE_GAIN_BPS are unset by default and must be plain integers in their ranges", async () => {
+  const node = await stubNode(84532);
+  try {
+    const base = environment(node.url);
+    const unset = await loadAgentEnv({ ...base, BLINK_TRADE_EDGE_BPS: "", BLINK_TRADE_GAIN_BPS: " " });
+    assert.deepEqual([unset.tradeEdgeBps, unset.tradeGainBps], [undefined, undefined]);
+    const set = await loadAgentEnv({ ...base, BLINK_TRADE_EDGE_BPS: "9999", BLINK_TRADE_GAIN_BPS: "1000000" });
+    assert.deepEqual([set.tradeEdgeBps, set.tradeGainBps], [9999, 1_000_000]);
+    for (const [name, values] of [["BLINK_TRADE_EDGE_BPS", ["0", "-1", "1.5", "10000", "abc"]], ["BLINK_TRADE_GAIN_BPS", ["0", "2e3", "1000001"]]] as const)
+      for (const value of values) await assert.rejects(loadAgentEnv({ ...base, [name]: value }), new Error(`INVALID_ENV:${name}`), value);
+  } finally {
+    await node.close();
+  }
+});
+
 test("BLINK_SOURCE_FETCHER is fixture by default, accepts fixture and https, and stops on any other value", async () => {
   const node = await stubNode(84532);
   try {

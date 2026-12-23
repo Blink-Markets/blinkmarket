@@ -25,6 +25,7 @@ function traderOn(items: ReturnType<typeof open>[]) {
     log,
     account: { address: "0x" + "aa".repeat(20) },
     deployment: {
+      contracts: {},
       generation: { markets: "0x" + "bb".repeat(20), registry: "0x" + "cc".repeat(20) },
       shared: { busd: "0x" + "dd".repeat(20), faucet: "0x" + "ee".repeat(20) },
       params: { feeBps: "100", minRoleStake: "1000000", registrationFee: "1000000", maxFillShares: 100 },
