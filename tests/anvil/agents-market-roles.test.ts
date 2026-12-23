@@ -531,7 +531,8 @@ test("maker quotes only where its model has a view, and trader fills the better 
       );
     assert.deepEqual((await trader.ctx.client.listQuotes(unwanted.rfqId)).items, []);
     for (const agent of [makerA, makerB])
-      assert.deepEqual(eventsOf(agent, "quote_posted").map((l) => l.marketId), [ids.gm]);
+      // The trader now asks for bids on what it bought; a maker can answer that too, in the same market.
+      assert.deepEqual(eventsOf(agent, "quote_posted").filter((l) => l.action !== "SELL").map((l) => l.marketId), [ids.gm]);
     for (const who of [accounts.maker, accounts.challenger]) assert.equal(await depositsOf(who.address), 1);
     assert.equal(eventsOf(makerB, "deposit_attempt_dropped").length, 1);
   } finally {

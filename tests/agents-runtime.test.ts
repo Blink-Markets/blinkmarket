@@ -571,6 +571,28 @@ test("fixture model answers only from its own beliefs", async () => {
   });
 });
 
+test("a belief can change a while after the agent first looked at the market", async () => {
+  await withTemp(async (dir) => {
+    const raw = worldJson() as unknown as { agents: Record<string, { beliefs: Record<string, object> }> };
+    const withChanges = (changes: unknown) => {
+      const copy = structuredClone(raw);
+      copy.agents["alice"]!.beliefs["gas"] = { probabilityBps: 7000, changes };
+      return parseWorld(copy, dir);
+    };
+    let now = 5_000_000;
+    const alice = fixtureModel(withChanges([{ afterSeconds: 40, probabilityBps: 9000 }, { afterSeconds: 90, probabilityBps: 6000 }]), "alice", () => now);
+    const gas = view(withChanges([]), "gas");
+    const seen: (number | null)[] = [];
+    for (const seconds of [0, 39, 40, 89, 90]) {
+      now = 5_000_000 + seconds * 1000;
+      seen.push(await alice.probabilityBps(gas));
+    }
+    assert.deepEqual(seen, [7000, 7000, 9000, 9000, 6000]);
+    for (const bad of [{}, [{ afterSeconds: 0, probabilityBps: 1 }], [{ afterSeconds: 5 }], [{ afterSeconds: 9, probabilityBps: 1 }, { afterSeconds: 9, probabilityBps: 2 }]])
+      assert.throws(() => withChanges(bad), /WORLD_INVALID/);
+  });
+});
+
 test("the fixture model's new methods answer from the agent's own beliefs only", async () => {
   await withTemp(async (dir) => {
     await writeFile(join(dir, "results.txt"), "GAAP gross margin was 61.25% in the quarter.");

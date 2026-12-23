@@ -39,10 +39,10 @@ import type { PendingFill } from "../lib/state.ts";
 const DEFAULT_EDGE_BPS = 500;
 /** The gain on its cost that the trader takes once the edge is gone. */
 const DEFAULT_GAIN_BPS = 2000;
-/** How long the trader waits before it asks again for bids on a position it kept, in chain time. */
-const EXIT_CHECK_SECONDS = 60n;
+/** How long the trader waits before it asks again for bids on a position it kept, or for a price in a market without an edge, in chain time. */
+const PRICE_CHECK_SECONDS = 60n;
 const MAX_RFQ_ATTEMPTS = 3;
-/** Market ids this trader has filled, redeemed, and passed on for lack of an edge (`state.acted`). */
+/** Market ids this trader has filled, redeemed, and (p2-alpha-1 only) passed on for lack of an edge (`state.acted`). */
 const FILLED = "trader.filled";
 const REDEEMED = "trader.redeemed";
 const PASSED = "trader.passed";
@@ -365,6 +365,8 @@ export async function redeemFinal(ctx: AgentContext, filled = actedOn(ctx, FILLE
   }
 }
 
+/** When this process last asked for a price to enter a market, by market id. */
+const askedForPrice = new WeakMap<AgentContext, Map<string, bigint>>();
 /** When this process last asked for bids on a position, by market id. */
 const askedForBids = new WeakMap<AgentContext, Map<string, bigint>>();
 
@@ -381,7 +383,7 @@ async function sellOne(ctx: AgentContext, s: Settings): Promise<boolean> {
   const done = [...actedOn(ctx, EXITED), ...actedOn(ctx, REDEEMED)];
   for (const marketId of actedOn(ctx, FILLED).filter((id) => !done.includes(id))) {
     const now = await chainSeconds(ctx);
-    if (now - (asked.get(marketId) ?? 0n) < EXIT_CHECK_SECONDS) continue;
+    if (now - (asked.get(marketId) ?? 0n) < PRICE_CHECK_SECONDS) continue;
     const { market, spec } = await client.getMarket({ marketId });
     if (market.state !== "OPEN" || BigInt(market.closeAt) <= now || !spec.ok) continue;
     const view = await viewOf(ctx, marketId, market.specHash, spec.spec);
@@ -392,15 +394,16 @@ async function sellOne(ctx: AgentContext, s: Settings): Promise<boolean> {
     if (position.held === 0n) continue;
     const quantity = position.held.toString();
     const worthBps = side === "YES" ? view : 10_000 - view;
-    asked.set(marketId, now);
     let rfq: Awaited<ReturnType<typeof client.createRfq>>;
     try {
       rfq = await client.createRfq({ marketId, side, quantity, action: "SELL" });
     } catch (error) {
-      // The purchase may not be indexed yet: asked again later.
+      // The purchase may not be indexed yet: asked again on the next tick.
       if (error instanceof BlinkApiError && error.body.details?.["reason"] === "NOT_ENOUGH_SHARES") continue;
       throw error;
     }
+    // Only a request that was posted starts the wait.
+    asked.set(marketId, now);
     ctx.log("rfq_posted", { rfqId: rfq.rfqId, action: "SELL" });
     const best = async () => {
       const blockTime = await chainSeconds(ctx);
@@ -463,6 +466,8 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
   const held = actedOn(ctx, FILLED).filter((id) => !exited.includes(id));
   const now = Number(await chainSeconds(ctx));
   const passed = actedOn(ctx, PASSED);
+  const recent = askedForPrice.get(ctx) ?? new Map<string, bigint>();
+  askedForPrice.set(ctx, recent);
   const full = actedOn(ctx, FULL);
   const page = await client.listMarkets({ state: "OPEN", limit: 100 });
   // The first open market that is not done with, whose spec can be read and that the model has a
@@ -471,18 +476,21 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
   // `CapExceeded`. The
   // listing's `mintedPairs` can lag the chain, so a market it shows with room is confirmed on chain.
   let chosen: { marketId: string; probabilityBps: number } | undefined;
-  for (const { market: m, spec } of page.items) {
+  // The one asked for longest ago comes first, so markets without an edge do not keep the others waiting.
+  const last = (item: (typeof page.items)[number]) => Number(recent.get(item.market.marketId) ?? 0n);
+  for (const { market: m, spec } of [...page.items].sort((a, b) => last(a) - last(b))) {
     if (
       m.closeAt <= now ||
       held.includes(m.marketId) ||
       passed.includes(m.marketId) ||
-      full.includes(m.marketId)
+      full.includes(m.marketId) ||
+      BigInt(now) - (recent.get(m.marketId) ?? 0n) < PRICE_CHECK_SECONDS
     )
       continue;
     if (!spec.ok) continue;
     if (BigInt(m.mintedPairs) + BigInt(s.quantity) > BigInt(m.maxPairs)) continue;
     const probabilityBps = await viewOf(ctx, m.marketId, m.specHash, spec.spec);
-    if (probabilityBps === null || passed.includes(passedAt(ctx, m.marketId, probabilityBps))) continue;
+    if (probabilityBps === null) continue;
     if (await lacksRoom(ctx, m.marketId, s.quantity)) {
       await markFull(ctx, m.marketId, s.quantity);
       continue;
@@ -516,6 +524,8 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
       if (isRefusal(error, "ROLE_REQUIRED")) return;
       throw error;
     }
+    // A price can come back: later contracts let the trader enter again, so there it looks again after a while.
+    if (canSell(ctx)) recent.set(marketId, await chainSeconds(ctx));
     ctx.log("rfq_posted", { rfqId: rfq.rfqId });
     const verifyAll = async (minValiditySeconds?: bigint) => {
       const blockTime = await chainSeconds(ctx);
@@ -558,8 +568,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     await sleep(s.waits.grace);
     best = (await verifyAll())[0] ?? best;
     if (worthBps - Number(best.quote.priceBps) < edgeOf(ctx)) {
-      // ponytail: looked at again only when the view changes, not when the price does; add a time limit if that matters.
-      passed.push(passedAt(ctx, marketId, view));
+      if (!canSell(ctx)) passed.push(marketId);
       await ctx.state.save();
       ctx.log("no_edge", { marketId, priceBps: best.quote.priceBps, worthBps });
       return;
@@ -588,9 +597,6 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     if (fill.landed) return;
   }
 }
-
-/** What the trader remembers of a market without an edge. Later contracts let it enter again, so there it holds for one view. */
-const passedAt = (ctx: AgentContext, marketId: string, viewBps: number) => (canSell(ctx) ? `${marketId}@${viewBps}` : marketId);
 
 /** A trader with its own waits and sides, for tests; `trader` below is the default one. */
 export function createTrader(options: TraderOptions = {}): RoleTick {

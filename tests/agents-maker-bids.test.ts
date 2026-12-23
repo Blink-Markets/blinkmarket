@@ -33,6 +33,8 @@ test("the maker bids its probability less three points when it loses nothing on 
 test("a shortfall lowers the bid by five percent of it", () => {
   // The maker opened at 0.30 and 0.50, so its NO cost 0.60 a share: 0.10 a share is lost on INVALID.
   assert.deepEqual(bid({ own: 6000, seller: 3000, worthBps: 7300 }), { priceBps: 6950, minCost: units(3000) });
+  // A part of a basis point counts against the seller: 5 percent of 0.0501 is 25.05 basis points.
+  assert.deepEqual(bid({ own: 1000, seller: 3000, worthBps: 3801 }), { priceBps: 3475, minCost: units(3000) });
   // The price over the cost that moves is the smaller part here: 0.05 a share, a quarter of a point, rounded against the seller.
   assert.deepEqual(bid({ own: 1000, seller: 3000, worthBps: 3800 }), { priceBps: 3475, minCost: units(3000) });
 });
