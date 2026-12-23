@@ -13,6 +13,7 @@ import {
   type PathKind,
   type Repo,
 } from "../scripts/check-doc-paths.ts";
+import { chineseLines, hanPattern } from "../scripts/check-english.ts";
 import { judge, type Mode } from "../scripts/check-observe.ts";
 import {
   compareWithAllowlist,
@@ -46,46 +47,6 @@ const legacyChineseMarkdown = [
   "docs/superpowers/specs/2026-11-17-long-horizon-review/prediction-markets-and-agent-commerce.md",
   "docs/superpowers/specs/2026-11-17-long-horizon-review/reopened-decisions-proposals.md",
 ];
-
-const hanPattern = /\p{Script=Han}/u;
-
-// Text that may stay in Chinese inside an English document: a link to a zh-TW companion, inline
-// code, and quoted words (quoted user words, literal product copy).
-function withoutAllowedChinese(line: string): string {
-  return line
-    .replace(/\[[^\]]*\]\([^)]*\.zh-TW\.md[^)]*\)/g, "")
-    .replace(/(`+)[^`]*\1/g, "")
-    .replace(/"[^"]*"/g, "")
-    .replace(/\u201c[^\u201d]*\u201d/g, "")
-    .replace(/\u300c[^\u300d]*\u300d/g, "")
-    .replace(/(?<![\p{L}\p{N}])'[^']*'(?![\p{L}\p{N}])/gu, "");
-}
-
-function chineseLines(text: string): { line: number; text: string }[] {
-  const found: { line: number; text: string }[] = [];
-  let fence: { char: string; length: number } | undefined;
-  text.split("\n").forEach((raw, index) => {
-    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(raw);
-    if (marker !== null) {
-      const run = marker[1]!;
-      if (fence === undefined) {
-        fence = { char: run[0]!, length: run.length };
-        return;
-      }
-      // A closing fence uses the same character, is at least as long as the opening one and
-      // carries no text after it; any other fence-looking line is content of the open block.
-      if (run[0] === fence.char && run.length >= fence.length && marker[2]!.trim() === "") {
-        fence = undefined;
-      }
-      return;
-    }
-    if (fence !== undefined || /^\s*>/.test(raw)) return;
-    if (hanPattern.test(withoutAllowedChinese(raw))) {
-      found.push({ line: index + 1, text: raw.trim().slice(0, 80) });
-    }
-  });
-  return found;
-}
 
 test("internal markdown is English; Chinese appears only in quotes, code, blockquotes and zh-TW links", () => {
   const markdown = trackedFiles.filter(
@@ -1135,4 +1096,16 @@ test("the reliability checks and CODEOWNERS name files that exist", () => {
   }
   assert.deepEqual(dead, [], "scripts/reliability-checks.mjs points at files that do not exist");
   assert.deepEqual(deadOwnerPatterns(readText(".github/CODEOWNERS"), trackedFiles), [], "CODEOWNERS patterns match no file");
+});
+
+// --- The pull request template ----------------------------------------------------------------
+
+// Here and not beside the script's other tests: a template-only pull request runs only this file.
+test("the pull request template still has the sections its description check reads", () => {
+  const template = readText(".github/pull_request_template.md");
+  for (const heading of ["Verification", "Review"]) {
+    assert.match(template, new RegExp(`^## ${heading}$`, "m"), `scripts/check-pr-description.ts reads "${heading}"`);
+  }
+  assert.match(template, /^\| Command \| Result \|$/m, "the verification table");
+  assert.match(template, /^Not run, and why:$/m, "the line that asks for what did not run");
 });
