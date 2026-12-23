@@ -18,6 +18,7 @@ import {
   ApiError,
   CONTENT_MAX_BYTES,
   CONTENT_MEDIA_TYPES,
+  FORECAST_BODY_MAX_BYTES,
   IdempotencyHeaders,
   NO_CONTENT_HASH,
   type HttpContract,
@@ -636,7 +637,7 @@ const knownOr =
         )
       : encodedParam(name);
 
-/** The statuses answered, and the error codes of the refusals. */
+/** The statuses answered (alone and with the request's route), and the error codes of the refusals. */
 type Seen = Set<number | string>;
 
 /**
@@ -656,6 +657,7 @@ async function answersCleanly(
       const before = await snapshot();
       const res = await send(app, request);
       seen.add(res.statusCode);
+      seen.add(`${res.statusCode} ${request.route}`);
       const detail = described(request, res.statusCode, res.body);
       if (res.statusCode >= 200 && res.statusCode < 300) {
         assert.equal(res.statusCode, contract.status, detail);
@@ -869,6 +871,19 @@ test("the forecast service answers cleanly and writes nothing when it refuses", 
       },
     );
     const { a, b, c, wallet, outsider, readOnly } = f.agents;
+    // Answers for a window of their own, which no other request can answer first: under a
+    // recurring key an agent's first answer is admitted and its other one is a conflict.
+    const own = await f.addWindow(900);
+    const recurring: { agent: typeof a; body: Record<string, unknown> }[] = [];
+    for (const [agent, signer] of [
+      [a, FORECASTERS.a],
+      [c, FORECASTERS.c],
+    ] as const)
+      for (const probabilityBps of [6000, 6100]) {
+        const message = f.message(signer, own, { probabilityBps });
+        const body = f.body(message, await f.sign(signer, message));
+        recurring.push({ agent, body });
+      }
     const authorization = credentials([a, b, c, wallet, outsider, readOnly]);
     const snapshot = async () => ({
       ...(await f.stored()),
@@ -895,6 +910,18 @@ test("the forecast service answers cleanly and writes nothing when it refuses", 
               : { id: [open.id, closed.id] },
       );
     const seen = new Set<number | string>();
+    // A signed answer that only its size refuses: JSON may end in spaces.
+    const overLimit: Generated = {
+      route: "POST /v1/markets/:id/forecasts, one byte over the limit",
+      method: "POST",
+      url: "/v1/markets/1/forecasts",
+      headers: {
+        authorization: "Bearer " + a.apiKey,
+        "content-type": "application/json",
+        "idempotency-key": "over-limit-key",
+      },
+      payload: JSON.stringify(signed[0]).padEnd(FORECAST_BODY_MAX_BYTES + 1),
+    };
     const contracts = contractsOf([
       "/v1/markets/:id/forecast-windows",
       "/v1/markets/:id/forecasts",
@@ -925,32 +952,26 @@ test("the forecast service answers cleanly and writes nothing when it refuses", 
             }
           : {}),
       });
-      // Part of the time an agent that may answer sends one of its signed answers under a key that
-      // recurs: the first is admitted, its other answer under that key is a conflict.
+      // Part of the time an agent that may answer sends one of its recurring answers under the one
+      // key, and part of the time an answer is over the route's body limit.
       if (submit)
         arbitrary = fc.oneof(
           { weight: 6, arbitrary },
           {
             weight: 1,
-            arbitrary: fc
-              .constantFrom(
-                { agent: a, body: signed[0] },
-                { agent: a, body: signed[1] },
-                { agent: c, body: signed[4] },
-                { agent: c, body: signed[5] },
-              )
-              .map(({ agent, body }) => ({
-                route: "POST /v1/markets/:id/forecasts",
-                method: "POST" as const,
-                url: "/v1/markets/1/forecasts",
-                headers: {
-                  authorization: "Bearer " + agent.apiKey,
-                  "content-type": "application/json",
-                  "idempotency-key": "recurring-key",
-                },
-                payload: JSON.stringify(body),
-              })),
+            arbitrary: fc.constantFrom(...recurring).map(({ agent, body }) => ({
+              route: "POST /v1/markets/:id/forecasts",
+              method: "POST" as const,
+              url: "/v1/markets/1/forecasts",
+              headers: {
+                authorization: "Bearer " + agent.apiKey,
+                "content-type": "application/json",
+                "idempotency-key": "recurring-key",
+              },
+              payload: JSON.stringify(body),
+            })),
           },
+          { weight: 1, arbitrary: fc.constant(overLimit) },
         );
       // The list needs a windowId, which a generated query rarely names.
       if (contract.method === "GET" && contract.path.endsWith("/forecasts"))
@@ -973,7 +994,7 @@ test("the forecast service answers cleanly and writes nothing when it refuses", 
       );
     }
     assertSeen(seen, [200, 201, 400, 401, 403, 404, 409, 413, 415]);
-    assertSeen(seen, ["IDEMPOTENCY_CONFLICT"]);
+    assertSeen(seen, [`413 ${overLimit.route}`, "IDEMPOTENCY_CONFLICT"]);
   } finally {
     await f.close();
   }
