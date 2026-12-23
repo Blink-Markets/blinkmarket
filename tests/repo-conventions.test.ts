@@ -5,7 +5,15 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { compareWithAllowlist, findFocusAndSkips, type Allowed, type FocusKind } from "../scripts/check-test-hygiene.ts";
+import { judge, type Mode } from "../scripts/check-observe.ts";
+import {
+  compareWithAllowlist,
+  findFocusAndSkips,
+  findWaitsAndRetries,
+  type Allowed,
+  type FocusKind,
+  type WaitKind,
+} from "../scripts/check-test-hygiene.ts";
 
 // Conventions that AGENTS.md and CONTRIBUTING.md used to state only in prose. Each test names the
 // rule it enforces, so a failure explains what to change.
@@ -847,4 +855,131 @@ test("an allowlist entry covers its count and no more, and a stale one is report
   assert.match(compareWithAllowlist(found, [["a.test.ts", "skip", 1, "r"]]).unlisted.join(), /2 found, 1 allowed/);
   assert.match(compareWithAllowlist(found, [["a.test.ts", "skip", 3, "r"]]).stale.join(), /says 3, the file has 2/);
   assert.match(compareWithAllowlist(found, []).unlisted.join(), /a\.test\.ts:1: x/);
+});
+
+// --- Checks stay honest: no sleep and no retry ------------------------------------------------
+
+// Observing (docs/VERIFICATION.md): the finder judges by shape (what a timer's callback does, what
+// a loop's condition and exits read), and a new legitimate shape would otherwise block correct
+// work. Enforce once its reports over ten pull requests show no such case.
+const waitRuleMode: Mode = "observe";
+
+const apiBackoff = "waits as long as the API's Retry-After asks, a bounded number of times, as the agent loop does";
+const nothingHappens = "a window in which nothing must happen: no event marks its end";
+const allowedWaits: readonly Allowed<WaitKind>[] = [
+  ["tests/agents-runtime.test.ts", "fixed-wait", 1, "a fake role that is slow on purpose, to stop the agent during its tick"],
+  ["tests/agents-watch.test.ts", "fixed-wait", 3, "fake sources that answer slowly or in a set order"],
+  ["tests/alerts.test.ts", "fixed-wait", 2, "orders two queued jobs by time, and " + nothingHappens],
+  ["tests/alpha-lifecycle.test.ts", "fixed-wait", 3, "lets late callbacks and a hanging request run; after a stop, " + nothingHappens],
+  ["tests/anvil/agents-market-roles.test.ts", "retry-loop", 1, apiBackoff],
+  ["tests/anvil/agents-market-roles.test.ts", "fixed-wait", 1, "long enough for a paused heartbeat to have mined: " + nothingHappens],
+  ["tests/anvil/agents-resolution-roles.test.ts", "retry-loop", 3, apiBackoff + "; the index wait; a timestamp a heartbeat block can overtake"],
+  ["tests/anvil/agents-resolution-roles.test.ts", "fixed-wait", 1, "ticks spread over time that must send nothing"],
+  ["tests/anvil/agents-session.test.ts", "fixed-wait", 2, "aligns with a wall-clock second and delays a submission, to force a gas checkpoint"],
+  ["tests/anvil/client-agent-restart.test.ts", "fixed-wait", 1, nothingHappens],
+  ["tests/anvil/client-agent-uncertain-fill.test.ts", "fixed-wait", 1, nothingHappens],
+  ["tests/browser/home.spec.ts", "fixed-wait", 1, nothingHappens],
+  ["tests/browser/live-market.spec.ts", "fixed-wait", 1, nothingHappens + " (a stale answer must not replace the page)"],
+  ["tests/browser/playwright.config.ts", "retries-setting", 1, "one retry in CI, reported as flaky (docs/VERIFICATION.md, not enforced yet)"],
+  ["tests/browser/reveal.spec.ts", "fixed-wait", 1, "debt: waits for reveal transitions before reading opacity; could poll the opacities"],
+  ["tests/browser/spine.spec.ts", "fixed-wait", 1, "paces scrolling so that a scroll-driven animation sees each position"],
+  ["tests/cdp/cdp-wallet.test.ts", "retry-loop", 1, apiBackoff],
+  ["tests/cdp/fixtures/leak.mjs", "fixed-wait", 1, "a fixture that must stay alive until its unhandled rejection kills it"],
+  ["tests/helpers/anvil.ts", "retry-loop", 1, "polls a starting Anvil until it answers, with a bound"],
+  ["tests/helpers/rpc-fault-proxy.ts", "fixed-wait", 1, "injects the fault under test: an answer that arrives late"],
+  ["tests/indexer-config.test.ts", "fixed-wait", 1, "past the request timeout, the signal must still not be aborted"],
+  ["tests/llm-agent-tools.test.ts", "fixed-wait", 1, "a fake receipt that takes time, so that parallel writes can overlap"],
+  ["tests/market-freshness.test.ts", "fixed-wait", 6, "debt: lets gated computations start before reading which did; could wait on the gate"],
+  ["tests/postgres/chain-indexer.test.ts", "retry-loop", 1, "DROP DATABASE waits out backends that are still exiting, that error only"],
+  ["tests/postgres/rfq-relay.test.ts", "fixed-wait", 1, "debt: assumes the insert is blocked after 500 ms; could poll pg_stat_activity"],
+  ["tests/worker-runtime.test.ts", "fixed-wait", 3, nothingHappens + "; a handler slow enough for a heartbeat"],
+];
+
+test("the wait and retry finder reports fixed waits and retries in every form", () => {
+  const kinds = (body: string) => findWaitsAndRetries("a.test.ts", body).map((hit) => hit.kind);
+  const timers = `import { setTimeout as delay, scheduler } from "node:timers/promises";\nimport timers from "node:timers/promises";\n`;
+  const sleep = `const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n`;
+  for (const body of [
+    `await new Promise((r) => setTimeout(r, 100));`,
+    `await new Promise((resolve) => { setTimeout(() => resolve(1), 100); });`,
+    `${timers}await delay(5);`,
+    `${timers}await timers.setTimeout(5);`,
+    `${timers}await scheduler.wait(5);`,
+    `${sleep}await sleep(5);`,
+    `${sleep}const settle = () => sleep(25);\nawait settle();`,
+    `async function pause() { await new Promise((r) => setTimeout(r, 9)); }\nawait pause();`,
+    `const wait = promisify(setTimeout);\nawait wait(5);`,
+    `await page.waitForTimeout(300);`,
+    `Atomics.wait(cell, 0, 0, 100);`,
+    `${sleep}for (let i = 0; i < 3; i++) { await run(); await sleep(10); }`,
+    `${sleep}for (const x of items) await sleep(10);`,
+  ]) {
+    assert.deepEqual(kinds(body), ["fixed-wait"], body);
+  }
+  for (const body of [
+    `for (;;) { try { return await run(); } catch (error) { if (!busy(error)) throw error; } }`,
+    `for (let i = 0; i < 5; i++) { try { await send(); break; } catch {} }`,
+    `${sleep}while (!up) { try { up = await ping(); } catch { await sleep(50); } }`,
+    `for (const attempt of [1, 2, 3]) { try { return await run(); } catch {} }`,
+  ]) {
+    assert.deepEqual(kinds(body), ["retry-loop"], body);
+  }
+  for (const body of [`test.describe.configure({ retries: 2 });`, `const c = { maxRetries: 3 };`, `http(url, { retryCount: 1 });`]) {
+    assert.deepEqual(kinds(body), ["retries-setting"], body);
+  }
+});
+
+test("the wait and retry finder lets timeouts, deadlines and polling pass", () => {
+  const clean = `
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // await sleep(5) in a comment; "await sleep(5)" in a string
+    const text = "await sleep(5)";
+    setTimeout(() => controller.abort(), 20);
+    await new Promise((_, reject) => setTimeout(() => reject(new Error("late")), 5000));
+    await new Promise((resolve) => { child.once("exit", resolve); setTimeout(() => resolve("late"), 5); });
+    await Promise.race([done, new Promise((r) => setTimeout(r, 5000))]);
+    await Promise.race([done, sleep(5000)]);
+    while (!ready()) await sleep(5);
+    for (let i = 0; i < 600 && !seen(); i++) await sleep(5);
+    for (let i = 0; i < 100; i++) { if (await ok()) return; await sleep(5); }
+    for (;;) { if (await ok()) break; if (Date.now() > deadline) throw new Error("x"); await sleep(5); }
+    for (const field of fields) { try { return read(error, field); } catch {} }
+    while (running) { try { await sync(); } catch (error) { failed = error; return; } await sleep(5); }
+    run({ sleep: async (ms) => void slept.push(ms), retries: 0, maxRetries: 0, retry: 900n });
+    await input.sleep(5);
+  `;
+  assert.deepEqual(findWaitsAndRetries("a.test.ts", clean), []);
+});
+
+test("an observing rule reports and passes; an enforcing one fails", () => {
+  const dir = mkdtempSync(join(tmpdir(), "conventions-observe-"));
+  try {
+    const summary = join(dir, "summary.md");
+    const lines: string[] = [];
+    const print = (line: string) => void lines.push(line);
+    judge("observe", "r", [], "advice", print, summary);
+    assert.equal(existsSync(summary), false, "nothing to report writes nothing");
+    judge("observe", "r", ["a.ts:1"], "advice", print, summary);
+    assert.deepEqual(lines, ["OBSERVE r (would fail when enforced): a.ts:1", "OBSERVE r: advice"]);
+    assert.match(readText(summary), /r would fail[^]*advice[^]*a\.ts:1/);
+    assert.throws(() => judge("enforce", "r", ["a"], "advice"), /advice/);
+    judge("enforce", "r", [], "advice");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("tests do not sleep or retry, apart from the listed cases", () => {
+  const testFiles = codeFiles.filter((path) => path.startsWith("tests/"));
+  assert.ok(testFiles.length > 150, `test files found: ${testFiles.length}`);
+  const found = new Map(testFiles.map((path) => [path, findWaitsAndRetries(path, readText(path))]));
+  const { unlisted, stale } = compareWithAllowlist(found, allowedWaits);
+  judge(
+    waitRuleMode,
+    "test-waits",
+    [...unlisted, ...stale],
+    "AGENTS.md, Checks stay honest: a test waits for the state it needs (a polling loop with a deadline), " +
+      "not for a time, and does not run the operation again until it passes. A case that must, goes in " +
+      "allowedWaits with its reason; that list only shrinks.",
+  );
 });

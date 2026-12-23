@@ -1,11 +1,12 @@
 import ts from "typescript";
 
-// The analyser behind a rule of AGENTS.md, "Checks stay honest": no skipped or focused test.
-// It reads the syntax tree, so a word in a string or a comment is not a
+// The analysers behind two rules of AGENTS.md, "Checks stay honest": no skipped or focused test,
+// and no sleep or retry. They read the syntax tree, so a word in a string or a comment is not a
 // hit and a renamed import is. tests/repo-conventions.test.ts holds the samples, the repository
-// scan and the allowlist.
+// scan and the allowlists.
 
 export type FocusKind = "only" | "skip" | "todo" | "fixme" | "expected-failure" | "opaque-options";
+export type WaitKind = "fixed-wait" | "retry-loop" | "retries-setting";
 
 export interface Finding<Kind extends string = string> {
   line: number;
@@ -14,6 +15,7 @@ export interface Finding<Kind extends string = string> {
 }
 
 const testModules = new Set(["node:test", "test", "@playwright/test"]);
+const timerModules = new Set(["node:timers/promises", "timers/promises"]);
 // What node:test and Playwright export that declares a test, a suite or a hook.
 const testExports = new Set(["test", "it", "describe", "suite", "before", "after", "beforeEach", "afterEach"]);
 // Names that mean a test function even without an import from those modules: a Playwright suite
@@ -83,21 +85,36 @@ function chain(expression: ts.Expression): { root: string; names: string[] } | u
 interface Imports {
   testNames: Set<string>;
   namespaces: Set<string>;
+  waitNames: Set<string>;
+  timerNamespaces: Set<string>;
 }
 
 function readImports(file: ts.SourceFile): Imports {
-  const found: Imports = { testNames: new Set(conventionalTestNames), namespaces: new Set() };
+  const found: Imports = {
+    testNames: new Set(conventionalTestNames),
+    namespaces: new Set(),
+    waitNames: new Set(),
+    timerNamespaces: new Set(),
+  };
   for (const statement of file.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
     const module = statement.moduleSpecifier.text;
+    const isTest = testModules.has(module);
+    const isTimer = timerModules.has(module);
+    if (!isTest && !isTimer) continue;
     const clause = statement.importClause;
-    if (!testModules.has(module) || !clause) continue;
-    if (clause.name) found.testNames.add(clause.name.text);
+    if (!clause) continue;
+    if (clause.name) (isTest ? found.testNames : found.timerNamespaces).add(clause.name.text);
     const bindings = clause.namedBindings;
-    if (bindings && ts.isNamespaceImport(bindings)) found.namespaces.add(bindings.name.text);
-    else if (bindings) {
+    if (bindings && ts.isNamespaceImport(bindings)) {
+      (isTest ? found.namespaces : found.timerNamespaces).add(bindings.name.text);
+    } else if (bindings) {
       for (const element of bindings.elements) {
-        if (testExports.has((element.propertyName ?? element.name).text)) found.testNames.add(element.name.text);
+        const imported = (element.propertyName ?? element.name).text;
+        const local = element.name.text;
+        if (isTest && testExports.has(imported)) found.testNames.add(local);
+        if (isTimer && imported === "setTimeout") found.waitNames.add(local);
+        if (isTimer && imported === "scheduler") found.timerNamespaces.add(local);
       }
     }
   }
@@ -255,6 +272,179 @@ export function findFocusAndSkips(path: string, text: string): Finding<FocusKind
   visit(file, new Set());
   // A body named by identifier is visited once from its test call and once where it is declared;
   // `seen` keeps one finding for both.
+  return findings.sort((a, b) => a.line - b.line);
+}
+
+// --- Fixed waits and retries --------------------------------------------------------------------
+
+type Loop = ts.ForStatement | ts.WhileStatement | ts.DoStatement | ts.ForOfStatement | ts.ForInStatement;
+
+function isLoop(node: ts.Node): node is Loop {
+  return ts.isForStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node);
+}
+
+function enclosingLoop(node: ts.Node): Loop | undefined {
+  for (let at = node.parent; at && !ts.isFunctionLike(at); at = at.parent) if (isLoop(at)) return at;
+  return undefined;
+}
+
+/** `i < 100` on the loop's own counter says nothing about the system under test. */
+function isCounterOnly(loop: ts.ForStatement, condition: ts.Expression): boolean {
+  if (!ts.isBinaryExpression(condition) || !ts.isIdentifier(condition.left)) return false;
+  const operator = condition.operatorToken.kind;
+  if (operator !== ts.SyntaxKind.LessThanToken && operator !== ts.SyntaxKind.LessThanEqualsToken) return false;
+  const initializer = loop.initializer;
+  return (
+    !!initializer &&
+    ts.isVariableDeclarationList(initializer) &&
+    initializer.declarations.some((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === (condition.left as ts.Identifier).text)
+  );
+}
+
+/** A loop that waits for something: its condition or an exit in its body observes a state. */
+function observesAState(loop: Loop): boolean {
+  if (ts.isWhileStatement(loop) || ts.isDoStatement(loop)) {
+    if (loop.expression.kind !== ts.SyntaxKind.TrueKeyword) return true;
+  } else if (ts.isForStatement(loop) && loop.condition) {
+    if (loop.condition.kind !== ts.SyntaxKind.TrueKeyword && !isCounterOnly(loop, loop.condition)) return true;
+  }
+  let exits = false;
+  walkSameFunction(loop.statement, (node) => {
+    if (ts.isBreakStatement(node) || ts.isReturnStatement(node)) exits = true;
+    if (ts.isThrowStatement(node)) {
+      for (let at = node.parent; at && at !== loop; at = at.parent) if (ts.isIfStatement(at)) exits = true;
+    }
+  });
+  return exits;
+}
+
+function contains(node: ts.Node, predicate: (inner: ts.Node) => boolean): boolean {
+  let hit = false;
+  walk(node, (inner) => {
+    if (predicate(inner)) hit = true;
+  });
+  return hit;
+}
+
+/** `for (const x of xs)` whose attempt reads `x` tries each item once: that is not a retry. */
+function triesEachItem(loop: Loop, attempt: ts.Block): boolean {
+  if (!ts.isForOfStatement(loop) && !ts.isForInStatement(loop)) return false;
+  if (!ts.isVariableDeclarationList(loop.initializer)) return false;
+  const names = loop.initializer.declarations.map((declaration) => declaration.name.getText());
+  return contains(attempt, (inner) => ts.isIdentifier(inner) && names.includes(inner.text));
+}
+
+/** The `try` statements in `loop` whose failure leads to another attempt. */
+function retriedAttempts(loop: Loop, isWait: (node: ts.Node) => boolean): ts.TryStatement[] {
+  const found: ts.TryStatement[] = [];
+  walkSameFunction(loop.statement, (node) => {
+    if (!ts.isTryStatement(node) || !node.catchClause || triesEachItem(loop, node.tryBlock)) return;
+    const last = node.catchClause.block.statements.at(-1);
+    const givesUp = !!last && (ts.isThrowStatement(last) || ts.isReturnStatement(last) || ts.isBreakStatement(last));
+    const successLeaves = contains(node.tryBlock, (inner) => ts.isReturnStatement(inner) || ts.isBreakStatement(inner));
+    // `catch` waits, or success leaves the loop and failure goes round again.
+    if (contains(node.catchClause.block, isWait) || (successLeaves && !givesUp)) found.push(node);
+  });
+  return found;
+}
+
+export function findWaitsAndRetries(path: string, text: string): Finding<WaitKind>[] {
+  const file = parse(path, text);
+  const { waitNames, timerNamespaces } = readImports(file);
+  const values = declarations(file);
+  const functions = functionDeclarations(file);
+  for (const [name, initializers] of values) {
+    for (const value of initializers) {
+      const call = unwrap(value);
+      if (ts.isCallExpression(call) && chain(call.expression)?.names.concat(chain(call.expression)!.root).includes("promisify")) {
+        if (call.arguments[0] && ts.isIdentifier(call.arguments[0]) && call.arguments[0].text === "setTimeout") waitNames.add(name);
+      }
+    }
+  }
+
+  /** `new Promise((r) => setTimeout(r, ms))`: nothing but the timer settles it. */
+  const isTimerPromise = (node: ts.Node): boolean => {
+    if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== "Promise") return false;
+    const executor = node.arguments?.[0];
+    if (!executor || !(ts.isArrowFunction(executor) || ts.isFunctionExpression(executor))) return false;
+    const resolve = executor.parameters[0]?.name;
+    if (!resolve || !ts.isIdentifier(resolve)) return false;
+    let timedResolves = 0;
+    let uses = 0;
+    walk(executor.body, (inner) => {
+      if (ts.isIdentifier(inner) && inner.text === resolve.text) uses += 1;
+      if (!ts.isCallExpression(inner) || chain(inner.expression)?.names.concat(chain(inner.expression)!.root)[0] !== "setTimeout") return;
+      const callback = inner.arguments[0];
+      if (!callback) return;
+      if (ts.isIdentifier(callback) && callback.text === resolve.text) timedResolves += 1;
+      else if (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) {
+        walk(callback.body, (deep) => {
+          if (ts.isCallExpression(deep) && ts.isIdentifier(deep.expression) && deep.expression.text === resolve.text) timedResolves += 1;
+        });
+      }
+    });
+    return timedResolves > 0 && uses === timedResolves;
+  };
+
+  const isWait = (node: ts.Node): boolean => {
+    if (isTimerPromise(node)) return true;
+    if (!ts.isCallExpression(node)) return false;
+    const callee = chain(node.expression);
+    if (!callee) return false;
+    const last = callee.names.at(-1);
+    if (last === undefined) return waitNames.has(callee.root);
+    if (last === "waitForTimeout") return true;
+    if (callee.root === "Atomics" && last === "wait") return true;
+    return timerNamespaces.has(callee.root) && (last === "setTimeout" || last === "wait");
+  };
+
+  // Helpers that only wait (`const sleep = (ms) => new Promise(...)`, `() => sleep(25)`): the
+  // call is the wait, the definition is not.
+  const helperBodies = new Set<ts.Node>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [name, declaration] of functions) {
+      if (waitNames.has(name) || !declaration.body) continue;
+      let body: ts.Node = declaration.body;
+      if (ts.isBlock(body)) {
+        const only = body.statements.length === 1 ? body.statements[0]! : undefined;
+        if (!only) continue;
+        if (ts.isReturnStatement(only) && only.expression) body = only.expression;
+        else if (ts.isExpressionStatement(only)) body = only.expression;
+        else continue;
+      }
+      const value = unwrap(body as ts.Expression);
+      if (!isWait(value)) continue;
+      waitNames.add(name);
+      helperBodies.add(value);
+      grew = true;
+    }
+  }
+
+  const findings: Finding<WaitKind>[] = [];
+  const retried = new Set<ts.Node>();
+  walk(file, (node) => {
+    if (!isLoop(node)) return;
+    const attempts = retriedAttempts(node, isWait);
+    if (attempts.length === 0) return;
+    retried.add(node);
+    for (const attempt of attempts) findings.push(finding(file, attempt, "retry-loop"));
+  });
+
+  walk(file, (node) => {
+    if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
+      const name = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : "";
+      const off = ts.isPropertyAssignment(node) && (node.initializer.getText(file) === "0" || node.initializer.kind === ts.SyntaxKind.FalseKeyword);
+      if (/^(retries|maxRetries|retryCount)$/.test(name) && !off) findings.push(finding(file, node, "retries-setting"));
+    }
+    if (!isWait(node) || helperBodies.has(node)) return;
+    // Raced against something else, a timer is the bound that fails or ends the wait.
+    const parent = node.parent;
+    if (ts.isArrayLiteralExpression(parent) && ts.isCallExpression(parent.parent) && /^Promise\.(race|any)$/.test(parent.parent.expression.getText(file))) return;
+    const loop = enclosingLoop(node);
+    if (loop && (retried.has(loop) || observesAState(loop))) return;
+    findings.push(finding(file, node, "fixed-wait"));
+  });
   return findings.sort((a, b) => a.line - b.line);
 }
 
