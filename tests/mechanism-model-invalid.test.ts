@@ -20,7 +20,7 @@ import {
 } from "../packages/mechanism-model/src/index.ts";
 
 const addr = (n: number): string => "0x" + n.toString(16).padStart(40, "0");
-const [PROPOSER, CHALLENGER, THIRD, CREATOR, RESOLUTION, JURORS, TREASURY] = [1, 2, 3, 4, 5, 6, 7].map(addr) as [string, string, string, string, string, string, string];
+const [PROPOSER, CHALLENGER, THIRD, CREATOR, RESOLUTION, JURORS, TREASURY, KEEPER_ESCROW, KEEPER] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(addr) as [string, string, string, string, string, string, string, string, string];
 const juror = (i: number): string => addr(0x5000 + i);
 const MARKET = 1n;
 const CLOSE_AT = 1_000_000n;
@@ -35,7 +35,8 @@ function fixture(stakes: readonly bigint[] = [600n, 300n, 100n], over: Partial<R
   host.addMarket({ marketId: MARKET, creator: CREATOR, maxPayout: 100_000_000n, closeAt: CLOSE_AT, proposalDeadline: CLOSE_AT + 100_000n, hardDeadline: HARD });
   const jurorStakes = new SimpleJurorStakes();
   stakes.forEach((stake, i) => jurorStakes.setStake(juror(i), stake, 0n));
-  const res = new StylisedResolution({ ...TODAYS_RESOLUTION, ...over }, host, jurorStakes, ledger, { resolutionAccount: RESOLUTION, jurorsAccount: JURORS, treasuryAccount: TREASURY });
+  ledger.mint(KEEPER_ESCROW, TODAYS_RESOLUTION.keeperReward); // the creator escrows it with the market
+  const res = new StylisedResolution({ ...TODAYS_RESOLUTION, ...over }, host, jurorStakes, ledger, { resolutionAccount: RESOLUTION, jurorsAccount: JURORS, treasuryAccount: TREASURY, keeperEscrowAccount: KEEPER_ESCROW });
   res.register(MARKET);
   const gained = (who: string): bigint => ledger.balanceOf(who) - ([PROPOSER, CHALLENGER, THIRD].includes(who) ? FUNDS : 0n);
   return { res, host, ledger, gained };
@@ -54,7 +55,7 @@ function round(f: F, disputeId: bigint, choices: readonly (Outcome | undefined)[
   return f.res.settleRound({ disputeId, now: r.revealEnd });
 }
 const unanimous = (f: F, id: bigint, choice: Outcome) => round(f, id, [choice, choice, choice]);
-const finalize = (f: F, disputeId: bigint) => f.res.finalizeDispute({ disputeId, now: f.res.roundOf(disputeId).appealEnd });
+const finalize = (f: F, disputeId: bigint) => f.res.finalizeDispute({ disputeId, now: f.res.roundOf(disputeId).appealEnd, keeper: KEEPER });
 const appeal = (f: F, disputeId: bigint, appellant: string, choice: Outcome) =>
   f.res.appeal({ disputeId, appellant, choice, now: f.res.roundOf(disputeId).revealEnd });
 const reverts = (run: () => unknown, error: string) => assert.throws(run, (e: unknown) => (e as { error?: string }).error === error, error);
@@ -62,7 +63,7 @@ const reverts = (run: () => unknown, error: string) => assert.throws(run, (e: un
 test("INVALID can be proposed and stands unchallenged", () => {
   const f = fixture();
   const { challengeEnd } = f.res.propose({ marketId: MARKET, proposer: PROPOSER, outcome: "INVALID", now: CLOSE_AT });
-  f.res.finalizeUnchallenged({ marketId: MARKET, now: challengeEnd });
+  f.res.finalizeUnchallenged({ marketId: MARKET, now: challengeEnd, keeper: KEEPER });
   assert.equal(f.host.finalOf(MARKET), "INVALID");
   assert.equal(f.gained(PROPOSER), 0n);
   assert.deepEqual(f.res.feeContext(MARKET, "INVALID"), { proposalWon: true, overturnWinner: false });
@@ -112,7 +113,7 @@ test("each bond backs one answer: the claim differs from the proposal, the appea
 test("an undecided INVALID did not let an INVALID proposal win", () => {
   const f = fixture();
   opened(f, "INVALID", "NO");
-  f.res.finalizeTimeout({ marketId: MARKET, now: HARD });
+  f.res.finalizeTimeout({ marketId: MARKET, now: HARD, keeper: KEEPER });
   assert.deepEqual(f.res.feeContext(MARKET, "INVALID"), { proposalWon: false, overturnWinner: false });
 });
 
