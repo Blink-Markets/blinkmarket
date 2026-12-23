@@ -4,6 +4,16 @@ These checks add to the usual correctness pass and never replace it. Review ever
 the same care, including the website, docs output and scripts. Report a finding only with a concrete
 failure: the input or state, and what goes wrong.
 
+## Start from the evidence and the triggered checks
+
+- Read the pull request's "How it was run" and "Verification" sections first. A changed flow
+  that nobody ran, or a result with no command behind it, is a finding.
+- Run `pnpm review:checks` (the list is `scripts/reliability-checks.mjs`). It prints the lessons
+  from past bugs that this diff triggers. Check the author's answer to each one.
+- A change that weakens a check to pass it (a skipped or deleted test, a sleep, a retry, a looser
+  assertion) is Important.
+- In a second round, start from the first round's findings and their fixes, not from scratch.
+
 ## Look for what is missing
 
 - **Limits.** For every value a caller chooses (deadline, amount, count, size), ask what happens at
@@ -46,6 +56,8 @@ failure: the input or state, and what goes wrong.
   funds or data are lost. Also a public page, link or feature that does not work for users, and a
   deployment or transaction sequence that can fail halfway.
 - **Nit:** style, wording, invalid markup with no visible effect, and test-only robustness.
+- **Pre-existing:** a real problem that this change did not cause or make worse. Report it for an
+  issue; it does not block this pull request.
 - Do not report a limit that code comments or `docs/` described as intended before this change,
   unless the change makes it worse. Text that the change itself adds is not proof of intent. Still
   report an Important failure that the text does not mention.

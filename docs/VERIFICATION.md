@@ -1,25 +1,142 @@
-# Architecture baseline verification
+# Verification
 
-> This is a historical record of the 2026-09-22 architecture skeleton. The current verification commands and their measured results are in [Development](DEVELOPMENT.md) and [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md#verification).
+How a change is shown to work, for people and coding agents alike. The steps of a change are in
+[CONTRIBUTING.md](../CONTRIBUTING.md); the commands and what each needs are in
+[Development](DEVELOPMENT.md); how each part of the system is started and looked at is in the
+[verify skill](../.claude/skills/verify/SKILL.md). This page holds the rules behind them.
 
-This document keeps the historical results of the initial architecture skeleton. For the initial delivery, see the [M0/M1 delivery record](M0_M1_DELIVERY.md). For later integration and acceptance evidence, see [Local Alpha](M5_LOCAL_ALPHA.md) and the [acceptance matrix](ACCEPTANCE_MATRIX.md).
+The aim: nobody has to read every line of every diff. The author defines what "done" looks like
+and brings evidence; the reviewer reads the evidence and the risky parts. That works only while
+the checks are trustworthy, so most of this page is about keeping them so.
 
-Date: 2026-09-22; local Node.js 22.23.1 / pnpm 11.20.0.
+## Evidence, in the order it is gathered
 
-| Check | Result |
-| --- | --- |
-| pnpm install --frozen-lockfile | Passed; esbuild is the only dependency allowed to run install scripts |
-| pnpm check | Passed: TypeScript, 3 contract/skeleton tests, dependency direction, Solidity interface compilation |
-| pnpm build | Passed: Next.js production build |
-| docker compose -f infra/compose.yaml config --quiet | Passed; validates the Compose configuration only |
-| pnpm dev + local HTTP smoke | All five processes started successfully; stopped after the check |
-| Web /, API /v1/config | 200, stage=architecture, tradingEnabled=false |
-| API /health/ready | 503; does not falsely report business readiness |
-| Worker / Indexer / Signer /health/live | 200 |
-| POST /v1/rfqs | 501 NOT_IMPLEMENTED, with no trading side effects |
+| Step | What | Where |
+| --- | --- | --- |
+| 1 | A test that fails without the change | The change itself |
+| 2 | The change run in the real system, and what was seen | The [verify skill](../.claude/skills/verify/SKILL.md) |
+| 3 | The cheap checks, before the push | `pnpm check:changed`, then the commands `pnpm verify:plan` lists |
+| 4 | The reliability checks the diff triggers, each answered | `pnpm review:checks` |
+| 5 | The full checks | CI: `ci-ok` on the pull request |
+| 6 | One review of the final commit | [REVIEW.md](../REVIEW.md) |
+| 7 | After the merge | The push run on `main`; the nightly autonomous drill |
 
-The three tests cover: trading disabled and readiness, the integer wire schema and the LIVE challenge time, and the order of the EIP-712 and Solidity Quote types.
+Steps 1 to 4 come before the pull request: a bug the author could have caught must not spend
+review and CI time. The pull request records each step with its real result. A step that was not
+done is written as "not run" or "none", with the reason; an empty field is not allowed, so that
+unverified changes can be found later.
 
-This historical check did not verify: a running PostgreSQL / migrations, object storage, RPC, the Foundry ledger/invariants, on-chain deployment, authentication, concurrent funds and budget, models, or UI. None of these were implemented at that time. Local backend / contract / database integration has since been delivered, but public deployment, paid models and the operator UI are still not done. Do not treat this historical record as all of spec §17 having passed acceptance.
+## Which test to write
 
-Binding local services and downloading dependencies require an environment that allows loopback/network. The tests use node --import tsx so that the tsx CLI does not create an extra IPC socket. No on-chain transaction or model request was sent.
+Running the change matters most. Among tests, prefer the kind that is hard to fool:
+
+- **End to end.** A real user flow through the real system: either the feature works or it does
+  not. Here: the Playwright suites (`tests/browser`), the local alpha (`pnpm alpha:local`), the
+  Anvil suites (`tests/anvil`) and the autonomous drill. Write one for a new flow or a changed
+  page, route or role.
+- **Property.** A statement that must never fail, tried against generated inputs: a round trip
+  (encode then decode), an invariant (the ledger stays solvent), idempotency (a retry changes
+  nothing), equivalence (the fast path equals the plain one). Here: the Foundry fuzz and
+  invariant tests (`ProtocolInvariantTest`, also run on fixed seeds) and
+  `pnpm q13:invariants`. Write one for money, rounding, parsing and anything a caller can repeat.
+- **Differential.** Two implementations of one rule on the same inputs. Here: the exact and the
+  integer engine of the mechanism model against each other and against recorded outputs
+  (`tests/mechanism-model-vectors.test.ts`), and the frozen ABI of a deployed generation
+  against its manifest (`tests/protocol-abi-generations.test.ts`). Write one for a rewrite, a
+  migration or a second implementation, and list every intended difference in the test.
+
+A unit test is still right for a small pure function. It is not evidence that a feature works.
+
+## When a check fails
+
+- Fix the cause. Never make a check pass by weakening it: no skipped or deleted test, no sleep,
+  no retry until green, no looser assertion, no narrower trigger.
+- A flaky test is a bug. Find the root cause. If it cannot be found, delete the test in its own
+  pull request and write down why and what is now untested; a test nobody trusts teaches
+  everyone to run it again.
+- Three rounds. If the same check still fails after three attempts to fix the cause, stop and
+  bring in a person, with what was tried and what was seen. This holds for an agent and for a
+  person working alone.
+
+## A change cannot change its own judge
+
+The checks are: `.github/workflows/`, `.github/actions/`, `.github/CODEOWNERS`, `REVIEW.md`,
+`.coderabbit.yaml`, `.claude/`, `AGENTS.md`, `CONTRIBUTING.md`, this page, the pull request
+template, `scripts/check-*`, `scripts/verify-plan*`, `scripts/reliability-checks.mjs`,
+`scripts/review-checks.mjs` and the tests that guard them. They are listed under "Checks" in
+[CODEOWNERS](../.github/CODEOWNERS).
+
+- A change to a check goes in its own pull request, apart from any code the check judges.
+- That pull request shows the check failing on a deliberate violation, and is approved and merged
+  by the code owner. An agent does not merge it with the admin bypass.
+- A review uses the review guide of the base branch, not the one in the pull request.
+- An approval belongs to a commit. A push after the approval dismisses it (the branch rules do
+  this), and the review section of the pull request names the commit that was reviewed.
+
+## A new gate starts in observe mode
+
+A new blocking check first runs without blocking: it reports what it would have refused, in the
+CI log or in the pull request. Read those reports over at least ten pull requests, fix the false
+positives, then make it blocking in a pull request that links the reports. A gate that turns out
+to block correct work goes back to observe mode first and is repaired second.
+
+## Review
+
+- One reviewer who is not the author, tuned by [REVIEW.md](../REVIEW.md). A second reviewer on
+  top is not the way to find more; improving the guide is. The automatic first pass
+  (`.coderabbit.yaml`) is advice, not the approval.
+- Rounds build on each other: the second round gets the first round's findings and the fixes,
+  and checks those and what the fixes touched. At most two rounds; an Important finding still
+  open after the second goes to a person.
+- A finding is **Important** (fixed before the merge), **Nit** (fixed or recorded) or
+  **Pre-existing** (not caused by this change: an issue, not a blocker). REVIEW.md defines them.
+- When a check or a code owner pulls in a reviewer, it says why, so the reviewer does not have to
+  work it out from the diff. `pnpm review:checks` prints the trigger of every item.
+
+## Reliability checks
+
+[`scripts/reliability-checks.mjs`](../scripts/reliability-checks.mjs) is the list of lessons from
+past bugs. Each item has a trigger read from the diff (paths, and sometimes a pattern in the added
+lines), a check phrased as a question with the evidence that answers it, and the pull requests or
+issues behind it. `pnpm review:checks` prints only the items a change triggers, usually none to
+seven, so nobody has to remember past failures. The author answers each in the pull request; the
+reviewer checks the answers.
+
+## A miss becomes a rule
+
+When a bug reaches `main`, a reviewer catches what the checks should have, or a change is
+reverted, ask which step above should have caught it, and add the lesson at the lowest step that
+can hold it:
+
+1. A test or a lint in `pnpm check` (best: it cannot be forgotten).
+2. A reliability check, when it needs judgment but has a trigger.
+3. A line in REVIEW.md, when it has no trigger.
+4. A line in AGENTS.md or CONTRIBUTING.md, only for what no check and no review can see.
+
+A lesson qualifies when the same failure showed in two pull requests or issues, or in one serious
+bug, and it can be recognised from a diff. It names its sources. Before adding it, try to
+disprove it: would it have fired on the changes that were fine? The rule is added in its own pull
+request, which the code owner approves.
+
+## Rules are pruned
+
+Checks, lists and instruction files only grow unless someone cuts them. When a milestone closes,
+and at least once a quarter, the maintainer:
+
+- removes a prose rule that a check now enforces, and a reliability item whose failure a test
+  now catches;
+- removes or narrows an item that fires often and never finds anything;
+- deletes tests that duplicate another and records for each slow suite whether it still earns its
+  time;
+- reviews the reviewers: how many merged changes needed a revert or a fix right after, how many
+  findings came only after the merge, and which step missed them.
+
+## What is not enforced yet
+
+Stated so that nobody assumes more than there is:
+
+- The pull request template asks for the evidence; no check reads it.
+- `pnpm review:checks` is run by the author and the reviewer; CI does not run it.
+- The Playwright suites retry once in CI. A test that passes only on the retry is reported as
+  flaky and is handled as one.
+- The autonomous drill and the image smoke test do not run per pull request.

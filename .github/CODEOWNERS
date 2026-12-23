@@ -9,9 +9,32 @@
 /contracts/                                  @BrianHuang813
 /packages/mechanism-model/                   @BrianHuang813
 
-# Continuous integration and the ownership rules themselves
+# Checks: what judges a change. A change cannot change its own judge, so a change to one of
+# these goes in its own pull request, which the owner approves and merges
+# (docs/VERIFICATION.md). Continuous integration and the ownership rules themselves:
 /.github/workflows/                          @BrianHuang813
+/.github/actions/                            @BrianHuang813
 /.github/CODEOWNERS                          @BrianHuang813
+/.github/pull_request_template.md            @BrianHuang813
+# The review guide, the reviewer configuration and the agent instructions and skills
+/REVIEW.md                                   @BrianHuang813
+/.coderabbit.yaml                            @BrianHuang813
+/.claude/                                    @BrianHuang813
+/AGENTS.md                                   @BrianHuang813
+/CLAUDE.md                                   @BrianHuang813
+/CONTRIBUTING.md                             @BrianHuang813
+/docs/VERIFICATION.md                        @BrianHuang813
+/docs/AGENT_PROCESS.md                       @BrianHuang813
+# The check scripts and the tests that guard them
+/scripts/check-*                             @BrianHuang813
+/scripts/verify-plan*                        @BrianHuang813
+/scripts/reliability-checks.*                @BrianHuang813
+/scripts/review-checks.mjs                   @BrianHuang813
+/tests/repo-conventions.test.ts              @BrianHuang813
+/tests/ci-workflow.test.ts                   @BrianHuang813
+/tests/check-changed.test.ts                 @BrianHuang813
+/tests/verify-plan.test.ts                   @BrianHuang813
+/tests/reliability-checks.test.ts            @BrianHuang813
 
 # Database migrations
 /packages/adapters/migrations/               @BrianHuang813

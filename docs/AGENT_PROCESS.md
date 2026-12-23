@@ -20,15 +20,20 @@ Sonnet, medium for Opus), so no agent silently inherits the controller's model.
   order. Before dispatching, check that no agent already ran or runs the same task.
 - A brief states the goal, files in scope, constraints, verification commands and what to
   report, and points at plan, spec and finding files instead of restating them. Tell every
-  agent the conventions in AGENTS.md.
+  agent the conventions in AGENTS.md, and to run the change as
+  `.claude/skills/verify/SKILL.md` says and report what it saw.
 - The controller waits for every dispatched agent and integrates its report before
   reporting. An agent that stopped midway (for example on a usage limit) finishes its own
   task. Send review fixes to a new implementer with a short brief; do not resume an agent
   whose context has grown large.
-- At most two review rounds per task. Critical, High and Medium findings are fixed and
-  re-reviewed. Lows found after the first round are recorded in the progress record or the
-  brief of a later task they affect. If Critical or High findings remain after the second
-  round, stop and report them to the user.
+- One reviewer per task, at most two rounds; a second reviewer on top is not the way to find
+  more. Severity is the one in [REVIEW.md](../REVIEW.md): Important findings are fixed and
+  re-reviewed; Nits found after the first round are recorded in the progress record or the
+  brief of a later task they affect; Pre-existing findings become issues. The second round gets
+  the first round's findings and the fixes, and builds on them. If an Important finding remains
+  after the second round, stop and report it to the user.
+- An implementer whose check still fails after three attempts at the cause stops and reports;
+  the controller then brings in the user rather than dispatching a fourth attempt.
 
 ## Handoff notes
 
