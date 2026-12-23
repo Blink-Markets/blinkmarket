@@ -227,6 +227,10 @@ test("a test that checks nothing is reported however it is written", async () =>
     'test("t", async (t) => { await t.test("sub", (inner) => inner.test("deeper")); });',
     'const body = async (t) => { await t.test("sub", () => {}); };\ntest("t", body);',
     'async function body(given) { await given.test("sub"); }\ntest("t", body);',
+    // A helper handed the context, and a body behind a wrapper: a subtest by its name and its body.
+    'const helper = async (t) => { await t.test("sub", () => {}); };\ntest("t", async (t) => { await helper(t); assert.ok(Math.PI); });',
+    'test("t", wrap(async (t) => { await t.test("sub", () => {}); }));',
+    'async function helper(context) { await context.test("sub", { timeout: 1 }, async () => {}); }\nassert.ok(helper);',
   ]) {
     const found = (await rules(`${imports}${body}\n`)).filter((rule) => rule === "blink/no-empty-test");
     assert.deepEqual(found, ["blink/no-empty-test"], body);

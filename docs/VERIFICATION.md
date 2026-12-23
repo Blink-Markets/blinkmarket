@@ -247,7 +247,9 @@ What these rules do not see, so that nobody takes them for more than they are:
   it; an early `return` in a test; and a test declared under an `if`. A test function that a helper
   builds in another way than an alias, `extend` or `mergeTests` is known only by the names `test`,
   `it`, `describe` and `suite`.
-- Empty tests: a subtest of a test context that was handed on to a helper.
+- Empty tests: a subtest with no function written in the call (`t.test("a")`, or a body passed by
+  name) in a helper or behind a wrapper, and one there on a context under another name than `t` or
+  `context`.
 - Environment writes: one made to a parameter that is handed `process.env`, to a value that is only
   sometimes the environment (`env ?? process.env`), through a name that was also given some other
   value (when the use and every write are in one function, only the writes before the use count,

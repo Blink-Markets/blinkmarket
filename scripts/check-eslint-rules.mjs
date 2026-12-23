@@ -323,11 +323,15 @@ function importedTest(context, expression, followed = new Set()) {
   return (imported === "test" || imported === "it") && (testModules.has(source) || isTestHelper(context, source));
 }
 
-/** `t.test(...)`, where `t` is the context a test body is given: its first parameter. */
+/**
+ * `t.test(...)`, where `t` is the context a test body is given: its first parameter. A call on `t` or
+ * `context` that is handed a function needs no such proof: `RegExp.test` never takes one.
+ */
 function isSubtest(context, node, seen = new Set()) {
   if (node.callee.type !== "MemberExpression" || propertyName(node.callee) !== "test") return false;
   const object = unwrapped(node.callee.object);
   if (object.type !== "Identifier") return false;
+  if (/^(t|context)$/.test(object.name) && node.arguments.some(isFunction)) return true;
   const [def] = variableOf(context, object)?.defs ?? [];
   return def?.type === "Parameter" && def.node.params[0] === def.name && isTestBody(context, def.node, seen);
 }
