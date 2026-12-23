@@ -1,8 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { scrollThrough } from "./helpers.ts";
+import { marketsPageBody } from "./live-fixtures.ts";
+import { scrollThrough, stubApi } from "./helpers.ts";
 
 for (const route of ["/", "/how-it-works"]) {
   test(`scroll reveal completes on ${route}`, async ({ page }, info) => {
+    // The home page reads the public API as it scrolls; the stub keeps the run off the network.
+    if (route === "/") await stubApi(page, { "/v1/markets": { body: marketsPageBody([]) } });
     await page.goto(`.${route}`);
     const supportsViewTimeline = await page.evaluate(() => CSS.supports("animation-timeline: view()"));
     await scrollThrough(page);

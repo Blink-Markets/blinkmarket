@@ -240,12 +240,19 @@ test("the markets page reads the API only through a dynamic import, inside the l
   // The reader and the mapper (and so zod and the schemas) are loaded with import(), never statically.
   assert.match(section, /import\(\s*["']\.\.\/\.\.\/lib\/api\/reader\.ts["']\s*\)/);
   assert.match(section, /import\(\s*["']\.\.\/\.\.\/lib\/api\/to-view\.ts["']\s*\)/);
-  for (const file of ["components/markets/LiveMarkets.tsx", "components/markets/read-failure.ts", "app/markets/page.tsx"]) {
+  for (const file of ["components/markets/LiveMarkets.tsx", "components/markets/read-failure.ts", "app/markets/page.tsx", "app/page.tsx"]) {
     const source = read(file);
     for (const m of source.matchAll(/^\s*import\s+(?!type\b)[^;]*?from\s*["']([^"']+)["']/gms)) {
       assert.doesNotMatch(m[1]!, /lib\/api\/|@blink\/schemas|["']zod["']/, `${file}: ${m[0]}`);
     }
   }
+});
+
+test("the home page shows the newest testnet markets through the same list, and links to all of them", () => {
+  const home = read("app/page.tsx");
+  assert.match(home, /<LiveMarkets newest=\{3\} \/>/);
+  assert.match(home, /Testnet markets/);
+  assert.match(home, /<Link href="\/markets">All testnet markets →<\/Link>/);
 });
 
 test("the live section draws no link from data the API returned but the internal live market link", () => {
@@ -257,7 +264,8 @@ test("the live section draws no link from data the API returned but the internal
 });
 
 test("the markets page is the testnet markets list", () => {
-  assert.match(read("app/markets/page.tsx"), /<LiveMarkets/);
-  assert.match(read("components/markets/LiveMarkets.tsx"), /Testnet markets/);
+  const page = read("app/markets/page.tsx");
+  assert.match(page, /<LiveMarkets \/>/);
+  assert.match(page, /Testnet markets/);
   assert.match(read("components/markets/LiveMarkets.tsx"), /No testnet markets yet\./);
 });

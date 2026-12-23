@@ -18,9 +18,10 @@ export default function MarketsPage() {
     <section className="container section">
       <span className="eyebrow">Markets</span>
       <h1 className={styles.title}>Markets</h1>
-      <div className={styles.live}>
+      <section className={styles.live} aria-labelledby="live-markets-h">
+        <h2 id="live-markets-h" className={styles.h2}>Testnet markets</h2>
         <LiveMarkets />
-      </div>
+      </section>
     </section>
   );
 }

@@ -1,6 +1,14 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { advantages } from "../../apps/web/content/advantages.ts";
 import { FOR_AGENTS, FOR_PEOPLE } from "../../apps/web/content/positioning.ts";
+import { batchBody, batchItem, listItem, marketsPageBody } from "./live-fixtures.ts";
+import { href, stubApi } from "./helpers.ts";
+
+// The testnet markets section reads the public API when it comes near the screen; the stub keeps every
+// test that scrolls off the network. A test of the section stubs its own answers, which take over.
+test.beforeEach(async ({ page }) => {
+  await stubApi(page, { "/v1/markets": { body: marketsPageBody([]) } });
+});
 
 test("home hero headline and trail", async ({ page }) => {
   await page.goto("./");
@@ -137,4 +145,49 @@ test("on mobile the advantages start collapsed behind a show-all button and the 
   // locator no longer resolves; assert aria-expanded via a stable locator.
   await expect(page.locator("section#why-blink button[aria-expanded]")).toHaveAttribute("aria-expanded", "true");
   await expect(articles.nth(4)).toBeVisible();
+});
+
+test("the home page lists the three newest testnet markets, read only when the section comes near, and links to all of them", async ({ page }) => {
+  const api = await stubApi(page, {
+    "/v1/markets": { body: marketsPageBody([1, 2, 3, 4, 5].map((id) => listItem(String(id), { title: `Testnet question ${id}`, state: id === 4 ? "FINAL" : "OPEN" }))) },
+    "/v1/markets/freshness": { body: batchBody([batchItem("5"), batchItem("3")]) },
+  });
+  await page.goto("./", { waitUntil: "load" });
+  await expect(page.locator("svg[data-ready]").first()).toBeAttached();
+  // Long enough for a list that loads at once to fetch its reader and call the API.
+  await page.waitForTimeout(1500);
+  expect(api.requests, "nothing is read while the section is far below the screen").toEqual([]);
+
+  const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Testnet markets" }) });
+  await section.scrollIntoViewIfNeeded();
+  const rows = section.getByTestId("live-market-row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.getByRole("link")).toHaveText(["Testnet question 5", "Testnet question 4", "Testnet question 3"]);
+  await expect(rows.first().getByRole("link")).toHaveAttribute("href", /\/markets\/live\/?\?id=5$/);
+  await expect(rows.first().getByTestId("live-row-consensus")).toContainText("61.5%");
+  await expect(section).toContainText("Base Sepolia testnet");
+  await expect(section.getByRole("link", { name: "All testnet markets →" })).toHaveAttribute("href", href("/markets"));
+  // One list request and one freshness request, for the open markets among the rows shown.
+  expect(api.unexpected).toEqual([]);
+  expect(api.requests.map((r) => r.path)).toEqual(["/v1/markets", "/v1/markets/freshness"]);
+  expect(new URLSearchParams(api.requests[1]!.search).get("ids")).toBe("5,3");
+});
+
+test("with more than one page of markets the home page says that it shows the newest of the first 100", async ({ page }) => {
+  await stubApi(page, { "/v1/markets": { body: marketsPageBody([98, 99, 100].map((id) => listItem(String(id), { state: "FINAL" })), "100") } });
+  await page.goto("./");
+  const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Testnet markets" }) });
+  await section.scrollIntoViewIfNeeded();
+  await expect(section.getByTestId("live-markets-more")).toHaveText("These are the newest of the first 100 testnet markets.");
+  await expect(section).not.toContainText("The newest markets");
+});
+
+test("when the API cannot be read the home page says so in the section and keeps its link to the markets", async ({ page }) => {
+  await stubApi(page, { "/v1/markets": { status: 503, body: {} } });
+  await page.goto("./");
+  const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Testnet markets" }) });
+  await section.scrollIntoViewIfNeeded();
+  await expect(section.getByTestId("live-markets-error")).toContainText("The API returned an error.");
+  await expect(section.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(section.getByRole("link", { name: "All testnet markets →" })).toBeVisible();
 });
