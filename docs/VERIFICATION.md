@@ -219,7 +219,8 @@ below run when the change reaches what they read
 
 The blocking rules count as exact (the exception above) on these terms. The focus and skip rule
 takes `test`, `it`, `describe` and `suite` in a test file for test functions, and refuses options
-it cannot read instead of guessing what they hold. The two promise rules take the type checker's
+it cannot read instead of guessing what they hold (not those of `use`, `extend` and `configure`,
+which take fixtures or settings and cannot skip or focus a test). The two promise rules take the type checker's
 verdict. The observing ones judge: what a wait is for, which words are a path, whether a seed is
 fixed, which calls answer a request, and, for actionlint, another project's lists of what exists.
 

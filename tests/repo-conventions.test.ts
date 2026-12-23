@@ -796,6 +796,7 @@ test("the focus and skip finder reads focus, skip and todo in every form it can 
     [`test("a", async (t) => { t.runOnly(true); });`, "only"],
     [`test.skip("a", () => {});`, "skip"],
     [`test("a", { skip: true }, () => {});`, "skip"],
+    [`test.describe.skip("a", () => {});`, "skip"],
     [`test("a", { ["skip"]: true }, () => {});`, "skip"],
     [`test("a", { [\`only\`]: true }, () => {});`, "only"],
     [`test("a", { ["todo" as const]: "later" }, () => {});`, "todo"],
@@ -835,6 +836,9 @@ test("the focus and skip finder reads focus, skip and todo in every form it can 
     `test("a", { [key]: true }, () => {});`,
     `const key = "skip"; test("a", { [key]: true }, () => {});`,
     `test("a", { ["sk" + "ip"]: true }, () => {});`,
+    // The same unreadable objects on a call that declares a test.
+    `test("a", { ...devices["iPhone 13"] }, () => {});`,
+    `test.describe("a", options, () => {});`,
   ]) {
     assert.deepEqual(kinds(body), ["opaque-options"], body);
   }
@@ -865,6 +869,11 @@ test("the focus and skip finder leaves words that are not the test API alone", (
     test.use({ [name]: 1 });
     test.extend({ [fixture]: async ({}, use) => use(1) });
     test.describe.configure({ [key]: "serial" });
+    test.use({ ...devices["iPhone 13"] });
+    test.use(options);
+    test.use({ ...options, ...device() });
+    base.extend(fixtures).extend({ ...more.fixtures });
+    test.describe.configure(process.env.CI ? settings() : { ...serial });
   `;
   assert.deepEqual(findFocusAndSkips("a.test.ts", clean), []);
 });
