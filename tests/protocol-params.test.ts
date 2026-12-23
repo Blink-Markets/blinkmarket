@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   ProtocolParams,
   TEST_TOKEN_PRICE_MICROS,
+  assertParamsUnit,
   governorDefaults,
   presets,
 } from "../packages/schemas/src/index.ts";
@@ -264,4 +265,58 @@ test("the fee floor and the maker share are in both presets and optional for p2-
   const parsed = ProtocolParams.parse(p2Alpha1);
   assert.equal(parsed.minTakerFee, undefined);
   assert.equal(parsed.makerFeeShareBps, undefined);
+});
+
+const AMOUNTS = ["registrationFee", "minRoleStake", "creditUnit", "keeperReward", "minTakerFee"] as const;
+// The preset's five amounts, moved from the 6 decimals they are written in to `decimals`.
+const presetAt = (decimals: number) => ({
+  ...presets.baseSepolia,
+  ...Object.fromEntries(
+    AMOUNTS.map((name) => [
+      name,
+      ((BigInt(presets.baseSepolia[name]!) * 10n ** BigInt(decimals)) / 10n ** 6n).toString(),
+    ]),
+  ),
+});
+
+test("the amounts of the params must be written in the collateral's decimals", () => {
+  const six = presetAt(6);
+  const eighteen = presetAt(18);
+  assert.doesNotThrow(() => assertParamsUnit(six, 10n ** 6n));
+  assert.doesNotThrow(() => assertParamsUnit(eighteen, 10n ** 18n));
+  // One amount in the wrong decimals is enough, in both directions, and the error names it.
+  for (const name of AMOUNTS) {
+    assert.throws(
+      () => assertParamsUnit({ ...eighteen, [name]: six[name] }, 10n ** 18n),
+      new RegExp(`PARAMS_UNIT_MISMATCH: ${name} `),
+    );
+    assert.throws(
+      () => assertParamsUnit({ ...six, [name]: eighteen[name] }, 10n ** 6n),
+      new RegExp(`PARAMS_UNIT_MISMATCH: ${name} `),
+    );
+  }
+});
+
+test("the unit check allows 0, which turns an amount off, and its exact bounds", () => {
+  const unit = 10n ** 18n;
+  const base = presetAt(18);
+  assert.doesNotThrow(() => assertParamsUnit({ ...base, keeperReward: "0", minTakerFee: "0" }, unit));
+  const at = (minTakerFee: bigint) => () =>
+    assertParamsUnit({ ...base, minTakerFee: minTakerFee.toString() }, unit);
+  assert.doesNotThrow(at(unit / 100_000n));
+  assert.throws(at(unit / 100_000n - 1n), /PARAMS_UNIT_MISMATCH: minTakerFee /);
+  assert.doesNotThrow(at(unit * 100_000n));
+  assert.throws(at(unit * 100_000n + 1n), /PARAMS_UNIT_MISMATCH: minTakerFee /);
+});
+
+test("a plan refuses params written for another collateral", async () => {
+  const { planProtocolDeployment } = await import("../packages/adapters/src/protocol-deployer.ts");
+  const deployer = `0x${"11".repeat(20)}` as const;
+  const treasury = `0x${"22".repeat(20)}` as const;
+  assert.throws(
+    () => planProtocolDeployment({ deployer, nonce: 0, params: presetAt(18), treasury }),
+    /PARAMS_UNIT_MISMATCH: registrationFee /,
+  );
+  // The price source of a new deployment counts in the same unit: one collateral unit per whole token.
+  assert.equal(BigInt(TEST_TOKEN_PRICE_MICROS), 10n ** 6n);
 });
