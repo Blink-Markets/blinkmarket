@@ -24,6 +24,11 @@ const fails = (context) => (node) =>
 
 const unused = (context, declaring) => context.sourceCode.getDeclaredVariables(declaring).every((v) => v.references.length === 0);
 
+/** Whether the value of `node` is thrown away, awaited or not. */
+const isDiscarded = ({ parent }) =>
+  parent.type === "ExpressionStatement" ||
+  ((parent.type === "AwaitExpression" || (parent.type === "UnaryExpression" && parent.operator === "void")) && isDiscarded(parent));
+
 const noSwallowedError = {
   meta: {
     type: "problem",
@@ -31,16 +36,23 @@ const noSwallowedError = {
     messages: { swallowed: "This catch neither uses nor rethrows what it caught, so any error passes here." },
   },
   create(context) {
+    const drops = (handler) =>
+      isFunction(handler) &&
+      (handler.params.length === 0 || unused(context, handler)) &&
+      !contains(context, handler.body, fails(context));
+    const report = (node) => context.report({ node, messageId: "swallowed" });
     return {
       CatchClause(node) {
         if (node.param && !unused(context, node)) return;
-        if (!contains(context, node.body, fails(context))) context.report({ node, messageId: "swallowed" });
+        if (!contains(context, node.body, fails(context))) report(node);
       },
-      "CallExpression[callee.property.name='catch']"(node) {
-        const [handler] = node.arguments;
-        if (!isFunction(handler)) return;
-        if (handler.params.length > 0 && !unused(context, handler)) return;
-        if (!contains(context, handler.body, fails(context))) context.report({ node: handler, messageId: "swallowed" });
+      "CallExpression[callee.property.name='catch']"({ arguments: [handler] }) {
+        if (drops(handler)) report(handler);
+      },
+      // The same in `then(onValue, onError)`, when onError does nothing and nobody reads the answer.
+      "CallExpression[callee.property.name='then']"(node) {
+        const [, handler] = node.arguments;
+        if (isDiscarded(node) && drops(handler) && doesNothing(context, handler.body)) report(handler);
       },
     };
   },
@@ -399,6 +411,13 @@ const isEmptyBody = (context, body) =>
       )
     : Boolean(constant(context, body));
 
+/** An empty body that does not even answer: `{}` or `undefined`. */
+const doesNothing = (context, body) =>
+  isEmptyBody(context, body) &&
+  (body.type === "BlockStatement"
+    ? body.body.every((statement) => !statement.argument || constant(context, statement.argument).value === undefined)
+    : constant(context, body).value === undefined);
+
 const isText = (node) =>
   (node?.type === "Literal" && typeof node.value === "string") ||
   node?.type === "TemplateLiteral" ||
@@ -443,12 +462,33 @@ function assertion(context, callee) {
 
 const equalities = new Set(["equal", "strictEqual", "deepEqual", "deepStrictEqual"]);
 
+/** Whether `node` is only put in a variable that nothing reads. */
+function isNeverRead(context, node) {
+  const { parent } = node;
+  const target =
+    parent.type === "VariableDeclarator"
+      ? parent.id
+      : parent.type === "AssignmentExpression" && parent.parent.type === "ExpressionStatement"
+        ? parent.left
+        : undefined;
+  if (target?.type !== "Identifier") return false;
+  const variable = variableOf(context, target);
+  return Boolean(variable) && !variable.references.some((reference) => reference.isRead());
+}
+
 const noVacuousAssertion = {
-  meta: { type: "problem", schema: [], messages: { vacuous: "This assertion cannot fail." } },
+  meta: {
+    type: "problem",
+    schema: [],
+    messages: { vacuous: "This assertion cannot fail.", unread: "Nothing waits for this assertion: await it." },
+  },
   create(context) {
     return {
       CallExpression(node) {
         const name = assertion(context, node.callee);
+        if ((name === "rejects" || name === "doesNotReject") && isNeverRead(context, node)) {
+          context.report({ node, messageId: "unread" });
+        }
         const [first, second] = node.arguments;
         const value = name && constant(context, first);
         if (!value) return;

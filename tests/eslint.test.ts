@@ -30,13 +30,36 @@ test("a promise nothing waits for, and an await of no promise, are refused", asy
   // With a rejection handled the promise cannot fail unseen (tests/postgres/rfq-relay.test.ts).
   assert.deepEqual(await rules(inTest("const p = Promise.resolve();\n void p.then(() => 1, () => 2);")), []);
   assert.deepEqual(await rules(inTest("await 1;")), ["@typescript-eslint/await-thenable"]);
+  // A rejection check that is stored and never read is waited for by nobody.
+  for (const body of [
+    "const p = assert.rejects(async () => {});",
+    "let p;\n p = assert.rejects(async () => {});",
+    "const p = assert.doesNotReject(async () => {});",
+  ]) {
+    assert.deepEqual(await rules(inTest(body)), ["blink/no-vacuous-assertion"], body);
+  }
+  for (const body of [
+    "const p = assert.rejects(async () => {});\n await p;",
+    "const all = [assert.rejects(async () => {})];\n await Promise.all(all);",
+    "let p;\n p = assert.rejects(async () => {});\n await p;",
+  ]) {
+    assert.deepEqual(await rules(inTest(body)), [], body);
+  }
   // node:test waits for what it registers. The exception also covers an unawaited subtest, which
   // the runner itself fails.
   assert.deepEqual(await rules(`${imports}test("t", () => assert.ok(Math.PI));\n`), []);
 });
 
 test("a catch that drops the error is refused", async () => {
-  for (const body of ["try { JSON.parse('{'); } catch {}", "try { JSON.parse('{'); } catch (error) { return; }", "await Promise.reject(new Error()).catch(() => undefined);"]) {
+  for (const body of [
+    "try { JSON.parse('{'); } catch {}",
+    "try { JSON.parse('{'); } catch (error) { return; }",
+    "await Promise.reject(new Error()).catch(() => undefined);",
+    // A rejection handler that does nothing is a catch under another name.
+    "await Promise.reject(new Error()).then(() => {}, () => {});",
+    "await Promise.reject(new Error()).then(undefined, () => undefined);",
+    "void Promise.reject(new Error()).then((value) => assert.ok(value), () => { return; });",
+  ]) {
     assert.deepEqual(await rules(inTest(body)), ["blink/no-swallowed-error"], body);
   }
   for (const body of [
@@ -44,6 +67,12 @@ test("a catch that drops the error is refused", async () => {
     "try { JSON.parse('{'); } catch { throw new Error('bad'); }",
     "try { JSON.parse('{'); } catch { assert.fail('bad'); }",
     "await Promise.reject(new Error()).catch((error: unknown) => assert.ok(error));",
+    // Its answer, or what it records, is something a later assertion can read.
+    "await Promise.reject(new Error()).then(() => 'resolved', () => 'rejected');",
+    "let failed = false;\n await Promise.reject(new Error()).then(() => {}, () => { failed = true; });\n assert.ok(failed);",
+    "await Promise.reject(new Error()).then(() => {}, (error: unknown) => assert.ok(error));",
+    // What the chain answers is read, so undefined says that it rejected (tests/helpers/lifecycle.ts).
+    "const made = await Promise.reject(new Error()).then((value) => ({ value }), () => undefined);\n assert.ok(!made);",
   ]) {
     assert.deepEqual(await rules(inTest(body)), [], body);
   }
