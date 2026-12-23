@@ -4,8 +4,8 @@ import { posix } from "node:path";
 import ts from "typescript";
 
 // The selector behind `pnpm check:changed`: from the changed paths it picks the typechecks, the
-// test files and the cheap gates a change needs, so a local run is not the full `pnpm check`
-// (which CI runs on every pull request). The pieces are pure functions over an in-memory view of
+// test files and the cheap gates a change needs, so a local run is not the full `pnpm check`, and
+// a pull request runs only the test files the change reaches. The pieces are pure functions over an in-memory view of
 // the repository (`createGraph`), so tests/check-changed.test.ts can drive them with a toy repo.
 
 const codeFile = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
@@ -16,8 +16,26 @@ const jsToTs = { ".js": ".ts", ".jsx": ".tsx", ".mjs": ".mts", ".cjs": ".cts" };
 /** `pnpm test` runs exactly these files (`node --import tsx --test tests/*.test.ts`). */
 export const unitTest = /^tests\/[^/]+\.test\.ts$/;
 
-/** Always part of a local run: the repository-rule lints, as in the CI `conventions` job. */
+/** The repository-rule lints, which the CI `conventions` job runs on every pull request. */
 export const conventionsTest = "tests/repo-conventions.test.ts";
+
+/**
+ * Test files that run because of what the graph cannot see: they list directories, walk the whole
+ * tree or read files named only at run time. Each runs for every change that is not
+ * documentation alone, or for the changes `when` matches. Add a file here, with its reason, when
+ * a selection missed it for that cause.
+ */
+export const alwaysRunTests = [
+  { file: conventionsTest, reason: "as the CI conventions job does" },
+  { file: "tests/check-changed.test.ts", reason: "because it selects from the whole tree as it is" },
+  { file: "tests/verify-plan.test.ts", reason: "because it routes every tracked file through the table" },
+  { file: "tests/mechanism-model-isolation.test.ts", reason: "because it walks the tree for who imports the model" },
+  {
+    file: "tests/deploy-preflight.test.ts",
+    reason: "because it reads the source of every script the runbook names",
+    when: /^scripts\/[^/]+\.ts$/,
+  },
+];
 
 /**
  * Changes that every test, typecheck and build depends on. Anything here runs the full
@@ -29,7 +47,9 @@ export const fullSuiteTriggers = [
   { pattern: /^pnpm-(lock|workspace)\.yaml$/, reason: "the lockfile or the workspace changed" },
   { pattern: /^tsconfig[^/]*\.json$/, reason: "the root TypeScript configuration changed" },
   { pattern: /^\.(nvmrc|npmrc)$/, reason: "the runtime pin or the registry configuration changed" },
-  { pattern: /^\.github\/actions\/setup\//, reason: "the CI setup of the test runner changed" },
+  { pattern: /^\.gitattributes$/, reason: "the line endings of every checkout changed" },
+  { pattern: /^\.github\/(workflows|actions)\//, reason: "the CI workflow or the setup of the test runner changed" },
+  { pattern: /^scripts\/(ci-plan|verify-plan|check-changed)[^/]*$/, reason: "the plan or the test selection changed" },
 ];
 
 // Paths whose change needs the contract compile and EIP-170 check (scripts/check-contracts.mjs).
@@ -39,6 +59,10 @@ const contractInputs = [
   /^packages\/adapters\/src\/protocol-abi/,
   /^scripts\/check-contracts\.mjs$/,
 ];
+
+// What scripts/check-contracts.mjs compiles into contracts/artifacts. The artifacts are ignored by
+// git, so no import or literal leads from a test that reads them back to these sources.
+const artifactInputs = [/^contracts\/src\//, /^scripts\/check-contracts\.mjs$/];
 
 // What each typecheck compiles. A path changes a typecheck when it is one of these roots or a
 // file that one of them imports, directly or through other files.
@@ -74,6 +98,7 @@ function normalizeLiteral(text) {
  * `require("x")`, `import x = require("x")`, `import("x").T`) and the string literals it holds.
  * Comments are not literals, so prose that names a path does not count as reading it. `spawned`
  * holds the literals that a spawn-family call receives, directly or through a variable it passes.
+ * `computed` says that some `import()` or `require()` takes a specifier that is not a literal.
  */
 function scan(path, text) {
   const kind = /\.[jt]sx$/.test(path) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
@@ -83,6 +108,7 @@ function scan(path, text) {
   const spawned = new Set(); // literals in the arguments of a spawn call
   const spawnedNames = new Set(); // identifiers in those arguments
   const declared = new Map(); // variable name -> literals of its initializer
+  let computed = false;
   const literalsIn = (root) => {
     const found = [];
     const walk = (node) => {
@@ -129,6 +155,7 @@ function scan(path, text) {
       const isLoader =
         target.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(target) && target.text === "require");
       if (isLoader && argument !== undefined && ts.isStringLiteralLike(argument)) imports.add(argument.text);
+      else if (isLoader) computed = true;
     } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
       imports.add(node.argument.literal.text);
     }
@@ -136,7 +163,7 @@ function scan(path, text) {
   };
   visit(file);
   for (const name of spawnedNames) for (const text of declared.get(name) ?? []) spawned.add(text);
-  return { imports, literals, spawned };
+  return { imports, literals, spawned, computed };
 }
 
 function isLiteralPart(node) {
@@ -175,7 +202,7 @@ export function createGraph({ sources, others = [], workspace = {}, packageScrip
   const nodes = new Map();
   for (const [path, text] of Object.entries(sources)) {
     const edges = new Set();
-    const { imports, literals, spawned } = scan(path, text);
+    const { imports, literals, spawned, computed } = scan(path, text);
     for (const specifier of imports) {
       if (specifier.startsWith(".")) {
         const base = posix.normalize(posix.join(posix.dirname(path), specifier));
@@ -190,6 +217,13 @@ export function createGraph({ sources, others = [], workspace = {}, packageScrip
       } else if (workspace[specifier] !== undefined) {
         edges.add(workspace[specifier]);
       }
+    }
+    // A computed specifier is built from names the file holds, so the modules it names in full
+    // count as imported.
+    for (const literal of computed ? literals : []) {
+      const bases = [posix.normalize(literal), posix.join(posix.dirname(path), literal)];
+      const found = bases.flatMap(candidatesFor).find((candidate) => Object.hasOwn(sources, candidate));
+      if (found !== undefined && found !== path) edges.add(found);
     }
     const spawns = spawnedScripts(path, spawned, packageScripts, sources);
     for (const target of spawns) edges.add(target);
@@ -300,7 +334,7 @@ function mentions(node, path) {
   for (const front of pathFronts(node)) if (path.startsWith(front)) return true;
   const name = posix.basename(path);
   const directory = posix.basename(posix.dirname(path));
-  const isCode = typeScriptLike.test(path) && !path.startsWith("scripts/");
+  const isCode = typeScriptLike.test(path) && !path.endsWith(".json") && !path.startsWith("scripts/");
   for (const literal of normalizedLiterals(node)) {
     if (genericNames.has(literal)) continue;
     if (path === literal || path.startsWith(`${literal}/`)) return true;
@@ -375,13 +409,21 @@ export function planCheck(paths, graph, docsOnlyPattern) {
         );
       }
     }
+    const compiled = paths.find((path) => artifactInputs.some((pattern) => pattern.test(path)));
+    if (compiled !== undefined && readsArtifacts(graph, via)) {
+      reasons.push(`reads contracts/artifacts, compiled from ${compiled}`);
+    }
     for (const reachedFile of via.keys()) {
       for (const path of mentionsAny(reachedFile)) {
         const where = reachedFile === file ? "" : ` (in ${reachedFile})`;
         reasons.push(`names ${path}${where}`);
       }
     }
-    if (file === conventionsTest) reasons.push("always runs, as the CI conventions job does");
+    const unseen = alwaysRunTests.find((entry) => entry.file === file);
+    const due =
+      unseen !== undefined &&
+      (file === conventionsTest || (!plan.docsOnly && (unseen.when === undefined || paths.some((path) => unseen.when.test(path)))));
+    if (due) reasons.push(`always runs, ${unseen.reason}`);
     if (reasons.length > 0) plan.tests.push({ file, reasons: [...new Set(reasons)] });
   }
   return plan;
@@ -396,10 +438,12 @@ function describeChain(chain) {
  * only `scripts/check-contracts.mjs` writes.
  */
 export function needsArtifacts(plan, graph) {
-  return plan.tests.some((entry) =>
-    [...reachable(graph, [entry.file]).keys()].some((file) =>
-      [...(graph.nodes.get(file)?.literals ?? [])].some((literal) => literal.includes("contracts/artifacts")),
-    ),
+  return plan.tests.some((entry) => readsArtifacts(graph, reachable(graph, [entry.file])));
+}
+
+function readsArtifacts(graph, via) {
+  return [...via.keys()].some((file) =>
+    [...(graph.nodes.get(file)?.literals ?? [])].some((literal) => literal.includes("contracts/artifacts")),
   );
 }
 
