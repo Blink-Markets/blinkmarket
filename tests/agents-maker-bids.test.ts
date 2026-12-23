@@ -180,3 +180,10 @@ test("a bid whose post failed is sent again on the next tick", async () => {
   assert.equal(m.posted.length, 2, "it is counted once");
   assert.deepEqual(m.skipped(), [["c", "NOT_HELD"]]);
 });
+
+test("a retry of a bid for every share the maker holds does not count against itself", async () => {
+  const m = makerWith({ down: { posts: 1 } });
+  await assert.rejects(m.tick(1000n, m.ask("a")), BlinkApiError);
+  await m.tick(1002n, m.ask("a"));
+  assert.deepEqual([m.posted.length, m.skipped()], [1, []]);
+});

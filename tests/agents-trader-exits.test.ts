@@ -403,3 +403,34 @@ test("a forecast trades while it is fresh, and the newest one counts, submitted 
   assert.equal(await side({ prior: prior(60), intent: { probabilityBps: 2000, noteBytes: note(now - DAY) } }), "YES", "an older one waits to be sent");
   assert.equal(await side({ intent: { probabilityBps: 2000, noteBytes: note(now - 3 * DAY) } }), undefined);
 });
+
+test("two empty answers with the shares seen in between do not end a position", async () => {
+  const w = world();
+  await w.tick();
+  const { held, cost } = w.chain;
+  for (let i = 0; i < 2; i++) {
+    Object.assign(w.chain, { held: 0n, cost: 0n });
+    await w.tick();
+    Object.assign(w.chain, { held, cost });
+    await w.tick();
+  }
+  assert.equal(w.events("position_gone").length, 0);
+});
+
+test("a saved note that cannot be read is passed over, and the trader goes on", async () => {
+  for (const noteBytes of ["", "null", "{}", '{"checkedAt":"soon"}']) {
+    const w = world({ roles: ["forecaster", "trader"] });
+    w.state.watch = { "1": { prior: { probabilityBps: 8000, answeredAt: Math.floor(Date.now() / 1000) }, intent: { probabilityBps: 2000, noteBytes } } } as never;
+    await w.tick();
+    assert.equal(w.requests[0]?.side, "YES", noteBytes);
+  }
+});
+
+test("a full request limit when entering a market ends the tick without an error", async () => {
+  const w = world();
+  w.ctx.client.createRfq = (async () => {
+    throw new BlinkApiError(409, { code: "RFQ_LIMIT_REACHED", details: {} } as never);
+  }) as never;
+  await w.tick();
+  assert.equal(w.sent.length, 0);
+});
