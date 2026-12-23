@@ -154,6 +154,8 @@ test("the home page lists the three newest testnet markets, read only when the s
   });
   await page.goto("./", { waitUntil: "load" });
   await expect(page.locator("svg[data-ready]").first()).toBeAttached();
+  // Long enough for a list that loads at once to fetch its reader and call the API.
+  await page.waitForTimeout(1500);
   expect(api.requests, "nothing is read while the section is far below the screen").toEqual([]);
 
   const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Testnet markets" }) });
@@ -169,6 +171,15 @@ test("the home page lists the three newest testnet markets, read only when the s
   expect(api.unexpected).toEqual([]);
   expect(api.requests.map((r) => r.path)).toEqual(["/v1/markets", "/v1/markets/freshness"]);
   expect(new URLSearchParams(api.requests[1]!.search).get("ids")).toBe("5,3");
+});
+
+test("with more than one page of markets the home page says that it shows the newest of the first 100", async ({ page }) => {
+  await stubApi(page, { "/v1/markets": { body: marketsPageBody([98, 99, 100].map((id) => listItem(String(id), { state: "FINAL" })), "100") } });
+  await page.goto("./");
+  const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Testnet markets" }) });
+  await section.scrollIntoViewIfNeeded();
+  await expect(section.getByTestId("live-markets-more")).toHaveText("These are the newest of the first 100 testnet markets.");
+  await expect(section).not.toContainText("The newest markets");
 });
 
 test("when the API cannot be read the home page says so in the section and keeps its link to the markets", async ({ page }) => {

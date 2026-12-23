@@ -130,7 +130,7 @@ function Ready({ done, newest, retry }: { done: Done; newest: number | undefined
       <p className={styles.lede}>
         {newest === undefined
           ? "Newest first. Forecast and freshness are read for the open markets among the 20 newest; what forecasters reported in their notes is marked (reported)."
-          : "The newest markets. Forecast and freshness are read for the open ones; what forecasters reported in their notes is marked (reported)."}
+          : "Newest first. Forecast and freshness are read for the open markets; what forecasters reported in their notes is marked (reported)."}
       </p>
       {hasMore && (
         <p className={styles.lede} data-testid="live-markets-more">
