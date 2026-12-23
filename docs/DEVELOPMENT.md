@@ -31,7 +31,7 @@ There is no signer process. API modes are enabled layer by layer, and each inclu
 
 - `scaffold`: no database. A valid request for a feature that is not enabled returns 501.
 - `identity`: needs `API_DATABASE_URL` and `WALLET_BINDING_ORIGIN`. Adds self-serve wallet identity (`/v1/auth/wallet-challenges`, `/v1/auth/wallet-verifications`). Signature checks need `BASE_SEPOLIA_RPC_URL`; without it every check answers `503 SIGNATURE_CHECK_UNAVAILABLE`.
-- `markets`: also needs `BLINK_DEPLOYMENT_ID`, `SPEC_OBJECT_DIRECTORY` and `SPEC_PUBLIC_ORIGIN`. Adds the public protocol reads, content upload, human suggestions, the RFQ relay, transaction tracking, signed forecasts and consensus.
+- `markets`: also needs `BLINK_DEPLOYMENT_ID`, `SPEC_OBJECT_DIRECTORY` and `SPEC_PUBLIC_ORIGIN`. Adds the public protocol reads, content upload, human suggestions, the RFQ relay, transaction tracking, signed forecasts and consensus. Registering a transaction needs `BASE_SEPOLIA_RPC_URL`; without it `POST /v1/transactions` answers `503 CHAIN_UNAVAILABLE` for a new hash.
 
 The API, worker and indexer refuse to start when their environment holds a private key, mnemonic, key file or bare 32-byte hex value (`PLATFORM_ROLE_KEY_FORBIDDEN`).
 

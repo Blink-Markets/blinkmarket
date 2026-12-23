@@ -50,6 +50,48 @@ export function allowedMediaType(header: string | undefined) {
     : null;
 }
 
+const invalidBody = (message: string) =>
+  new IdentityError(400, "INVALID_REQUEST", {
+    details: { issues: [{ path: "body", message }] },
+  });
+const ENVELOPE_KEYS = new Set(["hash", "size", "mediaType", "content", "uri"]);
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+/**
+ * A market spec inside an upload envelope such as `{ mediaType, content }`, the content as an object
+ * or as a JSON string. Stored as sent, the envelope would become the document and the market would
+ * have no readable spec. Any other JSON that happens to have a `content` field is left alone.
+ */
+function isWrappedSpec(json: unknown): boolean {
+  if (!isObject(json) || !Object.keys(json).every((key) => ENVELOPE_KEYS.has(key)))
+    return false;
+  const inner =
+    typeof json.content === "string" ? parseJson(json.content) : json.content;
+  return (
+    isObject(inner) &&
+    typeof inner.schema === "string" &&
+    inner.schema.startsWith("blink.market-spec/")
+  );
+}
+/** An application/json upload must be JSON, and a spec must be the document itself. */
+function checkJson(bytes: Uint8Array) {
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw invalidBody("Expected valid JSON in UTF-8 for application/json");
+  }
+  if (isWrappedSpec(json))
+    throw invalidBody("Expected the market spec itself, without an envelope around it");
+}
+
 export function createContentService(deps: {
   store: ContentStore;
   identity: {
@@ -71,13 +113,10 @@ export function createContentService(deps: {
     if (!mediaType) throw new IdentityError(415, "UNSUPPORTED_MEDIA_TYPE");
     const bytes = req.body;
     if (!(bytes instanceof Uint8Array) || bytes.length === 0)
-      throw new IdentityError(400, "INVALID_REQUEST", {
-        details: {
-          issues: [{ path: "body", message: "Expected a non-empty body" }],
-        },
-      });
+      throw invalidBody("Expected a non-empty body");
     if (bytes.length > CONTENT_MAX_BYTES)
       throw new IdentityError(413, "PAYLOAD_TOO_LARGE");
+    if (mediaType === "application/json") checkJson(bytes);
     // An upload acts for an identity, so it needs the indexed registration of the key's wallet.
     if (!principal.address) throw new IdentityError(403, "NOT_REGISTERED");
     await requireRegisteredAddress(deps.reader, principal.address);
