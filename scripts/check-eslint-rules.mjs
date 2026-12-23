@@ -74,9 +74,11 @@ function variableOf(context, node) {
   return undefined;
 }
 
-// A name stands for `process` or `process.env` when every value the file gives it is that one. It
-// may be written in its declaration or later, but a name that is also given anything else (a copy,
-// say) is not followed, for none of its writes.
+// A name stands for `process` or `process.env` where every value it has been given is that one. It
+// may be written in its declaration or later. When the use and every write are in one function, the
+// writes placed before the use are asked, so that a copy assigned afterwards excuses nothing;
+// otherwise, and when none comes first, all of them are. That goes by position in the text, not by
+// the order of execution.
 
 /** What a write reference gives its name: the value, and the property a destructuring takes of it. */
 function givenBy({ identifier, writeExpr }) {
@@ -90,11 +92,21 @@ function givenBy({ identifier, writeExpr }) {
   return { value: writeExpr, property: parent.key.name ?? parent.key.value };
 }
 
-/** Whether `variable` is written at all, and every value it is given passes `is`. */
-function alwaysGiven(variable, followed, is) {
+/** The writes to `variable` that say what it holds at `use`, one of its references. */
+function writesAt(variable, use) {
+  const every = variable.references.filter((reference) => reference.isWrite());
+  const scope = variable.references.find(({ identifier }) => identifier === use)?.from.variableScope;
+  if (!scope || every.some(({ from }) => from.variableScope !== scope)) return every;
+  // In `e = Object.assign(e, ...)` the value is read before the write happens.
+  const before = every.filter(({ identifier, writeExpr }) => (writeExpr ?? identifier).range[1] <= use.range[0]);
+  return before.length > 0 ? before : every;
+}
+
+/** Whether `variable` is written at all, and every value it has been given by `use` passes `is`. */
+function alwaysGiven(variable, use, followed, is) {
   if (followed.has(variable)) return false;
   followed.add(variable);
-  const writes = variable.references.filter((reference) => reference.isWrite());
+  const writes = writesAt(variable, use);
   const all = writes.length > 0 && writes.every((reference) => {
     const given = givenBy(reference);
     return given !== undefined && is(given);
@@ -113,7 +125,7 @@ function isProcess(context, expression, followed = new Set()) {
   const [def] = variable?.defs ?? [];
   if (def?.type === "ImportBinding") return processModules.has(def.parent.source.value) && def.node.type !== "ImportSpecifier";
   if (def?.type !== "Variable") return false;
-  return alwaysGiven(variable, followed, ({ value, property }) => property === undefined && isProcess(context, value, followed));
+  return alwaysGiven(variable, node, followed, ({ value, property }) => property === undefined && isProcess(context, value, followed));
 }
 
 /** `process.env`, or a name for it: a variable, a destructured property or an import. */
@@ -127,7 +139,7 @@ function isEnv(context, expression, followed = new Set()) {
     return processModules.has(def.parent.source.value) && def.node.imported?.name === "env";
   }
   if (def?.type !== "Variable") return false;
-  return alwaysGiven(variable, followed, ({ value, property }) =>
+  return alwaysGiven(variable, node, followed, ({ value, property }) =>
     property === undefined ? isEnv(context, value, followed) : property === "env" && isProcess(context, value),
   );
 }

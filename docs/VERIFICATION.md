@@ -249,10 +249,12 @@ What these rules do not see, so that nobody takes them for more than they are:
   `it`, `describe` and `suite`.
 - Empty tests: a subtest of a test context that was handed on to a helper.
 - Environment writes: one made to a parameter that is handed `process.env`, to a value that is only
-  sometimes the environment (`env ?? process.env`), through a name that is also given some other
-  value (a write made before a copy is assigned to it included), through an array element or an
-  object property that holds the environment, through a `process` got from `require` or `import()`,
-  and through another name for `loadEnvFile`.
+  sometimes the environment (`env ?? process.env`), through a name that was also given some other
+  value (when the use and every write are in one function, only the writes before the use count,
+  going by position in the text: one that a loop runs before the environment is assigned further
+  down passes; otherwise every write counts, so a copy assigned anywhere passes it), through an
+  array element or an object property that holds the environment, through a `process` got from
+  `require` or `import()`, and through another name for `loadEnvFile`.
 - Promises: a stored one that is never read is refused only when it is `assert.rejects` or
   `doesNotReject` put straight into a variable. An async callback handed to a parameter that ignores
   what it returns (`[1].forEach(async …)`) passes: the lint rule for that, `no-misused-promises`,

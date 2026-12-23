@@ -122,7 +122,24 @@ test("a write to process.env is refused outside tests/helpers/", async () => {
   ]) {
     assert.deepEqual(await rules(inTest(body)), ["blink/no-env-write"], body);
   }
+  // Where the use and every write are in one function, a write placed after the use does not count.
   for (const body of [
+    "let e = process.env;\n e.A = '1';\n e = { ...e };",
+    "let e = process.env;\n for (const n of [1]) { e.A = String(n); e = { ...e }; }",
+    "let px = process;\n px.env.A = '1';\n px = { ...px, env: {} };",
+    "let e = process.env;\n const f = e;\n f.A = '1';\n e = {};",
+    // The value being assigned is read before the write happens.
+    "let e = process.env;\n e = Object.assign(e, { A: '1' });",
+    // No write comes first, so all of them are asked: a loop runs the later one before the use.
+    "let e;\n for (const n of [1, 2]) { if (e) e.A = String(n); e = process.env; }",
+  ]) {
+    assert.deepEqual(await rules(inTest(body)), ["blink/no-env-write"], body);
+  }
+  for (const body of [
+    // A hoisted function, written below the use, has already given the name a copy.
+    "let e = process.env;\n reset();\n e.A = '1';\n function reset() { e = { ...e }; }",
+    // Position, not execution: the second round writes the environment and is not seen.
+    "let e = {};\n for (const n of [1, 2]) { e.A = String(n); e = process.env; }",
     "let e = process.env;\n e = { ...e };\n e.A = '1';",
     "let e;\n e = process.env;\n e = { ...e };\n e.A = '1';",
     "let { env } = process;\n env = { ...env };\n env.A = '1';",
