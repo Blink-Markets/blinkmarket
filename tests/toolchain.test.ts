@@ -19,6 +19,7 @@ function versionProblem(running: string, wanted: string): string | undefined {
 interface Manifest {
   engines?: { node?: string };
   devEngines?: { runtime?: { name?: string; version?: string; onFail?: string } };
+  devDependencies?: Record<string, string>;
 }
 
 // Where the pin is written again, and the ways it can be wrong there.
@@ -74,4 +75,11 @@ test("the tests run on the Node version .nvmrc pins", () => {
 test("package.json, the lockfile and the images pin the Node version .nvmrc does", () => {
   const manifest = JSON.parse(read("package.json")) as Manifest;
   assert.deepEqual(pinProblems(manifest, read("pnpm-lock.yaml"), imageFiles(), pinned), []);
+});
+
+// With devEngines.runtime, any pnpm command that reinstalls writes package.json back with these
+// sorted: any other order shows up as an unrelated change in the next contributor's tree.
+test("devDependencies stay in the order pnpm writes them", () => {
+  const names = Object.keys((JSON.parse(read("package.json")) as Manifest).devDependencies ?? {});
+  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b, "en")));
 });
