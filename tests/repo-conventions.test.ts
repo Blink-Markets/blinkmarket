@@ -1230,6 +1230,12 @@ test("paths in prose and CODEOWNERS patterns that match nothing are reported", (
   ]);
   const owners = "# c\n/scripts/check-*  @o\n/tests/  @o\n/tests/a.test.ts @o\n/gone/  @o\n/scripts/no-*  @o\n";
   assert.deepEqual(deadOwnerPatterns(owners, repo.files), ["/gone/", "/scripts/no-*"]);
+  // As in .gitignore: a slash inside a pattern anchors it to the root, `**/` can be no directory,
+  // and a name with no slash, or with one at its end only, matches at any depth.
+  const tree = [".nvmrc", "docs/x.md", "sub/docs/y.md", "a/logs/f", "b/c/d.ts"];
+  const patterns = (lines: string[]) => deadOwnerPatterns(lines.map((line) => `${line} @o`).join("\n"), tree);
+  assert.deepEqual(patterns([".nvmrc", "docs/x.md", "**/.nvmrc", "**/logs", "b/**/d.ts", "b/**/c/", "logs/", "y.md", "*.md", "a/logs/"]), []);
+  assert.deepEqual(patterns(["docs/y.md", "c/d.ts", "c/*"]), ["docs/y.md", "c/d.ts", "c/*"]);
 });
 
 test("the paths that Markdown names exist, apart from the recorded dead references", () => {

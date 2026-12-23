@@ -177,6 +177,14 @@ export function pathsInProse(text: string, repo: Repo): string[] {
     .filter((path) => index.topLevel.has(path.split("/")[0]!) && extension.test(path));
 }
 
+/** `a/**\/b` -> itself and `a/b`. */
+function withoutDirectories(glob: string): string[] {
+  const found = /(^|\/)\*\*\//.exec(glob);
+  if (!found) return [glob];
+  const before = glob.slice(0, found.index) + found[1];
+  return withoutDirectories(glob.slice(found.index + found[0].length)).flatMap((rest) => [`${before}**/${rest}`, before + rest]);
+}
+
 /** CODEOWNERS patterns that match no tracked file. */
 export function deadOwnerPatterns(codeowners: string, files: readonly string[]): string[] {
   return codeowners
@@ -185,12 +193,16 @@ export function deadOwnerPatterns(codeowners: string, files: readonly string[]):
     .filter((line) => line !== "" && !line.startsWith("#"))
     .map((line) => line.split(/\s+/)[0]!)
     .filter((pattern) => {
-      const anchored = pattern.startsWith("/") ? pattern.slice(1) : "**/" + pattern;
-      const match = asPattern(anchored.replace(/\/$/, ""));
+      // GitHub reads these as .gitignore does: a slash before the end anchors a pattern to the root,
+      // and a leading or inner `**/` also stands for no directory at all.
+      const body = pattern.replace(/^\//, "").replace(/\/$/, "");
+      const written = pattern.startsWith("/") || body.includes("/") ? [body] : [body, `**/${body}`];
+      const matchers = written.flatMap(withoutDirectories).map(asPattern);
+      const match = (path: string) => matchers.some((matcher) => matcher.test(path));
       // A pattern matches a file, or a directory and so everything below it.
       return !files.some((file) => {
-        if (!pattern.endsWith("/") && match.test(file)) return true;
-        for (let at = posix.dirname(file); at !== "."; at = posix.dirname(at)) if (match.test(at)) return true;
+        if (!pattern.endsWith("/") && match(file)) return true;
+        for (let at = posix.dirname(file); at !== "."; at = posix.dirname(at)) if (match(at)) return true;
         return false;
       });
     });
