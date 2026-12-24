@@ -14,7 +14,7 @@ import {
 } from "../scripts/verify-plan-areas.mjs";
 // @ts-expect-error Plain JS module without a declaration file, as in tests/site-inputs.test.ts.
 import { isSiteChange } from "../scripts/site-inputs.mjs";
-import { ciText, commandsRun, workflow } from "./helpers/ci-workflow.ts";
+import { ciText, commandsRun, fullCheck, unitPartCommand, workflow } from "./helpers/ci-workflow.ts";
 
 // scripts/verify-plan.mjs turns changed paths into the verification commands. The table lives in
 // scripts/verify-plan-areas.mjs; these tests pin its mapping and keep it in step with ci.yml.
@@ -384,6 +384,8 @@ const selectedCheck = 'pnpm check:changed --ci --base "refs/remotes/origin/$DEFA
 test("the table's commands equal the run commands of the CI jobs", () => {
   const ciCommands = new Set(commandsRun({}).map((entry) => entry.command));
   for (const entry of commandsRun({ "check-mode": "selected" })) ciCommands.add(entry.command);
+  // A full run runs `pnpm check` as its steps and the unit test parts.
+  if (fullCheck.every(({ command }) => ciCommands.has(command))) ciCommands.add("pnpm check");
   // `pnpm check` runs these itself, and CI repeats some of them as a prerequisite of a job.
   const packageJson = JSON.parse(readFileSync("package.json", "utf8")) as {
     scripts: Record<string, string>;
@@ -394,7 +396,7 @@ test("the table's commands equal the run commands of the CI jobs", () => {
   );
   for (const command of ciCommands) {
     // The pull request form of `pnpm check`: the same steps with the unit tests selected.
-    if (insideCheck.has(command) || command === selectedCheck) continue;
+    if (insideCheck.has(command) || command === selectedCheck || command === unitPartCommand) continue;
     assert.ok(tableCommands.has(command), `CI runs "${command}" but the table in scripts/verify-plan-areas.mjs does not list it`);
   }
   for (const command of tableCommands) {
@@ -424,16 +426,23 @@ function assertCiMatchesTable(paths: string[]): void {
   const perPush = new Set(areas.filter((area) => area.perPush).flatMap((area) => area.commands));
   const listed = new Set(plan.steps.map((step) => step.command).filter((command) => perPush.has(command)));
   const run = commandsRun(outputs);
-  // In a selected run the `check` job swaps `pnpm check` for the selection.
-  const commands = new Set(run.map((entry) => (entry.command === selectedCheck ? "pnpm check" : entry.command)));
+  // `pnpm check` is, in a full run, its steps and the unit test parts, and in a selected run the
+  // selection.
+  const ofFullCheck = (entry: { job: string; command: string }) =>
+    fullCheck.some((full) => full.job === entry.job && full.command === entry.command);
+  const formOf = (entry: { job: string; command: string }) =>
+    ofFullCheck(entry) || entry.command === selectedCheck ? "pnpm check" : entry.command;
+  const commands = new Set(run.map(formOf));
   for (const command of listed) assert.ok(commands.has(command), `${label}: verify:plan lists "${command}", CI skips it`);
-  for (const { job, command } of run) {
-    const form = command === selectedCheck ? "pnpm check" : command;
+  for (const entry of run) {
+    const { job, command } = entry;
     // A job repeats the contract compile as its prerequisite.
-    if (listed.has(form) || command === "pnpm check:contracts") continue;
+    if (listed.has(formOf(entry)) || command === "pnpm check:contracts") continue;
     assert.fail(`${label}: CI runs "${command}" in ${job}, verify:plan does not list it`);
   }
-  const usedFull = run.some((entry) => entry.command === "pnpm check");
+  const fullRan = run.filter(ofFullCheck).length;
+  assert.ok(fullRan === 0 || fullRan === fullCheck.length, `${label}: a part of the full pnpm check`);
+  const usedFull = fullRan === fullCheck.length;
   const usedSelected = run.some((entry) => entry.command === selectedCheck);
   if (plan.skipCheck) {
     assert.ok(!usedFull && !usedSelected, `${label}: documentation only, but the check job runs`);

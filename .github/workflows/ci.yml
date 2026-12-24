@@ -4,7 +4,8 @@ name: Blink checks
 # paths-ignore never reports. So pull requests always start this workflow, the first job
 # (changes) decides what the pull request's paths need, every other job skips what they do not,
 # and the last job (ci-ok) always runs and is the one check to require: it passes when every job
-# it needs passed or was skipped, and fails when any failed or was cancelled. The conventions job
+# it needs passed or was skipped, and fails when any failed or was cancelled (in a full run,
+# unit-tests must have passed, not been skipped). The conventions job
 # is the exception to the skipping: it lints the documentation itself, so it runs on every pull
 # request.
 # The decision is scripts/ci-plan.mjs on the table of scripts/verify-plan-areas.mjs, which
@@ -12,6 +13,8 @@ name: Blink checks
 # the check job keeps every other step of `pnpm check`, the lint among them, and runs the unit
 # tests that the change reaches (`pnpm check:changed --ci`) instead of all of them; a change to the
 # paths on the documentation-only list (in the changes job) alone runs only conventions.
+# A full run does not call `pnpm check`: the check job runs its steps without the tests, and the
+# unit-tests job runs those in parts on runners of their own.
 # A pull request is judged by everything it would bring to the default branch (the diff from its
 # merge base with that branch), not by its delta to its own base. A stacked pull request (based on
 # another task branch) therefore runs what its whole stack needs: retargeting it to main starts
@@ -125,9 +128,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.check != 'false'
     runs-on: ubuntu-latest
-    # Typechecks, lint, contract sizes, the unit tests (about 15 minutes for all of them),
-    # boundaries and the builds.
-    # Full runs have taken about 750 to 1120 seconds, depending on the runner.
+    # Typechecks, lint, contract sizes, boundaries and the builds: a few minutes in a full run,
+    # whose unit tests are in the unit-tests job. A selected run has its tests here, and a change to
+    # code that most tests import selects nearly the whole suite, which alone has taken up to about
+    # 16 minutes in one process.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -135,7 +139,15 @@ jobs:
           # check:changed diffs the checked-out merge commit against the default branch.
           fetch-depth: 0
       - uses: ./.github/actions/setup
-      - run: pnpm check
+      # A full run: the steps of the `check` script in package.json but its tests, which the
+      # unit-tests job runs. tests/check-changed.test.ts holds the two jobs to that script.
+      - run: pnpm typecheck
+        if: needs.changes.outputs.check-mode != 'selected'
+      - run: pnpm lint
+        if: needs.changes.outputs.check-mode != 'selected'
+      - run: pnpm check:contracts
+        if: needs.changes.outputs.check-mode != 'selected'
+      - run: pnpm check:boundaries
         if: needs.changes.outputs.check-mode != 'selected'
       # Every step of pnpm check, with only the unit tests that the change reaches.
       - run: pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"
@@ -148,6 +160,35 @@ jobs:
         if: needs.changes.outputs.services != 'false'
       - run: pnpm test:service-build
         if: needs.changes.outputs.services != 'false'
+  unit-tests:
+    needs: changes
+    # The unit tests of a full run; a selected one runs its test files in the check job.
+    if: needs.changes.outputs.check-mode != 'selected'
+    runs-on: ubuntu-latest
+    # `pnpm test` in parts, each on a runner of its own. The parts are node's --test-shard: every
+    # n-th file of the sorted list, so a new test file is in one part without an edit here. Three
+    # parts were no shorter when measured: by index, most of the long files fell into one of them.
+    # tests/ci-workflow.test.ts holds the parts to the whole suite. The slowest part is expected to
+    # take up to about 12 minutes.
+    timeout-minutes: 25
+    strategy:
+      # A failed part does not cancel the others, so one run shows every failure.
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # As in the check job: the tests read the history.
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      # The tests that read compiled contracts need them.
+      - run: pnpm check:contracts
+      # The `test` script with the shard option, which node reads only before the files.
+      - run: pnpm exec node --import tsx --test --test-shard="$PART/$PARTS" tests/*.test.ts
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
   q13-invariants:
     needs: changes
     if: needs.changes.outputs.q13 != 'false'
@@ -265,15 +306,18 @@ jobs:
           retention-days: 7
   ci-ok:
     # The one check to require on main. It always runs, even when a job it needs failed or was
-    # skipped, and a skipped job counts as passed.
+    # skipped, and a skipped job counts as passed. The exception is unit-tests in a full run: its
+    # parts are the unit tests, so only success passes.
     if: always()
-    needs: [changes, conventions, check, q13-invariants, postgres, alpha-local, contracts, browsers]
+    needs: [changes, conventions, check, unit-tests, q13-invariants, postgres, alpha-local, contracts, browsers]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - id: verdict
         env:
           NEEDS_RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHECK_MODE: ${{ needs.changes.outputs.check-mode }}
+          UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
         run: |
           echo "Job results: $NEEDS_RESULTS"
           for result in $NEEDS_RESULTS; do
@@ -282,3 +326,7 @@ jobs:
               *) echo "A needed job ended as $result."; exit 1 ;;
             esac
           done
+          if [ "$CHECK_MODE" != "selected" ] && [ "$UNIT_TESTS_RESULT" != "success" ]; then
+            echo "A full run needs every part of unit-tests to pass; they ended as '$UNIT_TESTS_RESULT'."
+            exit 1
+          fi

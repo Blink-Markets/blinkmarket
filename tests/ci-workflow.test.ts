@@ -1,16 +1,28 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
 import { outputNames } from "../scripts/ci-plan.mjs";
 import {
   ciText,
   commandsRun,
+  fullCheck,
   needsOf,
   parseCondition,
+  unitPartCommand,
   unplannedJobs,
   workflow,
   type Step,
@@ -25,14 +37,17 @@ import {
 const alwaysRun = "conventions";
 const gated = Object.keys(workflow.jobs).filter((name) => !unplannedJobs.includes(name));
 
-// The plan output that gates each job.
+// The condition on a plan output that gates each job. `!= '...'`, not `== '...'`: an output the
+// plan did not write runs the job.
 const gates: Record<string, string> = {
-  check: "check",
-  "q13-invariants": "q13",
-  postgres: "postgres",
-  "alpha-local": "alpha-local",
-  contracts: "contracts",
-  browsers: "web",
+  check: "needs.changes.outputs.check != 'false'",
+  // A full run only; a selected one runs its test files in the `check` job.
+  "unit-tests": "needs.changes.outputs.check-mode != 'selected'",
+  "q13-invariants": "needs.changes.outputs.q13 != 'false'",
+  postgres: "needs.changes.outputs.postgres != 'false'",
+  "alpha-local": "needs.changes.outputs.alpha-local != 'false'",
+  contracts: "needs.changes.outputs.contracts != 'false'",
+  browsers: "needs.changes.outputs.web != 'false'",
 };
 
 function stepRun(jobName: string, stepId: string): string {
@@ -89,8 +104,7 @@ test("every job but changes, conventions and ci-ok needs changes and takes its c
   for (const name of gated) {
     const job = workflow.jobs[name]!;
     assert.ok(needsOf(job).includes("changes"), `${name} needs changes`);
-    // `!= 'false'`, not `== 'true'`: an output the plan did not write runs the job.
-    assert.equal(job.if, `needs.changes.outputs.${gates[name]} != 'false'`, `${name} is gated by the plan`);
+    assert.equal(job.if, gates[name], `${name} is gated by the plan`);
   }
   assert.deepEqual(needsOf(workflow.jobs.changes!), []);
 });
@@ -140,13 +154,16 @@ test("the changes job checks out the full history, which the plan diffs against"
   assert.equal(checkout?.with?.["fetch-depth"], 0, "the plan diffs against the merge base with the default branch");
 });
 
-test("the check job runs the full pnpm check unless the plan says selected, then the selected tests", () => {
+test("the check job runs the steps of pnpm check unless the plan says selected, then check:changed", () => {
   const job = workflow.jobs.check!;
   const steps = job.steps ?? [];
   const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
   assert.equal(checkout?.with?.["fetch-depth"], 0, "check:changed diffs against the base");
-  const full = steps.find((step) => step.run === "pnpm check");
-  assert.equal(full?.if, "needs.changes.outputs.check-mode != 'selected'");
+  const fullSteps = fullCheck.filter((entry) => entry.job === "check").map((entry) => entry.command);
+  for (const command of fullSteps) {
+    const step = steps.find((candidate) => candidate.run === command);
+    assert.equal(step?.if, "needs.changes.outputs.check-mode != 'selected'", command);
+  }
   const selected = steps.find((step) => step.run?.startsWith("pnpm check:changed"));
   assert.equal(selected?.run, 'pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"');
   assert.equal(selected?.if, "needs.changes.outputs.check-mode == 'selected'");
@@ -155,13 +172,129 @@ test("the check job runs the full pnpm check unless the plan says selected, then
     commandsRun(outputs).filter((entry) => entry.job === "check").map((entry) => entry.command);
   const builds = ["pnpm build", "pnpm build:services", "pnpm test:service-build"];
   // Nothing written (the plan failed): the full check and every build.
-  assert.deepEqual(commands({}), ["pnpm check", ...builds]);
+  assert.deepEqual(commands({}), [...fullSteps, ...builds]);
   const run = ['pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"'];
   const selectedRun = (web: string, services: string) =>
     commands({ check: "true", "check-mode": "selected", web, services });
   assert.deepEqual(selectedRun("false", "false"), run);
   assert.deepEqual(selectedRun("true", "false"), [...run, "pnpm build"]);
   assert.deepEqual(selectedRun("false", "true"), [...run, "pnpm build:services", "pnpm test:service-build"]);
+});
+
+/** The matrix legs of the unit-tests job, each with the env GitHub would give its test step. */
+function unitParts(): { step: Step; env: Record<string, string> }[] {
+  const job = workflow.jobs["unit-tests"];
+  assert.ok(job, "a unit-tests job exists");
+  const parts = job.strategy?.matrix?.["part"] as number[];
+  const step = job.steps?.find((candidate) => candidate.run?.includes("--test "));
+  assert.ok(step, "the unit-tests job runs the tests");
+  return parts.map((part) => ({
+    step,
+    env: stepEnv(step, { "matrix.part": String(part), "strategy.job-total": String(parts.length) }),
+  }));
+}
+
+test("the unit-tests job splits pnpm test into parts numbered 1 to n, and runs every one to its end", () => {
+  const job = workflow.jobs["unit-tests"];
+  assert.ok(job, "a unit-tests job exists");
+  const parts = job.strategy?.matrix?.["part"] as number[];
+  assert.ok(parts.length >= 2, "more than one part");
+  // No `include` or `exclude`, which would change the legs, and no leg cancels another.
+  assert.deepEqual(job.strategy, { "fail-fast": false, matrix: { part: parts.map((_, index) => index + 1) } });
+  const steps = job.steps ?? [];
+  assert.deepEqual(
+    steps.map((step) => step.uses?.replace(/@.*/, "") ?? step.run),
+    ["actions/checkout", "./.github/actions/setup", "pnpm check:contracts", unitPartCommand],
+  );
+  // Each step holds these keys and no other: an `if`, a `shell` (`bash -n` only parses the script),
+  // an `env` or a `continue-on-error` can let a leg succeed without its tests.
+  const stepKeys = [["uses", "with"], ["uses"], ["run"], ["env", "run"]];
+  for (const [index, step] of steps.entries()) {
+    assert.deepEqual(Object.keys(step).sort(), stepKeys[index], `the keys of unit-tests step ${index + 1}`);
+  }
+  assert.deepEqual(steps[0]?.with, { "fetch-depth": 0 }, "the tests read the history, as in the check job");
+  // NODE_OPTIONS or a NODE_TEST_* variable changes which tests node runs.
+  assert.deepEqual(Object.keys(steps[3]?.env ?? {}).sort(), ["PART", "PARTS"], "the variables of the test step");
+  // The command is the `test` script with node's shard option, before the files: after them, node
+  // hands it to the test file and every part runs the whole suite.
+  const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string> };
+  const test = manifest.scripts["test"]!;
+  assert.ok(test.includes(" --test "), test);
+  assert.equal(unitPartCommand, `pnpm exec ${test.replace(" --test ", ' --test --test-shard="$PART/$PARTS" ')}`);
+  assert.deepEqual(
+    unitParts().map((leg) => leg.env),
+    parts.map((part) => ({ PART: String(part), PARTS: String(parts.length) })),
+  );
+});
+
+// ci-ok takes the success of unit-tests as proof that the suite ran. A setting above the steps can
+// break that with every step as it was: `NODE_OPTIONS=--test-only` lets a failing test file exit 0,
+// and a default shell of `bash -n {0}` runs nothing.
+test("nothing above the steps of unit-tests changes what they run", () => {
+  for (const key of ["env", "defaults"]) {
+    assert.ok(!(key in workflow), `the workflow has a top-level ${key}, which reaches the unit-tests steps`);
+  }
+  const job = workflow.jobs["unit-tests"];
+  assert.ok(job, "a unit-tests job exists");
+  assert.deepEqual(
+    Object.keys(job).sort(),
+    ["if", "needs", "runs-on", "steps", "strategy", "timeout-minutes"],
+    "the keys of the unit-tests job",
+  );
+});
+
+/**
+ * Runs the test step of every part, as the workflow writes it, in a directory that holds one stub
+ * for each name in `files`, and returns the files each part ran.
+ */
+function filesOfParts(files: string[]): string[][] {
+  const dir = mkdtempSync(join(tmpdir(), "ci-parts-"));
+  try {
+    const write = (path: string, content: string, mode = 0o644) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), content, { mode });
+    };
+    write("package.json", '{ "type": "module" }\n');
+    for (const file of files) {
+      write(
+        file,
+        `import { appendFileSync } from "node:fs";\nappendFileSync(process.env.PART_LOG, ${JSON.stringify(`${file}\n`)});\n`,
+      );
+    }
+    mkdirSync(join(dir, "node_modules"));
+    symlinkSync(realpathSync("node_modules/tsx"), join(dir, "node_modules/tsx"), "junction");
+    // `pnpm exec <command>` is the command, with the pinned Node on the path.
+    write("bin/pnpm", '#!/bin/sh\n[ "$1" = exec ] || exit 64\nshift\nexec "$@"\n', 0o755);
+    // Inside a test run, `node --test` would skip the files it is given and pass.
+    const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+    const path = [join(dir, "bin"), dirname(process.execPath), env["PATH"]].join(delimiter);
+    return unitParts().map((leg, index) => {
+      const log = join(dir, `part-${index + 1}.log`);
+      writeFileSync(log, "");
+      const result = spawnSync("bash", ["-e", "-c", leg.step.run!], {
+        cwd: dir,
+        env: { ...env, ...leg.env, PATH: path, PART_LOG: log },
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, `part ${index + 1}: ${result.stderr}${result.stdout}`);
+      return readFileSync(log, "utf8").split("\n").filter(Boolean);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("the parts together run every unit test file once, a new one included", () => {
+  const onDisk = readdirSync("tests")
+    .filter((name) => name.endsWith(".test.ts"))
+    .map((name) => `tests/${name}`);
+  assert.ok(onDisk.length > 100, "the real suite");
+  // A file added at each end of the sorted list, with no list to edit.
+  const expected = [...onDisk, "tests/0-new.test.ts", "tests/zz-new.test.ts"].sort();
+  const parts = filesOfParts(expected);
+  // Each name once: a file in no part is missing here, a file in two parts appears twice.
+  assert.deepEqual(parts.flat().sort(), expected);
+  for (const [index, files] of parts.entries()) assert.ok(files.length > 0, `part ${index + 1} runs nothing`);
 });
 
 test("a person can start the full set, and doing so cancels no push run", () => {
@@ -245,6 +378,23 @@ test("ci-ok always runs and needs every other job", () => {
   );
 });
 
+// ci-ok is the gate. A `shell` of `bash -n {0}` only parses its verdict, a skipped step leaves the
+// job green, and a variable such as BASH_ENV changes what the script does, so the job and its step
+// hold these keys and no other. A top-level env or defaults is refused below.
+test("the verdict of ci-ok runs as written, and nothing around it can pass it unread", () => {
+  const ciOk = workflow.jobs["ci-ok"]!;
+  assert.deepEqual(Object.keys(ciOk).sort(), ["if", "needs", "runs-on", "steps", "timeout-minutes"], "the keys of the ci-ok job");
+  assert.equal(ciOk.if, "always()", "ci-ok runs whatever the jobs it needs did");
+  assert.equal(ciOk.steps?.length, 1, "ci-ok is one step, the verdict");
+  const verdict = ciOk.steps[0]!;
+  assert.deepEqual(Object.keys(verdict).sort(), ["env", "id", "run"], "the keys of the verdict step");
+  assert.deepEqual(
+    Object.keys(verdict.env ?? {}).sort(),
+    ["CHECK_MODE", "NEEDS_RESULTS", "UNIT_TESTS_RESULT"],
+    "the variables of the verdict step",
+  );
+});
+
 // The lints police the documentation files that a docs-only pull request changes, and `pnpm check`
 // is skipped for those, so they run in a job of their own on every pull request.
 test("the conventions job lints every pull request, whatever the changes job says", () => {
@@ -276,10 +426,19 @@ test("the conventions job fetches the history and requires the migration baselin
   assert.equal(String(job.env?.BLINK_REQUIRE_MIGRATION_BASELINE), "1", "a missing base fails the job");
 });
 
-function runCiOk(results: string[]) {
+/** The verdict step with its env answered as GitHub would for these results of the needed jobs. */
+function runCiOk(results: string[], { checkMode = "selected", unitTests = "skipped" } = {}) {
   const script = stepRun("ci-ok", "verdict");
+  const step = workflow.jobs["ci-ok"]!.steps!.find((candidate) => candidate.id === "verdict")!;
   return spawnSync("bash", ["-c", script], {
-    env: { ...process.env, NEEDS_RESULTS: results.join(" ") },
+    env: {
+      ...process.env,
+      ...stepEnv(step, {
+        "join(needs.*.result, ' ')": results.join(" "),
+        "needs.changes.outputs.check-mode": checkMode,
+        "needs.unit-tests.result": unitTests,
+      }),
+    },
     encoding: "utf8",
   });
 }
@@ -290,6 +449,22 @@ test("ci-ok fails on a failed or cancelled job and accepts skipped ones", () => 
   assert.notEqual(runCiOk(["success", "failure", "skipped"]).status, 0);
   assert.notEqual(runCiOk(["success", "cancelled", "success"]).status, 0);
   assert.notEqual(runCiOk(["failure", "skipped", "skipped"]).status, 0);
+});
+
+// In a full run the parts are the unit tests, so a part that did not run is not a pass, though a
+// skipped job is one everywhere else. A matrix job succeeds only when every leg did.
+test("ci-ok fails a full run unless the unit test parts passed", () => {
+  const passed = ["success", "success", "success"];
+  for (const checkMode of ["full", ""]) {
+    assert.equal(runCiOk(passed, { checkMode, unitTests: "success" }).status, 0, checkMode);
+    for (const unitTests of ["skipped", "cancelled", "failure", ""]) {
+      const run = runCiOk(passed, { checkMode, unitTests });
+      assert.notEqual(run.status, 0, `${checkMode}: ${unitTests}`);
+      assert.match(run.stdout, /unit-tests/, `${checkMode}: ${unitTests}`);
+    }
+  }
+  // A selected run has no parts: the check job runs its tests.
+  assert.equal(runCiOk(["success", "success", "skipped"], { checkMode: "selected", unitTests: "skipped" }).status, 0);
 });
 
 // The base of a pull request is another task branch when it is stacked, and retargeting it to main
@@ -502,8 +677,12 @@ test("a change step without a working plan script succeeds with no outputs, so e
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.output, "");
   assert.match(run.stdout, /::warning::/);
-  const commands = commandsRun({}).map((entry) => entry.command);
-  for (const command of ["pnpm check", "pnpm build", "pnpm test:anvil", "pnpm test:browsers", "pnpm alpha:local"]) {
+  const ran = commandsRun({});
+  for (const { job, command } of fullCheck) {
+    assert.ok(ran.some((entry) => entry.job === job && entry.command === command), `${job}: ${command}`);
+  }
+  const commands = ran.map((entry) => entry.command);
+  for (const command of ["pnpm build", "pnpm test:anvil", "pnpm test:browsers", "pnpm alpha:local"]) {
     assert.ok(commands.includes(command), command);
   }
 });
