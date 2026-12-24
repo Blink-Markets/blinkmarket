@@ -17,12 +17,43 @@ import {
 } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 // @ts-expect-error Plain JS tool resolver has no declaration file.
-import { foundryBinary } from "../../scripts/foundry.mjs";
+import { anvilStateFolder, foundryBinary } from "../../scripts/foundry.mjs";
 
 // Public Anvil fixture mnemonic: never funded on a live network.
 const mnemonic = "test test test test test test test test test test test junk";
 
 export type Anvil = Awaited<ReturnType<typeof startAnvil>>;
+
+/**
+ * One entry for each node that is still up: it kills the node and discards its state. A process
+ * that ends without `stop` (it exits, dies of an uncaught error or is signalled) runs them all on
+ * its way out. Nothing runs in a process that is killed with SIGKILL.
+ */
+const up = new Set<() => void>();
+const discardAll = () => {
+  for (const discard of up) discard();
+};
+const SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
+const onSignal = (signal: NodeJS.Signals) => {
+  // Another listener means the process shuts itself down, and that stops its nodes.
+  if (process.listenerCount(signal) > 1) return;
+  discardAll();
+  for (const each of SIGNALS) process.off(each, onSignal);
+  process.kill(process.pid, signal);
+};
+function watch(discard: () => void) {
+  if (up.size === 0) {
+    process.on("exit", discardAll);
+    // First in line: a listener added with `once` is still counted when this one runs.
+    for (const signal of SIGNALS) process.prependListener(signal, onSignal);
+  }
+  up.add(discard);
+}
+function unwatch(discard: () => void) {
+  if (!up.delete(discard) || up.size > 0) return;
+  process.off("exit", discardAll);
+  for (const signal of SIGNALS) process.off(signal, onSignal);
+}
 
 export async function startAnvil(
   options: {
@@ -38,8 +69,10 @@ export async function startAnvil(
   await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
   const port = (probe.address() as { port: number }).port;
   await new Promise<void>((r, j) => probe.close((e) => (e ? j(e) : r())));
+  const binary = foundryBinary("anvil");
+  const state = anvilStateFolder();
   const node = spawn(
-    foundryBinary("anvil"),
+    binary,
     [
       "--host",
       "127.0.0.1",
@@ -54,6 +87,7 @@ export async function startAnvil(
         ? []
         : ["--base-fee", String(options.baseFee), "--gas-price", "1"]),
       "--silent",
+      ...state.args,
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
@@ -64,20 +98,23 @@ export async function startAnvil(
   node.on("error", (e) => {
     nodeError = e.message;
   });
-  const killOnExit = () => {
+  const discard = () => {
     node.kill("SIGKILL");
+    state.discard();
   };
-  process.once("exit", killOnExit);
+  watch(discard);
   let stopping: Promise<void> | undefined;
   const stop = () =>
     (stopping ??= (async () => {
-      process.off("exit", killOnExit);
-      if (node.exitCode !== null || node.signalCode !== null) return;
-      const exited = new Promise<void>((r) => node.once("exit", () => r()));
-      node.kill("SIGTERM");
-      const timer = setTimeout(() => node.kill("SIGKILL"), 3000);
-      await exited;
-      clearTimeout(timer);
+      if (node.exitCode === null && node.signalCode === null) {
+        const exited = new Promise<void>((r) => node.once("exit", () => r()));
+        node.kill("SIGTERM");
+        const timer = setTimeout(() => node.kill("SIGKILL"), 3000);
+        await exited;
+        clearTimeout(timer);
+      }
+      state.discard();
+      unwatch(discard);
     })());
   const url = "http://127.0.0.1:" + port;
   const chain = defineChain({

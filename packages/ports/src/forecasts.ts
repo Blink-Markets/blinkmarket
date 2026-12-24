@@ -32,6 +32,8 @@ export interface NewForecast {
   keyId: string;
   agentId: string;
   operatorId: string;
+  /** The request's Idempotency-Key, stored with the answer it admitted. */
+  idempotencyKey: string;
   requestId: string;
   forecaster: string;
   probabilityBps: number;
@@ -44,7 +46,9 @@ export interface NewForecast {
 export type SubmitResult =
   | { state: "ADMITTED"; receivedAt: Date }
   | { state: "CLOSED" }
-  | { state: "DUPLICATE" };
+  | { state: "DUPLICATE" }
+  /** The Idempotency-Key already admitted another answer of this forecaster; nothing was stored. */
+  | { state: "KEY_CONFLICT" };
 export type WithdrawResult =
   | { state: "WITHDRAWN"; withdrawnAt: Date }
   | { state: "NOT_FOUND" }
@@ -125,6 +129,12 @@ export interface ForecastStore {
     forecaster: string,
   ): Promise<StoredForecast | null>;
   submit(input: NewForecast): Promise<SubmitResult>;
+  /** The digest of the answer this forecaster's Idempotency-Key admitted; null for an unused key. */
+  digestOfKey(request: {
+    operatorId: string;
+    forecaster: string;
+    key: string;
+  }): Promise<string | null>;
   /** Only the key that submitted the answer, for the wallet that signed it, may withdraw it. */
   withdraw(
     submissionId: string,

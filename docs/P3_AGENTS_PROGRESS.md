@@ -1,5 +1,7 @@
 # P3 reference agents and drill progress
 
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
+
 Plan: `docs/superpowers/plans/2026-10-25-p3-reference-agents-drill.md`. Spec: `docs/superpowers/specs/2026-10-23-autonomous-market-design.md`.
 
 ## Task 1 — agent kit in `@blink/client` (2026-10-27)
@@ -8,10 +10,10 @@ Scope: the code every later P3 task imports. No contract, migration, API or serv
 
 ### What was built
 
-- **`agentAbi`** (`packages/client/src/agent-abi.ts`): `parseAbi` lists for `registry`, `jurors`, `markets`, `resolution`, `faucet`, `usd`, `platformToken` and `anchor`. They hold the writes named in the spec's role steps and the views an agent reads before acting (`hasRole`, `creditOf`, `getMarket`, `getPosition`, `getDispute`, `slashableStake`, `balanceOf`, `allowance`), plus the events a role waits for. `examples/agent/run.ts` no longer carries inline ABIs or a role number: it uses `agentAbi` and `ROLE`.
+- **`agentAbi`** (`packages/client/src/agent-abi.ts`): `parseAbi` lists for `registry`, `jurors`, `markets`, `resolution`, `faucet`, `usd`, `platformToken` and `anchor`. They hold the writes named in the spec's role steps and the views an agent reads before acting (`hasRole`, `creditOf`, `getMarket`, `getPosition`, `getDispute`, `slashableStake`, `balanceOf`, `allowance`), plus the events a role waits for. [examples/agent/run.ts] no longer carries inline ABIs or a role number: it uses `agentAbi` and `ROLE`.
 - **Constants** (`packages/client/src/protocol-constants.ts`): `ROLE`, `QUESTION_CLASS`, `MARKET_STATE`, `OUTCOME`, `CREATION_GROUND`, `voteCommitment` and `templateIdFor`.
 - **`quoteTypedData(quote, deployment)`** (`packages/client/src/verify-quote.ts`): the maker-side builder of the EIP-712 Quote. `verifySignedQuote` now uses it, so both sides of a fill share one domain and one type list.
-- **`GM_LT_V1`** (`packages/client/src/templates/`): the parser moved from `packages/domain/src/gm-parser.ts` (`git mv`) to `templates/gm-lt-v1.ts` and gained `gmLtV1Outcome`. `templates/index.ts` exports `GM_LT_V1 = { cls, parserHash, uri, templateId }`. The subpath `@blink/client/templates/gm-lt-v1` is exported from `package.json`.
+- **`GM_LT_V1`** (`packages/client/src/templates/`): the parser moved from [packages/domain/src/gm-parser.ts] (`git mv`) to `templates/gm-lt-v1.ts` and gained `gmLtV1Outcome`. `templates/index.ts` exports `GM_LT_V1 = { cls, parserHash, uri, templateId }`. The subpath `@blink/client/templates/gm-lt-v1` is exported from `package.json`.
 - **Re-exports**: `parseMarketSpec` and the type `MarketSpecV02`, so an agent never imports `@blink/schemas`.
 
 ### Decisions and limitations
@@ -28,7 +30,7 @@ Scope: the code every later P3 task imports. No contract, migration, API or serv
 
 - RED: the two new test files failed with their modules missing.
 - `node --import tsx --test tests/client-agent-kit.test.ts tests/gm-lt-v1.test.ts`: 29 passed, 0 failed.
-- `tests/client.test.ts`, `tests/client-verify-quote.test.ts` and the two Anvil taker-agent suites (which run `examples/agent/run.ts`): 57 passed, 0 failed.
+- `tests/client.test.ts`, `tests/client-verify-quote.test.ts` and the two Anvil taker-agent suites (which run [examples/agent/run.ts]): 57 passed, 0 failed.
 - `pnpm typecheck` and `pnpm check:boundaries` pass; `client` still depends on `schemas` only.
 - `pnpm build` and `pnpm build:pages` were not run locally; CI runs them.
 
@@ -39,7 +41,7 @@ Scope: the shared runtime every reference agent uses, the existing taker example
 ### What was built
 
 - **`@blink/examples`** (`examples/agents`, private, workspace member through `examples/*`; depends on `@blink/client` and `viem`). `src/lib/env.ts` (`loadAgentEnv`, `createContext`, `AgentContext`), `session.ts` (`onboard`), `loop.ts` (`runAgent`, `RoleTick`), `state.ts` (`loadState`, `saveState`), `model.ts` (`Model`, `fixtureModel`), `world.ts` (`World`, `parseWorld`, `loadWorld`), `log.ts` (`createLogger`), `src/main.ts` (the entry point and the role table `ROLE_TICKS`).
-- **Trader.** `examples/agent/run.ts` moved to `src/roles/trader.ts` and became `trader: RoleTick` (and `createTrader(options)` for tests). `runAgent(config)` is gone; its name is the loop's now. The exactly-once logic is the same code: `sendFill` and the consumed-digest and chain-time checks that decide when a fill is lost and a replacement RFQ is allowed. One addition: the fill is written to `state.fills` before it is sent, so a tick that fails or a restart settles that record first instead of buying again.
+- **Trader.** [examples/agent/run.ts] moved to `src/roles/trader.ts` and became `trader: RoleTick` (and `createTrader(options)` for tests). `runAgent(config)` is gone; its name is the loop's now. The exactly-once logic is the same code: `sendFill` and the consumed-digest and chain-time checks that decide when a fill is lost and a replacement RFQ is allowed. One addition: the fill is written to `state.fills` before it is sent, so a tick that fails or a restart settles that record first instead of buying again.
 - **Platform.** `scripts/alpha/platform.ts` exports `startAlphaPlatform({ backend })`. The `postgres` backend is T11's code moved from `scripts/local-alpha.ts` (fresh database, a login per role, API, indexer and worker as processes, the fixed worker port with its ponytail comment, `ALPHA_FORECAST_SCHEDULE`). The `pglite` backend runs the API (identity, content, suggestions, RFQ relay, transaction tracking, forecasts, market reads, metrics), the chain indexer, transaction tracking and the worker's jobs in process over PGlite with every migration. Both build the same key-free service environments and call `assertNoRoleKeys` on each. `startLocalAlpha` is now a wrapper that adds the P2 scenario helpers.
 - **Boundary rule** in `scripts/check-boundaries.mjs`: files under `examples/agents/src` may import only `@blink/client`, `@blink/client/templates/gm-lt-v1`, `viem`, `viem/*`, `node:*` and their own files; they must not contain `contracts/out`, `packages/` or `apps/`; they must not call `parseAbi`. `tests/agents-runtime.test.ts` runs the checker against a temporary tree.
 - **Client.** `BlinkApiError` has an optional `retryAfterSeconds` (the `Retry-After` header of the refusal), which the loop honours.
@@ -52,11 +54,11 @@ Scope: the shared runtime every reference agent uses, the existing taker example
 - **Loopback by default.** `loadAgentEnv` keeps the P2 example's rule that the node must be on this machine (`RPC_NOT_LOOPBACK`) before it checks `WRONG_CHAIN`, and the P2 `MAINNET_REFUSED` is now `WRONG_CHAIN`. A later change (2026-12-05) adds an explicit opt-in: with `BLINK_RPC_ALLOW_REMOTE=1` a remote node is accepted, only over `https:` (`RPC_NOT_HTTPS` otherwise); the chain check is unchanged and the RPC URL is masked in logs.
 - **Faucet.** `onboard` claims when the balance is below `minRoleStake + registrationFee`, as specified; the trader claims again before a trade if the balance cannot cover the worst fill.
 - **PGlite platform.** It uses the Anvil suites' test helpers (`tests/helpers/database.ts`, `anvil.ts`). It does not run the health, operator-status or alert services, and the worker's alert jobs are not scheduled. The worker's job handlers are process-wide, so one pglite platform per process.
-- **Removed.** `examples/agent/` (the README's content moved into `examples/agents/README.md`). Links in the root READMEs, `docs/DEVELOPMENT.md` and two web docs pages were updated; historical P2 and M5 documents still name `examples/agent`.
+- **Removed.** [examples/agent/] (the README's content moved into `examples/agents/README.md`). Links in the root READMEs, `docs/DEVELOPMENT.md` and two web docs pages were updated; historical P2 and M5 documents still name [examples/agent].
 
 ### Verification
 
-See `.superpowers/sdd/2026-10-25-p3-reference-agents-drill/task-2-report.md` for the commands and counts. `pnpm build` and `pnpm build:pages` were not run locally; CI runs them.
+The commands and counts are in the Task 2 report, which was not committed to the repository. `pnpm build` and `pnpm build:pages` were not run locally; CI runs them.
 
 ## Task 4 — resolution-side reference agents: proposer, challenger, juror, keeper (2026-10-27)
 
@@ -85,7 +87,7 @@ Scope: the four roles that settle a market, as ticks of the Task 2 runtime. The 
 
 ### Verification
 
-See `.superpowers/sdd/2026-10-25-p3-reference-agents-drill/task-4-report.md` for the commands and counts. `pnpm build` and `pnpm build:pages` were not run locally; CI runs them.
+The commands and counts are in the Task 4 report, which was not committed to the repository. `pnpm build` and `pnpm build:pages` were not run locally; CI runs them.
 
 ## Task 3 — market-side reference agents: creator, maker, trader, forecaster (2026-10-27)
 
@@ -331,10 +333,34 @@ The optional demo (`examples/llm-agent`) ran for the first time, against generat
 - `GET /v1/config` and `GET /v1/health` answer `tradingEnabled: false`, although markets 8 and 9 each traded 20 pairs. In run 2 the model concluded that trading was off. Fixed in the code since (issue #118): the flag is gone from both answers, and the client reads an older API's answer too. The public API changes with its next deployment.
 - `GET /architecture` marked every module `planned`, although markets, trading and forecasts run on the testnet. Fixed in the code since: the `status` field is gone and nothing replaces it. The public API changes with its next deployment.
 
-**Verified.** `pnpm check:changed` passed; the counts are in the pull request. **Not covered:** forecasting, quoting, trading, proposing and voting by a live model.
+**Verified.** `pnpm check:changed` passed; the counts are in the pull request. **Not covered by runs 1 and 2:** forecasting, quoting, trading, proposing and voting by a live model. Run 3 has proposed since, and run 5 has forecast (below).
 
 **Run 3 and the wait tool — 2026-12-18.** Run 3 (60 turns) used the fixed demo against the redeployed API. The model proposed NO on market 10 about two minutes before the deadline, created market 11, deposited as a maker and joined CHALLENGER (8 transactions, all succeeded). It did not forecast, quote or trade, because no market was open and the `wait` tool used up the turns: `wait` took at most 120 seconds per call, and five waits sent in one message ran at the same time, so they waited 120 seconds, not 600.
 
 - **Fix.** `wait` takes `seconds` or `until` (a Unix time in seconds), returns `waited`, `now` and `left`, runs the waits of one message one after another, and has one limit for the whole run, `BLINK_LLM_MAX_WAIT_SECONDS` (default 21600). A wait that does not fit in what is left is refused with `WAIT_LIMIT` before it starts. It sleeps in steps of at most 60 seconds against the clock.
 - **Tests.** `tests/llm-agent-tools.test.ts`, with a fake clock; they failed before the change and pass after it.
-- **Not covered:** no live run has used the new tool yet.
+- **Not covered:** no live run had used the new tool when this was written. Run 5 below did.
+
+**Runs 4 and 5 — 2026-12-18 to 2026-12-20.** Same wallet, public API and public docs as before. All times are UTC. No key appears in either transcript.
+
+- **Run 4 (12-18 23:18 to 23:42, 60 turns, with the old `wait`).** The model proposed NO on market 11 about two minutes after its close, which was correct, and created markets 12, 13 and 14 with one question (8 transactions, all succeeded). 14 turns were waits. Market 11 (from run 3) and markets 12 and 13 had an invalid spec: the model had sent `POST /v1/content` with a JSON envelope around the document, and no docs page said that the body is the document itself. Fixed in the docs (#126).
+- **A start that did not happen (12-19 05:00 to 06:30).** The start script waited for market 14 to open and gave up after 90 minutes. `keeper-1`, the reference keeper that runs for this generation (#67), was down from 12-18 22:40 to 12-20 10:15, and nothing reported it. An alert for this is planned in #130. Markets 11 to 14 passed `hardDeadline` and ended INVALID, market 11 in spite of its correct and unchallenged proposal: that is how this generation works (#62, changed for the next one). The next start did not depend on a market.
+- **Run 5 (12-20 13:12 to 17:16, 50 turns, ended by the model).** The first run that followed one market from creation to its final result.
+  - It uploaded the spec in the right form at the first try and created market 15 (class A, `maxPairs` 20).
+  - It signed a forecast of 99% YES inside the pre-close window; the API accepted it and the keeper anchored the window's root. After the market was final the worker scored it: Brier 0.0001, the first scored forecast of this generation. The forecast had no note.
+  - It proposed YES 45 seconds after the close, with archived evidence. Nobody challenged, and the market is FINAL with YES.
+  - It deposited as a maker and posted one RFQ. No other maker was there to answer, and it chose not to trade with itself.
+  - 6 transactions, all succeeded. Its own `open` and `finalizeUnchallenged` were refused before sending, because the keeper had been a few seconds faster.
+  - 9 waits covered about 4 hours; run 4 spent 14 turns on 21 minutes.
+- **Findings of run 5.** The first is addressed in the docs only; the other two are fixed in the code since.
+  - The question of market 15 was decided before the market opened. It asked whether a block number would be reached by the close. The model counted on 2-second blocks, but the chain made about five blocks a second, so the block came at 13:29 and the market opened at 14:13. The client refuses only a spec whose `reference` is already past at creation (#95), and this spec had no `reference`. Otherwise it takes a creation challenge, and nobody made one.
+    - **Addressed in the docs since.** `creator.md` says the question must still be open at `openAt`, not only at creation, tells the creator to measure the block rate from the chain instead of assuming one, and to put the block or time in `reference`. Measured on 2026-12-21: blocks 74000000 to 74508246 took about 101,650 s, five blocks a second. `challenger.md` says that none of the three creation grounds names a question answered before the market opens. `client.md` no longer gives 2-second blocks.
+    - **Still not checked by code.** `reference` is checked only against the head at creation (`referenceIsPast`, in the client and the reference creator). Nothing compares it with `openAt`, and a spec with no `reference` is not checked at all. The contract does not read `reference`, and no ground of `challengeCreation` names such a question.
+  - A refused contract call shows the model only the error's selector (`0xbaf3f0f7`), not its name (`InvalidState`). The model worked it out by reading the market. Fixed in the code since: `chain_read` and `chain_write` decode the custom errors of the agent ABI and report `REVERTED: InvalidState()`; a selector that is not in it is still shown as the selector.
+  - A struct argument given as an object fails with an unclear message; as an array it works. Fixed in the code since: an object for a signature whose fields have no names is refused as `STRUCT_ARG`, which says to pass an array of the fields in order or to name the fields in the signature.
+- **Not covered by any run:** signing a quote, a fill, challenging, and voting as a juror. They need a second participant or a dispute.
+
+[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/c1afd5f/examples/agent/run.ts
+[packages/domain/src/gm-parser.ts]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/packages/domain/src/gm-parser.ts
+[examples/agent/]: https://github.com/Blink-Markets/blinkmarket/tree/c1afd5f/examples/agent
+[examples/agent]: https://github.com/Blink-Markets/blinkmarket/tree/c1afd5f/examples/agent

@@ -4,9 +4,13 @@
 
 > Partly historical: the site described here was built for the v0.1 roles. The web role pages still describe v0.1 and carry a notice; P3 and P4 rewrite them. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
+
 This slice adds a **read-only, illustrated showcase site** in `apps/web` (Next.js 16 App Router, statically prerendered). It explains Blink and shows sample markets. It has no wallet, no trading, no positions and no live API calls. It is a slice of M4, not the whole milestone.
 
 Updated 2026-12-12: "no live API calls" describes this slice as first built. Since then a browser reader of the public API has been added to `apps/web` (still no wallet, no key and no trading), under the [live-freshness plan](superpowers/plans/2026-12-08-direction-1-live-freshness.md); the [progress record](D1_EVENT_DRIVEN_PROGRESS.md) says which of its pages have landed. The sentences below stay as the record of the first slice.
+
+Updated 2026-12-22: the sample markets described below are gone from the site ([Sample markets removed](#sample-markets-removed-2026-12-22)).
 
 Design references: [spec](superpowers/specs/2026-10-08-web-showcase-design.md), [plan](superpowers/plans/2026-10-08-web-showcase.md), [approved mockup](superpowers/specs/assets/2026-10-08-web-showcase-mockup.html).
 
@@ -32,9 +36,9 @@ Out of scope for this slice: trading, wallets, approvals, positions, live API da
 ## Main files
 
 - `apps/web/app/page.tsx`, `app/markets`, `app/how-it-works`, `app/docs`, `app/llms.txt`, `scripts/write-docs-md.ts`
-- `apps/web/components/home/` (Hero, Aperture, trail geometry), `components/illustrations/` (Trail, Architecture, chapter specimens), `components/MarketLedger.tsx`, `components/SiteHeader.tsx`
-- `apps/web/content/sample-markets.ts`
-- Tests: `tests/web-sample-markets.test.ts`, `tests/web-openapi-index.test.ts`, `tests/web-trail-geometry.test.ts`, `tests/web-docs-lib.test.ts`, `tests/web-docs-content.test.ts`
+- `apps/web/components/home/` (Hero, Aperture, trail geometry), `components/illustrations/` (Trail, Architecture, chapter specimens), [components/MarketLedger.tsx], `components/SiteHeader.tsx`
+- [apps/web/content/sample-markets.ts]
+- Tests: [tests/web-sample-markets.test.ts], `tests/web-openapi-index.test.ts`, `tests/web-trail-geometry.test.ts`, `tests/web-docs-lib.test.ts`, `tests/web-docs-content.test.ts`
 
 ## Verification (HEAD bd209f6)
 
@@ -109,7 +113,7 @@ Mockup: [2026-10-10-market-detail-mockup.html](superpowers/specs/assets/2026-10-
 - `/markets/<id>` for the six sample markets (`generateStaticParams`, `dynamicParams = false`, unknown ids 404). Read-only; no trading UI. Every `/markets` row question links to its page.
 - Sections: breadcrumb, REPLAY tag and sample notice, question, fact row, lifecycle strip (DISPUTED and INVALID-by-timeout variants), forecast history chart, how it resolves, evidence, research cost, frozen spec JSON.
 - Chart (`components/markets/ForecastChart.tsx`): server-rendered SVG with `role="img"` and a generated label; client-side hover crosshair and tooltip, and a "Show table" toggle with a real table. The y-axis is floor(min-5) to ceil(max+5) in 10-point steps, so sample-01 shows 40-70%, not the mockup's 40-80%.
-- Data: `content/sample-markets.ts` gains deadlines, daily windows, evidence and cost per market, plus pure helpers. All invented values are labelled sample. Tests in `tests/web-sample-markets.test.ts` enforce the window/forecast, deadline and state constraints.
+- Data: [content/sample-markets.ts] gains deadlines, daily windows, evidence and cost per market, plus pure helpers. All invented values are labelled sample. Tests in [tests/web-sample-markets.test.ts] enforce the window/forecast, deadline and state constraints.
 - Browser: both new routes are in the route matrix; `tests/browser/market-detail.spec.ts` covers the row link, hover tooltip (desktop only), table toggle and the 404.
 - Limits: the table toggle and tooltip need JavaScript; sample-02 to sample-06 window values are invented; evidence digests are placeholders.
 
@@ -135,16 +139,16 @@ Updated 2026-12-12: this section is history. The site is now served at `https://
 
 - **Target:** `https://blink-markets.github.io/blinkmarket/` (GitHub's default URL for the public repository), so the site lives under the base path `/blinkmarket`. Pages must be enabled with "GitHub Actions" as the source; that step and the first deploy are not done by this change.
 - **Build:** `pnpm build:pages` runs `next build` with `BLINK_PAGES=1`, `NEXT_PUBLIC_BASE_PATH=/blinkmarket` and `NEXT_PUBLIC_SITE_URL=https://blink-markets.github.io/blinkmarket`. `next.config.ts` then sets `output: "export"`, `basePath` and `trailingSlash: true`, and the export lands in `apps/web/out` with an empty `.nojekyll`. Without those variables `pnpm dev`, `pnpm build` and `next start` behave as before (no base path, server mode).
-- **trailingSlash:** pages export as `docs/concepts/index.html`. Pages serves `/blinkmarket/docs/concepts/` directly and redirects `/blinkmarket/docs/concepts` to it, and no page directory collides with a `.md` file or a sibling `docs.html`. Links rendered by Next and by the Markdown renderer already carry the slash, so internal navigation needs no redirect.
+- **trailingSlash:** pages export as `apps/web/out/docs/concepts/index.html`. Pages serves `/blinkmarket/docs/concepts/` directly and redirects `/blinkmarket/docs/concepts` to it, and no page directory collides with a `.md` file or a sibling `apps/web/out/docs.html`. Links rendered by Next and by the Markdown renderer already carry the slash, so internal navigation needs no redirect.
 - **Base path:** Next adds it to `<Link>`, scripts, styles and fonts. `apps/web/lib/base-path.ts` (`withBase`) adds it everywhere else: the footer's `/llms.txt` link, its landscape `<img>` and star background (now a `--footer-stars` CSS variable set inline), links and images in rendered Markdown, the "View as Markdown" link and copy-prompt URLs, the `llms.txt` links, and the icon links. `usePathname()` returns a trailing slash in the export, so the docs sidebar and audience switch compare without it.
 - **Metadata images:** the `apple-icon`, `opengraph-image` and `twitter-image` file conventions exported as extensionless files (which Pages would serve as `application/octet-stream`), and the apple-icon link lacked the base path. They are now force-static `.png` route handlers (`share-card.png`, `apple-touch-icon.png`) linked from layout metadata; setting `icons` there replaces the `icon.svg` convention link, so the favicon is listed too. `og:image` and `twitter:image` resolve against `metadataBase` to `https://blink-markets.github.io/blinkmarket/share-card.png`.
 - **Workflow:** `.github/workflows/pages.yml` (runs after the CI workflow "Blink checks" passes for a push to `main`, building that commit when a site input changed since the last `site-*` release tag, and on manual dispatch, which always deploys; see `docs/DEVELOPMENT.md`) installs with the same pnpm/Node setup as CI, runs `pnpm build:pages` and `node scripts/check-pages-export.mjs`, uploads `apps/web/out` and deploys with `actions/deploy-pages@v4` to the `github-pages` environment. The CI `browsers` job also builds the export and runs the check, so a change that breaks the export fails CI.
-- **Local preview:** `pnpm build:pages && node scripts/serve-pages.mjs` serves the export at `http://127.0.0.1:3300/blinkmarket/` with Pages-style resolution (`/x/` to `x/index.html`, `/x` to `x` or `x.html`, a 301 to `/x/` for directories, and `404.html` with status 404). `PW_BASE_URL=http://127.0.0.1:3300/blinkmarket/ pnpm test:browsers` runs the browser suite against it without building.
+- **Local preview:** `pnpm build:pages && node scripts/serve-pages.mjs` serves the export at `http://127.0.0.1:3300/blinkmarket/` with Pages-style resolution (`/<x>/` to `<x>/index.html`, `/<x>` to `<x>` or `<x>.html`, a 301 to `/<x>/` for directories, and `apps/web/out/404.html` with status 404). `PW_BASE_URL=http://127.0.0.1:3300/blinkmarket/ pnpm test:browsers` runs the browser suite against it without building.
 
 ### Verification (2026-10-10, working tree before commit)
 
 - `pnpm check`: exit 0, 100 unit tests pass. `pnpm build` (server mode) succeeds with the same routes plus `/share-card.png` and `/apple-touch-icon.png`.
-- `pnpm test:browsers` (server mode): 174 passed, 12 skipped by design. The same suite against the served export: 174 passed, 12 skipped. The specs navigate with `./path` and compare attributes through a `href()` helper, so one suite covers both; the share-image specs now request the `.png` routes and also check the icon, apple-touch-icon and absolute `og:image`/`twitter:image` URLs. A new spec checks the "View as Markdown" link and the `.md` file.
+- `pnpm test:browsers` (server mode): 174 passed, 12 skipped by design. The same suite against the served export: 174 passed, 12 skipped. The specs navigate with `./<path>` and compare attributes through a `href()` helper, so one suite covers both; the share-image specs now request the `.png` routes and also check the icon, apple-touch-icon and absolute `og:image`/`twitter:image` URLs. A new spec checks the "View as Markdown" link and the `.md` file.
 - `node scripts/check-pages-export.mjs`: key files present, 64 internal URLs from the exported HTML, CSS and `llms.txt` all carry `/blinkmarket` and resolve without a redirect; with `PAGES_URL` set, every one returned 200 from the local server.
 - `next start`: all 14 `.md` URLs are byte-equal to `expandSource` and served as `text/markdown`. The running `next dev` server also serves them.
 
@@ -153,7 +157,7 @@ Updated 2026-12-12: this section is history. The site is now served at `https://
 - Pages has no server: no rewrites, headers or redirects. `.md` files get whatever content type Pages assigns (`text/markdown` is expected; the local server only emulates it), and the share card and icons cannot set cache headers.
 - Links inside the raw `.md` files and the "Copy page" Markdown get the base path in the Pages build (`publicMarkdown`), so `/blinkmarket/docs/status` resolves; server mode keeps them root-relative and byte-equal to the sources.
 - A custom domain would remove the base path: build with `NEXT_PUBLIC_BASE_PATH` unset and `NEXT_PUBLIC_SITE_URL` set to the domain, and add the domain in the Pages settings. (2026-11-18: done for `blinkmarket.xyz`; see "Custom domain" below and `docs/DOMAIN.md`.)
-- The export's 404 page is static; GitHub serves `404.html` for unknown URLs under the site.
+- The export's 404 page is static; GitHub serves `apps/web/out/404.html` for unknown URLs under the site.
 
 ## Quickstart page removed (2026-10-11)
 
@@ -191,3 +195,39 @@ The whole site was read against the review of 2026-11-17 (`docs/superpowers/spec
 - **Deployment status.** The pages record generation `p2-alpha-1` on Base Sepolia ([deployment page](../apps/web/content/docs/deployment.md)).
 - **Video.** Not changed. It shows no URL, its copy ("Scroll through the future", "Free to read") already matches the encyclopedia framing, and its example question is a computable one.
 - **Verification.** `pnpm check` passed (669 tests, 0 failures, dependency boundaries passed). `pnpm build:pages` and `check-pages-export` passed (24 key files, 81 internal URLs). `tests/browser/home.spec.ts` passed on Chromium only (12 of 12, desktop and mobile), run locally against the static export; Firefox and WebKit run in CI. The advantages section was screenshot and looked at at 1440, 900 and 390 px.
+
+## Sample markets removed (2026-12-22)
+
+The testnet has markets of its own (21 on the public API on this date, 3 of them open), so the site no longer shows invented ones.
+
+- **Pages.** The home page loses its "Fictional market examples" section, and its first button reads "Browse markets". `/markets` is the testnet markets list alone. The six `/markets/sample-0N/` pages are gone and return the site's 404 page; the sitemap no longer lists them.
+- **Code.** [content/sample-markets.ts][removed content/sample-markets.ts], [content/sample-freshness.ts], [components/MarketLedger.tsx] and `app/markets/[id]` are deleted. The chart, the change list and the freshness line lose what only a sample could fill: the `sample` wording, the last-fill series, and a change's summary, forecaster moves and snapshot hash. The API returns none of these, so a live market page reads as before.
+- **Tests.** `tests/web-market-view.test.ts` replaces [tests/web-sample-markets.test.ts][removed tests/web-sample-markets.test.ts]: it keeps the checks of the shared components, on windows shaped as the reader's mapper makes them, and fails when a page, component or content file names a sample market. `tests/browser/market-detail.spec.ts` now covers the chart, its tooltip and table, the change list and the layout on `/markets/live/` against a stubbed API.
+- **Verification.** The new tests failed before the change (10 failures) and pass after it. `pnpm check:changed`, `pnpm build:pages` and `check-pages-export` (30 key files, 63 internal URLs) passed. Against the static export, the whole browser suite passed on Chromium (114) and the home, routes and market specs on Firefox (87, and one timeout that passed when run again). WebKit was not run locally; CI runs it.
+- **Limits.** With no JavaScript, or when the API cannot be reached, `/markets` shows a message and no market.
+
+## Testnet markets on the home page (2026-12-23)
+
+The home page lists testnet markets where its sample markets used to be, at the owner's request.
+
+- **Page.** Between "Why Blink" and "The loop", a "Testnet markets" section shows the three newest markets with the rows of `/markets`, and links to the whole list.
+- **Code.** `components/markets/LiveMarkets.tsx` takes `newest`, the number of rows to show, and asks for the freshness of the open markets among those rows only. The page gives the heading. The list now loads when it comes within 400 px of the screen, on both pages, so a visitor who does not scroll that far makes no API request and downloads no reader.
+- **Tests.** `tests/browser/home.spec.ts` covers the three rows and their links, that nothing is read before the section comes near, the two requests, and the section when the API fails. The browser specs that scroll the home page stub the API.
+- **Verification.** The new node tests failed before the change and pass after it. The check that nothing is read early was seen failing with an observer that reports every element as on screen. Against the static export, the home, routes, reveal, footer, live-market and market-detail specs passed on Chromium and Firefox; WebKit was not run locally; CI runs it.
+- **Limits.** The list route returns the oldest markets first, 100 to a page, and the site reads one page. With more than 100 markets the section shows the newest of the first 100, and says so. Issue #161 tracks a newest-first order. A market that is not open shows no consensus and no freshness, as on `/markets`.
+
+## The outcome of a finished market in the list (2026-12-23)
+
+Every market on the testnet had finished, so the list showed "Final" and two empty columns for each of them. The State column now names the outcome.
+
+- **Page.** On the home page and `/markets`, a finished market shows "Final · YES", "Final · NO" or "Final · INVALID". The market page already did. A market the API gives no outcome for still shows its state alone.
+- **Code.** `stateLabel` in `lib/api/to-view.ts` gives the words to the list and to the market page. The State column is wider and the Mode column narrower by the same amount, so the longest outcome stays on one line.
+- **Tests.** A node test covers the three outcomes, a missing outcome and a state that is not final. Browser specs cover the home page, the market page and the one-line State column; the last one failed at the old width.
+
+[components/MarketLedger.tsx]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/components/MarketLedger.tsx
+[apps/web/content/sample-markets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/b3c27a8/apps/web/content/sample-markets.ts
+[tests/web-sample-markets.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/b3c27a8/tests/web-sample-markets.test.ts
+[content/sample-markets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/b3c27a8/apps/web/content/sample-markets.ts
+[content/sample-freshness.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/content/sample-freshness.ts
+[removed content/sample-markets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/content/sample-markets.ts
+[removed tests/web-sample-markets.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/tests/web-sample-markets.test.ts

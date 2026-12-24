@@ -19,8 +19,11 @@ const legacyParams = { registrationFee: "10000000", minRoleStake: "100000000", f
 const shared = { busd: ASSET, faucet: FAUCET };
 const vaultCollateral = { vault: VAULT, asset: ASSET, decimals: 18, rateWad: "0" };
 
-/** `cents` is what one share is worth in cents of the asset: 100 is a price of exactly 1, 105 is 1.05. */
-type Setup = { assets?: bigint; shares?: bigint; registered?: boolean; held?: boolean; cents?: bigint };
+/**
+ * `cents` is what one share is worth in cents of the asset: 100 is a price of exactly 1, 105 is 1.05. `booking`
+ * changes the price right after each preview, as interest booked between a preview and the deposit does.
+ */
+type Setup = { assets?: bigint; shares?: bigint; registered?: boolean; held?: boolean; cents?: bigint; booking?: (cents: bigint) => bigint };
 
 function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string[] = []) {
   const balances = new Map<string, bigint>();
@@ -29,13 +32,17 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
   if (kind === "shares") balances.set(VAULT, setup.shares ?? 0n);
   const calls: { to: string; fn: string; args: readonly unknown[] }[] = [];
   const events: string[] = [];
-  const cents = setup.cents ?? 100n;
+  let cents = setup.cents ?? 100n;
   const scale = 100n * 1_000_000_000_000n; // a price of 1: one share (18 decimals) is worth one bUSD (6)
   const publicClient = {
     readContract: async ({ address, functionName, args }: { address: string; functionName: string; args: readonly unknown[] }) => {
       if (functionName === "balanceOf") return balances.get(address) ?? 0n;
       // ERC-4626 rounds the assets that a mint costs up.
-      if (functionName === "previewMint") return ((args[0] as bigint) * cents + scale - 1n) / scale;
+      if (functionName === "previewMint") {
+        const assets = ((args[0] as bigint) * cents + scale - 1n) / scale;
+        cents = setup.booking?.(cents) ?? cents;
+        return assets;
+      }
       if (functionName === "isRegistered") return setup.registered ?? false;
       if (functionName === "hasRole") return setup.held ?? false;
       throw new Error("unexpected read " + functionName);
@@ -136,6 +143,25 @@ test("an agent with enough shares neither claims nor deposits", async () => {
   const agent = fakeAgent("shares", { shares: 20n * 10n ** 18n, assets: 5n * 10n ** 6n });
   await ensureFunds(agent.ctx, "10");
   assert.deepEqual(agent.calls, []);
+});
+
+test("an agent whose deposit buys fewer shares than the preview showed funds what is still missing", async () => {
+  // The case above where exactly previewMint is enough, with the price at 1.06 by the time the deposit is mined.
+  const agent = fakeAgent("shares", { shares: 10n ** 18n, assets: 9_555_000n, cents: 105n, booking: () => 106n });
+  await ensureFunds(agent.ctx, "10");
+  assert.deepEqual(names(agent.calls), ["approve", "deposit", "claim", "approve", "deposit"]);
+  assert.ok(agent.balances.get(VAULT)! >= 101n * 10n ** 17n);
+});
+
+test("an agent that stays short stops after a second deposit, and claims once at most", async () => {
+  // A price that multiplies after every preview: no deposit buys what its preview showed.
+  const drifting = fakeAgent("shares", { assets: 11n * 10n ** 6n, booking: (cents) => cents * 1_000n });
+  await assert.rejects(ensureFunds(drifting.ctx, "10"), /SHARES_SHORT/);
+  assert.deepEqual(names(drifting.calls), ["approve", "deposit", "claim", "approve", "deposit"]);
+  // More shares than one claim buys: the second claim would be refused by the faucet, so none is tried.
+  const greedy = fakeAgent("shares", {});
+  await assert.rejects(ensureFunds(greedy.ctx, "2000"), /SHARES_SHORT/);
+  assert.deepEqual(names(greedy.calls), ["claim", "approve", "deposit"]);
 });
 
 test("onboarding approves the registration fee and each role stake in shares, to the registry", async () => {

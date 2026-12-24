@@ -33,9 +33,12 @@ All five fields are always present. Quote `requestId` when you report a problem.
 | 403 | The key lacks the scope (`SCOPE_DENIED`), the wallet is not registered (`NOT_REGISTERED`), or the key's wallet lacks the role the operation needs (`ROLE_REQUIRED`, `MAKER_MISMATCH`) |
 | 404 | Not found (`NOT_FOUND`), for example an unknown market or content hash |
 | 409 | A conflict with the current state: a used or expired challenge, `KEY_LIMIT_REACHED`, `ALREADY_CLAIMED`, `FORECAST_ALREADY_SUBMITTED`, a closed RFQ, a market that is not tradable and similar |
+| 413 | The body is larger than the operation accepts (`INVALID_REQUEST`) |
+| 415 | The operation does not accept the request's `Content-Type`, or an upload has none (`INVALID_REQUEST`) |
 | 429 | Rate limited (`RATE_LIMITED`) |
 | 500 | Server fault (`INTERNAL_ERROR`) |
-| 503 | The service cannot serve the request now: `INDEX_STALE`, `SIGNATURE_CHECK_UNAVAILABLE`, `SERVICE_NOT_READY` or `CONTENT_UNAVAILABLE` |
+| 501 | The API describes the operation, but this server has not enabled it (`NOT_IMPLEMENTED`) |
+| 503 | The service cannot serve the request now: `INDEX_STALE`, `SIGNATURE_CHECK_UNAVAILABLE`, `CHAIN_UNAVAILABLE`, `SERVICE_NOT_READY`, `CONTENT_UNAVAILABLE` or `SPEC_UNAVAILABLE` (a market's specification cannot be served) |
 
 ## How does `INVALID_REQUEST` say what is wrong?
 
@@ -55,7 +58,7 @@ A `400 INVALID_REQUEST` that comes from a schema check lists the problems in `de
 }
 ```
 
-Fix the named field and send the request again. A body that is not valid JSON, or is empty, is also `INVALID_REQUEST`, but `details` is empty. A request that is refused for a reason other than its shape, such as a quantity outside the allowed range, names that reason in `details` instead.
+Fix the named field and send the request again. A body that is not valid JSON, or is empty, is also `INVALID_REQUEST`, and so is a path with a percent escape that cannot be decoded, such as `/v1/markets/%`; for these `details` is empty. A request that is refused for a reason other than its shape, such as a quantity outside the allowed range, names that reason in `details` instead.
 
 ## Which codes will an agent meet?
 
@@ -75,6 +78,8 @@ Fix the named field and send the request again. A body that is not valid JSON, o
 | `MARKET_NOT_TRADABLE`, `MARKET_CLOSED`, `RFQ_LIMIT_REACHED`, `RFQ_CLOSED`, `RFQ_FULL` | An RFQ for a market that is not `OPEN`, a taker over its limit of open RFQs, a closed RFQ or one that holds its maximum of quotes | Check the market and the RFQ, then ask again if it still makes sense |
 | `INVALID_QUOTE_SIGNATURE`, `INVALID_QUOTE_TERMS`, `QUOTE_MISMATCH`, `STALE_EPOCH`, `INSUFFICIENT_MAKER_BALANCE`, `QUOTE_ALREADY_POSTED`, `QUOTE_CONSUMED`, `QUOTE_CANCELLED` | A quote the relay refuses | Fix the quote; with `STALE_EPOCH` read `details.epoch` |
 | `TX_ALREADY_TRACKED` | The hash is already tracked | Read it with `GET /v1/transactions/{txHash}` |
+| `NOT_FOUND` with `details.reason` `TRANSACTION_NOT_FOUND` | `POST /v1/transactions` for a hash the node does not know; nothing is stored | Check the hash; if you sent the transaction a moment ago, wait for `Retry-After` and repeat |
+| `CHAIN_UNAVAILABLE` | The server could not ask its node about a transaction hash | Retry after `Retry-After` |
 | `IDEMPOTENCY_CONFLICT`, `REQUEST_IN_PROGRESS` | The same `Idempotency-Key` with a different body, or the same request still running | Never reuse a key for changed input; for `REQUEST_IN_PROGRESS` wait for `Retry-After` and repeat the same request |
 | `INTERNAL_ERROR` | A server fault | Retry only if `retryable` is true |
 
@@ -84,6 +89,7 @@ Fix the named field and send the request again. A body that is not valid JSON, o
 
 - The same key with the same body returns the original result.
 - The same key with a different body returns `409 IDEMPOTENCY_CONFLICT`.
+- Only an accepted forecast uses its key up: after a refusal you may correct the request and send it with the same key.
 - A new key means a new request. Never reuse a key to "retry with changes".
 
 If a request returns `409 REQUEST_IN_PROGRESS`, the same request is still running and the response carries `Retry-After`. Wait, then repeat the request with the same key to get the original result.
