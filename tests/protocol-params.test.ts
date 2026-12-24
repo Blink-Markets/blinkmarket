@@ -9,6 +9,7 @@ import {
   governorDefaults,
   presets,
 } from "../packages/schemas/src/index.ts";
+import { PARAMS_6, UNIT_6 } from "./helpers/units.ts";
 
 // Copied from contracts/test/protocol/ProtocolBase.sol defaultParams(), in declaration order, with its amounts
 // counted in the 6-decimal bUSD of the deployed generation (the contract suites count in the unit of their collateral).
@@ -355,6 +356,10 @@ test("the unit check allows 0, which turns an amount off, and its exact bounds",
   assert.throws(at(unit / 100_000n - 1n), /PARAMS_UNIT_MISMATCH: minTakerFee /);
   assert.doesNotThrow(at(unit * 100_000n));
   assert.throws(at(unit * 100_000n + 1n), /PARAMS_UNIT_MISMATCH: minTakerFee /);
+});
+
+test("the 6-decimal fixture writes all its amounts in 6 decimals", () => {
+  assert.doesNotThrow(() => assertParamsUnit(PARAMS_6, UNIT_6));
 });
 
 test("a plan refuses params written for another collateral", async () => {
