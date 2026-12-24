@@ -283,7 +283,7 @@ Verification of the update: all 432 Foundry tests and both invariant seeds passe
 
 ### Task 6. Close the stage
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Implemented, in pull request #156.
 
 **Scope.** The role costs run on Anvil with one claim of 20; the autonomous drill checks at its end that the juror contract's balance covers its four sums; the recorded Lows of stage 1's Task 6 and of stage 2 are fixed; the docs describe one token and the bound in shares.
 
@@ -292,3 +292,8 @@ Verification of the update: all 432 Foundry tests and both invariant seeds passe
 **Review.** One round, approved with no Critical, High or Medium finding. Its two Low findings are fixed.
 
 **What [#64](https://github.com/Blink-Markets/blinkmarket/issues/64), item 8 still needs.** A deployment of the next generation, which needs a go-ahead (`p2-alpha-1` stays exposed until then); the Safe's signature on the manifest and the repeated simulation (stage 8); the website docs (stage 6). Stake bought with faucet USDC is scarce, not sybil-resistant.
+
+**Update to the branch of Task 5, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-drop-house` as updated there, which brings `main` up to #115. The textual conflicts combined what the two sides say: the comment on `joinOnChain`, the fake chain of the shares test, and the roadmap, which now has the status of stage 1 and the row for stage 2b from `main`. No other change was needed: the role costs still fit one claim of 20 with the new caps, and the merged tree keeps the handling of a failed deposit, approval or stake of this task together with the second read of the share balance of Task 5.
+
+Verification of the update: `pnpm check` (2,685 tests); all 432 Foundry tests and both invariant seeds; all 106 Anvil tests; the autonomous drill with the PGlite backend, all five scenarios; `pnpm test:postgres` (51), `drill:restore:test` and `alpha:local`; `q13:invariants` with 10,000 scenarios; the builds, `test:service-build`, the pages check and `test:images`; the browser tests on Chromium, desktop and mobile (124 passed, 4 skipped); and `check-changed` against the branch of Task 5 (1,628 tests). `images:smoke`, the browser tests on Firefox and WebKit, and `tests/cdp` (which needs credentials) were not run locally.
+
