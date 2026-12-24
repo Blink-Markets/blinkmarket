@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ROLE } from "../packages/client/src/index.ts";
 import type { AgentContext } from "../examples/agents/src/lib/env.ts";
 import { joinOnChain } from "../examples/agents/src/lib/session.ts";
 import { ensureFunds } from "../examples/agents/src/roles/trader.ts";
 
 // A chain that holds only what the funding steps touch: balances of the asset and of the shares, the
-// faucet's claim, approvals and the vault's deposit. Every call the agent makes is recorded.
+// faucet's claim, approvals, the vault's deposit, and the registry's registration and roles. Every call the agent
+// makes is recorded.
 const ASSET = "0x" + "dd".repeat(20);
 const VAULT = "0x" + "ee".repeat(20);
 const FAUCET = "0x" + "ff".repeat(20);
@@ -23,7 +25,7 @@ const vaultCollateral = { vault: VAULT, asset: ASSET, decimals: 18, rateWad: "0"
  * `cents` is what one share is worth in cents of the asset: 100 is a price of exactly 1, 105 is 1.05. `booking`
  * changes the price right after each preview, as interest booked between a preview and the deposit does.
  */
-type Setup = { assets?: bigint; shares?: bigint; registered?: boolean; held?: boolean; cents?: bigint; booking?: (cents: bigint) => bigint };
+type Setup = { assets?: bigint; shares?: bigint; cents?: bigint; booking?: (cents: bigint) => bigint };
 
 function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string[] = []) {
   const balances = new Map<string, bigint>();
@@ -32,6 +34,8 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
   if (kind === "shares") balances.set(VAULT, setup.shares ?? 0n);
   const calls: { to: string; fn: string; args: readonly unknown[] }[] = [];
   const events: string[] = [];
+  let registered = false;
+  const joined = new Set<number>();
   let cents = setup.cents ?? 100n;
   const scale = 100n * 1_000_000_000_000n; // a price of 1: one share (18 decimals) is worth one bUSD (6)
   const publicClient = {
@@ -43,16 +47,23 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
         cents = setup.booking?.(cents) ?? cents;
         return assets;
       }
-      if (functionName === "isRegistered") return setup.registered ?? false;
-      if (functionName === "hasRole") return setup.held ?? false;
+      if (functionName === "isRegistered") return registered;
+      // As in BlinkRegistry: a juror's stake is the platform token, so registration alone holds the JUROR role.
+      if (functionName === "hasRole") return args[1] === ROLE.JUROR ? registered : joined.has(args[1] as number);
       throw new Error("unexpected read " + functionName);
     },
-    estimateContractGas: async () => 100_000n,
+    // The registry refuses `joinRole(JUROR)` (`JurorUsesToken`), so the estimate that comes before a send reverts.
+    estimateContractGas: async ({ functionName, args }: { functionName: string; args?: readonly unknown[] }) => {
+      if (functionName === "joinRole" && args![0] === ROLE.JUROR) throw new Error("JurorUsesToken");
+      return 100_000n;
+    },
     waitForTransactionReceipt: async () => ({ status: "success" }),
   };
   const walletClient = {
     writeContract: async ({ address, functionName, args }: { address: string; functionName: string; args: readonly unknown[] }) => {
       calls.push({ to: address, fn: functionName, args });
+      if (functionName === "register") registered = true;
+      if (functionName === "joinRole") joined.add(args[0] as number);
       if (functionName === "claim") balances.set(ASSET, (balances.get(ASSET) ?? 0n) + CLAIM);
       if (functionName === "deposit") {
         const assets = args[0] as bigint;
@@ -164,20 +175,21 @@ test("an agent that stays short stops after a second deposit, and claims once at
   assert.deepEqual(names(greedy.calls), ["claim", "approve", "deposit"]);
 });
 
-test("onboarding approves the registration fee and each role stake in shares, to the registry", async () => {
+test("onboarding approves the registration fee and the maker's stake in shares, to the registry", async () => {
   const agent = fakeAgent("shares", { shares: 100n * 10n ** 18n }, ["maker", "juror", "trader"]);
   await joinOnChain(agent.ctx);
   const approvals = agent.calls.filter((c) => c.fn === "approve");
-  // The fee, then one stake for the maker and one for the juror (the trader joins on its first trade).
+  // The fee, then one stake for the maker. A juror holds its role by registration, and the trader joins on its first
+  // trade.
   assert.deepEqual(
     approvals.map((c) => [c.to, c.args[0], c.args[1]]),
     [
       [VAULT, REGISTRY, 500_000_000_000_000_000n],
       [VAULT, REGISTRY, 5_000_000_000_000_000_000n],
-      [VAULT, REGISTRY, 5_000_000_000_000_000_000n],
     ],
   );
-  assert.deepEqual(names(agent.calls), ["approve", "register", "approve", "joinRole", "approve", "joinRole"]);
+  assert.deepEqual(names(agent.calls), ["approve", "register", "approve", "joinRole"]);
+  assert.equal(agent.calls[3]!.args[0], ROLE.MAKER);
 });
 
 test("onboarding turns the claim into shares before it approves, and approves the 6-decimal amounts on p2-alpha-1", async () => {
