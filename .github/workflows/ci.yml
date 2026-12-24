@@ -123,7 +123,9 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup
-      - run: node --import tsx --test tests/repo-conventions.test.ts
+      # Without the variables that skip tests, which an earlier step could have set: these tests
+      # hold what that step may do.
+      - run: env -u NODE_OPTIONS -u NODE_TEST_CONTEXT node --import tsx --test tests/repo-conventions.test.ts
   check:
     needs: changes
     if: needs.changes.outputs.check != 'false'

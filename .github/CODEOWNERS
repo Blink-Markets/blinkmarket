@@ -64,7 +64,6 @@
 /scripts/verify-deployment.ts                @BrianHuang813
 /scripts/validate-manifest.ts                @BrianHuang813
 /scripts/images-smoke.ts                     @BrianHuang813
-/scripts/check-contracts.mjs                 @BrianHuang813
 /apps/web/scripts/copy-deployments.ts        @BrianHuang813
 /packages/schemas/src/deployment*.ts         @BrianHuang813
 /packages/adapters/src/protocol-deployer.ts  @BrianHuang813

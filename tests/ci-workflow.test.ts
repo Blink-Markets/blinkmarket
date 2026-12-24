@@ -17,11 +17,14 @@ import { test } from "node:test";
 import { parse } from "yaml";
 import { outputNames } from "../scripts/ci-plan.mjs";
 import {
+  actions,
   ciText,
   commandsRun,
+  conventionsCiRun,
   fullCheck,
   needsOf,
   parseCondition,
+  shapeOfStep,
   unitPartCommand,
   unplannedJobs,
   workflow,
@@ -32,20 +35,6 @@ import {
 // The CI workflow is the one required status check of the pull-request flow
 // (CONTRIBUTING.md). A required check that never reports blocks a pull request, so the
 // workflow must always run on pull requests and finish in one always-running job, ci-ok.
-
-// Every action the workflows and the setup action may use, by its whole reference: a branch or
-// another tag after `@` is other code in the same place. A version bump edits this list.
-const actions = {
-  checkout: "actions/checkout@v4",
-  setup: "./.github/actions/setup",
-  pnpm: "pnpm/action-setup@v4",
-  node: "actions/setup-node@v4",
-  cache: "actions/cache@v4",
-  uploadArtifact: "actions/upload-artifact@v4",
-  configurePages: "actions/configure-pages@v5",
-  uploadPages: "actions/upload-pages-artifact@v3",
-  deployPages: "actions/deploy-pages@v4",
-};
 
 // `conventions` is the one job that always runs; every other job is gated on the changes job.
 const alwaysRun = "conventions";
@@ -87,6 +76,11 @@ test("pull requests always start the workflow; pushes keep their ignored paths",
     ".github/CODEOWNERS",
     ".github/pull_request_template.md",
   ]);
+  assert.deepEqual(
+    workflow.on.pull_request ?? {},
+    {},
+    "a filter on pull_request (paths, branches, types) leaves a pull request without the required check",
+  );
   assert.ok(workflow.concurrency, "concurrency stays");
 });
 
@@ -160,6 +154,7 @@ test("the changes job installs nothing", () => {
   assert.deepEqual(
     (workflow.jobs.changes!.steps ?? []).filter((step) => step.uses !== undefined).map((step) => step.uses),
     [actions.checkout],
+    "the changes job uses one action, the checkout: update this test in tests/ci-workflow.test.ts if this change is intended",
   );
 });
 
@@ -410,20 +405,6 @@ test("the verdict of ci-ok runs as written, and nothing around it can pass it un
   );
 });
 
-/**
- * A step in one line: its keys, the names under `env` and `with`, the shell, then the action it
- * uses, or its id, or its command. A script with an id is held by the tests that run it.
- */
-function shapeOfStep(step: Step): string {
-  const keys = Object.entries(step)
-    .map(([key, value]) => {
-      if (key === "env" || key === "with") return `${key}(${Object.keys(value as object).sort().join(" ")})`;
-      return key === "shell" ? `shell(${String(value)})` : key;
-    })
-    .sort();
-  return `${keys.join(" ")} | ${step.uses ?? (step.id === undefined ? step.run : `id ${step.id}`)}`;
-}
-
 /** A job's keys, with the names under `env` and the runner it asks for. */
 function shapeOfJob(job: object): string {
   return Object.entries(job)
@@ -450,7 +431,7 @@ const table: Record<string, { job: string; steps: string[] }> = {
   },
   conventions: {
     job: "env(BLINK_REQUIRE_MIGRATION_BASELINE) runs-on(ubuntu-latest) steps timeout-minutes",
-    steps: [fullCheckout, setup, "run | node --import tsx --test tests/repo-conventions.test.ts"],
+    steps: [fullCheckout, setup, `run | ${conventionsCiRun}`],
   },
   check: {
     job: planned,
@@ -520,30 +501,6 @@ test("every job and step of ci.yml has the keys, variables, action and runner th
   }
 });
 
-// The action runs inside every job, so what it writes (to $GITHUB_ENV or $GITHUB_PATH, among
-// others) reaches the test steps: its command is held whole, and so are the inputs that decide what
-// is installed and which files a cache may restore.
-test("the setup action has only the steps, commands and inputs held here", () => {
-  const update = "update this test in tests/ci-workflow.test.ts if this change to the setup action is intended";
-  const action = parse(readFileSync(".github/actions/setup/action.yml", "utf8")) as { runs: { steps: Step[] } };
-  assert.deepEqual(Object.keys(action.runs).sort(), ["steps", "using"], update);
-  assert.deepEqual(
-    action.runs.steps.map(shapeOfStep),
-    [
-      `uses with(version) | ${actions.pnpm}`,
-      `uses with(cache node-version-file) | ${actions.node}`,
-      "run shell(bash) | pnpm install --frozen-lockfile",
-      `uses with(key path) | ${actions.cache}`,
-    ],
-    update,
-  );
-  const [pnpm, node, , cache] = action.runs.steps;
-  const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { packageManager: string };
-  assert.equal(`pnpm@${String(pnpm?.with?.["version"])}`, manifest.packageManager, "the pnpm of package.json");
-  assert.deepEqual(node?.with, { "node-version-file": ".nvmrc", cache: "pnpm" }, update);
-  assert.equal(cache?.with?.["path"], "contracts/artifacts", update);
-});
-
 test("every workflow and the setup action use only the listed actions, at the listed versions", () => {
   const files = [
     ...readdirSync(".github/workflows").map((name) => `.github/workflows/${name}`),
@@ -556,7 +513,7 @@ test("every workflow and the setup action use only the listed actions, at the li
       if (uses === undefined) continue;
       assert.ok(
         Object.values(actions).includes(uses),
-        `${file} uses ${uses}: add it to, or bump it in, the actions list in tests/ci-workflow.test.ts`,
+        `${file} uses ${uses}: add it to, or bump it in, the actions list in tests/helpers/ci-workflow.ts`,
       );
     }
   }
@@ -590,9 +547,9 @@ test("the conventions job lints every pull request, whatever the changes job say
   assert.ok(!needsOf(job).includes("changes"), "it does not wait for the changes job");
   assert.ok(
     (job.steps ?? []).some(
-      (step) => step.run?.trim() === "node --import tsx --test tests/repo-conventions.test.ts",
+      (step) => step.run?.trim() === conventionsCiRun,
     ),
-    "it runs the conventions test",
+    "it runs the conventions test, with the variables that skip tests removed",
   );
   assert.ok(
     (job.steps ?? []).some((step) => step.uses === "./.github/actions/setup"),
