@@ -108,9 +108,8 @@ and actions, CODEOWNERS itself, the pull request template, `REVIEW.md`, `.codera
 `.claude/` except its skills, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, this page,
 `docs/AGENT_PROCESS.md`, `scripts/check-*`, `scripts/verify-plan*`,
 `scripts/ci-plan.*`, `scripts/reliability-checks.*`, `scripts/review-checks.mjs`, the tests that
-guard them, `eslint.config.mjs` and the Playwright configuration. The skills under `.claude/skills/`
-are how-to guides: they are fixed in
-the pull request that finds them wrong.
+guard them, `eslint.config.mjs`, the Playwright configuration and `pnpm-workspace.yaml`. The skills
+under `.claude/skills/` are how-to guides: they are fixed in the pull request that finds them wrong.
 
 - A change to a check goes in its own pull request, apart from any code the check judges.
 - Three edits under those paths are not such a change, and ride with the change that causes them:
