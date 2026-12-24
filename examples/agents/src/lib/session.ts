@@ -99,7 +99,7 @@ async function depositAssets(ctx: AgentContext, assets: bigint) {
   ctx.log("shares_deposited", { assets: assets.toString() });
 }
 
-/** The agent lacks the asset that would buy the shares it needs, and nothing was sent. */
+/** The agent lacks the asset that would buy the shares it needs, and nothing that spends shares is sent. */
 export class InsufficientFunds extends Error {
   constructor(lacking: bigint, asset: string, address: string) {
     super(`INSUFFICIENT_FUNDS: send ${lacking} base units of ${asset} to ${address}`);
@@ -111,8 +111,9 @@ export class InsufficientFunds extends Error {
  * a vault's shares has no faucet: an agent that is short of shares deposits its whole asset balance (no estimate
  * of the share price is needed, and the deposit can be redeemed at any time), and one whose asset would not buy
  * what is missing throws `InsufficientFunds`, naming the asset to send with 0.1% of the cost on top: the share
- * price rises while the money is on its way. On p2-alpha-1 the faucet pays the collateral itself, and the agent
- * claims when it is short.
+ * price rises while the money is on its way. It rises too between the preview and the deposit, as the vault books
+ * interest, so the balance is read again: an agent that the deposit left short throws the same error with what is
+ * still missing. On p2-alpha-1 the faucet pays the collateral itself, and the agent claims when it is short.
  */
 export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
   const { deployment } = ctx;
@@ -130,19 +131,27 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
     return;
   }
   const asset = collateral.asset as Hex;
+  const costOf = (shares: bigint) =>
+    read(ctx, {
+      address: collateral.address,
+      abi: agentAbi.vault,
+      functionName: "previewMint",
+      args: [shares],
+    }) as Promise<bigint>;
+  const short = (lacking: bigint, cost: bigint) => {
+    const amount = lacking + (cost + 999n) / 1000n;
+    ctx.log("insufficient_funds", { lacking: amount.toString(), asset, address: owner });
+    return new InsufficientFunds(amount, asset, owner);
+  };
   const assets = await balanceOf(ctx, asset);
-  const buys = (await read(ctx, {
-    address: collateral.address,
-    abi: agentAbi.vault,
-    functionName: "previewMint",
-    args: [needed - held],
-  })) as bigint;
-  if (assets < buys) {
-    const lacking = buys - assets + (buys + 999n) / 1000n;
-    ctx.log("insufficient_funds", { lacking: lacking.toString(), asset, address: owner });
-    throw new InsufficientFunds(lacking, asset, owner);
-  }
+  const buys = await costOf(needed - held);
+  if (assets < buys) throw short(buys - assets, buys);
   await depositAssets(ctx, assets);
+  const bought = await balanceOf(ctx, collateral.address);
+  if (bought >= needed) return;
+  // All the asset is deposited by now, so the whole cost of the rest is still missing.
+  const rest = await costOf(needed - bought);
+  throw short(rest, rest);
 }
 
 /**
@@ -190,8 +199,9 @@ async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<b
  * The chain steps of `onboard`, each only when it is missing: hold enough collateral, register, join every role
  * except the trader (which joins TAKER when it first trades), and stake a juror (see `stakeJuror`). On a vault
  * deployment the agent needs only what it has not yet spent, and nothing is sent when it cannot pay for all of
- * it; then any asset it still holds is deposited (see `depositHeld`). A juror that already has stake goes on
- * whatever it cannot pay or deposit: an open vote must still be revealed.
+ * it (when interest booked during its deposit leaves it short, the deposit is all that is sent); then any asset it
+ * still holds is deposited (see `depositHeld`). A juror that already has stake goes on whatever it cannot pay or
+ * deposit: an open vote must still be revealed.
  */
 export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const { generation, params } = ctx.deployment;

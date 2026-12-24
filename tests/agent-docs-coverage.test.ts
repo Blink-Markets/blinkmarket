@@ -354,3 +354,27 @@ test("pages state the protocol rules as the contracts enforce them", () => {
   // A reverted reward claim is blocked, not retried.
   assert.match(body("juror"), /claim_blocked/);
 });
+
+// --- a question must be open when the market opens, not only when it is created (run 5, market 15) ---
+
+test("creator.md tells the reader to measure the block rate and to check the question at openAt", () => {
+  const duties = section(page("creator"), "Duties");
+  // A block-number question needs the rate measured from the chain, not assumed.
+  assert.match(duties, /measure[^.]*block rate|block rate[^.]*measure/i, "creator: measure the block rate");
+  // The question has to be unanswered at openAt, which is after the creation window.
+  assert.match(duties, /`openAt`/, "creator: openAt in Duties");
+  assert.match(duties, /still[^.]*open[^.]*`openAt`|`openAt`[^.]*still[^.]*open/i, "creator: still open at openAt");
+  // The page says what `reference` checks today and that nothing checks openAt.
+  assert.match(duties, /referenceIsPast/, "creator: names the helper");
+  assert.match(duties, /nothing (?:in the contract, the client or the reference creator )?checks `openAt`|no check of `openAt`/i, "creator: nothing checks openAt");
+});
+
+test("challenger.md says what a challenger does with a PENDING market whose answer is already known", () => {
+  const duties = section(page("challenger"), "Duties");
+  assert.match(duties, /already known|answer is known|known before/i, "challenger: answer known before it opens");
+  assert.match(duties, /no (?:one of the )?(?:three )?ground[^.]*(?:names|fits|covers)|none of the (?:three )?grounds/i, "challenger: no ground fits");
+});
+
+test("no docs page gives 2 seconds as a block time", () => {
+  for (const p of pages) assert.ok(!/\b2[- ]seconds?[- ]blocks?\b|blocks? (?:of|every) 2 ?s(?:econds?)?\b/i.test(p.body), `${p.file}: states 2-second blocks`);
+});

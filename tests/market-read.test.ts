@@ -334,6 +334,45 @@ for (const [label, unit] of [
     }
   });
 
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`an INVALID position with a recorded cost is refunded at that cost, with ${label}`, async () => {
+    const manifest: ProtocolDeployment = unit === UNIT_6 ? protocolManifest() : vaultManifest();
+    // 5 YES and 2 NO shares bought for 3.25 tokens: the refund is that cost, not half a unit a share (3.5 tokens).
+    const cost = (13n * unit) / 4n;
+    const reader = fakeProtocolReader({
+      ...seeded(),
+      markets: [readMarket(1, { state: "FINAL", finalOutcome: "INVALID" })] as ProtocolMarket[],
+      positions: [
+        {
+          marketId: "1",
+          account: address(1),
+          yesShares: "5",
+          noShares: "2",
+          takerBoughtShares: "0",
+          redeemedPayoutMicros: "0",
+          costMicros: String(cost),
+        },
+      ],
+    });
+    const app = api(reader, {}, manifest);
+    try {
+      const positions = parse(
+        "/v1/accounts/:address/positions",
+        (await app.inject(`/v1/accounts/${address(1)}/positions`)).json(),
+      );
+      assert.deepEqual(
+        positions.items.map((p: any) => [p.finalOutcome, p.payoutMicros]),
+        [["INVALID", String(cost)]],
+      );
+      assert.notEqual(String(cost), String((7n * unit) / 2n));
+    } finally {
+      await app.close();
+    }
+  });
+
 for (const [label, readDeployment] of [
   ["is not registered", async () => null],
   ["cannot be read", async (): Promise<ProtocolDeployment | null> => { throw new Error("DB_DOWN"); }],

@@ -4,8 +4,6 @@
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--ink); margin-top: 22px; }
 .legend span { display: inline-flex; align-items: center; gap: 8px; }
 .sw { width: 22px; height: 0; border-top: 2px solid var(--cobalt); }
-.base { border-top: 2px dashed var(--ink); }
-.ctx { border-top: 1px solid #2148b84d; }
 .toggle { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; background: none; border: 1px solid var(--ink); padding: 6px 10px; cursor: pointer; color: var(--ink); }
 .toggle:hover { background: var(--ink); color: var(--paper); }
 .wrap { position: relative; margin-top: 12px; }

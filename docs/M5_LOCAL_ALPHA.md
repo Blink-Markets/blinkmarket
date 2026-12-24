@@ -2,8 +2,10 @@
 
 > Historical (v0.1): the harness and the three REPLAY scenarios described here were removed in P2 Task 1. `pnpm alpha:local` now runs the infrastructure-only local alpha (P2 Task 11). See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
+
 This slice implements Task 16 Rules 1–3. The external-agent step runs Task 15's
-`examples/agent/run.ts` with one added bound on receipt waits (see below), and the normal
+[examples/agent/run.ts] with one added bound on receipt waits (see below), and the normal
 and timeout scenarios are finalized by the worker's real `keeper.finalize` job, not
 by a direct contract call. Health, readiness and the acceptance matrix are Task 16a's
 separate scope, and this harness alone does not complete M5.
@@ -94,7 +96,7 @@ evaluation handlers. The chain indexer and transaction tracker follow the chain 
 background loop, as `apps/indexer` does. Forecasts and evaluation run through the real
 PostgreSQL queue; reservation reconciliation uses the real reconciler on demand.
 
-Each scenario imports reviewed offline evidence with `evidence-admin.ts`, submits
+Each scenario imports reviewed offline evidence with [evidence-admin.ts], submits
 a direct candidate through the invited discovery client, approves it through the
 admin API, sends the returned creation calldata from the development admin
 wallet, reconciles the receipt, and indexes the market. The normal window
@@ -137,7 +139,7 @@ The owner clock setting is restricted to the random database too. Only harness
 subprocesses receive `BLINK_ALLOW_TEST_CLOCK=1`; in-process clock checks receive an
 explicit allowance (`buildExecution` takes `allowTestClock`, false unless a caller
 passes it; the worker never does, and a source test in
-`tests/worker-execution-clock.test.ts` fails if `apps/worker` ever does). Production
+[tests/worker-execution-clock.test.ts] fails if `apps/worker` ever does). Production
 startup checks and gas caps remain unchanged.
 
 Approval/identity currently use the existing host-clock store; the harness leaves
@@ -191,3 +193,7 @@ helpers and tests, not `apps/*` or `packages/*`.
 The controller's untracked Task 16b report contains RED/GREEN evidence and
 command results. Local-only verification does not cover hosted services, public
 testnet, paid providers or external user acceptance.
+
+[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/examples/agent/run.ts
+[evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts
+[tests/worker-execution-clock.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/worker-execution-clock.test.ts

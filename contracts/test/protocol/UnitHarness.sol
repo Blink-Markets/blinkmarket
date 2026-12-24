@@ -147,11 +147,15 @@ abstract contract UnitHarness is ProtocolBase {
         vm.stopPrank();
     }
 
-    function _create(address by, uint64 pairs) internal returns (uint256 id) {
-        IBlinkMarkets.CreateArgs memory args = IBlinkMarkets.CreateArgs(
+    function _args(uint64 pairs) internal returns (IBlinkMarkets.CreateArgs memory) {
+        return IBlinkMarkets.CreateArgs(
             templateId, keccak256(abi.encode(++serial)), "fixture://spec", false,
             clock.now_() + 3 days, clock.now_() + 4 days, clock.now_() + 6 days, pairs
         );
+    }
+
+    function _create(address by, uint64 pairs) internal returns (uint256 id) {
+        IBlinkMarkets.CreateArgs memory args = _args(pairs);
         vm.prank(by);
         id = markets.createMarket(args);
     }

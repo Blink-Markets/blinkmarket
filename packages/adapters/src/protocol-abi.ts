@@ -65,7 +65,7 @@ export const protocolAbi = {
   jurors: parseAbi([
     "event EligibilityChanged(address indexed juror, uint8 mask)",
     "event JurorRewarded(address indexed juror, uint256 amount)",
-    "event RewardNotified(address indexed from, uint256 amount, uint256 rewardPerToken)",
+    "event RewardNotified(address indexed from, uint256 amount, uint256 rewardPerToken, uint256 rewardRate, uint256 periodFinish)",
     "event RewardsClaimed(address indexed juror, uint256 amount)",
     "event RewardsForfeited(uint256 amount)",
     "event Slashed(address indexed juror, uint256 requested, uint256 slashed, address indexed to)",

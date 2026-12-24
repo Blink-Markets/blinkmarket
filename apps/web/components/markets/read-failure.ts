@@ -1,7 +1,7 @@
 import type { ReaderErrorKind } from "../../lib/api/reader.ts";
 
-// The words for a failed read of the public API, shared by the live market page and the testnet section
-// of /markets. It imports the reader's types only: the reader itself (and zod with it) is never loaded
+// The words for a failed read of the public API, shared by the live market page and the testnet
+// markets list. It imports the reader's types only: the reader itself (and zod with it) is never loaded
 // by importing this file.
 
 export type Failure = { kind: ReaderErrorKind; retryAfterSeconds?: number | undefined };

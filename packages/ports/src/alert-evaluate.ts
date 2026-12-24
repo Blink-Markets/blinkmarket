@@ -7,6 +7,7 @@ export const ALERT_FAMILIES = [
   "fees_undistributed",
   "deadline_far",
   "round_restarted_near_deadline",
+  "keeper_overdue",
 ] as const;
 export type AlertFamily = (typeof ALERT_FAMILIES)[number];
 /** Conditions with no deployment column (jobs, the RPC) live under this one scope. */
@@ -19,12 +20,15 @@ export const ALERT_SCOPE_FAMILIES = {
     "fees_undistributed",
     "deadline_far",
     "round_restarted_near_deadline",
+    "keeper_overdue",
   ],
 } as const satisfies Record<string, readonly AlertFamily[]>;
 export type AlertState = "OPEN" | "STILL_OPEN" | "CLEARED";
 
 /** The only detail an alert may carry besides its codes: numbers (as digit strings) and job types. */
 export interface AlertFields {
+  /** How long a keeper transition has been due, in whole seconds. */
+  overdueSeconds?: string;
   blockNumber?: string;
   headNumber?: string;
   count?: string;

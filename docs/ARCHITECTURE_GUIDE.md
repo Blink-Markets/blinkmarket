@@ -10,7 +10,7 @@ The diagrams below use Mermaid. A Markdown previewer that supports Mermaid shows
 
 ## 1. What has been built so far?
 
-The backend implements evidence, candidates and manual approval, research and forecasting, RFQ and restricted signing, durable work, continuous chain indexing and transaction tracking, and settlement and evaluation. See [RFQ](M2_RFQ.md), [research worker](M3_RESEARCH_WORKERS.md), [Indexer](M2_CHAIN_INDEXER.md), [keeper/faucet](M3_KEEPER_FAUCET.md) and [internal trader](M3_INTERNAL_TRADER.md). The [local Alpha](M5_LOCAL_ALPHA.md) ties together three REPLAY settlements and projection recovery. It uses real service components with a local PostgreSQL and Anvil (chain ID 84532). That description is the v0.1 stack, and it was not a full operational acceptance. Generation `p2-alpha-1` of the current protocol is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead. The website in these diagrams is a read-only explainer with fictional samples, and the wallet, trading and admin UIs are not implemented. There is no paid model, and LIVE approval is still rejected.
+The backend implements evidence, candidates and manual approval, research and forecasting, RFQ and restricted signing, durable work, continuous chain indexing and transaction tracking, and settlement and evaluation. See [RFQ](M2_RFQ.md), [research worker](M3_RESEARCH_WORKERS.md), [Indexer](M2_CHAIN_INDEXER.md), [keeper/faucet](M3_KEEPER_FAUCET.md) and [internal trader](M3_INTERNAL_TRADER.md). The [local Alpha](M5_LOCAL_ALPHA.md) ties together three REPLAY settlements and projection recovery. It uses real service components with a local PostgreSQL and Anvil (chain ID 84532). That description is the v0.1 stack, and it was not a full operational acceptance. Generation `p2-alpha-1` of the current protocol is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead. The website in these diagrams is a read-only explainer that lists the testnet markets from the public API, and the wallet, trading and admin UIs are not implemented. There is no paid model, and LIVE approval is still rejected.
 
 This simplified diagram shows only the **capabilities implemented today**. It leaves out the full data flow between processes. A solid line means a call or verification path that exists. It does not mean the path is enabled or deployed publicly. The API is enabled by mode, and the other processes are enabled by their own settings.
 
@@ -18,7 +18,7 @@ This simplified diagram shows only the **capabilities implemented today**. It le
 flowchart TB
     User["Developer / local user"]
     subgraph Hosts["Implemented processes: enabled by mode and settings, not publicly deployed"]
-        Web["Web :3000<br/>Read-only site, docs and fictional REPLAY samples"]
+        Web["Web :3000<br/>Read-only site, docs and testnet markets"]
         API["API :3001<br/>Identity / candidates / approval / public reads<br/>trading mode adds RFQ, faucet, health"]
         Other["Worker :3002 / Indexer :3003 / Signer :3004<br/>Durable jobs / continuous chain index / restricted signing<br/>Each feature needs full configuration to be enabled"]
     end
@@ -45,7 +45,7 @@ flowchart TB
     Replay --> Contracts
 ```
 
-The Web app does not call the API to trade. It is a static export that holds no key; a page that shows real testnet data reads the public API's keyless `GET` routes from the visitor's browser through the browser reader in `apps/web/lib/api` (which pages do so is in the [D1 progress record](D1_EVENT_DRIVEN_PROGRESS.md)) (the API lists the site's origin in `API_CORS_ORIGINS`, see [Operations](OPERATIONS.md#cors-caching-and-the-freshness-routes)), and its labelled sample markets are fixed data. A fully configured trading API is wired to the signer. The Worker composes research, execution and trader with queue and outbox scheduling. The Indexer has continuous sync and reorg handling. In trading mode, the API's `/v1/health` and `/health/ready` use the same deployment readiness decision. Earlier modes still return 503. Readiness is not a fill guarantee for any single market or taker. See [Health and metrics](M5_HEALTH_METRICS.md). There is no official deployment address. Local verification does not mean a hosted service, external acceptance or a security audit is complete.
+The Web app does not call the API to trade. It is a static export that holds no key; a page that shows real testnet data reads the public API's keyless `GET` routes from the visitor's browser through the browser reader in `apps/web/lib/api` (which pages do so is in the [D1 progress record](D1_EVENT_DRIVEN_PROGRESS.md)) (the API lists the site's origin in `API_CORS_ORIGINS`, see [Operations](OPERATIONS.md#cors-caching-and-the-freshness-routes)). It shows no invented market. A fully configured trading API is wired to the signer. The Worker composes research, execution and trader with queue and outbox scheduling. The Indexer has continuous sync and reorg handling. In trading mode, the API's `/v1/health` and `/health/ready` use the same deployment readiness decision. Earlier modes still return 503. Readiness is not a fill guarantee for any single market or taker. See [Health and metrics](M5_HEALTH_METRICS.md). There is no official deployment address. Local verification does not mean a hosted service, external acceptance or a security audit is complete.
 
 For the identity flow and how to enable it, see [M2.1 delivery](M2_IDENTITY_DELIVERY.md). The default is still the scaffold. A shared DATABASE_URL being present does not make it connect to the business database by itself.
 
@@ -59,7 +59,7 @@ flowchart TB
     Wallet["User wallet<br/>Private key held by the user"]
     Manual["Manually managed wallets<br/>ADMIN / proposer / challenger / arbiter"]
     subgraph App["TypeScript / Node.js: shared code, split into processes by responsibility"]
-        Web["Web / Next.js<br/>Currently read-only explainer and samples<br/>Trading and admin screens not implemented"]
+        Web["Web / Next.js<br/>Currently read-only explainer and testnet markets<br/>Trading and admin screens not implemented"]
         API["API / Fastify<br/>Identity, queries, RFQ, command entry"]
         Worker["Worker<br/>Research, forecasting, durable work<br/>keeper / faucet / trader scheduling"]
         Indexer["Indexer<br/>Event sync, reorg handling, ledger projection"]

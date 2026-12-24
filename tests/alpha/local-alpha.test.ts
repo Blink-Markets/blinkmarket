@@ -193,7 +193,7 @@ async function scenario(alpha: LocalAlpha) {
 
   // --- The other actors join before the market exists: their delays then cannot eat the market's deadlines --------------------------------------------
   await alpha.onboard(taker, ROLE.TAKER);
-  await write(taker, d.generation.registry, protocolAbi.registry, "joinRole", [ROLE.FORECASTER, BigInt(d.params.minRoleStake)]);
+  await alpha.joinRole(taker, ROLE.FORECASTER);
   await alpha.onboard(makerEoa, ROLE.MAKER);
   await write(makerEoa, markets, protocolAbi.markets, "depositMaker", [MAKER_DEPOSIT]);
   await alpha.onboard(forecasterA, ROLE.FORECASTER);
@@ -213,14 +213,13 @@ async function scenario(alpha: LocalAlpha) {
   const key = {
     taker: await alpha.apiKeyFor(taker),
     maker: await alpha.apiKeyFor(makerEoa),
-    wallet: await alpha.apiKeyFor(walletOwner, walletMaker),
+    // The wallet joined through `execute`, which `onboard` did not see.
+    wallet: await alpha.apiKeyFor(walletOwner, walletMaker, [ROLE.MAKER]),
     forecasterA: await alpha.apiKeyFor(forecasterA),
   };
-  // The account is read from the index, which may not yet hold the block that granted the role.
-  const account = await wait("wallet maker role indexed", async () => {
-    const found = await anonymous.getAccount({ address: walletMaker });
-    return found.roles.MAKER?.hasRole ? found : null;
-  });
+  // `apiKeyFor` returned only once the index showed this role.
+  const account = await anonymous.getAccount({ address: walletMaker });
+  assert.equal(account.roles.MAKER?.hasRole, true);
   assert.equal(account.registered, true);
 
   // --- Template, content upload and market creation -----------------------------------------------

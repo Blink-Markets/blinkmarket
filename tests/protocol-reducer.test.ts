@@ -705,6 +705,13 @@ describe(`phase-in counts markets as the contract does, with ${label}`, () => {
     assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "25000", 24), { ...next, creditUnit: String(100_000_000n * k) }), 0);
   });
 
+  test("the maker fee tips a market over the credit unit", () => {
+    // 10 shares at 4000: the taker fee 40,000 x 200 = 8e6 is below 10e6; with the maker's 25,000 it is 13e6.
+    assert.equal(roundThreshold(() => trade(a(4), "10", "4000", "40000", "25000", 27), next), 3);
+    // The same trade with no maker share stays below the credit unit.
+    assert.equal(roundThreshold(() => trade(a(4), "10", "4000", "40000", "25000", 28), { ...next, makerFeeShareBps: 0 }), 0);
+  });
+
   test("the maker fee follows the manifest's share", () => {
     // Without a maker share the maker's fee is zero: 60,000 x 200 = 12e6 still counts, 40,000 x 200 = 8e6 does not.
     const noShare = { ...next, makerFeeShareBps: 0 };
@@ -1010,6 +1017,91 @@ test("juror unstake and rewards", () => {
       at(1001, jur("UnstakeRequested", { juror: a(7), amount: "11", unlockAt: "1500" })),
     ], presets.baseSepolia, UNIT_6),
   );
+});
+
+// The next generation's RewardNotified carries the stream the contract holds after the top-up
+// (BlinkJurors.rewardRate, scaled by 1e18, and periodFinish); the fold copies it. The numbers are the
+// contract's for one 100-token juror and the 604.8 bUSD reward of the Foundry reward-stream tests.
+describe("RewardNotified carrying the reward stream", () => {
+  const R = "604800000";
+  const staked = at(1000, jur("Staked", { juror: a(7), amount: (100n * 10n ** 18n).toString() }));
+  const notified = (
+    seconds: number,
+    amount: string,
+    rewardPerToken: string,
+    stream?: { rewardRate: string; periodFinish: string },
+  ) => at(seconds, jur("RewardNotified", { from: a(9), amount, rewardPerToken, ...stream }));
+  const first = notified(1100, R, "0", { rewardRate: "1000000000000000000000", periodFinish: "605900" });
+  // Folds the stream, then a settling top-up of one wei of stake at `settleAt` credits the juror.
+  const folded = (events: ProtocolEvent[], settleAt: number) =>
+    foldProtocolEvents([staked, ...events, at(settleAt, jur("Staked", { juror: a(7), amount: "1" }))], alpha, UNIT_6);
+
+  test("a fresh stream", () => {
+    const p = foldProtocolEvents([staked, first], alpha, UNIT_6);
+    const pool = p.rewardPool.get("pool")!;
+    assert.equal(pool.rate, "1000000000000000000000");
+    assert.equal(pool.periodFinish, 605900);
+    assert.equal(pool.lastUpdate, 1100);
+    assert.equal(folded([first], 605900).jurors.get(a(7))?.rewardsOwed, "604800000");
+  });
+
+  test("a top-up in a running stream keeps the end and raises the rate", () => {
+    const top = notified(303500, R, "3024000000000000000000000", {
+      rewardRate: "3000000000000000000000",
+      periodFinish: "605900",
+    });
+    const pool = foldProtocolEvents([staked, first, top], alpha, UNIT_6).rewardPool.get("pool")!;
+    assert.equal(pool.rate, "3000000000000000000000");
+    assert.equal(pool.periodFinish, 605900);
+    assert.equal(pool.lastUpdate, 303500);
+    // 604.8 + 604.8 bUSD, all of it streamed by the kept end
+    assert.equal(folded([first, top], 605900).jurors.get(a(7))?.rewardsOwed, "1209600000");
+  });
+
+  test("a top-up with less than a day left moves the end to a day out", () => {
+    const top = notified(602300, "24000000", "6012000000000000000000000", {
+      rewardRate: "319444444444444444444",
+      periodFinish: "688700",
+    });
+    const pool = foldProtocolEvents([staked, first, top], alpha, UNIT_6).rewardPool.get("pool")!;
+    assert.equal(pool.rate, "319444444444444444444");
+    assert.equal(pool.periodFinish, 688700);
+    // 604.8 + 24 bUSD, less the one micro the contract's floors give up
+    assert.equal(folded([first, top], 688700).jurors.get(a(7))?.rewardsOwed, "628799999");
+  });
+
+  test("the event's rewardPerToken replaces the simulated accumulator", () => {
+    // The simulation reaches 3024000000000000000000000 at 303500; the event is one wei below it.
+    const top = notified(303500, R, "3023999999999999999999999", {
+      rewardRate: "3000000000000000000000",
+      periodFinish: "605900",
+    });
+    const pool = foldProtocolEvents([staked, first, top], alpha, UNIT_6).rewardPool.get("pool")!;
+    assert.equal(pool.rewardPerToken, "3023999999999999999999999");
+  });
+
+  test("a p2-alpha-1 event without the fields still restarts a seven-day stream", () => {
+    const old = (seconds: number, amount: string, rpt: string) => notified(seconds, amount, rpt);
+    const pool = foldProtocolEvents(
+      [staked, old(1100, R, "0"), old(303500, R, "3024000000000000000000000")],
+      alpha, UNIT_6,
+    ).rewardPool.get("pool")!;
+    // leftover 302400 s of 1e21 plus the new reward, over a full 604800 s
+    assert.equal(pool.rate, "1500000000000000000000");
+    assert.equal(pool.periodFinish, 303500 + 604_800);
+    assert.equal(folded([old(1100, R, "0"), old(303500, R, "3024000000000000000000000")], 605900).jurors.get(a(7))?.rewardsOwed, "756000000");
+  });
+
+  test("one of the two fields without the other is refused", () => {
+    assert.throws(
+      () => foldProtocolEvents([staked, notified(1100, R, "0", { rewardRate: "1000000000000000000000" } as never)], alpha, UNIT_6),
+      /rewardRate and periodFinish/,
+    );
+    assert.throws(
+      () => foldProtocolEvents([staked, notified(1100, R, "0", { periodFinish: "605900" } as never)], alpha, UNIT_6),
+      /rewardRate and periodFinish/,
+    );
+  });
 });
 
 // An independent model of BlinkJurors' reward stream for one staker, including the silent settles

@@ -542,12 +542,16 @@ test("a changed feed served as an XML type is archived as text/plain with the ex
 });
 
 test("snapshotUploadType and snapshotRefusal read the base type, ignoring case and parameters", () => {
-  assert.equal(snapshotUploadType("Application/Atom+XML; charset=UTF-8"), "text/plain");
-  assert.equal(snapshotUploadType("TEXT/XML"), "text/plain");
-  assert.equal(snapshotUploadType("TEXT/HTML; charset=utf-8"), "text/html");
-  assert.equal(snapshotUploadType("application/json"), "application/json");
-  assert.equal(snapshotUploadType("image/png"), null);
-  assert.equal(snapshotUploadType(""), null);
+  const JSON_BYTES = new TextEncoder().encode('{"a":1}');
+  assert.equal(snapshotUploadType("Application/Atom+XML; charset=UTF-8", JSON_BYTES), "text/plain");
+  assert.equal(snapshotUploadType("TEXT/XML", JSON_BYTES), "text/plain");
+  assert.equal(snapshotUploadType("TEXT/HTML; charset=utf-8", JSON_BYTES), "text/html");
+  assert.equal(snapshotUploadType("application/json", JSON_BYTES), "application/json");
+  // The store refuses application/json that is not JSON, so those bytes are archived as text.
+  assert.equal(snapshotUploadType("application/json", new TextEncoder().encode("<html>")), "text/plain");
+  assert.equal(snapshotUploadType("application/json; charset=utf-8", new Uint8Array([0x22, 0xff, 0x22])), "text/plain");
+  assert.equal(snapshotUploadType("image/png", JSON_BYTES), null);
+  assert.equal(snapshotUploadType("", JSON_BYTES), null);
   assert.equal(snapshotRefusal("Application/Atom+XML; charset=UTF-8", 10), null);
   assert.equal(snapshotRefusal("TEXT/HTML; charset=utf-8", 10), null);
   assert.equal(snapshotRefusal("image/png", 10), "MEDIA_TYPE");
@@ -583,13 +587,13 @@ async function withPendingSnapshot() {
 test("after the deadline, a snapshot refused with a 4xx other than 429 is logged as snapshot_upload_failed and dropped with its file; a 429, a 5xx or a network error keeps it and retries at most once a minute; the submitted answer is unchanged", async () => {
   const permanent = await withPendingSnapshot();
   permanent.platform.beforeUpload = (_bytes, mediaType) => {
-    if (mediaType === "text/html") throw apiError(415, "UNSUPPORTED_MEDIA_TYPE");
+    if (mediaType === "text/html") throw apiError(415, "INVALID_REQUEST");
   };
   const answers = JSON.stringify(permanent.platform.submissions);
   await permanent.h.tick();
   const failed = permanent.h.events("snapshot_upload_failed");
   assert.equal(failed.length, 1);
-  assert.equal(failed[0]!.code, "UNSUPPORTED_MEDIA_TYPE");
+  assert.equal(failed[0]!.code, "INVALID_REQUEST");
   assert.equal(failed[0]!.status, 415);
   assert.equal((await permanent.h.state()).watch!["1"]!.pendingSnapshots, undefined);
   await assert.rejects(stat(join(permanent.h.stateDir, "snapshots", permanent.hash)), { code: "ENOENT" });

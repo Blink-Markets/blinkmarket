@@ -91,6 +91,9 @@ export interface MarketSetup {
 
 export const jurorAccount = (i: number): string => addr(0x5000 + i);
 
+/** What generation p2-alpha-1 did differently: its timeout rules, and no keeper reward. */
+const P2_ALPHA_1_RULES: Partial<ResolutionParams> = Object.freeze({ ...P2_ALPHA_1_TIMEOUT_RULES, keeperReward: 0n });
+
 /**
  * The timeline of one market in the rows of this group: opened at `openAt`, its first window a `FUNDING_LEAD` later, closing ten days
  * after the open, with a week to propose and a month, from the close, to the hard deadline. They are the shape of the model's own
@@ -130,6 +133,10 @@ export class SecurityWorld {
   readonly resolutionAccount = addr(0x7001);
   readonly jurorsAccount = addr(0x7002);
   readonly treasuryAccount = addr(0x7003);
+  /** Holds the keeper rewards the creators escrowed, on the resolution rounds' ledger. */
+  readonly keeperEscrowAccount = addr(0x7004);
+  /** Makes every finalizing call: a third party, so the reward is in no attacker's figures. */
+  readonly keeperAccount = addr(0x7005);
   readonly calls = { commit: 0, reveal: 0, release: 0, claim: 0 };
   readonly events: BountyEvent<bigint>[] = [];
   steps = 0;
@@ -137,8 +144,8 @@ export class SecurityWorld {
 
   constructor(readonly config: SecurityConfig) {
     this.params = config.params ?? Q13_PARAMS;
-    // The Q13 rows were measured on generation p2-alpha-1's timeout rules; they are re-judged on the new rules in a later pass.
-    this.resolutionParams = { ...TODAYS_RESOLUTION, ...P2_ALPHA_1_TIMEOUT_RULES, ...(config.resolution ?? {}) };
+    // The Q13 rows were measured on generation p2-alpha-1's rules; they are re-judged on the new rules in a later pass.
+    this.resolutionParams = { ...TODAYS_RESOLUTION, ...P2_ALPHA_1_RULES, ...(config.resolution ?? {}) };
     for (const [i, stake] of config.stakes.entries()) this.stakes.setStake(jurorAccount(i), stake, 0n);
     if (config.fundedJurors === true)
       for (const i of config.stakes.keys()) {
@@ -169,7 +176,7 @@ export class SecurityWorld {
       boundSharesOf: (marketId) => this.bound.boundSharesOf(marketId),
     });
     this.host.onFinalize = (marketId, outcome) => this.finalizeMarket(marketId, outcome);
-    this.resolution = new StylisedResolution(this.resolutionParams, this.host, this.stakes, this.resolutionLedger, { resolutionAccount: this.resolutionAccount, jurorsAccount: this.jurorsAccount, treasuryAccount: this.treasuryAccount });
+    this.resolution = new StylisedResolution(this.resolutionParams, this.host, this.stakes, this.resolutionLedger, { resolutionAccount: this.resolutionAccount, jurorsAccount: this.jurorsAccount, treasuryAccount: this.treasuryAccount, keeperEscrowAccount: this.keeperEscrowAccount });
   }
 
   /** The juror-token stake the jurors hold now, and the attack cost it gives (`attackCostOf`, over the level-0 quorum). */
@@ -203,6 +210,7 @@ export class SecurityWorld {
     this.bound.createMarket(setup.marketId, setup.maxPayout, setup.hardDeadline);
     this.host.addMarket({ marketId: setup.marketId, creator: setup.creator ?? Q13_ACCOUNTS.bystander, maxPayout: setup.maxPayout, closeAt: setup.closeAt, proposalDeadline: setup.proposalDeadline, hardDeadline: setup.hardDeadline });
     this.resolution.register(setup.marketId);
+    this.resolutionLedger.mint(this.keeperEscrowAccount, this.resolutionParams.keeperReward); // escrowed at creation
     this.terms.set(setup.marketId, setup);
   }
 
@@ -305,8 +313,14 @@ export function resolutionFor(ruleSet: RuleSet, over: Partial<ResolutionParams> 
   return { maxRounds: 4n, ...rules, ...over };
 }
 
-/** The current values of the rules that generation p2-alpha-1 had differently. */
-const NEXT_RULES = Object.fromEntries(Object.keys(P2_ALPHA_1_TIMEOUT_RULES).map((key) => [key, TODAYS_RESOLUTION[key as keyof ResolutionParams]])) as Partial<ResolutionParams>;
+/**
+ * The current values of the rules that generation p2-alpha-1 had differently. The keeper reward is 0.10: `TODAYS_RESOLUTION`
+ * counts it in 6 decimals, and this ledger counts 18.
+ */
+const NEXT_RULES: Partial<ResolutionParams> = {
+  ...(Object.fromEntries(Object.keys(P2_ALPHA_1_TIMEOUT_RULES).map((key) => [key, TODAYS_RESOLUTION[key as keyof ResolutionParams]])) as Partial<ResolutionParams>),
+  keeperReward: TODAYS_RESOLUTION.keeperReward * (WAD / 1_000_000n),
+};
 
 export const PROPOSER = addr(0x6001);
 export const CHALLENGER = addr(0x6002);
@@ -388,12 +402,12 @@ export function concludeDispute(world: SecurityWorld, marketId: bigint, disputeI
   if (played.decided !== undefined) {
     const at = world.resolution.roundOf(disputeId).appealEnd;
     world.at(at);
-    const finalized = world.resolution.finalizeDispute({ disputeId, now: at });
+    const finalized = world.resolution.finalizeDispute({ disputeId, now: at, keeper: world.keeperAccount });
     return { outcome: finalized.outcome, forfeited: 0n, at };
   }
   const at = world.termsOf(marketId).hardDeadline;
   world.at(at);
-  const timedOut = world.resolution.finalizeTimeout({ marketId, now: at });
+  const timedOut = world.resolution.finalizeTimeout({ marketId, now: at, keeper: world.keeperAccount });
   return { outcome: timedOut.outcome, forfeited: timedOut.forfeited, at };
 }
 
