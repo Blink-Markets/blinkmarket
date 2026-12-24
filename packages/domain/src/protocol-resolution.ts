@@ -67,7 +67,7 @@ const UNIT = 1_000_000n;
  * Whether a FINAL market counts toward the phase-in, as BlinkMarkets.finalize decides it.
  *
  * A generation whose manifest has `minTakerFee` (the next generation) counts a market only when
- * `creditBasis(id) >= creditUnitMicros`: the fees paid by addresses other than the creator and the proposer, times
+ * `creditBasis(id) >= creditUnit`: the fees paid by addresses other than the creator and the proposer, times
  * 200, capped at maxPayout, must buy at least one credit point. A p2-alpha-1 manifest has no such field: its
  * contract counts every FINAL market.
  */
@@ -88,7 +88,8 @@ function finalizedCount(p: ResolutionProjection, rules: FoldParams): number {
       (excluded(f.taker) ? 0n : BigInt(f.fee)) + (excluded(f.maker) ? 0n : makerFee);
     outside.set(f.marketId, (outside.get(f.marketId) ?? 0n) + paid);
   }
-  const unit = BigInt(rules.creditUnitMicros);
+  // A manifest names the field creditUnit, or creditUnitMicros in p2-alpha-1: exactly one is present.
+  const unit = BigInt((rules.creditUnit ?? rules.creditUnitMicros)!);
   return final.filter((m) => {
     const maxPayout = BigInt(m.maxPairs) * UNIT;
     const fees = (outside.get(m.marketId) ?? 0n) * CREDIT_FEE_MULTIPLE;

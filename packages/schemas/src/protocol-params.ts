@@ -54,7 +54,10 @@ export const ProtocolParams = z
     maxTakerShares: u64,
     maxFillShares: u64,
     creditHalfLife: u64,
-    creditUnitMicros: Uint256,
+    // The credit unit in collateral base units. The p2-alpha-1 manifest and its contracts call it
+    // creditUnitMicros; exactly one of the two names is present, and every later generation uses creditUnit.
+    creditUnit: Uint256.optional(),
+    creditUnitMicros: Uint256.optional(),
     creditGainCap: u32,
     creditLossMultiplier: u8,
     classCCreditThreshold: u32,
@@ -82,6 +85,11 @@ export const ProtocolParams = z
       p.bountyShareBps;
     if (shares !== SHARE_DENOMINATOR)
       ctx.addIssue({ code: "custom", message: "Fee shares must sum to 10000" });
+    if ((p.creditUnit === undefined) === (p.creditUnitMicros === undefined))
+      ctx.addIssue({
+        code: "custom",
+        message: "Params need exactly one of creditUnit and creditUnitMicros",
+      });
     // Mirrors BlinkRegistry._validate. Absent only in the recorded p2-alpha-1 manifest.
     p.maxMarketDuration?.forEach((duration, cls) => {
       const shortest =
@@ -110,6 +118,33 @@ export const ProtocolParams = z
     });
   });
 export type ProtocolParams = z.infer<typeof ProtocolParams>;
+
+const PARAMS_AMOUNTS = [
+  "registrationFee",
+  "minRoleStake",
+  "creditUnit",
+  "creditUnitMicros",
+  "keeperReward",
+  "minTakerFee",
+] as const;
+const PARAMS_UNIT_RANGE = 100_000n;
+
+/**
+ * Refuses amounts written in other decimals than the collateral's. The contracts take them as raw base units and
+ * cannot tell: a credit unit written for 6 decimals would give every market the full credit gain on an 18-decimal
+ * collateral. Each amount must be 0 (off) or between 1/100,000 and 100,000 whole units of the collateral, whose base
+ * units are `unit`; the same number read in 6 and in 18 decimals differs by 10^12, so it cannot fit both.
+ */
+export function assertParamsUnit(params: ProtocolParams, unit: bigint): void {
+  for (const name of PARAMS_AMOUNTS) {
+    const amount = BigInt(params[name] ?? "0");
+    if (amount === 0n) continue;
+    if (amount * PARAMS_UNIT_RANGE < unit || amount > unit * PARAMS_UNIT_RANGE)
+      throw new Error(
+        `PARAMS_UNIT_MISMATCH: ${name} is ${amount} base units of a collateral that has ${unit} to the whole unit`,
+      );
+  }
+}
 
 // ProtocolBase.defaultParams() with REPLAY off: the Base Sepolia generation parameters.
 const baseSepolia: ProtocolParams = {
@@ -151,7 +186,7 @@ const baseSepolia: ProtocolParams = {
   maxTakerShares: 500,
   maxFillShares: 100,
   creditHalfLife: 2_592_000,
-  creditUnitMicros: "100000000",
+  creditUnit: "100000000",
   creditGainCap: 50,
   creditLossMultiplier: 3,
   classCCreditThreshold: 10,

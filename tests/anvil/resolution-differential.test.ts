@@ -508,7 +508,7 @@ class Scenario {
         if (credit === 0n) continue;
         this.now += 1n;
         await chain.anvil.setNextTimestamp(this.now);
-        await must(chain, at.markets, at.registry, abis.registry, "reportGain", [who[juror], ROLE.JUROR, credit * BigInt(chain.params.creditUnitMicros)]);
+        await must(chain, at.markets, at.registry, abis.registry, "reportGain", [who[juror], ROLE.JUROR, credit * BigInt(chain.params.creditUnit!)]);
         this.credit.set(juror, credit);
       }
       this.log.push(`credited jurors: ${show(Object.fromEntries(this.credit))}`);
@@ -658,7 +658,7 @@ class Scenario {
         return send(chain, who[action.juror], at.jurors, abis.jurors, "stake", [action.amount]);
       case "reportGain":
       case "reportLoss":
-        return send(chain, at.markets, at.registry, abis.registry, action.kind, [who[action.juror], ROLE.JUROR, action.units * BigInt(chain.params.creditUnitMicros)]);
+        return send(chain, at.markets, at.registry, abis.registry, action.kind, [who[action.juror], ROLE.JUROR, action.units * BigInt(chain.params.creditUnit!)]);
     }
   }
 

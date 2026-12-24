@@ -8,6 +8,7 @@ import {IBlinkResolution} from "./interfaces/IBlinkResolution.sol";
 import {Role, QuestionClass, MarketState, Outcome, Params, GenerationAddresses} from "./BlinkTypes.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
@@ -17,6 +18,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     error WrongChain();
+    error InvalidCollateral();
     error WrongAddress();
     error UnauthorizedCaller();
     error MissingParser();
@@ -110,7 +112,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         uint256 cost; // what the account paid for its shares, fees not included; what an INVALID market refunds
     }
 
-    uint256 public constant UNIT = 1_000_000;
+    uint256 public immutable UNIT;
     bytes32 public constant QUOTE_TYPEHASH = keccak256(
         "Quote(uint256 marketId,bytes32 specHash,address maker,address taker,uint8 side,uint64 quantity,uint16 priceBps,uint64 validAfter,uint64 expiresAt,uint256 nonce,uint256 epoch)"
     );
@@ -158,6 +160,9 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         jurors = IBlinkJurors(a.jurors);
         collateral = IERC20(a.collateral);
         resolution = a.resolution;
+        uint8 decimals = IERC20Metadata(a.collateral).decimals();
+        if (decimals < 4 || decimals > 18) revert InvalidCollateral();
+        UNIT = 10 ** decimals;
     }
 
     function registerTemplate(QuestionClass cls, bytes32 parserHash, string calldata uri)
@@ -301,7 +306,7 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         if (cancelled[digest]) revert QuoteAlreadyCancelled();
         if (!SignatureChecker.isValidSignatureNowCalldata(q.maker, digest, signature)) revert InvalidSignature();
         uint256 notional = uint256(q.quantity) * UNIT;
-        uint256 takerCost = uint256(q.quantity) * q.priceBps * 100;
+        uint256 takerCost = uint256(q.quantity) * q.priceBps * (UNIT / 10_000);
         uint256 makerCost = notional - takerCost;
         uint256 fee = Math.max(takerCost * p.feeBps / 10_000, p.minTakerFee);
         uint256 makerFee = notional * p.feeBps * p.makerFeeShareBps / 100_000_000;
@@ -454,10 +459,10 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         openPayoutTotal -= payout;
         openPayoutByCreator[m.creator] -= payout;
         // Credit and phase-in count only markets whose outside fees buy at least one credit point (a basis of one
-        // creditUnitMicros): a self-dealt, untraded or dust-traded market counts for neither.
+        // creditUnit): a self-dealt, untraded or dust-traded market counts for neither.
         uint256 basis = creditBasis(id);
         Params memory p = registry.params();
-        if (basis >= p.creditUnitMicros) ++_finalizedCount;
+        if (basis >= p.creditUnit) ++_finalizedCount;
         uint256 bond = m.creationBond;
         m.creationBond = 0;
         if (outcome == Outcome.INVALID) registry.reportLoss(m.creator, Role.CREATOR, payout);

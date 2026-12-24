@@ -225,6 +225,10 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
 
     /// @dev The cost of the stake that can carry a level-0 round: just over half of the level-0 quorum, not half of all
     /// stake. Multiplied first, divided once, so it rounds down (the conservative side).
+    /// The result is in the unit of `priceSource.tokenPriceMicros()`, and createMarket and requestUnstake compare it with
+    /// payouts in collateral base units. So the price must be collateral base units per 1e18 token units: 1e6 a unit for
+    /// the 6-decimal bUSD, 1e18 a unit for 18-decimal shares. No contract checks it. A price in 6 decimals on an
+    /// 18-decimal collateral blocks every market; one in 18 decimals on a 6-decimal collateral removes the bound silently.
     function attackCostMicros() public view returns (uint256) {
         return totalStaked() * priceSource.tokenPriceMicros() * registry.params().quorumBps[0] / (1e18 * 10_000 * 2);
     }

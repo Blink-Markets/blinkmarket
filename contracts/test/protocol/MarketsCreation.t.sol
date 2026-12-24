@@ -56,14 +56,14 @@ contract MarketsCreationTest is ProtocolBase {
             token.transfer(juror, 1000e18);
             if (i == 0) {
                 vm.prank(donor);
-                busd.transfer(creator, 1000 * ONE);
+                shares.transfer(creator, 1000 * ONE);
             }
         }
         _register(creator);
         _register(juror);
         vm.prank(creator);
         registry.joinRole(Role.CREATOR, 500 * ONE);
-        approveBusdAs(creator, address(markets));
+        approveSharesAs(creator, address(markets));
         vm.startPrank(juror);
         token.approve(address(jurors), type(uint256).max);
         jurors.stake(20_000e18);
@@ -72,7 +72,7 @@ contract MarketsCreationTest is ProtocolBase {
     }
 
     function _register(address who) private {
-        approveBusdAs(who, address(registry));
+        approveSharesAs(who, address(registry));
         vm.prank(who);
         registry.register();
     }
@@ -104,10 +104,10 @@ contract MarketsCreationTest is ProtocolBase {
     }
 
     function test_createTakesBondScaledByMaxPayout() public {
-        uint256 before = busd.balanceOf(creator);
+        uint256 before = shares.balanceOf(creator);
         uint256 id = _create(1000);
-        eq(before - busd.balanceOf(creator), 100 * ONE);
-        eq(busd.balanceOf(address(markets)), 100 * ONE);
+        eq(before - shares.balanceOf(creator), 100 * ONE);
+        eq(shares.balanceOf(address(markets)), 100 * ONE);
         eq(markets.maxPayout(id), 1000 * ONE);
         eq(markets.getMarket(id).creationBond, 100 * ONE);
         eq(markets.openPayoutTotal(), 1000 * ONE);
@@ -129,7 +129,7 @@ contract MarketsCreationTest is ProtocolBase {
     function test_failedBondTransferRollsBackCreationAndRoleLock() public {
         IBlinkMarkets.CreateArgs memory a = _args(1000);
         vm.prank(creator);
-        busd.approve(address(markets), 0);
+        shares.approve(address(markets), 0);
         vm.expectRevert();
         vm.prank(creator);
         markets.createMarket(a);
@@ -144,7 +144,7 @@ contract MarketsCreationTest is ProtocolBase {
         registry.withdrawRole(Role.CREATOR);
         vm.prank(creator);
         registry.joinRole(Role.CREATOR, 500 * ONE);
-        approveBusdAs(creator, address(markets));
+        approveSharesAs(creator, address(markets));
         vm.prank(creator);
         uint256 id = markets.createMarket(a);
         eq(markets.getMarket(id).openAt, token.clock() + p.creationWindow[0] + p.firstUseExtraWindow);
@@ -154,15 +154,15 @@ contract MarketsCreationTest is ProtocolBase {
         uint64 pairs = input % 5000 + 1;
         uint256 id = _create(pairs);
         uint256 bond = markets.getMarket(id).creationBond;
-        uint256 before = busd.balanceOf(challenger);
+        uint256 before = shares.balanceOf(challenger);
         _challenge(id);
         vm.prank(generation.resolution);
         markets.resolveCreation(id, true, challenger, address(this));
         uint256 cut = bond * p.jurorBondCutBps / 10_000;
-        eq(busd.balanceOf(challenger) - before, bond - cut);
-        eq(busd.balanceOf(address(jurors)), cut);
+        eq(shares.balanceOf(challenger) - before, bond - cut);
+        eq(shares.balanceOf(address(jurors)), cut);
         eq(jurors.rewardsOwed(), cut);
-        eq(busd.balanceOf(address(markets)), 0);
+        eq(shares.balanceOf(address(markets)), 0);
         eq(markets.openPayoutTotal(), 0);
         eq(markets.openPayoutByCreator(creator), 0);
         eq(markets.maxPayout(id), uint256(pairs) * ONE);
@@ -297,7 +297,7 @@ contract MarketsCreationTest is ProtocolBase {
         _register(other);
         vm.prank(other);
         registry.joinRole(Role.CREATOR, 100 * ONE);
-        approveBusdAs(other, address(markets));
+        approveSharesAs(other, address(markets));
         IBlinkMarkets.CreateArgs memory a = _args(1001);
         vm.expectRevert(BlinkMarkets.CreatorLimitExceeded.selector);
         vm.prank(other);
@@ -400,7 +400,7 @@ contract MarketsCreationTest is ProtocolBase {
         IBlinkMarkets.CreateArgs memory a = _durationArgs(templateId, QuestionClass.A_COMPUTABLE, 0);
         vm.prank(creator);
         uint256 id = markets.createMarket(a);
-        uint256 balance = busd.balanceOf(creator);
+        uint256 balance = shares.balanceOf(creator);
         _challenge(id);
         vm.warp(markets.getMarket(id).openAt + 1);
         vm.expectEmit(true, false, false, false);
@@ -408,9 +408,9 @@ contract MarketsCreationTest is ProtocolBase {
         vm.prank(generation.resolution);
         markets.resolveCreation(id, false, challenger, address(this));
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
-        eq(busd.balanceOf(creator) - balance, 10 * ONE);
+        eq(shares.balanceOf(creator) - balance, 10 * ONE);
         eq(markets.getMarket(id).creationBond, 0);
-        eq(busd.balanceOf(address(markets)), 0);
+        eq(shares.balanceOf(address(markets)), 0);
         eq(markets.openPayoutTotal(), 0);
         eq(markets.openPayoutByCreator(creator), 0);
         // The role is unlocked, so the creator can leave.
@@ -434,7 +434,7 @@ contract MarketsCreationTest is ProtocolBase {
     function test_upheldChallengeReleasesExposureAndStreamsBondCut() public {
         uint256 id = _create(1000);
         uint256 other = _create(500);
-        uint256 before = busd.balanceOf(challenger);
+        uint256 before = shares.balanceOf(challenger);
         _challenge(id);
         vm.prank(generation.resolution);
         markets.resolveCreation(id, true, challenger, address(this));
@@ -443,18 +443,18 @@ contract MarketsCreationTest is ProtocolBase {
         eq(markets.maxPayout(id), 1000 * ONE);
         eq(markets.openPayoutTotal(), markets.maxPayout(other));
         eq(markets.openPayoutByCreator(creator), 500 * ONE);
-        eq(busd.balanceOf(challenger) - before, 80 * ONE);
-        eq(busd.balanceOf(address(markets)), 50 * ONE);
+        eq(shares.balanceOf(challenger) - before, 80 * ONE);
+        eq(shares.balanceOf(address(markets)), 50 * ONE);
         eq(jurors.rewardsOwed(), 20 * ONE);
-        eq(busd.balanceOf(address(jurors)), 20 * ONE);
-        uint256 jurorBefore = busd.balanceOf(juror);
+        eq(shares.balanceOf(address(jurors)), 20 * ONE);
+        uint256 jurorBefore = shares.balanceOf(juror);
         vm.prank(juror);
         jurors.claimRewards();
-        eq(busd.balanceOf(juror), jurorBefore);
+        eq(shares.balanceOf(juror), jurorBefore);
         vm.warp(token.clock() + jurors.REWARD_STREAM_SECONDS());
         vm.prank(juror);
         jurors.claimRewards();
-        uint256 paid = busd.balanceOf(juror) - jurorBefore;
+        uint256 paid = shares.balanceOf(juror) - jurorBefore;
         require(paid <= 20 * ONE && paid >= 20 * ONE - 1, "streamed cut");
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
         vm.prank(generation.resolution);
@@ -552,7 +552,7 @@ contract MarketsCreationTest is ProtocolBase {
         _register(other);
         vm.prank(other);
         registry.joinRole(Role.CREATOR, 100 * ONE);
-        approveBusdAs(other, address(markets));
+        approveSharesAs(other, address(markets));
         IBlinkMarkets.CreateArgs memory a = _args(1);
         vm.prank(other);
         uint256 hostile = markets.createMarket(a);

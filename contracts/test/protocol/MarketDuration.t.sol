@@ -91,12 +91,12 @@ contract MarketDurationTest is ProtocolScenario {
         uint256 id = markets.createMarket(IBlinkMarkets.CreateArgs(templateId, keccak256("long"), "x://", false,
             now_ + 3 hours, now_ + 4 hours, now_ + limit, 100));
         uint256 creditBefore = registry.creditOf(creator, Role.CREATOR);
-        uint256 creatorBalance = busd.balanceOf(creator);
-        uint256 challengerBalance = busd.balanceOf(challenger);
+        uint256 creatorBalance = shares.balanceOf(creator);
+        uint256 challengerBalance = shares.balanceOf(challenger);
         uint256 bond = markets.getMarket(id).creationBond;
-        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 marketsBefore = shares.balanceOf(address(markets));
         uint256 dispute = _challengeRejected(id);
-        uint256 challengerBond = challengerBalance - busd.balanceOf(challenger);
+        uint256 challengerBond = challengerBalance - shares.balanceOf(challenger);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
         vm.warp(r.appealEnd);
         resolution.finalizeDispute(dispute);
@@ -107,11 +107,11 @@ contract MarketDurationTest is ProtocolScenario {
         eq(markets.openPayoutByCreator(creator), 0);
         // The creator gets the creation bond back plus the challenger's bond net of the juror cut.
         uint256 cut = challengerBond * p.jurorBondCutBps / 10_000;
-        eq(busd.balanceOf(creator), creatorBalance + bond + challengerBond - cut);
-        eq(busd.balanceOf(address(markets)), marketsBefore - bond);
+        eq(shares.balanceOf(creator), creatorBalance + bond + challengerBond - cut);
+        eq(shares.balanceOf(address(markets)), marketsBefore - bond);
         // The rejected challenge counts as a win for the creator and the cancel costs none: the credit gain is
-        // maxPayout / creditUnitMicros, capped at creditGainCap, with no loss on top.
-        uint256 gain = uint256(100) * ONE / p.creditUnitMicros;
+        // maxPayout / creditUnit, capped at creditGainCap, with no loss on top.
+        uint256 gain = uint256(100) * ONE / p.creditUnit;
         if (gain > p.creditGainCap) gain = p.creditGainCap;
         eq(gain, 1);
         eq(registry.creditOf(creator, Role.CREATOR), creditBefore + gain);
@@ -169,7 +169,7 @@ contract MarketDurationTest is ProtocolScenario {
         (uint256 id, uint256 dispute,) = _createWithSlack(0, keccak256("timeout-cancel"));
         uint256 creditBefore = registry.creditOf(creator, Role.CREATOR);
         uint256 bond = markets.getMarket(id).creationBond;
-        uint256 creatorBalance = busd.balanceOf(creator);
+        uint256 creatorBalance = shares.balanceOf(creator);
         vm.warp(markets.getMarket(id).hardDeadline);
         resolution.finalizeTimeout(id);
         IBlinkMarkets.Market memory m = markets.getMarket(id);
@@ -179,7 +179,7 @@ contract MarketDurationTest is ProtocolScenario {
         eq(markets.openPayoutByCreator(creator), 0);
         (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
         require(d.settled, "dispute settled");
-        require(busd.balanceOf(creator) > creatorBalance + bond, "creation bond and the challenger's bond came back");
+        require(shares.balanceOf(creator) > creatorBalance + bond, "creation bond and the challenger's bond came back");
         // The ruling's win for the creator stands and the cancel costs no credit.
         require(registry.creditOf(creator, Role.CREATOR) >= creditBefore, "creator credit lost");
         // The role is unlocked again, so the creator can start leaving.
@@ -207,8 +207,8 @@ contract MarketDurationTest is ProtocolScenario {
         eq(m.hardDeadline, before_.hardDeadline + lost);
         eq(m.creationBond, before_.creationBond);
         eq(markets.openPayoutTotal(), 100 * ONE); // the market still holds its capacity
-        // The win's gain, maxPayout / creditUnitMicros, and no INVALID loss on top.
-        eq(registry.creditOf(creator, Role.CREATOR), creditBefore + uint256(100) * ONE / p.creditUnitMicros);
+        // The win's gain, maxPayout / creditUnit, and no INVALID loss on top.
+        eq(registry.creditOf(creator, Role.CREATOR), creditBefore + uint256(100) * ONE / p.creditUnit);
         (IBlinkResolution.Dispute memory d,) = resolution.getDispute(dispute);
         require(d.settled && !d.timedOut, "the dispute ended on its ruling");
         // The timeout waits for the shifted hard deadline, and a proposal decides the market before it.

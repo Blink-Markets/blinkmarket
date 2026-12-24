@@ -24,152 +24,152 @@ contract KeeperRewardTest is ProtocolScenario {
     }
 
     function test_creationPullsTheRewardNextToTheBond() public {
-        uint256 creatorBefore = busd.balanceOf(creator);
-        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 creatorBefore = shares.balanceOf(creator);
+        uint256 marketsBefore = shares.balanceOf(address(markets));
         uint256 id = _create(100);
         uint256 bond = markets.getMarket(id).creationBond;
-        eq(creatorBefore - busd.balanceOf(creator), bond + REWARD);
-        eq(busd.balanceOf(address(markets)) - marketsBefore, bond + REWARD);
+        eq(creatorBefore - shares.balanceOf(creator), bond + REWARD);
+        eq(shares.balanceOf(address(markets)) - marketsBefore, bond + REWARD);
     }
 
     function test_unchallengedProposalFinalizesAfterTheHardDeadlineAndPaysTheKeeperOnce() public {
-        uint256 marketsBefore = busd.balanceOf(address(markets));
-        uint256 creatorBefore = busd.balanceOf(creator);
+        uint256 marketsBefore = shares.balanceOf(address(markets));
+        uint256 creatorBefore = shares.balanceOf(creator);
         uint256 id = _newOpenMarket();
         _propose(id);
         vm.warp(markets.getMarket(id).hardDeadline);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         vm.expectEmit(true, true, false, true);
         emit KeeperRewarded(id, keeper, REWARD);
         vm.prank(keeper); resolution.finalizeUnchallenged(id);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.FINAL));
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.YES));
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
-        eq(creatorBefore - busd.balanceOf(creator), REWARD); // the creator got its bond back, not the reward
-        eq(busd.balanceOf(address(markets)), marketsBefore);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(creatorBefore - shares.balanceOf(creator), REWARD); // the creator got its bond back, not the reward
+        eq(shares.balanceOf(address(markets)), marketsBefore);
         // A second call earns nothing: the market already ended.
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(keeper); resolution.finalizeUnchallenged(id);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(keeper); resolution.finalizeTimeout(id);
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
     }
 
     function test_timeoutAppliesAnUnchallengedProposalAndPaysTheKeeperOnce() public {
-        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 marketsBefore = shares.balanceOf(address(markets));
         uint256 id = _newOpenMarket();
         _propose(id);
         vm.warp(markets.getMarket(id).hardDeadline);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         vm.prank(keeper); resolution.finalizeTimeout(id);
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.YES));
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
-        eq(busd.balanceOf(address(markets)), marketsBefore);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(address(markets)), marketsBefore);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(keeper); resolution.finalizeTimeout(id);
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
     }
 
     function test_timeoutWithoutAProposalEndsInvalidAndPaysTheKeeper() public {
-        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 marketsBefore = shares.balanceOf(address(markets));
         uint256 id = _newOpenMarket();
         vm.warp(markets.getMarket(id).hardDeadline);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         vm.prank(keeper); resolution.finalizeTimeout(id);
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.INVALID));
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
-        eq(busd.balanceOf(address(markets)), marketsBefore);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(address(markets)), marketsBefore);
     }
 
     function test_finalizeDisputePaysTheKeeperAndSettleRoundDoesNot() public {
-        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 marketsBefore = shares.balanceOf(address(markets));
         uint256 id = _create(100);
         uint256 dispute = _resultDispute(id);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         _round(dispute, 0, 0); // includes settleRound, called by the keeper
-        eq(busd.balanceOf(keeper), keeperBefore);
+        eq(shares.balanceOf(keeper), keeperBefore);
         _finalize(dispute);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.FINAL));
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
-        eq(busd.balanceOf(address(markets)), marketsBefore);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(address(markets)), marketsBefore);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(keeper); resolution.finalizeDispute(dispute);
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
     }
 
     function test_timeoutOfADisputedMarketPaysTheKeeperOnce() public {
         uint256 id = _create(100);
         _resultDispute(id);
         vm.warp(markets.getMarket(id).hardDeadline);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         vm.prank(keeper); resolution.finalizeTimeout(id);
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
     }
 
     function test_upheldCreationChallengeCancelsAndPaysTheKeeper() public {
-        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 marketsBefore = shares.balanceOf(address(markets));
         uint256 id = _create(100);
         vm.prank(challenger); uint256 dispute = resolution.challengeCreation(id, 1, EVIDENCE);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         _round(dispute, 1, 1);
         _finalize(dispute);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
-        eq(busd.balanceOf(address(markets)), marketsBefore);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(address(markets)), marketsBefore);
     }
 
     function test_timeoutOnADecidedUpheldCreationRoundCancelsAndPaysTheKeeperOnce() public {
-        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 marketsBefore = shares.balanceOf(address(markets));
         uint256 id = _create(100);
         vm.prank(challenger); uint256 dispute = resolution.challengeCreation(id, 1, EVIDENCE);
         _round(dispute, 1, 1);
         vm.warp(markets.getMarket(id).hardDeadline);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         vm.expectEmit(true, true, false, true);
         emit KeeperRewarded(id, keeper, REWARD);
         vm.prank(keeper); resolution.finalizeTimeout(id);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
-        eq(busd.balanceOf(address(markets)), marketsBefore);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(address(markets)), marketsBefore);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(keeper); resolution.finalizeTimeout(id);
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
     }
 
     function test_timeoutThatReopensAMarketKeepsTheEscrowForTheCallThatEndsIt() public {
-        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 marketsBefore = shares.balanceOf(address(markets));
         uint256 id = _create(100);
         uint256 bond = markets.getMarket(id).creationBond;
         vm.prank(challenger); uint256 dispute = resolution.challengeCreation(id, 1, EVIDENCE);
         _round(dispute, 0, 0);
         vm.warp(markets.getMarket(id).hardDeadline);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         vm.prank(keeper); resolution.finalizeTimeout(id);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.OPEN));
-        eq(busd.balanceOf(keeper), keeperBefore); // reopening ends nothing
-        eq(busd.balanceOf(address(markets)), marketsBefore + bond + REWARD);
+        eq(shares.balanceOf(keeper), keeperBefore); // reopening ends nothing
+        eq(shares.balanceOf(address(markets)), marketsBefore + bond + REWARD);
         vm.warp(markets.getMarket(id).hardDeadline);
         vm.expectEmit(true, true, false, true);
         emit KeeperRewarded(id, keeper, REWARD);
         vm.prank(keeper); resolution.finalizeTimeout(id);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.FINAL));
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.INVALID));
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
-        eq(busd.balanceOf(address(markets)), marketsBefore);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(address(markets)), marketsBefore);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(keeper); resolution.finalizeTimeout(id);
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
     }
 
     function test_createMarketRevertsWhenOnlyTheBondIsApproved() public {
         uint256 bond = markets.getMarket(_create(100)).creationBond;
-        vm.prank(creator); busd.approve(address(markets), bond);
+        vm.prank(creator); shares.approve(address(markets), bond);
         uint64 now_ = token.clock();
         IBlinkMarkets.CreateArgs memory args = IBlinkMarkets.CreateArgs(templateId, keccak256("bond only"),
             "fixture://spec", false, now_ + 1 days, now_ + 2 days, now_ + 4 days, 100);
         vm.expectRevert();
         vm.prank(creator); markets.createMarket(args);
-        vm.prank(creator); busd.approve(address(markets), bond + REWARD);
+        vm.prank(creator); shares.approve(address(markets), bond + REWARD);
         _create(100);
     }
 
@@ -184,14 +184,14 @@ contract KeeperRewardTest is ProtocolScenario {
     function test_rejectedCreationChallengeKeepsTheEscrowForTheCallThatEndsTheMarket() public {
         uint256 id = _create(100);
         vm.prank(challenger); uint256 dispute = resolution.challengeCreation(id, 1, EVIDENCE);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         _round(dispute, 0, 0);
         _finalize(dispute);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.OPEN));
-        eq(busd.balanceOf(keeper), keeperBefore); // reopening ends nothing
+        eq(shares.balanceOf(keeper), keeperBefore); // reopening ends nothing
         _unchallenged(id);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.FINAL));
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
     }
 
     // A rejected challenge whose shift would pass the duration bound ends the market (issue #61), so the call that
@@ -206,55 +206,55 @@ contract KeeperRewardTest is ProtocolScenario {
     }
 
     function test_rejectedCreationChallengeWithNoRoomToShiftCancelsAndPaysTheKeeperOnce() public {
-        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 marketsBefore = shares.balanceOf(address(markets));
         (uint256 id, uint256 dispute) = _createAtTheBoundAndRejectTheChallenge();
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         _finalize(dispute);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
-        eq(busd.balanceOf(address(markets)), marketsBefore); // nothing stays behind
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(address(markets)), marketsBefore); // nothing stays behind
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(keeper); resolution.finalizeDispute(dispute);
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
     }
 
     function test_timeoutOnARejectedCreationChallengeWithNoRoomToShiftPaysTheKeeperOnce() public {
-        uint256 marketsBefore = busd.balanceOf(address(markets));
+        uint256 marketsBefore = shares.balanceOf(address(markets));
         (uint256 id,) = _createAtTheBoundAndRejectTheChallenge();
         vm.warp(markets.getMarket(id).hardDeadline);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         vm.expectEmit(true, true, false, true);
         emit KeeperRewarded(id, keeper, REWARD);
         vm.prank(keeper); resolution.finalizeTimeout(id);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
-        eq(busd.balanceOf(address(markets)), marketsBefore);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(address(markets)), marketsBefore);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(keeper); resolution.finalizeTimeout(id);
-        eq(busd.balanceOf(keeper) - keeperBefore, REWARD);
+        eq(shares.balanceOf(keeper) - keeperBefore, REWARD);
     }
 
     function test_openStaysUnpaid() public {
         uint256 id = _create(100);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         _open(id);
-        eq(busd.balanceOf(keeper), keeperBefore);
+        eq(shares.balanceOf(keeper), keeperBefore);
     }
 }
 
 // keeperReward 0 (the default): nothing is pulled, nothing is paid, and no event is emitted.
 contract KeeperRewardZeroTest is ProtocolScenario {
     function test_zeroRewardMovesNothing() public {
-        uint256 creatorBefore = busd.balanceOf(creator);
+        uint256 creatorBefore = shares.balanceOf(creator);
         uint256 id = _create(100);
         uint256 bond = markets.getMarket(id).creationBond;
-        eq(creatorBefore - busd.balanceOf(creator), bond);
+        eq(creatorBefore - shares.balanceOf(creator), bond);
         _open(id);
-        uint256 keeperBefore = busd.balanceOf(keeper);
+        uint256 keeperBefore = shares.balanceOf(keeper);
         vm.recordLogs();
         _unchallenged(id);
-        eq(busd.balanceOf(keeper), keeperBefore);
-        eq(busd.balanceOf(creator), creatorBefore);
+        eq(shares.balanceOf(keeper), keeperBefore);
+        eq(shares.balanceOf(creator), creatorBefore);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bytes32 topic = keccak256("KeeperRewarded(uint256,address,uint256)");
         for (uint256 i; i < logs.length; ++i) require(logs[i].topics[0] != topic, "no reward event");

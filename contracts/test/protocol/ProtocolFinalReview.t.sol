@@ -13,7 +13,7 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
     function setUp() public override {
         ProtocolBase.setUp();
         Params memory params = defaultParams();
-        params.creditUnitMicros = ONE;
+        params.creditUnit = ONE;
         _setupGeneration(params);
     }
 
@@ -60,9 +60,9 @@ contract ProtocolFinalReviewTest is ProtocolScenario {
         require(token.clock() < a.hardDeadline, "honest arbitration ran out of time");
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.FINAL));
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.YES));
-        uint256 before = busd.balanceOf(taker);
+        uint256 before = shares.balanceOf(taker);
         vm.prank(taker); markets.redeem(id);
-        eq(busd.balanceOf(taker), before); // no 5 bUSD INVALID payout to the losing side
+        eq(shares.balanceOf(taker), before); // no 5 share INVALID payout to the losing side
     }
 
     function test_lateSettlementDoesNotExtendAppealWindow() public {
@@ -539,7 +539,7 @@ contract ProtocolGateLiftedAtOpenTest is ProtocolScenario {
     function setUp() public override {
         ProtocolBase.setUp();
         Params memory params = defaultParams();
-        params.creditUnitMicros = ONE;
+        params.creditUnit = ONE;
         params.roundCreditThreshold = [uint32(1), 5, 10, 20];
         params.phaseInFinalizedMarkets = 0;
         _setupGeneration(params);

@@ -3,7 +3,7 @@ pragma solidity 0.8.30;
 
 import {ProtocolBase, ONE, MICRO} from "./ProtocolBase.sol";
 import {ProtocolScenario} from "./Lifecycle.t.sol";
-import {BlinkTestUSD} from "../../src/BlinkTestUSD.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
@@ -17,12 +17,12 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         uint256 id = _create(100); _open(id); _fill(id, MAKER_KEY, taker, 0, 100); _unchallenged(id);
         eq(registry.creditOf(creator, Role.CREATOR), 1);
         address fresh = actor("fresh sybil"); claimAs(fresh);
-        approveBusdAs(fresh, address(registry));
-        uint256 before = busd.balanceOf(fresh);
-        uint256 treasuryBefore = busd.balanceOf(treasury);
+        approveSharesAs(fresh, address(registry));
+        uint256 before = shares.balanceOf(fresh);
+        uint256 treasuryBefore = shares.balanceOf(treasury);
         vm.prank(fresh); registry.register();
-        eq(before - busd.balanceOf(fresh), p.registrationFee);
-        eq(busd.balanceOf(treasury) - treasuryBefore, p.registrationFee);
+        eq(before - shares.balanceOf(fresh), p.registrationFee);
+        eq(shares.balanceOf(treasury) - treasuryBefore, p.registrationFee);
         vm.prank(fresh); registry.joinRole(Role.CREATOR, p.minRoleStake);
         eq(registry.creditOf(fresh, Role.CREATOR), 0);
         eq(registry.limitMultiplierBps(fresh, Role.CREATOR), 10000);
@@ -36,7 +36,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         uint256 id = _create(100);
         uint256 payout = markets.maxPayout(id);
         require(jurors.attackCostMicros() * 10000 >= payout * p.securityMultipleBps, "creation security bound");
-        uint256 before = busd.balanceOf(taker) + busd.balanceOf(challenger) + busd.balanceOf(j1);
+        uint256 before = shares.balanceOf(taker) + shares.balanceOf(challenger) + shares.balanceOf(j1);
         _open(id); _fill(id, MAKER_KEY, taker, 1, 100);
         _propose(id);
         vm.prank(challenger); uint256 dispute = resolution.challengeResult(id, Outcome.NO, EVIDENCE);
@@ -47,8 +47,8 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         vm.prank(taker); markets.redeem(id);
         vm.warp(token.clock() + 7 days);
         vm.prank(j1); jurors.claimRewards();
-        uint256 after_ = busd.balanceOf(taker) + busd.balanceOf(challenger) + busd.balanceOf(j1);
-        require(after_ > before && after_ - before <= payout, "coalition net bUSD gain exceeds max payout");
+        uint256 after_ = shares.balanceOf(taker) + shares.balanceOf(challenger) + shares.balanceOf(j1);
+        require(after_ > before && after_ - before <= payout, "coalition net gain exceeds max payout");
         require(jurors.attackCostMicros() >= payout * p.securityMultipleBps / 10000, "stake cost exceeds payoff");
     }
 
@@ -56,7 +56,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         vm.prank(j2); jurors.stake(20e18); // exact 510/510 split
         uint256 id = _create(100);
         uint256 dispute = _resultDispute(id);
-        uint256 challengerBefore = busd.balanceOf(challenger);
+        uint256 challengerBefore = shares.balanceOf(challenger);
         uint256 deadline = markets.getMarket(id).hardDeadline;
         uint256 attempts;
         while (uint256(token.clock()) + p.commitSeconds + p.revealSeconds < deadline) {
@@ -75,8 +75,8 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         vm.expectRevert(BlinkResolution.DeadlineViolation.selector); resolution.finalizeTimeout(id);
         vm.warp(deadline); resolution.finalizeTimeout(id);
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.INVALID));
-        eq(busd.balanceOf(challenger), challengerBefore + 5 * ONE); // the challenger's bond is returned
-        eq(busd.balanceOf(address(resolution)), 0);
+        eq(shares.balanceOf(challenger), challengerBefore + 5 * ONE); // the challenger's bond is returned
+        eq(shares.balanceOf(address(resolution)), 0);
         eq(jurors.rewardsOwed(), 0); // a timeout sends nothing to the jurors
         eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
         vm.warp(token.clock() + 7 days);
@@ -125,26 +125,26 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         vm.prank(challenger); uint256 dispute = resolution.challengeCreation(id, 1, EVIDENCE);
         _round(dispute, 0, 0);
         address appellant = _role(actor("challenger appellant"), Role.CHALLENGER);
-        uint256 challengerBefore = busd.balanceOf(challenger);
+        uint256 challengerBefore = shares.balanceOf(challenger);
         vm.prank(appellant); resolution.appeal(dispute, 1);
-        uint256 appellantBefore = busd.balanceOf(appellant);
+        uint256 appellantBefore = shares.balanceOf(appellant);
         _round(dispute, 1, 1); _finalize(dispute);
         resolution.settleVote(dispute, 0, j1); resolution.settleVote(dispute, 0, j2);
         // R9 pays the held creation bond to the original challenger, even with another appellant.
-        eq(busd.balanceOf(challenger) - challengerBefore, 9 * ONE);
-        eq(busd.balanceOf(appellant) - appellantBefore, 10 * ONE);
+        eq(shares.balanceOf(challenger) - challengerBefore, 9 * ONE);
+        eq(shares.balanceOf(appellant) - appellantBefore, 10 * ONE);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.CANCELLED));
     }
 
     function test_selfDisputeSybilCanFarmCreditAtACost() public {
         uint256 id = _create(100);
-        uint256 before = busd.balanceOf(proposer) + busd.balanceOf(challenger);
+        uint256 before = shares.balanceOf(proposer) + shares.balanceOf(challenger);
         uint256 dispute = _resultDispute(id);
         _round(dispute, 0, 0); _finalize(dispute);
         resolution.settleVote(dispute, 0, j1); resolution.settleVote(dispute, 0, j2);
         eq(registry.creditOf(proposer, Role.PROPOSER), 1);
         eq(registry.creditOf(j1, Role.JUROR), 1);
-        eq(before - busd.balanceOf(proposer) - busd.balanceOf(challenger), ONE); // losing bond cut, plus role stake slash
+        eq(before - shares.balanceOf(proposer) - shares.balanceOf(challenger), ONE); // losing bond cut, plus role stake slash
         eq(registry.roleStake(challenger, Role.CHALLENGER), 90 * ONE);
     }
 
@@ -201,7 +201,7 @@ contract ProtocolHostileToken is ERC20 {
     bool public reentered;
     bytes4 public reentryError;
     constructor() ERC20("Hostile protocol collateral", "BAD") {}
-    function decimals() public pure override returns (uint8) { return 6; }
+    function decimals() public pure override returns (uint8) { return 18; }
     function mint(address who, uint256 amount) external { _mint(who, amount); }
     function configure(address to, bytes calldata data, bool fail_) external {
         target = to; callback = data; fail = fail_; attempted = false; reentered = false; reentryError = bytes4(0);
@@ -228,7 +228,7 @@ contract ProtocolReentrancyTest is ProtocolScenario {
     function setUp() public override {
         ProtocolBase.setUp();
         hostile = new ProtocolHostileToken();
-        busd = BlinkTestUSD(address(hostile));
+        shares = IERC20(address(hostile));
         _setupGeneration(defaultParams());
     }
 
@@ -253,14 +253,14 @@ contract ProtocolReentrancyTest is ProtocolScenario {
         vm.prank(taker); markets.fillQuote(q, sig); _guarded();
         hostile.configure(address(0), "", false);
         _unchallenged(id);
-        uint256 held = busd.balanceOf(address(markets));
+        uint256 held = shares.balanceOf(address(markets));
         hostile.configure(address(markets), abi.encodeCall(markets.redeem, (id)), true);
         vm.expectRevert(); vm.prank(taker); markets.redeem(id);
         (uint256 y,) = markets.getPosition(id, taker); eq(y, 10); eq(markets.getMarket(id).escrowMicros, 10 * ONE);
         hostile.configure(address(markets), abi.encodeCall(markets.redeem, (id)), false);
-        uint256 before = busd.balanceOf(taker);
-        vm.prank(taker); markets.redeem(id); _guarded(); eq(busd.balanceOf(taker) - before, 10 * ONE);
-        eq(held - busd.balanceOf(address(markets)), 10 * ONE);
+        uint256 before = shares.balanceOf(taker);
+        vm.prank(taker); markets.redeem(id); _guarded(); eq(shares.balanceOf(taker) - before, 10 * ONE);
+        eq(held - shares.balanceOf(address(markets)), 10 * ONE);
         hostile.configure(address(markets), abi.encodeCall(markets.distributeFees, (id)), true);
         vm.expectRevert(); markets.distributeFees(id);
         require(!markets.getMarket(id).feesDistributed, "fee rollback"); eq(markets.feePool(id), 75_000 * MICRO); // taker fee 50,000 + maker fee 25,000
@@ -279,8 +279,8 @@ contract ProtocolReentrancyTest is ProtocolScenario {
         hostile.configure(address(jurors), abi.encodeCall(jurors.claimRewards, ()), true);
         vm.expectRevert(); vm.prank(j1); jurors.claimRewards(); eq(jurors.rewardsOwed(), owed);
         hostile.configure(address(jurors), abi.encodeCall(jurors.claimRewards, ()), false);
-        before = busd.balanceOf(j1);
+        before = shares.balanceOf(j1);
         vm.prank(j1); jurors.claimRewards(); _guarded();
-        require(busd.balanceOf(j1) > before && jurors.rewardsOwed() < owed, "single funded reward");
+        require(shares.balanceOf(j1) > before && jurors.rewardsOwed() < owed, "single funded reward");
     }
 }

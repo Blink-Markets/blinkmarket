@@ -365,6 +365,9 @@ contract MockYieldVaultTest {
     }
 
     function test_aWithdrawalBooksTheInterestFirstAndTheDriftStaysWithTheRest() public {
+        _fund(vault, bob, 1_000 * USDC); // with the first 100, more than both intervals pay
+        vm.prank(bob);
+        vault.fundReserve(1_000 * USDC);
         _deposit(vault, alice, 5_000 * USDC);
         _deposit(vault, bob, 5_000 * USDC);
         _warp(100 days);
@@ -375,8 +378,13 @@ contract MockYieldVaultTest {
         uint256 out = vault.redeem(bobShares, bob, bob);
         require(_price(vault) >= price, "price fell on a redemption");
         require(vault.totalAssets() + out <= total + 1 && vault.totalAssets() + out + 1 >= total, "assets moved");
+        price = _price(vault); // after the redemption, whose rounding moves it too
+        total = vault.totalAssets();
         _warp(100 days);
         require(_price(vault) > price, "interest stopped");
+        uint256 due = total * RATE * 100 days / (1e18 * YEAR);
+        uint256 paid = vault.totalAssets() - total;
+        require(paid >= due && paid <= due + 1, "the second interval earned something else"); // the carried fraction
         uint256 aliceShares = vault.balanceOf(alice);
         vm.prank(alice);
         vault.redeem(aliceShares, alice, alice); // the rest can leave too

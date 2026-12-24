@@ -99,7 +99,6 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
     event VoteSettled(uint256 indexed disputeId, uint256 indexed round, address indexed juror, uint256 slash, uint256 reward);
     event DisputeFinalized(uint256 indexed disputeId, uint8 choice);
 
-    uint256 public constant UNIT = 1_000_000;
     uint256 private constant BPS = 10_000;
     IBlinkRegistry public immutable registry;
     IBlinkMarkets public immutable markets;

@@ -627,7 +627,7 @@ test("round credit threshold follows the finalized-market phase-in", () => {
 });
 
 // A market counts toward the phase-in the way BlinkMarkets.finalize counts it. The next generation (its manifest has
-// minTakerFee) counts it only when the fees paid by others, times 200 and capped at maxPayout, reach creditUnitMicros;
+// minTakerFee) counts it only when the fees paid by others, times 200 and capped at maxPayout, reach creditUnit;
 // p2-alpha-1 counts every FINAL market. Market 1 is finalized, market 2 is then disputed: its round shows the count.
 describe("phase-in counts markets as the contract does", () => {
   const p2Alpha1 = (() => {
@@ -635,7 +635,7 @@ describe("phase-in counts markets as the contract does", () => {
     return { ...old, resolutionRules: "p2-alpha-1" as const };
   })();
   const gated = { phaseInFinalizedMarkets: 1, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
-  const next = { ...alpha, ...gated, creditUnitMicros: "10000000" };
+  const next = { ...alpha, ...gated, creditUnit: "10000000" };
   const secondMarket = () => {
     const c = created();
     return { ...c, args: { ...c.args, marketId: "2", creator: a(8) } };
@@ -693,7 +693,7 @@ describe("phase-in counts markets as the contract does", () => {
     // The creator takes: only the maker's 25,000 is outside (5e6 < 10e6).
     assert.equal(roundThreshold(() => trade(a(1), "10", "6000", "60000", "25000", 23), next), 0);
     // Fees from others of 17e6 of basis do not reach a credit unit of 100e6.
-    assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "25000", 24), { ...next, creditUnitMicros: "100000000" }), 0);
+    assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "25000", 24), { ...next, creditUnit: "100000000" }), 0);
   });
 
   test("the maker fee follows the manifest's share", () => {

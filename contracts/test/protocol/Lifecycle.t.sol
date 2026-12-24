@@ -48,9 +48,9 @@ abstract contract ProtocolScenario is ProtocolBase {
 
     function _identity(address who) internal {
         _fundIdentity(who);
-        approveBusdAs(who, address(registry));
-        approveBusdAs(who, address(markets));
-        approveBusdAs(who, address(resolution));
+        approveSharesAs(who, address(registry));
+        approveSharesAs(who, address(markets));
+        approveSharesAs(who, address(resolution));
         vm.prank(who); registry.register();
     }
 
@@ -167,7 +167,7 @@ abstract contract ProtocolScenario is ProtocolBase {
         eq(uint256(m.state), uint256(MarketState.FINAL));
         eq(uint256(m.finalOutcome), uint256(outcome));
         eq(m.creationBond, 0);
-        eq(busd.balanceOf(creator) - before, uint256(m.maxPairs) * ONE * p.creationBondBps / 10000);
+        eq(shares.balanceOf(creator) - before, uint256(m.maxPairs) * ONE * p.creationBondBps / 10000);
         eq(markets.openPayoutTotal(), 0);
         eq(markets.openPayoutByCreator(creator), 0);
         eq(markets.finalizedCount(), expectedCount);
@@ -198,29 +198,29 @@ contract LifecycleTest is ProtocolScenario {
         vm.warp(token.clock() + 7 days);
         vm.prank(j1); jurors.claimRewards();
         vm.prank(j2); jurors.claimRewards();
-        eq(busd.balanceOf(creator), 890_037_500 * MICRO);
-        eq(busd.balanceOf(maker), 884_975_000 * MICRO); // pays 5 * ONE and a 25_000 * MICRO maker fee
-        eq(busd.balanceOf(maker2), 894_975_000 * MICRO);
-        eq(busd.balanceOf(taker), 889_900_000 * MICRO);
-        eq(busd.balanceOf(proposer), 890_021_375 * MICRO);
-        eq(busd.balanceOf(challenger), 890 * ONE);
-        eq(busd.balanceOf(keeper), 990_001_125 * MICRO);
-        eq(busd.balanceOf(treasury), 90_045_000 * MICRO);
-        eq(busd.balanceOf(address(registry)), 600 * ONE);
-        eq(busd.balanceOf(address(markets)), 0);
-        eq(busd.balanceOf(address(resolution)), 0);
+        eq(shares.balanceOf(creator), 890_037_500 * MICRO);
+        eq(shares.balanceOf(maker), 884_975_000 * MICRO); // pays 5 * ONE and a 25_000 * MICRO maker fee
+        eq(shares.balanceOf(maker2), 894_975_000 * MICRO);
+        eq(shares.balanceOf(taker), 889_900_000 * MICRO);
+        eq(shares.balanceOf(proposer), 890_021_375 * MICRO);
+        eq(shares.balanceOf(challenger), 890 * ONE);
+        eq(shares.balanceOf(keeper), 990_001_125 * MICRO);
+        eq(shares.balanceOf(treasury), 90_045_000 * MICRO);
+        eq(shares.balanceOf(address(registry)), 600 * ONE);
+        eq(shares.balanceOf(address(markets)), 0);
+        eq(shares.balanceOf(address(resolution)), 0);
         eq(markets.getMarket(id).escrowMicros, 0);
-        uint256 total = busd.balanceOf(creator) + busd.balanceOf(maker) + busd.balanceOf(maker2)
-            + busd.balanceOf(taker) + busd.balanceOf(proposer) + busd.balanceOf(challenger)
-            + busd.balanceOf(j1) + busd.balanceOf(j2) + busd.balanceOf(keeper)
-            + busd.balanceOf(treasury) + busd.balanceOf(address(registry)) + busd.balanceOf(address(jurors));
-        eq(total, 9 * faucet.CLAIM_BUSD());
-        eq(total, busd.totalSupply());
-        // The 45,000-micro stream splits 51/49; rate and claim flooring retain the dust.
-        eq(busd.balanceOf(j1), 990 * ONE + 22_949 * MICRO);
-        eq(busd.balanceOf(j2), 990 * ONE + 22_049 * MICRO);
-        eq(busd.balanceOf(address(jurors)), 2);
-        eq(busd.balanceOf(address(jurors)), jurors.rewardsOwed());
+        uint256 total = shares.balanceOf(creator) + shares.balanceOf(maker) + shares.balanceOf(maker2)
+            + shares.balanceOf(taker) + shares.balanceOf(proposer) + shares.balanceOf(challenger)
+            + shares.balanceOf(j1) + shares.balanceOf(j2) + shares.balanceOf(keeper)
+            + shares.balanceOf(treasury) + shares.balanceOf(address(registry)) + shares.balanceOf(address(jurors));
+        eq(total, 9 * 1_000 * ONE);
+        eq(total + shares.balanceOf(vault.BURN()), shares.totalSupply()); // the vault's seed is the only other share
+        // The 45,000-micro stream splits 51/49; rate and claim flooring retain two base units, one from each juror.
+        eq(shares.balanceOf(j1), 990 * ONE + 22_950 * MICRO - 1);
+        eq(shares.balanceOf(j2), 990 * ONE + 22_050 * MICRO - 1);
+        eq(shares.balanceOf(address(jurors)), 2);
+        eq(shares.balanceOf(address(jurors)), jurors.rewardsOwed());
     }
 
     function test_disputeWithAppeal() public {
@@ -237,7 +237,7 @@ contract LifecycleTest is ProtocolScenario {
         vm.prank(keeper); resolution.settleVote(dispute, 1, j2);
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.YES));
         eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
-        eq(busd.balanceOf(address(resolution)), 0);
+        eq(shares.balanceOf(address(resolution)), 0);
         eq(registry.creditOf(j1, Role.JUROR), 1);
         vm.prank(proposer); registry.requestRoleExit(Role.PROPOSER);
         vm.prank(challenger); registry.requestRoleExit(Role.CHALLENGER);
@@ -270,9 +270,9 @@ contract LifecycleTest is ProtocolScenario {
         vm.prank(keeper); resolution.finalizeTimeout(id);
         vm.warp(markets.getMarket(id).hardDeadline);
         vm.prank(keeper); resolution.finalizeTimeout(id);
-        uint256 before = busd.balanceOf(taker);
+        uint256 before = shares.balanceOf(taker);
         vm.prank(taker); markets.redeem(id);
-        eq(busd.balanceOf(taker) - before, 5 * ONE);
+        eq(shares.balanceOf(taker) - before, 5 * ONE);
         vm.prank(maker); markets.redeem(id);
         eq(markets.getMarket(id).escrowMicros, 0);
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.INVALID));
@@ -282,7 +282,7 @@ contract LifecycleTest is ProtocolScenario {
         uint256 id = _create(100);
         vm.prank(challenger); uint256 dispute = resolution.challengeCreation(id, 1, EVIDENCE);
         _commit(dispute, j1, 1);
-        uint256 before = busd.balanceOf(creator);
+        uint256 before = shares.balanceOf(creator);
         vm.warp(markets.getMarket(id).hardDeadline);
         vm.prank(keeper); resolution.finalizeTimeout(id);
         vm.prank(keeper); resolution.settleVote(dispute, 0, j1);
@@ -301,7 +301,7 @@ contract LifecycleTest is ProtocolScenario {
         vm.prank(keeper); resolution.settleVote(dispute, 0, j2);
         eq(uint256(markets.getMarket(id).state), uint256(MarketState.OPEN));
         _fill(id, MAKER_KEY, taker, 0, 100); // fees 750_000 * MICRO x 200 reach the maxPayout cap: one unit, plus one for the survived challenge
-        uint256 before = busd.balanceOf(creator);
+        uint256 before = shares.balanceOf(creator);
         _unchallenged(id);
         _creatorFinal(id, Outcome.YES, before, 2, 1);
     }
@@ -324,10 +324,10 @@ contract LifecycleTest is ProtocolScenario {
         require(gov.successor() == address(0), "adoption delay");
         vm.warp(gov.successorEffectiveAt());
         require(gov.successor() == address(next), "governance adopted real registry");
-        uint256 before = busd.balanceOf(creator);
+        uint256 before = shares.balanceOf(creator);
         vm.prank(creator); next.register();
         vm.prank(creator); next.importCredit();
-        eq(busd.balanceOf(creator), before);
+        eq(shares.balanceOf(creator), before);
         eq(next.creditOf(creator, Role.CREATOR), registry.creditOf(creator, Role.CREATOR) * p.importDiscountBps / 10000);
         eq(next.creditOf(creator, Role.CREATOR), 1);
         vm.expectRevert(BlinkRegistry.AlreadyImported.selector);

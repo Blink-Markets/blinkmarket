@@ -65,8 +65,8 @@ contract RegistryTest is ProtocolBase {
         resolution = g.resolution;
         alice = fundedActor("alice");
         bob = fundedActor("bob");
-        approveBusdAs(alice, address(registry));
-        approveBusdAs(bob, address(registry));
+        approveSharesAs(alice, address(registry));
+        approveSharesAs(bob, address(registry));
     }
 
     function _deploy(Params memory p, address previous) internal returns (Gen memory g) {
@@ -101,7 +101,7 @@ contract RegistryTest is ProtocolBase {
         require(w.jurors == address(jurors), "jurors");
         require(w.markets == address(markets), "markets");
         require(w.resolution == address(resolution), "resolution");
-        require(w.collateral == address(busd) && w.token == address(token), "tokens");
+        require(w.collateral == address(shares) && w.token == address(token), "tokens");
         require(w.priceSource == address(priceSource) && w.treasury == treasury, "pre-existing");
         require(w.previousRegistry == address(0), "previous");
     }
@@ -153,7 +153,7 @@ contract RegistryTest is ProtocolBase {
         _expectInvalid(p);
 
         p = defaultParams();
-        p.creditUnitMicros = 0;
+        p.creditUnit = 0;
         _expectInvalid(p);
 
         p = defaultParams();
@@ -319,18 +319,18 @@ contract RegistryTest is ProtocolBase {
 
     function test_registrationFeeGoesToTreasuryAndIsFinal() public {
         uint256 fee = registry.params().registrationFee;
-        uint256 treasuryBefore = busd.balanceOf(treasury);
-        uint256 aliceBefore = busd.balanceOf(alice);
+        uint256 treasuryBefore = shares.balanceOf(treasury);
+        uint256 aliceBefore = shares.balanceOf(alice);
         require(!registry.isRegistered(alice), "not yet");
         _register(alice);
         require(registry.isRegistered(alice), "registered");
-        eq(busd.balanceOf(treasury), treasuryBefore + fee);
-        eq(busd.balanceOf(alice), aliceBefore - fee);
-        eq(busd.balanceOf(address(registry)), 0); // nothing held that could be returned
+        eq(shares.balanceOf(treasury), treasuryBefore + fee);
+        eq(shares.balanceOf(alice), aliceBefore - fee);
+        eq(shares.balanceOf(address(registry)), 0); // nothing held that could be returned
 
         vm.expectRevert(BlinkRegistry.AlreadyRegistered.selector);
         _register(alice);
-        eq(busd.balanceOf(treasury), treasuryBefore + fee);
+        eq(shares.balanceOf(treasury), treasuryBefore + fee);
     }
 
     function test_roleStakeExitCooldown() public {
@@ -344,13 +344,13 @@ contract RegistryTest is ProtocolBase {
         vm.expectRevert(BlinkRegistry.StakeTooLow.selector);
         _join(alice, Role.PROPOSER, minStake - 1);
 
-        uint256 before = busd.balanceOf(alice);
+        uint256 before = shares.balanceOf(alice);
         _join(alice, Role.PROPOSER, minStake);
         require(registry.hasRole(alice, Role.PROPOSER), "active");
         require(!registry.hasRole(alice, Role.CHALLENGER), "other role");
         eq(registry.roleStake(alice, Role.PROPOSER), minStake);
-        eq(busd.balanceOf(alice), before - minStake);
-        eq(busd.balanceOf(address(registry)), minStake);
+        eq(shares.balanceOf(alice), before - minStake);
+        eq(shares.balanceOf(address(registry)), minStake);
 
         uint256 t0 = token.clock();
         vm.prank(alice);
@@ -370,8 +370,8 @@ contract RegistryTest is ProtocolBase {
         vm.warp(t0 + cooldown);
         vm.prank(alice);
         registry.withdrawRole(Role.PROPOSER);
-        eq(busd.balanceOf(alice), before);
-        eq(busd.balanceOf(address(registry)), 0);
+        eq(shares.balanceOf(alice), before);
+        eq(shares.balanceOf(address(registry)), 0);
         eq(registry.roleStake(alice, Role.PROPOSER), 0);
         require(!registry.hasRole(alice, Role.PROPOSER), "gone");
     }
@@ -547,7 +547,7 @@ contract RegistryTest is ProtocolBase {
     function test_creditGainLossAndDecay() public {
         IBlinkRegistry r = registry;
         uint256 half = registry.params().creditHalfLife;
-        eq(registry.params().creditUnitMicros, 100 * ONE);
+        eq(registry.params().creditUnit, 100 * ONE);
         eq(registry.params().creditGainCap, 50);
         eq(registry.params().creditLossMultiplier, 3);
 
@@ -656,25 +656,25 @@ contract RegistryTest is ProtocolBase {
     function test_slashRoleMovesStakeToTreasury() public {
         _register(alice);
         _join(alice, Role.PROPOSER, 100 * ONE);
-        uint256 treasuryBefore = busd.balanceOf(treasury);
+        uint256 treasuryBefore = shares.balanceOf(treasury);
 
         uint256 slashed = resolution.slash(registry, alice, Role.PROPOSER); // roleSlashBps = 10%
         eq(slashed, 10 * ONE);
-        eq(busd.balanceOf(treasury), treasuryBefore + 10 * ONE);
+        eq(shares.balanceOf(treasury), treasuryBefore + 10 * ONE);
         eq(registry.roleStake(alice, Role.PROPOSER), 90 * ONE);
-        eq(busd.balanceOf(address(registry)), 90 * ONE);
+        eq(shares.balanceOf(address(registry)), 90 * ONE);
 
         vm.prank(alice);
         registry.requestRoleExit(Role.PROPOSER);
         eq(markets.slash(registry, alice, Role.PROPOSER), 9 * ONE); // still slashable during the cooldown
         eq(registry.roleStake(alice, Role.PROPOSER), 81 * ONE);
 
-        uint256 before = busd.balanceOf(alice);
+        uint256 before = shares.balanceOf(alice);
         vm.warp(token.clock() + registry.params().roleExitCooldown);
         vm.prank(alice);
         registry.withdrawRole(Role.PROPOSER);
-        eq(busd.balanceOf(alice), before + 81 * ONE);
-        eq(busd.balanceOf(address(registry)), 0);
+        eq(shares.balanceOf(alice), before + 81 * ONE);
+        eq(shares.balanceOf(address(registry)), 0);
 
         eq(jurors.slash(registry, alice, Role.PROPOSER), 0); // nothing left
         eq(jurors.slash(registry, alice, Role.JUROR), 0); // juror stake lives in the token
@@ -693,7 +693,7 @@ contract RegistryTest is ProtocolBase {
         require(!registry.hasRole(alice, Role.PROPOSER), "below the minimum cannot act");
 
         vm.prank(alice);
-        registry.addRoleStake(Role.PROPOSER, slashed - 1); // still one micro short
+        registry.addRoleStake(Role.PROPOSER, slashed - 1); // still one base unit short
         require(!registry.hasRole(alice, Role.PROPOSER), "still short");
         vm.prank(alice);
         registry.addRoleStake(Role.PROPOSER, 1);
@@ -734,13 +734,13 @@ contract RegistryTest is ProtocolBase {
         vm.prank(alice);
         registry.withdrawRole(Role.CREATOR);
 
-        uint256 before = busd.balanceOf(alice);
+        uint256 before = shares.balanceOf(alice);
         resolution.unlock(r, alice, Role.CREATOR);
         vm.expectRevert(BlinkRegistry.NoObligation.selector);
         resolution.unlock(r, alice, Role.CREATOR);
         vm.prank(alice);
         registry.withdrawRole(Role.CREATOR);
-        eq(busd.balanceOf(alice), before + 90 * ONE);
+        eq(shares.balanceOf(alice), before + 90 * ONE);
 
         // locks are per (account, role)
         markets.lock(r, alice, Role.CREATOR);
@@ -761,20 +761,20 @@ contract RegistryTest is ProtocolBase {
         Gen memory g2 = _deploy(defaultParams(), address(registry));
         BlinkRegistry second = g2.registry;
         require(second.addresses().previousRegistry == address(registry), "previous");
-        approveBusdAs(alice, address(second));
-        approveBusdAs(bob, address(second));
+        approveSharesAs(alice, address(second));
+        approveSharesAs(bob, address(second));
         uint256 fee = second.params().registrationFee;
 
-        uint256 aliceBefore = busd.balanceOf(alice);
+        uint256 aliceBefore = shares.balanceOf(alice);
         vm.prank(alice);
         second.register(); // already registered in the previous generation: free
-        eq(busd.balanceOf(alice), aliceBefore);
+        eq(shares.balanceOf(alice), aliceBefore);
         require(second.isRegistered(alice), "registered");
 
-        uint256 bobBefore = busd.balanceOf(bob);
+        uint256 bobBefore = shares.balanceOf(bob);
         vm.prank(bob);
         second.register(); // new identity pays
-        eq(busd.balanceOf(bob), bobBefore - fee);
+        eq(shares.balanceOf(bob), bobBefore - fee);
 
         eq(second.creditOf(alice, Role.CREATOR), 0); // nothing until imported
         vm.prank(alice);
@@ -816,7 +816,7 @@ contract RegistryTest is ProtocolBase {
 
         Gen memory g2 = _deploy(defaultParams(), address(registry));
         g2.markets.gain(g2.registry, alice, Role.CREATOR, 1_000 * ONE); // earned 10 here first
-        approveBusdAs(alice, address(g2.registry));
+        approveSharesAs(alice, address(g2.registry));
         vm.prank(alice);
         g2.registry.register();
         vm.prank(alice);
@@ -851,8 +851,8 @@ contract RegistryTest is ProtocolBase {
         jurors.gain(r, alice, Role.JUROR, 2_000 * ONE); // 20
         markets.gain(r, bob, Role.CREATOR, 2_000 * ONE); // no juror credit
         Gen memory g2 = _deploy(defaultParams(), address(registry));
-        approveBusdAs(alice, address(g2.registry));
-        approveBusdAs(bob, address(g2.registry));
+        approveSharesAs(alice, address(g2.registry));
+        approveSharesAs(bob, address(g2.registry));
         vm.prank(alice);
         g2.registry.register();
         vm.prank(bob);

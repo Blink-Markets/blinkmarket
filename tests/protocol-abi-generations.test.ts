@@ -393,6 +393,16 @@ test("the current ABI adds the credit record read, the eligibility reads and Cre
   }
 });
 
+test("the current ABI has no UNIT() on the resolution and the error InvalidCollateral on the markets; the frozen ABIs keep theirs", () => {
+  const names = (abi: readonly { type: string; name?: string }[], type: string) =>
+    abi.flatMap((item) => (item.type === type && item.name ? [item.name] : []));
+  assert.ok(!names(protocolAbi.resolution, "function").includes("UNIT"));
+  assert.ok(names(p2Alpha1Abi.resolution, "function").includes("UNIT"));
+  assert.ok(names(protocolAbi.markets, "function").includes("UNIT"));
+  assert.ok(names(protocolAbi.markets, "error").includes("InvalidCollateral"));
+  assert.ok(!names(p2Alpha1Abi.markets, "error").includes("InvalidCollateral"));
+});
+
 test("the p2-alpha-1 params() tuple is a prefix of the current one, so an older decode reads a newer generation's params", () => {
   type Component = { name: string; type: string; components?: Component[] };
   const paramsOf = (abi: readonly unknown[]) => {
@@ -404,11 +414,17 @@ test("the p2-alpha-1 params() tuple is a prefix of the current one, so an older 
   };
   const frozen = paramsOf(p2Alpha1Abi.registry);
   const current = paramsOf(protocolAbi.registry);
-  const shape = (c: Component) => [c.name, c.type];
+  // The one rename: creditUnitMicros became creditUnit, in the same position and with the same type.
+  const renamed: Record<string, string> = { creditUnitMicros: "creditUnit" };
+  const nameInCurrent = (frozenName: string) => renamed[frozenName] ?? frozenName;
   assert.deepEqual(
-    current.components.slice(0, frozen.components.length).map(shape),
-    frozen.components.map(shape),
+    current.components.slice(0, frozen.components.length).map((c) => [c.name, c.type]),
+    frozen.components.map((c) => [nameInCurrent(c.name), c.type]),
     "new Params fields go after the last field of the frozen generation",
+  );
+  assert.deepEqual(
+    frozen.components.map((c) => c.name).filter((name) => name in renamed),
+    ["creditUnitMicros"],
   );
   assert.deepEqual(
     current.components.slice(frozen.components.length).map((c) => c.name),
@@ -428,7 +444,7 @@ test("the p2-alpha-1 params() tuple is a prefix of the current one, so an older 
   const encoded = encodeAbiParameters([current as never], [tuple] as never);
   const [decoded] = decodeAbiParameters([frozen as never], encoded) as [Record<string, unknown>];
   for (const c of frozen.components)
-    assert.deepEqual(decoded[c.name], tuple[c.name], `${c.name} decodes the same`);
+    assert.deepEqual(decoded[c.name], tuple[nameInCurrent(c.name)], `${c.name} decodes the same`);
 });
 
 test("the receipt reader names a p2-alpha-1 call with the manifest's ABI", async () => {
