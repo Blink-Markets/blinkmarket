@@ -24,6 +24,7 @@ import {
   type WalletClient,
 } from "viem";
 import {
+  assertParamsUnit,
   DeploymentId,
   governorDefaults,
   ProtocolDeployment,
@@ -36,6 +37,8 @@ import { protocolAbi } from "./protocol-abi.js";
 // and every contract constructor refuses any chain id but 84532.
 export const DEPLOY_CHAIN_IDS = [31337, 84532] as const;
 export const DEPLOY_ESTIMATE_RETRY = { attempts: 30, delayMs: 1000 } as const;
+// The collateral of a planned generation is the 6-decimal bUSD.
+const COLLATERAL_UNIT = 10n ** 6n;
 const MAX_GENERATION_DEPTH = 64;
 const GAS_MARGIN_NUMERATOR = 12n;
 const GAS_MARGIN_DENOMINATOR = 10n;
@@ -398,6 +401,7 @@ export function planProtocolDeployment(input: {
   const params = ProtocolParams.parse(input.params);
   if (params.maxMarketDuration === undefined)
     throw new Error("INVALID_PARAMS: maxMarketDuration");
+  assertParamsUnit(params, COLLATERAL_UNIT);
   if (input.previousRegistry && !input.shared)
     throw new Error("PREVIOUS_REGISTRY_REQUIRES_SHARED");
   if (input.collateral && !input.shared)

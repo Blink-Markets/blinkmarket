@@ -130,6 +130,33 @@ export const creditUnitOf = (
   params: Pick<ProtocolParams, "creditUnit" | "creditUnitMicros">,
 ): bigint => BigInt((params.creditUnit ?? params.creditUnitMicros)!);
 
+const PARAMS_AMOUNTS = [
+  "registrationFee",
+  "minRoleStake",
+  "creditUnit",
+  "creditUnitMicros",
+  "keeperReward",
+  "minTakerFee",
+] as const;
+const PARAMS_UNIT_RANGE = 100_000n;
+
+/**
+ * Refuses amounts written in other decimals than the collateral's. The contracts take them as raw base units and
+ * cannot tell: a credit unit written for 6 decimals would give every market the full credit gain on an 18-decimal
+ * collateral. Each amount must be 0 (off) or between 1/100,000 and 100,000 whole units of the collateral, whose base
+ * units are `unit`; the same number read in 6 and in 18 decimals differs by 10^12, so it cannot fit both.
+ */
+export function assertParamsUnit(params: ProtocolParams, unit: bigint): void {
+  for (const name of PARAMS_AMOUNTS) {
+    const amount = BigInt(params[name] ?? "0");
+    if (amount === 0n) continue;
+    if (amount * PARAMS_UNIT_RANGE < unit || amount > unit * PARAMS_UNIT_RANGE)
+      throw new Error(
+        `PARAMS_UNIT_MISMATCH: ${name} is ${amount} base units of a collateral that has ${unit} to the whole unit`,
+      );
+  }
+}
+
 // The Base Sepolia generation parameters. The four amounts (registrationFee, minRoleStake, creditUnit and
 // keeperReward) count in 18-decimal vault shares: 0.5, 5, 5 and 0.1. The rest follows ProtocolBase.defaultParams()
 // with REPLAY off, and the caps and the exposure limit change in a later task.

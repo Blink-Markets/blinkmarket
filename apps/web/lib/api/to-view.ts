@@ -4,8 +4,7 @@ import { isMarketId, type listMarkets } from "./reader.ts";
 
 type MarketListItems = Awaited<ReturnType<typeof listMarkets>>["items"];
 
-/** A market state as shown. */
-export const stateNames: Record<MarketStateName, string> = {
+const stateNames: Record<MarketStateName, string> = {
   PENDING: "Pending",
   OPEN: "Open",
   PROPOSED: "Proposed",
@@ -13,6 +12,12 @@ export const stateNames: Record<MarketStateName, string> = {
   FINAL: "Final",
   CANCELLED: "Cancelled",
 };
+
+/** A market's state as shown: a finished market names its outcome. */
+export function stateLabel(market: Pick<MarketListItems[number]["market"], "state" | "finalOutcome">): string {
+  const name = stateNames[market.state];
+  return market.state === "FINAL" && market.finalOutcome !== null ? `${name} · ${market.finalOutcome}` : name;
+}
 
 /** The batch is asked about the open markets among this many of the newest. */
 export const LIVE_FRESHNESS_ROWS = 20;
@@ -31,7 +36,7 @@ export function toLiveRows(items: MarketListItems): LiveRowView[] {
         href: isMarketId(id) ? `/markets/live/?id=${id}` : null,
         title: item.spec.ok ? item.spec.spec.title : `Market ${id}`,
         mode: item.market.replay ? "REPLAY" : "LIVE",
-        state: stateNames[item.market.state],
+        state: stateLabel(item.market),
         open: item.market.state === "OPEN",
         read: null,
       };
@@ -70,9 +75,7 @@ export function withFreshness(rows: readonly LiveRowView[], batch: MarketFreshne
   });
 }
 
-// Maps the freshness route's windows to the view the chart and the change list draw from. A live
-// change carries no summary, moves or snapshot: those fields stay absent, and the component shows no
-// line for them.
+// Maps the freshness route's windows to the view the chart and the change list draw from.
 
 /**
  * Unix seconds as an ISO UTC string without milliseconds ("2026-12-08T15:41:00Z"), or null when the
@@ -110,8 +113,6 @@ export function toWindowViews(freshness: Pick<MarketFreshness, "windows">): Wind
       key: String(w.scheduledAt),
       date: scheduled.slice(0, 10),
       consensus: w.consensusBps === null ? null : w.consensusBps / 100,
-      // The API has no last-fill value.
-      lastFill: null,
       forecasters: w.answers,
       analysed: w.analysed,
       carried: w.carried,

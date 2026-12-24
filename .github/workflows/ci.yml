@@ -2,11 +2,30 @@ name: Blink checks
 # This workflow is the required status check for pull requests into main (see CONTRIBUTING.md).
 # A required check that never reports blocks a pull request forever, and a workflow skipped by
 # paths-ignore never reports. So pull requests always start this workflow, the first job
-# (changes) decides whether the pull request touches anything outside the documentation and
-# ownership paths listed in its script, every other job skips when it says no, and the last job
-# (ci-ok) always runs and is the one check to require: it passes when every job it needs
-# passed or was skipped, and fails when any failed or was cancelled. The conventions job is the
-# exception to the skipping: it lints the documentation itself, so it runs on every pull request.
+# (changes) decides what the pull request's paths need, every other job skips what they do not,
+# and the last job (ci-ok) always runs and is the one check to require: it passes when every job
+# it needs passed or was skipped, and fails when any failed or was cancelled (in a full run,
+# unit-tests must have passed, not been skipped). The conventions job
+# is the exception to the skipping: it lints the documentation itself, so it runs on every pull
+# request.
+# The decision is scripts/ci-plan.mjs on the table of scripts/verify-plan-areas.mjs, which
+# `pnpm verify:plan` prints. On a pull request, a job runs when the change touches its paths, and
+# the check job keeps every other step of `pnpm check`, the lint among them, and runs the unit
+# tests that the change reaches (`pnpm check:changed --ci`) instead of all of them; a change to the
+# paths on the documentation-only list (in the changes job) alone runs only conventions.
+# A full run does not call `pnpm check`: the check job runs its steps without the tests, and the
+# unit-tests job runs those in parts on runners of their own.
+# A pull request is judged by everything it would bring to the default branch (the diff from its
+# merge base with that branch), not by its delta to its own base. A stacked pull request (based on
+# another task branch) therefore runs what its whole stack needs: retargeting it to main starts
+# no new run, so its ci-ok has to hold for main already.
+# Everything runs in full on a push to main, on a manual run (Actions > Blink checks > Run
+# workflow, on any branch), and on a pull request whose change is uncertain: the workflow, the
+# pins, the manifests, the lockfile or the plan itself changed, a path no row knows, a diff that
+# cannot be read (the default branch cannot be resolved, for one), or a failed plan. A job or the
+# full check is skipped only on an output that says so, never on a missing one. A manual run does
+# not gate a pull request: GitHub does not count it as the required check, and it tests the branch
+# head, not the merge with main.
 # Pushes run only on main, because every change arrives through a pull request: a topic branch
 # is checked once, by its pull request, not twice. Pushes to main keep their paths-ignore:
 # planning and progress notes, the agent instructions (AGENTS.md, docs/AGENT_PROCESS.md) and
@@ -28,55 +47,64 @@ on:
       - ".github/CODEOWNERS"
       - ".github/pull_request_template.md"
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to the same branch or pull request cancels the older run there; others keep theirs.
+# Manual runs have their own group: one on main must not cancel the push run that deploys Pages.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
   cancel-in-progress: true
 jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # One per row of the table with a job or a step of its own; `check-mode` is `selected` or
+    # `full`.
     outputs:
-      code: ${{ steps.diff.outputs.code }}
+      check: ${{ steps.diff.outputs.check }}
+      check-mode: ${{ steps.diff.outputs.check-mode }}
+      web: ${{ steps.diff.outputs.web }}
+      services: ${{ steps.diff.outputs.services }}
+      q13: ${{ steps.diff.outputs.q13 }}
+      solidity: ${{ steps.diff.outputs.solidity }}
+      contracts: ${{ steps.diff.outputs.contracts }}
+      postgres: ${{ steps.diff.outputs.postgres }}
+      alpha-local: ${{ steps.diff.outputs.alpha-local }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # The merge base of the pull request is needed for the three-dot diff.
+          # The default branch and its merge base with the head, for the three-dot diff.
           fetch-depth: 0
       - id: diff
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.head_ref }}
         # A pull request's branch must be named <area>/<short-topic> (more /sub-topic parts
-        # allowed); any other name fails this job, so ci-ok fails too. code=false only when a
-        # pull request touches nothing but the paths below: the same paths the push trigger
-        # ignores, plus the contribution files. Any other event keeps the full run on, and a
-        # failed diff fails this job, so ci-ok fails too.
+        # allowed); any other name fails this job, so ci-ok fails too. `ignored` is the
+        # documentation-only list: the paths the push trigger ignores, plus the contribution
+        # files. The plan runs on the Node of the runner image and installs nothing; when it
+        # fails, it writes no output and every job runs in full. A pull request that changes the
+        # plan's scripts is not judged by them either: the step writes no output.
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            branch_pattern='^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9._-]*)+$'
+            if [[ ! "$HEAD_REF" =~ $branch_pattern ]]; then
+              echo "Branch name '$HEAD_REF' must be <area>/<short-topic>, optionally with more /sub-topic parts (lowercase letters, digits and hyphens in the area; also dots and underscores in each topic part)."
+              exit 1
+            fi
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] &&
+            ! git diff --quiet --no-renames "refs/remotes/origin/$DEFAULT_BRANCH...$HEAD_SHA" -- scripts/ci-plan.mjs scripts/verify-plan-areas.mjs; then
+            echo "The plan changed, or the diff cannot be read, so every job runs in full."
             exit 0
           fi
-          branch_pattern='^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9._-]*)+$'
-          if [[ ! "$HEAD_REF" =~ $branch_pattern ]]; then
-            echo "Branch name '$HEAD_REF' must be <area>/<short-topic>, optionally with more /sub-topic parts (lowercase letters, digits and hyphens in the area; also dots and underscores in each topic part)."
-            exit 1
-          fi
           ignored='^(docs/superpowers/.*|docs/[^/]*_PROGRESS\.md|docs/ROADMAP\.md|AGENTS\.md|docs/AGENT_PROCESS\.md|CONTRIBUTING\.md|\.github/CODEOWNERS|\.github/pull_request_template\.md)$'
-          files=$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA")
-          echo "Changed paths:"
-          printf '%s\n' "$files"
-          outside=$(printf '%s\n' "$files" | grep -v -E "$ignored" | grep -v '^$' || true)
-          if [ -n "$outside" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
+          IGNORED="$ignored" node scripts/ci-plan.mjs ||
+            echo "::warning::The CI plan failed, so every job runs in full."
   conventions:
     # The repository-rule lints (English-only docs, no host paths, forward-only migrations, ...).
     # They police files that a docs-only pull request changes, and `pnpm check` is skipped for
@@ -98,20 +126,72 @@ jobs:
       - run: node --import tsx --test tests/repo-conventions.test.ts
   check:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.check != 'false'
     runs-on: ubuntu-latest
-    # Typechecks, contract sizes, the unit tests (about 6 minutes), boundaries and the builds.
-    timeout-minutes: 20
+    # Typechecks, lint, contract sizes, boundaries and the builds: a few minutes in a full run,
+    # whose unit tests are in the unit-tests job. A selected run has its tests here, and a change to
+    # code that most tests import selects nearly the whole suite, which alone has taken up to about
+    # 16 minutes in one process.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          # check:changed diffs the checked-out merge commit against the default branch.
+          fetch-depth: 0
       - uses: ./.github/actions/setup
-      - run: pnpm check
+      # A full run: the steps of the `check` script in package.json but its tests, which the
+      # unit-tests job runs. tests/check-changed.test.ts holds the two jobs to that script.
+      - run: pnpm typecheck
+        if: needs.changes.outputs.check-mode != 'selected'
+      - run: pnpm lint
+        if: needs.changes.outputs.check-mode != 'selected'
+      - run: pnpm check:contracts
+        if: needs.changes.outputs.check-mode != 'selected'
+      - run: pnpm check:boundaries
+        if: needs.changes.outputs.check-mode != 'selected'
+      # Every step of pnpm check, with only the unit tests that the change reaches.
+      - run: pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"
+        if: needs.changes.outputs.check-mode == 'selected'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       - run: pnpm build
+        if: needs.changes.outputs.web != 'false'
       - run: pnpm build:services
+        if: needs.changes.outputs.services != 'false'
       - run: pnpm test:service-build
+        if: needs.changes.outputs.services != 'false'
+  unit-tests:
+    needs: changes
+    # The unit tests of a full run; a selected one runs its test files in the check job.
+    if: needs.changes.outputs.check-mode != 'selected'
+    runs-on: ubuntu-latest
+    # `pnpm test` in parts, each on a runner of its own. The parts are node's --test-shard: every
+    # n-th file of the sorted list, so a new test file is in one part without an edit here. Three
+    # parts were no shorter when measured: by index, most of the long files fell into one of them.
+    # tests/ci-workflow.test.ts holds the parts to the whole suite. The slowest part is expected to
+    # take up to about 12 minutes.
+    timeout-minutes: 25
+    strategy:
+      # A failed part does not cancel the others, so one run shows every failure.
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # As in the check job: the tests read the history.
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      # The tests that read compiled contracts need them.
+      - run: pnpm check:contracts
+      # The `test` script with the shard option, which node reads only before the files.
+      - run: pnpm exec node --import tsx --test --test-shard="$PART/$PARTS" tests/*.test.ts
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
   q13-invariants:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.q13 != 'false'
     runs-on: ubuntu-latest
     # The Q13 mechanism model's random scenarios: 10^4 seeded scenarios with every invariant checked
     # on the integer and the exact engine, about five minutes. The command exits 1 on an invariant
@@ -123,7 +203,7 @@ jobs:
       - run: pnpm q13:invariants -- --scenarios 10000 --seed 1
   postgres:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.postgres != 'false'
     runs-on: ubuntu-latest
     # The PostgreSQL suites and the restore drill, about two minutes.
     timeout-minutes: 15
@@ -151,7 +231,7 @@ jobs:
       - run: pnpm drill:restore:test
   alpha-local:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.alpha-local != 'false'
     runs-on: ubuntu-latest
     # The infrastructure-only local alpha: real API, indexer and worker against PostgreSQL and
     # Anvil, about five and a half minutes in real time.
@@ -178,10 +258,11 @@ jobs:
       - run: pnpm alpha:local
   contracts:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.contracts != 'false'
     runs-on: ubuntu-latest
     # Forge unit and invariant suites, the Anvil suites and the two invariant seeds. They need
     # neither PostgreSQL nor the web build. 20 minutes covers a loaded runner several times over.
+    # A change outside Solidity cannot change what forge sees, so it runs the Anvil suites only.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -189,36 +270,28 @@ jobs:
       # The Anvil suites deploy the compiled artifacts.
       - run: pnpm check:contracts
       - run: pnpm test:contracts
+        if: needs.changes.outputs.solidity != 'false'
       - run: pnpm test:anvil
       - run: pnpm test:contracts:seeds
+        if: needs.changes.outputs.solidity != 'false'
   browsers:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
-    # Usually 3-4 minutes with the browser cache; one hung run took 51 minutes on GitHub's
-    # 6-hour default. 20 minutes still covers a cold browser install.
+    # The Playwright image holds the three browsers and their system packages, so no run fetches
+    # them: installing the packages from a slow mirror took this job past its time limit. The tag
+    # is the @playwright/test version of package.json, and tests/ci-workflow.test.ts holds the two
+    # together. The options follow Playwright's guidance for job containers: the runner's user, so
+    # that HOME and the workspace are its own (Firefox refuses to start otherwise), and the host's
+    # IPC, without which Chromium can run out of memory.
+    container:
+      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      options: --user 1001 --ipc=host
+    # One hung run took 51 minutes on GitHub's 6-hour default.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      # Playwright downloads browser builds per OS release, and ubuntu-latest moves between
-      # releases (24.04 -> 26.04 in November 2026). A key without the release restored the
-      # 24.04 WebKit onto 26.04, where it fails to load libicudata.so.74.
-      - name: Read the OS release
-        id: os
-        run: echo "release=$(. /etc/os-release && echo "${ID}-${VERSION_ID}")" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.os.outputs.release }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Install Playwright browsers
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
-      - name: Install Playwright system dependencies
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: pnpm exec playwright install-deps chromium firefox webkit
       - run: pnpm test:browsers
       - name: GitHub Pages export builds and links resolve
         run: pnpm build:pages && node scripts/check-pages-export.mjs
@@ -233,15 +306,18 @@ jobs:
           retention-days: 7
   ci-ok:
     # The one check to require on main. It always runs, even when a job it needs failed or was
-    # skipped, and a skipped job counts as passed.
+    # skipped, and a skipped job counts as passed. The exception is unit-tests in a full run: its
+    # parts are the unit tests, so only success passes.
     if: always()
-    needs: [changes, conventions, check, q13-invariants, postgres, alpha-local, contracts, browsers]
+    needs: [changes, conventions, check, unit-tests, q13-invariants, postgres, alpha-local, contracts, browsers]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - id: verdict
         env:
           NEEDS_RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHECK_MODE: ${{ needs.changes.outputs.check-mode }}
+          UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
         run: |
           echo "Job results: $NEEDS_RESULTS"
           for result in $NEEDS_RESULTS; do
@@ -250,3 +326,7 @@ jobs:
               *) echo "A needed job ended as $result."; exit 1 ;;
             esac
           done
+          if [ "$CHECK_MODE" != "selected" ] && [ "$UNIT_TESTS_RESULT" != "success" ]; then
+            echo "A full run needs every part of unit-tests to pass; they ended as '$UNIT_TESTS_RESULT'."
+            exit 1
+          fi

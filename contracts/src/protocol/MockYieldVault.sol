@@ -4,21 +4,32 @@ pragma solidity 0.8.30;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {ERC4626} from "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 /// @notice Testnet stand-in for an interest-bearing vault. No owner, no pause, no upgrade.
 /// The price only rises, at a fixed rate plus at most one base unit of rounding per call, paid from a reserve.
 /// Transfers into the vault never move it.
+/// @dev Assumptions about the asset, meant to be Circle's testnet USDC:
+/// - It can be upgraded and paused, and it has a blacklist. While it is paused, or the vault is blacklisted,
+///   deposits, withdrawals, top-ups and skim revert and the funds are stuck; the vault has no way to react.
+/// - It takes no transfer fee and does not rebase: either would break the accounting.
+/// - Nothing takes it out of the vault. If the balance fell below the managed assets plus the reserve, the
+///   price would not show it, whoever leaves last might not be paid in full, and skim has nothing to send.
 contract MockYieldVault is ERC4626 {
     using SafeERC20 for IERC20;
 
     error WrongChain();
     error InvalidParams();
     error NothingToSkim();
+    error WrongDecimals();
 
     event ReserveFunded(address indexed from, uint256 assets);
     event Skimmed(uint256 assets);
+    /// @notice `interest` moved from the reserve to the managed assets. `managed` and `reserve` are the amounts
+    /// after that, before the call's own deposit, withdrawal or top-up.
+    event Accrued(uint256 interest, uint256 managed, uint256 reserve);
 
     address public constant BURN = 0x000000000000000000000000000000000000dEaD;
     uint256 private constant WAD = 1e18;
@@ -38,9 +49,11 @@ contract MockYieldVault is ERC4626 {
     {
         if (block.chainid != 84532) revert WrongChain();
         if (seedAssets == 0 || rateWad_ > WAD) revert InvalidParams();
+        if (IERC20Metadata(address(asset_)).decimals() != 6) revert WrongDecimals(); // for 18-decimal shares
         rateWad = rateWad_;
         lastAccrualAt = block.timestamp;
         asset_.safeTransferFrom(msg.sender, address(this), seedAssets + reserveAssets);
+        // The seed's shares earn like any others, so their part of the reserve is never redeemed.
         _mint(BURN, _convertToShares(seedAssets, Math.Rounding.Floor));
         _managed = seedAssets;
         _reserve = reserveAssets;
@@ -68,8 +81,10 @@ contract MockYieldVault is ERC4626 {
 
     /// @notice Sends assets that arrived outside this accounting to the burn address.
     function skim() external {
-        uint256 stray = IERC20(asset()).balanceOf(address(this)) - _managed - _reserve;
-        if (stray == 0) revert NothingToSkim();
+        uint256 balance = IERC20(asset()).balanceOf(address(this));
+        uint256 accounted = _managed + _reserve;
+        if (balance <= accounted) revert NothingToSkim();
+        uint256 stray = balance - accounted;
         IERC20(asset()).safeTransfer(BURN, stray);
         emit Skimmed(stray);
     }
@@ -90,6 +105,7 @@ contract MockYieldVault is ERC4626 {
         lastAccrualAt = block.timestamp; // also when the interest is 0: the time must not be paid for twice
         _reserve -= interest;
         _managed += interest;
+        if (interest != 0) emit Accrued(interest, _managed, _reserve);
     }
 
     function _deposit(address caller, address receiver, uint256 assets, uint256 shares) internal override {

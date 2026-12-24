@@ -37,7 +37,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 2. `MockYieldVault`
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Merged in #113 (`ba4b31e`).
 
 **Scope.** `contracts/src/protocol/MockYieldVault.sol`, its suite, and `MockUSDC.sol`, a 6-decimal test token with a blacklist. Nothing uses the vault yet. Beyond the plan, `reserve()` takes off the interest that is due but not booked, so `totalAssets()` plus `reserve()` is the vault's balance at any time, apart from stray transfers. The constructor emits `ReserveFunded`.
 
@@ -46,6 +46,8 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - 17 faults were put into the contract one at a time, and at least one test fails for each.
 - `pnpm alpha:local` was not run locally. CI ran it.
 - After the update to `main` on 2026-12-20: 408 passed, the 387 of Task 1 and the vault's 21. The vault and its suite did not change.
+- After the four Low and Informational items of the pull request review on 2026-12-22: a booking emits `Accrued`, the constructor refuses an asset without 6 decimals, `skim` reverts `NothingToSkim` when the balance is short, and the asset assumptions are in the NatSpec. 413 passed, 26 of them the vault's; the vault's suite also passes with 5,000 fuzz runs. The vault's runtime is 4,815 bytes.
+- The withdrawal test's second interval had no reserve left, so rounding alone made it pass (a comment on #113). It now funds both intervals and compares the interest with the rate; without that reserve it fails. The fix is in the pull request of Task 3.
 
 **Review.** Adversarial, two rounds, both approved. The four Low findings of the first round are fixed. In 20,000 fuzz runs the reviewer found no way to profit from the vault or to make another holder lose.
 
@@ -53,7 +55,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 3. The contracts take their unit from the collateral
 
-**Status.** Implemented, in a draft pull request.
+**Status.** In review in #114.
 
 **Scope.**
 - `BlinkMarkets.UNIT` is `10 ** decimals()` of the collateral, refused below 4 and above 18 decimals (`InvalidCollateral`). A taker pays `quantity × priceBps × (UNIT / 10_000)`. `creditUnitMicros` is now `creditUnit`, and `BlinkResolution` has no `UNIT`. `BlinkJurors` needed no change.
@@ -85,6 +87,12 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - Changed expectations, each for a rule of `main`: the maker pays 0.25% of the notional, so the maker and fee-pool amounts in `ContractWalletMaker`, `Lifecycle`, `MarketsTrading` and the three Task 3 suites rise by it; a fill pays at least `minTakerFee`; an INVALID market refunds each side its cost, not half a unit a share; credit follows the fees of others. Lifecycle's juror stream is 45,000 micros, so the jurors end at `990 * ONE + 22_950 * MICRO - 1` and `990 * ONE + 22_050 * MICRO - 1`, the same one base unit of rounding each.
 - New at 18 decimals in `VaultCollateral.t.sol`: the fee floor on a small fill and at its crossover with 1%, the maker fee and the balance check that includes it, a market just below and at the `creditBasis` threshold, the basis cap at `maxPayout`, and an INVALID market that refunds each side its exact cost. `SixDecimalCollateral.t.sol` keeps the fee rounding with the floor and the maker fee, and gains a maker fee that rounds down to nothing, which cannot happen at 18 decimals, and the INVALID refund at cost.
 - Still 6-decimal off chain, for Task 4: the reducer's `QuoteFilled` and `PositionRedeemed` checks and its `finalizedCount` (`UNIT` in `protocol-resolution.ts`), `market-read.ts`, the relay's maker-balance check with the maker fee, the client's `takerCostOf`, the verifier's `BUSD_UNIT`, and the reference agents' `UNIT`.
+
+**After the two Low findings of the pull request review, 2026-12-23.**
+- The price's unit. `BlinkJurors.attackCostMicros` and its interface say that the price must count in collateral base units, and what each mistake does. The comments of `FixedPriceSource` and `IBlinkPriceSource` still say micros: they are part of the source hash in the bytecode, and the shared price source of `p2-alpha-1` is verified against it. Two tests at 18 decimals: a market at the configured `maxMarketPairs` fits the bound exactly and one more pair does not, and a 6-decimal price blocks every market.
+- The amounts' unit. `assertParamsUnit` refuses `registrationFee`, `minRoleStake`, `creditUnit`, `keeperReward` or `minTakerFee` outside 1/100,000 to 100,000 whole units of the collateral; 0 stays allowed. The deployment plan calls it with 10^6, the unit of its collateral. **Task 5 must pass the vault's 10^18 there** when it changes the presets; until it does, its plan refuses to run.
+- The contracts have no such check: the reviewer asked for a deploy-time one.
+- With the last commit of Task 2: `pnpm test:contracts` 438 passed; both invariant seeds, `check:changed` (1,298 tests) and `pnpm test:anvil` (80) passed. The web, service, PostgreSQL and local-alpha commands were not run locally; CI runs them.
 
 **Review.** Adversarial, one round, approved with no Critical, High or Medium finding. Of its four Low findings, the unit statements in `docs/P1_PROTOCOL_CONTRACTS.md` and the missing list of changed expectations are fixed; the exact juror values are explained above; and the reading of the renamed field goes to Task 4: a helper `creditUnitOf(params)`, and a check that `creditUnitMicros` comes only without `keeperReward`.
 

@@ -4,12 +4,11 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { findMarket, sampleMarkets } from "../apps/web/content/sample-markets.ts";
 import { assertShowcaseClean } from "./showcase-claims.ts";
 
-// The live market page (Task 8): the pure helpers it adds, the changes to the shared components that
-// keep sample pages as they were, and the files that must stay in step with the page. The page itself
-// is exercised in tests/browser/live-market.spec.ts against a stubbed API.
+// The live market page (Task 8): the pure helpers it adds, the components it draws with, and the files
+// that must stay in step with the page. The page itself is exercised in
+// tests/browser/live-market.spec.ts against a stubbed API.
 
 type Loose = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 // The components are .tsx files with CSS modules: they load through a non-literal specifier so the
@@ -33,14 +32,13 @@ function renderer(): (component: unknown, props: object) => string {
 const read = (path: string) => readFileSync(join("apps/web", path), "utf8");
 const VIEW_PATH = "apps/web/content/market-view.ts";
 
-/** A window as the reader's mapper makes it: no summary, moves or snapshot, and no last fill. */
+/** A window as the reader's mapper makes it. */
 function liveWindow(i: number, extra: Loose = {}): Loose {
   const scheduledAt = Date.UTC(2026, 10, 1, 16) / 1000 + i * 86_400;
   return {
     key: String(scheduledAt),
     date: new Date(scheduledAt * 1000).toISOString().slice(0, 10),
     consensus: 50 + (i % 7),
-    lastFill: null,
     forecasters: 3,
     analysed: 2,
     carried: 1,
@@ -66,25 +64,6 @@ test("formatUnixUtc writes a UTC minute and refuses a time with no four-digit-ye
   assert.doesNotMatch(readFileSync(VIEW_PATH, "utf8"), /@blink\/schemas|["']zod["']/, "the view module stays free of the schemas");
 });
 
-test("the snapshot sentence of the change list shows only where a snapshot line is shown", async () => {
-  const render = renderer();
-  const { EvidenceChanges } = await load("apps/web/components/markets/EvidenceChanges.tsx");
-  const sentence = "Reported by the forecasters; an archived snapshot can be checked against its hash.";
-  // A live change has no snapshot field: no sentence.
-  const live = render(EvidenceChanges, { windows: [liveWindow(0, { changes: [liveChange] })] });
-  assert.match(live, /data-testid="change"/);
-  assert.doesNotMatch(live, /archived snapshot|Snapshot/);
-  // The live list with no change says so, with no sentence either.
-  assert.doesNotMatch(render(EvidenceChanges, { windows: [liveWindow(0)] }), /archived snapshot/);
-  // Every sample page keeps the sentence, whether or not it lists a change.
-  for (const m of sampleMarkets) {
-    assert.ok(render(EvidenceChanges, { windows: m.windows, sample: true }).includes(sentence), m.id);
-  }
-  // A change that carries a snapshot (or a null one) brings the sentence back, sample or not.
-  const withHash = render(EvidenceChanges, { windows: [liveWindow(0, { changes: [{ ...liveChange, snapshot: "0xabcd…ef01" }] })] });
-  assert.ok(withHash.includes(sentence));
-});
-
 test("a live change shows its address as host and path text, never a link, and the changes the API left out", async () => {
   const render = renderer();
   const { EvidenceChanges } = await load("apps/web/components/markets/EvidenceChanges.tsx");
@@ -97,22 +76,20 @@ test("a live change shows its address as host and path text, never a link, and t
   assert.match(html, /2 more changed sources \(reported\)/);
   assert.match(html, /1 more changed source \(reported\)/);
   assert.equal(html.match(/data-testid="changes-omitted"/g)?.length, 2, "only a window with something omitted says so");
-  // A sample change has no witnesses and no omitted count: neither line appears.
-  const sample = render(EvidenceChanges, { windows: findMarket("sample-01")!.windows, sample: true });
-  assert.doesNotMatch(sample, /seen in|more changed source|changes-omitted/i);
+  // The API returns no snapshot of a source, so the list says nothing about one.
+  assert.doesNotMatch(html, /snapshot/i);
 });
 
-test("the chart lede says closed windows for a live market and keeps the sample wording for a sample", async () => {
+test("the chart lede says closed windows, and the chart has no last-fill series", async () => {
   const render = renderer();
   const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
   const live = render(ForecastChart, { windows: [liveWindow(0), liveWindow(1)] });
   assert.match(live, /at each closed forecast window, daily and before close\./);
-  assert.doesNotMatch(live, /daily forecast window|sample/i);
-  const sample = render(ForecastChart, { windows: findMarket("sample-01")!.windows, sample: true });
-  assert.match(sample, /at each daily forecast window \(sample data\)\. The axis shows 40–70%\./);
+  // The API has no last-fill value.
+  assert.doesNotMatch(live, /last fill|No fill|stroke-dasharray/i);
 });
 
-test("the chart counts the changed sources the API left out, in the table and the change marker, and a sample is unchanged", async () => {
+test("the chart counts the changed sources the API left out, in the table and the change marker", async () => {
   const render = renderer();
   const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
   // A capped window: five entries returned, one more omitted. Six sources changed in all.
@@ -124,32 +101,6 @@ test("the chart counts the changed sources the API left out, in the table and th
   const onlyOmitted = render(ForecastChart, { windows: [liveWindow(0, { changes: [], changesOmitted: 3 })] });
   assert.match(onlyOmitted, /data-testid="chart-change-marker"/);
   assert.deepEqual([...onlyOmitted.matchAll(/<td class="num">(\d+)<\/td><\/tr>/g)].map((m) => m[1]), ["3"]);
-  // A sample window has no changesOmitted: its count is its list length.
-  const sample = findMarket("sample-01")!;
-  const html = render(ForecastChart, { windows: sample.windows, sample: true });
-  const counts = [...html.matchAll(/<td class="num">(\d+)<\/td><\/tr>/g)].map((m) => Number(m[1]));
-  assert.deepEqual(counts, sample.windows.map((w: Loose) => w.changes.length));
-});
-
-test("the last fill series, legend entry, column and note appear only when some window has a fill", async () => {
-  const render = renderer();
-  const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
-  const view = await load(VIEW_PATH);
-  const live = render(ForecastChart, { windows: [liveWindow(0), liveWindow(1)] });
-  assert.doesNotMatch(live, /Last fill|last fill|stroke-dasharray|No fill/);
-  assert.doesNotMatch(view.chartAriaLabel([liveWindow(0), liveWindow(1)]), /last fill/);
-  // One window with a fill brings all of it back.
-  const filled = render(ForecastChart, { windows: [liveWindow(0), liveWindow(1, { lastFill: 52 })] });
-  assert.match(filled, /Last fill/);
-  assert.match(filled, /stroke-dasharray/);
-  assert.match(view.chartAriaLabel([liveWindow(0), liveWindow(1, { lastFill: 52 })]), /last fill shown/);
-  // Every sample has a fill somewhere: its chart is unchanged.
-  for (const m of sampleMarkets) {
-    const html = render(ForecastChart, { windows: m.windows, sample: true });
-    assert.match(html, /Last fill/, m.id);
-    assert.match(html, /stroke-dasharray/, m.id);
-    assert.match(view.chartAriaLabel(m.windows), /last fill shown/, m.id);
-  }
 });
 
 test("the date labels of a long window list are thinned so they do not overlap, and the latest stays labelled", async () => {
@@ -160,7 +111,8 @@ test("the date labels of a long window list are thinned so they do not overlap, 
   const shown = labels(render(ForecastChart, { windows }));
   assert.ok(shown.length < 30 && shown.length >= 8, `${shown.length} labels`);
   assert.equal(shown.at(-1), windows.at(-1)!.date.slice(5));
-  for (const m of sampleMarkets) assert.equal(labels(render(ForecastChart, { windows: m.windows, sample: true })).length, m.windows.length, m.id);
+  // A short list keeps every label.
+  assert.equal(labels(render(ForecastChart, { windows: windows.slice(0, 8) })).length, 8);
 });
 
 // ---- Files that stay in step with the page ----
@@ -214,7 +166,7 @@ test("the live page files carry no status words, platform names or invitations, 
 
 const TO_VIEW = "apps/web/lib/api/to-view.ts";
 const marketItem = (id: string, extra: Loose = {}): Loose => ({
-  market: { marketId: id, state: "OPEN", replay: false, ...extra },
+  market: { marketId: id, state: "OPEN", replay: false, finalOutcome: null, ...extra },
   spec: { ok: true, spec: { title: `Title ${id}`, question: "q" } },
 });
 
@@ -241,6 +193,20 @@ test("list rows are newest first and link to the live page by a validated id", a
   assert.equal(byId["007"].href, null);
   assert.equal(byId["0"].href, null);
   for (const r of rows) assert.equal(r.read, null);
+});
+
+test("a finished market's state names its outcome, in the list and on its page", async () => {
+  const view = await load(TO_VIEW);
+  const states = view.toLiveRows([
+    marketItem("1", { state: "FINAL", finalOutcome: "YES" }),
+    marketItem("2", { state: "FINAL", finalOutcome: "NO" }),
+    marketItem("3", { state: "FINAL", finalOutcome: "INVALID" }),
+    marketItem("4", { state: "FINAL" }),
+    marketItem("5", { state: "PROPOSED" }),
+  ]).map((r: Loose) => r.state);
+  assert.deepEqual(states, ["Proposed", "Final", "Final · INVALID", "Final · NO", "Final · YES"]);
+  // The market page takes the same words from the same place.
+  assert.match(read("components/markets/LiveMarket.tsx"), /\{stateLabel\(m\)\}/);
 });
 
 test("the batch asks about the open markets among the 20 newest, newest first, and never about an invalid id", async () => {
@@ -288,12 +254,19 @@ test("the markets page reads the API only through a dynamic import, inside the l
   // The reader and the mapper (and so zod and the schemas) are loaded with import(), never statically.
   assert.match(section, /import\(\s*["']\.\.\/\.\.\/lib\/api\/reader\.ts["']\s*\)/);
   assert.match(section, /import\(\s*["']\.\.\/\.\.\/lib\/api\/to-view\.ts["']\s*\)/);
-  for (const file of ["components/markets/LiveMarkets.tsx", "components/markets/read-failure.ts", "app/markets/page.tsx", "components/MarketLedger.tsx"]) {
+  for (const file of ["components/markets/LiveMarkets.tsx", "components/markets/read-failure.ts", "app/markets/page.tsx", "app/page.tsx"]) {
     const source = read(file);
     for (const m of source.matchAll(/^\s*import\s+(?!type\b)[^;]*?from\s*["']([^"']+)["']/gms)) {
       assert.doesNotMatch(m[1]!, /lib\/api\/|@blink\/schemas|["']zod["']/, `${file}: ${m[0]}`);
     }
   }
+});
+
+test("the home page shows the newest testnet markets through the same list, and links to all of them", () => {
+  const home = read("app/page.tsx");
+  assert.match(home, /<LiveMarkets newest=\{3\} \/>/);
+  assert.match(home, /Testnet markets/);
+  assert.match(home, /<Link href="\/markets">All testnet markets →<\/Link>/);
 });
 
 test("the live section draws no link from data the API returned but the internal live market link", () => {
@@ -304,12 +277,9 @@ test("the live section draws no link from data the API returned but the internal
   for (const match of source.matchAll(/\bhref=\{?([^\s>]+)/g)) assert.match(match[1]!, /^\{?row\.href\}?$|^"\/markets\/?"\}?$/, match[0]);
 });
 
-test("the markets page keeps its notice and no longer claims the whole page is static", () => {
+test("the markets page is the testnet markets list", () => {
   const page = read("app/markets/page.tsx");
-  assert.doesNotMatch(page, /these pages use static samples/);
-  assert.match(page, /<LiveMarkets/);
-  assert.match(page, /Sample markets/);
-  assert.match(page, /Sample data · REPLAY only · Companies are fictional/);
-  assert.match(read("components/markets/LiveMarkets.tsx"), /Testnet markets/);
+  assert.match(page, /<LiveMarkets \/>/);
+  assert.match(page, /Testnet markets/);
   assert.match(read("components/markets/LiveMarkets.tsx"), /No testnet markets yet\./);
 });
