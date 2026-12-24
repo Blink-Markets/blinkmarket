@@ -22,7 +22,7 @@ The gaps below are not built:
 
   | Stage | Scope | Done when |
   | --- | --- | --- |
-  | 1. Unit of account ([plan](superpowers/plans/2026-12-17-next-generation-stage-1-unit-of-account.md), [progress](NEXT_GENERATION_PROGRESS.md): implemented; #112 merged, #113, #114, #115, #121 and #124 in review) | The mock vault over USDC, 18-decimal amounts, the price, fee and credit formulas, the new parameters | One outcome share at 43% costs exactly 0.43 vault shares, plus the fee |
+  | 1. Unit of account ([plan](superpowers/plans/2026-12-17-next-generation-stage-1-unit-of-account.md), [progress](NEXT_GENERATION_PROGRESS.md): implemented; #112, #113, #114 and #115 merged, #121 and #124 in review) | The mock vault over USDC, 18-decimal amounts, the price, fee and credit formulas, the new parameters | One outcome share at 43% costs exactly 0.43 vault shares, plus the fee |
   | 2. Stake and bound ([plan](superpowers/plans/2026-12-20-next-generation-stage-2-stake-and-bound.md)) | The juror stake in vault shares, the bound in shares, the house tokens and the governor removed | The bound is the same at any share price, and stake can never be paid out as a reward |
   | 2b. Early exit and one trader role ([plan](superpowers/plans/2026-12-22-next-generation-stage-2b-early-exit.md)) | Selling to a maker before the close, automatic merging, TRADER in place of TAKER and FORECASTER (issue #150; spec O-50 to O-58) | A trader sells before the close and has the whole price at once, and the escrow covers YES, NO and INVALID after any order of trades |
   | 3. Settlement | Fees paid by the finalize call, the INVALID shares, slashed stake that nobody can claim | The fee pool is 0 after finalization, and no slashed stake is stuck |
