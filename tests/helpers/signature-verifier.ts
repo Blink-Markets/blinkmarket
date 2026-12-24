@@ -10,7 +10,7 @@ import type { Address } from "../../packages/schemas/src/index.ts";
  * (`contractWallets[wallet] = owner`) accepts its owner's signature, like the ERC-1271 mock. Recovery
  * is allowed here because this is a test fake; platform code goes through SignatureVerifier.
  * Only a signature that does not recover reads as invalid: data that cannot be hashed throws, and
- * so does a signature that is not a string.
+ * so does a missing signature.
  */
 export function fakeSignatureVerifier(
   opts: { contractWallets?: Record<Address, Address> } = {},

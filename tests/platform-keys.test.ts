@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parse } from "yaml";
@@ -180,9 +180,12 @@ function platformSources(base: string): string[] {
   // scripts/ and tests/ are exempt: the deploy tool and the harness actors use Anvil's public keys.
   const roots = [
     "apps",
-    ...readdirSync(join(base, "packages"))
-      .filter((name) => existsSync(join(base, "packages", name, "package.json")))
-      .map((name) => join("packages", name, "src")),
+    ...readdirSync(join(base, "packages"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .filter(({ name }) =>
+        readdirSync(join(base, "packages", name)).some((item) => item === "src" || item === "package.json"),
+      )
+      .map(({ name }) => join("packages", name, "src")),
   ];
   return roots.flatMap((root) => {
     const files = sources(join(base, root));
@@ -209,6 +212,11 @@ test("the scan for key imports fails on a source root it cannot read or that hol
     assert.deepEqual(
       platformSources(base).map((file) => relative(base, file)),
       [join("apps", "api", "src", "main.ts"), join("packages", "one", "src", "index.ts")],
+    );
+    put("packages/bare/src/index.ts", "export {};");
+    assert.ok(
+      platformSources(base).includes(join(base, "packages", "bare", "src", "index.ts")),
+      "a source folder without a package.json is scanned",
     );
     put("packages/two/package.json", "{}");
     assert.throws(() => platformSources(base), { code: "ENOENT" }, "a package without src");
