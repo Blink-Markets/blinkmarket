@@ -8,26 +8,36 @@ for (const route of ["/", "/how-it-works"]) {
     if (route === "/") await stubApi(page, { "/v1/markets": { body: marketsPageBody([]) } });
     await page.goto(`.${route}`);
     const supportsViewTimeline = await page.evaluate(() => CSS.supports("animation-timeline: view()"));
+    // Without view timelines a script does the reveal: it must be running before the page scrolls,
+    // or everything still reads as visible only because nothing has been hidden yet.
+    if (!supportsViewTimeline) await expect(page.locator("html")).toHaveClass(/(^|\s)reveal-fallback(\s|$)/);
     await scrollThrough(page);
-    await page.waitForTimeout(1500);
-    const state = await page.evaluate(() => ({
-      fallback: document.documentElement.classList.contains("reveal-fallback"),
-      total: document.querySelectorAll("[data-reveal]").length,
-      hidden: Array.from(document.querySelectorAll("[data-reveal]"))
-        // Elements that are not rendered at all (display: none — e.g. the
-        // intentionally collapsed advantages on mobile) never intersect, so
-        // the fallback reveal never marks them visible; they are out of
-        // scope for this check, which covers displayed reveal content.
-        .filter((el) => getComputedStyle(el).display !== "none")
-        .filter((el) => Number(getComputedStyle(el).opacity) < 0.99)
-        .map((el) => `${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""}`),
-    }));
+    const read = () =>
+      page.evaluate(() => {
+        const fallback = document.documentElement.classList.contains("reveal-fallback");
+        return {
+          fallback,
+          total: document.querySelectorAll("[data-reveal]").length,
+          hidden: Array.from(document.querySelectorAll("[data-reveal]"))
+            // Elements that are not rendered at all (display: none — e.g. the
+            // intentionally collapsed advantages on mobile) never intersect, so
+            // the fallback reveal never marks them visible; they are out of
+            // scope for this check, which covers displayed reveal content.
+            .filter((el) => getComputedStyle(el).display !== "none")
+            // With the script, an element it has not marked is not revealed, even while its
+            // opacity is still on the way down to the hidden state.
+            .filter((el) => Number(getComputedStyle(el).opacity) < 0.99 || (fallback && !el.hasAttribute("data-visible")))
+            .map((el) => `${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""}`),
+        };
+      });
+    // The reveals are transitions and scroll-driven animations: wait until they have finished.
+    await expect.poll(async () => (await read()).hidden).toEqual([]);
+    const state = await read();
     info.annotations.push({
       type: "reveal-fallback",
       description: `${route}: fallback=${state.fallback} view-timeline-supported=${supportsViewTimeline} data-reveal=${state.total}`,
     });
     console.log(`[reveal] ${info.project.name} ${route}: reveal-fallback=${state.fallback} animation-timeline:view()=${supportsViewTimeline} elements=${state.total}`);
     expect(state.total).toBeGreaterThan(0);
-    expect(state.hidden).toEqual([]);
   });
 }

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { keccak256 } from "viem";
 import {
   FreshnessBatchQuery,
@@ -765,6 +764,13 @@ function gated<S extends { latestClosedWindows: (marketId: string, limit: number
   let open = false;
   const waiting: (() => void)[] = [];
   const entered: string[] = [];
+  const arrivals: { count: number; arrive: () => void }[] = [];
+  /** Resolves once `count` reads have reached the gate, held there or let through. */
+  const reached = (count: number) =>
+    new Promise<void>((arrive) => {
+      if (entered.length >= count) arrive();
+      else arrivals.push({ count, arrive });
+    });
   const release = () => {
     open = true;
     for (const resume of waiting.splice(0)) resume();
@@ -775,18 +781,24 @@ function gated<S extends { latestClosedWindows: (marketId: string, limit: number
       if (name !== "latestClosedWindows") return value;
       return async (marketId: string, limit: number) => {
         entered.push(marketId);
+        for (const waiter of arrivals) if (entered.length >= waiter.count) waiter.arrive();
         if (!open) await new Promise<void>((resume) => waiting.push(resume));
         return (value as S["latestClosedWindows"]).call(target, marketId, limit);
       };
     },
   });
-  return { store: proxy, entered, release };
+  return { store: proxy, entered, reached, release };
 }
-const settle = () => sleep(25);
+/**
+ * One turn of the event loop, after every pending promise job. Enough for a request that only
+ * waits on the fake index to have taken a cold slot, queued for one or been refused.
+ */
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 test("at most 2 cold computations run at once; a third waits and runs when one finishes", async () => {
   await withFixture({ markets: [1, 2, 3] }, async (fx) => {
-    const gate = gated(fx.store);
+    const counted = countingStore(fx.store);
+    const gate = gated(counted.store);
     const reader = createFreshnessReader({
       store: gate.store,
       reader: fx.reader,
@@ -794,8 +806,11 @@ test("at most 2 cold computations run at once; a third waits and runs when one f
       deployment: { markets: MARKETS },
     });
     const reads = [1, 2, 3].map((id) => reader.single(String(id), 30));
-    await settle();
-    assert.deepEqual(gate.entered, ["1", "2"], "the third computation waits");
+    await gate.reached(2);
+    // A computation reads the database clock as soon as it has a slot, long before the gate: a
+    // third one that did not wait is already counted here.
+    assert.equal(counted.calls.now, 2, "the third computation waits");
+    assert.deepEqual(gate.entered, ["1", "2"]);
     gate.release();
     const results = await Promise.all(reads);
     assert.deepEqual(gate.entered, ["1", "2", "3"]);
@@ -803,7 +818,7 @@ test("at most 2 cold computations run at once; a third waits and runs when one f
   });
 });
 
-test("a request that finds the bounded queue full or waits too long is 503 CONTENT_UNAVAILABLE with Retry-After 1 and caches nothing", async () => {
+test("a request that finds the bounded queue full or waits too long is 503 CONTENT_UNAVAILABLE with Retry-After 1 and caches nothing", async (context) => {
   await withFixture({ markets: [1, 2, 3] }, async (fx) => {
     const gate = gated(fx.store);
     const reader = createFreshnessReader(
@@ -816,28 +831,38 @@ test("a request that finds the bounded queue full or waits too long is 503 CONTE
       { limits: { coldConcurrency: 1, coldQueue: 1, coldWaitMs: 60 } },
     );
     const first = reader.single("1", 30);
-    await settle();
+    await gate.reached(1);
+    // From here the wait limit runs on a mocked timer: only tick() moves it. The first computation
+    // is held at the gate, and the two requests below never reach the database.
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    // Starts a request; the result reads its failure, null while it has none.
+    const failureOf = (marketId: string) => {
+      let failure: unknown = null;
+      void reader.single(marketId, 30).catch((error: unknown) => (failure = error));
+      return () => failure;
+    };
     // One waits in the queue; the next finds it full and is refused at once.
-    const waiting = reader.single("2", 30);
-    const waited = waiting.then(
-      () => null,
-      (error: unknown) => error,
-    );
-    await settle();
-    const full = await reader.single("3", 30).then(
-      () => null,
-      (error: unknown) => error,
-    );
-    assert.ok(full instanceof IdentityError);
+    const waiting = failureOf("2");
+    await turn();
+    const refused = failureOf("3");
+    await turn();
+    const full = refused();
+    assert.ok(full instanceof IdentityError, "refused with no time passing");
     assert.equal(full.status, 503);
     assert.equal(full.code, "CONTENT_UNAVAILABLE");
     assert.equal(full.retryable, true);
     assert.equal(full.retryAfterSeconds, 1);
-    // The waiting one gives up after coldWaitMs.
-    const timedOut = await waited;
+    // The waiting one gives up after coldWaitMs, and not before.
+    context.mock.timers.tick(59);
+    await turn();
+    assert.equal(waiting(), null);
+    context.mock.timers.tick(1);
+    await turn();
+    const timedOut = waiting();
     assert.ok(timedOut instanceof IdentityError);
     assert.equal(timedOut.status, 503);
     assert.equal(timedOut.retryAfterSeconds, 1);
+    context.mock.timers.reset();
     gate.release();
     await first;
     // Only the finished computation is cached; the refused ones left nothing behind.
@@ -850,27 +875,23 @@ test("a request that finds the bounded queue full or waits too long is 503 CONTE
 });
 
 test("the route answers 503 with Retry-After 1 and no-store when the cold queue is full", async () => {
-  let release: () => void = () => undefined;
+  let gate!: ReturnType<typeof gated<ForecastFixture["store"]>>;
   await withFixture(
     {
       markets: [1, 2],
       freshness: { limits: { coldConcurrency: 1, coldQueue: 0 } },
-      wrapStore: (s) => {
-        const gate = gated(s);
-        release = gate.release;
-        return gate.store;
-      },
+      wrapStore: (s) => (gate = gated(s)).store,
     },
     async (fx) => {
       const first = fx.get(ROUTE(1));
-      await settle();
+      await gate.reached(1);
       const refused = await fx.get(ROUTE(2));
       assert.equal(refused.statusCode, 503);
       assert.equal(refused.json().code, "CONTENT_UNAVAILABLE");
       assert.equal(refused.json().retryable, true);
       assert.equal(refused.headers["retry-after"], "1");
       assert.equal(refused.headers["cache-control"], "no-store");
-      release();
+      gate.release();
       assert.equal((await first).statusCode, 200);
       // A warm read does not wait, whatever the queue says.
       assert.equal((await fx.get(ROUTE(1))).statusCode, 200);
@@ -1831,28 +1852,24 @@ test("a batch call counts the notes read by a failed wave: the failed market is 
 });
 
 test("the batch and the single route share the global limit of 2 cold computations, and a warm batch never waits", async () => {
-  let release: () => void = () => undefined;
+  let gate!: ReturnType<typeof gated<ForecastFixture["store"]>>;
   await withFixture(
     {
       markets: [1, 2],
       freshness: { limits: { coldConcurrency: 1, coldQueue: 0 } },
-      wrapStore: (s) => {
-        const gate = gated(s);
-        release = gate.release;
-        return gate.store;
-      },
+      wrapStore: (s) => (gate = gated(s)).store,
     },
     async (fx) => {
       // The single route holds the only slot, so a cold batch call is refused at once, as a whole.
       const first = fx.get(ROUTE(1));
-      await settle();
+      await gate.reached(1);
       const refused = await fx.get(BATCH([2]));
       assert.equal(refused.statusCode, 503);
       assert.equal(refused.json().code, "CONTENT_UNAVAILABLE");
       assert.equal(refused.json().retryable, true);
       assert.equal(refused.headers["retry-after"], "1");
       assert.equal(refused.headers["cache-control"], "no-store");
-      release();
+      gate.release();
       assert.equal((await first).statusCode, 200);
       // Nothing was cached for the refused call.
       assert.equal((await fx.get(BATCH([2]))).statusCode, 200);
@@ -1863,19 +1880,15 @@ test("the batch and the single route share the global limit of 2 cold computatio
     {
       markets: [1, 2],
       freshness: { limits: { coldConcurrency: 1, coldQueue: 0 } },
-      wrapStore: (s) => {
-        const gate = gated(s);
-        release = gate.release;
-        return gate.store;
-      },
+      wrapStore: (s) => (gate = gated(s)).store,
     },
     async (fx) => {
       const first = fx.get(BATCH([1]));
-      await settle();
+      await gate.reached(1);
       const refused = await fx.get(ROUTE(2));
       assert.equal(refused.statusCode, 503);
       assert.equal(refused.json().retryable, true);
-      release();
+      gate.release();
       assert.equal((await first).statusCode, 200);
     },
   );

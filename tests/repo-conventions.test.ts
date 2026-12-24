@@ -1022,7 +1022,6 @@ const allowedWaits: readonly Allowed<WaitKind>[] = [
   ["tests/browser/home.spec.ts", "fixed-wait", 1, nothingHappens],
   ["tests/browser/live-market.spec.ts", "fixed-wait", 1, nothingHappens + " (a stale answer must not replace the page)"],
   ["tests/browser/playwright.config.ts", "retries-setting", 1, "one retry in CI, reported as flaky (docs/VERIFICATION.md, not enforced yet)"],
-  ["tests/browser/reveal.spec.ts", "fixed-wait", 1, "debt: waits for reveal transitions before reading opacity; could poll the opacities"],
   ["tests/browser/spine.spec.ts", "fixed-wait", 1, "paces scrolling so that a scroll-driven animation sees each position"],
   ["tests/cdp/cdp-wallet.test.ts", "retry-loop", 1, apiBackoff],
   ["tests/cdp/fixtures/leak.mjs", "fixed-wait", 1, "a fixture that must stay alive until its unhandled rejection kills it"],
@@ -1030,9 +1029,7 @@ const allowedWaits: readonly Allowed<WaitKind>[] = [
   ["tests/helpers/rpc-fault-proxy.ts", "fixed-wait", 1, "injects the fault under test: an answer that arrives late"],
   ["tests/indexer-config.test.ts", "fixed-wait", 1, "past the request timeout, the signal must still not be aborted"],
   ["tests/llm-agent-tools.test.ts", "fixed-wait", 1, "a fake receipt that takes time, so that parallel writes can overlap"],
-  ["tests/market-freshness.test.ts", "fixed-wait", 6, "debt: lets gated computations start before reading which did; could wait on the gate"],
   ["tests/postgres/chain-indexer.test.ts", "retry-loop", 1, "DROP DATABASE waits out backends that are still exiting, that error only"],
-  ["tests/postgres/rfq-relay.test.ts", "fixed-wait", 1, "debt: assumes the insert is blocked after 500 ms; could poll pg_stat_activity"],
   ["tests/worker-runtime.test.ts", "fixed-wait", 3, nothingHappens + "; a handler slow enough for a heartbeat"],
 ];
 
