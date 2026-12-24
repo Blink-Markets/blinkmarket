@@ -1,4 +1,4 @@
-import { recoverMessageAddress, recoverTypedDataAddress } from "viem";
+import { hashMessage, hashTypedData, recoverAddress, type Hex } from "viem";
 import {
   SignatureCheckUnavailable,
   type SignatureVerifier,
@@ -9,6 +9,7 @@ import type { Address } from "../../packages/schemas/src/index.ts";
  * Local stand-in for viemSignatureVerifier. An EOA is checked by recovery; a listed contract wallet
  * (`contractWallets[wallet] = owner`) accepts its owner's signature, like the ERC-1271 mock. Recovery
  * is allowed here because this is a test fake; platform code goes through SignatureVerifier.
+ * Only a failed recovery reads as an invalid signature: data that cannot be hashed throws.
  */
 export function fakeSignatureVerifier(
   opts: { contractWallets?: Record<Address, Address> } = {},
@@ -21,13 +22,16 @@ export function fakeSignatureVerifier(
     ]),
   );
   const blockNumber = 1n;
-  const check = async (address: Address, recover: () => Promise<string>) => {
+  const check = async (address: Address, signature: Hex, digest: () => Hex) => {
     if (unavailable) throw new SignatureCheckUnavailable();
     const expected =
       wallets.get(address.toLowerCase()) ?? address.toLowerCase();
+    const hash = digest();
     try {
       return {
-        valid: (await recover()).toLowerCase() === expected,
+        valid:
+          (await recoverAddress({ hash, signature })).toLowerCase() ===
+          expected,
         blockNumber,
       };
     } catch {
@@ -39,13 +43,10 @@ export function fakeSignatureVerifier(
       unavailable = on;
     },
     verifyMessage: ({ address, message, signature }) =>
-      check(address, () => recoverMessageAddress({ message, signature })),
+      check(address, signature, () => hashMessage(message)),
     verifyTypedData: ({ address, typedData, signature }) =>
-      check(address, () =>
-        recoverTypedDataAddress({
-          ...(typedData as Parameters<typeof recoverTypedDataAddress>[0]),
-          signature,
-        }),
+      check(address, signature, () =>
+        hashTypedData(typedData as Parameters<typeof hashTypedData>[0]),
       ),
   };
 }

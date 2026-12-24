@@ -158,6 +158,32 @@ test("fakeSignatureVerifier recovers EOAs, honours listed wallets and can go una
   );
 });
 
+test("fakeSignatureVerifier reads only a bad signature as invalid, and throws on data it cannot hash", async () => {
+  const owner = privateKeyToAccount(
+    "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+  );
+  const verifier = fakeSignatureVerifier();
+  const typedData = {
+    domain: { name: "Test", chainId: 1 },
+    types: { Note: [{ name: "to", type: "address" }] },
+    primaryType: "Note",
+    message: { to: alice },
+  } as const;
+  const signature = await owner.signTypedData(typedData);
+  const check = (data: object, signed: `0x${string}` = signature) =>
+    verifier.verifyTypedData({
+      address: owner.address,
+      typedData: data as Parameters<typeof verifier.verifyTypedData>[0]["typedData"],
+      signature: signed,
+    });
+  assert.equal((await check(typedData)).valid, true);
+  for (const bad of ["0x", "0x1234", `0x${"00".repeat(65)}`, `0x${"ff".repeat(65)}`] as const)
+    assert.equal((await check(typedData, bad)).valid, false, bad);
+  await assert.rejects(check({ ...typedData, types: {} }), "a type that is missing");
+  await assert.rejects(check({ ...typedData, message: {} }), "a field that is missing");
+  await assert.rejects(check({ ...typedData, message: { to: "0x12" } }), "a value of the wrong type");
+});
+
 test("fakeProtocolReader passes the shared indexed-reader contract", async () => {
   const { assertReaderContract, readerContractState } =
     await import("./helpers/protocol-reader-contract.ts");
