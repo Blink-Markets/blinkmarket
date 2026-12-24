@@ -55,7 +55,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 3. The contracts take their unit from the collateral
 
-**Status.** In review in #114.
+**Status.** Merged in #114 (`fdc91b6`).
 
 **Scope.**
 - `BlinkMarkets.UNIT` is `10 ** decimals()` of the collateral, refused below 4 and above 18 decimals (`InvalidCollateral`). A taker pays `quantity × priceBps × (UNIT / 10_000)`. `creditUnitMicros` is now `creditUnit`, and `BlinkResolution` has no `UNIT`. `BlinkJurors` needed no change.
@@ -98,7 +98,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 4. The unit per deployment, off chain
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Merged in #115 (`b8871b3`).
 
 **Scope.**
 - `collateralOf(deployment)` in `@blink/schemas` (re-exported by `@blink/client`) reads the manifest's new optional `collateral` (`vault`, `asset`, `decimals`, which must be 18, and `rateWad`). Without it a deployment counts in 6-decimal bUSD at `shared.busd`. A vault's asset may not be the vault or a generation contract.
@@ -118,7 +118,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 5. The local stack runs on vault shares
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Implemented, in pull request #121.
 
 **Scope.**
 - **Deployer.** After the four shared contracts: claim bUSD from the faucet, approve the vault's predicted address, create `MockYieldVault` (4% a year, seed 1 bUSD, reserve 100 bUSD). The generation follows at nonce 7. Plan rows are `create` or `call`. The manifest records `collateral`.
@@ -144,7 +144,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 6. The testnet amounts
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Implemented, in pull request #124.
 
 **Scope.**
 - The presets: `maxMarketPairs` 500, `maxTakerShares` 25, `maxFillShares` 5, `creatorExposureMultiple` 5.
@@ -169,7 +169,7 @@ Verification of the update: `check-changed` against the branch of Task 5 passed 
 
 ### Stage 1 as a whole
 
-All six tasks are implemented and reviewed, in stacked draft pull requests: #112, #113, #114, #115, #121 and #124. The stage's criterion is tested in Foundry and on Anvil: one outcome share at 43% costs exactly 0.43 vault shares, plus the fee of 0.0043. The stage is not complete until the stack has taken `main`, passed its checks again and been merged.
+All six tasks are implemented and reviewed, each in its own pull request of one stack: #112, #113, #114, #115, #121 and #124. The stage's criterion is tested in Foundry and on Anvil: one outcome share at 43% costs exactly 0.43 vault shares, plus the fee of 0.0043. The stage is complete once every pull request of the stack has taken `main`, passed its checks again and been merged.
 
 ## Stage 2. Stake and bound
 
@@ -177,7 +177,7 @@ Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/
 
 ### Task 1. The contract tests stop leaning on the platform token
 
-**Status.** Implemented, in a draft pull request (#132).
+**Status.** Implemented, in pull request #132.
 
 **Scope.** Tests only. The suites read the time from a `Clock` helper (326 calls), name the token a juror stakes `stakeToken`, and fund actors with `fundStake` and `fundCollateral`.
 
@@ -187,3 +187,7 @@ Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/
 - `Registry.t.sol` still compares `w.token` with the platform token.
 - `_fundIdentity` in `ProtocolAdversarial.t.sol` calls `claimAs`. In that suite the collateral is the hostile token, so the stake must be funded on its own.
 - `Lifecycle.t.sol` creates a governor and delegates platform tokens that it gets from `claimAs`.
+
+**Update to the branch of stage 1, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-testnet-amounts` at `cabdc6d`, which has `main` up to #115. The one textual conflict was in `MockYieldVault.t.sol`: it keeps the new `DecimalsToken` and reads the time from the shared `Clock`. Tests that came from `main` were converted too: two reward-event tests in `Jurors.t.sol` read the time from `Clock`, and the security-bound test in `VaultCollateral.t.sol` funds its donors with `fundStake` and moves their stake as `stakeToken`. Outside the test base, only `Faucet.t.sol` still calls the faucet or reads the token's clock.
+
+Verification of the update: all 441 contract tests passed (the branch of Task 6 declares the same number), and both invariant seeds pass, with the repository's pinned solc-js as the compiler Forge uses. `check-changed` against the branch of Task 6 passed (1,527 tests). `pnpm test:anvil` was not run for this update; CI runs it.
