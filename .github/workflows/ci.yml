@@ -4,7 +4,8 @@ name: Blink checks
 # paths-ignore never reports. So pull requests always start this workflow, the first job
 # (changes) decides what the pull request's paths need, every other job skips what they do not,
 # and the last job (ci-ok) always runs and is the one check to require: it passes when every job
-# it needs passed or was skipped, and fails when any failed or was cancelled. The conventions job
+# it needs passed or was skipped, and fails when any failed or was cancelled (in a full run,
+# unit-tests must have passed, not been skipped). The conventions job
 # is the exception to the skipping: it lints the documentation itself, so it runs on every pull
 # request.
 # The decision is scripts/ci-plan.mjs on the table of scripts/verify-plan-areas.mjs, which
@@ -165,8 +166,8 @@ jobs:
     if: needs.changes.outputs.check-mode != 'selected'
     runs-on: ubuntu-latest
     # `pnpm test` in parts, each on a runner of its own. The parts are node's --test-shard: every
-    # n-th file of the sorted list, so a new test file is in one part without an edit here. A third
-    # part would not shorten the run much, as the longest files would still be in one part.
+    # n-th file of the sorted list, so a new test file is in one part without an edit here. Three
+    # parts were no shorter when measured: by index, most of the long files fell into one of them.
     # tests/ci-workflow.test.ts holds the parts to the whole suite. The slowest part is expected to
     # take up to about 12 minutes.
     timeout-minutes: 25
