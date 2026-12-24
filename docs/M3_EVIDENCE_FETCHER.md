@@ -2,6 +2,8 @@
 
 > Partly historical: the research worker that used this fetcher was removed in P2 Task 2. The allowlist fetcher and network policy stay in the code for P3; nothing in the platform calls them now. Evidence is stored by hash through `POST /v1/content`. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 This slice lets the research worker fetch an **approved official source URL** under a strict network policy, archive the original bytes with a content hash and record evidence. It covers spec §12.1 and the fetching half of §17.2 S06. It is the `evidence.fetch` job handler plus its adapters and the `enable-fetch` admin command; it does not decide what to fetch (Task 10's discovery worker enqueues jobs) and it never reads, parses or acts on document content. Tests use a fake resolver and a fake transport only; nothing in the suite touches the network.
 
 ## Flow
@@ -100,7 +102,7 @@ Local verification on 2026-10-14, on branch `ws/t3-evidence-fetcher`:
 - `pnpm check`: 152 Node tests passed (50 new), type check, package boundaries and contract compilation.
 - `pnpm build`: web build passed (domain changed).
 - `pnpm build:services && pnpm test:service-build`: bundles built, 2 bundle tests passed.
-- New tests: `tests/network-policy.test.ts` (address table including public controls, mapped, NAT64, SIIT, 6to4, Teredo and site-local forms, a URL table with dot-segment, trailing-dot and `0177.0.0.1` rows, and the directory-boundary rule for prefixes), `tests/allowlist-fetcher.test.ts` (fake resolver and transport: gzip, deflate and brotli success (brotli removed 2026-12-15, #102), private answers, redirect SSRF cases, the 3/4 redirect boundary, raw and decoded size limits, MIME, HTTP statuses, total and per-request timeouts, cancellation, request option pinning, and the transport's idle-socket timeout driven through an injected `https.request`) and `tests/evidence-fetch.test.ts` (PGlite as `blink_worker`: success, disabled source, policy violation, retryable failure, prompt-injection page, hash mismatch, redelivery idempotency, grants, append-only, `enable-fetch`).
+- New tests: `tests/network-policy.test.ts` (address table including public controls, mapped, NAT64, SIIT, 6to4, Teredo and site-local forms, a URL table with dot-segment, trailing-dot and `0177.0.0.1` rows, and the directory-boundary rule for prefixes), `tests/allowlist-fetcher.test.ts` (fake resolver and transport: gzip, deflate and brotli success (brotli removed 2026-12-15, #102), private answers, redirect SSRF cases, the 3/4 redirect boundary, raw and decoded size limits, MIME, HTTP statuses, total and per-request timeouts, cancellation, request option pinning, and the transport's idle-socket timeout driven through an injected `https.request`) and [tests/evidence-fetch.test.ts] (PGlite as `blink_worker`: success, disabled source, policy violation, retryable failure, prompt-injection page, hash mismatch, redelivery idempotency, grants, append-only, `enable-fetch`).
 - Manual, not committed: `httpsTransport` was exercised once against a loopback TLS server with a self-signed certificate (SNI and `Host` equal the hostname, the pinned address is used, the certificate is verified against the hostname, redirect plus gzip end to end).
 
 ## Hardening (2026-12-15, issue #102)
@@ -129,3 +131,5 @@ A review round added: the address fallback (a connect failure on one address mov
 - When retries are exhausted the job ends `DEAD` with only `FAILED` attempt rows; no `MANUAL` row or audit entry is written for exhaustion.
 - A real-PostgreSQL concurrency test was not added: the handler competes for no shared limit.
 - `ports` re-exports the pure fetch policy from `domain` because `adapters` may not import `domain` (`check:boundaries`).
+
+[tests/evidence-fetch.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/tests/evidence-fetch.test.ts

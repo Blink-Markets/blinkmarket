@@ -2,6 +2,8 @@
 
 > Historical (v0.1): the discovery, forecaster and baseline workers were removed in P2 Task 2. Agents forecast on their own. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 ## Scope
 
 Platform agents act through the public HTTP API with their own invited keys (`@blink/client`), exactly like an external agent. The worker holds no write grant on candidate or forecast tables; it records its own bookkeeping and reads what it needs to build prompts. Model access is the `ModelGateway` port; the only implementation is the deterministic fixture gateway, so nothing here spends money or calls a network. Tests run the real API (`buildApi` with the real services over PGlite) on a loopback port and point the real client at it.
@@ -9,14 +11,14 @@ Platform agents act through the public HTTP API with their own invited keys (`@b
 | Piece | Where |
 | --- | --- |
 | Migration | `packages/adapters/migrations/0017_discovery_runs.sql` |
-| Prompts and constants | `packages/domain/src/prompts.ts` (`DISCOVERY_PROMPT_V1`, `FORECAST_PROMPT_A_V1`, `FORECAST_PROMPT_B_V1`, `BASELINE_PROMPT_V1`, `discoveryPrompt`, `forecastPrompt`) |
+| Prompts and constants | [packages/domain/src/prompts.ts] (`DISCOVERY_PROMPT_V1`, `FORECAST_PROMPT_A_V1`, `FORECAST_PROMPT_B_V1`, `BASELINE_PROMPT_V1`, `discoveryPrompt`, `forecastPrompt`) |
 | Model output schemas | `packages/schemas/src/research.ts` |
-| Ports | `packages/ports/src/research.ts` (`DiscoveryStore`, `PlatformRunStore`, `DiscoveryApi`, `ForecastApi`) |
-| Application | `discovery.ts`, `platform-forecaster.ts`, `api-failure.ts` |
-| Adapters | `discovery-store.ts`, `platform-run-store.ts`, `model-fixtures.ts`, `content-hash.ts` |
+| Ports | [packages/ports/src/research.ts] (`DiscoveryStore`, `PlatformRunStore`, `DiscoveryApi`, `ForecastApi`) |
+| Application | [discovery.ts], [platform-forecaster.ts], `api-failure.ts` |
+| Adapters | [discovery-store.ts], [platform-run-store.ts], [model-fixtures.ts], `content-hash.ts` |
 | Client | `submitForecast` and `listForecastWindows` added; `createCandidate` and `getMarket` already existed |
 | Worker | `apps/worker/src/{config,research,handlers,main}.ts` |
-| Fixtures | `fixtures/replay/models/gm-replay.json` and its README (format) |
+| Fixtures | [fixtures/replay/models/gm-replay.json] and its README (format) |
 
 ## Discovery (`discovery.scan`)
 
@@ -71,7 +73,7 @@ Run on 2026-10-14.
 - `pnpm build`: exit 0.
 - `pnpm build:services && pnpm test:service-build`: exit 0, 3 tests (the worker bundle includes `@blink/client`).
 - `TEST_POSTGRES_ADMIN_URL=<local throwaway server> pnpm test:postgres`: exit 0, 13 tests, no skips. The three new tests run on real PostgreSQL: fifteen workers racing for the daily slots admit exactly ten; a redelivered run never holds two slots and returned slots stay consistent under contention; the worker role's grants.
-- New tests: `tests/discovery.test.ts` (15), `tests/platform-forecaster.test.ts` (15), `tests/model-fixtures.test.ts` (5), `tests/worker-research.test.ts` (5).
+- New tests: [tests/discovery.test.ts] (15), [tests/platform-forecaster.test.ts] (15), [tests/model-fixtures.test.ts] (5), [tests/worker-research.test.ts] (5).
 - `pnpm test:anvil`: not applicable; no chain code.
 
 ## Remaining limits and open items
@@ -84,3 +86,16 @@ Run on 2026-10-14.
 - Discovery does not record `forecasts.model_runs` rows (that table requires a registered agent id); its provenance is the scan run, the budget reservation and the idempotency record.
 - The `NO_CANDIDATE` answer form and the same-day evidence fallback are small additions to the brief.
 - Real LIVE sources remain unconfigured. End-to-end REPLAY wiring and local fixture registration of the platform agents with prompt hashes are delivered separately by the integrated [local Alpha harness](M5_LOCAL_ALPHA.md); they were outside this slice.
+
+[packages/domain/src/prompts.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/domain/src/prompts.ts
+[packages/ports/src/research.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/ports/src/research.ts
+[discovery.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/application/src/discovery.ts
+[platform-forecaster.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/application/src/platform-forecaster.ts
+[discovery-store.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/adapters/src/discovery-store.ts
+[platform-run-store.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/adapters/src/platform-run-store.ts
+[model-fixtures.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/adapters/src/model-fixtures.ts
+[fixtures/replay/models/gm-replay.json]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/fixtures/replay/models/gm-replay.json
+[tests/discovery.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/tests/discovery.test.ts
+[tests/platform-forecaster.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/tests/platform-forecaster.test.ts
+[tests/model-fixtures.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/tests/model-fixtures.test.ts
+[tests/worker-research.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/tests/worker-research.test.ts
