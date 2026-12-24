@@ -9,6 +9,7 @@ import type {
   ChainLogReader,
   ProtocolProjection,
 } from "../../packages/ports/src/index.js";
+import { UNIT_6 } from "./units.ts";
 
 export const MARKET_ADDRESS = "0x" + "aa".repeat(20);
 export const MAKER = "0x" + "a1".repeat(20);
@@ -235,7 +236,7 @@ export class FakeChain {
           (b) => b.hash === blockHash,
         );
         if (!block) throw new Error("UNKNOWN_BLOCK");
-        const truth = foldProtocolEvents(self.allEvents(block.number), presets.alpha);
+        const truth = foldProtocolEvents(self.allEvents(block.number), presets.alpha, UNIT_6);
         if (options.agrees) return options.agrees(truth, projection);
         return Object.values(projectionChanges(truth, projection)).every(
           (keys) => keys.length === 0,

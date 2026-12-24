@@ -50,16 +50,23 @@ async function handleTransaction(deps: TransactionDeps, req: ServiceRequest) {
 }
 // --- end of the tracked-transaction group ---
 
-// INVALID refunds what the position cost; a p2-alpha-1 position carries no cost and gets half a unit a share.
-const payout = (m: ProtocolMarket, yes: bigint, no: bigint, cost?: string) =>
+// BlinkMarkets.redeem: a winning share pays one unit of the deployment's collateral. INVALID refunds what the
+// position cost; a p2-alpha-1 position carries no cost and gets half a unit a share.
+const payout = (
+  m: ProtocolMarket,
+  yes: bigint,
+  no: bigint,
+  unit: bigint,
+  cost?: string,
+) =>
   m.state !== "FINAL"
     ? null
     : (m.finalOutcome === "YES"
-        ? yes * 1_000_000n
+        ? yes * unit
         : m.finalOutcome === "NO"
-          ? no * 1_000_000n
+          ? no * unit
           : cost === undefined
-            ? (yes + no) * 500_000n
+            ? (yes + no) * (unit / 2n)
             : BigInt(cost)
       ).toString();
 
@@ -69,6 +76,11 @@ export function createMarketReadService(
     content: Pick<ContentStore, "get">;
     /** The registered manifest of the one deployment this API serves. */
     deployment: () => Promise<ProtocolDeployment | null>;
+    /**
+     * The base units of one whole collateral token of that deployment (`collateralOf(...).unit`),
+     * given once at startup. Positions use it and never read the deployment per request.
+     */
+    unit: bigint;
     /** Unix seconds; credit is decayed to this. */
     now?: () => number;
   },
@@ -211,6 +223,7 @@ export function createMarketReadService(
                   market,
                   BigInt(p.yesShares),
                   BigInt(p.noShares),
+                  deps.unit,
                   p.costMicros,
                 ),
               };

@@ -1,4 +1,4 @@
-import { createBlinkClient } from "@blink/client";
+import { collateralOf, createBlinkClient } from "@blink/client";
 import {
   createPublicClient,
   createWalletClient,
@@ -43,8 +43,22 @@ export type RoleName = (typeof ROLE_NAMES)[number];
 
 /** The longest the forecaster goes without an analysis when no source changed: 14 days. */
 export const DEFAULT_HEARTBEAT_HOURS = 336;
-/** The least the juror claims while the reward stream runs: 1 bUSD, in micro-bUSD. */
-export const DEFAULT_JUROR_MIN_CLAIM_MICROS = 1_000_000n;
+/** BLINK_JUROR_MIN_CLAIM_BUSD: whole units, at most six fraction digits, above zero. */
+const MIN_CLAIM_PATTERN = /^(\d{1,18})(?:\.(\d{1,6}))?$/;
+const MIN_CLAIM_SCALE = 1_000_000n;
+
+/**
+ * The juror's smallest claim in base units of the deployment's collateral: `whole` units (the text of
+ * BLINK_JUROR_MIN_CLAIM_BUSD), or one whole unit when it is unset. `unit` is `collateralOf(deployment).unit`.
+ * A fraction the unit cannot show rounds up, so a set minimum never becomes zero.
+ */
+export function jurorMinClaimOf(whole: string | undefined, unit: bigint): bigint {
+  if (whole === undefined) return unit;
+  const match = MIN_CLAIM_PATTERN.exec(whole);
+  if (!match) throw new Error("INVALID_ENV:BLINK_JUROR_MIN_CLAIM_BUSD");
+  const scaled = BigInt(match[1]! + (match[2] ?? "").padEnd(6, "0"));
+  return (scaled * unit + MIN_CLAIM_SCALE - 1n) / MIN_CLAIM_SCALE;
+}
 /** The shortest BLINK_AGENT_TICK_MS accepted. */
 export const MIN_TICK_MS = 500;
 /** The longest BLINK_AGENT_TICK_MS accepted: one hour. Node's setTimeout fires after 1 ms above 2147483647. */
@@ -87,10 +101,11 @@ export type AgentEnv = {
    */
   sourceFetcher?: SourceFetcherName;
   /**
-   * BLINK_JUROR_MIN_CLAIM_BUSD in micro-bUSD: the juror claims its streamed rewards once they reach
-   * this (or once the stream has ended). Set by `loadAgentEnv` only when the variable is; `createContext` then uses `DEFAULT_JUROR_MIN_CLAIM_MICROS`.
+   * BLINK_JUROR_MIN_CLAIM_BUSD in whole units, as written: the juror claims its streamed rewards once
+   * they reach this (or once the stream has ended). Set by `loadAgentEnv` only when the variable is;
+   * `createContext` scales it to the deployment's unit, or takes one whole unit when it is absent.
    */
-  jurorMinClaimMicros?: bigint;
+  jurorMinClaimBusd?: string;
   /**
    * BLINK_LOG_BLOCK_RANGE: the most blocks one event read asks the node for, a plain integer from 1
    * to 100000. Set by `loadAgentEnv` only when the variable is; `createContext` then uses
@@ -139,8 +154,8 @@ export type AgentContext = {
   fetcher: SourceFetcher;
   /** The forecaster's staleness limit, in seconds (see `AgentEnv.heartbeatSeconds`). */
   heartbeatSeconds: number;
-  /** The juror's claim threshold, in micro-bUSD (see `AgentEnv.jurorMinClaimMicros`); `DEFAULT_JUROR_MIN_CLAIM_MICROS` when absent. */
-  jurorMinClaimMicros?: bigint;
+  /** The juror's claim threshold, in base units of the deployment's collateral (see `AgentEnv.jurorMinClaimBusd`). */
+  jurorMinClaim: bigint;
   /** The most blocks one event read asks for (see `AgentEnv.logBlockRange`); `DEFAULT_LOG_BLOCK_RANGE` when absent. */
   logBlockRange?: number;
   /** The most chunks one role tick reads (see `AgentEnv.logChunksPerTick`); `DEFAULT_LOG_CHUNKS_PER_TICK` when absent. */
@@ -238,12 +253,12 @@ export async function loadAgentEnv(
   const logConfirmations = plainInteger(env, "BLINK_LOG_CONFIRMATIONS", 0, MAX_LOG_CONFIRMATIONS);
   const logFromBlock = plainInteger(env, "BLINK_LOG_FROM_BLOCK", 0, Number.MAX_SAFE_INTEGER);
   const minClaimRaw = env["BLINK_JUROR_MIN_CLAIM_BUSD"]?.trim();
-  let jurorMinClaimMicros: bigint | undefined;
+  let jurorMinClaimBusd: string | undefined;
   if (minClaimRaw) {
-    // Plain decimal digits only (bUSD has six decimals): no sign, exponent or hex, and above zero.
-    const match = /^(\d{1,18})(?:\.(\d{1,6}))?$/.exec(minClaimRaw);
-    jurorMinClaimMicros = match ? BigInt(match[1]! + (match[2] ?? "").padEnd(6, "0")) : 0n;
-    if (jurorMinClaimMicros <= 0n) throw new Error("INVALID_ENV:BLINK_JUROR_MIN_CLAIM_BUSD");
+    // Plain decimal digits only, at most six of them after the point: no sign, exponent or hex, and above zero.
+    // It stays in whole units here; `createContext` scales it once the deployment's unit is known.
+    if (jurorMinClaimOf(minClaimRaw, MIN_CLAIM_SCALE) <= 0n) throw new Error("INVALID_ENV:BLINK_JUROR_MIN_CLAIM_BUSD");
+    jurorMinClaimBusd = minClaimRaw;
   }
   const sourceFetcherRaw = env["BLINK_SOURCE_FETCHER"]?.trim();
   // Exactly `fixture` or `https`: any other spelling is refused, so a typo cannot silently pick the other one.
@@ -283,7 +298,7 @@ export async function loadAgentEnv(
     heartbeatSeconds: heartbeatHours * 3600,
     sourceFetcher,
     ...(tickMs === undefined ? {} : { tickMs }),
-    ...(jurorMinClaimMicros === undefined ? {} : { jurorMinClaimMicros }),
+    ...(jurorMinClaimBusd === undefined ? {} : { jurorMinClaimBusd }),
     ...(logBlockRange === undefined ? {} : { logBlockRange }),
     ...(logChunksPerTick === undefined ? {} : { logChunksPerTick }),
     ...(logConfirmations === undefined ? {} : { logConfirmations }),
@@ -312,7 +327,8 @@ export async function createContext(
     model: Model;
     fetcher: SourceFetcher;
     heartbeatSeconds?: number;
-    jurorMinClaimMicros?: bigint;
+    /** Base units of the deployment's collateral; overrides BLINK_JUROR_MIN_CLAIM_BUSD. */
+    jurorMinClaim?: bigint;
     logBlockRange?: number;
     logChunksPerTick?: number;
     logConfirmations?: number;
@@ -368,7 +384,7 @@ export async function createContext(
     model: options.model,
     fetcher: options.fetcher,
     heartbeatSeconds: options.heartbeatSeconds ?? env.heartbeatSeconds ?? DEFAULT_HEARTBEAT_HOURS * 3600,
-    jurorMinClaimMicros: options.jurorMinClaimMicros ?? env.jurorMinClaimMicros ?? DEFAULT_JUROR_MIN_CLAIM_MICROS,
+    jurorMinClaim: options.jurorMinClaim ?? jurorMinClaimOf(env.jurorMinClaimBusd, collateralOf(deployment).unit),
     logBlockRange: options.logBlockRange ?? env.logBlockRange ?? DEFAULT_LOG_BLOCK_RANGE,
     logChunksPerTick: options.logChunksPerTick ?? env.logChunksPerTick ?? DEFAULT_LOG_CHUNKS_PER_TICK,
     logConfirmations: options.logConfirmations ?? env.logConfirmations ?? DEFAULT_LOG_CONFIRMATIONS,

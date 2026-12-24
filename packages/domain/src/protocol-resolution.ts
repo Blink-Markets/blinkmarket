@@ -59,9 +59,8 @@ function openRound(p: ResolutionProjection, e: ProtocolEvent) {
     r: p.rounds.get(roundKey(d.disputeId, round)) ?? fail(e, "unknown round"),
   };
 }
-/** BlinkMarkets.CREDIT_FEE_MULTIPLE: payout that each micro of outside fees earns credit on. */
+/** BlinkMarkets.CREDIT_FEE_MULTIPLE: payout that each base unit of outside fees earns credit on. */
 const CREDIT_FEE_MULTIPLE = 200n;
-const UNIT = 1_000_000n;
 
 /**
  * Whether a FINAL market counts toward the phase-in, as BlinkMarkets.finalize decides it.
@@ -71,7 +70,11 @@ const UNIT = 1_000_000n;
  * 200, capped at maxPayout, must buy at least one credit point. A p2-alpha-1 manifest has no such field: its
  * contract counts every FINAL market.
  */
-function finalizedCount(p: ResolutionProjection, rules: FoldParams): number {
+function finalizedCount(
+  p: ResolutionProjection,
+  rules: FoldParams,
+  unit: bigint,
+): number {
   const final = [...p.markets.values()].filter((m) => m.state === "FINAL");
   if (rules.minTakerFee === undefined) return final.length;
   const outside = new Map<string, bigint>();
@@ -83,17 +86,17 @@ function finalizedCount(p: ResolutionProjection, rules: FoldParams): number {
     const proposer = p.proposals.get(f.marketId)?.proposer;
     const excluded = (a: string) => a === m.creator || a === proposer;
     // fillQuote charges the maker notional * feeBps * share / 1e8, rounded down, on top of the taker fee.
-    const makerFee = (BigInt(f.quantity) * UNIT * feeBps * share) / 100_000_000n;
+    const makerFee = (BigInt(f.quantity) * unit * feeBps * share) / 100_000_000n;
     const paid =
       (excluded(f.taker) ? 0n : BigInt(f.fee)) + (excluded(f.maker) ? 0n : makerFee);
     outside.set(f.marketId, (outside.get(f.marketId) ?? 0n) + paid);
   }
   // A manifest names the field creditUnit, or creditUnitMicros in p2-alpha-1: exactly one is present.
-  const unit = BigInt((rules.creditUnit ?? rules.creditUnitMicros)!);
+  const creditUnit = BigInt((rules.creditUnit ?? rules.creditUnitMicros)!);
   return final.filter((m) => {
-    const maxPayout = BigInt(m.maxPairs) * UNIT;
+    const maxPayout = BigInt(m.maxPairs) * unit;
     const fees = (outside.get(m.marketId) ?? 0n) * CREDIT_FEE_MULTIPLE;
-    return (fees < maxPayout ? fees : maxPayout) >= unit;
+    return (fees < maxPayout ? fees : maxPayout) >= creditUnit;
   }).length;
 }
 
@@ -102,12 +105,13 @@ function startRound(
   e: ProtocolEvent,
   d: ProtocolDispute,
   rules: FoldParams,
+  unit: bigint,
   snapshotAt = Number(e.blockTimestamp) - 1,
 ) {
   const at = Number(e.blockTimestamp),
     commitEnd = at + rules.commitSeconds,
     revealEnd = commitEnd + rules.revealSeconds,
-    finalized = finalizedCount(p, rules);
+    finalized = finalizedCount(p, rules, unit);
   p.rounds.set(roundKey(d.disputeId, d.currentRound), {
     disputeId: d.disputeId,
     round: d.currentRound,
@@ -135,6 +139,7 @@ export function applyResolutionEvent(
   p: ResolutionProjection,
   e: ProtocolEvent,
   rules: FoldParams,
+  unit: bigint,
 ): void {
   switch (e.name) {
     case "Proposed": {
@@ -175,7 +180,7 @@ export function applyResolutionEvent(
           : { claim: choiceOf(e, "claim", rules), appeals: [] }),
       };
       p.disputes.set(disputeId, d);
-      startRound(p, e, d, rules);
+      startRound(p, e, d, rules, unit);
       return;
     }
     case "VoteCommitted": {
@@ -231,7 +236,7 @@ export function applyResolutionEvent(
       old.settled = true;
       old.restarted = true;
       d.currentRound = next;
-      startRound(p, e, d, rules, num(e, "snapshotAt"));
+      startRound(p, e, d, rules, unit, num(e, "snapshotAt"));
       return;
     }
     case "CreditGateLifted": {
@@ -257,7 +262,7 @@ export function applyResolutionEvent(
           appellant: addr(e, "appellant"),
           choice: choiceOf(e, "choice", rules),
         });
-      startRound(p, e, d, rules);
+      startRound(p, e, d, rules, unit);
       return;
     }
     case "VoteSettled": {

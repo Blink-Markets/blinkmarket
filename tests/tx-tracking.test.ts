@@ -22,6 +22,7 @@ import {
   createTxTrackingService,
 } from "../packages/application/src/tx-tracking.js";
 import { apiContracts } from "../packages/schemas/src/index.js";
+import { UNIT_6 } from "./helpers/units.ts";
 import type {
   TrackedTransaction,
   TxObservation,
@@ -75,6 +76,7 @@ async function setup() {
         reader,
         content: { get: async () => null },
         deployment: async () => null,
+        unit: UNIT_6,
       }),
     ],
   });

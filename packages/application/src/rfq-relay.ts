@@ -28,7 +28,7 @@ export const rfqPaths = [
   "/v1/makers/:address/stats",
 ] as const;
 
-const UNIT = 1_000_000n;
+const BPS = 10_000n;
 const lower = (value: string) => value.toLowerCase();
 const refuse = (
   status: number,
@@ -56,13 +56,15 @@ export function createRfqService(deps: {
   >;
   verifier: SignatureVerifier;
   /**
-   * The generation's BlinkMarkets (the EIP-712 verifying contract), Params.maxFillShares, and, for a generation that
+   * The generation's BlinkMarkets (the EIP-712 verifying contract), Params.maxFillShares, the unit (the base
+   * units of one whole collateral token, `collateralOf(deployment).unit`, with no default) and, for a generation that
    * charges a maker fee, Params.feeBps and Params.makerFeeShareBps. A manifest without makerFeeShareBps (p2-alpha-1)
    * charges none.
    */
   deployment: {
     markets: string;
     maxFillShares: number;
+    unit: bigint;
     feeBps?: number | undefined;
     makerFeeShareBps?: number | undefined;
   };
@@ -265,12 +267,14 @@ export function createRfqService(deps: {
         throw refuse(409, "STALE_EPOCH", { epoch: state.epoch });
       if (status === "CONSUMED") throw new IdentityError(409, "QUOTE_CONSUMED");
       if (status === "CANCELLED") throw new IdentityError(409, "QUOTE_CANCELLED");
+      const { unit } = deps.deployment;
       const makerCost =
-        BigInt(quote.quantity) * UNIT - BigInt(quote.quantity) * BigInt(quote.priceBps) * 100n;
+        BigInt(quote.quantity) * unit -
+        BigInt(quote.quantity) * BigInt(quote.priceBps) * (unit / BPS);
       // fillQuote takes the maker fee from the same free balance, on top of the cost.
       const { feeBps = 0, makerFeeShareBps = 0 } = deps.deployment;
       const makerFee =
-        (BigInt(quote.quantity) * UNIT * BigInt(feeBps) * BigInt(makerFeeShareBps)) / 100_000_000n;
+        (BigInt(quote.quantity) * unit * BigInt(feeBps) * BigInt(makerFeeShareBps)) / 100_000_000n;
       if (BigInt(state.freeMicros) < makerCost + makerFee)
         throw new IdentityError(409, "INSUFFICIENT_MAKER_BALANCE");
       return now;

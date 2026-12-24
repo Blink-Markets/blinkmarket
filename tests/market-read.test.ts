@@ -4,7 +4,9 @@ import { buildApi } from "../apps/api/src/server.js";
 import { createMarketReadService } from "../packages/application/src/market-read.js";
 import {
   apiContracts,
+  collateralOf,
   presets,
+  type ProtocolDeployment,
   type ProtocolMarket,
   type ProtocolVote,
 } from "../packages/schemas/src/index.js";
@@ -13,6 +15,7 @@ import { fakeProtocolReader } from "./helpers/protocol-reader.js";
 import { readerContractState } from "./helpers/protocol-reader-contract.js";
 import { address, hash, protocolManifest, readMarket } from "./helpers/protocol-index.js";
 import { fixture } from "./helpers/market-read.js";
+import { UNIT_18, UNIT_6 } from "./helpers/units.ts";
 
 const encode = (value: unknown) =>
   new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value));
@@ -45,13 +48,19 @@ function content(): Pick<ContentStore, "get"> {
 const markets = () =>
   [1, 2, 3, 4, 5].map((id) => readMarket(id, { state: id === 5 ? "FINAL" : "OPEN" })) as ProtocolMarket[];
 
-function api(reader: ProtocolReader, options: Parameters<typeof buildApi>[0] = {}) {
+function api(
+  reader: ProtocolReader,
+  options: Parameters<typeof buildApi>[0] = {},
+  manifest: ProtocolDeployment = protocolManifest(),
+  readDeployment: () => Promise<ProtocolDeployment | null> = async () => manifest,
+) {
   return buildApi({
     services: [
       createMarketReadService({
         reader,
         content: content(),
-        deployment: async () => protocolManifest(),
+        deployment: readDeployment,
+        unit: collateralOf(manifest).unit,
         now: () => NOW,
         store: {
           async transaction() {
@@ -284,6 +293,127 @@ test("account and position read models decay credit and compute payouts at reque
     await app.close();
   }
 });
+
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`a final position pays out in the unit of the deployment, with ${label}`, async () => {
+    const manifest: ProtocolDeployment =
+      unit === UNIT_6
+        ? protocolManifest()
+        : {
+            ...protocolManifest(),
+            collateral: { vault: address(30), asset: address(4), decimals: 18, rateWad: "0" },
+          };
+    const outcomes = ["YES", "NO", "INVALID"] as const;
+    const reader = fakeProtocolReader({
+      ...seeded(),
+      markets: outcomes.map((finalOutcome, i) =>
+        readMarket(i + 1, { state: "FINAL", finalOutcome }),
+      ) as ProtocolMarket[],
+      positions: outcomes.map((_, i) => ({
+        marketId: String(i + 1),
+        account: address(1),
+        yesShares: "5",
+        noShares: "2",
+        takerBoughtShares: "0",
+        redeemedPayoutMicros: "0",
+      })),
+    });
+    const app = api(reader, {}, manifest);
+    try {
+      const positions = parse(
+        "/v1/accounts/:address/positions",
+        (await app.inject(`/v1/accounts/${address(1)}/positions`)).json(),
+      );
+      assert.deepEqual(
+        positions.items.map((p: any) => [p.finalOutcome, p.payoutMicros]),
+        [
+          ["YES", String(5n * unit)],
+          ["NO", String(2n * unit)],
+          ["INVALID", String((7n * unit) / 2n)],
+        ],
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`an INVALID position with a recorded cost is refunded at that cost, with ${label}`, async () => {
+    const manifest: ProtocolDeployment =
+      unit === UNIT_6
+        ? protocolManifest()
+        : {
+            ...protocolManifest(),
+            collateral: { vault: address(30), asset: address(4), decimals: 18, rateWad: "0" },
+          };
+    // 5 YES and 2 NO shares bought for 3.25 tokens: the refund is that cost, not half a unit a share (3.5 tokens).
+    const cost = (13n * unit) / 4n;
+    const reader = fakeProtocolReader({
+      ...seeded(),
+      markets: [readMarket(1, { state: "FINAL", finalOutcome: "INVALID" })] as ProtocolMarket[],
+      positions: [
+        {
+          marketId: "1",
+          account: address(1),
+          yesShares: "5",
+          noShares: "2",
+          takerBoughtShares: "0",
+          redeemedPayoutMicros: "0",
+          costMicros: String(cost),
+        },
+      ],
+    });
+    const app = api(reader, {}, manifest);
+    try {
+      const positions = parse(
+        "/v1/accounts/:address/positions",
+        (await app.inject(`/v1/accounts/${address(1)}/positions`)).json(),
+      );
+      assert.deepEqual(
+        positions.items.map((p: any) => [p.finalOutcome, p.payoutMicros]),
+        [["INVALID", String(cost)]],
+      );
+      assert.notEqual(String(cost), String((7n * unit) / 2n));
+    } finally {
+      await app.close();
+    }
+  });
+
+for (const [label, readDeployment] of [
+  ["is not registered", async () => null],
+  ["cannot be read", async (): Promise<ProtocolDeployment | null> => { throw new Error("DB_DOWN"); }],
+] as const)
+  test(`positions answer as before when the deployment ${label}`, async () => {
+    const reader = fakeProtocolReader({
+      ...seeded(),
+      markets: [readMarket(1, { state: "FINAL", finalOutcome: "YES" })] as ProtocolMarket[],
+      positions: [
+        {
+          marketId: "1",
+          account: address(1),
+          yesShares: "5",
+          noShares: "2",
+          takerBoughtShares: "0",
+          redeemedPayoutMicros: "0",
+        },
+      ],
+    });
+    // The unit was given at startup: a failed read of the manifest no longer reaches this route.
+    const app = api(reader, {}, protocolManifest(), readDeployment);
+    try {
+      const res = await app.inject(`/v1/accounts/${address(1)}/positions`);
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(res.json().items.map((p: any) => p.payoutMicros), [String(5n * UNIT_6)]);
+    } finally {
+      await app.close();
+    }
+  });
 
 test("public GET rate limit covers every read route", async () => {
   const app = api(fakeProtocolReader(seeded()), {

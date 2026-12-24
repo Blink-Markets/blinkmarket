@@ -6,6 +6,7 @@ import {
   QuoteVerificationError,
   minTakerFeeOf,
   approvalFor,
+  takerCostOf,
   feeOf,
   verifySignedQuote,
   type QuoteVerificationCode,
@@ -13,7 +14,8 @@ import {
 } from "../packages/client/src/index.js";
 import { quoteTypes, type QuoteFields } from "../packages/schemas/src/index.js";
 import { testAccounts } from "./helpers/protocol-fixture.js";
-import { hash, protocolManifest } from "./helpers/protocol-index.js";
+import { address, hash, protocolManifest } from "./helpers/protocol-index.js";
+import { UNIT_18, UNIT_6 } from "./helpers/units.ts";
 
 // Every quote here is signed offline with a public Anvil development key.
 const deployment = protocolManifest("client-verify");
@@ -79,6 +81,7 @@ const ctx = (
 ): QuoteVerificationContext => ({
   publicClient: eoaClient,
   deployment,
+  unit: UNIT_6,
   market: { marketId: "1", specHash: SPEC_HASH, closeAt: 2000 },
   rfq: { marketId: "1", side: "YES", quantity: "10", taker },
   now: NOW,
@@ -106,13 +109,50 @@ test("verifySignedQuote requires fee-inclusive maxCost", async () => {
   assert.equal(verified.takerCost, 4_000_000n);
   assert.equal(verified.fee, 40_000n);
   assert.equal(verified.maxCost, 4_040_000n);
-  assert.equal(approvalFor(baseQuote, FEE_BPS), 4_040_000n);
+  assert.equal(approvalFor(baseQuote, UNIT_6, FEE_BPS), 4_040_000n);
   // The digest is the EIP-712 hash BlinkMarkets records.
   assert.equal(verified.digest, hashTypedData(typed(baseQuote)));
   // The fee rounds down, as the contract does; an approval of the cost alone is never enough.
   const odd = { ...baseQuote, quantity: "3", priceBps: "3333" };
-  assert.equal(approvalFor(odd, FEE_BPS), 999_900n + 9_999n);
-  assert.ok(approvalFor(baseQuote, 0) < approvalFor(baseQuote, FEE_BPS));
+  assert.equal(approvalFor(odd, UNIT_6, FEE_BPS), 999_900n + 9_999n);
+  assert.ok(approvalFor(baseQuote, UNIT_6, 0) < approvalFor(baseQuote, UNIT_6, FEE_BPS));
+});
+
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`the cost and the approval count in the unit of the deployment, with ${label}`, async () => {
+    // 10 outcome shares at 4000 bps and a 1% fee: 4 units, plus 0.04 units.
+    assert.equal(takerCostOf(baseQuote, unit), 4n * unit);
+    assert.equal(approvalFor(baseQuote, unit, FEE_BPS), (404n * unit) / 100n);
+    if (unit === UNIT_6) assert.equal(approvalFor(baseQuote, unit, FEE_BPS), 4_040_000n);
+    else assert.equal(approvalFor(baseQuote, unit, FEE_BPS), 4_040_000_000_000_000_000n);
+    // The caller's unit decides the unit of a verified quote.
+    const verified = await verifySignedQuote(baseQuote, await sign(baseQuote), ctx({ unit }));
+    assert.deepEqual(
+      [verified.takerCost, verified.fee, verified.maxCost],
+      [4n * unit, (4n * unit) / 100n, (404n * unit) / 100n],
+    );
+  });
+
+test("a context without a unit does not compile, so a vault deployment is never counted at 6 decimals", () => {
+  const { unit: _unit, ...withoutUnit } = ctx();
+  // @ts-expect-error `unit` is required: there is no default
+  const missing: QuoteVerificationContext = withoutUnit;
+  assert.equal(missing.unit, undefined);
+  // The deployment of the context needs only the chain and the generation.
+  const lean: QuoteVerificationContext = { ...ctx(), deployment: { chainId: deployment.chainId, generation: deployment.generation } };
+  assert.equal(lean.unit, UNIT_6);
+});
+
+test("approvalFor takes the unit before the fee, so the old argument order does not compile", () => {
+  // Never called: it would throw at run time, and the point is that it does not type-check.
+  const oldOrder = () =>
+    // @ts-expect-error the old order (quote, feeBps, unit) put a number where the unit goes
+    approvalFor(baseQuote, FEE_BPS, UNIT_6);
+  assert.equal(typeof oldOrder, "function");
+  assert.equal(approvalFor(baseQuote, UNIT_6, FEE_BPS), 4_040_000n);
 });
 
 test("rejects domain 0.1", async () => {
@@ -207,36 +247,42 @@ test("verifySignedQuote is async so an un-awaited call cannot pass as verified",
   await pending;
 });
 
-test("the fee never falls below the generation's per-fill floor", () => {
-  const FLOOR = 1_000n;
-  // 1 share at 1 bps costs 100 micros: the 1% rate would be 1, the floor is Params.minTakerFee.
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const) {
+  // Params.minTakerFee is in base units of the collateral: 1,000 at 6 decimals.
+  const FLOOR = 1_000n * (unit / UNIT_6);
+  // 1 share at 1 bps: the 1% rate would be a hundredth of the cost, and the floor is above it.
   const tiny = { quantity: "1", priceBps: "1" };
-  assert.equal(feeOf(100n, FEE_BPS, FLOOR), FLOOR);
-  assert.equal(approvalFor(tiny, FEE_BPS, FLOOR), 100n + FLOOR);
-  // Above the floor the rate applies unchanged.
-  assert.equal(feeOf(4_000_000n, FEE_BPS, FLOOR), 40_000n);
-});
+
+  test(`the fee never falls below the generation's per-fill floor, with ${label}`, () => {
+    const cost = takerCostOf(tiny, unit);
+    assert.equal(cost, 100n * (unit / UNIT_6));
+    assert.equal(feeOf(cost, FEE_BPS, FLOOR), FLOOR);
+    assert.equal(approvalFor(tiny, unit, FEE_BPS, FLOOR), cost + FLOOR);
+    // Above the floor the rate applies unchanged.
+    assert.equal(feeOf(4n * unit, FEE_BPS, FLOOR), (4n * unit) / 100n);
+  });
+
+  test(`verifySignedQuote applies the floor only when the context carries one, with ${label}`, async () => {
+    const tinyQuote = { ...baseQuote, ...tiny };
+    const signature = await sign(tinyQuote);
+    const rfq = { marketId: "1", side: "YES" as const, quantity: "1", taker };
+    const cost = takerCostOf(tiny, unit);
+    const old = await verifySignedQuote(tinyQuote, signature, ctx({ unit, rfq }));
+    assert.equal(old.fee, cost / 100n);
+    assert.equal(old.maxCost, cost + cost / 100n);
+    const floored = await verifySignedQuote(tinyQuote, signature, ctx({ unit, rfq, minTakerFee: FLOOR }));
+    assert.equal(floored.fee, FLOOR);
+    assert.equal(floored.maxCost, cost + FLOOR);
+  });
+}
 
 test("a generation without minTakerFee (p2-alpha-1) keeps the rate-only fee", () => {
-  // Its contract charges 1 micro here; a floor would make fee and maxCost too high for live quotes.
+  // Its contract charges 1 base unit here; a floor would make fee and maxCost too high for live quotes.
   assert.equal(minTakerFeeOf({}), 0n);
   assert.equal(minTakerFeeOf({ minTakerFee: "1000" }), 1_000n);
   assert.equal(feeOf(100n, FEE_BPS), 1n);
-  assert.equal(approvalFor({ quantity: "1", priceBps: "1" }, FEE_BPS), 101n);
-});
-
-test("verifySignedQuote applies the floor only when the context carries one", async () => {
-  // 1 share at 1 bps, taker cost 100.
-  const tiny = { ...baseQuote, quantity: "1", priceBps: "1" };
-  const signature = await sign(tiny);
-  const old = await verifySignedQuote(tiny, signature, ctx({ rfq: { marketId: "1", side: "YES", quantity: "1", taker } }));
-  assert.equal(old.fee, 1n);
-  assert.equal(old.maxCost, 101n);
-  const floored = await verifySignedQuote(
-    tiny,
-    signature,
-    ctx({ rfq: { marketId: "1", side: "YES", quantity: "1", taker }, minTakerFee: 1_000n }),
-  );
-  assert.equal(floored.fee, 1_000n);
-  assert.equal(floored.maxCost, 1_100n);
+  assert.equal(approvalFor({ quantity: "1", priceBps: "1" }, UNIT_6, FEE_BPS), 101n);
 });

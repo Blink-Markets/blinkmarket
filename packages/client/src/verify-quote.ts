@@ -54,6 +54,11 @@ export type QuoteVerificationContext = {
   publicClient: Pick<PublicClient, "getCode" | "verifyTypedData">;
   /** The generation the taker trusts: from `getDeployment()`, never from the quote itself. */
   deployment: Pick<ProtocolDeployment, "chainId" | "generation">;
+  /**
+   * The base units of one whole collateral token of that deployment: `collateralOf(deployment).unit`.
+   * Required, with no default, so that a vault deployment is never counted at 6 decimals.
+   */
+  unit: bigint;
   /** The market as the indexer reports it; the quote must name its spec hash and end before it closes. */
   market: Pick<ProtocolMarket, "marketId" | "specHash" | "closeAt">;
   /** What the taker asked for, and its own address, the only account the quote may name. */
@@ -68,7 +73,7 @@ export type QuoteVerificationContext = {
   /** Params.feeBps of the generation. */
   feeBps: number;
   /**
-   * Params.minTakerFee of the generation, in micro-bUSD. Omit it (0) for a generation whose manifest has no such
+   * Params.minTakerFee of the generation, in collateral base units. Omit it (0) for a generation whose manifest has no such
    * field (p2-alpha-1): its contract charges no floor, and a floor here would overstate `fee` and `maxCost`.
    */
   minTakerFee?: bigint | undefined;
@@ -86,12 +91,17 @@ export type VerifiedQuote = {
   maxCost: bigint;
 };
 
-/** takerCost = quantity x priceBps x 100 micro-bUSD. */
-export const takerCostOf = (quote: Pick<QuoteFields, "quantity" | "priceBps">) =>
-  BigInt(quote.quantity) * BigInt(quote.priceBps) * 100n;
 /**
- * The manifest's Params.minTakerFee as micro-bUSD: 0 when the generation has none (p2-alpha-1), so its quotes keep
- * the old fee. Pass `deployment.params.minTakerFee`.
+ * takerCost = quantity x priceBps x (unit / 10,000) base units, as fillQuote charges it. `unit` is the
+ * base units of one whole collateral token, `collateralOf(deployment).unit`; there is no default.
+ */
+export const takerCostOf = (
+  quote: Pick<QuoteFields, "quantity" | "priceBps">,
+  unit: bigint,
+) => BigInt(quote.quantity) * BigInt(quote.priceBps) * (unit / 10_000n);
+/**
+ * The manifest's Params.minTakerFee in collateral base units: 0 when the generation has none (p2-alpha-1), so its
+ * quotes keep the old fee. Pass `deployment.params.minTakerFee`.
  */
 export const minTakerFeeOf = (params: { minTakerFee?: string | undefined }) => BigInt(params.minTakerFee ?? "0");
 /**
@@ -106,10 +116,11 @@ export const feeOf = (takerCost: bigint, feeBps: number, minTakerFee = 0n) => {
 /** What a taker must approve for this quote: the cost plus the fee, never less. */
 export function approvalFor(
   quote: Pick<QuoteFields, "quantity" | "priceBps">,
+  unit: bigint,
   feeBps: number,
   minTakerFee = 0n,
 ): bigint {
-  const takerCost = takerCostOf(quote);
+  const takerCost = takerCostOf(quote, unit);
   return takerCost + feeOf(takerCost, feeBps, minTakerFee);
 }
 
@@ -217,7 +228,7 @@ export async function verifySignedQuote(
   });
   if (!valid) return fail("SIGNATURE_INVALID");
 
-  const takerCost = takerCostOf(quote);
+  const takerCost = takerCostOf(quote, ctx.unit);
   const fee = feeOf(takerCost, ctx.feeBps, ctx.minTakerFee);
   return {
     digest: hashTypedData(typed),

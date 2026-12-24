@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { BlinkApiError, GM_LT_V1 } from "../packages/client/src/index.ts";
-import { createContext, loadAgentEnv } from "../examples/agents/src/lib/env.ts";
+import { BlinkApiError, collateralOf, GM_LT_V1 } from "../packages/client/src/index.ts";
+import { createContext, jurorMinClaimOf, loadAgentEnv } from "../examples/agents/src/lib/env.ts";
 import type { AgentContext, AgentEnv } from "../examples/agents/src/lib/env.ts";
 import { tickMsOf } from "../examples/agents/src/main.ts";
 import { createLogger } from "../examples/agents/src/lib/log.ts";
@@ -17,6 +17,8 @@ import { fixtureModel, type MarketView } from "../examples/agents/src/lib/model.
 import { emptyState, loadState, saveState, type AgentState } from "../examples/agents/src/lib/state.ts";
 import { parseWorld } from "../examples/agents/src/lib/world.ts";
 import { createTrader } from "../examples/agents/src/roles/trader.ts";
+import { workingBalanceOf } from "../examples/agents/src/roles/maker.ts";
+import { bondOf } from "../examples/agents/src/lib/resolution.ts";
 
 const KEY = "0x" + "11".repeat(32);
 const API_SECRET = "blk_live_" + "d4".repeat(16);
@@ -780,15 +782,14 @@ test("BLINK_JUROR_MIN_CLAIM_BUSD is unset by default and must be a plain decimal
   const node = await stubNode(84532);
   try {
     const base = environment(node.url);
-    // Not set: createContext applies the default of 1 bUSD.
-    assert.equal((await loadAgentEnv(base)).jurorMinClaimMicros, undefined);
+    // Not set: createContext applies the default of one whole unit of the deployment's collateral.
+    assert.equal((await loadAgentEnv(base)).jurorMinClaimBusd, undefined);
     for (const unset of ["", "  "])
-      assert.equal((await loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: unset })).jurorMinClaimMicros, undefined);
-    const micros = async (value: string) => (await loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: value })).jurorMinClaimMicros;
-    assert.equal(await micros("1"), 1_000_000n);
-    assert.equal(await micros("0.5"), 500_000n);
-    assert.equal(await micros("25.000001"), 25_000_001n);
-    assert.equal(await micros("0.000001"), 1n);
+      assert.equal((await loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: unset })).jurorMinClaimBusd, undefined);
+    // The value stays in whole units: the unit is not known until the deployment is.
+    const whole = async (value: string) => (await loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: value })).jurorMinClaimBusd;
+    for (const value of ["1", "0.5", "25.000001", "0.000001"]) assert.equal(await whole(value), value);
+    assert.equal(await whole(" 2 "), "2");
     for (const bad of ["0", "0.0", "-1", "abc", "1e3", "0x10", "1.0000001", "1.", ".5", "1 bUSD", "Infinity", "NaN"])
       await assert.rejects(
         loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: bad }),
@@ -798,6 +799,47 @@ test("BLINK_JUROR_MIN_CLAIM_BUSD is unset by default and must be a plain decimal
   } finally {
     await node.close();
   }
+});
+
+// The collateral of p2-alpha-1 (6-decimal bUSD) and of a deployment that counts in an 18-decimal vault share.
+const alphaDeployment = { shared: { busd: "0x" + "dd".repeat(20) } };
+const shareDeployment = {
+  shared: { busd: "0x" + "dd".repeat(20) },
+  collateral: { vault: "0x" + "ee".repeat(20), asset: "0x" + "dd".repeat(20), decimals: 18, rateWad: "0" },
+};
+const deployments = [
+  ["6 decimals", alphaDeployment, 10n ** 6n],
+  ["18 decimals", shareDeployment, 10n ** 18n],
+] as const;
+
+for (const [label, deployment, unit] of deployments) {
+  test(`the maker deposits 100 whole units and the juror's smallest claim is 1 whole unit, with ${label}`, () => {
+    assert.equal(workingBalanceOf(deployment as never), 100n * unit);
+    assert.equal(jurorMinClaimOf(undefined, collateralOf(deployment as never).unit), unit);
+    assert.equal(jurorMinClaimOf("1", unit), unit);
+    assert.equal(jurorMinClaimOf("0.5", unit), unit / 2n);
+    assert.equal(jurorMinClaimOf("25.000001", unit), (25_000_001n * unit) / 1_000_000n);
+    assert.equal(jurorMinClaimOf("0.000001", unit), unit / 1_000_000n);
+  });
+
+  test(`a bond is counted on the maximum payout in the unit of the deployment, with ${label}`, async () => {
+    let asked: readonly unknown[] = [];
+    const ctx = {
+      account: { address: "0x" + "aa".repeat(20) },
+      deployment: { ...deployment, generation: { registry: "0x" + "cc".repeat(20) } },
+      publicClient: {
+        readContract: async ({ args }: { args: readonly unknown[] }) => ((asked = args), 1n),
+      },
+    } as unknown as AgentContext;
+    await bondOf(ctx, 1, 500, "40");
+    // 40 pairs, each paying one unit, at a bond of 500 bps.
+    assert.equal(asked[2], (40n * unit * 500n) / 10_000n);
+  });
+}
+
+test("the smallest claim of a 4-decimal collateral never rounds to zero", () => {
+  assert.equal(jurorMinClaimOf("0.000001", 10_000n), 1n);
+  assert.equal(jurorMinClaimOf("0.5", 10_000n), 5_000n);
 });
 
 test("main.ts takes the loop period from env.tickMs and keeps 2000 by default", async () => {

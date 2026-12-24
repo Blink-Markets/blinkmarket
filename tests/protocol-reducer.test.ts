@@ -7,6 +7,7 @@ import {
   type ProtocolEvent,
 } from "../packages/domain/src/protocol-reducer.ts";
 import { presets, type FoldParams } from "../packages/schemas/src/index.ts";
+import { UNIT_6, UNIT_18 } from "./helpers/units.ts";
 const a = (n: number) => "0x" + n.toString(16).padStart(40, "0");
 const h = (n: number) => "0x" + n.toString(16).padStart(64, "0");
 let index = 0;
@@ -115,7 +116,7 @@ test("normal lifecycle projection", () => {
       no: "10",
       payout: "0",
     }),
-  ]);
+  ], presets.baseSepolia, UNIT_6);
   assert.equal(p.markets.get("1")?.state, "FINAL");
   assert.equal(p.markets.get("1")?.escrowMicros, "0");
   assert.equal(p.markets.get("1")?.feePoolMicros, "0");
@@ -125,7 +126,7 @@ test("normal lifecycle projection", () => {
   assert.equal(p.positions.get("1:" + a(4))?.redeemedPayoutMicros, "20000000");
 });
 test("status of PENDING and CANCELLED markets is not tradable", () => {
-  const m = foldProtocolEvents([created()]).markets.get("1")!;
+  const m = foldProtocolEvents([created()], presets.baseSepolia, UNIT_6).markets.get("1")!;
   for (const state of [
     "PENDING",
     "CANCELLED",
@@ -154,7 +155,7 @@ test("a rejected creation challenge shifts the schedule MarketOpened reports", (
       bond: "0",
       jurorCut: "0",
     }),
-  ]);
+  ], presets.baseSepolia, UNIT_6);
   const m = p.markets.get("1")!;
   assert.equal(m.state, "OPEN");
   assert.equal(m.creationChallenged, false);
@@ -175,7 +176,7 @@ test("a rejected creation challenge can cancel a market that has no room to shif
       bond: "0",
       jurorCut: "0",
     }),
-  ]);
+  ], presets.baseSepolia, UNIT_6);
   const m = p.markets.get("1")!;
   assert.equal(m.state, "CANCELLED");
   assert.equal(m.creationChallenged, false);
@@ -184,7 +185,7 @@ test("a rejected creation challenge can cancel a market that has no room to shif
       created(),
       opened(),
       event("MarketCancelled", { marketId: "1" }),
-    ]),
+    ], presets.baseSepolia, UNIT_6),
   );
 });
 test("digest consumed and cancelled", () => {
@@ -194,7 +195,7 @@ test("digest consumed and cancelled", () => {
     event("MakerDeposited", { maker: a(2), amount: "10000000" }),
     fill(),
     event("QuoteCancelled", { digest: h(9) }),
-  ]);
+  ], presets.baseSepolia, UNIT_6);
   assert.equal(p.digests.get(h(5)), "CONSUMED");
   assert.equal(p.digests.get(h(9)), "CANCELLED");
 });
@@ -206,7 +207,7 @@ test("a maker fee leaves the maker's free balance and joins the fee pool", () =>
     // BlinkMarkets emits the maker fee just before the fill's QuoteFilled.
     event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "15000" }),
     fill(),
-  ]);
+  ], presets.baseSepolia, UNIT_6);
   assert.equal(p.makers.get(a(2))?.freeMicros, (10_000_000n - 15_000n - 4_000_000n).toString());
   assert.equal(p.markets.get("1")?.feePoolMicros, (15_000n + 60_000n).toString());
 });
@@ -216,14 +217,14 @@ test("a maker fee needs an open market and enough free balance", () => {
       created(),
       event("MakerDeposited", { maker: a(2), amount: "10000000" }),
       event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "1" }),
-    ]),
+    ], presets.baseSepolia, UNIT_6),
   );
   assert.throws(() =>
     foldProtocolEvents([
       created(),
       event("MarketOpened", { marketId: "1", openAt: "1001" }),
       event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: "1" }),
-    ]),
+    ], presets.baseSepolia, UNIT_6),
   );
 });
 test("maker epoch is per maker", () => {
@@ -231,7 +232,7 @@ test("maker epoch is per maker", () => {
     event("MakerEpochIncremented", { maker: a(2), epoch: "1" }),
     event("MakerEpochIncremented", { maker: a(3), epoch: "1" }),
     event("MakerEpochIncremented", { maker: a(2), epoch: "2" }),
-  ]);
+  ], presets.baseSepolia, UNIT_6);
   assert.equal(p.makers.get(a(2))?.epoch, "2");
   assert.equal(p.makers.get(a(3))?.epoch, "1");
 });
@@ -258,7 +259,7 @@ test("credit updates retain partial half-life periods", () => {
     blockNumber: at,
     blockTimestamp: at,
   });
-  const p = foldProtocolEvents([gain(1000n, "100"), gain(1250n, "26")], 100);
+  const p = foldProtocolEvents([gain(1000n, "100"), gain(1250n, "26")], 100, UNIT_6);
   assert.deepEqual(p.accounts.get(a(1))?.credit.CREATOR, {
     value: 26,
     updatedAt: 1200,
@@ -287,7 +288,7 @@ test("every generation ABI event is folded or explicitly retained in the journal
         contract.toUpperCase() as ProtocolEvent["contract"],
       );
       try {
-        applyProtocolEvent(emptyProtocolProjection(), e);
+        applyProtocolEvent(emptyProtocolProjection(), e, presets.baseSepolia, UNIT_6);
       } catch (error) {
         assert.ok(error instanceof ChainProjectionError);
         assert.equal(
@@ -301,9 +302,9 @@ test("every generation ABI event is folded or explicitly retained in the journal
 test("rejected single-event folds never mutate their input", async () => {
   const { applyProtocolEvent } =
     await import("../packages/domain/src/protocol-reducer.ts");
-  const p = foldProtocolEvents([created()]),
+  const p = foldProtocolEvents([created()], presets.baseSepolia, UNIT_6),
     before = structuredClone(p);
-  assert.throws(() => applyProtocolEvent(p, fill()));
+  assert.throws(() => applyProtocolEvent(p, fill(), presets.baseSepolia, UNIT_6));
   assert.deepEqual(p, before);
 });
 test("zero-decayed credit gains preserve the materialised partial period", () => {
@@ -325,7 +326,7 @@ test("zero-decayed credit gains preserve the materialised partial period", () =>
     blockNumber: 1150n,
     blockTimestamp: 1150n,
   };
-  const p = foldProtocolEvents([first, next], 100);
+  const p = foldProtocolEvents([first, next], 100, UNIT_6);
   assert.deepEqual(p.accounts.get(a(1))?.credit.CREATOR, {
     value: 1,
     updatedAt: 1100,
@@ -345,14 +346,14 @@ test("registry stake, obligations, exits and imported credit follow their events
     r("CreditLost", { amount: "6", credit: "14" }),
     r("CreditImported", { amount: "3", credit: "17" }),
   ];
-  const active = foldProtocolEvents(first).accounts.get(a(1))!;
+  const active = foldProtocolEvents(first, presets.baseSepolia, UNIT_6).accounts.get(a(1))!;
   assert.equal(active.roles.TAKER.stakeMicros, "95");
   assert.equal(active.roles.TAKER.openObligations, 1);
   assert.deepEqual(active.credit.TAKER, { value: 17, updatedAt: 1000 });
   const exiting = foldProtocolEvents([
     ...first,
     r("RoleExitRequested", { withdrawableAt: "1060" }),
-  ]).accounts.get(a(1))!;
+  ], presets.baseSepolia, UNIT_6).accounts.get(a(1))!;
   assert.equal(exiting.roles.TAKER.active, false);
   assert.equal(exiting.roles.TAKER.exitRequestedAt, 1000);
   const withdrawn = foldProtocolEvents([
@@ -360,7 +361,7 @@ test("registry stake, obligations, exits and imported credit follow their events
     r("RoleExitRequested", { withdrawableAt: "1060" }),
     r("RoleUnlocked", { openObligations: "0" }),
     r("RoleWithdrawn", { amount: "95" }),
-  ]).accounts.get(a(1))!;
+  ], presets.baseSepolia, UNIT_6).accounts.get(a(1))!;
   assert.deepEqual(withdrawn.roles.TAKER, {
     stakeMicros: "0",
     active: false,
@@ -436,7 +437,7 @@ test("dispute with appeal projection", () => {
       // the final-round credit settlement repeats the event with zero amounts
       at(2391, res("VoteSettled", { disputeId: "1", round: "2", juror: a(7), slash: "0", reward: "0" })),
     ],
-    alpha,
+    alpha, UNIT_6,
   );
   assert.deepEqual(p.proposals.get("1"), {
     marketId: "1",
@@ -529,7 +530,7 @@ test("a vote has no choice before its reveal and a timeout settles the dispute",
     ...dispute().map((e) => at(2110, e)),
     at(2120, res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "100" })),
   ];
-  const sealed = foldProtocolEvents(events, alpha);
+  const sealed = foldProtocolEvents(events, alpha, UNIT_6);
   assert.equal(sealed.votes.get(`1:0:${a(7)}`)?.choice, null);
   assert.equal(sealed.votes.get(`1:0:${a(7)}`)?.revealed, false);
   const timedOut = foldProtocolEvents(
@@ -538,7 +539,7 @@ test("a vote has no choice before its reveal and a timeout settles the dispute",
       at(4000, res("TimeoutFinalized", { id: "1", returnedBond: "10000000", forfeitedBonds: "0" })),
       at(4000, event("MarketFinalized", { marketId: "1", outcome: "2" })),
     ],
-    alpha,
+    alpha, UNIT_6,
   );
   const d = timedOut.disputes.get("1")!;
   assert.equal(d.settled, true);
@@ -550,7 +551,7 @@ test("a vote has no choice before its reveal and a timeout settles the dispute",
     foldProtocolEvents([
       ...events,
       res("VoteCommitted", { disputeId: "1", round: "0", juror: a(7), weight: "1" }),
-    ], alpha),
+    ], alpha, UNIT_6),
   );
 });
 
@@ -570,7 +571,7 @@ test("a timeout after a decided round projects as a finalized dispute, and its a
       // The round the deadline cut off: its withheld reveal is slashed to the treasury.
       at(4010, res("VoteSettled", { disputeId: "1", round: "1", juror: a(8), slash: "5", reward: "0" })),
     ],
-    alpha,
+    alpha, UNIT_6,
   );
   const d = p.disputes.get("1")!;
   assert.deepEqual([d.settled, d.timedOut, d.finalChoice, d.currentRound], [true, false, 1, 1]);
@@ -593,7 +594,7 @@ test("a rejected creation challenge finalized at the timeout reopens the market 
       at(4000, event("CreationResolved", { marketId: "1", upheld: false, challenger: a(6), bond: "0", jurorCut: "0" })),
       at(4000, res("DisputeFinalized", { disputeId: "1", choice: "0" })),
     ],
-    alpha,
+    alpha, UNIT_6,
   );
   const d = p.disputes.get("1")!;
   assert.deepEqual([d.settled, d.timedOut, d.finalChoice], [true, false, 0]);
@@ -604,11 +605,11 @@ test("a rejected creation challenge finalized at the timeout reopens the market 
 
 test("CreationResolved(false) opens a market that is still PENDING and leaves a market MarketOpened already opened", () => {
   const resolved = at(1100, event("CreationResolved", { marketId: "1", upheld: false, challenger: a(6), bond: "0", jurorCut: "0" }));
-  const pending = foldProtocolEvents([created(), event("CreationChallenged", { marketId: "1" }), resolved], alpha);
+  const pending = foldProtocolEvents([created(), event("CreationChallenged", { marketId: "1" }), resolved], alpha, UNIT_6);
   assert.deepEqual([pending.markets.get("1")?.state, pending.markets.get("1")?.creationChallenged], ["OPEN", false]);
   const opened = foldProtocolEvents(
     [created(), event("CreationChallenged", { marketId: "1" }), at(1090, event("MarketOpened", { marketId: "1", openAt: "1090" })), resolved],
-    alpha,
+    alpha, UNIT_6,
   );
   assert.equal(opened.markets.get("1")?.state, "OPEN");
 });
@@ -616,12 +617,12 @@ test("CreationResolved(false) opens a market that is still PENDING and leaves a 
 test("round credit threshold follows the finalized-market phase-in", () => {
   const opened = foldProtocolEvents(
     [...base(), ...proposed("0"), ...dispute()],
-    { ...alpha, phaseInFinalizedMarkets: 0, roundCreditThreshold: [3, 5, 10, 20] },
+    { ...alpha, phaseInFinalizedMarkets: 0, roundCreditThreshold: [3, 5, 10, 20] }, UNIT_6,
   );
   assert.equal(opened.rounds.get("1:0")?.creditThreshold, 3);
   const early = foldProtocolEvents(
     [...base(), ...proposed("0"), ...dispute()],
-    { ...alpha, phaseInFinalizedMarkets: 1, roundCreditThreshold: [3, 5, 10, 20] },
+    { ...alpha, phaseInFinalizedMarkets: 1, roundCreditThreshold: [3, 5, 10, 20] }, UNIT_6,
   );
   assert.equal(early.rounds.get("1:0")?.creditThreshold, 0);
 });
@@ -629,20 +630,26 @@ test("round credit threshold follows the finalized-market phase-in", () => {
 // A market counts toward the phase-in the way BlinkMarkets.finalize counts it. The next generation (its manifest has
 // minTakerFee) counts it only when the fees paid by others, times 200 and capped at maxPayout, reach creditUnit;
 // p2-alpha-1 counts every FINAL market. Market 1 is finalized, market 2 is then disputed: its round shows the count.
-describe("phase-in counts markets as the contract does", () => {
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+describe(`phase-in counts markets as the contract does, with ${label}`, () => {
+  // The amounts below are written at 6 decimals; `k` carries them to the unit under test.
+  const k = unit / UNIT_6;
   const p2Alpha1 = (() => {
     const { keeperReward: _k, minTakerFee: _f, makerFeeShareBps: _m, ...old } = presets.alpha;
     return { ...old, resolutionRules: "p2-alpha-1" as const };
   })();
   const gated = { phaseInFinalizedMarkets: 1, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
-  const next = { ...alpha, ...gated, creditUnit: "10000000" };
+  const next = { ...alpha, ...gated, creditUnit: String(10_000_000n * k) };
   const secondMarket = () => {
     const c = created();
     return { ...c, args: { ...c.args, marketId: "2", creator: a(8) } };
   };
   // quantity at priceBps: the taker pays the fee, the maker pays 25% of the rate on the notional (floor 1,000).
   const trade = (taker: string, quantity: string, priceBps: string, fee: string, makerFee: string, digest: number) => [
-    event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: makerFee }),
+    event("MakerFeeCharged", { marketId: "1", maker: a(2), fee: String(BigInt(makerFee) * k) }),
     event("QuoteFilled", {
       marketId: "1",
       digest: h(digest),
@@ -651,9 +658,9 @@ describe("phase-in counts markets as the contract does", () => {
       side: "0",
       quantity,
       priceBps,
-      takerCost: String(BigInt(quantity) * BigInt(priceBps) * 100n),
-      makerCost: String(BigInt(quantity) * 1_000_000n - BigInt(quantity) * BigInt(priceBps) * 100n),
-      fee,
+      takerCost: String(BigInt(quantity) * BigInt(priceBps) * (unit / 10_000n)),
+      makerCost: String(BigInt(quantity) * unit - BigInt(quantity) * BigInt(priceBps) * (unit / 10_000n)),
+      fee: String(BigInt(fee) * k),
     }),
   ];
   // market1 is a thunk: events take their log index when built, and the base must come first.
@@ -661,7 +668,7 @@ describe("phase-in counts markets as the contract does", () => {
     foldProtocolEvents(
       [
         ...base(),
-        event("MakerDeposited", { maker: a(2), amount: "10000000" }),
+        event("MakerDeposited", { maker: a(2), amount: String(10_000_000n * k) }),
         ...market1(),
         event("MarketFinalized", { marketId: "1", outcome: "0" }),
         secondMarket(),
@@ -672,6 +679,7 @@ describe("phase-in counts markets as the contract does", () => {
         event("MarketDisputed", { marketId: "2" }),
       ],
       rules,
+      unit,
     ).rounds.get("1:0")?.creditThreshold;
 
   test("an untraded FINAL market does not count in the next generation but does in p2-alpha-1", () => {
@@ -693,7 +701,14 @@ describe("phase-in counts markets as the contract does", () => {
     // The creator takes: only the maker's 25,000 is outside (5e6 < 10e6).
     assert.equal(roundThreshold(() => trade(a(1), "10", "6000", "60000", "25000", 23), next), 0);
     // Fees from others of 17e6 of basis do not reach a credit unit of 100e6.
-    assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "25000", 24), { ...next, creditUnit: "100000000" }), 0);
+    assert.equal(roundThreshold(() => trade(a(4), "10", "6000", "60000", "25000", 24), { ...next, creditUnit: String(100_000_000n * k) }), 0);
+  });
+
+  test("the maker fee tips a market over the credit unit", () => {
+    // 10 shares at 4000: the taker fee 40,000 x 200 = 8e6 is below 10e6; with the maker's 25,000 it is 13e6.
+    assert.equal(roundThreshold(() => trade(a(4), "10", "4000", "40000", "25000", 27), next), 3);
+    // The same trade with no maker share stays below the credit unit.
+    assert.equal(roundThreshold(() => trade(a(4), "10", "4000", "40000", "25000", 28), { ...next, makerFeeShareBps: 0 }), 0);
   });
 
   test("the maker fee follows the manifest's share", () => {
@@ -718,8 +733,8 @@ test("CreditGateLifted sets the threshold of the round the contract started with
   ];
   const appealed = res("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: a(5), bond: "10000000", choice: "0" });
   const lifted = res("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "1" });
-  assert.equal(foldProtocolEvents([...lead, at(2250, appealed)], rules).rounds.get("1:1")?.creditThreshold, 5);
-  const p = foldProtocolEvents([...lead, at(2250, appealed), at(2250, lifted)], rules);
+  assert.equal(foldProtocolEvents([...lead, at(2250, appealed)], rules, UNIT_6).rounds.get("1:1")?.creditThreshold, 5);
+  const p = foldProtocolEvents([...lead, at(2250, appealed), at(2250, lifted)], rules, UNIT_6);
   assert.equal(p.rounds.get("1:1")?.creditThreshold, 0);
   assert.equal(p.rounds.get("1:0")?.creditThreshold, 3); // an earlier round keeps its own
   assert.equal(p.rounds.get("1:1")?.level, 1);
@@ -732,7 +747,7 @@ test("CreditGateLifted follows DisputeOpened and RoundRestarted for the first an
   const rules = { ...alpha, phaseInFinalizedMarkets: 0, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
   const opened = foldProtocolEvents(
     [...base(), ...proposed("0"), ...dispute(), res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" })],
-    rules,
+    rules, UNIT_6,
   );
   assert.equal(opened.rounds.get("1:0")?.creditThreshold, 0);
   const restarted = foldProtocolEvents(
@@ -743,7 +758,7 @@ test("CreditGateLifted follows DisputeOpened and RoundRestarted for the first an
       at(2175, res("RoundRestarted", { disputeId: "1", round: "1", appealRound: "0", snapshotAt: "2174" })),
       at(2175, res("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "0" })),
     ],
-    rules,
+    rules, UNIT_6,
   );
   assert.equal(restarted.rounds.get("1:0")?.creditThreshold, 3);
   assert.equal(restarted.rounds.get("1:1")?.creditThreshold, 0);
@@ -753,7 +768,7 @@ test("CreditGateLifted that names no live gated round is an invariant break", ()
   const rules = { ...alpha, phaseInFinalizedMarkets: 0, roundCreditThreshold: [3, 5, 10, 20] as [number, number, number, number] };
   const lead = [...base(), ...proposed("0"), ...dispute()];
   const lift = (args: ProtocolEvent["args"]) => () =>
-    foldProtocolEvents([...lead, res("CreditGateLifted", args)], rules);
+    foldProtocolEvents([...lead, res("CreditGateLifted", args)], rules, UNIT_6);
   assert.throws(lift({ disputeId: "2", round: "0", appealRound: "0" }), /unknown dispute/);
   assert.throws(lift({ disputeId: "1", round: "1", appealRound: "0" }), /not the current round/);
   assert.throws(lift({ disputeId: "1", round: "0", appealRound: "1" }), /level/);
@@ -766,7 +781,7 @@ test("CreditGateLifted that names no live gated round is an invariant break", ()
           res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" }),
           res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" }),
         ],
-        rules,
+        rules, UNIT_6,
       ),
     /no credit gate/,
   );
@@ -775,7 +790,7 @@ test("CreditGateLifted that names no live gated round is an invariant break", ()
       foldProtocolEvents([...lead, res("CreditGateLifted", { disputeId: "1", round: "0", appealRound: "0" })], {
         ...rules,
         phaseInFinalizedMarkets: 1,
-      }),
+      }, UNIT_6),
     /no credit gate/,
   );
 });
@@ -816,7 +831,7 @@ test("fee breakdown recomputes FeesDistributed: proposal won", () => {
       ...proposed("0"),
       event("MarketFinalized", { marketId: "1", outcome: "0" }),
     ]),
-    alpha,
+    alpha, UNIT_6,
   ).fees.get("1")!;
   assert.deepEqual(f, {
     marketId: "1",
@@ -841,7 +856,7 @@ test("fee breakdown recomputes FeesDistributed: proposal lost sends the resoluti
       res("DisputeFinalized", { disputeId: "1", choice: "1" }),
       event("MarketFinalized", { marketId: "1", outcome: "1" }),
     ]),
-    alpha,
+    alpha, UNIT_6,
   ).fees.get("1")!;
   assert.deepEqual(f, {
     marketId: "1",
@@ -866,7 +881,7 @@ test("fee breakdown of a p2-alpha-1 deployment: INVALID sends the creator share 
       res("TimeoutFinalized", { id: "1", returnedBond: "0", forfeitedBonds: "0" }),
       event("MarketFinalized", { marketId: "1", outcome: "2" }),
     ]),
-    { ...alpha, resolutionRules: "p2-alpha-1" },
+    { ...alpha, resolutionRules: "p2-alpha-1" }, UNIT_6,
   ).fees.get("1")!;
   assert.equal(f.creator, "0");
   assert.equal(f.resolution, "0");
@@ -884,7 +899,7 @@ test("fee breakdown: a failed challenge pays the proposer, not the bounty", () =
       res("DisputeFinalized", { disputeId: "1", choice: "0" }),
       event("MarketFinalized", { marketId: "1", outcome: "0" }),
     ]),
-    alpha,
+    alpha, UNIT_6,
   ).fees.get("1")!;
   assert.equal(f.resolution, "143");
   assert.equal(f.bounty, "0");
@@ -900,7 +915,7 @@ test("fee breakdown: with no juror stake the juror allocation is forwarded to th
       undefined,
       false,
     ),
-    alpha,
+    alpha, UNIT_6,
   ).fees.get("1")!;
   // The same pool as the proposal-won case: the 300 for jurors moves to the treasury (301 + 300).
   assert.equal(f.jurors, "0");
@@ -919,7 +934,7 @@ test("fee breakdown: with no juror stake the juror allocation is forwarded to th
       event("MarketFinalized", { marketId: "1", outcome: "0" }),
       distributed(),
     ],
-    alpha,
+    alpha, UNIT_6,
   );
   assert.equal(unstaked.fees.get("1")?.jurors, "0");
 });
@@ -935,7 +950,7 @@ test("fee breakdown refuses a keeper tip the parameters do not give", () => {
           ],
           "8",
         ),
-        alpha,
+        alpha, UNIT_6,
       ),
     /keeper tip/,
   );
@@ -946,13 +961,13 @@ test("an EligibilityChanged event has no projection effect", () => {
     at(1000, jur("Staked", { juror: a(7), amount: "100" })),
     at(1100, jur("RewardNotified", { from: a(1), amount: "604800", rewardPerToken: "0" })),
   ];
-  const before = foldProtocolEvents(events);
+  const before = foldProtocolEvents(events, presets.baseSepolia, UNIT_6);
   const after = foldProtocolEvents([
     ...events,
     at(1200, jur("EligibilityChanged", { juror: a(7), mask: "3" })),
     // a juror that never staked gets no ledger from it either
     at(1201, jur("EligibilityChanged", { juror: a(9), mask: "0" })),
-  ]);
+  ], presets.baseSepolia, UNIT_6);
   assert.deepEqual(after.jurors, before.jurors);
   assert.deepEqual(after.rewardPool, before.rewardPool);
   assert.equal(after.jurors.has(a(9)), false);
@@ -967,7 +982,7 @@ test("juror unstake and rewards", () => {
     at(1200, jur("UnstakeRequested", { juror: a(7), amount: "40", unlockAt: "1500" })),
     at(1210, jur("VoteLocked", { juror: a(7), openVotes: "1" })),
     at(1200, jur("Slashed", { juror: a(7), requested: "70", slashed: "70", to: a(1) })),
-  ]);
+  ], presets.baseSepolia, UNIT_6);
   assert.deepEqual(p.jurors.get(a(7)), {
     address: a(7),
     staked: "0",
@@ -985,7 +1000,7 @@ test("juror unstake and rewards", () => {
     at(1210, jur("VoteUnlocked", { juror: a(7), openVotes: "0" })),
     at(1500, jur("UnstakeWithdrawn", { juror: a(7), amount: "40" })),
     at(1300, jur("RewardsClaimed", { juror: a(8), amount: "158" })),
-  ]);
+  ], presets.baseSepolia, UNIT_6);
   const a7 = settled.jurors.get(a(7))!;
   assert.equal(a7.staked, "60");
   assert.equal(a7.pendingUnstake, "0");
@@ -999,7 +1014,7 @@ test("juror unstake and rewards", () => {
     foldProtocolEvents([
       at(1000, jur("Staked", { juror: a(7), amount: "10" })),
       at(1001, jur("UnstakeRequested", { juror: a(7), amount: "11", unlockAt: "1500" })),
-    ]),
+    ], presets.baseSepolia, UNIT_6),
   );
 });
 
@@ -1018,10 +1033,10 @@ describe("RewardNotified carrying the reward stream", () => {
   const first = notified(1100, R, "0", { rewardRate: "1000000000000000000000", periodFinish: "605900" });
   // Folds the stream, then a settling top-up of one wei of stake at `settleAt` credits the juror.
   const folded = (events: ProtocolEvent[], settleAt: number) =>
-    foldProtocolEvents([staked, ...events, at(settleAt, jur("Staked", { juror: a(7), amount: "1" }))], alpha);
+    foldProtocolEvents([staked, ...events, at(settleAt, jur("Staked", { juror: a(7), amount: "1" }))], alpha, UNIT_6);
 
   test("a fresh stream", () => {
-    const p = foldProtocolEvents([staked, first], alpha);
+    const p = foldProtocolEvents([staked, first], alpha, UNIT_6);
     const pool = p.rewardPool.get("pool")!;
     assert.equal(pool.rate, "1000000000000000000000");
     assert.equal(pool.periodFinish, 605900);
@@ -1034,7 +1049,7 @@ describe("RewardNotified carrying the reward stream", () => {
       rewardRate: "3000000000000000000000",
       periodFinish: "605900",
     });
-    const pool = foldProtocolEvents([staked, first, top], alpha).rewardPool.get("pool")!;
+    const pool = foldProtocolEvents([staked, first, top], alpha, UNIT_6).rewardPool.get("pool")!;
     assert.equal(pool.rate, "3000000000000000000000");
     assert.equal(pool.periodFinish, 605900);
     assert.equal(pool.lastUpdate, 303500);
@@ -1047,7 +1062,7 @@ describe("RewardNotified carrying the reward stream", () => {
       rewardRate: "319444444444444444444",
       periodFinish: "688700",
     });
-    const pool = foldProtocolEvents([staked, first, top], alpha).rewardPool.get("pool")!;
+    const pool = foldProtocolEvents([staked, first, top], alpha, UNIT_6).rewardPool.get("pool")!;
     assert.equal(pool.rate, "319444444444444444444");
     assert.equal(pool.periodFinish, 688700);
     // 604.8 + 24 bUSD, less the one micro the contract's floors give up
@@ -1060,7 +1075,7 @@ describe("RewardNotified carrying the reward stream", () => {
       rewardRate: "3000000000000000000000",
       periodFinish: "605900",
     });
-    const pool = foldProtocolEvents([staked, first, top], alpha).rewardPool.get("pool")!;
+    const pool = foldProtocolEvents([staked, first, top], alpha, UNIT_6).rewardPool.get("pool")!;
     assert.equal(pool.rewardPerToken, "3023999999999999999999999");
   });
 
@@ -1068,7 +1083,7 @@ describe("RewardNotified carrying the reward stream", () => {
     const old = (seconds: number, amount: string, rpt: string) => notified(seconds, amount, rpt);
     const pool = foldProtocolEvents(
       [staked, old(1100, R, "0"), old(303500, R, "3024000000000000000000000")],
-      alpha,
+      alpha, UNIT_6,
     ).rewardPool.get("pool")!;
     // leftover 302400 s of 1e21 plus the new reward, over a full 604800 s
     assert.equal(pool.rate, "1500000000000000000000");
@@ -1078,11 +1093,11 @@ describe("RewardNotified carrying the reward stream", () => {
 
   test("one of the two fields without the other is refused", () => {
     assert.throws(
-      () => foldProtocolEvents([staked, notified(1100, R, "0", { rewardRate: "1000000000000000000000" } as never)], alpha),
+      () => foldProtocolEvents([staked, notified(1100, R, "0", { rewardRate: "1000000000000000000000" } as never)], alpha, UNIT_6),
       /rewardRate and periodFinish/,
     );
     assert.throws(
-      () => foldProtocolEvents([staked, notified(1100, R, "0", { periodFinish: "605900" } as never)], alpha),
+      () => foldProtocolEvents([staked, notified(1100, R, "0", { periodFinish: "605900" } as never)], alpha, UNIT_6),
       /rewardRate and periodFinish/,
     );
   });
@@ -1114,7 +1129,7 @@ test("juror rewards: silent zero-value claims leave under one micro each, and th
   const model = contractRewards(silent);
   // A later evented settle (a one-wei top-up of the stake) at 1003.
   const top = at(1003, jur("Staked", { juror: a(7), amount: "1" }));
-  const folded = foldProtocolEvents([at(1000, stakeEvent), at(1000, notify), top], alpha);
+  const folded = foldProtocolEvents([at(1000, stakeEvent), at(1000, notify), top], alpha, UNIT_6);
   model.settle(1003);
   const gap = BigInt(folded.jurors.get(a(7))!.rewardsOwed) - model.rewards();
   assert.equal(model.rewards(), 0n);
@@ -1133,7 +1148,85 @@ test("juror rewards: silent zero-value claims leave under one micro each, and th
       top,
       at(end, jur("RewardsClaimed", { juror: a(7), amount: paidAmount.toString() })),
     ],
-    alpha,
+    alpha, UNIT_6,
   );
   assert.equal(claimed.jurors.get(a(7))?.rewardsOwed, "0");
 });
+
+// ---- The unit of the deployment: 6-decimal bUSD (p2-alpha-1) and an 18-decimal share ----
+const units = [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const;
+// 10 outcome shares of YES at 6000 bps: the taker pays 6 units, the maker 4, the fee is 1% of 6 units.
+const fillIn = (unit: bigint, maker = a(2), digest = h(5)) =>
+  event("QuoteFilled", {
+    marketId: "1",
+    digest,
+    maker,
+    taker: a(4),
+    side: "0",
+    quantity: "10",
+    priceBps: "6000",
+    takerCost: String(6n * unit),
+    makerCost: String(4n * unit),
+    fee: String((6n * unit) / 100n),
+  });
+const filledIn = (unit: bigint) => [
+  created(),
+  event("MarketOpened", { marketId: "1", openAt: "1001" }),
+  event("MakerDeposited", { maker: a(2), amount: String(10n * unit) }),
+  fillIn(unit),
+];
+
+for (const [label, unit] of units) {
+  test(`a fill folds with ${label}, and refuses the amounts of the other unit`, () => {
+    const p = foldProtocolEvents(filledIn(unit), alpha, unit);
+    assert.equal(p.markets.get("1")?.escrowMicros, String(10n * unit));
+    assert.equal(p.markets.get("1")?.feePoolMicros, String((6n * unit) / 100n));
+    assert.equal(p.makers.get(a(2))?.freeMicros, String(6n * unit));
+    assert.equal(p.fills.get(h(5))?.takerCost, String(6n * unit));
+    const other = unit === UNIT_6 ? UNIT_18 : UNIT_6;
+    assert.throws(
+      () => foldProtocolEvents([...filledIn(unit).slice(0, 3), fillIn(other)], alpha, unit),
+      /inconsistent fill/,
+    );
+  });
+
+  // INVALID refunds each side what its shares cost (6 and 4 units here); a p2-alpha-1 deployment pays half a unit a share.
+  const p2Alpha1 = { ...alpha, resolutionRules: "p2-alpha-1" as const };
+  for (const [outcome, taker, maker, rules] of [
+    ["YES", 10n, 0n, alpha],
+    ["NO", 0n, 10n, alpha],
+    ["INVALID", 6n, 4n, alpha],
+    ["INVALID under p2-alpha-1", 5n, 5n, p2Alpha1],
+  ] as const)
+    test(`a redemption after ${outcome} folds with ${label}`, () => {
+      const code = String(["YES", "NO", "INVALID"].indexOf(outcome.split(" ")[0]!));
+      const settled = [
+        ...filledIn(unit),
+        event("MarketProposed", { marketId: "1" }),
+        event("MarketFinalized", { marketId: "1", outcome: code }),
+      ];
+      const redeem = (account: string, yes: string, no: string, payout: bigint) =>
+        event("PositionRedeemed", { marketId: "1", account, yes, no, payout: String(payout) });
+      const redeemed = [
+        redeem(a(4), "10", "0", taker * unit),
+        redeem(a(2), "0", "10", maker * unit),
+      ];
+      const p = foldProtocolEvents([...settled, ...redeemed], rules, unit);
+      assert.equal(p.markets.get("1")?.escrowMicros, "0");
+      assert.equal(p.positions.get("1:" + a(4))?.redeemedPayoutMicros, String(taker * unit));
+      assert.equal(p.positions.get("1:" + a(2))?.redeemedPayoutMicros, String(maker * unit));
+      const other = unit === UNIT_6 ? UNIT_18 : UNIT_6;
+      assert.throws(
+        () => foldProtocolEvents([...settled, redeem(a(4), "10", "0", taker * other + 1n)], rules, unit),
+        /payout mismatch/,
+      );
+      if (taker > 0n)
+        assert.throws(
+          () => foldProtocolEvents([...settled, redeem(a(4), "10", "0", taker * other)], rules, unit),
+          /payout mismatch/,
+        );
+    });
+}

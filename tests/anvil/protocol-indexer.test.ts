@@ -23,7 +23,7 @@ import {
   rebuildChainProjection,
 } from "../../packages/application/src/chain-indexer.ts";
 import { foldProtocolEvents } from "../../packages/domain/src/protocol-reducer.ts";
-import { quoteTypes, RoleName } from "../../packages/schemas/src/index.ts";
+import { collateralOf, quoteTypes, RoleName } from "../../packages/schemas/src/index.ts";
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
 import { createTestDatabase } from "../helpers/database.ts";
 import { seedProtocolDeployment } from "../helpers/protocol-index.ts";
@@ -103,6 +103,7 @@ test(
           foldProtocolEvents(
             await store.loadCanonicalEvents(d.deploymentId),
             d.params,
+            collateralOf(d).unit,
           ),
         );
         for (const m of p.markets.values()) {

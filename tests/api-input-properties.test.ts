@@ -36,6 +36,7 @@ import {
   hash as blockHash,
 } from "./helpers/protocol-index.js";
 import { fakeProtocolReader } from "./helpers/protocol-reader.js";
+import { UNIT_6 } from "./helpers/units.js";
 
 const SEED = 20261223;
 const settings = (numRuns: number) => ({ seed: SEED, numRuns });
@@ -1047,6 +1048,7 @@ async function txFixture() {
         reader,
         content: { get: async () => null },
         deployment: async () => null,
+        unit: UNIT_6,
       }),
     ],
   });

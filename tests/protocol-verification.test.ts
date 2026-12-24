@@ -27,6 +27,7 @@ import {
   address,
 } from "./helpers/protocol-index.ts";
 import { createTestDatabase } from "./helpers/database.ts";
+import { UNIT_6 } from "./helpers/units.ts";
 
 function verifier(chain: FakeChain) {
   const manifest = protocolManifest();
@@ -62,7 +63,7 @@ function verifier(chain: FakeChain) {
         const b = [...chain.snapshot().blocks.values()].find(
           (b) => b.hash === params[1].blockHash,
         )!;
-        const p = foldProtocolEvents(chain.allEvents(b.number), presets.alpha);
+        const p = foldProtocolEvents(chain.allEvents(b.number), presets.alpha, UNIT_6);
         const latest = [...p.successors.values()].at(-1);
         const result =
           fn === "nextMarketId"
@@ -153,7 +154,7 @@ for (const replacement of [false, true])
       assert.equal(
         await rpc.reader.agrees(
           pending.hash,
-          foldProtocolEvents(chain.allEvents(pending.number), presets.alpha),
+          foldProtocolEvents(chain.allEvents(pending.number), presets.alpha, UNIT_6),
         ),
         true,
       );
@@ -189,7 +190,7 @@ test("batch verification checks only touched entities with bounded RPC concurren
   assert.equal(
     await rpc.reader.agrees(
       b.hash,
-      foldProtocolEvents(chain.allEvents(), presets.alpha),
+      foldProtocolEvents(chain.allEvents(), presets.alpha, UNIT_6),
       events,
     ),
     true,
@@ -361,7 +362,7 @@ test("a dispute finalized at the hard deadline agrees with the chain while its a
     event("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: proposer, bond: "10000000", choice: "0" }),
     event("DisputeFinalized", { disputeId: "1", choice: "1" }),
   ];
-  const p = foldProtocolEvents(events, presets.alpha);
+  const p = foldProtocolEvents(events, presets.alpha, UNIT_6);
   assert.equal(p.disputes.get("1")?.finalChoice, 1);
   const open = p.rounds.get("1:1")!;
   assert.equal(open.settled, false);
@@ -489,8 +490,8 @@ test("a credited appeal round that the contract started without its gate agrees 
     event("Appealed", { disputeId: "1", round: "1", appealRound: "1", appellant: proposer, bond: "10000000", choice: "0" }),
   ];
   const lifted = event("CreditGateLifted", { disputeId: "1", round: "1", appealRound: "1" });
-  const without = foldProtocolEvents(lead, rules);
-  const withLift = foldProtocolEvents([...lead, lifted], rules);
+  const without = foldProtocolEvents(lead, rules, UNIT_6);
+  const withLift = foldProtocolEvents([...lead, lifted], rules, UNIT_6);
   // Without the event the reducer rebuilds the level-1 threshold from the parameters alone.
   assert.equal(without.rounds.get("1:1")?.creditThreshold, rules.roundCreditThreshold[1]);
   assert.equal(withLift.rounds.get("1:1")?.creditThreshold, 0);

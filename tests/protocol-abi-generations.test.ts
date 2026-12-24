@@ -24,6 +24,7 @@ import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.ts
 import { protocolAbiFor } from "../packages/adapters/src/protocol-abi-generations.ts";
 import { protocolLogReader } from "../packages/adapters/src/protocol-log-reader.ts";
 import { txReceiptReader } from "../packages/adapters/src/tx-receipt-reader.ts";
+import { UNIT_6 } from "./helpers/units.ts";
 
 const SLOTS = [
   ["registry", "BlinkRegistry"],
@@ -170,7 +171,7 @@ test("the log reader decodes p2-alpha-1 market events the reducer then projects"
     ],
   );
   assert.deepEqual(events[1]?.args, { marketId: "1", openAt: "1001" });
-  assert.equal(foldProtocolEvents(events).markets.get("1")?.state, "OPEN");
+  assert.equal(foldProtocolEvents(events, presets.baseSepolia, UNIT_6).markets.get("1")?.state, "OPEN");
 });
 
 test("the log reader decodes EligibilityChanged on a current-generation deployment and the reducer ignores it", async () => {
@@ -209,7 +210,7 @@ test("the log reader decodes EligibilityChanged on a current-generation deployme
     events.map((e) => [e.contract, e.name, e.args]),
     [["JURORS", "EligibilityChanged", { juror, mask: "3" }]],
   );
-  assert.equal(foldProtocolEvents(events).jurors.size, 0);
+  assert.equal(foldProtocolEvents(events, presets.baseSepolia, UNIT_6).jurors.size, 0);
 });
 
 test("the log reader decodes RewardNotified by generation: p2-alpha-1 without the stream fields, the current ABI with them", async () => {
@@ -370,8 +371,8 @@ test("the log reader decodes CreditGateLifted on a current-generation deployment
   assert.deepEqual(events.at(-1)?.args, { disputeId: "1", round: "1", appealRound: "1" });
   assert.equal(events.at(-1)?.name, "CreditGateLifted");
   const rules = { ...presets.alpha, phaseInFinalizedMarkets: 0 };
-  assert.equal(foldProtocolEvents(events.slice(0, -1), rules).rounds.get("1:1")?.creditThreshold, 5);
-  assert.equal(foldProtocolEvents(events, rules).rounds.get("1:1")?.creditThreshold, 0);
+  assert.equal(foldProtocolEvents(events.slice(0, -1), rules, UNIT_6).rounds.get("1:1")?.creditThreshold, 5);
+  assert.equal(foldProtocolEvents(events, rules, UNIT_6).rounds.get("1:1")?.creditThreshold, 0);
 });
 
 test("the current ABI adds the credit record read, the eligibility reads and CreditGateLifted; the frozen p2-alpha-1 ABI is unchanged", () => {

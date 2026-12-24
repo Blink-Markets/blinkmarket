@@ -215,7 +215,7 @@ async function startAgent(
     fetcher: fixtureFetcher(world),
     log,
     pollingIntervalMs: 100,
-    jurorMinClaimMicros: options.minClaim ?? 1n,
+    jurorMinClaim: options.minClaim ?? 1n,
     // The platform mines one block a second, and most scenarios assert on what one tick does with the
     // events it reads: they read to the head. The confirmation depth is covered by tests/agents-event-*.test.ts,
     // by tests/anvil/agents-market-roles.test.ts and by the scenarios started with `defaultDepth`, which
@@ -869,7 +869,7 @@ test(
     assert.deepEqual(lines(third, "claim_blocked"), [], "a transient failure is not a refusal");
     assert.deepEqual(third.ctx.state.data.acted["juror.rewardsBlocked"] ?? [], []);
     assert.equal((await claimTick(third)).length, 1, "the claim is sent again on the next tick");
-    third.ctx.jurorMinClaimMicros = 10n ** 18n;
+    third.ctx.jurorMinClaim = 10n ** 18n;
     const sent = claimsSent(third);
     await run(third, juror);
     assert.equal(sent.count(), 0, "below the minimum, with the stream running, no claim is sent");
@@ -1370,7 +1370,7 @@ test(
     // jurors of the losing bond's cut), the juror settles and claims while next to nothing has accrued,
     // and then the stream runs on. The claim made early must not be the last.
     const a = agents.jurorA;
-    a.ctx.jurorMinClaimMicros = 1n;
+    a.ctx.jurorMinClaim = 1n;
     const disputeId = await startStream("stream");
     const blockedBefore = lines(a, "claim_blocked").length;
     await run(a, juror);
@@ -1386,7 +1386,7 @@ test(
     assert.equal(lines(a, "tick_error").length, 0);
 
     // Only what accrues next is owed, and it is below a minimum of 10,000 bUSD: no transaction.
-    a.ctx.jurorMinClaimMicros = 1_000_000n * 10_000n;
+    a.ctx.jurorMinClaim = 1_000_000n * 10_000n;
     const sent = claimsSent(a);
     try {
       await run(a, juror);
@@ -1423,7 +1423,7 @@ test(
   async () => {
     const b = agents.jurorB;
     const minimum = 10n ** 18n;
-    b.ctx.jurorMinClaimMicros = minimum;
+    b.ctx.jurorMinClaim = minimum;
     const sent = claimsSent(b);
     try {
       // While the stream runs the minimum is not reached: nothing is sent.

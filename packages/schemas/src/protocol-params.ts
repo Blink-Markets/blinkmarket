@@ -71,7 +71,7 @@ export const ProtocolParams = z
     // bUSD micros the creator escrows at creation, paid to the call that ends the market. Absent in the
     // p2-alpha-1 manifests, whose contracts have no such field.
     keeperReward: Uint256.optional(),
-    // The fee floor per fill (bUSD micros) and the maker's share of the taker rate (bps of feeBps, charged on the
+    // The fee floor per fill (collateral base units) and the maker's share of the taker rate (bps of feeBps, charged on the
     // notional). Absent in the p2-alpha-1 manifests: that generation has neither, and readers keep the old rules.
     minTakerFee: Uint256.optional(),
     makerFeeShareBps: u16.optional(),
@@ -89,6 +89,12 @@ export const ProtocolParams = z
       ctx.addIssue({
         code: "custom",
         message: "Params need exactly one of creditUnit and creditUnitMicros",
+      });
+    if (p.creditUnitMicros !== undefined && p.keeperReward !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "creditUnitMicros is the p2-alpha-1 name and has no keeperReward: a current generation names its credit unit creditUnit",
       });
     // Mirrors BlinkRegistry._validate. Absent only in the recorded p2-alpha-1 manifest.
     p.maxMarketDuration?.forEach((duration, cls) => {
@@ -118,6 +124,11 @@ export const ProtocolParams = z
     });
   });
 export type ProtocolParams = z.infer<typeof ProtocolParams>;
+
+/** The credit unit in collateral base units, whichever name the generation uses (the parse accepts exactly one). */
+export const creditUnitOf = (
+  params: Pick<ProtocolParams, "creditUnit" | "creditUnitMicros">,
+): bigint => BigInt((params.creditUnit ?? params.creditUnitMicros)!);
 
 const PARAMS_AMOUNTS = [
   "registrationFee",

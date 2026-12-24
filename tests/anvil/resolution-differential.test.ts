@@ -1,7 +1,7 @@
 // Differential test of the mechanism model's resolution rounds (`StylisedResolution`, resolution.ts) against today's
 // contracts on a local Anvil. Seeded, generated sequences of actions go to both sides with the same block time, and after
 // every action both sides must agree: accepted or refused (with the same error name), the market's and the dispute's state,
-// the current round, every bUSD balance the resolution can move, every juror's stake, and the treasury's slashed tokens.
+// the current round, every collateral balance the resolution can move, every juror's stake, and the treasury's slashed tokens.
 //
 // What the model's header leaves out, or takes from its host, and how this test treats it (never by a tolerance):
 //   creation challenges      not in the resolution sequences; the schedule test below covers their effect on the schedule.
@@ -64,7 +64,7 @@ import {
   type Outcome,
   type ResolutionParams,
 } from "../../packages/mechanism-model/src/index.ts";
-import { presets, type ProtocolParams } from "../../packages/schemas/src/index.ts";
+import { collateralOf, creditUnitOf, presets, type ProtocolParams } from "../../packages/schemas/src/index.ts";
 import { Prng, scenarioSeed } from "../../scripts/q13/prng.ts";
 import { deployAlphaProtocol, startAnvil, type Anvil } from "../helpers/anvil.ts";
 
@@ -145,12 +145,14 @@ interface Chain {
   anvil: Anvil;
   reads: ReturnType<typeof createPublicClient>;
   abis: { registry: Abi; jurors: Abi; markets: Abi; resolution: Abi; busd: Abi; token: Abi; faucet: Abi; all: Abi };
-  at: { registry: Address; jurors: Address; markets: Address; resolution: Address; busd: Address; token: Address; faucet: Address; treasury: Address };
+  at: { registry: Address; jurors: Address; markets: Address; resolution: Address; collateral: Address; token: Address; faucet: Address; treasury: Address };
   who: Record<Actor, Address>;
   templateId: Hex;
   finalizedSlot: Hex;
   snapshot: string;
   params: ProtocolParams;
+  /** The base units of one whole collateral token of the deployment. */
+  unit: bigint;
   model: ResolutionParams;
   /** What set-up staked on every role, and the share of it a lost bond takes, from the deployed parameters. */
   roleStake: bigint;
@@ -229,7 +231,7 @@ async function deploy(anvil: Anvil): Promise<Chain> {
     jurors: deployment.generation.jurors as Address,
     markets: deployment.generation.markets as Address,
     resolution: deployment.generation.resolution as Address,
-    busd: deployment.shared.busd as Address,
+    collateral: collateralOf(deployment).address as Address,
     token: deployment.shared.token as Address,
     faucet: deployment.shared.faucet as Address,
     treasury: deployment.treasury as Address,
@@ -242,20 +244,21 @@ async function deploy(anvil: Anvil): Promise<Chain> {
   for (const name of ACTORS) {
     const from = who[name];
     await must(c, from, at.faucet, abis.faucet, "claim");
-    for (const spender of [at.registry, at.markets, at.resolution]) await must(c, from, at.busd, abis.busd, "approve", [spender, max]);
+    for (const spender of [at.registry, at.markets, at.resolution]) await must(c, from, at.collateral, abis.busd, "approve", [spender, max]);
     await must(c, from, at.token, abis.token, "approve", [at.jurors, max]);
     await must(c, from, at.registry, abis.registry, "register");
     const stake = STAKES[name];
     if (stake !== undefined) await must(c, from, at.jurors, abis.jurors, "stake", [stake]);
   }
   const roleStake = BigInt(deployment.params.minRoleStake);
+  const { unit } = collateralOf(deployment);
   await must(c, who.creator, at.registry, abis.registry, "joinRole", [ROLE.CREATOR, roleStake]);
   for (const name of POSTERS) {
     await must(c, who[name], at.registry, abis.registry, "joinRole", [ROLE.PROPOSER, roleStake]);
     await must(c, who[name], at.registry, abis.registry, "joinRole", [ROLE.CHALLENGER, roleStake]);
   }
   await must(c, who.maker, at.registry, abis.registry, "joinRole", [ROLE.MAKER, roleStake]);
-  await must(c, who.maker, at.markets, abis.markets, "depositMaker", [100_000_000n]);
+  await must(c, who.maker, at.markets, abis.markets, "depositMaker", [100n * unit]);
   await must(c, who.J6, at.registry, abis.registry, "joinRole", [ROLE.TAKER, roleStake]);
   const template = await must(c, who.keeper, at.markets, abis.markets, "registerTemplate", [CLASS_B, PARSER_HASH, "blink://templates/differential"]);
   const templateId = (parseEventLogs({ abi: abis.markets, logs: template.logs, eventName: "TemplateRegistered" } as never) as unknown as { args: { templateId: Hex } }[])[0]!.args.templateId;
@@ -284,6 +287,7 @@ async function deploy(anvil: Anvil): Promise<Chain> {
     finalizedSlot,
     snapshot: await anvil.snapshot(),
     params: deployment.params,
+    unit,
     model: modelParams(p, CLASS_B),
     roleStake,
     roleSlashBps: BigInt(p.roleSlashBps),
@@ -508,7 +512,7 @@ class Scenario {
         if (credit === 0n) continue;
         this.now += 1n;
         await chain.anvil.setNextTimestamp(this.now);
-        await must(chain, at.markets, at.registry, abis.registry, "reportGain", [who[juror], ROLE.JUROR, credit * BigInt(chain.params.creditUnit!)]);
+        await must(chain, at.markets, at.registry, abis.registry, "reportGain", [who[juror], ROLE.JUROR, credit * creditUnitOf(chain.params)]);
         this.credit.set(juror, credit);
       }
       this.log.push(`credited jurors: ${show(Object.fromEntries(this.credit))}`);
@@ -533,10 +537,10 @@ class Scenario {
 
     const algebra = new IntegerAlgebra();
     this.ledger = new ShareLedger<bigint>(algebra);
-    for (const account of this.accounts()) this.ledger.mint(account, await read<bigint>(at.busd, abis.busd, "balanceOf", [account]));
+    for (const account of this.accounts()) this.ledger.mint(account, await read<bigint>(at.collateral, abis.busd, "balanceOf", [account]));
     this.host = new SimpleResolutionHost({ hasStakeOf: () => false, boundSharesOf: () => 0n });
-    const maxPayout = options.maxPairs * 1_000_000n;
-    this.same("the market's maxPayout, a pair paying 1 bUSD", await read<bigint>(at.markets, abis.markets, "maxPayout", [this.marketId]), maxPayout);
+    const maxPayout = options.maxPairs * chain.unit;
+    this.same("the market's maxPayout, a pair paying one unit of the collateral", await read<bigint>(at.markets, abis.markets, "maxPayout", [this.marketId]), maxPayout);
     this.host.addMarket({ marketId: this.marketId, creator: who.creator, maxPayout, ...this.times });
     this.host.setPhasedIn(options.credit !== undefined);
     // `BlinkMarkets.finalize` returns the creation bond to the creator: outside the model.
@@ -658,7 +662,7 @@ class Scenario {
         return send(chain, who[action.juror], at.jurors, abis.jurors, "stake", [action.amount]);
       case "reportGain":
       case "reportLoss":
-        return send(chain, at.markets, at.registry, abis.registry, action.kind, [who[action.juror], ROLE.JUROR, action.units * BigInt(chain.params.creditUnit!)]);
+        return send(chain, at.markets, at.registry, abis.registry, action.kind, [who[action.juror], ROLE.JUROR, action.units * creditUnitOf(chain.params)]);
     }
   }
 
@@ -962,8 +966,8 @@ class Scenario {
 
   /**
    * The model's header says its bonds round down as `BlinkResolution` does, and that today's contracts cannot show the
-   * direction: their base is `maxPairs` x 1,000,000 micros, a multiple of 10,000, so floor and ceiling give the same bond
-   * whatever the bps. This pins that fact and the value.
+   * direction: their base is `maxPairs` x one whole unit of the collateral, a multiple of 10,000, so floor and ceiling
+   * give the same bond whatever the bps. This pins that fact and the value.
    */
   private sameBondRounding(bond: bigint, bps: bigint): void {
     const base = this.host.market(this.marketId).maxPayout;
@@ -974,7 +978,7 @@ class Scenario {
 
   /**
    * The model rounds the juror cut of a lost bond down, as `_settleBonds` does. Every bond in this test (no poster has
-   * proposer or challenger credit when it posts, so no discount) is a multiple of 50,000 micros (500 bps of whole bUSD),
+   * proposer or challenger credit when it posts, so no discount) is a multiple of 500 bps of a whole unit of the collateral,
    * doubled by an appeal, so its cut divides evenly too and the direction cannot be observed here either: this pins that
    * the cut divides evenly.
    */
@@ -1015,7 +1019,7 @@ class Scenario {
       resolution<number>("proposedOutcome", [this.marketId]),
       resolution<boolean>("undecided", [this.marketId]),
       resolution<Address>("bountyWinner", [this.marketId]),
-      Promise.all(accounts.map((a) => read<bigint>(at.busd, abis.busd, "balanceOf", [a]))),
+      Promise.all(accounts.map((a) => read<bigint>(at.collateral, abis.busd, "balanceOf", [a]))),
       Promise.all(jurors.map((a) => read<bigint>(at.jurors, abis.jurors, "slashableStake", [who[a]]))),
       read<bigint>(at.token, abis.token, "balanceOf", [at.treasury]),
       this.disputeId === undefined ? undefined : resolution<[any, any]>("getDispute", [this.disputeId]),
@@ -1055,7 +1059,7 @@ class Scenario {
     }
     const names = [...ACTORS, "resolution", "jurors", "markets", "registry", "treasury"];
     this.same(
-      `${when}: bUSD balances`,
+      `${when}: collateral balances`,
       Object.fromEntries(names.map((n, i) => [n, balances[i]])),
       Object.fromEntries(names.map((n, i) => [n, this.ledger.balanceOf(accounts[i]!)])),
     );

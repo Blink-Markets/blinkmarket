@@ -19,7 +19,7 @@
 import { randomBytes } from "node:crypto";
 import { bytesToHex, parseEventLogs, type Hex } from "viem";
 import { agentAbi, voteCommitment } from "@blink/client";
-import { DEFAULT_JUROR_MIN_CLAIM_MICROS, type AgentContext } from "../lib/env.ts";
+import type { AgentContext } from "../lib/env.ts";
 import { blockAtOrAfter, chainOrigin, scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import {
@@ -412,7 +412,7 @@ async function replayRefusal(ctx: AgentContext, request: Parameters<typeof send>
 
 /**
  * Claims what the reward stream has accrued for this juror, whatever it voted in: when it reaches
- * the minimum (`ctx.jurorMinClaimMicros`, default 1 bUSD), or, once the stream has ended, whatever is left, so that
+ * the minimum (`ctx.jurorMinClaim`, default one whole unit of the collateral), or, once the stream has ended, whatever is left, so that
  * nothing stays behind and a transaction is not sent every tick. A claim counts only when the
  * receipt carries this juror's `RewardsClaimed`; a success without it is logged as `claim_empty`.
  * A transient failure is tried again on the next tick. A claim the chain refuses is logged once as
@@ -425,7 +425,7 @@ async function claimRewards(ctx: AgentContext) {
   const blocked = actedOn(ctx, REWARDS_BLOCKED);
   if (blocked.length > 0) return;
   const { claimable, ended } = await claimableRewards(ctx);
-  if (claimable <= 0n || (claimable < (ctx.jurorMinClaimMicros ?? DEFAULT_JUROR_MIN_CLAIM_MICROS) && !ended)) return;
+  if (claimable <= 0n || (claimable < ctx.jurorMinClaim && !ended)) return;
   const request = {
     address: ctx.deployment.generation.jurors as Hex,
     abi: agentAbi.jurors,

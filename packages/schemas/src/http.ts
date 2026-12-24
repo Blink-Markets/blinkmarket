@@ -172,12 +172,21 @@ export const ConfigResponse = z.strictObject({
   chainId: z.literal(84532),
   stage: z.enum(["architecture", "m2-identity", "m2-markets", "m2-trading"]),
   deployment: PublicDeployment.optional(),
-  asset: z.strictObject({
-    name: z.literal("Blink Test USD"),
-    symbol: z.literal("bUSD"),
-    decimals: z.literal(6),
-    hasValue: z.literal(false),
-  }),
+  // The collateral of the deployment served: 6-decimal bUSD, or the 18-decimal share of the testnet vault.
+  asset: z.union([
+    z.strictObject({
+      name: z.literal("Blink Test USD"),
+      symbol: z.literal("bUSD"),
+      decimals: z.literal(6),
+      hasValue: z.literal(false),
+    }),
+    z.strictObject({
+      name: z.literal("Blink Test USDC Vault"),
+      symbol: z.literal("tvUSDC"),
+      decimals: z.literal(18),
+      hasValue: z.literal(false),
+    }),
+  ]),
 });
 export type ConfigResponse = z.infer<typeof ConfigResponse>;
 const ListQuery = z

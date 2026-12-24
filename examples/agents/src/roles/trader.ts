@@ -20,6 +20,7 @@ import {
   QuoteVerificationError,
   ROLE,
   agentAbi,
+  collateralOf,
   feeOf,
   minTakerFeeOf,
   verifySignedQuote,
@@ -33,7 +34,6 @@ const QUANTITY = "10";
 /** The model's probability of the side it buys must beat the best quote's price by this much. */
 const MIN_EDGE_BPS = 500;
 const MAX_RFQ_ATTEMPTS = 3;
-const UNIT = 1_000_000n;
 /** Market ids this trader has filled, redeemed, and passed on for lack of an edge (`state.acted`). */
 const FILLED = "trader.filled";
 const REDEEMED = "trader.redeemed";
@@ -123,7 +123,7 @@ const consumedNow = (ctx: AgentContext, digest: Hex) =>
 
 /** Joins TAKER once; the stake is approved exactly. */
 async function ensureTakerRole(ctx: AgentContext) {
-  const { generation, shared, params } = ctx.deployment;
+  const { generation, params } = ctx.deployment;
   const registry = generation.registry as Hex;
   const held = await ctx.publicClient.readContract({
     address: registry,
@@ -134,7 +134,7 @@ async function ensureTakerRole(ctx: AgentContext) {
   if (held) return;
   const stake = BigInt(params.minRoleStake);
   await send(ctx, "APPROVE_STAKE", {
-    address: shared.busd as Hex,
+    address: collateralOf(ctx.deployment).address as Hex,
     abi: agentAbi.usd,
     functionName: "approve",
     args: [registry, stake],
@@ -151,11 +151,12 @@ async function ensureTakerRole(ctx: AgentContext) {
 /** Claims test bUSD when the balance cannot cover the most one fill can cost. */
 async function ensureFunds(ctx: AgentContext, quantity: string) {
   const { shared, params } = ctx.deployment;
-  // All shares at nearly a dollar, plus the fee.
-  const shares = BigInt(quantity) * UNIT;
+  const collateral = collateralOf(ctx.deployment);
+  // All shares at nearly one whole unit each, plus the fee.
+  const shares = BigInt(quantity) * collateral.unit;
   const worstFill = shares + feeOf(shares, params.feeBps, minTakerFeeOf(params));
   const balance = await ctx.publicClient.readContract({
-    address: shared.busd as Hex,
+    address: collateral.address as Hex,
     abi: agentAbi.usd,
     functionName: "balanceOf",
     args: [ctx.account.address],
@@ -405,6 +406,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
             ...(await verifySignedQuote(quote, signature as Hex, {
               publicClient,
               deployment: ctx.deployment,
+              unit: collateralOf(ctx.deployment).unit,
               market,
               rfq: { marketId, side, quantity: s.quantity, taker: address },
               now: blockTime,
@@ -442,7 +444,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     }
     // The approval covers the cost and the fee, never more.
     await send(ctx, "APPROVE_FILL", {
-      address: ctx.deployment.shared.busd as Hex,
+      address: collateralOf(ctx.deployment).address as Hex,
       abi: agentAbi.usd,
       functionName: "approve",
       args: [markets, best.maxCost],

@@ -22,6 +22,7 @@ import {
 } from "./helpers/fake-chain.ts";
 import { createTestDatabase } from "./helpers/database.ts";
 import { seedProtocolDeployment } from "./helpers/protocol-index.ts";
+import { UNIT_6 } from "./helpers/units.ts";
 export async function setup(
   options: {
     reader?: FakeReaderOptions;
@@ -76,7 +77,7 @@ test("initial sync and overlapping duplicate logs count once", async () => {
     assert.equal((await s.indexer.syncOnce()).advancedTo, 14n);
     assert.deepEqual(
       await s.store.loadProjection("d1"),
-      foldProtocolEvents(s.chain.allEvents(), presets.alpha),
+      foldProtocolEvents(s.chain.allEvents(), presets.alpha, UNIT_6),
     );
     s.chain.mine();
     await s.indexer.syncOnce();
@@ -311,7 +312,7 @@ test("a previously orphaned branch revives its event rows", async () => {
     await s.indexer.syncOnce();
     assert.deepEqual(
       await s.store.loadProjection("d1"),
-      foldProtocolEvents(s.chain.allEvents(), presets.alpha),
+      foldProtocolEvents(s.chain.allEvents(), presets.alpha, UNIT_6),
     );
     assert.equal(
       (
@@ -416,7 +417,7 @@ test("projection drift refolds the journal and repairs every changed row", async
     assert.equal((await s.indexer.syncOnce()).gateReason, null);
     assert.deepEqual(
       await s.store.loadProjection("d1"),
-      foldProtocolEvents(s.chain.allEvents(), presets.alpha),
+      foldProtocolEvents(s.chain.allEvents(), presets.alpha, UNIT_6),
     );
   } finally {
     await s.close();
