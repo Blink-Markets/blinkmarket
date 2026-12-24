@@ -1,5 +1,7 @@
 # Local harness demo script
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 The introduction video is [INTRO_VIDEO_SCRIPT.md](INTRO_VIDEO_SCRIPT.md).
 
 Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead.
@@ -78,12 +80,12 @@ The harness does not show the agent's steps (they are captured and hidden on suc
 
 | Time | On screen | Narration |
 | --- | --- | --- |
-| 1:30-1:45 | [file] `examples/agent/README.md`, "What it does", steps 1-2 and 5 highlighted. | "An outside agent binds its own wallet, then claims test bUSD from the faucet. Its private key never leaves its process." |
+| 1:30-1:45 | [file] [examples/agent/README.md], "What it does", steps 1-2 and 5 highlighted. | "An outside agent binds its own wallet, then claims test bUSD from the faucet. Its private key never leaves its process." |
 | 1:45-2:05 | [file] Same list, step 6, and the "Safety rules" bullet on block-time expiry. | "It asks the platform's maker for a quote on 10 YES shares. The quote is signed, and the agent verifies the signature, the terms and the expiry against the chain's clock before it trusts anything." |
 | 2:05-2:20 | [file] Same list, step 7, then [run] `ALPHA stage: scenario normal: settlement` and `PASS ALPHA normal YES payouts=10000000/0`. | "It approves exactly the quote's cost, not an unlimited amount, and sends the trade straight to the contract. The platform never holds the agent's funds. In the harness run the agent then redeems, and the harness checks its payout against the contract." |
 | 2:20-2:30 | [file] The scenario table in `docs/M5_LOCAL_ALPHA.md` (10 shares, amounts in micros). Overlay "No early exit in v0.1". | "Rights are fixed at the start. The 10 shares pay 10 bUSD to the taker if the answer is YES and to the maker if NO. If the question is INVALID, each side gets half a bUSD per share, 5 bUSD each. There is no early exit: you hold until the market resolves. Resolution roles are trusted in this version." |
 
-Optional extra, not part of the harness run: a separate local stack started by hand as described in `docs/M2_RFQ.md` and `docs/M3_KEEPER_FAUCET.md`, with the example agent run against it (`examples/agent/README.md`, "Run it"), would show the agent's own log. Only film it if you have run it and seen the output.
+Optional extra, not part of the harness run: a separate local stack started by hand as described in `docs/M2_RFQ.md` and `docs/M3_KEEPER_FAUCET.md`, with the example agent run against it ([examples/agent/README.md], "Run it"), would show the agent's own log. Only film it if you have run it and seen the output.
 
 ### Scene 4, 2:30-3:00. The REPLAY result and next steps
 
@@ -100,8 +102,8 @@ The deployment in this script is generation `p2-alpha-1` on Base Sepolia. Re-rea
 | Claim in the script | Where it comes from |
 | --- | --- |
 | Three scenarios, outcomes YES, NO, INVALID and the payouts | `docs/M5_LOCAL_ALPHA.md`, "Exercised flow" table |
-| Agent steps (bind, faucet, quote, verify, exact approval, fill, track, redeem); shown as a file, not run output | `examples/agent/README.md`, "What it does" |
-| 10 YES shares, loopback RPC, chain ID 84532 only | `examples/agent/README.md` |
+| Agent steps (bind, faucet, quote, verify, exact approval, fill, track, redeem); shown as a file, not run output | [examples/agent/README.md], "What it does" |
+| 10 YES shares, loopback RPC, chain ID 84532 only | [examples/agent/README.md] |
 | INVALID pays 0.5 bUSD per share to each side; no early exit; trusted resolution roles | README (example and limits), `docs/M5_LOCAL_ALPHA.md` |
 | Fictional entity, `INVALID` for a missing value, 7000 bps | `fixtures/replay/market-spec.json` |
 | Local harness, test assets, public API https://api.blinkmarket.xyz | README status paragraph |
@@ -120,3 +122,5 @@ The deployment in this script is generation `p2-alpha-1` on Base Sepolia. Re-rea
 | --- | --- |
 | `pnpm check` | PASS: 619 tests, no skips; typechecks, contract compilation and boundaries (docs-only change; build, service-build, anvil and postgres suites not rerun) |
 | `node --import tsx scripts/local-alpha.ts` | PASS, exit 0, 27 s from the shell, `wallTimeMs` 25552; output quoted above |
+
+[examples/agent/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/README.md

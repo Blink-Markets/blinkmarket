@@ -2,6 +2,8 @@
 
 > Partly historical: the signer image described here was removed in P2 Task 1; the images are now API, worker and indexer. Task 11 added a check that no started container holds a key. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 This slice makes the four backend services container images that build reproducibly from the existing esbuild bundles and run locally. The images are not published to a registry, signed or paid for; all keys are the public Anvil test keys. Generation `p2-alpha-1` on Base Sepolia is a separate deployment ([deployment page](../apps/web/content/docs/deployment.md)).
 
 ## Images
@@ -11,7 +13,7 @@ This slice makes the four backend services container images that build reproduci
 | `blink-api` | `infra/Dockerfile.api` | 3001 (`API_PORT`) | `BLINK_API_MODE` selects the layers; `trading` needs the database, signer, RPC and object directories |
 | `blink-worker` | `infra/Dockerfile.worker` | 3002, loopback only | Health listener is fixed in code; reachable only by the container's own healthcheck |
 | `blink-indexer` | `infra/Dockerfile.indexer` | 3003 (`INDEXER_PORT`) | `CHAIN_INDEXER_ENABLED`, creation polling and tx tracking each have their own switch |
-| `blink-signer` | `infra/Dockerfile.signer` | 3004 (`SIGNER_PORT`) | The only listener is the internal sign port; keep it on a private network |
+| `blink-signer` | [infra/Dockerfile.signer] | 3004 (`SIGNER_PORT`) | The only listener is the internal sign port; keep it on a private network |
 
 Common rules, all enforced by `tests/images.test.mjs`:
 
@@ -55,7 +57,7 @@ pnpm images:smoke -- --full     # implies --market; adds keeper finalize and red
 4. asserts all four containers are running, `healthy` and non-root, and the signer, worker and indexer ready (the default run then switches trading on and asserts the API reports `ready`);
 5. faucet: the external agent binds its wallet and claims; the mint is signed by the signer container and lands on chain;
 6. `--market` and `--full` only: a market, through the normal path with only the windows shortened as far as the rules allow: evidence import (host admin tool, copied into the data volume), discovery candidate, approval (spec archived by the API container), creation transaction, indexer ingest, forecast window, the three platform forecasts run by the worker container, trading switched on in the deployment row (no signer restart: since A9 the signer reads `tradingEnabled` per sign request), the API reports `{status: ready, reasons: []}` (it carried `tradingEnabled` until issue #118 removed it);
-7. `--market` and `--full` only: the example agent (`examples/agent/run.ts`) quotes (the signer signs), approves exactly, fills, and the run asserts the indexer container ingested the position (`chain.positions` equals the contract's `getPosition`, 10 YES shares);
+7. `--market` and `--full` only: the example agent ([examples/agent/run.ts]) quotes (the signer signs), approves exactly, fills, and the run asserts the indexer container ingested the position (`chain.positions` equals the contract's `getPosition`, 10 YES shares);
 8. `--full` only: waits for the market to close, the proposer proposes, the keeper job in the worker container finalizes after the 120 s challenge (worker to signer bearer-token auth, the keeper send, one `FINALIZE_UNCHALLENGED` intent), the agent sees FINAL through the API and redeems; asserts the taker is paid 10,000,000 micro-bUSD and the maker 0, like `pnpm alpha:local`'s normal scenario;
 9. no container log contains a generated password, caller token or key; always runs `docker compose down -v`.
 
@@ -72,8 +74,8 @@ The business clock is never shifted: the production guard (`assertProductionCloc
 The 34 minutes of `--market` are the shortest the normal path allows (no domain change):
 
 - `packages/domain/src/forecast-windows.ts:20-29`: the earliest window ends at `closeAt - 1 h` and opens 30 minutes earlier, and only when `now < closeAt - 1 h`;
-- `packages/application/src/rfq.ts:320` refuses every quote without a snapshot (409 `STALE_FORECAST`);
-- `packages/adapters/src/platform-run-store.ts:86-93` and `packages/application/src/platform-forecaster.ts:143-157`: a forecaster reads only evidence observed at or before its window's opening (`NO_EVIDENCE_BEFORE_CUTOFF` otherwise), and `evidence.records.observed_at` is the import time.
+- [packages/application/src/rfq.ts:320] refuses every quote without a snapshot (409 `STALE_FORECAST`);
+- [packages/adapters/src/platform-run-store.ts:86-93] and [packages/application/src/platform-forecaster.ts:143-157]: a forecaster reads only evidence observed at or before its window's opening (`NO_EVIDENCE_BEFORE_CUTOFF` otherwise), and `evidence.records.observed_at` is the import time.
 
 So the smoke sets `closeAt` to the evidence's `observed_at` plus 5,550 s: the window opens 150 s after the import, ends about 32 minutes after it, and the first quote follows. `--full` then waits for the remaining hour to `closeAt`, and the 120 s challenge. The `--market` and `--full` durations were measured on 2026-10-17, on hardware shared with other agents (Docker 28.3.2, arm64); the final `--full` lines were:
 
@@ -109,3 +111,9 @@ Run on 2026-10-17 with Docker 28.3.2:
 - `pnpm images:smoke` (fast default): ok in 74 s. `--market` ok in 2028 s and `--full` ok in 5764 s, measured before the mode split (not re-run after it); no container, volume or network left afterwards.
 - Correction (controller, after the merge): until the smoke ran `docker compose build`, Compose reused any existing `blink-<service>:local` tag, and the existing tags dated from before the A1 fix rounds. The runs above therefore exercised older bundles; the Dockerfile properties themselves were verified by `tests/images.test.mjs`, which builds fresh `:test` images. A `--market` run on `main` after A9 failed with `TRADING_DISABLED` from such a stale signer image, which exposed the problem. With the rebuild in place, on `main`: fast ok in 103 s, `--market` ok in 2034 s with no signer restart, and `--full` ok in 5768 s (keeper finalized, agent redeemed 10,000,000 micro-bUSD, maker 0).
 - `pnpm typecheck`: passes. `pnpm check` (619 pass) and `pnpm build:services && pnpm test:service-build` (5 pass) ran in round 2; round 3 changed only the smoke script and this document. Round 1 results for `test:anvil` (50 pass) and `test:postgres` (53 pass) stand. `pnpm build` was not needed: no web-consumed package changed.
+
+[infra/Dockerfile.signer]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/infra/Dockerfile.signer
+[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/run.ts
+[packages/application/src/rfq.ts:320]: https://github.com/Blink-Markets/blinkmarket/blob/1596760/packages/application/src/rfq.ts#L320
+[packages/adapters/src/platform-run-store.ts:86-93]: https://github.com/Blink-Markets/blinkmarket/blob/1596760/packages/adapters/src/platform-run-store.ts#L86-L93
+[packages/application/src/platform-forecaster.ts:143-157]: https://github.com/Blink-Markets/blinkmarket/blob/1596760/packages/application/src/platform-forecaster.ts#L143-L157

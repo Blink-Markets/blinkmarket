@@ -1,5 +1,7 @@
 # Task A6 report — deployment runbook and preflight
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 Status: **DONE_WITH_CONCERNS**
 
 ## Implemented
@@ -44,9 +46,11 @@ Status: **DONE_WITH_CONCERNS**
 ## Fix round 1
 
 - Added table-driven signer and webhook URL tests for spoofed suffix hosts, decimal loopback, IPv4-mapped IPv6, IPv6 ULA/loopback, RFC 1918 boundaries, and link-local metadata addresses. Each rejection checks its exact preflight code; accepted rows require a complete profile to pass.
-- Rebuilt variable derivation with the TypeScript AST across every `.ts` file under `apps/{api,worker,indexer,signer}/src` and package tool scripts used by the runbook. It follows direct reads, aliases, destructuring, bracket reads, dynamic lookup maps and parser helpers; a synthetic unlisted helper read proves coverage failure. `BLINK_ALLOW_TEST_CLOCK` must be absent and is rejected as `PREFLIGHT_TEST_CLOCK_FORBIDDEN`.
+- Rebuilt variable derivation with the TypeScript AST across every `.ts` file under [apps/{api,worker,indexer,signer}/src] and package tool scripts used by the runbook. It follows direct reads, aliases, destructuring, bracket reads, dynamic lookup maps and parser helpers; a synthetic unlisted helper read proves coverage failure. `BLINK_ALLOW_TEST_CLOCK` must be absent and is rejected as `PREFLIGHT_TEST_CLOCK_FORBIDDEN`.
 - Extended public-value detection for three-segment JWTs, 32+ character opaque values, AWS `AKIA` identifiers, `sk-` and `ghp_` provider tokens, key-like URL query values and long path tokens, with safe URL/chain-ID pass cases. A service env containing `DEPLOYER_PRIVATE_KEY` is rejected as `PREFLIGHT_DEPLOYER_KEY_FORBIDDEN`; that key was removed from the sample env and is supplied only in the user's shell for the approved broadcast command.
 - Corrected the broadcast command to require `--out <manifest-file>`, documented that output manifest as the input to verification and registration, checked runbook package commands/arguments, and stated that no remote REPLAY smoke command exists (`pnpm alpha:local` is local only). Added `docs/M5_DEPLOYMENT_PREFLIGHT.md` with rejection codes, results and offline/sink limits.
 - RED evidence: before the fixes, the expanded tests failed on unlisted test-clock and deployer-key handling and missing public token detection; the DNS/IP acceptance matrix also exposed fixture setup issues. After fixes those regressions are green.
 - GREEN verification: `node --import tsx --test tests/deploy-preflight.test.ts` — 13/13; template preflight — expected exit 1, `PREFLIGHT_PLACEHOLDER: BLINK_API_MODE`; fake profile — `DEPLOY PREFLIGHT ok: Base Sepolia profile, environment rules passed (offline)`; `pnpm build:services && pnpm test:service-build` — 6/6; `pnpm typecheck && pnpm check:boundaries` — passed.
 - No remote deployment, alert, signing, broadcast, provisioning or spend was performed. Full `pnpm check` is being run by the controller as specified in the fix-round dispatch.
+
+[apps/{api,worker,indexer,signer}/src]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/apps

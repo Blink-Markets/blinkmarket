@@ -2,6 +2,8 @@
 
 > Partly historical: the drill was reduced in P2 Task 1 to infrastructure rows, schema, grants and cursor lease recovery of a real `pg_dump` and restore. The quote reservation and the v0.1 harness steps described here no longer exist. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 This is the §17.3 "backup restore succeeds" evidence, runnable locally and in CI. It builds
 on a quiescent local database. `pnpm drill:restore <deploymentId>` compares table fingerprints,
 schema and the cursor, then clears the lease. It does not run `pnpm chain:rebuild` and it accepts
@@ -80,7 +82,7 @@ run is aborted; the test checks for leftovers.
 | diverged restore | cursor changed after restore | `RESTORE_NOT_EQUAL_TO_DUMP` |
 
 The contract views are compared with `RESTORE_CONTRACT_MISMATCH`. A unit test in
-`tests/quote-reconcile.test.ts` pins the reconciler rule for a lagging, gated and stale cursor.
+[tests/quote-reconcile.test.ts] pins the reconciler rule for a lagging, gated and stale cursor.
 
 ## Run
 
@@ -139,11 +141,11 @@ needs to be held back for it. Real restores differ from the drill in these ways:
 
 Run on 2026-10-18 against PostgreSQL 17.6 on port 55415 (see the task report for output):
 
-- `pnpm check`: passes (includes the new reconciler unit test and `tests/quote-reconcile.test.ts`).
+- `pnpm check`: passes (includes the new reconciler unit test and [tests/quote-reconcile.test.ts]).
 - `pnpm build:services && pnpm test:service-build`: passes.
 - `pnpm test:anvil`, `pnpm test:postgres`, `pnpm alpha:local`: pass.
 - `pnpm drill:restore:test`: passes (five drill runs, about 2 minutes).
-- Existing expectations changed, both in `tests/quote-reconcile.test.ts`, both because a cursor
+- Existing expectations changed, both in [tests/quote-reconcile.test.ts], both because a cursor
   that is not fresh is now refused: "while the indexer's cursor is gated nothing is concluded"
   now also expects `skipped: "INDEXER_LAG"` (the counts are the same zeros); and "expiry
   releases on the block time of the cursor, never on a local clock" now refreshes the cursor
@@ -164,3 +166,5 @@ Run on 2026-10-18 against PostgreSQL 17.6 on port 55415 (see the task report for
 - Tool containers need Docker and the `postgres:17.6` image; an image digest is not pinned
   here (see the image tasks). Only the Docker Desktop network path ran locally; the
   Linux `--network host` path is for CI.
+
+[tests/quote-reconcile.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/quote-reconcile.test.ts

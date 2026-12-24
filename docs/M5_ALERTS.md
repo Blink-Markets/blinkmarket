@@ -2,6 +2,8 @@
 
 > The `budget` and maker-pool `pause` alert sources below were removed with the platform budgets, signer and keeper in P2 Tasks 1 and 2. The worker now produces `rpc`, `indexer_lag`, `jobs_dead`, `fees_undistributed`, `deadline_far`, `round_restarted_near_deadline` and `keeper_overdue`, plus `pause` from the legacy pause projection. Delivery, sinks and the episode model are unchanged. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md). Generation `p2-alpha-1` is on Base Sepolia.
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 This completes the A4 delivery slice and the A4b producers, not all of M5 or public Alpha readiness.
 
 The worker now delivers every `alert.*` outbox event through the `AlertSink` port and the `alert.deliver` job. Dispatch inserts the job and marks the outbox event dispatched in one transaction. Dispatched means queued, not delivered: only a successful sink response followed by a fenced queue acknowledgement sets the job to `SUCCEEDED`. Replaying an event preserves the unique `outbox:<event UUID>:alert.deliver` job key. The payload and webhook `Idempotency-Key` use `alert:<event UUID>` for receiver deduplication.
@@ -84,7 +86,7 @@ A4 results after fix rounds 1 and 2 (2026-10-17): `tests/alerts.test.ts` 16/16, 
 A4b results (2026-10-17, local PostgreSQL on 127.0.0.1:55414, Anvil chain id 84532):
 
 - `node --import tsx --test tests/alert-evaluate.test.ts`: 17/17 pass (episode transitions with no duplicate OPEN, the re-alert interval, CLEARED, one test per family from its real condition, RPC streak and probe codes, keeper not configured, deployment fallback, transactional episode+outbox, grants, payload allow-list, configuration).
-- `tests/alerts.test.ts` gained the never-failed stall case (N1), the worker sink-selection test and the redirect-refusal test (Minor 7); `tests/keeper-decisions.test.ts` proves `keeperDueSince` agrees with `keeperDecision`.
+- `tests/alerts.test.ts` gained the never-failed stall case (N1), the worker sink-selection test and the redirect-refusal test (Minor 7); [tests/keeper-decisions.test.ts] proves `keeperDueSince` agrees with `keeperDecision`.
 - `pnpm check`: 664/664 tests pass, 0 fail, 0 skipped; typecheck, contracts and package boundaries pass.
 - `pnpm build` (schemas are unchanged; run anyway): pass. `pnpm build:services && pnpm test:service-build`: pass, 5/5.
 - `pnpm test:anvil`: 50/50 pass.
@@ -102,3 +104,5 @@ A4b fix round 2 (2026-10-17): `tests/alert-evaluate.test.ts` 33/33 (new: prune-a
 - Producers read the worker's own database and RPC view only (see the known limits above); there is no external uptime monitor.
 
 Migrations `0022_alert_episodes.sql`, `0034_fees_undistributed_alert.sql` and `0037_deadline_alert_families.sql` define the episode table and widen its family check. No changes were made to the web app, README, roadmap, previous migrations, or the existing local Alpha scenarios.
+
+[tests/keeper-decisions.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/keeper-decisions.test.ts
