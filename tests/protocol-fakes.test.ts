@@ -179,6 +179,7 @@ test("fakeSignatureVerifier reads only a bad signature as invalid, and throws on
   assert.equal((await check(typedData)).valid, true);
   for (const bad of ["0x", "0x1234", `0x${"00".repeat(65)}`, `0x${"ff".repeat(65)}`] as const)
     assert.equal((await check(typedData, bad)).valid, false, bad);
+  await assert.rejects(check(typedData, null as never), TypeError, "a signature that is missing");
   await assert.rejects(check({ ...typedData, types: {} }), "a type that is missing");
   await assert.rejects(check({ ...typedData, message: {} }), "a field that is missing");
   await assert.rejects(check({ ...typedData, message: { to: "0x12" } }), "a value of the wrong type");

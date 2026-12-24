@@ -9,7 +9,8 @@ import type { Address } from "../../packages/schemas/src/index.ts";
  * Local stand-in for viemSignatureVerifier. An EOA is checked by recovery; a listed contract wallet
  * (`contractWallets[wallet] = owner`) accepts its owner's signature, like the ERC-1271 mock. Recovery
  * is allowed here because this is a test fake; platform code goes through SignatureVerifier.
- * Only a failed recovery reads as an invalid signature: data that cannot be hashed throws.
+ * Only a signature that does not recover reads as invalid: data that cannot be hashed throws, and
+ * so does a signature that is not a string.
  */
 export function fakeSignatureVerifier(
   opts: { contractWallets?: Record<Address, Address> } = {},
@@ -34,7 +35,9 @@ export function fakeSignatureVerifier(
           expected,
         blockNumber,
       };
-    } catch {
+    } catch (error) {
+      // viem refuses a malformed signature with a plain Error; a TypeError is a bug in the caller.
+      if (error instanceof TypeError) throw error;
       return { valid: false, blockNumber };
     }
   };
