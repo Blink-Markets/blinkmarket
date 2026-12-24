@@ -2,6 +2,7 @@
 pragma solidity 0.8.30;
 
 import {UnitHarness} from "./UnitHarness.sol";
+import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {IBlinkMarkets} from "../../src/protocol/interfaces/IBlinkMarkets.sol";
 import {Outcome, Role} from "../../src/protocol/BlinkTypes.sol";
 
@@ -273,5 +274,37 @@ contract VaultCollateralTest is UnitHarness {
             eq(shareAsset.balanceOf(participants[i]), got);
         }
         require(shareAsset.balanceOf(address(shareVault)) >= shareVault.totalAssets() + shareVault.reserve(), "the vault owes more than it holds");
+    }
+
+    // The security bound compares like with like when the price counts in shares: 40,000 tokens at 5 shares and a 20%
+    // quorum cost 20,000 shares to attack, which at a multiple of 2 covers exactly one market at the configured cap.
+    function test_aMarketAtTheConfiguredCapFitsTheSecurityBoundExactly() public {
+        for (uint256 i; i < 36; ++i) {
+            address donor = address(uint160(uint256(keccak256(abi.encode("bound donor", i)))));
+            vm.startPrank(donor);
+            faucet.claim();
+            token.transfer(juror, 1000e18);
+            vm.stopPrank();
+        }
+        vm.prank(juror);
+        jurors.stake(36_000e18);
+        eq(jurors.attackCostMicros(), 20_000e18);
+        uint256 id = _create(creator, p.maxMarketPairs);
+        eq(markets.openPayoutTotal(), 10_000e18);
+        eq(markets.getMarket(id).maxPairs, 10_000);
+        IBlinkMarkets.CreateArgs memory a = _args(1);
+        vm.expectRevert(BlinkMarkets.SecurityBoundExceeded.selector);
+        vm.prank(creator);
+        markets.createMarket(a);
+    }
+
+    // A price source that still counts in 6 decimals makes the bound 10^12 times too small: not even one pair opens.
+    function test_aSixDecimalPriceOnSharesBlocksEveryMarket() public {
+        tokenPriceOverride = 5e6;
+        _setUpOn(_newVault(0, 0), 5 * 1e18);
+        IBlinkMarkets.CreateArgs memory a = _args(1);
+        vm.expectRevert(BlinkMarkets.SecurityBoundExceeded.selector);
+        vm.prank(creator);
+        markets.createMarket(a);
     }
 }

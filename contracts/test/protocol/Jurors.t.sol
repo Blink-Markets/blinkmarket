@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ProtocolBase, ONE, MICRO} from "./ProtocolBase.sol";
+import {ProtocolBase, Vm, ONE, MICRO} from "./ProtocolBase.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
 import {FixedPriceSource} from "../../src/protocol/FixedPriceSource.sol";
 import {Params, GenerationAddresses, Role} from "../../src/protocol/BlinkTypes.sol";
@@ -452,6 +452,51 @@ contract JurorsTest is ProtocolBase {
         near(claimed(alice), R + 24 * ONE, 1);
         near(jurors.rewardsOwed(), 0, 1);
         assertSolvent();
+    }
+
+    // the RewardNotified a top-up emits carries the stream as the contract holds it afterwards
+    function _notifyAndCheckEvent(address from, uint256 amount) internal {
+        vm.recordLogs();
+        notify(from, amount);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 seen;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] != BlinkJurors.RewardNotified.selector) continue;
+            ++seen;
+            eq(uint256(logs[i].topics[1]), uint256(uint160(address(markets)))); // the caller of notifyReward, not who paid
+            (uint256 a, uint256 rpt, uint256 rate, uint256 finish) =
+                abi.decode(logs[i].data, (uint256, uint256, uint256, uint256));
+            eq(a, amount);
+            eq(rpt, jurors.rewardPerTokenStored());
+            eq(rate, jurors.rewardRate());
+            eq(finish, jurors.periodFinish());
+        }
+        eq(seen, 1);
+    }
+
+    function test_rewardNotifiedCarriesTheFreshStream() public {
+        stakeAs(alice, 100e18);
+        _notifyAndCheckEvent(carol, R);
+        eq(jurors.rewardRate(), R * 1e18 / STREAM);
+    }
+
+    function test_rewardNotifiedCarriesATopUpInARunningStream() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        _notifyAndCheckEvent(carol, R);
+        vm.warp(t0 + STREAM / 2);
+        _notifyAndCheckEvent(bob, R);
+        eq(jurors.periodFinish(), t0 + STREAM);
+    }
+
+    function test_rewardNotifiedCarriesATopUpWithLessThanADayLeft() public {
+        stakeAs(alice, 100e18);
+        uint256 t0 = token.clock();
+        _notifyAndCheckEvent(carol, R);
+        vm.warp(t0 + STREAM - 1 hours);
+        uint256 now_ = token.clock();
+        _notifyAndCheckEvent(bob, 24 * ONE);
+        eq(jurors.periodFinish(), now_ + 1 days);
     }
 
     function test_topUpAfterTheStreamEndedStartsAFullPeriod() public {

@@ -35,6 +35,7 @@ import { forecaster } from "../../examples/agents/src/roles/forecaster.ts";
 import { maker } from "../../examples/agents/src/roles/maker.ts";
 import { createTrader } from "../../examples/agents/src/roles/trader.ts";
 import { startAlphaPlatform, waitFor, type AlphaPlatform } from "../../scripts/alpha/platform.ts";
+import { claimAsSharesCalls } from "../helpers/shares.ts";
 import { redacted } from "./redact.ts";
 
 const CREDENTIALS = ["CDP_API_KEY_ID", "CDP_API_KEY_SECRET", "CDP_WALLET_SECRET"] as const;
@@ -146,8 +147,9 @@ async function stakeJurors(platform: AlphaPlatform) {
   for (const juror of [platform.accounts.arbiter, platform.accounts.minter]) {
     const call = (address: string, abi: unknown, fn: string, args: unknown[] = []) =>
       write(platform, juror, address, abi as Abi, fn, args);
-    await call(shared.faucet, agentAbi.faucet, "claim");
-    await call(shared.busd, agentAbi.usd, "approve", [generation.registry, BigInt(params.registrationFee)]);
+    // The registration fee is paid in the deployment's collateral: vault shares where there is a vault.
+    for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, juror.address)) await call(address, abi, fn, [...args]);
+    await call(collateralOf(platform.deployment).address, agentAbi.usd, "approve", [generation.registry, BigInt(params.registrationFee)]);
     await call(generation.registry, agentAbi.registry, "register");
     const tokens = 1000n * 10n ** 18n;
     await call(shared.token, agentAbi.platformToken, "approve", [generation.jurors, tokens]);

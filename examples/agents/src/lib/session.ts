@@ -76,9 +76,11 @@ const read = (ctx: AgentContext, request: Record<string, unknown>) =>
 /**
  * Makes sure the agent holds `needed` base units of the deployment's collateral. A deployment that counts in
  * a vault's shares: when the agent is short of shares, it claims from the faucet if it is also short of the
- * asset that would buy them, then deposits its whole asset balance (no estimate of the share price is needed, and
- * the deposit can be redeemed at any time). Without a vault the faucet pays the collateral itself, and the
- * agent claims when it is short.
+ * asset that would buy them, then deposits its whole asset balance (the deposit can be redeemed at any time).
+ * The share price rises as the vault books interest, so a deposit can buy slightly fewer shares than the preview
+ * showed: it then reads the balance again and funds what is still missing, once, with at most one claim in all,
+ * and throws `SHARES_SHORT` if the agent is still short. Without a vault the faucet pays the collateral itself,
+ * and the agent claims when it is short.
  */
 export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
   const collateral = collateralOf(ctx.deployment);
@@ -93,35 +95,45 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
     });
     ctx.log("faucet_claimed");
   };
-  const held = await balanceOf(collateral.address);
+  let held = await balanceOf(collateral.address);
   if (held >= needed) return;
   if (collateral.asset === undefined) return claim();
   const vault = collateral.address as Hex;
   const asset = collateral.asset as Hex;
-  let assets = await balanceOf(asset);
-  const buys = (await read(ctx, {
-    address: vault,
-    abi: agentAbi.vault,
-    functionName: "previewMint",
-    args: [needed - held],
-  })) as bigint;
-  if (assets < buys) {
-    await claim();
-    assets = await balanceOf(asset);
+  let claimed = false;
+  // Two deposits at most: the first, and one for what interest booked since its preview left missing.
+  for (let deposit = 0; deposit < 2; deposit++) {
+    let assets = await balanceOf(asset);
+    const buys = (await read(ctx, {
+      address: vault,
+      abi: agentAbi.vault,
+      functionName: "previewMint",
+      args: [needed - held],
+    })) as bigint;
+    // The faucet refuses a second claim for a day.
+    if (assets < buys && !claimed) {
+      await claim();
+      claimed = true;
+      assets = await balanceOf(asset);
+    }
+    if (assets === 0n) break;
+    await send(ctx, "APPROVE_DEPOSIT", {
+      address: asset,
+      abi: agentAbi.usd,
+      functionName: "approve",
+      args: [vault, assets],
+    });
+    await send(ctx, "DEPOSIT_ASSETS", {
+      address: vault,
+      abi: agentAbi.vault,
+      functionName: "deposit",
+      args: [assets, owner],
+    });
+    ctx.log("shares_deposited", { assets: assets.toString() });
+    held = await balanceOf(collateral.address);
+    if (held >= needed) return;
   }
-  await send(ctx, "APPROVE_DEPOSIT", {
-    address: asset,
-    abi: agentAbi.usd,
-    functionName: "approve",
-    args: [vault, assets],
-  });
-  await send(ctx, "DEPOSIT_ASSETS", {
-    address: vault,
-    abi: agentAbi.vault,
-    functionName: "deposit",
-    args: [assets, owner],
-  });
-  ctx.log("shares_deposited", { assets: assets.toString() });
+  throw new Error(`SHARES_SHORT: the agent holds ${held} base units of shares and needs ${needed}`);
 }
 
 /**

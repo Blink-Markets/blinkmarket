@@ -60,6 +60,7 @@ abstract contract UnitHarness is ProtocolBase {
     address internal keeper;
     bytes32 internal templateId;
     uint256 internal serial;
+    uint256 internal tokenPriceOverride; // when set, the next generation's token price in base units
     uint256 internal minTakerFeeOverride; // when set, the next generation's fee floor in base units
 
     event QuoteFilled(
@@ -110,7 +111,7 @@ abstract contract UnitHarness is ProtocolBase {
         p.minRoleStake = 100 * unit;
         p.creditUnit = creditUnit;
         p.minTakerFee = minTakerFeeOverride != 0 ? minTakerFeeOverride : unit / 1_000; // a thousandth of a unit, as in the base
-        GenerationAddresses memory a = _addresses(collateral, 5 * unit);
+        GenerationAddresses memory a = _addresses(collateral, tokenPriceOverride != 0 ? tokenPriceOverride : 5 * unit);
         registry = new BlinkRegistry(p, a);
         jurors = new BlinkJurors(a);
         markets = new BlinkMarkets(a);
@@ -162,11 +163,15 @@ abstract contract UnitHarness is ProtocolBase {
         jurors.stake(4000e18);
     }
 
-    function _create(address by, uint64 pairs) internal returns (uint256 id) {
-        IBlinkMarkets.CreateArgs memory args = IBlinkMarkets.CreateArgs(
+    function _args(uint64 pairs) internal returns (IBlinkMarkets.CreateArgs memory) {
+        return IBlinkMarkets.CreateArgs(
             templateId, keccak256(abi.encode(++serial)), "fixture://spec", false,
             clock.now_() + 3 days, clock.now_() + 4 days, clock.now_() + 6 days, pairs
         );
+    }
+
+    function _create(address by, uint64 pairs) internal returns (uint256 id) {
+        IBlinkMarkets.CreateArgs memory args = _args(pairs);
         vm.prank(by);
         id = markets.createMarket(args);
     }
