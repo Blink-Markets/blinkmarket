@@ -206,9 +206,15 @@ test("the unit-tests job splits pnpm test into parts numbered 1 to n, and runs e
     steps.map((step) => step.uses?.replace(/@.*/, "") ?? step.run),
     ["actions/checkout", "./.github/actions/setup", "pnpm check:contracts", unitPartCommand],
   );
-  // A step with a condition would let a leg succeed without its tests.
-  for (const step of steps) assert.equal(step.if, undefined, step.run);
-  assert.equal(steps[0]?.with?.["fetch-depth"], 0, "the tests read the history, as in the check job");
+  // Each step holds these keys and no other: an `if`, a `shell` (`bash -n` only parses the script),
+  // an `env` or a `continue-on-error` can let a leg succeed without its tests.
+  const stepKeys = [["uses", "with"], ["uses"], ["run"], ["env", "run"]];
+  for (const [index, step] of steps.entries()) {
+    assert.deepEqual(Object.keys(step).sort(), stepKeys[index], `the keys of unit-tests step ${index + 1}`);
+  }
+  assert.deepEqual(steps[0]?.with, { "fetch-depth": 0 }, "the tests read the history, as in the check job");
+  // NODE_OPTIONS or a NODE_TEST_* variable changes which tests node runs.
+  assert.deepEqual(Object.keys(steps[3]?.env ?? {}).sort(), ["PART", "PARTS"], "the variables of the test step");
   // The command is the `test` script with node's shard option, before the files: after them, node
   // hands it to the test file and every part runs the whole suite.
   const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string> };
@@ -218,6 +224,22 @@ test("the unit-tests job splits pnpm test into parts numbered 1 to n, and runs e
   assert.deepEqual(
     unitParts().map((leg) => leg.env),
     parts.map((part) => ({ PART: String(part), PARTS: String(parts.length) })),
+  );
+});
+
+// ci-ok takes the success of unit-tests as proof that the suite ran. A setting above the steps can
+// break that with every step as it was: `NODE_OPTIONS=--test-only` lets a failing test file exit 0,
+// and a default shell of `bash -n {0}` runs nothing.
+test("nothing above the steps of unit-tests changes what they run", () => {
+  for (const key of ["env", "defaults"]) {
+    assert.ok(!(key in workflow), `the workflow has a top-level ${key}, which reaches the unit-tests steps`);
+  }
+  const job = workflow.jobs["unit-tests"];
+  assert.ok(job, "a unit-tests job exists");
+  assert.deepEqual(
+    Object.keys(job).sort(),
+    ["if", "needs", "runs-on", "steps", "strategy", "timeout-minutes"],
+    "the keys of the unit-tests job",
   );
 });
 
