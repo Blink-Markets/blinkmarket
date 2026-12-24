@@ -12,8 +12,6 @@
 .advantage:nth-child(1) { border-top-color: var(--terracotta); }
 .advantage p { color: var(--ink-soft); margin-top: 12px; max-width: 34ch; }
 .advantage a { display: inline-block; margin-top: 16px; font-family: var(--font-mono); font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; }
-.headRow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 32px; }
-.headRow .mono { color: var(--ink); border-left: 3px solid var(--terracotta); padding-left: 10px; }
 .more { margin-top: 28px; font-family: var(--font-mono); font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; }
 .loop { position: relative; margin-top: clamp(40px, 6vw, 72px); }
 .loopTrail { display: block; width: 100%; height: auto; }

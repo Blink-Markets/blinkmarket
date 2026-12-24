@@ -48,6 +48,41 @@ export const ROLE = {
   JUROR: 6,
 } as const;
 
+const ROLE_NAMES = Object.keys(ROLE) as (keyof typeof ROLE)[];
+
+/**
+ * Waits until the index shows `address` registered with every role in `roles`. The index counts as
+ * fresh while it lags by up to 30 s, so it can show the registration before the `joinRole` that
+ * followed it; a role-gated route called in between refuses with 403 ROLE_REQUIRED.
+ */
+export async function waitForIndexedRoles(
+  client: {
+    getAccount(ref: { address: string }): Promise<{
+      registered: boolean;
+      index: { stale: boolean };
+      roles: Record<string, { hasRole: boolean }>;
+    }>;
+  },
+  address: string,
+  roles: readonly number[],
+  options: { timeoutMs?: number; everyMs?: number } = {},
+) {
+  const names = roles.map((role) => ROLE_NAMES[role]!);
+  await waitFor(
+    "indexed registration" + (names.length ? " and roles " + names.join(", ") : "") + " of " + address.toLowerCase(),
+    async () => {
+      const account = await client.getAccount({ address: address.toLowerCase() });
+      return (
+        account.registered &&
+        !account.index.stale &&
+        names.every((name) => account.roles[name]?.hasRole === true)
+      );
+    },
+    options.timeoutMs,
+    options.everyMs,
+  );
+}
+
 export async function startLocalAlpha(
   options: { adminUrl?: string; forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE; accountCount?: number } = {},
 ) {
@@ -73,6 +108,10 @@ export async function startLocalAlpha(
     return receipt;
   };
   const markets = deployment.generation.markets as Hex;
+  /** The roles each EOA has joined on chain, which `apiKeyFor` waits to see in the index. */
+  const joinedRoles = new Map<string, Set<number>>();
+  const joined = (address: string, role: number) =>
+    joinedRoles.set(address.toLowerCase(), (joinedRoles.get(address.toLowerCase()) ?? new Set()).add(role));
   /**
    * The calls an account makes to join the protocol as `role`, sent by the account itself (`holder`): a mint of
    * the test asset, that asset turned into vault shares, approvals of the shares, register and the role stake.
@@ -129,17 +168,32 @@ export async function startLocalAlpha(
     async onboard(who: LocalAccount, role: number | null) {
       for (const [address, abi, fn, args] of onboardingCalls(role, who.address))
         await write(who, address, abi, fn, args);
+      if (role !== null) joined(who.address, role);
+    },
+    /** An onboarded EOA takes a further role. */
+    async joinRole(who: LocalAccount, role: number) {
+      await write(who, deployment.generation.registry, protocolAbi.registry, "joinRole", [
+        role,
+        BigInt(deployment.params.minRoleStake),
+      ]);
+      joined(who.address, role);
     },
     /**
      * An API key by wallet proof, the way an agent gets one. It first waits until the index shows the
-     * account registered (a challenge is rate limited per address, so it is requested once).
+     * account registered with every role it joined through `onboard` and `joinRole`, plus `roles` for
+     * an address that joined by other means (a contract wallet): the role-gated routes read the index,
+     * which can lag behind the chain, and refuse with ROLE_REQUIRED until it has the role. A challenge
+     * is rate limited per address, so it is requested once.
      */
-    async apiKeyFor(signer: LocalAccount, address: string = signer.address) {
+    async apiKeyFor(
+      signer: LocalAccount,
+      address: string = signer.address,
+      roles: readonly number[] = [],
+    ) {
       const client = createBlinkClient(apiUrl);
-      await waitFor("indexed registration of " + address, async () => {
-        const account = await client.getAccount({ address: address.toLowerCase() });
-        return account.registered && !account.index.stale;
-      });
+      await waitForIndexedRoles(client, address, [
+        ...new Set([...(joinedRoles.get(address.toLowerCase()) ?? []), ...roles]),
+      ]);
       const challenge = await client.createWalletChallenge({
         address: address.toLowerCase(),
         action: "issue",

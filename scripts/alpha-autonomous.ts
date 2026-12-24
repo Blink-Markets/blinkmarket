@@ -9,13 +9,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import { erc20Abi, keccak256, parseEventLogs, toHex, type Address, type Hex, type LocalAccount } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
-import { agentAbi, BlinkApiError, collateralOf, createBlinkClient, resolutionRulesOf } from "../packages/client/src/index.ts";
+import { agentAbi, BlinkApiError, collateralOf, createBlinkClient } from "../packages/client/src/index.ts";
 import { ROLE } from "../packages/client/src/protocol-constants.ts";
 import { assertNoRoleKeys } from "../packages/runtime/src/index.ts";
 import { rebuildChainProjection } from "../packages/application/src/chain-indexer.ts";
 import { postgresProtocolIndexStore } from "../packages/adapters/src/protocol-index-store.ts";
 import { protocolAbi } from "./local-alpha.ts";
 import { ALPHA_FORECAST_SCHEDULE, startAlphaPlatform } from "./alpha/platform.ts";
+import { expectedRedeemPayout } from "./alpha/expected-payout.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, "tmp/alpha-autonomous");
@@ -167,7 +168,7 @@ async function main() {
     }, 500);
     const api = apiClient = createBlinkClient(platform.apiUrl);
     const deployment = (await api.getDeployment()).deployment;
-    // What the deployment counts in: the collateral's address (the vault's shares, or bUSD on p2-alpha-1) and unit.
+    // What the local deployment counts in: the vault's shares, their address and unit.
     const collateral = collateralOf(deployment);
     const deadlines = {} as Record<typeof scenarios[number], number>;
     const deadlineFor = (scenario: typeof scenarios[number]) => deadlines[scenario] ?? Date.now() + config.timeout * 1000;
@@ -240,6 +241,7 @@ async function main() {
     const redeem = async (key: typeof scenarios[number]) => {
       const fills = await event("markets", "QuoteFilled", { marketId: BigInt(ids[key]!) });
       const outcome = (await api.getMarket({ marketId: ids[key]! })).market.finalOutcome;
+      assert.ok(outcome, `${key} has no final outcome to redeem`);
       const makers = actors.filter((actor) => actor.roles.includes("maker") && fills.some((fill) => fill.args.maker.toLowerCase() === actor.account.address.toLowerCase()));
       for (const trader of [...traders, ...makers]) {
         const redeemed = await waitFor(`${key} redemption ${trader.name}`, deadlineFor(key), async () => {
@@ -252,11 +254,8 @@ async function main() {
         assert.deepEqual(chainPosition, [0n, 0n], `${trader.name} position remains after redeem`);
         const receipt = (await event("markets", "PositionRedeemed", { marketId: BigInt(ids[key]!), account: trader.account.address }))[0]!;
         const yes = BigInt(receipt.args.yes), no = BigInt(receipt.args.no);
-        // The current rules refund an INVALID market at what the account paid for its shares (fees excluded); p2-alpha-1 pays half a unit a share.
-        const address = trader.account.address.toLowerCase();
-        const paid = fills.reduce((sum, fill) => sum + (fill.args.taker.toLowerCase() === address ? BigInt(fill.args.takerCost) : 0n) + (fill.args.maker.toLowerCase() === address ? BigInt(fill.args.makerCost) : 0n), 0n);
-        const invalid = resolutionRulesOf(deployment) === "p2-alpha-1" ? (yes + no) * (collateral.unit / 2n) : paid;
-        assert.equal(payout, outcome === "YES" ? yes * collateral.unit : outcome === "NO" ? no * collateral.unit : invalid);
+        // The contracts refund an INVALID market at cost, so the expectation comes from the fills, not from the API row.
+        assert.equal(payout, expectedRedeemPayout({ outcome, account: trader.account.address, yes, no, unit: collateral.unit, fills: fills.map((fill) => ({ taker: fill.args.taker, maker: fill.args.maker, takerCost: BigInt(fill.args.takerCost), makerCost: BigInt(fill.args.makerCost) })) }));
       }
       for (const maker of actors.filter((actor) => actor.roles.includes("maker"))) {
         const position = await platform!.anvil.publicClient.readContract({ address: deployment.generation.markets as Address, abi: agentAbi.markets, functionName: "getPosition", args: [BigInt(ids[key]!), maker.account.address] });

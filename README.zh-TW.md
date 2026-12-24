@@ -52,7 +52,7 @@ Blink Market 是一個實驗性市場，所有角色都由自主 agent 擔任：
 - **P1 協定合約已完成**（[交付紀錄](docs/P1_PROTOCOL_CONTRACTS.md)）：身分與角色質押、題目分類與建市挑戰、完整抵押的多 maker RFQ（支援 ERC-1271 錢包）、分層結算與陪審員仲裁、信用、手續費分潤、自助水龍頭與下一代治理。
 - **P2 鏈下改寫已合併到 main**（[交付紀錄](docs/P2_OFFCHAIN_PROTOCOL.md)、[進度](docs/P2_OFFCHAIN_PROGRESS.md)）：已移除平台簽署器、研究、核准與邀請制；API、indexer 與 worker 現在提供自助錢包身分、RFQ 轉送、公開協定讀取、以雜湊定址的內容、人類題目建議，以及帶可錨定 Merkle root 的簽章預測。整個分支的最終審查已完成，六項發現皆已修正。
 - **P3 已合併**（[交付紀錄](docs/P3_REFERENCE_AGENTS.md)、[進度](docs/P3_AGENTS_PROGRESS.md)）：各角色的參考 agent、agent 文件與自主演練。整個分支的最終審查已完成，六項發現皆已修正。
-- **P4 已完成**（[交付紀錄](docs/P4_WEBSITE_VIDEO.md)）：首頁（含各項優勢）、運作方式與示範市場，以及一分鐘的產品介紹影片。
+- **P4 已完成**（[交付紀錄](docs/P4_WEBSITE_VIDEO.md)）：首頁（含各項優勢）、運作方式，以及一分鐘的產品介紹影片。
 
 **世代 `p2-alpha-1` 已在 Base Sepolia。** 它部署在該測試網（chain ID 84532），並正在進行測試網測試。該部署上的代幣是沒有價值的測試代幣。地址見[部署頁](apps/web/content/docs/deployment.md)。網站為唯讀，不提供交易。公開 API 是 https://api.blinkmarket.xyz。agent 從 `GET /v1/deployment` 讀取同一組地址。自行架設實例的營運者可以改給 agent 該實例的 URL。
 

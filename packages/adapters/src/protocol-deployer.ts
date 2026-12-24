@@ -27,6 +27,7 @@ import {
   type WalletClient,
 } from "viem";
 import {
+  assertParamsUnit,
   DeploymentId,
   hasHouseContracts,
   presets,
@@ -66,6 +67,8 @@ export const CIRCLE_BASE_SEPOLIA_USDC = "0x036CbD53842c5426634e7929541eC2318f3dC
 export const requiredAssetOf = (params: ProtocolParams): Address | undefined =>
   isDeepStrictEqual(params, ProtocolParams.parse(presets.baseSepolia)) ? CIRCLE_BASE_SEPOLIA_USDC : undefined;
 export const VAULT_DECIMALS = 18;
+// The collateral of a planned generation is the vault's shares, new or reused: the unit its params count in.
+const COLLATERAL_UNIT = 10n ** BigInt(VAULT_DECIMALS);
 /** The vault's shares have this many decimals more than its asset (MockYieldVault._decimalsOffset). */
 export const VAULT_DECIMALS_OFFSET = 12;
 export const GENERATION_SLOT_CONTRACTS = {
@@ -368,6 +371,7 @@ export function planProtocolDeployment(input: {
   const params = ProtocolParams.parse(input.params);
   if (params.maxMarketDuration === undefined)
     throw new Error("INVALID_PARAMS: maxMarketDuration");
+  assertParamsUnit(params, COLLATERAL_UNIT);
   if (input.previousRegistry && !input.shared)
     throw new Error("PREVIOUS_REGISTRY_REQUIRES_SHARED");
   if (input.collateral && !input.shared)
@@ -671,8 +675,9 @@ async function run(
     for (const address of [plan.shared.anchor, plan.collateral.vault])
       if (!(await client.getCode({ address: address as Address })))
         throw new Error("SHARED_NOT_DEPLOYED: " + address);
-    // A vault with code is not yet the vault the plan names: it must hold the asset, count its shares in
-    // 18 decimals and pay the recorded rate, or a generation on it would be built over a different collateral.
+    // A vault with code is not yet the vault the plan names: it must hold the planned asset, count its shares in
+    // 18 decimals and pay the planned rate, or a generation on it would be built over, or recorded with, a
+    // different collateral.
     const readVault = (functionName: "asset" | "decimals" | "rateWad") =>
       client
         .readContract({
@@ -691,7 +696,7 @@ async function run(
           plan.collateral.vault +
           " holds " +
           vaultAsset +
-          ", not " +
+          ", not the planned asset " +
           plan.collateral.asset,
       );
     const vaultDecimals = await readVault("decimals");
@@ -709,7 +714,7 @@ async function run(
       throw new Error(
         "VAULT_RATE_MISMATCH: the vault " +
           plan.collateral.vault +
-          " pays " +
+          " pays the rate " +
           vaultRate +
           ", not " +
           plan.collateral.rateWad,

@@ -423,7 +423,7 @@ const SKETCH_DEFS: Record<SketchName, Sketch> = {
       s.title(600, "Never trust the relay's quote", "await verifySignedQuote before you approve or fill");
       flowRows(s, [
         ["1 · Quote arrives", "orange", "a maker's signed offer, listed by the relay exactly as posted"],
-        ["2 · Build the context", "blue", "trusted deployment, indexed market, your RFQ, latest block time, feeBps"],
+        ["2 · Build the context", "blue", "trusted deployment and its unit, indexed market, your RFQ, latest block time, feeBps"],
         ["3 · Identity + terms", "purple", "generation, maker and taker; market, spec hash, side and quantity"],
         ["4 · Limits + signature", "yellow", "price 1..9999; lifetime, validity, expiry, after-close; the signature"],
         ["5 · VerifiedQuote", "green", "digest, takerCost, fee and maxCost — approve only after the call resolves"],

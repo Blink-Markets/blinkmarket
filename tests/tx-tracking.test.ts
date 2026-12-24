@@ -13,6 +13,7 @@ import { postgresIdentityStore } from "../packages/adapters/src/identity-store.j
 import { postgresMarketReadStore } from "../packages/adapters/src/market-read-store.js";
 import { protocolAbi } from "../packages/adapters/src/protocol-abi.js";
 import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.js";
+import { rpcTxLookup, viemTxLookup } from "../packages/adapters/src/tx-lookup.js";
 import { txReceiptReader } from "../packages/adapters/src/tx-receipt-reader.js";
 import { postgresTxTrackingStore } from "../packages/adapters/src/tx-tracking-store.js";
 import { createIdentityService } from "../packages/application/src/identity.js";
@@ -52,11 +53,21 @@ async function setup() {
     "https://blink.example",
   );
   const reader = fakeProtocolReader();
+  // The node knows the transactions hash(1) to hash(999) that these tests register.
+  const node = {
+    lookups: 0,
+    exists: async (txHash: string) => {
+      node.lookups++;
+      const n = BigInt(txHash);
+      return n > 0n && n < 1000n;
+    },
+  };
   // GET /v1/transactions/:txHash is served by the read service; POST by the tracking service.
   const app = buildApi({
     services: [
       createTxTrackingService({
         store: postgresTxTrackingStore(t.pool),
+        chain: { exists: (txHash) => node.exists(txHash) },
         identity,
         reader,
         deploymentId: "d1",
@@ -89,6 +100,7 @@ async function setup() {
     ...t,
     a,
     reader,
+    node,
     post,
     get,
     app,
@@ -168,6 +180,81 @@ test("transaction hints need a key and a wallet, replay by hash, and cannot set 
   } finally {
     await t.close();
   }
+});
+
+test("a fake or zero transaction hash is refused and stores nothing", async () => {
+  const t = await setup();
+  try {
+    await bindWallet(t, t.a.agentId, WALLET);
+    await t.setRole("blink_api");
+    const count = async () =>
+      (await t.db.query<{ n: number }>("SELECT count(*)::int AS n FROM chain.transactions")).rows[0]!.n;
+    for (const txHash of ["0x" + "cd".repeat(32), "0x" + "00".repeat(32)]) {
+      const res = await t.post({ txHash });
+      assert.notEqual(res.statusCode, 202, txHash + " " + res.body);
+      assert.ok(
+        res.statusCode === 400 || res.statusCode === 404,
+        txHash + " " + res.statusCode + " " + res.body,
+      );
+      assert.equal(typeof res.json().code, "string");
+      assert.notEqual(res.json().code, undefined);
+    }
+    assert.equal(await count(), 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a hash the node does not know yet, or cannot be asked about, is retryable; a tracked one is not asked again", async () => {
+  const t = await setup();
+  try {
+    await bindWallet(t, t.a.agentId, WALLET);
+    await t.setRole("blink_api");
+    const known = t.node.exists;
+    // A transaction sent a moment ago may not have reached the node: the client's retry finds it.
+    t.node.exists = async () => false;
+    const early = await t.post({ txHash: hash(50) });
+    assert.deepEqual([early.statusCode, early.json().code, early.json().retryable], [404, "NOT_FOUND", true]);
+    assert.equal(early.json().details.reason, "TRANSACTION_NOT_FOUND");
+    assert.equal(early.headers["retry-after"], "2");
+    // No answer from the node says nothing about the hash.
+    t.node.exists = async () => {
+      throw new Error("https://rpc.example/secret failed");
+    };
+    const down = await t.post({ txHash: hash(50) });
+    assert.deepEqual([down.statusCode, down.json().code, down.json().retryable], [503, "CHAIN_UNAVAILABLE", true]);
+    assert.ok(!down.body.includes("rpc.example"));
+    t.node.exists = known;
+    const first = await t.post({ txHash: hash(50) });
+    assert.equal(first.statusCode, 202, first.body);
+    assert.equal(t.node.lookups, 1);
+    // A dropped transaction keeps its tracking row, and its registration still replays.
+    t.node.exists = async () => false;
+    const again = await t.post({ txHash: hash(50) });
+    assert.equal(again.statusCode, 202, again.body);
+    assert.deepEqual(again.json(), first.json());
+  } finally {
+    await t.close();
+  }
+});
+
+test("the transaction lookup takes only the node's own not-found for a no", async () => {
+  const lookup = (getTransaction: () => Promise<unknown>) =>
+    viemTxLookup({ getTransaction } as unknown as PublicClient);
+  assert.equal(await lookup(async () => ({ blockNumber: null })).exists(hash(1)), true);
+  assert.equal(
+    await lookup(async () => {
+      throw new TransactionNotFoundError({ hash: hash(1) as Hex });
+    }).exists(hash(1)),
+    false,
+  );
+  await assert.rejects(
+    lookup(async () => {
+      throw new Error("TIMEOUT");
+    }).exists(hash(1)),
+    /TIMEOUT/,
+  );
+  await assert.rejects(rpcTxLookup(undefined).exists(hash(1)), /RPC_NOT_CONFIGURED/);
 });
 
 test("a transaction hint is refused while the index is stale and stores nothing", async () => {

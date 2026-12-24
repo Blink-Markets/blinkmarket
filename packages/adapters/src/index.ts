@@ -67,6 +67,7 @@ export {
   txTrackingManifest,
 } from "./tx-tracking-store.js";
 export { txReceiptReader } from "./tx-receipt-reader.js";
+export { rpcTxLookup, viemTxLookup } from "./tx-lookup.js";
 export * from "./evaluation-store.js";
 export { protocolLogReader } from "./protocol-log-reader.js";
 export {

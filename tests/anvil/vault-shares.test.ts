@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { erc20Abi, parseAbi, type Address } from "viem";
+import { erc20Abi, parseAbi, parseEventLogs, type Address } from "viem";
 import { collateralOf } from "../../packages/client/src/index.ts";
 import { ensureShares } from "../../examples/agents/src/lib/session.ts";
 import type { AgentContext } from "../../examples/agents/src/lib/env.ts";
@@ -13,6 +13,7 @@ const vaultAbi = parseAbi([
   "function redeem(uint256 shares, address receiver, address owner) returns (uint256)",
   "function convertToAssets(uint256 shares) view returns (uint256)",
   "function decimals() view returns (uint8)",
+  "event Withdraw(address indexed sender, address indexed receiver, address indexed owner, uint256 assets, uint256 shares)",
 ]);
 
 test(
@@ -56,10 +57,24 @@ test(
         "the winning position pays exactly one share",
       );
       const shares = await balance(vault, accounts.taker.address);
-      const owed = await stack.read<bigint>(vault, vaultAbi, "convertToAssets", [shares]);
-      await stack.write(accounts.taker, vault, vaultAbi, "redeem", [shares, accounts.taker.address, accounts.taker.address]);
+      // A minute passes first, so that a price read at any other time than the redeeming block's is off.
+      await stack.anvil.setNextTimestamp((await stack.anvil.publicClient.getBlock()).timestamp + 60n);
+      const redeemed = await stack.write(accounts.taker, vault, vaultAbi, "redeem", [shares, accounts.taker.address, accounts.taker.address]);
       assert.equal(await balance(vault, accounts.taker.address), 0n);
+      // The price rises each second: what the shares were worth on the state before that block, at its time.
+      const { timestamp } = await stack.anvil.publicClient.getBlock({ blockNumber: redeemed.blockNumber });
+      const owed = await stack.anvil.publicClient.readContract({
+        address: vault as Address,
+        abi: vaultAbi,
+        functionName: "convertToAssets",
+        args: [shares],
+        blockNumber: redeemed.blockNumber - 1n,
+        blockOverrides: { time: timestamp },
+      });
+      // The taker held no asset, so its balance is what the redemption moved: the amount the vault's event states.
       const assets = await balance(asset, accounts.taker.address);
+      const [withdrawn] = parseEventLogs({ abi: vaultAbi, eventName: "Withdraw", logs: redeemed.logs });
+      assert.equal(assets, withdrawn!.args.assets);
       assert.equal(assets, owed);
       assert.ok(assets > 900n * 10n ** 6n, "about a thousand of the asset");
     } finally {
