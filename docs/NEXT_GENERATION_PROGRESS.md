@@ -194,7 +194,7 @@ Verification of the update: all 441 contract tests passed (the branch of Task 6 
 
 ### Task 2. The ABIs of the shared contracts are frozen
 
-**Status.** Implemented, in a draft pull request (#133).
+**Status.** Implemented, in pull request #133.
 
 **Scope.** The ABIs of `p2-alpha-1`'s faucet, test bUSD, token, price source, governor and anchor stand next to the four frozen ones, and `protocolAbiFor` selects all ten by the manifest's `abiHash`. Behaviour does not change.
 
@@ -203,3 +203,7 @@ Verification of the update: all 441 contract tests passed (the branch of Task 6 
 **Review.** One round, approved with no Critical, High or Medium finding. Two Low findings go to Task 5:
 - These read the current faucet or anchor ABI of contracts they just deployed, and break when the entries go: `protocol-deployer.ts`, `tests/helpers/shares.ts`, and the Anvil suites `protocol-deploy`, `vault-shares` and `protocol-indexer`.
 - Add a test that no other module reads the current ABI of these contracts.
+
+**Update to the branch of Task 1, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-test-stake-token`, which has `main` up to #115 through the branch of stage 1. The one textual conflict was in this record. No source or test of this task had to change: the frozen ABIs and the generation tests hold against what `main` added since, among it the manifest's `collateral`, the vault entries of `agentAbi`, the deployer's reads of a reused vault and the newer `RewardNotified` of the current jurors contract.
+
+Verification of the update: `check-changed` against the branch of Task 1 passed (1,131 tests), all 103 Anvil tests passed, and `pnpm build:services` and `pnpm test:service-build` (4 passed) passed. The PostgreSQL-backed commands, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.
