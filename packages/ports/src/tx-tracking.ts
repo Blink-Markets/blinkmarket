@@ -38,6 +38,11 @@ export type TrackedUpdate = Pick<
 export interface TxTrackingStore {
   pending(limit: number): Promise<TrackedTransaction[]>;
   update(row: TrackedTransaction, next: TrackedUpdate): Promise<boolean>;
+  /** The tracked row of a hash, or null. */
+  tracked(
+    deploymentId: string,
+    txHash: string,
+  ): Promise<{ id: string; agentId: string; status: TrackedStatus } | null>;
   /**
    * Registers a hash for tracking. A hash that is already tracked keeps its row: the result names
    * the row that exists, so the caller can tell its own hint from another agent's.
@@ -49,6 +54,10 @@ export interface TxTrackingStore {
     agentId: string;
     wallet: string;
   }): Promise<{ id: string; agentId: string; status: TrackedStatus }>;
+}
+/** Whether the chain's node knows a transaction, pending ones included. Throws when it cannot say. */
+export interface TxLookup {
+  exists(txHash: string): Promise<boolean>;
 }
 export interface TxObservation {
   chainId: number;

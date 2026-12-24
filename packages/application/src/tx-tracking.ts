@@ -5,6 +5,7 @@ import type {
   ProtocolReader,
   TrackedTransaction,
   TrackedUpdate,
+  TxLookup,
   TxTrackingStore,
   TxReceiptReader,
 } from "@blink/ports";
@@ -102,12 +103,14 @@ const hintBody = apiContracts.find(
 )!.body!;
 
 /**
- * POST /v1/transactions: any API key registers a hash for tracking. Nothing is trusted here: the
- * tracker later decodes the transaction and rejects a sender other than the key's wallet or a
- * target outside the current generation, the faucet and the anchor.
+ * POST /v1/transactions: any API key registers the hash of a transaction the node knows, pending
+ * ones included. Nothing else is trusted here: the tracker later decodes the transaction and rejects
+ * a sender other than the key's wallet or a target outside the current generation, the faucet and
+ * the anchor.
  */
 export function createTxTrackingService(deps: {
-  store: Pick<TxTrackingStore, "track">;
+  store: Pick<TxTrackingStore, "track" | "tracked">;
+  chain: TxLookup;
   identity: {
     authenticate(
       authorization: string | undefined,
@@ -120,6 +123,24 @@ export function createTxTrackingService(deps: {
   deploymentId: string;
   newId?: () => string;
 }): RouteService {
+  async function requireKnown(txHash: string) {
+    let known: boolean;
+    try {
+      known = await deps.chain.exists(txHash);
+    } catch {
+      throw new IdentityError(503, "CHAIN_UNAVAILABLE", {
+        retryable: true,
+        retryAfterSeconds: 1,
+      });
+    }
+    // Retryable: a transaction sent a moment ago may not have reached this node yet.
+    if (!known)
+      throw new IdentityError(404, "NOT_FOUND", {
+        retryable: true,
+        retryAfterSeconds: 2,
+        details: { reason: "TRANSACTION_NOT_FOUND" },
+      });
+  }
   return {
     paths: txTrackingPaths,
     async handle(req) {
@@ -128,13 +149,19 @@ export function createTxTrackingService(deps: {
       if (!body.success) throw invalidRequest({ body });
       if (!principal.address) throw new IdentityError(403, "NOT_REGISTERED");
       await readFreshIndex(deps.reader, async () => undefined);
-      const row = await deps.store.track({
-        id: (deps.newId ?? (() => crypto.randomUUID()))(),
-        deploymentId: deps.deploymentId,
-        txHash: (body.data as { txHash: string }).txHash.toLowerCase(),
-        agentId: principal.agentId,
-        wallet: principal.address.toLowerCase(),
-      });
+      const txHash = (body.data as { txHash: string }).txHash.toLowerCase();
+      // A hash that is tracked already was seen before; its row answers even if the node forgot it.
+      let row = await deps.store.tracked(deps.deploymentId, txHash);
+      if (!row) {
+        await requireKnown(txHash);
+        row = await deps.store.track({
+          id: (deps.newId ?? (() => crypto.randomUUID()))(),
+          deploymentId: deps.deploymentId,
+          txHash,
+          agentId: principal.agentId,
+          wallet: principal.address.toLowerCase(),
+        });
+      }
       if (row.agentId !== principal.agentId)
         throw new IdentityError(409, "TX_ALREADY_TRACKED");
       return { status: 202, body: { trackingId: row.id, status: row.status } };

@@ -356,7 +356,7 @@ const contracts = [
       },
       bodyLimit: CONTENT_MAX_BYTES,
       description:
-        "The body is the raw bytes (at most 1 MiB) with a Content-Type of application/json, text/plain, text/csv, text/html or application/pdf. Needs a registered address and the content:write scope. Stored at keccak256(bytes); storing the same bytes again returns the first record. An application/json upload that is a market spec naming an existing suggestionId is linked to that suggestion only when the uploader holds a claim on it; any other upload is stored without a link.",
+        "The body is the raw bytes (at most 1 MiB) with a Content-Type of application/json, text/plain, text/csv, text/html or application/pdf. Needs a registered address and the content:write scope. Stored at keccak256(bytes); storing the same bytes again returns the first record. 400 INVALID_REQUEST, with nothing stored, for an application/json body that is not valid JSON in UTF-8 or that wraps a market spec in an envelope such as { mediaType, content }. An application/json upload that is a market spec naming an existing suggestionId is linked to that suggestion only when the uploader holds a claim on it; any other upload is stored without a link.",
     },
   ),
   operation("GET", "/v1/content/:hash", z.string(), {
@@ -397,7 +397,7 @@ const contracts = [
     status: 201,
     bodyLimit: FORECAST_BODY_MAX_BYTES,
     description:
-      "Needs the forecast:write scope and the FORECASTER role in the indexed current generation. The signature must be the EIP-712 Forecast struct (domain \"Blink Forecast\" 1, chain 84532, verifyingContract the manifest's shared.anchor) for the key's wallet, the route's market, this deployment's BlinkMarkets and the window named by horizon and scheduledAt; EOA, ERC-1271 and ERC-6492 signatures are accepted and the checked block is stored as verifiedBlock. Admitted by the database clock between the window's openAt and deadline, once per forecaster per window; needs an Idempotency-Key, and repeating the identical submission (same key or not) returns the same receipt. Answers: digest and leaf. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused forecast is never stored. Answers are sealed: nobody else can read one before the window's deadline.",
+      "Needs the forecast:write scope and the FORECASTER role in the indexed current generation. The signature must be the EIP-712 Forecast struct (domain \"Blink Forecast\" 1, chain 84532, verifyingContract the manifest's shared.anchor) for the key's wallet, the route's market, this deployment's BlinkMarkets and the window named by horizon and scheduledAt; EOA, ERC-1271 and ERC-6492 signatures are accepted and the checked block is stored as verifiedBlock. Admitted by the database clock between the window's openAt and deadline, once per forecaster per window; needs an Idempotency-Key, and repeating the identical submission (same key or not) returns the same receipt, and the key of an admitted answer sent with a different one is 409 IDEMPOTENCY_CONFLICT. Answers: digest and leaf. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused forecast is never stored. Answers are sealed: nobody else can read one before the window's deadline.",
   }),
   operation("GET", "/v1/markets/:id/forecasts", list(ForecastView), {
     query: ListQuery.extend({ windowId: z.uuid() }),
@@ -423,7 +423,7 @@ const contracts = [
   operation("GET", "/v1/markets/:id/consensus", list(ConsensusItem), {
     query: ListQuery,
     description:
-      "The credit-weighted consensus of every closed window of the market, with the number of answers and whether the outcome was already public at the deadline. Weights are frozen as of each window's deadline. Open windows are not listed.",
+      "The credit-weighted consensus of every closed window of the market, with the number of answers and whether the outcome was already public at the deadline. Weights are frozen as of each window's deadline. Open windows are not listed. 404 NOT_FOUND for an unknown market.",
   }),
   operation("GET", "/v1/markets/:id/freshness", MarketFreshness, {
     query: FreshnessQuery,
@@ -504,7 +504,7 @@ const contracts = [
       access: "key",
       idempotencyKey: false,
       description:
-        "Any API key. Registers a transaction hash for tracking; the sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor, otherwise the tracked row carries a rejectReason. Posting a hash the same key already tracks returns the same trackingId; a hash tracked by another key answers 409 TX_ALREADY_TRACKED.",
+        "Any API key. Registers the hash of a transaction the node knows, a pending one included, for tracking; an unknown hash is 404 NOT_FOUND and stores nothing (retryable, because a transaction sent a moment ago may not have reached the node), and 503 CHAIN_UNAVAILABLE means the node could not be asked. The sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor, otherwise the tracked row carries a rejectReason. Posting a hash the same key already tracks returns the same trackingId; a hash tracked by another key answers 409 TX_ALREADY_TRACKED.",
     },
   ),
   operation(
