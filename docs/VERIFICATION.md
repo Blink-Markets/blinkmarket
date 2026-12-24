@@ -117,8 +117,9 @@ which settings it may have, so an `allowBuilds` or `packages` edit rides with it
 
 `package.json` has no code owner either, so that a dependency change does not wait for one.
 `tests/repo-conventions.test.ts` holds the text of every root script that CI calls and refuses
-install scripts in every package, and pre and post scripts of the called ones. It also refuses
-`package.yaml`, `package.json5` and `binding.gyp` files, which pnpm reads or builds on an install.
+install scripts in every package, and pre and post scripts of the called ones. It also refuses a
+YAML or JSON5 package manifest (package.yaml, package.json5) and a binding.gyp, which pnpm reads or
+builds on an install.
 The `conventions` job runs that file with `NODE_OPTIONS` and `NODE_TEST_CONTEXT` removed, since
 under them a test run can skip its tests and pass.
 
