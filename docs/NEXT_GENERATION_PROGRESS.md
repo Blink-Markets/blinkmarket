@@ -9,6 +9,7 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 - **2026-12-17, the creator's exposure limit.** `creatorExposureMultiple` is 5: a creator's open markets may pay out at most 5 times the creator's stake, times the credit multiplier (stage 1 plan, OQ1).
 - **2026-12-17, draft pull requests until the open issues are dealt with.** The user: "這些下一代合約的改動可以先做發draft但不合併，等到issue都處理好再進行接上主線合併" (English gloss: "the next-generation contract changes can be done now and opened as drafts, but not merged; once the issues are all dealt with, connect them to the main line and merge"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified. Each task's branch starts from the branch of the task before it, and its pull request targets that branch, so the diffs stay separate.
 - **2026-12-20, stage 1 is merged.** The contract issues are dealt with, and the user agreed to bring the stage 1 pull requests up to `main` and merge them in order, each after a review and a green `ci-ok`. Later stages stay drafts.
+- **2026-12-24, stage 2 leaves draft.** The user asked to "start change those PRs related to #81 and #93 to review state" and agreed to the plan for it: #132, #133, #148, #149, #153 and #156 are brought up to date from the bottom of the stack and marked ready for review. Their merge is a separate decision. This replaces "Later stages stay drafts" above for these six.
 
 ## Stage 1. Unit of account
 
