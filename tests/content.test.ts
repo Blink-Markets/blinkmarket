@@ -176,13 +176,21 @@ test("only the five media types are accepted", async () => {
       payload: Buffer.from("x"),
     });
     assert.equal(noType.statusCode, 415);
+    // Without a type and a body the framework parses nothing, so the service itself refuses.
+    const nothing = await f.app.inject({
+      method: "POST",
+      url: "/v1/content",
+      headers: f.bearer(f.agents.creator),
+    });
+    assert.equal(nothing.statusCode, 415);
+    assert.equal(nothing.json().code, "INVALID_REQUEST");
     assert.equal(await count(f), 6);
   } finally {
     await f.close();
   }
 });
 
-// Over HTTP the framework refuses these first; the service's own checks answer the same code.
+// Over HTTP the framework refuses these two first; the service's own checks answer the same code.
 test("the service itself refuses a media type and a size with INVALID_REQUEST", async () => {
   const unused = async (): Promise<never> => {
     throw new Error("not reached");
