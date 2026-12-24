@@ -482,7 +482,7 @@ contract JurorsTest is ProtocolBase {
 
     function test_rewardNotifiedCarriesATopUpInARunningStream() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         _notifyAndCheckEvent(carol, R);
         vm.warp(t0 + STREAM / 2);
         _notifyAndCheckEvent(bob, R);
@@ -491,10 +491,10 @@ contract JurorsTest is ProtocolBase {
 
     function test_rewardNotifiedCarriesATopUpWithLessThanADayLeft() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         _notifyAndCheckEvent(carol, R);
         vm.warp(t0 + STREAM - 1 hours);
-        uint256 now_ = token.clock();
+        uint256 now_ = clock.now_();
         _notifyAndCheckEvent(bob, 24 * ONE);
         eq(jurors.periodFinish(), now_ + 1 days);
     }
