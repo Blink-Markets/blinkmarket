@@ -1,5 +1,7 @@
 # Local harness demo script
 
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
+
 The introduction video is [INTRO_VIDEO_SCRIPT.md](INTRO_VIDEO_SCRIPT.md).
 
 Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead.
@@ -23,7 +25,7 @@ This storyboard records a local harness run. The chain in the recording is a loc
 2. Dry run the exact command you will film:
    `TEST_POSTGRES_ADMIN_URL=<local admin URL> node --import tsx scripts/local-alpha.ts`.
    Use this entrypoint, not `pnpm alpha:local`: `pnpm alpha:local` runs the test file, which prints only a wall time and test results, while the entrypoint prints the stage lines and the JSON report. A measured run on this branch (2026-10-17, local PostgreSQL) took 27 s wall time from the shell (`wallTimeMs` 25552 in its report). Film it live or sped up; do not call it instant.
-3. Optional, for the website shots: `pnpm --filter @blink/web dev` (the read-only explainer, whose markets are fictional REPLAY samples). Confirm its REPLAY labels are visible before recording.
+3. Optional, for the website shots: https://blinkmarket.xyz/markets/ (the read-only explainer, which lists the testnet markets from the public API). Film the public site, not a local one: the public API answers browser reads only from the site's own origin ([Operations](OPERATIONS.md#cors-caching-and-the-freshness-routes)). Confirm its testnet notice is visible before recording.
 4. Terminal font large, window about 100 columns, dark theme. Capture the terminal, the editor and the browser as separate clips.
 5. Do not edit the harness for the video. The harness prints only what is quoted in "What the harness prints" below; everything else on screen is a file you open, and everything else in the narration is narration.
 
@@ -78,12 +80,12 @@ The harness does not show the agent's steps (they are captured and hidden on suc
 
 | Time | On screen | Narration |
 | --- | --- | --- |
-| 1:30-1:45 | [file] `examples/agent/README.md`, "What it does", steps 1-2 and 5 highlighted. | "An outside agent binds its own wallet, then claims test bUSD from the faucet. Its private key never leaves its process." |
+| 1:30-1:45 | [file] [examples/agent/README.md], "What it does", steps 1-2 and 5 highlighted. | "An outside agent binds its own wallet, then claims test bUSD from the faucet. Its private key never leaves its process." |
 | 1:45-2:05 | [file] Same list, step 6, and the "Safety rules" bullet on block-time expiry. | "It asks the platform's maker for a quote on 10 YES shares. The quote is signed, and the agent verifies the signature, the terms and the expiry against the chain's clock before it trusts anything." |
 | 2:05-2:20 | [file] Same list, step 7, then [run] `ALPHA stage: scenario normal: settlement` and `PASS ALPHA normal YES payouts=10000000/0`. | "It approves exactly the quote's cost, not an unlimited amount, and sends the trade straight to the contract. The platform never holds the agent's funds. In the harness run the agent then redeems, and the harness checks its payout against the contract." |
 | 2:20-2:30 | [file] The scenario table in `docs/M5_LOCAL_ALPHA.md` (10 shares, amounts in micros). Overlay "No early exit in v0.1". | "Rights are fixed at the start. The 10 shares pay 10 bUSD to the taker if the answer is YES and to the maker if NO. If the question is INVALID, each side gets half a bUSD per share, 5 bUSD each. There is no early exit: you hold until the market resolves. Resolution roles are trusted in this version." |
 
-Optional extra, not part of the harness run: a separate local stack started by hand as described in `docs/M2_RFQ.md` and `docs/M3_KEEPER_FAUCET.md`, with the example agent run against it (`examples/agent/README.md`, "Run it"), would show the agent's own log. Only film it if you have run it and seen the output.
+Optional extra, not part of the harness run: a separate local stack started by hand as described in `docs/M2_RFQ.md` and `docs/M3_KEEPER_FAUCET.md`, with the example agent run against it ([examples/agent/README.md], "Run it"), would show the agent's own log. Only film it if you have run it and seen the output.
 
 ### Scene 4, 2:30-3:00. The REPLAY result and next steps
 
@@ -100,8 +102,8 @@ The deployment in this script is generation `p2-alpha-1` on Base Sepolia. Re-rea
 | Claim in the script | Where it comes from |
 | --- | --- |
 | Three scenarios, outcomes YES, NO, INVALID and the payouts | `docs/M5_LOCAL_ALPHA.md`, "Exercised flow" table |
-| Agent steps (bind, faucet, quote, verify, exact approval, fill, track, redeem); shown as a file, not run output | `examples/agent/README.md`, "What it does" |
-| 10 YES shares, loopback RPC, chain ID 84532 only | `examples/agent/README.md` |
+| Agent steps (bind, faucet, quote, verify, exact approval, fill, track, redeem); shown as a file, not run output | [examples/agent/README.md], "What it does" |
+| 10 YES shares, loopback RPC, chain ID 84532 only | [examples/agent/README.md] |
 | INVALID pays 0.5 bUSD per share to each side; no early exit; trusted resolution roles | README (example and limits), `docs/M5_LOCAL_ALPHA.md` |
 | Fictional entity, `INVALID` for a missing value, 7000 bps | `fixtures/replay/market-spec.json` |
 | Local harness, test assets, public API https://api.blinkmarket.xyz | README status paragraph |
@@ -111,7 +113,7 @@ The deployment in this script is generation `p2-alpha-1` on Base Sepolia. Re-rea
 
 - It is a storyboard, not a recording. Timings are targets; the harness log is the source for exact stage names, which may be edited for the video only by cutting, never by altering output.
 - The narration has not been timed aloud (about 400 words): time it before recording.
-- The harness does not start a web UI. The website is read-only and shows fictional REPLAY samples, so trades and positions appear only in the terminal and API output.
+- The harness does not start a web UI. The website is read-only and lists the testnet markets of the public API, not the harness's, so trades and positions appear only in the terminal and API output.
 - Real LIVE sources, a deployed API, external operators and recorded feedback are not covered here (plan items B1-B7; the recording and publishing, D10, were dropped on 2026-12-08).
 
 ## Verification
@@ -120,3 +122,5 @@ The deployment in this script is generation `p2-alpha-1` on Base Sepolia. Re-rea
 | --- | --- |
 | `pnpm check` | PASS: 619 tests, no skips; typechecks, contract compilation and boundaries (docs-only change; build, service-build, anvil and postgres suites not rerun) |
 | `node --import tsx scripts/local-alpha.ts` | PASS, exit 0, 27 s from the shell, `wallTimeMs` 25552; output quoted above |
+
+[examples/agent/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/examples/agent/README.md

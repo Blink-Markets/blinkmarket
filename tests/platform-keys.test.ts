@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parse } from "yaml";
 import { assertNoRoleKeys } from "../packages/runtime/src/index.ts";
@@ -174,19 +175,58 @@ function sources(directory: string): string[] {
   });
 }
 
-test("no platform source imports privateKeyToAccount or mnemonicToAccount", () => {
+/** Every source file of the platform under `base`. Throws on a root it cannot read or that holds none. */
+function platformSources(base: string): string[] {
   // scripts/ and tests/ are exempt: the deploy tool and the harness actors use Anvil's public keys.
   const roots = [
     "apps",
-    ...readdirSync("packages").map((name) => join("packages", name, "src")),
+    ...readdirSync(join(base, "packages"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .filter(({ name }) =>
+        readdirSync(join(base, "packages", name)).some((item) => item === "src" || item === "package.json"),
+      )
+      .map(({ name }) => join("packages", name, "src")),
   ];
-  const files = roots.flatMap((root) => {
-    try {
-      return sources(root);
-    } catch {
-      return [];
-    }
+  return roots.flatMap((root) => {
+    const files = sources(join(base, root));
+    assert.ok(files.length > 0, `no source file in ${root}`);
+    return files;
   });
+}
+
+test("the scan for key imports fails on a source root it cannot read or that holds no source", () => {
+  const base = mkdtempSync(join(tmpdir(), "blink-platform-sources-"));
+  const put = (path: string, text: string) => {
+    mkdirSync(join(base, path, ".."), { recursive: true });
+    writeFileSync(join(base, path), text);
+  };
+  try {
+    put("packages/one/package.json", "{}");
+    put("packages/one/src/index.ts", "export {};");
+    assert.throws(() => platformSources(base), { code: "ENOENT" }, "apps is missing");
+    mkdirSync(join(base, "apps"));
+    assert.throws(() => platformSources(base), /no source file in apps/);
+    put("apps/api/src/main.ts", "export {};");
+    // A folder left behind by a removed package is not a package.
+    mkdirSync(join(base, "packages/removed/node_modules"), { recursive: true });
+    assert.deepEqual(
+      platformSources(base).map((file) => relative(base, file)),
+      [join("apps", "api", "src", "main.ts"), join("packages", "one", "src", "index.ts")],
+    );
+    put("packages/bare/src/index.ts", "export {};");
+    assert.ok(
+      platformSources(base).includes(join(base, "packages", "bare", "src", "index.ts")),
+      "a source folder without a package.json is scanned",
+    );
+    put("packages/two/package.json", "{}");
+    assert.throws(() => platformSources(base), { code: "ENOENT" }, "a package without src");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("no platform source imports privateKeyToAccount or mnemonicToAccount", () => {
+  const files = platformSources(".");
   assert.ok(files.length > 100, "the scan must see the platform sources");
   const banned = /\b(privateKeyToAccount|mnemonicToAccount|hdKeyToAccount|generatePrivateKey)\b/;
   const hits = files

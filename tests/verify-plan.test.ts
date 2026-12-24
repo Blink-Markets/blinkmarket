@@ -4,18 +4,21 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { parse } from "yaml";
+import { ciPlan } from "../scripts/ci-plan.mjs";
+import { loadRepo, reachable } from "../scripts/check-changed-select.mjs";
 import {
   areas,
   changedPaths,
   planFor,
   readDocsOnlyPattern,
 } from "../scripts/verify-plan-areas.mjs";
+// @ts-expect-error Plain JS module without a declaration file, as in tests/site-inputs.test.ts.
+import { isSiteChange } from "../scripts/site-inputs.mjs";
+import { ciText, commandsRun, fullCheck, unitPartCommand, workflow } from "./helpers/ci-workflow.ts";
 
 // scripts/verify-plan.mjs turns changed paths into the verification commands. The table lives in
 // scripts/verify-plan-areas.mjs; these tests pin its mapping and keep it in step with ci.yml.
 
-const ciText = readFileSync(".github/workflows/ci.yml", "utf8");
 const docsOnly = readDocsOnlyPattern(ciText);
 
 const commandsFor = (paths: string[]): string[] =>
@@ -55,18 +58,53 @@ test("the mechanism model and the Q13 harness map to the invariants run", () => 
   }
 });
 
-test("contract and chain paths map to the contract suites", () => {
+const forge = ["pnpm test:contracts", "pnpm test:contracts:seeds"];
+
+test("contract and chain paths map to the contract suites, and Solidity paths to forge too", () => {
   for (const path of [
     "contracts/src/Market.sol",
     "packages/client/src/chain-guard.ts",
     "examples/agents/src/main.ts",
     "tests/anvil/rfq-relay.test.ts",
   ]) {
-    const commands = commandsFor([path]);
-    for (const command of ["pnpm test:contracts", "pnpm test:anvil", "pnpm test:contracts:seeds"]) {
-      assert.ok(commands.includes(command), `${path} -> ${command}`);
-    }
+    assert.ok(commandsFor([path]).includes("pnpm test:anvil"), path);
   }
+  for (const path of ["contracts/src/Market.sol", "contracts/test/protocol/Jurors.t.sol", "contracts/foundry.toml", "scripts/foundry.mjs"]) {
+    const commands = commandsFor([path]);
+    for (const command of [...forge, "pnpm test:anvil"]) assert.ok(commands.includes(command), `${path} -> ${command}`);
+  }
+  // Forge sees only contracts/, so TypeScript changes leave it out.
+  for (const path of ["packages/client/src/chain-guard.ts", "apps/api/src/server.ts", "deployments/base-sepolia/env.example"]) {
+    for (const command of forge) assert.ok(!commandsFor([path]).includes(command), `${path} -> ${command}`);
+  }
+});
+
+// An Anvil suite compares the deployed contracts with the mechanism model on scenarios drawn from
+// the harness's generator, so a change to either can fail it. Forge sees neither.
+test("the mechanism model and its scenario generator map to the Anvil suites too", () => {
+  for (const path of ["packages/mechanism-model/src/index.ts", "packages/mechanism-model/src/resolution.ts", "scripts/q13/prng.ts"]) {
+    const commands = commandsFor([path]);
+    assert.ok(commands.includes("pnpm test:anvil"), path);
+    for (const command of forge) assert.ok(!commands.includes(command), `${path} -> ${command}`);
+  }
+  assert.ok(!commandsFor(["scripts/q13/run-all.ts"]).includes("pnpm test:anvil"), "only the generator, not the harness");
+});
+
+test("every path of the solidity row also starts the contracts job", () => {
+  const solidity = areas.find((area) => area.id === "solidity")!;
+  const contracts = areas.find((area) => area.id === "contracts")!;
+  assert.equal(solidity.ciJob, contracts.ciJob);
+  const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split("\n");
+  for (const path of tracked.filter((path) => solidity.paths.some((pattern) => pattern.test(path)))) {
+    assert.ok(contracts.paths.some((pattern) => pattern.test(path)), path);
+  }
+});
+
+test("everything the site is built from starts the browser suite", () => {
+  const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split("\n").filter(Boolean);
+  const inputs = tracked.filter((path) => isSiteChange([path]));
+  assert.ok(inputs.length > 50, "the site inputs are found");
+  for (const path of inputs) assert.ok(commandsFor([path]).includes("pnpm test:browsers"), path);
 });
 
 test("a migration maps to the PostgreSQL suites and the local alpha", () => {
@@ -174,7 +212,7 @@ test("code that the local alpha imports maps to it", () => {
   );
 });
 
-test("code that the Anvil suites import maps to the contract suites", () => {
+test("code that the Anvil suites import maps to them", () => {
   assertRoutes(
     [
       "packages/domain/src/protocol-reducer.ts",
@@ -188,7 +226,7 @@ test("code that the Anvil suites import maps to the contract suites", () => {
       "apps/api/src/server.ts",
       "tests/helpers/postgres.ts",
     ],
-    ["pnpm test:contracts", "pnpm test:anvil", "pnpm test:contracts:seeds"],
+    ["pnpm test:anvil"],
   );
 });
 
@@ -319,6 +357,17 @@ test("the command prints each command with its area, and the skip reason for doc
   assert.doesNotMatch(skip, /pnpm test:/);
 });
 
+test("the command says how CI runs the check: the selected tests, or the full pnpm check", () => {
+  const selected = run("--files", "apps/web/app/page.tsx");
+  assert.match(selected, /pnpm check:changed\n.*CI runs pnpm check:changed --ci --base <default branch>/);
+  for (const path of ["package.json", "scripts/new-tool.ts"]) {
+    const full = run("--files", path);
+    assert.match(full, /every job runs in full/);
+    assert.match(full, /^ {2}pnpm check$/m);
+    assert.doesNotMatch(full, /^ {2}pnpm check:changed$/m);
+  }
+});
+
 test("the command works from any directory inside the repository", () => {
   const out = execFileSync(
     "node",
@@ -330,21 +379,13 @@ test("the command works from any directory inside the repository", () => {
 
 // The table must list what CI runs: a command added to a CI job but not to the table (or the
 // reverse) would send a contributor to the wrong verification.
+const selectedCheck = 'pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"';
+
 test("the table's commands equal the run commands of the CI jobs", () => {
-  type Step = { id?: string; run?: string };
-  type Workflow = { jobs: Record<string, { steps?: Step[] }> };
-  const workflow = parse(ciText) as Workflow;
-  const ciCommands = new Set<string>();
-  for (const [name, job] of Object.entries(workflow.jobs)) {
-    if (name === "changes" || name === "ci-ok") continue;
-    for (const step of job.steps ?? []) {
-      const command = step.run?.trim();
-      if (command === undefined) continue;
-      // Browser installation and the OS-release lookup prepare the runner; they verify nothing.
-      if (command.startsWith("pnpm exec playwright install") || step.id === "os") continue;
-      ciCommands.add(command);
-    }
-  }
+  const ciCommands = new Set(commandsRun({}).map((entry) => entry.command));
+  for (const entry of commandsRun({ "check-mode": "selected" })) ciCommands.add(entry.command);
+  // A full run runs `pnpm check` as its steps and the unit test parts.
+  if (fullCheck.every(({ command }) => ciCommands.has(command))) ciCommands.add("pnpm check");
   // `pnpm check` runs these itself, and CI repeats some of them as a prerequisite of a job.
   const packageJson = JSON.parse(readFileSync("package.json", "utf8")) as {
     scripts: Record<string, string>;
@@ -354,11 +395,161 @@ test("the table's commands equal the run commands of the CI jobs", () => {
     areas.filter((area) => area.perPush).flatMap((area) => area.commands),
   );
   for (const command of ciCommands) {
-    if (insideCheck.has(command)) continue;
+    // The pull request form of `pnpm check`: the same steps with the unit tests selected.
+    if (insideCheck.has(command) || command === selectedCheck || command === unitPartCommand) continue;
     assert.ok(tableCommands.has(command), `CI runs "${command}" but the table in scripts/verify-plan-areas.mjs does not list it`);
   }
   for (const command of tableCommands) {
     assert.ok(ciCommands.has(command), `the table lists "${command}" but no CI job runs it`);
+  }
+});
+
+test("every job an area names is a job of the workflow, and every planned job has an area", () => {
+  const named = new Set(areas.filter((area) => area.perPush).flatMap((area) => area.ciJob.split(", ")));
+  const jobs = Object.keys(workflow.jobs).filter((name) => name !== "changes" && name !== "ci-ok");
+  assert.deepEqual([...named].sort(), jobs.sort());
+});
+
+const trackedFiles = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+  .split("\0")
+  .filter((path) => path !== "");
+
+/**
+ * What a pull request with `paths` starts, read from ci.yml with the outputs of the plan, against
+ * what `verify:plan` lists for the same paths.
+ */
+function assertCiMatchesTable(paths: string[]): void {
+  const label = paths.join(" ");
+  const outputs = ciPlan({ eventName: "pull_request", paths, ignored: docsOnly.source }).outputs;
+  const plan = planFor(paths, docsOnly);
+  // The images and autonomous rows have no job on a pull request.
+  const perPush = new Set(areas.filter((area) => area.perPush).flatMap((area) => area.commands));
+  const listed = new Set(plan.steps.map((step) => step.command).filter((command) => perPush.has(command)));
+  const run = commandsRun(outputs);
+  // `pnpm check` is, in a full run, its steps and the unit test parts, and in a selected run the
+  // selection.
+  const ofFullCheck = (entry: { job: string; command: string }) =>
+    fullCheck.some((full) => full.job === entry.job && full.command === entry.command);
+  const formOf = (entry: { job: string; command: string }) =>
+    ofFullCheck(entry) || entry.command === selectedCheck ? "pnpm check" : entry.command;
+  const commands = new Set(run.map(formOf));
+  for (const command of listed) assert.ok(commands.has(command), `${label}: verify:plan lists "${command}", CI skips it`);
+  for (const entry of run) {
+    const { job, command } = entry;
+    // A job repeats the contract compile as its prerequisite.
+    if (listed.has(formOf(entry)) || command === "pnpm check:contracts") continue;
+    assert.fail(`${label}: CI runs "${command}" in ${job}, verify:plan does not list it`);
+  }
+  const fullRan = run.filter(ofFullCheck).length;
+  assert.ok(fullRan === 0 || fullRan === fullCheck.length, `${label}: a part of the full pnpm check`);
+  const usedFull = fullRan === fullCheck.length;
+  const usedSelected = run.some((entry) => entry.command === selectedCheck);
+  if (plan.skipCheck) {
+    assert.ok(!usedFull && !usedSelected, `${label}: documentation only, but the check job runs`);
+  } else {
+    assert.equal(usedFull, plan.full, `${label}: the full pnpm check`);
+    assert.equal(usedSelected, !plan.full, `${label}: the selected tests`);
+  }
+}
+
+test("CI runs for a change exactly what verify:plan lists, for every file of the repository", () => {
+  assert.ok(trackedFiles.length > 500);
+  for (const path of trackedFiles) assertCiMatchesTable([path]);
+});
+
+test("CI runs exactly what verify:plan lists for changes of several areas and new paths", () => {
+  for (const paths of [
+    ["apps/web/app/page.tsx", "packages/mechanism-model/src/index.ts"],
+    ["apps/api/src/server.ts", "docs/ROADMAP.md"],
+    ["packages/notifications/src/index.ts"],
+    ["docs/ROADMAP.md", "AGENTS.md"],
+    ["infra/Dockerfile.api"],
+    ["scripts/ci-plan.mjs"],
+  ]) {
+    assertCiMatchesTable(paths);
+  }
+});
+
+// The routing must over-approximate what each CI suite executes. These follow the import graph from
+// the suite's entry files, so a new import that the table does not route fails here.
+const repo = loadRepo();
+const matching = (pattern: RegExp): string[] => [...repo.exists].filter((path) => pattern.test(path));
+
+/**
+ * Everything `entries` execute: imports and spawned scripts, plus the code files that the test
+ * harness (tests/ and scripts/) names by their full path, which is how it starts the services.
+ */
+function executedBy(entries: string[]): string[] {
+  const seeds = new Set(entries);
+  for (;;) {
+    const via = reachable(repo, [...seeds]);
+    let added = false;
+    for (const file of via.keys()) {
+      if (!/^(tests|scripts)\//.test(file)) continue;
+      for (const literal of repo.nodes.get(file)?.literals ?? []) {
+        const path = literal.replace(/^(\.\.?\/)+/, "");
+        if (repo.nodes.has(path) && !via.has(path)) {
+          seeds.add(path);
+          added = true;
+        }
+      }
+    }
+    if (!added) return [...via.keys()].filter((path) => repo.exists.has(path));
+  }
+}
+
+const suites: Record<string, { entries: string[]; known: string[] }> = {
+  contracts: {
+    entries: matching(/^tests\/anvil\/.*\.test\.ts$/),
+    // Read by path, which the import graph does not show: the migrations of the PGlite platform.
+    known: matching(/^packages\/adapters\/migrations\//),
+  },
+  postgres: {
+    entries: [...matching(/^tests\/postgres\/.*\.test\.ts$/), "tests/alpha/restore-drill.test.ts"],
+    known: [...matching(/^packages\/adapters\/migrations\//), "tests/helpers/test-clock-overlay.sql"],
+  },
+  "alpha-local": {
+    entries: ["tests/alpha/local-alpha.test.ts"],
+    known: [
+      ...matching(/^packages\/adapters\/migrations\//),
+      "tests/helpers/test-clock-overlay.sql",
+      "contracts/test/protocol/MockErc1271Wallet.sol",
+    ],
+  },
+  services: {
+    entries: ["scripts/build-services.mjs", "tests/service-build.test.mjs", ...matching(/^apps\/(api|worker|indexer)\/src\//)],
+    known: matching(/^packages\/adapters\/migrations\//),
+  },
+  q13: { entries: ["scripts/q13/run-invariants.ts"], known: ["scripts/q13/criteria.json"] },
+  web: {
+    entries: [...matching(/^apps\/web\/.*\.(ts|tsx)$/), ...matching(/^tests\/browser\//), "scripts/check-pages-export.mjs"],
+    known: matching(/^deployments\/.*\.manifest\.json$/),
+  },
+};
+
+for (const [id, { entries, known }] of Object.entries(suites)) {
+  test(`the ${id} area routes every file its suite executes or reads by a fixed path`, () => {
+    assert.ok(entries.length > 0);
+    const area = areas.find((candidate) => candidate.id === id)!;
+    const unrouted = [...executedBy(entries), ...known].filter(
+      (path) => !area.paths.some((pattern) => pattern.test(path)),
+    );
+    assert.deepEqual(unrouted, [], `add these to the ${id} row of scripts/verify-plan-areas.mjs`);
+    for (const path of known) assert.ok(repo.exists.has(path), `${path} no longer exists`);
+  });
+}
+
+test("a path no row knows runs every per-push command, and one the check job covers does not", () => {
+  const perPush = areas.filter((area) => area.perPush).flatMap((area) => area.commands);
+  for (const path of ["packages/notifications/src/index.ts", "apps/admin/src/main.ts", "scripts/new-tool.ts", "Makefile"]) {
+    const plan = planFor([path], docsOnly);
+    assert.equal(plan.full, true, path);
+    assert.deepEqual(new Set(plan.steps.map((step) => step.command)), new Set(perPush), path);
+  }
+  for (const path of ["tests/brier.test.ts", "docs/OPERATIONS.md", "video/src/time.ts", "README.md"]) {
+    const plan = planFor([path], docsOnly);
+    assert.equal(plan.full, false, path);
+    assert.deepEqual(plan.steps.map((step) => step.command), ["pnpm check", conventionsCommand], path);
   }
 });
 

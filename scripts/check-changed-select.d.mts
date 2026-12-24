@@ -26,6 +26,7 @@ export interface CheckPlan {
 }
 export const unitTest: RegExp;
 export const conventionsTest: string;
+export const alwaysRunTests: { file: string; reason: string; when?: RegExp }[];
 export const fullSuiteTriggers: { pattern: RegExp; reason: string }[];
 export function createGraph(input: {
   sources: Record<string, string>;

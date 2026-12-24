@@ -270,6 +270,33 @@ test("anchor read through ProtocolReader", async () => {
   }
 });
 
+test("consensus and forecast windows of an unknown market are 404", async () => {
+  const f = await forecastFixture();
+  try {
+    const missing = "99";
+    const freshness = await f.get(`/v1/markets/${missing}/freshness`);
+    assert.equal(freshness.statusCode, 404, freshness.body);
+    assert.equal(freshness.json().code, "NOT_FOUND");
+    for (const path of [
+      `/v1/markets/${missing}/consensus`,
+      `/v1/markets/${missing}/forecast-windows`,
+    ]) {
+      const res = await f.get(path);
+      assert.equal(res.statusCode, 404, path + " " + res.body);
+      assert.equal(res.json().code, "NOT_FOUND", path);
+    }
+    // An indexed market with no windows stays an empty page.
+    assert.equal((await f.get("/v1/markets/1/consensus")).statusCode, 200);
+    assert.deepEqual((await f.get("/v1/markets/1/consensus")).json(), {
+      items: [],
+      nextCursor: null,
+    });
+    assert.equal((await f.get("/v1/markets/1/forecast-windows")).statusCode, 200);
+  } finally {
+    await f.close();
+  }
+});
+
 test("a window with no answers closes without a root", async () => {
   const f = await forecastFixture();
   try {

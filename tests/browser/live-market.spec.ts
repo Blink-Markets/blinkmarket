@@ -37,16 +37,12 @@ test("the page draws the title, the consensus, the freshness line, the chart and
   await expect(page.getByTestId("live-source")).toContainText("Read from the public API at 2026-12-04 16:05 UTC");
   await expect(page.getByTestId("live-source")).toContainText("Base Sepolia testnet");
   await expect(page.getByTestId("live-source")).toContainText("Test assets have no value");
-  // The chart reads "closed window", never the sample's "daily forecast window", and has no last-fill series.
   await expect(page.locator("#fc-h + p")).toContainText("each closed forecast window");
-  await expect(page.locator("#fc-h + p")).not.toContainText("daily forecast window");
-  await expect(page.getByText("Last fill")).toHaveCount(0);
   const table = await showTable(page);
   await expect(table.locator("tbody tr")).toHaveCount(4);
-  await expect(table.getByRole("columnheader", { name: "Last fill" })).toHaveCount(0);
 });
 
-test("a change shows its source host and path as text, with no link, no summary and no snapshot line", async ({ page }) => {
+test("a change shows its source host and path as text, with no link and no snapshot line", async ({ page }) => {
   await stubApi(page, liveRoutes());
   await page.goto(live("7"));
   const change = page.getByTestId("change");
@@ -60,10 +56,8 @@ test("a change shows its source host and path as text, with no link, no summary 
   // The query string and the fragment of the reported url are not shown.
   expect(body).not.toContain("secret-value");
   expect(body).not.toContain("snapshot");
-  await expect(change.locator('[class*="summary"], [class*="moves"], [class*="hash"]')).toHaveCount(0);
   // The two changes the API left out are counted, not shown.
   await expect(page.getByTestId("changes-omitted")).toContainText("2 more changed sources (reported)");
-  await expect(page.getByText("Reported by the forecasters; an archived snapshot can be checked against its hash.")).toHaveCount(0);
 });
 
 test("a window with a null consensus leaves a gap and its table row says No answers", async ({ page }) => {
@@ -145,13 +139,11 @@ for (const failure of failures) {
   });
 }
 
-test("the page has noindex and no Sample data text", async ({ page }) => {
+test("the page has noindex", async ({ page }) => {
   await stubApi(page, liveRoutes());
   await page.goto(live("7"));
   await expect(page.getByTestId("change")).toHaveCount(1);
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
-  await expect(page.locator("main")).not.toContainText("Sample data");
-  await expect(page.locator("main")).not.toContainText("sample");
 });
 
 test("the page makes exactly two API requests, both GET with no Authorization header", async ({ page }) => {
@@ -208,12 +200,13 @@ test("a market whose spec cannot be read is shown as Market N with the reason co
 
 test("a market that is not open shows that forecasting ended, with no level", async ({ page }) => {
   await stubApi(page, {
-    "/v1/markets/7": { body: marketBody({ state: "FINAL" }) },
+    "/v1/markets/7": { body: marketBody({ state: "FINAL", finalOutcome: "INVALID" }) },
     "/v1/markets/7/freshness": { body: freshnessBody() },
   });
   await page.goto(live("7"));
   await expect(page.getByTestId("freshness-line")).toContainText("Forecasting ended at close; last window 2026-12-04");
   await expect(page.getByTestId("freshness-level")).toHaveCount(0);
+  await expect(page.locator("main")).toContainText("Final · INVALID");
 });
 
 test("a market still OPEN after its close time shows that forecasting ended, with no level, and keeps the API state", async ({ page }) => {

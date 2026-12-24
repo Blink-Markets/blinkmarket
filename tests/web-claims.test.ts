@@ -78,13 +78,12 @@ test("the freshness and what-changed copy has no status words, platform names, i
     "components/markets/FreshnessLine.tsx",
     "components/markets/EvidenceChanges.tsx",
     "components/markets/ForecastChart.tsx",
-    "app/markets/[id]/page.tsx",
     "app/markets/live/page.tsx",
     "components/markets/LiveMarket.tsx",
     "components/markets/LiveMarkets.tsx",
     "components/markets/read-failure.ts",
     "app/markets/page.tsx",
-    "content/sample-markets.ts",
+    "content/market-view.ts",
   ];
   for (const file of files) {
     const source = read(file);
@@ -93,9 +92,5 @@ test("the freshness and what-changed copy has no status words, platform names, i
     for (const phrase of banned) assert.ok(!source.toLowerCase().includes(phrase.toLowerCase()), `${file}: "${phrase}"`);
   }
   const line = read("components/markets/FreshnessLine.tsx");
-  assert.ok(line.includes("Sample data"));
   assert.ok(line.includes("Forecasting ended at close"));
-  const changes = read("components/markets/EvidenceChanges.tsx");
-  assert.ok(changes.includes("Reported by the forecasters; an archived snapshot can be checked against its hash."));
-  assert.ok(changes.includes("Sample data"));
 });
