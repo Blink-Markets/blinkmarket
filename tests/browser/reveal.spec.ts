@@ -39,5 +39,27 @@ for (const route of ["/", "/how-it-works"]) {
     });
     console.log(`[reveal] ${info.project.name} ${route}: reveal-fallback=${state.fallback} animation-timeline:view()=${supportsViewTimeline} elements=${state.total}`);
     expect(state.total).toBeGreaterThan(0);
+    // The poll waits for as long as a reveal takes, so its time is bounded from the styles: at most
+    // 1.5 s from coming into view, the time this check has always given it (the styles say 0.7 s).
+    // With view timelines the reveal follows the scroll position and has no duration to bound.
+    if (!supportsViewTimeline) {
+      const slow = await page.evaluate((limit) => {
+        const values = (list: string) => list.split(",").map((value) => value.trim());
+        return Array.from(document.querySelectorAll("[data-reveal]"))
+          .filter((el) => getComputedStyle(el).display !== "none")
+          .flatMap((el) => {
+            const style = getComputedStyle(el);
+            const durations = values(style.transitionDuration);
+            const delays = values(style.transitionDelay);
+            return values(style.transitionProperty).flatMap((property, i) => {
+              if (!["opacity", "clip-path", "all"].includes(property)) return [];
+              // A shorter list of times repeats over the properties.
+              const seconds = parseFloat(durations[i % durations.length]!) + parseFloat(delays[i % delays.length]!);
+              return seconds <= limit ? [] : [`${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""} ${property} ${seconds}s`];
+            });
+          });
+      }, 1.5);
+      expect(slow).toEqual([]);
+    }
   });
 }

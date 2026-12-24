@@ -795,7 +795,7 @@ function gated<S extends { latestClosedWindows: (marketId: string, limit: number
  */
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-test("at most 2 cold computations run at once; a third waits and runs when one finishes", async () => {
+test("at most 2 cold computations run at once; a third waits and runs when one finishes", async (context) => {
   await withFixture({ markets: [1, 2, 3] }, async (fx) => {
     const counted = countingStore(fx.store);
     const gate = gated(counted.store);
@@ -805,8 +805,12 @@ test("at most 2 cold computations run at once; a third waits and runs when one f
       content: { getUpTo: async () => null },
       deployment: { markets: MARKETS },
     });
+    // The third's wait runs on a mocked timer, so that all but the end of it can pass at once.
+    context.mock.timers.enable({ apis: ["setTimeout"] });
     const reads = [1, 2, 3].map((id) => reader.single(String(id), 30));
     await gate.reached(2);
+    context.mock.timers.tick(reader.limits.coldWaitMs - 1);
+    await turn();
     // A computation reads the database clock as soon as it has a slot, long before the gate: a
     // third one that did not wait is already counted here.
     assert.equal(counted.calls.now, 2, "the third computation waits");
@@ -815,6 +819,7 @@ test("at most 2 cold computations run at once; a third waits and runs when one f
     const results = await Promise.all(reads);
     assert.deepEqual(gate.entered, ["1", "2", "3"]);
     assert.deepEqual(results.map((r) => r.marketId), ["1", "2", "3"]);
+    context.mock.timers.reset();
   });
 });
 
