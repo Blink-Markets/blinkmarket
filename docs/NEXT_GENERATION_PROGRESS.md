@@ -112,6 +112,8 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 **Review.** Adversarial, two rounds. The first requested changes: a hand-built quote-check context without `collateral` counted a vault deployment at 6 decimals (Medium), plus five Low findings. All are fixed, and the second round approved with no open finding.
 
+**After the pull request's own review and the merge of `main` (up to #114).** `expectedRedeemPayout`, the drill's tested helper, and the differential test against the contracts take the unit of the deployment too. On the branch with `main` merged in (`9b5dd5f`), `check-changed` ran 1,695 tests and the 90 Anvil tests passed. Its review left two documentation notes, this paragraph and the quote-check sketch without the required `unit`; both are fixed on the branch of Task 5.
+
 **Left for later.** The trader's funding check and the session's approvals get their 18-decimal tests in Task 5, which rewrites them. The website's trader guide still says `quantity x priceBps x 100` micro-bUSD, which is true for `p2-alpha-1`; it changes with the guides in stage 6.
 
 ### Task 5. The local stack runs on vault shares
