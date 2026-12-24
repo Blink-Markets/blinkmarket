@@ -45,7 +45,6 @@ export const allowedLint: readonly Allowed[] = [
   ["tests/helpers/process-group.ts", "blink/no-swallowed-error", 2, probe],
   ["tests/helpers/rfq-stack.ts", "blink/no-swallowed-error", 5, cleanup],
   ["tests/helpers/trader-agent.ts", "blink/no-swallowed-error", 1, cleanup],
-  ["tests/platform-keys.test.ts", "blink/no-swallowed-error", 1, "debt: a source folder that cannot be read drops out of the key scan"],
   ["tests/postgres/alerts.test.ts", "blink/no-swallowed-error", 3, optional],
   ["tests/postgres/database-lifecycle.test.ts", "blink/no-swallowed-error", 1, "marks an abandoned promise as handled"],
   ["tests/postgres/forecasts.test.ts", "blink/no-swallowed-error", 1, cleanup],
