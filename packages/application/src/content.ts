@@ -110,12 +110,12 @@ export function createContentService(deps: {
       "content:write",
     );
     const mediaType = allowedMediaType(req.contentType);
-    if (!mediaType) throw new IdentityError(415, "UNSUPPORTED_MEDIA_TYPE");
+    if (!mediaType) throw new IdentityError(415, "INVALID_REQUEST");
     const bytes = req.body;
     if (!(bytes instanceof Uint8Array) || bytes.length === 0)
       throw invalidBody("Expected a non-empty body");
     if (bytes.length > CONTENT_MAX_BYTES)
-      throw new IdentityError(413, "PAYLOAD_TOO_LARGE");
+      throw new IdentityError(413, "INVALID_REQUEST");
     if (mediaType === "application/json") checkJson(bytes);
     // An upload acts for an identity, so it needs the indexed registration of the key's wallet.
     if (!principal.address) throw new IdentityError(403, "NOT_REGISTERED");
