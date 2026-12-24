@@ -251,7 +251,7 @@ async function main() {
         const receipt = (await event("markets", "PositionRedeemed", { marketId: BigInt(ids[key]!), account: trader.account.address }))[0]!;
         const yes = BigInt(receipt.args.yes), no = BigInt(receipt.args.no);
         // The contracts refund an INVALID market at cost, so the expectation comes from the fills, not from the API row.
-        assert.equal(payout, expectedRedeemPayout({ outcome, account: trader.account.address, yes, no, fills: fills.map((fill) => ({ taker: fill.args.taker, maker: fill.args.maker, takerCost: BigInt(fill.args.takerCost), makerCost: BigInt(fill.args.makerCost) })) }));
+        assert.equal(payout, expectedRedeemPayout({ outcome, account: trader.account.address, yes, no, unit: collateralOf(deployment).unit, fills: fills.map((fill) => ({ taker: fill.args.taker, maker: fill.args.maker, takerCost: BigInt(fill.args.takerCost), makerCost: BigInt(fill.args.makerCost) })) }));
       }
       for (const maker of actors.filter((actor) => actor.roles.includes("maker"))) {
         const position = await platform!.anvil.publicClient.readContract({ address: deployment.generation.markets as Address, abi: agentAbi.markets, functionName: "getPosition", args: [BigInt(ids[key]!), maker.account.address] });
