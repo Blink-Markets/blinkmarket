@@ -27,7 +27,7 @@ import {
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
-import { ensureShares, send } from "../lib/session.ts";
+import { ensureShares, ensureVaultShares, send } from "../lib/session.ts";
 import { traderQuantityOf } from "../lib/sizes.ts";
 import type { PendingFill } from "../lib/state.ts";
 
@@ -122,7 +122,7 @@ const consumedNow = (ctx: AgentContext, digest: Hex) =>
     args: [digest],
   });
 
-/** Joins TAKER once; the stake is approved exactly. */
+/** Joins TAKER once; the stake is approved exactly. An agent on a vault that cannot pay it sends nothing. */
 async function ensureTakerRole(ctx: AgentContext) {
   const { generation, params } = ctx.deployment;
   const registry = generation.registry as Hex;
@@ -134,6 +134,7 @@ async function ensureTakerRole(ctx: AgentContext) {
   } as never);
   if (held) return;
   const stake = BigInt(params.minRoleStake);
+  await ensureVaultShares(ctx, stake);
   await send(ctx, "APPROVE_STAKE", {
     address: collateralOf(ctx.deployment).address as Hex,
     abi: agentAbi.usd,

@@ -1,0 +1,326 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { OUTCOME, ROLE, templateIdFor, QUESTION_CLASS } from "../packages/client/src/index.ts";
+import { presets } from "../packages/schemas/src/index.ts";
+import type { AgentContext, RoleName } from "../examples/agents/src/lib/env.ts";
+import { runAgent, type RoleTick } from "../examples/agents/src/lib/loop.ts";
+import { joinOnChain } from "../examples/agents/src/lib/session.ts";
+import { challenger } from "../examples/agents/src/roles/challenger.ts";
+import { GENERIC_TEMPLATE_URI, creator } from "../examples/agents/src/roles/creator.ts";
+import { maker } from "../examples/agents/src/roles/maker.ts";
+import { proposer } from "../examples/agents/src/roles/proposer.ts";
+import { createTrader } from "../examples/agents/src/roles/trader.ts";
+import { FakeLogChain, LONG_HEAD, ME, OTHER, cleanFakeDirs, fakeAgent, timestampOf } from "./helpers/fake-log-chain.ts";
+import { protocolManifest, vaultManifest } from "./helpers/protocol-index.ts";
+
+// An agent on a vault deployment that cannot pay for what a role tick is about to do sends nothing, however many
+// ticks pass, and goes on once it is funded, without a restart. The roles run under `runAgent` on a chain that
+// moves balances: an estimate reverts when the call would, and `depositMaker`, which is sent with a fixed gas and
+// no estimate, is mined and reverts.
+
+after(cleanFakeDirs);
+
+const SHARE = 10n ** 18n;
+const USDC = 10n ** 6n;
+const params = presets.alpha;
+const vault = vaultManifest();
+const { vault: VAULT, asset: ASSET } = vault.collateral;
+const now = timestampOf(LONG_HEAD);
+
+type World = {
+  shares?: bigint;
+  assets?: bigint;
+  /** Roles the registry already records. */
+  held?: number[];
+  registered?: boolean;
+  staked?: bigint;
+  house?: boolean;
+  /** What the API lists, by market state. */
+  markets?: Partial<Record<"PENDING" | "OPEN" | "PROPOSED" | "DISPUTED", Record<string, unknown>[]>>;
+  proposal?: Record<string, unknown>;
+  disputes?: Record<string, unknown>[];
+};
+
+async function agentOn(roles: RoleName[], world: World = {}) {
+  const house = protocolManifest();
+  const deployment = world.house
+    ? { ...house, params: { ...house.params, maxFillShares: 5 }, startBlock: LONG_HEAD - 100 }
+    : { ...vault, params, startBlock: LONG_HEAD - 100 };
+  const collateral = world.house ? house.shared.busd : VAULT;
+  const balances = new Map<string, bigint>([
+    [collateral, world.shares ?? 0n],
+    ...(world.house ? [] : ([[ASSET, world.assets ?? 0n]] as const)),
+  ]);
+  const of = (token: string) => balances.get(token) ?? 0n;
+  const held = new Set(world.held ?? []);
+  const registered = world.registered ?? true;
+  const chain = new FakeLogChain();
+  /** The name of every transaction the wallet sent. */
+  const writes: string[] = [];
+  const rfqs: string[] = [];
+  const read = ({ address, functionName, args }: { address?: string; functionName: string; args?: unknown[] }) => {
+    switch (functionName) {
+      case "balanceOf": return of(address!);
+      // A price of exactly 1: one share is worth one unit of the 6-decimal asset.
+      case "previewMint": return ((args![0] as bigint) + 10n ** 12n - 1n) / 10n ** 12n;
+      case "isRegistered": return registered;
+      case "hasRole": return args![1] === ROLE.JUROR ? registered : held.has(args![1] as number);
+      case "slashableStake": return world.staked ?? 0n;
+      case "getMarket": return { maxPairs: 100n, totalMintedPairs: 0n };
+      case "bondFor": return args![2];
+      case "getDispute":
+        return [
+          { appealRound: 0, lastBond: SHARE },
+          { settled: true, restarted: false, leadingChoice: OUTCOME.NO, appealEnd: BigInt(now + 1_000) },
+        ];
+      case "attackCostMicros": return 1_000_000n * SHARE;
+      case "openPayoutTotal":
+      case "openPayoutByCreator": return 0n;
+      case "roleStake": return BigInt(params.minRoleStake);
+      case "limitMultiplierBps": return 10_000n;
+      default: throw new Error("UNEXPECTED_READ:" + functionName);
+    }
+  };
+  /** The role and the shares a call needs; undefined for a call that needs neither. */
+  const needs = (functionName: string, args: readonly unknown[] = []): [number | undefined, bigint] | undefined => {
+    if (functionName === "joinRole") return [undefined, args[1] as bigint];
+    if (functionName === "propose") return [ROLE.PROPOSER, SHARE];
+    if (functionName === "challengeResult") return [ROLE.CHALLENGER, SHARE];
+    if (functionName === "createMarket") return [ROLE.CREATOR, SHARE];
+    if (functionName === "appeal") return [undefined, 2n * SHARE];
+    if (functionName === "depositMaker") return [ROLE.MAKER, args[0] as bigint];
+    return undefined;
+  };
+  const reverts = (functionName: string, args?: readonly unknown[]) => {
+    const need = needs(functionName, args);
+    return need !== undefined && ((need[0] !== undefined && !held.has(need[0])) || of(collateral) < need[1]);
+  };
+  const model = {
+    probabilityBps: async () => 7000,
+    outcome: async () => ({ outcome: "YES", evidence: new Uint8Array([1]) }),
+    appeal: async () => true,
+    creationObjection: async () => null,
+    fromSuggestion: async () => null,
+    questions: async () => [{ key: "q1", spec: { class: "B", title: "Will it rain?" }, closeInSeconds: 60, maxPairs: 2 }],
+  };
+  const client = {
+    listMarkets: async ({ state }: { state: keyof NonNullable<World["markets"]> }) => ({ items: world.markets?.[state] ?? [], next: null }),
+    getMarket: async ({ marketId }: { marketId: string }) => ({ market: { marketId, state: "OPEN" }, proposal: world.proposal }),
+    listDisputes: async () => ({ items: world.disputes ?? [] }),
+    listRfqs: async () => (rfqs.push("listed"), { items: [] }),
+    createRfq: async () => {
+      rfqs.push("posted");
+      throw new Error("REACHED_RFQ");
+    },
+    uploadContent: async () => ({ hash: "0x" + "ab".repeat(32) }),
+    listSuggestions: async () => ({ items: [] }),
+    listTemplates: async () => ({
+      items: [{ templateId: templateIdFor(QUESTION_CLASS.B_VERIFIABLE, ("0x" + "00".repeat(32)) as `0x${string}`, GENERIC_TEMPLATE_URI) }],
+    }),
+  };
+  const agent = await fakeAgent(chain, {
+    origin: LONG_HEAD - 100,
+    readContract: read,
+    parts: { deployment, roles, jurorStake: 10n * SHARE, model, client },
+  });
+  Object.assign(agent.ctx.publicClient as object, {
+    estimateContractGas: async ({ functionName, args }: { functionName: string; args?: unknown[] }) => {
+      if (reverts(functionName, args)) throw new Error("the fake chain: " + functionName + " reverts");
+      return 100_000n;
+    },
+  });
+  Object.assign(agent.ctx.walletClient as object, {
+    writeContract: async ({ functionName, args = [] }: { functionName: string; args?: unknown[] }) => {
+      writes.push(functionName);
+      const reverted = reverts(functionName, args);
+      chain.nonce++;
+      if (reverted) return "0x" + "01".repeat(32);
+      const pay = (amount: bigint) => balances.set(collateral, of(collateral) - amount);
+      if (functionName === "deposit") {
+        balances.set(ASSET, of(ASSET) - (args[0] as bigint));
+        balances.set(VAULT, of(VAULT) + (args[0] as bigint) * 10n ** 12n);
+      }
+      if (functionName === "joinRole") {
+        pay(args[1] as bigint);
+        held.add(args[0] as number);
+      }
+      if (functionName === "stake") pay(args[0] as bigint);
+      if (functionName === "depositMaker") {
+        pay(args[0] as bigint);
+        chain.head++;
+        chain.add(chain.head, deployment.generation.markets as `0x${string}`, "MakerDeposited", { maker: ME, amount: args[0] });
+      }
+      return "0x" + "01".repeat(32);
+    },
+  });
+  const events = (name: string) => agent.lines.filter((l) => l.event === name);
+  /** `count` rounds of `runAgent` with the role's tick and then the juror's, which must run in every round. */
+  const rounds = async (tick: RoleTick, count: number) => {
+    const stop = new AbortController();
+    let done = 0;
+    let jurorTicks = 0;
+    await runAgent(agent.ctx, [tick, async () => void jurorTicks++], {
+      tickMs: 1,
+      signal: stop.signal,
+      sleep: async () => {
+        if (++done === count) stop.abort();
+      },
+    });
+    assert.equal(jurorTicks, count, "a role that cannot pay does not stop the juror's tick");
+  };
+  /** The codes of the tick errors since the last call. */
+  let seen = 0;
+  const errors = () => {
+    const all = events("tick_error").map((l) => l.code);
+    const fresh = all.slice(seen);
+    seen = all.length;
+    return fresh;
+  };
+  return { ...agent, writes, rfqs, balances, held, events, rounds, errors, of };
+}
+
+const trader = createTrader({ pollMs: 1, waitMs: { quotes: 50 } });
+const openForTrade = {
+  OPEN: [{ market: { marketId: "1", closeAt: now + 10_000, maxPairs: "100", mintedPairs: "0" }, spec: { ok: true, spec: { title: "t" } } }],
+};
+const thrice = (code: string) => [code, code, code];
+
+test("a maker without its working balance sends nothing, and deposits it once it is funded", async () => {
+  // The amount onboarding names covers the fee and the role stake, so none of it is left for the deposit.
+  const agent = await agentOn(["maker"], { held: [ROLE.MAKER] });
+  await agent.rounds(maker, 3);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+  agent.balances.set(ASSET, 20n * USDC);
+  await agent.rounds(maker, 2);
+  assert.deepEqual(agent.writes, ["approve", "deposit", "approve", "depositMaker"]);
+  assert.deepEqual(agent.errors(), []);
+  assert.equal(agent.events("deposited").length, 1);
+});
+
+test("a maker whose role was never joined sends nothing, even with the funds, and goes on once it holds the role", async () => {
+  // Onboarding was short, and the juror's stake let the agent go on without the maker role.
+  for (const world of [{ shares: 100n * SHARE }, { assets: 50n * USDC }]) {
+    const agent = await agentOn(["juror", "maker"], world);
+    await agent.rounds(maker, 3);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), thrice("MAKER_ROLE_NOT_JOINED"));
+    agent.held.add(ROLE.MAKER);
+    await agent.rounds(maker, 1);
+    assert.equal(agent.writes.at(-1), "depositMaker");
+    assert.deepEqual(agent.errors(), []);
+  }
+});
+
+test("a staked juror that restarts short of the trader's stake sends nothing, and joins once it is funded", async () => {
+  const agent = await agentOn(["juror", "trader"], { shares: 4n * SHARE, staked: 10n * SHARE, markets: openForTrade });
+  await joinOnChain(agent.ctx);
+  assert.equal(agent.events("juror_top_up_skipped").length, 1);
+  await agent.rounds(trader, 3);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+  agent.balances.set(ASSET, 20n * USDC);
+  await agent.rounds(trader, 1);
+  assert.deepEqual(agent.writes, ["approve", "deposit", "approve", "joinRole"]);
+  assert.deepEqual(agent.rfqs, ["posted"]);
+});
+
+test("a juror's top-up leaves the stake of a trader role that is not yet joined", async () => {
+  // 5 shares and 9 staked: the top-up of 1 would leave the trader 4, short of its stake of 5.
+  const agent = await agentOn(["juror", "trader"], { shares: 5n * SHARE, staked: 9n * SHARE, markets: openForTrade });
+  await joinOnChain(agent.ctx);
+  assert.deepEqual(agent.writes, []);
+  assert.equal(agent.events("juror_top_up_skipped").length, 1);
+  // The trader joins with them. Nothing is left for a fill, which sends nothing more.
+  await agent.rounds(trader, 3);
+  assert.deepEqual(agent.writes, ["approve", "joinRole"]);
+  assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+  agent.balances.set(ASSET, 20n * USDC);
+  await agent.rounds(trader, 1);
+  assert.deepEqual(agent.writes, ["approve", "joinRole", "approve", "deposit"]);
+  assert.deepEqual(agent.rfqs, ["posted"]);
+});
+
+test("a juror tops up when what is left covers the trader's stake, or the trader role is joined", async () => {
+  for (const world of [{ shares: 6n * SHARE }, { shares: SHARE, held: [ROLE.TAKER] }]) {
+    const agent = await agentOn(["juror", "trader"], { ...world, staked: 9n * SHARE });
+    await joinOnChain(agent.ctx);
+    assert.deepEqual(agent.writes, ["approve", "stake"]);
+  }
+});
+
+test("a staked juror that can pay a new role but not its top-up still joins the role", async () => {
+  // 5 shares pay the maker's stake. The top-up of 6 is tried after it, on its own, and skipped.
+  const agent = await agentOn(["juror", "maker"], { shares: 5n * SHARE, staked: 4n * SHARE });
+  await joinOnChain(agent.ctx);
+  assert.deepEqual(agent.writes, ["approve", "joinRole"]);
+  assert.ok(agent.held.has(ROLE.MAKER));
+  assert.equal(agent.events("juror_top_up_skipped").length, 1);
+});
+
+/** A role that posts a bond: its tick, what the chain holds for it, and the call the bond is for. */
+const bonded: [string, RoleName, RoleTick, number, World, string][] = [
+  [
+    "proposer", "proposer", proposer, ROLE.PROPOSER,
+    { markets: { OPEN: [{ market: { marketId: "1", closeAt: now - 10, proposalDeadline: now + 1_000, maxPairs: "20" }, spec: { ok: true, spec: {} } }] } },
+    "propose",
+  ],
+  [
+    "challenger", "challenger", challenger, ROLE.CHALLENGER,
+    {
+      markets: { PROPOSED: [{ market: { marketId: "1", maxPairs: "20" }, spec: { ok: true, spec: {} } }] },
+      proposal: { proposer: OTHER, challengeEnd: now + 1_000, outcome: "NO" },
+    },
+    "challengeResult",
+  ],
+  ["creator", "creator", creator, ROLE.CREATOR, {}, "createMarket"],
+];
+
+for (const [label, role, tick, id, world, call] of bonded) {
+  test(`a ${label} without its bond sends nothing, and goes on once it is funded`, async () => {
+    const agent = await agentOn([role], { ...world, held: [id] });
+    await agent.rounds(tick, 3);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+    agent.balances.set(ASSET, 20n * USDC);
+    await agent.rounds(tick, 1);
+    assert.deepEqual(agent.writes, ["approve", "deposit", "approve", call]);
+    assert.deepEqual(agent.errors(), []);
+  });
+}
+
+for (const [label, role, tick, , world] of bonded.filter(([label]) => label !== "creator")) {
+  test(`a ${label} whose role was never joined sends nothing, even with the funds`, async () => {
+    const agent = await agentOn(["juror", role], { ...world, shares: 100n * SHARE });
+    await agent.rounds(tick, 3);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), thrice(label.toUpperCase() + "_ROLE_NOT_JOINED"));
+  });
+}
+
+test("a proposer without the shares of an appeal bond sends nothing, and appeals once it is funded", async () => {
+  const world: World = {
+    held: [ROLE.PROPOSER],
+    markets: { DISPUTED: [{ market: { marketId: "1", hardDeadline: now + 100_000 }, spec: { ok: true, spec: {} } }] },
+    proposal: { proposer: ME, outcome: "YES" },
+    disputes: [{ disputeId: "1", kind: "RESULT", settled: false }],
+  };
+  const agent = await agentOn(["proposer"], world);
+  await agent.rounds(proposer, 3);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+  agent.balances.set(ASSET, 20n * USDC);
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes, ["approve", "deposit", "approve", "appeal"]);
+});
+
+test("on p2-alpha-1 the trader and the maker send what they sent before: no claim ahead of a join or a deposit", async () => {
+  const funded = 1_000n * USDC;
+  const taker = await agentOn(["trader"], { house: true, shares: funded, markets: openForTrade });
+  await taker.rounds(trader, 1);
+  assert.deepEqual(taker.writes, ["approve", "joinRole"]);
+  const quoter = await agentOn(["maker"], { house: true, shares: funded, held: [ROLE.MAKER] });
+  await quoter.rounds(maker, 1);
+  assert.deepEqual(quoter.writes, ["approve", "depositMaker"]);
+  assert.equal(quoter.chain.callsOf("readContract:hasRole"), 0);
+});

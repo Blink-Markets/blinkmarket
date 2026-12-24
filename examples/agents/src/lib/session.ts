@@ -112,7 +112,9 @@ export class InsufficientFunds extends Error {
  * what is missing throws `InsufficientFunds`, naming the asset to send with 0.1% of the cost on top: the share
  * price rises while the money is on its way. It rises too between the preview and the deposit, as the vault books
  * interest, so the balance is read again: an agent that the deposit left short throws the same error with what is
- * still missing. On p2-alpha-1 the faucet pays the collateral itself, and the agent claims when it is short.
+ * still missing. A role asks for what it is about to spend, so the amount onboarding names leaves out the maker's
+ * working balance and the bonds: each comes on top, and the role names it itself when short. On p2-alpha-1 the
+ * faucet pays the collateral itself, and the agent claims when it is short.
  */
 export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
   const { deployment } = ctx;
@@ -154,6 +156,25 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
 }
 
 /**
+ * `ensureShares` on a vault deployment, before a role approves what it is about to spend: an agent that cannot pay
+ * throws and sends nothing, however often its tick runs. On p2-alpha-1 it does nothing.
+ */
+export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Promise<void> {
+  if (!hasHouseContracts(ctx.deployment)) await ensureShares(ctx, needed);
+}
+
+/**
+ * `ensureVaultShares` for a call that only a holder of the role may make. A juror with stake goes on without a
+ * role it could not pay for, and that role's tick runs all the same: it sends nothing and throws
+ * `<ROLE>_ROLE_NOT_JOINED`.
+ */
+export async function ensureRoleShares(ctx: AgentContext, role: RoleName, needed: bigint): Promise<void> {
+  if (hasHouseContracts(ctx.deployment)) return;
+  if (!(await roleHeld(ctx, ROLE_ID[role]!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_JOINED`);
+  await ensureShares(ctx, needed);
+}
+
+/**
  * Deposits the asset the agent holds, if any: what it was sent since it joined. Onboarding owes nothing for the
  * maker's working balance or for a bond, and each of them is paid in shares.
  */
@@ -181,7 +202,8 @@ const jurorStaked = (ctx: AgentContext) =>
 
 /**
  * The collateral onboarding has still to spend, the juror's stake aside: the fee if unregistered, and a stake for
- * every role not yet held (the trader's too, which it joins when it first trades).
+ * every role not yet held (the trader's too, which it joins when it first trades). What a role spends after that
+ * (the maker's working balance, a bond) is not counted: the role asks for it itself (see `ensureShares`).
  */
 async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<bigint> {
   const { params } = ctx.deployment;
@@ -200,7 +222,8 @@ async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<b
  * deployment the agent needs only what it has not yet spent, and nothing is sent when it cannot pay for all of
  * it (when interest booked during its deposit leaves it short, the deposit is all that is sent); then any asset it
  * still holds is deposited (see `depositHeld`). A juror that already has stake goes on whatever it cannot pay: an
- * open vote must still be revealed.
+ * open vote must still be revealed. A role left unjoined that way waits for a start with enough funds, and its tick
+ * sends nothing meanwhile (`ensureRoleShares`); the trader joins its own role when it first trades.
  */
 export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const { generation, params } = ctx.deployment;
@@ -283,8 +306,8 @@ export async function onboard(ctx: AgentContext): Promise<void> {
 /**
  * Stakes a juror. On a vault deployment the stake is in the vault's shares: the agent tops what it has staked,
  * pending unstake included, up to `ctx.jurorStake` and never above it; one that already has stake and cannot
- * pay for the top-up goes on without it. On p2-alpha-1 it stakes its whole BlinkToken balance; once it has,
- * the balance is zero and this does nothing.
+ * pay for the top-up goes on without it. A top-up also leaves the stake of a trader role that is not yet joined.
+ * On p2-alpha-1 it stakes its whole BlinkToken balance; once it has, the balance is zero and this does nothing.
  */
 async function stakeJuror(ctx: AgentContext) {
   const { deployment } = ctx;
@@ -306,7 +329,12 @@ async function stakeJuror(ctx: AgentContext) {
     if (staked >= ctx.jurorStake) return;
     amount = ctx.jurorStake - staked;
     try {
-      await ensureShares(ctx, amount);
+      // A first stake was counted together with the trader's stake; a top-up must not spend it.
+      const reserved =
+        staked > 0n && ctx.roles.includes("trader") && !(await roleHeld(ctx, ROLE.TAKER))
+          ? BigInt(deployment.params.minRoleStake)
+          : 0n;
+      await ensureShares(ctx, amount + reserved);
     } catch (error) {
       if (!(error instanceof InsufficientFunds) || staked === 0n) throw error;
       ctx.log("juror_top_up_skipped", { staked: staked.toString() });
