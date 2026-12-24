@@ -415,7 +415,7 @@ client. Market spec reads now use the platform archive at
 `local-object:<specHash>`, the bytes `POST /v1/content` stored. `SPEC_PUBLIC_ORIGIN`
 is now required in `markets` mode.
 
-Task 5 check: `ws/p2-t5:0029_protocol_index.sql` references none of `evidence.*`,
+Task 5 check: `0029_protocol_index.sql` on branch `ws/p2-t5` references none of `evidence.*`,
 `markets.specs` or `blink_evidence_admin`. It only references
 `markets.protocol_deployments`, which 0030 does not touch.
 

@@ -269,6 +269,15 @@ What these rules do not see, so that nobody takes them for more than they are:
   value or whose result is kept.
 - Assertions that cannot fail: one on a variable that holds a constant, a value compared with
   itself, and `notEqual` on constants.
+- Documented paths: not read are fenced blocks, and in backticks a span that holds a space, a quote,
+  `<`, `>`, `(`, `$`, `|`, `=` or `…` (so a dead route-group path such as
+  `apps/web/app/(gone)/page.tsx` passes); a URL, a route or package name (a leading `/` or `@`);
+  anything through `node_modules/`; a name with no directory that starts with `.`, `*` or `-` (a
+  kind of file, or the end of a range of names); and a name with an unknown extension or none, unless
+  its first directory is a tracked top-level one, `.` or `..` (`gonedir/sub`, `gonedir/x.py` and
+  `Dockerfile.gone` pass). A `ref:path` whose ref has no `/` reads as a URL, so `main:` paths are not
+  checked. A file of another repository or inside a dependency, a build output or a branch name
+  written as a bare path can be reported: write it with its real prefix or as a command.
 - Documented paths: a directory listed only in a checkout's local git excludes makes the files below
   it count as not ignored there, even when a `.gitignore` of the repository covers them (CI has no
   such file).

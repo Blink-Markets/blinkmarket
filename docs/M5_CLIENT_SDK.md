@@ -57,7 +57,7 @@ Mutation checks (temporary, reverted): removing each of nine checks from `verify
 - **`getMarketSpec(ref, specHash)`** takes the hash the caller trusts; the brief only said "verifies keccak256(bytes) = specHash".
 - **Retries are on by default** (3 attempts), which also applies to the platform agents in the worker; set `maxAttempts: 1` to turn them off.
 - **The Anvil test of the example** was not in the brief's file list (it says the example runs in Task 16's harness); it is there so the example is proven before the harness exists.
-- The example reaches the client by a relative path (`../../packages/client/src/index.ts`) because `examples/` is not a workspace package; an outside agent imports `@blink/client`.
+- The example reaches the client by a relative path to `packages/client/src/index.ts` because `examples/` is not a workspace package; an outside agent imports `@blink/client`.
 
 ## Verification
 
