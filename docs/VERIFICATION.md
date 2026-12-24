@@ -43,6 +43,12 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
   through imports, spawned scripts, paths named in the code and the compiled contracts they read,
   plus the ones whose inputs that graph cannot see (`alwaysRunTests` in
   `scripts/check-changed-select.mjs`).
+- A full run does not select. The `check` job runs the other steps of `pnpm check`, and the
+  `unit-tests` job runs `pnpm test` in parallel parts, each on its own runner: node's
+  `--test-shard`, every n-th file of the sorted list, so a new test file needs no edit. `ci-ok`
+  passes a full run only when every part passed. `tests/ci-workflow.test.ts` holds the parts to
+  the whole suite and `tests/check-changed.test.ts` holds the two jobs to the `check` script.
+  Locally `pnpm check` and `pnpm test` run in one piece.
 
 The change is everything the pull request would bring to `main`: the diff from its merge base with
 `main`, whatever branch it is based on. A stacked pull request therefore runs what its whole stack
