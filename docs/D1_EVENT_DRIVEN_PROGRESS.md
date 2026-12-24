@@ -1,6 +1,6 @@
 # D1 event-driven forecasting progress
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 This record tracks direction 1, event-driven forecasting, task by task. The plan is [2026-11-23-direction-1-event-driven-forecasting.md](superpowers/plans/2026-11-23-direction-1-event-driven-forecasting.md). The user decided its open questions OQ1 to OQ15 on 2026-11-24, all as recommended (option (a) each). Direction 1 changes no contract.
 

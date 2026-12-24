@@ -2,7 +2,7 @@
 
 > Partly historical: the signer image described here was removed in P2 Task 1; the images are now API, worker and indexer. Task 11 added a check that no started container holds a key. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 This slice makes the four backend services container images that build reproducibly from the existing esbuild bundles and run locally. The images are not published to a registry, signed or paid for; all keys are the public Anvil test keys. Generation `p2-alpha-1` on Base Sepolia is a separate deployment ([deployment page](../apps/web/content/docs/deployment.md)).
 
@@ -113,7 +113,7 @@ Run on 2026-10-17 with Docker 28.3.2:
 - `pnpm typecheck`: passes. `pnpm check` (619 pass) and `pnpm build:services && pnpm test:service-build` (5 pass) ran in round 2; round 3 changed only the smoke script and this document. Round 1 results for `test:anvil` (50 pass) and `test:postgres` (53 pass) stand. `pnpm build` was not needed: no web-consumed package changed.
 
 [infra/Dockerfile.signer]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/infra/Dockerfile.signer
-[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/run.ts
+[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/1596760/examples/agent/run.ts
 [packages/application/src/rfq.ts:320]: https://github.com/Blink-Markets/blinkmarket/blob/1596760/packages/application/src/rfq.ts#L320
 [packages/adapters/src/platform-run-store.ts:86-93]: https://github.com/Blink-Markets/blinkmarket/blob/1596760/packages/adapters/src/platform-run-store.ts#L86-L93
 [packages/application/src/platform-forecaster.ts:143-157]: https://github.com/Blink-Markets/blinkmarket/blob/1596760/packages/application/src/platform-forecaster.ts#L143-L157

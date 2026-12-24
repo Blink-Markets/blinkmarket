@@ -1,6 +1,6 @@
 # Local harness demo script
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 The introduction video is [INTRO_VIDEO_SCRIPT.md](INTRO_VIDEO_SCRIPT.md).
 
@@ -123,4 +123,4 @@ The deployment in this script is generation `p2-alpha-1` on Base Sepolia. Re-rea
 | `pnpm check` | PASS: 619 tests, no skips; typechecks, contract compilation and boundaries (docs-only change; build, service-build, anvil and postgres suites not rerun) |
 | `node --import tsx scripts/local-alpha.ts` | PASS, exit 0, 27 s from the shell, `wallTimeMs` 25552; output quoted above |
 
-[examples/agent/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/README.md
+[examples/agent/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/examples/agent/README.md

@@ -2,7 +2,7 @@
 
 > Historical (v0.1): resolution reports and drafts for human roles were removed in P2 Task 2. Results are proposed and disputed on chain through `BlinkResolution`. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 This delivery completes Task 11's backend slice. It does not complete M3 as a whole or add the deferred admin web UI.
 

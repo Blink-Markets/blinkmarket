@@ -2,7 +2,7 @@
 
 > Partly historical: the drill was reduced in P2 Task 1 to infrastructure rows, schema, grants and cursor lease recovery of a real `pg_dump` and restore. The quote reservation and the v0.1 harness steps described here no longer exist. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 This is the §17.3 "backup restore succeeds" evidence, runnable locally and in CI. It builds
 on a quiescent local database. `pnpm drill:restore <deploymentId>` compares table fingerprints,

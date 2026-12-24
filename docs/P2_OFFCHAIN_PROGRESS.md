@@ -1,6 +1,6 @@
 # P2 off-chain protocol progress
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 ## Task 1 — platform execution retirement (2026-10-24)
 
@@ -804,4 +804,4 @@ Property tests now feed generated input to every request schema and route (`test
 [scripts/evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts
 [examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/run.ts
 [examples/agent/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/README.md
-[packages/adapters/migrations/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/a3b8f4c/packages/adapters/migrations/README.md
+[packages/adapters/migrations/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/15163ba/packages/adapters/migrations/README.md

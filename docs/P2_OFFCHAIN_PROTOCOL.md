@@ -1,6 +1,6 @@
 # P2 off-chain protocol delivery
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 P2 rewrote the off-chain side so that the platform keeps only infrastructure. After P2 the platform:
 - runs an API, an indexer and a worker;

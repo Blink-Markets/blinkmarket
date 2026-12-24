@@ -2,7 +2,7 @@
 
 > Historical (v0.1): the harness and the three REPLAY scenarios described here were removed in P2 Task 1. `pnpm alpha:local` now runs the infrastructure-only local alpha (P2 Task 11). See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 This slice implements Task 16 Rules 1–3. The external-agent step runs Task 15's
 [examples/agent/run.ts] with one added bound on receipt waits (see below), and the normal
@@ -194,6 +194,6 @@ The controller's untracked Task 16b report contains RED/GREEN evidence and
 command results. Local-only verification does not cover hosted services, public
 testnet, paid providers or external user acceptance.
 
-[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/run.ts
+[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/examples/agent/run.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts
 [tests/worker-execution-clock.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/worker-execution-clock.test.ts

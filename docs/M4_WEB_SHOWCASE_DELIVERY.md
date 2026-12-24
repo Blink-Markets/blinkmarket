@@ -4,7 +4,7 @@
 
 > Partly historical: the site described here was built for the v0.1 roles. The web role pages still describe v0.1 and carry a notice; P3 and P4 rewrite them. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 This slice adds a **read-only, illustrated showcase site** in `apps/web` (Next.js 16 App Router, statically prerendered). It explains Blink and shows sample markets. It has no wallet, no trading, no positions and no live API calls. It is a slice of M4, not the whole milestone.
 
@@ -201,8 +201,8 @@ The whole site was read against the review of 2026-11-17 (`docs/superpowers/spec
 The testnet has markets of its own (21 on the public API on this date, 3 of them open), so the site no longer shows invented ones.
 
 - **Pages.** The home page loses its "Fictional market examples" section, and its first button reads "Browse markets". `/markets` is the testnet markets list alone. The six `/markets/sample-0N/` pages are gone and return the site's 404 page; the sitemap no longer lists them.
-- **Code.** [content/sample-markets.ts], [content/sample-freshness.ts], [components/MarketLedger.tsx] and `app/markets/[id]` are deleted. The chart, the change list and the freshness line lose what only a sample could fill: the `sample` wording, the last-fill series, and a change's summary, forecaster moves and snapshot hash. The API returns none of these, so a live market page reads as before.
-- **Tests.** `tests/web-market-view.test.ts` replaces [tests/web-sample-markets.test.ts]: it keeps the checks of the shared components, on windows shaped as the reader's mapper makes them, and fails when a page, component or content file names a sample market. `tests/browser/market-detail.spec.ts` now covers the chart, its tooltip and table, the change list and the layout on `/markets/live/` against a stubbed API.
+- **Code.** [content/sample-markets.ts][removed content/sample-markets.ts], [content/sample-freshness.ts], [components/MarketLedger.tsx] and `app/markets/[id]` are deleted. The chart, the change list and the freshness line lose what only a sample could fill: the `sample` wording, the last-fill series, and a change's summary, forecaster moves and snapshot hash. The API returns none of these, so a live market page reads as before.
+- **Tests.** `tests/web-market-view.test.ts` replaces [tests/web-sample-markets.test.ts][removed tests/web-sample-markets.test.ts]: it keeps the checks of the shared components, on windows shaped as the reader's mapper makes them, and fails when a page, component or content file names a sample market. `tests/browser/market-detail.spec.ts` now covers the chart, its tooltip and table, the change list and the layout on `/markets/live/` against a stubbed API.
 - **Verification.** The new tests failed before the change (10 failures) and pass after it. `pnpm check:changed`, `pnpm build:pages` and `check-pages-export` (30 key files, 63 internal URLs) passed. Against the static export, the whole browser suite passed on Chromium (114) and the home, routes and market specs on Firefox (87, and one timeout that passed when run again). WebKit was not run locally; CI runs it.
 - **Limits.** With no JavaScript, or when the API cannot be reached, `/markets` shows a message and no market.
 
@@ -225,7 +225,9 @@ Every market on the testnet had finished, so the list showed "Final" and two emp
 - **Tests.** A node test covers the three outcomes, a missing outcome and a state that is not final. Browser specs cover the home page, the market page and the one-line State column; the last one failed at the old width.
 
 [components/MarketLedger.tsx]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/components/MarketLedger.tsx
-[apps/web/content/sample-markets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/content/sample-markets.ts
-[tests/web-sample-markets.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/tests/web-sample-markets.test.ts
-[content/sample-markets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/content/sample-markets.ts
+[apps/web/content/sample-markets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/b3c27a8/apps/web/content/sample-markets.ts
+[tests/web-sample-markets.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/b3c27a8/tests/web-sample-markets.test.ts
+[content/sample-markets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/b3c27a8/apps/web/content/sample-markets.ts
 [content/sample-freshness.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/content/sample-freshness.ts
+[removed content/sample-markets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/content/sample-markets.ts
+[removed tests/web-sample-markets.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/tests/web-sample-markets.test.ts

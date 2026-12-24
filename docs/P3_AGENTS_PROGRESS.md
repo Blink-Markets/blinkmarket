@@ -1,6 +1,6 @@
 # P3 reference agents and drill progress
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 Plan: `docs/superpowers/plans/2026-10-25-p3-reference-agents-drill.md`. Spec: `docs/superpowers/specs/2026-10-23-autonomous-market-design.md`.
 
@@ -360,7 +360,7 @@ The optional demo (`examples/llm-agent`) ran for the first time, against generat
   - A struct argument given as an object fails with an unclear message; as an array it works. Fixed in the code since: an object for a signature whose fields have no names is refused as `STRUCT_ARG`, which says to pass an array of the fields in order or to name the fields in the signature.
 - **Not covered by any run:** signing a quote, a fill, challenging, and voting as a juror. They need a second participant or a dispute.
 
-[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/run.ts
+[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/c1afd5f/examples/agent/run.ts
 [packages/domain/src/gm-parser.ts]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/packages/domain/src/gm-parser.ts
-[examples/agent/]: https://github.com/Blink-Markets/blinkmarket/tree/366376b/examples/agent
-[examples/agent]: https://github.com/Blink-Markets/blinkmarket/tree/366376b/examples/agent
+[examples/agent/]: https://github.com/Blink-Markets/blinkmarket/tree/c1afd5f/examples/agent
+[examples/agent]: https://github.com/Blink-Markets/blinkmarket/tree/c1afd5f/examples/agent

@@ -2,7 +2,7 @@
 
 > Historical (v0.1): the discovery, forecaster and baseline workers were removed in P2 Task 2. Agents forecast on their own. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 ## Scope
 

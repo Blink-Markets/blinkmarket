@@ -2,7 +2,7 @@
 
 > Historical (v0.1): this matrix maps spec §17 of the v0.1 MVP specification to the v0.1 tests. P2 removed much of what it cites (the v0.1 contract, signer, RFQ pricing, trader and the three REPLAY scenarios). The current evidence for the autonomous design is in [P1](P1_PROTOCOL_CONTRACTS.md) and [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md#verification); a new matrix for the design's §2.1 success criteria belongs to P3.
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 Commands run from the repository root. Node suites use the installed Node 22 and
 `tsx`; contract suites use the pinned Foundry wrapper. Real PostgreSQL commands
@@ -103,7 +103,7 @@ tests/health.test.ts` and `pnpm test:postgres` (includes
 [tests/quote-reconcile.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/quote-reconcile.test.ts
 [tests/anvil/chain-indexer.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/tests/anvil/chain-indexer.test.ts
 [tests/anvil/rfq.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/anvil/rfq.test.ts
-[tests/m0.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/tests/m0.test.ts
+[tests/m0.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/9d1bca8/tests/m0.test.ts
 [tests/approval-policy.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/tests/approval-policy.test.ts
 [tests/trading-ops.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/trading-ops.test.ts
 [tests/platform-forecaster.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/tests/platform-forecaster.test.ts

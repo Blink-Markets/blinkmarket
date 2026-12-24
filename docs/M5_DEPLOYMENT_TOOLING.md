@@ -2,7 +2,7 @@
 
 > The guarded deployer for `BlinkTestUSD` and `BlinkMarket` was replaced in P2 Task 4 by the protocol generation tooling (`pnpm contracts:deploy -- --params ...`, manifest v2). See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md). Generation `p2-alpha-1` is on Base Sepolia ([deployment page](../apps/web/content/docs/deployment.md)).
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 This slice adds a guarded deployer that puts `BlinkTestUSD` and `BlinkMarket` on a chain, produces a release manifest, and verifies that manifest with the existing `verifyDeploymentOnChain` before it writes anything. It is **tooling only**. The tooling has been exercised against local Anvil started with `--chain-id 84532`; that local exercise did not use real role wallets, an RPC provider or keys.
 
@@ -114,5 +114,5 @@ The Anvil tests cover: a deployment on 84532 whose manifest parses, verifies and
 - **`gitCommit` does not by itself bind the deployed bytecode.** The manifest's `bytecodeHashes` are read back from the chain after deployment, and `contracts/artifacts/` is git-ignored, so nothing in the repository proves that the deployed code was built from the recorded commit. A reproducible-build check (rebuild from the commit and compare the creation bytecode hash) is not implemented.
 - **The deployer key comes from an environment variable.** Same-user processes can read it. Loading from a mode 0600 file, a hardware wallet or a secret manager is not implemented.
 
-[packages/adapters/src/contract-deployer.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/packages/adapters/src/contract-deployer.ts
+[packages/adapters/src/contract-deployer.ts]: https://github.com/Blink-Markets/blinkmarket/blob/023be09/packages/adapters/src/contract-deployer.ts
 [tests/anvil/deploy-contracts.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/023be09/tests/anvil/deploy-contracts.test.ts

@@ -2,7 +2,7 @@
 
 > The `budget` and maker-pool `pause` alert sources below were removed with the platform budgets, signer and keeper in P2 Tasks 1 and 2. The worker now produces `rpc`, `indexer_lag`, `jobs_dead`, `fees_undistributed`, `deadline_far`, `round_restarted_near_deadline` and `keeper_overdue`, plus `pause` from the legacy pause projection. Delivery, sinks and the episode model are unchanged. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md). Generation `p2-alpha-1` is on Base Sepolia.
 
-A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 
 This completes the A4 delivery slice and the A4b producers, not all of M5 or public Alpha readiness.
 
