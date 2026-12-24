@@ -581,22 +581,6 @@ test("only the ci-ok job of ci.yml reports a check named ci-ok", () => {
   }
 });
 
-// pnpm reads its settings from pnpm-workspace.yaml, and several change what a job runs:
-// `nodeOptions: --test-only` lets a failing test file exit 0, `scriptShell: /bin/true` passes every
-// `pnpm <script>`, and others (`shellEmulator`, `pnpmfile`, `overrides`, ...) change the shell or
-// the code under test. So the settings are listed, and a pnpmfile, which pnpm loads by its name
-// alone, is not there.
-test("pnpm-workspace.yaml holds only the listed settings, has an owner, and no pnpmfile is beside it", () => {
-  const settings = parse(readFileSync("pnpm-workspace.yaml", "utf8")) as Record<string, unknown>;
-  assert.deepEqual(
-    Object.keys(settings).sort(),
-    ["allowBuilds", "packages"],
-    "a pnpm setting can change how node and the tests run: if this one does not, add it to this list in tests/ci-workflow.test.ts",
-  );
-  assert.match(readFileSync(".github/CODEOWNERS", "utf8"), /^\/pnpm-workspace\.yaml +@\S+/m, "it has a code owner");
-  assert.deepEqual(readdirSync(".").filter((name) => name.startsWith(".pnpmfile")), [], "no pnpmfile");
-});
-
 // The lints police the documentation files that a docs-only pull request changes, and `pnpm check`
 // is skipped for those, so they run in a job of their own on every pull request.
 test("the conventions job lints every pull request, whatever the changes job says", () => {

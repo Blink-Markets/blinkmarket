@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { parse } from "yaml";
 import {
   brokenReferences,
   deadOwnerPatterns,
@@ -36,6 +37,29 @@ const trackedFiles = execFileSync("git", ["ls-files", "-z"], {
   .filter((path) => path !== "" && existsSync(path));
 
 const readText = (path: string): string => readFileSync(path, "utf8");
+
+// --- The runner of the tests -----------------------------------------------------------------
+
+// A test filter in NODE_OPTIONS (pnpm's `nodeOptions`, or a write to $GITHUB_ENV) skips every test
+// and exits 0, this file's too. So this is not a test: it fails while the file loads.
+const testFilter = /--test-(only|name-pattern|skip-pattern)/.exec(process.env.NODE_OPTIONS ?? "")?.[0];
+assert.equal(testFilter, undefined, `NODE_OPTIONS holds ${testFilter}, so tests are skipped and pass: unset it`);
+
+// Here and not in tests/ci-workflow.test.ts: CI runs this file with `node`, outside pnpm, so no
+// pnpm setting reaches it. Several change what a job runs: `nodeOptions: --test-only` lets a failing
+// test file exit 0, `scriptShell: /bin/true` passes every `pnpm <script>`, and others
+// (`shellEmulator`, `pnpmfile`, `overrides`, ...) change the shell or the code under test. So the
+// settings are listed, and a pnpmfile, which pnpm loads by its name alone, is not there.
+test("pnpm-workspace.yaml holds only the listed settings, has an owner, and no pnpmfile is beside it", () => {
+  const settings = parse(readText("pnpm-workspace.yaml")) as Record<string, unknown>;
+  assert.deepEqual(
+    Object.keys(settings).sort(),
+    ["allowBuilds", "packages"],
+    "a pnpm setting can change how node and the tests run: if this one does not, add it to this list in tests/repo-conventions.test.ts",
+  );
+  assert.match(readText(".github/CODEOWNERS"), /^\/pnpm-workspace\.yaml +@\S+/m, "it has a code owner");
+  assert.deepEqual(readdirSync(".").filter((name) => name.startsWith(".pnpmfile")), [], "no pnpmfile");
+});
 
 // --- English-only internal markdown -------------------------------------------------------
 
