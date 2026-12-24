@@ -119,8 +119,8 @@ function isPath({ path, link }: Reference, index: Index): boolean {
   if (link) return true;
   const first = path.split("/")[0]!;
   if (path.includes("/") && (index.topLevel.has(first) || first === "." || first === "..")) return true;
-  // A bare `.ts` or `*.md` names a kind of file, not a file.
-  return extension.test(path) && !(/^[.*]/.test(path) && !path.includes("/"));
+  // A bare `.ts` or `*.md` names a kind of file, and a bare `-g4.test.ts` the end of a name.
+  return extension.test(path) && !(/^[-.*]/.test(path) && !path.includes("/"));
 }
 
 /** The tracked entries `path` can mean: from the root, from `from`, or as the end of a path. */

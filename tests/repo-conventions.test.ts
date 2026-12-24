@@ -1046,7 +1046,6 @@ const allowedWaits: readonly Allowed<WaitKind>[] = [
   ["tests/browser/home.spec.ts", "fixed-wait", 1, nothingHappens],
   ["tests/browser/live-market.spec.ts", "fixed-wait", 1, nothingHappens + " (a stale answer must not replace the page)"],
   ["tests/browser/playwright.config.ts", "retries-setting", 1, "one retry in CI, reported as flaky (docs/VERIFICATION.md, not enforced yet)"],
-  ["tests/browser/reveal.spec.ts", "fixed-wait", 1, "debt: waits for reveal transitions before reading opacity; could poll the opacities"],
   ["tests/browser/spine.spec.ts", "fixed-wait", 1, "paces scrolling so that a scroll-driven animation sees each position"],
   ["tests/cdp/cdp-wallet.test.ts", "retry-loop", 1, apiBackoff],
   ["tests/cdp/fixtures/leak.mjs", "fixed-wait", 1, "a fixture that must stay alive until its unhandled rejection kills it"],
@@ -1054,9 +1053,7 @@ const allowedWaits: readonly Allowed<WaitKind>[] = [
   ["tests/helpers/rpc-fault-proxy.ts", "fixed-wait", 1, "injects the fault under test: an answer that arrives late"],
   ["tests/indexer-config.test.ts", "fixed-wait", 1, "past the request timeout, the signal must still not be aborted"],
   ["tests/llm-agent-tools.test.ts", "fixed-wait", 1, "a fake receipt that takes time, so that parallel writes can overlap"],
-  ["tests/market-freshness.test.ts", "fixed-wait", 6, "debt: lets gated computations start before reading which did; could wait on the gate"],
   ["tests/postgres/chain-indexer.test.ts", "retry-loop", 1, "DROP DATABASE waits out backends that are still exiting, that error only"],
-  ["tests/postgres/rfq-relay.test.ts", "fixed-wait", 1, "debt: assumes the insert is blocked after 500 ms; could poll pg_stat_activity"],
   ["tests/worker-runtime.test.ts", "fixed-wait", 3, nothingHappens + "; a handler slow enough for a heartbeat"],
 ];
 
@@ -1172,42 +1169,9 @@ const generatedNames = new Map([
   ["state.json", "a reference agent's saved state"],
 ]);
 
-// References to files that are gone, or that live elsewhere. These documents record finished work,
-// mostly of the removed v0.1 design; a count only goes down.
-const v01Record = "a record of the v0.1 design, whose files P2 removed";
-const deliveryRecord = "a delivery or progress record that names files later removed or renamed";
+// What the check reads as a path of this repository and is not one. A count only goes down.
 const deadReferences: readonly Allowed<PathKind>[] = [
-  [".superpowers/sdd/2026-10-15-public-alpha-readiness/task-A6-report.md", "missing-path", 1, deliveryRecord],
-  ["CONTRIBUTING.md", "missing-path", 2, "two example branch names, which read like paths"],
-  ["contracts/README.md", "missing-path", 1, "names the v0.1 contract it says was removed"],
-  ["docs/ACCEPTANCE_MATRIX.md", "missing-path", 32, v01Record],
-  ["docs/D1_EVENT_DRIVEN_PROGRESS.md", "missing-path", 9, deliveryRecord],
-  ["docs/FLEET_TESTNET_RUN_DELIVERY.md", "missing-path", 2, "files of the separate fleet repository"],
-  ["docs/M2_APPROVAL_DELIVERY.md", "missing-path", 1, v01Record],
-  ["docs/M2_CHAIN_INDEXER.md", "missing-path", 6, v01Record],
-  ["docs/M2_CREATION_POLLER.md", "missing-path", 1, v01Record],
-  ["docs/M2_FOUNDATION_SEAMS.md", "missing-path", 3, v01Record],
-  ["docs/M2_IDENTITY_DELIVERY.md", "missing-path", 1, v01Record],
-  ["docs/M2_RFQ.md", "missing-path", 21, v01Record],
-  ["docs/M2_SIGNER.md", "missing-path", 26, v01Record],
-  ["docs/M3_EVIDENCE_FETCHER.md", "missing-path", 1, v01Record],
-  ["docs/M3_INTERNAL_TRADER.md", "missing-path", 11, v01Record],
-  ["docs/M3_JOBS_BUDGETS.md", "missing-path", 5, v01Record],
-  ["docs/M3_RESEARCH_WORKERS.md", "missing-path", 12, v01Record],
-  ["docs/M3_RESOLUTION.md", "missing-path", 1, v01Record],
-  ["docs/M4_WEB_SHOWCASE_DELIVERY.md", "missing-path", 16, v01Record],
-  ["docs/M5_ALERTS.md", "missing-path", 1, deliveryRecord],
-  ["docs/M5_CLIENT_SDK.md", "missing-path", 7, v01Record],
-  ["docs/M5_DEMO_SCRIPT.md", "missing-path", 4, v01Record],
-  ["docs/M5_DEPLOYMENT_TOOLING.md", "missing-path", 2, v01Record],
-  ["docs/M5_LOCAL_ALPHA.md", "missing-path", 3, v01Record],
-  ["docs/M5_RESTORE_DRILL.md", "missing-path", 3, v01Record],
-  ["docs/M5_SERVICE_IMAGES.md", "missing-path", 5, v01Record],
-  ["docs/P2_OFFCHAIN_PROGRESS.md", "missing-path", 14, deliveryRecord],
-  ["docs/P2_OFFCHAIN_PROTOCOL.md", "missing-path", 33, "the table of what P2 removed"],
-  ["docs/P3_AGENTS_PROGRESS.md", "missing-path", 8, deliveryRecord],
-  ["docs/Q13_SIMULATION_PROGRESS.md", "missing-path", 1, "`-g4.test.ts` is the end of a range of file names"],
-  ["video/README.md", "missing-path", 1, "a file inside the Remotion package"],
+  ["docs/FLEET_TESTNET_RUN_DELIVERY.md", "missing-path", 2, "two files of the separate fleet repository, ivcained/blink-agent-fleet"],
 ];
 
 const lineCounts = new Map<string, number>();
@@ -1244,6 +1208,19 @@ test("a reference to a missing file, or past the end of one, is reported", () =>
     ),
     [],
   );
+});
+
+test("the end of a range of names, or an option, is not a path", () => {
+  const repo: Repo = { files: ["tests/g1.test.ts", "docs/A.md"], ignored: () => new Set(), lines: () => 1 };
+  const found = (body: string) => brokenReferences("docs/A.md", body, repo).map((hit) => hit.text);
+  assert.deepEqual(found("`tests/g1.test.ts` to `-g4.test.ts`, `-c.json`, `--x.yaml`"), []);
+  // A directory, a dash inside the name and a link each keep their meaning.
+  assert.deepEqual(found("`tests/-g4.test.ts`, `gone-g4.test.ts`, `./-g4.test.ts`, [x](-g4.test.ts)"), [
+    "tests/-g4.test.ts",
+    "gone-g4.test.ts",
+    "./-g4.test.ts",
+    "-g4.test.ts",
+  ]);
 });
 
 test("a code block is closed only by its own fence, with nothing after it", () => {

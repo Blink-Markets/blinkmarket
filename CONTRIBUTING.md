@@ -25,7 +25,7 @@ enforce most rules (`pnpm check`, the `ci-ok` CI check, the branch rules,
 Every change goes through a pull request, and every step leaves evidence in it.
 
 1. **Scope.** One focused change per pull request. A mechanism change starts with a spec or an ADR (see "Area rules"). Say what "done" looks like before writing code: the behaviour a user or caller will see.
-2. **Branch** from an up-to-date `main` as `<area>/<short-topic>`, for example `contracts/escrow-cap` or `docs/contributing` (a further `/sub-topic` is allowed).
+2. **Branch** from an up-to-date `main` as `<area>/<short-topic>`, for example `git switch -c contracts/escrow-cap` or `git switch -c docs/contributing` (a further `/sub-topic` is allowed).
 3. **Test first.** Behaviour changes and bug fixes start with a test that fails without the change. [Which test to write](docs/VERIFICATION.md#which-test-to-write): prefer one that runs the real flow.
 4. **Make the change**, fixing the root cause.
 5. **Run it.** Start what you changed and use it as its user would, following the [verify skill](.claude/skills/verify/SKILL.md). Keep what you saw: output, a response, a screenshot.

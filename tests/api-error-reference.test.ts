@@ -81,9 +81,8 @@ const computedRefusals = [
 ];
 const computedCodes = ["INVALID_CURSOR", "UNAUTHORIZED", "IDEMPOTENCY_CONFLICT", "REQUEST_IN_PROGRESS"];
 
-// Defect, to shrink: the content service spells these two codes, which ErrorCode does not have. The
-// framework refuses such requests first, with INVALID_REQUEST, so the reference does not list them.
-const codesOutsideErrorCode = ["PAYLOAD_TOO_LARGE", "UNSUPPORTED_MEDIA_TYPE"];
+// Codes the sources spell that ErrorCode does not have: none.
+const codesOutsideErrorCode: string[] = [];
 
 // Every answer of the framework is an ApiError, the one to a URL it cannot decode included. A status
 // listed here would be a body of the framework's own.
