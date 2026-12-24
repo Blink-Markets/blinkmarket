@@ -188,7 +188,7 @@ test("the service itself refuses a media type and a size with INVALID_REQUEST", 
     throw new Error("not reached");
   };
   const service = createContentService({
-    store: { put: unused, get: unused },
+    store: { put: unused, get: unused, getUpTo: unused },
     identity: { authenticate: async () => ({}) as never },
     reader: { health: unused, account: unused },
     publicOrigin: PUBLIC_ORIGIN,
