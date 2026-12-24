@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deadOwnerPatterns } from "../scripts/check-doc-paths.ts";
 import { changedLines, checks, matchingChecks } from "../scripts/reliability-checks.mjs";
 
 // The reliability checklist (docs/VERIFICATION.md, "Reliability checks"): each item has a trigger
@@ -135,6 +136,31 @@ test("the paths of the checks trigger check-still-fails, and the verify skill do
     assert.ok(ids([{ path }]).includes("check-still-fails"), path);
   }
   assert.ok(!ids([{ path: ".claude/skills/verify/SKILL.md" }]).includes("check-still-fails"));
+});
+
+// The trigger of check-still-fails repeats the "Checks" block of CODEOWNERS, file by file.
+test("a file is owned under Checks in CODEOWNERS exactly when its change triggers check-still-fails", () => {
+  const lines = readFileSync(join(root, ".github/CODEOWNERS"), "utf8").split("\n");
+  const start = lines.findIndex((line) => line.startsWith("# Checks:"));
+  assert.ok(start >= 0, "the Checks block of .github/CODEOWNERS starts with '# Checks:'");
+  const end = lines.indexOf("", start);
+  const rules = lines.flatMap((line, index) => {
+    if (line.trim() === "" || line.startsWith("#")) return [];
+    const [pattern, ...owners] = line.trim().split(/\s+/);
+    return [{ pattern: pattern!, check: index > start && index < end && owners.length > 0 }];
+  });
+  rules.reverse();
+  const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+    .split("\0")
+    .filter((path) => path !== "");
+  // The last line that matches a file decides, as GitHub reads the file.
+  const owned = files.filter((file) => rules.find((rule) => deadOwnerPatterns(rule.pattern, [file]).length === 0)?.check);
+  assert.ok(owned.length > 30, "the files of the Checks block were not found");
+  assert.deepEqual(
+    files.filter((file) => ids([{ path: file }]).includes("check-still-fails")),
+    owned,
+    "keep the Checks block of .github/CODEOWNERS and the check-still-fails paths of scripts/reliability-checks.mjs in step",
+  );
 });
 
 test("the API input item covers every application module that takes caller input", () => {

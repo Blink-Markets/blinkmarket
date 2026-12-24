@@ -17,11 +17,14 @@ import { test } from "node:test";
 import { parse } from "yaml";
 import { outputNames } from "../scripts/ci-plan.mjs";
 import {
+  actions,
   ciText,
   commandsRun,
+  conventionsCiRun,
   fullCheck,
   needsOf,
   parseCondition,
+  shapeOfStep,
   unitPartCommand,
   unplannedJobs,
   workflow,
@@ -73,6 +76,11 @@ test("pull requests always start the workflow; pushes keep their ignored paths",
     ".github/CODEOWNERS",
     ".github/pull_request_template.md",
   ]);
+  assert.deepEqual(
+    workflow.on.pull_request ?? {},
+    {},
+    "a filter on pull_request (paths, branches, types) leaves a pull request without the required check",
+  );
   assert.ok(workflow.concurrency, "concurrency stays");
 });
 
@@ -145,7 +153,8 @@ test("the forge steps follow the solidity output, the Anvil suites run with the 
 test("the changes job installs nothing", () => {
   assert.deepEqual(
     (workflow.jobs.changes!.steps ?? []).filter((step) => step.uses !== undefined).map((step) => step.uses),
-    ["actions/checkout@v4"],
+    [actions.checkout],
+    "the changes job uses one action, the checkout: update this test in tests/ci-workflow.test.ts if this change is intended",
   );
 });
 
@@ -380,7 +389,8 @@ test("ci-ok always runs and needs every other job", () => {
 
 // ci-ok is the gate. A `shell` of `bash -n {0}` only parses its verdict, a skipped step leaves the
 // job green, and a variable such as BASH_ENV changes what the script does, so the job and its step
-// hold these keys and no other. A top-level env or defaults is refused below.
+// hold these keys and no other. A top-level env or defaults is refused above, by "nothing above the
+// steps of unit-tests changes what they run".
 test("the verdict of ci-ok runs as written, and nothing around it can pass it unread", () => {
   const ciOk = workflow.jobs["ci-ok"]!;
   assert.deepEqual(Object.keys(ciOk).sort(), ["if", "needs", "runs-on", "steps", "timeout-minutes"], "the keys of the ci-ok job");
@@ -395,6 +405,139 @@ test("the verdict of ci-ok runs as written, and nothing around it can pass it un
   );
 });
 
+/** A job's keys, with the names under `env` and the runner it asks for. */
+function shapeOfJob(job: object): string {
+  return Object.entries(job)
+    .map(([key, value]) => {
+      if (key === "env") return `env(${Object.keys(value as object).sort().join(" ")})`;
+      return key === "runs-on" ? `runs-on(${String(value)})` : key;
+    })
+    .sort()
+    .join(" ");
+}
+
+// The table of ci.yml. A key that is not here (`shell`, `continue-on-error`, `if`, `env`,
+// `working-directory`, `defaults`, `with: ref`, ...) can let a job pass without its work, so a new
+// job, step or key is an edit here. Timeouts, matrix sizes and other values are not held.
+const planned = "if needs runs-on(ubuntu-latest) steps timeout-minutes";
+const withServices = "env(TEST_POSTGRES_ADMIN_URL) if needs runs-on(ubuntu-latest) services steps timeout-minutes";
+const fullCheckout = `uses with(fetch-depth) | ${actions.checkout}`;
+const checkout = `uses | ${actions.checkout}`;
+const setup = `uses | ${actions.setup}`;
+const table: Record<string, { job: string; steps: string[] }> = {
+  changes: {
+    job: "outputs runs-on(ubuntu-latest) steps timeout-minutes",
+    steps: [fullCheckout, "env(DEFAULT_BRANCH EVENT_NAME HEAD_REF HEAD_SHA) id run | id diff"],
+  },
+  conventions: {
+    job: "env(BLINK_REQUIRE_MIGRATION_BASELINE) runs-on(ubuntu-latest) steps timeout-minutes",
+    steps: [fullCheckout, setup, `run | ${conventionsCiRun}`],
+  },
+  check: {
+    job: planned,
+    steps: [
+      fullCheckout,
+      setup,
+      "if run | pnpm typecheck",
+      "if run | pnpm lint",
+      "if run | pnpm check:contracts",
+      "if run | pnpm check:boundaries",
+      'env(DEFAULT_BRANCH) if run | pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"',
+      "if run | pnpm build",
+      "if run | pnpm build:services",
+      "if run | pnpm test:service-build",
+    ],
+  },
+  "unit-tests": {
+    job: "if needs runs-on(ubuntu-latest) steps strategy timeout-minutes",
+    steps: [fullCheckout, setup, "run | pnpm check:contracts", `env(PART PARTS) run | ${unitPartCommand}`],
+  },
+  "q13-invariants": {
+    job: planned,
+    steps: [checkout, setup, "run | pnpm q13:invariants -- --scenarios 10000 --seed 1"],
+  },
+  postgres: {
+    job: withServices,
+    steps: [checkout, setup, "run | pnpm check:contracts", "run | pnpm test:postgres", "run | pnpm drill:restore:test"],
+  },
+  "alpha-local": { job: withServices, steps: [checkout, setup, "run | pnpm alpha:local"] },
+  contracts: {
+    job: planned,
+    steps: [
+      checkout,
+      setup,
+      "run | pnpm check:contracts",
+      "if run | pnpm test:contracts",
+      "run | pnpm test:anvil",
+      "if run | pnpm test:contracts:seeds",
+    ],
+  },
+  browsers: {
+    job: "container if needs runs-on(ubuntu-latest) steps timeout-minutes",
+    steps: [
+      checkout,
+      setup,
+      "run | pnpm test:browsers",
+      "name run | pnpm build:pages && node scripts/check-pages-export.mjs",
+      `if name uses with(name path retention-days) | ${actions.uploadArtifact}`,
+    ],
+  },
+  "ci-ok": {
+    job: "if needs runs-on(ubuntu-latest) steps timeout-minutes",
+    steps: ["env(CHECK_MODE NEEDS_RESULTS UNIT_TESTS_RESULT) id run | id verdict"],
+  },
+};
+
+test("every job and step of ci.yml has the keys, variables, action and runner that the table allows", () => {
+  const update = "update the table in tests/ci-workflow.test.ts if this change is intended";
+  assert.deepEqual(Object.keys(workflow.jobs).sort(), Object.keys(table).sort(), `the jobs of ci.yml: ${update}`);
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    const held = table[name]!;
+    assert.equal(shapeOfJob(job), held.job, `the keys of job ${name}: ${update}`);
+    const steps = (job.steps ?? []).map(shapeOfStep);
+    for (let index = 0; index < Math.max(steps.length, held.steps.length); index++) {
+      assert.equal(steps[index], held.steps[index], `job ${name}, step ${index + 1}: ${update}`);
+    }
+  }
+});
+
+test("every workflow and the setup action use only the listed actions, at the listed versions", () => {
+  const files = [
+    ...readdirSync(".github/workflows").map((name) => `.github/workflows/${name}`),
+    ".github/actions/setup/action.yml",
+  ];
+  for (const file of files) {
+    const parsed = parse(readFileSync(file, "utf8")) as Partial<Workflow> & { runs?: { steps: Step[] } };
+    const jobs: { uses?: string; steps?: Step[] }[] = [...Object.values(parsed.jobs ?? {}), parsed.runs ?? {}];
+    for (const uses of jobs.flatMap((job) => [job.uses, ...(job.steps ?? []).map((step) => step.uses)])) {
+      if (uses === undefined) continue;
+      assert.ok(
+        Object.values(actions).includes(uses),
+        `${file} uses ${uses}: add it to, or bump it in, the actions list in tests/helpers/ci-workflow.ts`,
+      );
+    }
+  }
+});
+
+// The branch rule of main requires a check named ci-ok, and a job reports under its `name`, or its
+// id without one. A second job by that name, in any workflow, reports under the required name.
+test("only the ci-ok job of ci.yml reports a check named ci-ok", () => {
+  for (const file of readdirSync(".github/workflows")) {
+    const parsed = parse(readFileSync(`.github/workflows/${file}`, "utf8")) as {
+      jobs: Record<string, { name?: string }>;
+    };
+    for (const [id, job] of Object.entries(parsed.jobs)) {
+      // An expression can evaluate to any name.
+      assert.ok(!String(job.name ?? "").includes("${{"), `${file} job ${id}: write its name out, without an expression`);
+      if (file === "ci.yml" && id === "ci-ok") {
+        assert.equal(job.name, undefined, "ci-ok has no name, so it reports as ci-ok, which the branch rule requires");
+      } else {
+        assert.ok(id !== "ci-ok" && job.name !== "ci-ok", `${file} job ${id} reports as ci-ok: give it another id and name`);
+      }
+    }
+  }
+});
+
 // The lints police the documentation files that a docs-only pull request changes, and `pnpm check`
 // is skipped for those, so they run in a job of their own on every pull request.
 test("the conventions job lints every pull request, whatever the changes job says", () => {
@@ -404,9 +547,9 @@ test("the conventions job lints every pull request, whatever the changes job say
   assert.ok(!needsOf(job).includes("changes"), "it does not wait for the changes job");
   assert.ok(
     (job.steps ?? []).some(
-      (step) => step.run?.trim() === "node --import tsx --test tests/repo-conventions.test.ts",
+      (step) => step.run?.trim() === conventionsCiRun,
     ),
-    "it runs the conventions test",
+    "it runs the conventions test, with the variables that skip tests removed",
   );
   assert.ok(
     (job.steps ?? []).some((step) => step.uses === "./.github/actions/setup"),
