@@ -434,6 +434,60 @@ test("the log reader decodes EligibilityChanged on a current-generation deployme
   assert.equal(foldProtocolEvents(events, presets.baseSepolia, UNIT_6).jurors.size, 0);
 });
 
+test("the log reader decodes RewardNotified by generation: p2-alpha-1 without the stream fields, the current ABI with them", async () => {
+  const frozenManifest = p2Alpha1();
+  const currentManifest = withHashes(frozenManifest, { BlinkJurors: "0x" + "00".repeat(32) });
+  const blockHash = "0x" + "22".repeat(32);
+  const from = "0x" + "11".repeat(20);
+  const readWith = async (manifest: ProtocolDeployment, abi: Abi, data: Hex) => {
+    const client = {
+      getLogs: async () => [
+        {
+          address: manifest.generation.jurors,
+          removed: false,
+          blockHash,
+          blockNumber: 10n,
+          transactionHash: "0x" + "33".repeat(32),
+          transactionIndex: 0,
+          logIndex: 0,
+          topics: encodeEventTopics({ abi, eventName: "RewardNotified", args: { from } } as never),
+          data,
+        },
+      ],
+      getBlock: async () => ({
+        number: 10n,
+        hash: blockHash,
+        parentHash: "0x" + "21".repeat(32),
+        timestamp: 1000n,
+      }),
+    } as unknown as PublicClient;
+    return protocolLogReader(client, manifest).logs("", 10n, 11n);
+  };
+  const u = { type: "uint256" } as const;
+  const old = await readWith(
+    frozenManifest,
+    p2Alpha1Abi.jurors,
+    encodeAbiParameters([u, u], [604800n, 0n]),
+  );
+  assert.deepEqual(old.map((e) => [e.name, e.args]), [
+    ["RewardNotified", { from, amount: "604800", rewardPerToken: "0" }],
+  ]);
+  const current = await readWith(
+    currentManifest,
+    protocolAbi.jurors,
+    encodeAbiParameters(
+      [u, u, u, u],
+      [604800n, 0n, 10n ** 18n, 605900n],
+    ),
+  );
+  assert.deepEqual(current.map((e) => [e.name, e.args]), [
+    [
+      "RewardNotified",
+      { from, amount: "604800", rewardPerToken: "0", rewardRate: "1000000000000000000", periodFinish: "605900" },
+    ],
+  ]);
+});
+
 test("the log reader decodes CreditGateLifted on a current-generation deployment and the reducer sets that round's threshold to 0", async () => {
   // The round the event names must exist when it folds, so the logs hold the dispute's whole path to it.
   const manifest = withHashes(p2Alpha1(), { BlinkResolution: "0x" + "00".repeat(32) });

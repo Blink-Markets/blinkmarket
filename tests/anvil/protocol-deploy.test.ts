@@ -444,18 +444,12 @@ test("verification reports every kind of mismatch", async () => {
 test("verification names a vault whose shares do not have 18 decimals", async () => {
   const snapshot = await anvil.snapshot();
   try {
-    const { MockYieldVault: artifact } = await loadProtocolArtifacts();
-    const trader = anvil.wallet(anvil.accounts.trader);
-    const send = async (hash: Promise<`0x${string}`>) =>
-      assert.equal((await client.waitForTransactionReceipt({ hash: await hash })).status, "success");
-    // The platform token has 18 decimals, so a vault over it has 30.
-    await send(trader.writeContract({ address: generation1.shared.faucet as Address, abi: protocolAbi.faucet as Abi, functionName: "claim" }));
-    const vault = getContractAddress({ from: anvil.accounts.trader.address, nonce: BigInt(await nonceOf(anvil.accounts.trader.address)) + 1n });
-    await send(trader.writeContract({ address: generation1.shared.token as Address, abi: erc20Abi, functionName: "approve", args: [vault, 2n] }));
-    await send(trader.deployContract({ abi: artifact.abi, bytecode: artifact.bytecode, args: [generation1.shared.token, 0n, 1n, 1n] }));
+    // The vault's constructor refuses an asset without 6 decimals, so such a vault is made from the deployed one:
+    // its shares count 12 decimals more than the asset's, 30 when it takes the asset to have 18.
+    const vault = await copyWithImmutable(generation1.collateral!.vault as Address, "ERC4626._underlyingDecimals", 18n);
     const report = await verifyProtocolDeployment(client, {
       ...generation1,
-      collateral: { ...generation1.collateral!, vault, asset: generation1.shared.token },
+      collateral: { ...generation1.collateral!, vault },
     });
     assert.ok(failedChecks(report).includes("collateral"), failedChecks(report).join(","));
     assert.match(report.checks.find((c) => c.name === "collateral")!.detail!, /decimals\(\) is 30/);
@@ -750,7 +744,7 @@ async function createMarketOn(d: MixedDeployment) {
 }
 const MARKET_STATE = { PENDING: 0, OPEN: 1 } as const;
 
-/** The runtime of `source` copied to a new address with every occurrence of an immutable replaced by `value`. */
+/** The runtime of `source` copied to a new address, one per immutable, with every occurrence of an immutable replaced by `value`. */
 async function copyWithImmutable(source: Address, name: string, value: bigint): Promise<Address> {
   const { MockYieldVault: artifact } = await loadProtocolArtifacts();
   const references = (artifact as unknown as {
@@ -759,7 +753,7 @@ async function copyWithImmutable(source: Address, name: string, value: bigint): 
   const code = hexToBytes((await client.getCode({ address: source }))!);
   for (const { start, length } of references)
     code.set(hexToBytes(("0x" + value.toString(16).padStart(length * 2, "0")) as `0x${string}`), start);
-  const copy = ("0x" + "c0".repeat(19) + "01") as Address;
+  const copy = ("0x" + keccak256(toBytes(name)).slice(-40)) as Address;
   await client.request({
     method: "anvil_setCode" as never,
     params: [copy, bytesToHex(code)] as never,
@@ -903,7 +897,7 @@ test("a sharedFrom whose vault holds another asset or counts another rate than t
   }
 });
 
-test("a reused vault must hold the shared bUSD and count in 18 decimals, or nothing is sent", async () => {
+test("a reused vault must hold the shared bUSD, count in 18 decimals and pay the planned rate, or nothing is sent", async () => {
   const snapshot = await anvil.snapshot();
   try {
     const other = await deployVaultOverOtherAsset();
@@ -912,13 +906,26 @@ test("a reused vault must hold the shared bUSD and count in 18 decimals, or noth
       "ERC4626._underlyingDecimals",
       18n,
     );
-    const cases: [string, Address, RegExp][] = [
-      ["another asset", other.vault, /VAULT_ASSET_MISMATCH/],
-      ["a contract that is no vault", generation1.shared.token as Address, /VAULT_ASSET_MISMATCH/],
-      ["shares in 30 decimals", wrongDecimals, /VAULT_DECIMALS_MISMATCH: .* counts in 30 decimals, not 18/],
+    // The plan and the manifest agree on the rate, and only the vault itself pays another one.
+    const wrongRate = await copyWithImmutable(
+      generation1.collateral!.vault as Address,
+      "MockYieldVault.rateWad",
+      50_000_000_000_000_000n,
+    );
+    const cases: [string, Partial<NonNullable<ProtocolDeployment["collateral"]>>, RegExp][] = [
+      ["another asset", { vault: other.vault }, /VAULT_ASSET_MISMATCH/],
+      ["a contract that is no vault", { vault: generation1.shared.token }, /VAULT_ASSET_MISMATCH/],
+      // The vault holds the shared bUSD, and the plan and the manifest name another token as its asset.
+      ["another planned asset", { asset: generation1.shared.token }, /VAULT_ASSET_MISMATCH: .* not the planned asset/],
+      ["shares in 30 decimals", { vault: wrongDecimals }, /VAULT_DECIMALS_MISMATCH: .* counts in 30 decimals, not 18/],
+      [
+        "another rate",
+        { vault: wrongRate },
+        /VAULT_RATE_MISMATCH: .* pays the rate 50000000000000000, not 40000000000000000/,
+      ],
     ];
-    for (const [name, vault, message] of cases) {
-      const collateral = { ...generation1.collateral!, vault };
+    for (const [name, changed, message] of cases) {
+      const collateral = { ...generation1.collateral!, ...changed };
       const plan = await planAt({
         shared: generation1.shared,
         collateral,

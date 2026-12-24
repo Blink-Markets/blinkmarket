@@ -14,7 +14,7 @@ const address = `0x${"ab".repeat(20)}`;
 const hash = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
 const index = { headBlock: 100, indexedBlock: 100, lagSeconds: 0, stale: false };
 
-export function marketBody(overrides: { spec?: unknown; state?: string; replay?: boolean; id?: string; title?: string; closeAt?: number } = {}) {
+export function marketBody(overrides: { spec?: unknown; state?: string; finalOutcome?: string; replay?: boolean; id?: string; title?: string; closeAt?: number } = {}) {
   return {
     market: {
       marketId: overrides.id ?? MARKET_ID,
@@ -33,7 +33,7 @@ export function marketBody(overrides: { spec?: unknown; state?: string; replay?:
       mintedPairs: "0",
       escrowMicros: "0",
       feePoolMicros: "0",
-      finalOutcome: null,
+      finalOutcome: overrides.finalOutcome ?? null,
       feesDistributed: false,
       creationChallenged: false,
     },
@@ -132,7 +132,7 @@ export function liveRoutes(id = MARKET_ID) {
 }
 
 /** One entry of GET /v1/markets: a market and its spec, as marketBody has them, without the proposal and the index. */
-export function listItem(id: string, overrides: { state?: string; replay?: boolean; title?: string; spec?: unknown } = {}) {
+export function listItem(id: string, overrides: { state?: string; finalOutcome?: string; replay?: boolean; title?: string; spec?: unknown } = {}) {
   const { market, spec } = marketBody({ ...overrides, id });
   return { market, spec };
 }

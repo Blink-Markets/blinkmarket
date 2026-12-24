@@ -88,7 +88,9 @@ test("no RFQ is posted when every OPEN market is full", async () => {
  * the room. A maker quotes every RFQ. Each trader has its own wallet, the chain is shared.
  */
 function twoTraders() {
-  const deployment = protocolManifest("trader-full-market");
+  // A fill cap of 100 gives each trader 10 shares a fill (`traderQuantityOf`), all the room the market has.
+  const manifest = protocolManifest("trader-full-market");
+  const deployment = { ...manifest, params: { ...manifest.params, maxFillShares: 100 } };
   const markets = deployment.generation.markets as Hex;
   const specHash = "0x" + "77".repeat(32);
   const chain = { minted: 0n, maxPairs: 10n, fillAttempts: 0 };
@@ -120,15 +122,17 @@ function twoTraders() {
         },
       },
       walletClient: {
-        writeContract: async ({ functionName }: { functionName: string }) => {
+        writeContract: async ({ functionName, args }: { functionName: string; args?: readonly unknown[] }) => {
           if (functionName === "fillQuote") {
             chain.fillAttempts++;
+            // The chain mints what the quote says.
+            const quantity = BigInt((args![0] as { quantity: string }).quantity);
             // The node's gas estimate reverts: CapExceeded, and nothing is broadcast.
-            if (chain.minted + 10n > chain.maxPairs)
+            if (chain.minted + quantity > chain.maxPairs)
               throw new BaseError("execution reverted", {
                 cause: new ContractFunctionRevertedError({ abi: agentAbi.markets, functionName: "fillQuote" }),
               });
-            chain.minted += 10n;
+            chain.minted += quantity;
           }
           return ("0x" + (functionName === "fillQuote" ? "ab" : "cd").repeat(32)) as Hex;
         },

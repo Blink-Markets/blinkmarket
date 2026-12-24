@@ -20,6 +20,7 @@ export const SNAPSHOT_MEDIA_TYPES = ["application/json", "text/plain", "text/csv
  * `text/plain`, so the archived hash is still the hash of the exact bytes the forecaster read.
  */
 export const SNAPSHOT_FEED_MEDIA_TYPES = ["application/atom+xml", "application/rss+xml", "application/xml", "text/xml"] as const;
+const SNAPSHOT_SOURCE_TYPES = new Set<string>([...SNAPSHOT_MEDIA_TYPES, ...SNAPSHOT_FEED_MEDIA_TYPES]);
 /** The media type an archived feed is uploaded under. */
 export const SNAPSHOT_FEED_UPLOAD_TYPE = "text/plain";
 /** The largest object `/v1/content` stores: 1 MiB. */
@@ -28,16 +29,29 @@ export const SNAPSHOT_MAX_BYTES = 1_048_576;
 /** A media type without parameters and in lower case. */
 export const baseType = (mediaType: string) => mediaType.split(";")[0]!.trim().toLowerCase();
 
-/** The media type to upload a changed source's bytes under, or null when `/v1/content` has none for it. */
-export function snapshotUploadType(mediaType: string): string | null {
+const isJson = (bytes: Uint8Array) => {
+  try {
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The media type to upload a changed source's bytes under, or null when `/v1/content` has none for it.
+ * `/v1/content` refuses `application/json` bytes that are not JSON, so such a source is `text/plain`.
+ */
+export function snapshotUploadType(mediaType: string, bytes: Uint8Array): string | null {
   const type = baseType(mediaType);
+  if (type === "application/json" && !isJson(bytes)) return "text/plain";
   if ((SNAPSHOT_MEDIA_TYPES as readonly string[]).includes(type)) return type;
   return (SNAPSHOT_FEED_MEDIA_TYPES as readonly string[]).includes(type) ? SNAPSHOT_FEED_UPLOAD_TYPE : null;
 }
 
 /** Why a changed source's bytes are not archived, or null when they may be. */
 export function snapshotRefusal(mediaType: string, size: number): "MEDIA_TYPE" | "TOO_LARGE" | "EMPTY" | null {
-  if (snapshotUploadType(mediaType) === null) return "MEDIA_TYPE";
+  if (!SNAPSHOT_SOURCE_TYPES.has(baseType(mediaType))) return "MEDIA_TYPE";
   if (size === 0) return "EMPTY";
   return size > SNAPSHOT_MAX_BYTES ? "TOO_LARGE" : null;
 }

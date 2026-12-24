@@ -28,6 +28,11 @@ export const DEADLINE_FAR_BOUND_SECONDS = {
   B: 5_184_000,
   C: 7_776_000,
 } as const;
+/**
+ * keeper_overdue opens when a keeper transition has been due for more than this
+ * many chain seconds. Constant, with no environment variable. Equality stays quiet.
+ */
+export const KEEPER_OVERDUE_AFTER_SECONDS = 600;
 /** A manifest duration, in whole seconds, or null when it is missing or not a non-negative integer. */
 const nonNegativeInteger = (value: unknown): number | null => {
   if (typeof value !== "string" || !/^[0-9]+$/.test(value)) return null;
@@ -284,6 +289,74 @@ export function postgresAlertEvaluateStore(
         truncated: rows.length > MAX_SUBJECTS_PER_FAMILY,
       };
     },
+    // A keeper transition that has been due for more than 600 chain seconds, by the rules of the reference
+    // keeper. The clock is the chain cursor, not blink.now(). hardDeadline is checked first.
+    // FINAL and CANCELLED stay quiet. Unknown while the cursor is gated or missing.
+    async keeperOverdue(
+      db: Pool,
+      deploymentId: string,
+    ): Promise<FamilyResult | null> {
+      if (!(await cursorReadable(db, deploymentId))) return null;
+      // A missing or non-numeric time is NULL, which is never overdue.
+      const seconds = (field: string) =>
+        `CASE WHEN ${field} ~ '^[0-9]+$' THEN (${field})::numeric END`;
+      const { rows } = await db.query<{
+        id: string;
+        reason: string;
+        overdue: string;
+      }>(
+        `SELECT m.key AS id, due.reason, (c.block_timestamp::numeric - due.at)::text AS overdue
+         FROM protocol.markets m
+         JOIN chain.cursors c ON c.deployment_id=m.deployment_id
+         JOIN LATERAL (
+           SELECT t.reason, t.at FROM (
+             SELECT 1 AS rank, 'FINALIZE_TIMEOUT' AS reason, ${seconds("m.data->>'hardDeadline'")} AS at
+             UNION ALL
+             SELECT 2, 'OPEN_OVERDUE', ${seconds("m.data->>'openAt'")}
+             WHERE m.data->>'state'='PENDING'
+               AND NOT COALESCE((m.data->>'creationChallenged')::boolean, false)
+             UNION ALL
+             SELECT 2, 'FINALIZE_UNCHALLENGED', ${seconds("p.data->>'challengeEnd'")}
+             FROM protocol.proposals p
+             WHERE m.data->>'state'='PROPOSED'
+               AND p.deployment_id=m.deployment_id AND p.key=m.key
+             UNION ALL
+             SELECT 2,
+               CASE WHEN r.settled THEN 'FINALIZE_DISPUTE' ELSE 'SETTLE_ROUND' END,
+               CASE WHEN r.settled THEN ${seconds("r.data->>'appealEnd'")}
+                 ELSE ${seconds("r.data->>'revealEnd'")} END
+             FROM protocol.disputes d
+             JOIN LATERAL (
+               SELECT data, COALESCE((data->>'settled')::boolean, false) AS settled
+               FROM protocol.rounds
+               WHERE deployment_id=d.deployment_id
+                 AND key=d.key || ':' || (d.data->>'currentRound')
+             ) r ON true
+             WHERE (m.data->>'state'='DISPUTED'
+                 OR (m.data->>'state'='PENDING' AND COALESCE((m.data->>'creationChallenged')::boolean, false)))
+               AND d.deployment_id=m.deployment_id
+               AND (d.data->>'marketId')::numeric=m.key::numeric
+               AND NOT COALESCE((d.data->>'settled')::boolean, false)
+               AND NOT (r.settled AND COALESCE((r.data->>'restarted')::boolean, false))
+           ) t
+           WHERE c.block_timestamp::numeric - t.at > ${KEEPER_OVERDUE_AFTER_SECONDS}
+           ORDER BY t.rank, t.at LIMIT 1
+         ) due ON true
+         WHERE m.deployment_id=$1
+           AND COALESCE(m.data->>'state','') NOT IN ('FINAL','CANCELLED')
+         ORDER BY m.key::numeric LIMIT ${MAX_SUBJECTS_PER_FAMILY + 1}`,
+        [deploymentId],
+      );
+      return {
+        observations: rows.slice(0, MAX_SUBJECTS_PER_FAMILY).map((row) => ({
+          family: "keeper_overdue",
+          subject: "market:" + row.id,
+          reason: row.reason,
+          fields: { overdueSeconds: row.overdue },
+        })),
+        truncated: rows.length > MAX_SUBJECTS_PER_FAMILY,
+      };
+    },
     // Jobs that went DEAD in the last 24 hours (finished_at: set by the queue when it dead-letters
     // a job). A job left DEAD forever must not hold the episode open, so the window decides.
     async jobsDead(db: Pool): Promise<FamilyResult> {
@@ -394,6 +467,9 @@ export function postgresAlertEvaluateStore(
       await attempt("deadline_far", (db) => families.deadlineFar(db, scope));
       await attempt("round_restarted_near_deadline", (db) =>
         families.roundRestartedNearDeadline(db, scope),
+      );
+      await attempt("keeper_overdue", (db) =>
+        families.keeperOverdue(db, scope),
       );
       return result;
     },
