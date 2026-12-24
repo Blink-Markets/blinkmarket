@@ -45,7 +45,8 @@ const readText = (path: string): string => readFileSync(path, "utf8");
 // and exit 0, this file's too. So this is not a test: it fails while the file loads. Node reads
 // `_` as `-` and drops quotes; of its --test options, only the reporter ones cannot hide a test.
 // A preload (--require, --import) is not seen here, since editors and debuggers set one, and
-// neither is NODE_TEST_CONTEXT, under which this file never loads: CI removes both variables.
+// neither is NODE_TEST_CONTEXT, or a shard that leaves this file out, under which it never loads: CI
+// removes both variables.
 const nodeOptions = (process.env.NODE_OPTIONS ?? "").replace(/["\\]/g, "").replace(/_/g, "-");
 const testOption = /--test-(?!reporter)[a-z-]*/.exec(nodeOptions)?.[0];
 assert.equal(testOption, undefined, `NODE_OPTIONS holds ${testOption}, so tests can be skipped and pass: unset it`);
