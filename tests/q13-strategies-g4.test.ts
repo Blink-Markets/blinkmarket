@@ -5,7 +5,7 @@ import { ExpectationFailed, PairWorld } from "../scripts/q13/scenarios.ts";
 import { loadRegistration, rowOf, gateG1 } from "../scripts/q13/report.ts";
 import { decimal, fraction, judgeBound, judgeExact, type BoundCell, type ExactCell, type Fraction, type Verdict } from "../scripts/q13/verdict.ts";
 import { REGISTRATION_FEE, WAD, exactText, toUnits, Arena } from "../scripts/q13/strategies/g1-arena.ts";
-import { BOUND_PARAMS, MARKET_TIMES, YEAR, jurorsForHalf, stakesOf, judgeExactCurve, type ExactRun } from "../scripts/q13/strategies/g4-arena.ts";
+import { BOUND_PARAMS, MARKET_TIMES, SecurityWorld, YEAR, jurorsForHalf, resolutionFor, stakesOf, judgeExactCurve, type ExactRun, type RuleSet } from "../scripts/q13/strategies/g4-arena.ts";
 import * as t20 from "../scripts/q13/strategies/t-20.ts";
 import * as t28 from "../scripts/q13/strategies/t-28.ts";
 import * as t30 from "../scripts/q13/strategies/t-30.ts";
@@ -40,6 +40,11 @@ void [Rational, rowOf, gateG1, judgeBound, REGISTRATION_FEE, WAD, exactText, toU
 // ---------------------------------------------------------------------------------------------------------------------
 // T-20: tie up bound capacity before reveal (spec 8.2 T-20, rule 11, 4.3, OQ-16 (b))
 // ---------------------------------------------------------------------------------------------------------------------
+
+test("the harness pays no keeper reward under generation p2-alpha-1's rules, and 0.10 bUSD in its own units under the next ones", () => {
+  const rewardOf = (ruleSet: RuleSet) => new SecurityWorld({ stakes: stakesOf("equal", 2, toUnits("2")), tokenPrice: WAD, resolution: resolutionFor(ruleSet) }).resolutionParams.keeperReward;
+  assert.deepEqual((["today", "oq29e", "next"] as const).map(rewardOf), [0n, 0n, toUnits("0.1")]);
+});
 
 test("T-20 reproduces the spec's cap: two identities that each commit the whole allowance at the widest band count 40,000, not 80,000 each", () => {
   const run = t20.run(t20.cellOf({ identities: 2 }));

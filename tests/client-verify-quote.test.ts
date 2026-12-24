@@ -109,13 +109,13 @@ test("verifySignedQuote requires fee-inclusive maxCost", async () => {
   assert.equal(verified.takerCost, 4_000_000n);
   assert.equal(verified.fee, 40_000n);
   assert.equal(verified.maxCost, 4_040_000n);
-  assert.equal(approvalFor(baseQuote, FEE_BPS, UNIT_6), 4_040_000n);
+  assert.equal(approvalFor(baseQuote, UNIT_6, FEE_BPS), 4_040_000n);
   // The digest is the EIP-712 hash BlinkMarkets records.
   assert.equal(verified.digest, hashTypedData(typed(baseQuote)));
   // The fee rounds down, as the contract does; an approval of the cost alone is never enough.
   const odd = { ...baseQuote, quantity: "3", priceBps: "3333" };
-  assert.equal(approvalFor(odd, FEE_BPS, UNIT_6), 999_900n + 9_999n);
-  assert.ok(approvalFor(baseQuote, 0, UNIT_6) < approvalFor(baseQuote, FEE_BPS, UNIT_6));
+  assert.equal(approvalFor(odd, UNIT_6, FEE_BPS), 999_900n + 9_999n);
+  assert.ok(approvalFor(baseQuote, UNIT_6, 0) < approvalFor(baseQuote, UNIT_6, FEE_BPS));
 });
 
 for (const [label, unit] of [
@@ -125,9 +125,9 @@ for (const [label, unit] of [
   test(`the cost and the approval count in the unit of the deployment, with ${label}`, async () => {
     // 10 outcome shares at 4000 bps and a 1% fee: 4 units, plus 0.04 units.
     assert.equal(takerCostOf(baseQuote, unit), 4n * unit);
-    assert.equal(approvalFor(baseQuote, FEE_BPS, unit), (404n * unit) / 100n);
-    if (unit === UNIT_6) assert.equal(approvalFor(baseQuote, FEE_BPS, unit), 4_040_000n);
-    else assert.equal(approvalFor(baseQuote, FEE_BPS, unit), 4_040_000_000_000_000_000n);
+    assert.equal(approvalFor(baseQuote, unit, FEE_BPS), (404n * unit) / 100n);
+    if (unit === UNIT_6) assert.equal(approvalFor(baseQuote, unit, FEE_BPS), 4_040_000n);
+    else assert.equal(approvalFor(baseQuote, unit, FEE_BPS), 4_040_000_000_000_000_000n);
     // The caller's unit decides the unit of a verified quote.
     const verified = await verifySignedQuote(baseQuote, await sign(baseQuote), ctx({ unit }));
     assert.deepEqual(
@@ -144,6 +144,15 @@ test("a context without a unit does not compile, so a vault deployment is never 
   // The deployment of the context needs only the chain and the generation.
   const lean: QuoteVerificationContext = { ...ctx(), deployment: { chainId: deployment.chainId, generation: deployment.generation } };
   assert.equal(lean.unit, UNIT_6);
+});
+
+test("approvalFor takes the unit before the fee, so the old argument order does not compile", () => {
+  // Never called: it would throw at run time, and the point is that it does not type-check.
+  const oldOrder = () =>
+    // @ts-expect-error the old order (quote, feeBps, unit) put a number where the unit goes
+    approvalFor(baseQuote, FEE_BPS, UNIT_6);
+  assert.equal(typeof oldOrder, "function");
+  assert.equal(approvalFor(baseQuote, UNIT_6, FEE_BPS), 4_040_000n);
 });
 
 test("rejects domain 0.1", async () => {
@@ -251,7 +260,7 @@ for (const [label, unit] of [
     const cost = takerCostOf(tiny, unit);
     assert.equal(cost, 100n * (unit / UNIT_6));
     assert.equal(feeOf(cost, FEE_BPS, FLOOR), FLOOR);
-    assert.equal(approvalFor(tiny, FEE_BPS, unit, FLOOR), cost + FLOOR);
+    assert.equal(approvalFor(tiny, unit, FEE_BPS, FLOOR), cost + FLOOR);
     // Above the floor the rate applies unchanged.
     assert.equal(feeOf(4n * unit, FEE_BPS, FLOOR), (4n * unit) / 100n);
   });
@@ -275,5 +284,5 @@ test("a generation without minTakerFee (p2-alpha-1) keeps the rate-only fee", ()
   assert.equal(minTakerFeeOf({}), 0n);
   assert.equal(minTakerFeeOf({ minTakerFee: "1000" }), 1_000n);
   assert.equal(feeOf(100n, FEE_BPS), 1n);
-  assert.equal(approvalFor({ quantity: "1", priceBps: "1" }, FEE_BPS, UNIT_6), 101n);
+  assert.equal(approvalFor({ quantity: "1", priceBps: "1" }, UNIT_6, FEE_BPS), 101n);
 });

@@ -26,6 +26,7 @@ import {
   type WalletClient,
 } from "viem";
 import {
+  assertParamsUnit,
   DeploymentId,
   governorDefaults,
   hasHouseContracts,
@@ -69,6 +70,8 @@ export const VAULT_PARAMS = {
   reserveAssets: 100_000_000n,
 } as const;
 export const VAULT_DECIMALS = 18;
+// The collateral of a planned generation is the vault's shares, new or reused: the unit its params count in.
+const COLLATERAL_UNIT = 10n ** BigInt(VAULT_DECIMALS);
 /** The vault's shares have this many decimals more than its asset (MockYieldVault._decimalsOffset). */
 export const VAULT_DECIMALS_OFFSET = 12;
 export const GENERATION_SLOT_CONTRACTS = {
@@ -289,6 +292,7 @@ const ADDRESSES_BYTES = 7 * 32;
 const VAULT_READS = parseAbi([
   "function asset() view returns (address)",
   "function decimals() view returns (uint8)",
+  "function rateWad() view returns (uint256)",
 ]);
 const VAULT_ARGS = parseAbiParameters(
   "address asset, uint256 rateWad, uint256 seedAssets, uint256 reserveAssets",
@@ -404,6 +408,7 @@ export function planProtocolDeployment(input: {
   const params = ProtocolParams.parse(input.params);
   if (params.maxMarketDuration === undefined)
     throw new Error("INVALID_PARAMS: maxMarketDuration");
+  assertParamsUnit(params, COLLATERAL_UNIT);
   if (input.previousRegistry && !input.shared)
     throw new Error("PREVIOUS_REGISTRY_REQUIRES_SHARED");
   if (input.collateral && !input.shared)
@@ -728,9 +733,10 @@ async function run(
     ])
       if (!(await client.getCode({ address: address as Address })))
         throw new Error("SHARED_NOT_DEPLOYED: " + address);
-    // A vault with code is not yet the vault the plan names: it must hold the shared bUSD and count its shares
-    // in 18 decimals, or every generation on it would be built over a different collateral.
-    const readVault = (functionName: "asset" | "decimals") =>
+    // A vault with code is not yet the vault the plan names: it must hold the shared bUSD, which the plan must
+    // name as its asset, count its shares in 18 decimals and pay the planned rate, or every generation on it
+    // would be built over, or recorded with, a different collateral.
+    const readVault = (functionName: "asset" | "decimals" | "rateWad") =>
       client
         .readContract({
           address: plan.collateral.vault as Address,
@@ -751,6 +757,15 @@ async function run(
           ", not the shared bUSD " +
           plan.shared.busd,
       );
+    if (vaultAsset.toLowerCase() !== plan.collateral.asset.toLowerCase())
+      throw new Error(
+        "VAULT_ASSET_MISMATCH: the vault " +
+          plan.collateral.vault +
+          " holds " +
+          vaultAsset +
+          ", not the planned asset " +
+          plan.collateral.asset,
+      );
     const vaultDecimals = await readVault("decimals");
     if (vaultDecimals !== VAULT_DECIMALS)
       throw new Error(
@@ -760,6 +775,16 @@ async function run(
           vaultDecimals +
           " decimals, not " +
           VAULT_DECIMALS,
+      );
+    const vaultRate = await readVault("rateWad");
+    if (vaultRate !== BigInt(plan.collateral.rateWad))
+      throw new Error(
+        "VAULT_RATE_MISMATCH: the vault " +
+          plan.collateral.vault +
+          " pays the rate " +
+          vaultRate +
+          ", not " +
+          plan.collateral.rateWad,
       );
     // The price source is immutable. No generation contract reads it, but the manifest records its price as one
     // whole unit of the vault's shares and verification compares the two. It was deployed with an earlier

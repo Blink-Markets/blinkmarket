@@ -1,17 +1,18 @@
 import { execFileSync } from "node:child_process";
-import { parse } from "yaml";
 
-// The verification table: which commands a change must run, by the paths it touches. It mirrors
-// the jobs of .github/workflows/ci.yml; tests/verify-plan.test.ts fails when the two drift apart.
+// The verification table: which commands a change must run, by the paths it touches. The pull
+// request workflow takes its jobs from it (scripts/ci-plan.mjs), and `pnpm verify:plan` prints it;
+// tests/verify-plan.test.ts fails when the workflow and the table drift apart.
 // `perPush` is false for the rows CI does not run on every pull request.
+// This file imports only Node: the plan runs in a job that installs nothing.
 
-/** Prerequisite of every code change; CI runs it in the `check` job. */
+/** Prerequisite of every code change. A full CI run splits it between `check` and `unit-tests`. */
 const everyChange = {
   id: "check",
   name: "Every change",
   paths: [/^/],
   commands: ["pnpm check"],
-  ciJob: "check",
+  ciJob: "check, unit-tests",
   perPush: true,
   note: "",
   always: true,
@@ -34,10 +35,34 @@ const conventions = {
   skippableForDocsOnly: false,
 };
 
-// Workflow, manifest and lockfile edits can change what every per-push job does.
-const everyJob = [
+// A change to one of these can change what every job does, or how the plan itself decides, so it
+// runs everything in full.
+const fullRunPaths = [
   /^\.github\/(workflows|actions)\//,
-  /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|\.nvmrc|\.npmrc)$/,
+  /(^|\/)package\.json$/,
+  /^(pnpm-lock\.yaml|pnpm-workspace\.yaml)$/,
+  /^tsconfig[^/]*\.json$/,
+  // Runtime pins, and the line-ending rules that decide the bytes of every checkout.
+  /^\.(nvmrc|npmrc|gitattributes)$/,
+  /^scripts\/(ci-plan|verify-plan|check-changed)[^/]*$/,
+];
+
+// Paths that need no job beyond the two every change runs. A path that is neither here nor in a row
+// below is unknown, and an unknown path runs everything in full.
+const checkOnlyPaths = [
+  /^docs\//,
+  // The unit tests and the files that sit next to them: `pnpm test` runs them.
+  /^tests\/[^/]+$/,
+  /^video\//,
+  /^fixtures\//,
+  /^\.claude\//,
+  /^\.superpowers\//,
+  /^[^/]+\.md$/,
+  /^LICENSE$/,
+  /^\.coderabbit\.yaml$/,
+  /^\.github\/(ISSUE_TEMPLATE\/|CODEOWNERS$|pull_request_template\.md$)/,
+  /^scripts\/(check-boundaries\.mjs|review-checks\.mjs|reliability-checks\.[^/]*|generate-openapi\.ts)$/,
+  /^scripts\/(ops-status\.ts|validate-manifest\.ts|video-docker\.sh)$/,
 ];
 
 export const areas = [
@@ -53,7 +78,6 @@ export const areas = [
       // apps/web/scripts/copy-deployments.ts publishes these; the template and env.example stay out.
       /^deployments\/.*\.manifest\.json$/,
       /^scripts\/(check-pages-export|serve-pages|site-inputs)\.mjs$/,
-      ...everyJob,
     ],
     commands: [
       "pnpm build",
@@ -72,7 +96,6 @@ export const areas = [
       /^packages\/(adapters|application|client|domain|ports|runtime|schemas)\//,
       /^scripts\/(build-services\.mjs|migrate\.ts|register-deployment\.ts|rebuild-chain-index\.ts|restore-prepare\.ts)$/,
       /^tests\/service-build\.test\.mjs$/,
-      ...everyJob,
     ],
     commands: ["pnpm build:services", "pnpm test:service-build"],
     ciJob: "check",
@@ -82,11 +105,22 @@ export const areas = [
   {
     id: "q13",
     name: "Mechanism model or the Q13 harness",
-    paths: [/^packages\/mechanism-model\//, /^scripts\/q13\//, ...everyJob],
+    paths: [/^packages\/mechanism-model\//, /^scripts\/q13\//],
     commands: ["pnpm q13:invariants -- --scenarios 10000 --seed 1"],
     ciJob: "q13-invariants",
     perPush: true,
     note: "about 5 minutes",
+  },
+  {
+    // Forge compiles contracts/ and reads nothing else of the repository (its tests have no file
+    // access; the libraries come with the lockfile, which runs everything).
+    id: "solidity",
+    name: "Solidity sources and Foundry tests",
+    paths: [/^contracts\//, /^scripts\/foundry\.mjs$/],
+    commands: ["pnpm test:contracts", "pnpm test:contracts:seeds"],
+    ciJob: "contracts",
+    perPush: true,
+    note: "",
   },
   {
     id: "contracts",
@@ -94,21 +128,20 @@ export const areas = [
     paths: [
       /^contracts\//,
       /^deployments\//,
-      /^apps\/indexer\//,
-      /^packages\/(client|domain|schemas|ports)\//,
-      /^packages\/adapters\/src\/(protocol-|rfq-|signature-|deployment-|tx-|stale-protocol|identity-|rpc-)/,
-      /^packages\/application\/src\/(chain-indexer|rfq-relay|tx-tracking|identity)/,
-      /^apps\/api\//,
+      // The Anvil suites run the whole platform: the agents, the API, the worker and the indexer
+      // (scripts/alpha), and the PGlite database with its migrations.
+      /^packages\/(adapters|application|client|domain|ports|runtime|schemas)\//,
+      /^apps\/(api|indexer|worker)\//,
       /^examples\//,
       /^tests\/(anvil|helpers)\//,
       /^scripts\/(deploy-|check-contracts|foundry|register-deployment|verify-deployment|rebuild-chain-index)/,
-      ...everyJob,
+      /^scripts\/(alpha-serve\.ts$|alpha\/)/,
+      // The resolution differential compares the contracts with the mechanism model, on scenarios
+      // drawn from the Q13 harness's generator.
+      /^packages\/mechanism-model\/src\//,
+      /^scripts\/q13\/prng\.ts$/,
     ],
-    commands: [
-      "pnpm test:contracts",
-      "pnpm test:anvil",
-      "pnpm test:contracts:seeds",
-    ],
+    commands: ["pnpm test:anvil"],
     ciJob: "contracts",
     perPush: true,
     note: "",
@@ -125,7 +158,6 @@ export const areas = [
       /^tests\/alpha\/restore-drill\.test\.ts$/,
       /^scripts\/(migrate|restore-prepare|restore-drill)\.ts$/,
       /^scripts\/check-contracts\.mjs$/,
-      ...everyJob,
     ],
     commands: ["pnpm test:postgres", "pnpm drill:restore:test"],
     ciJob: "postgres",
@@ -139,13 +171,14 @@ export const areas = [
       /^apps\/(api|worker|indexer)\//,
       /^packages\/(adapters|application|client|domain|ports|runtime|schemas)\//,
       /^tests\/helpers\//,
-      // The suite deploys the compiled contracts, so a Solidity source change reaches it.
+      // The suite deploys the compiled contracts, so a Solidity source change reaches it, and it
+      // compiles the mock contract wallet itself (tests/helpers/contract-wallet.ts).
       /^contracts\/src\/.*\.sol$/,
-      /^scripts\/check-contracts\.mjs$/,
+      /^contracts\/test\/protocol\/MockErc1271Wallet\.sol$/,
+      /^scripts\/(check-contracts|foundry)\.mjs$/,
       /^tests\/alpha\/local-alpha\.test\.ts$/,
       /^scripts\/(local-alpha|alpha-serve)\.ts$/,
       /^scripts\/alpha\//,
-      ...everyJob,
     ],
     commands: ["pnpm alpha:local"],
     ciJob: "alpha-local",
@@ -184,26 +217,35 @@ export const areas = [
  * ci.yml (the `ignored='...'` assignment in its script), so it is never copied here.
  */
 export function readDocsOnlyPattern(ciYaml) {
-  const workflow = parse(ciYaml);
-  const steps = workflow.jobs?.changes?.steps ?? [];
-  const script = steps.find((step) => step.id === "diff")?.run ?? "";
-  const match = /ignored='([^']+)'/.exec(script);
+  const match = /^\s*ignored='([^']+)'\s*$/m.exec(ciYaml);
   if (match === null) {
     throw new Error("ci.yml: the changes job no longer assigns ignored='...'");
   }
   return new RegExp(match[1]);
 }
 
+const matches = (patterns, path) => patterns.some((pattern) => pattern.test(path));
+
+/** Whether some row or the check-only list says what `path` needs. */
+const isKnown = (path) =>
+  matches(checkOnlyPaths, path) || areas.some((area) => !area.always && matches(area.paths, path));
+
 /**
- * Commands to run for `paths`: deduplicated, in table order. When every path is on the CI
- * docs-only list, `skipCheck` is true and the steps are only the rows that CI never skips.
+ * What to run for `paths`. `steps` holds the commands, deduplicated, in table order. `areas` holds
+ * the ids of the rows that apply. `full` is true when everything runs in full: a path on the full
+ * run list, or one nothing here knows (`unknown`). When every path is on the CI docs-only list,
+ * `skipCheck` is true and the steps are only the rows that CI never skips.
  */
 export function planFor(paths, docsOnly) {
   const skipCheck = paths.length > 0 && paths.every((path) => docsOnly.test(path));
+  const unknown = skipCheck ? [] : paths.filter((path) => !matches(fullRunPaths, path) && !isKnown(path));
+  const full = !skipCheck && (unknown.length > 0 || paths.some((path) => matches(fullRunPaths, path)));
+  const applies = [];
   const steps = [];
   for (const area of areas) {
     if (skipCheck && !(area.always && !area.skippableForDocsOnly)) continue;
-    if (!paths.some((path) => area.paths.some((pattern) => pattern.test(path)))) continue;
+    if (!(full && area.perPush) && !paths.some((path) => matches(area.paths, path))) continue;
+    applies.push(area.id);
     for (const command of area.commands) {
       const existing = steps.find((step) => step.command === command);
       if (existing === undefined) {
@@ -213,7 +255,7 @@ export function planFor(paths, docsOnly) {
       }
     }
   }
-  return { skipCheck, steps };
+  return { skipCheck, full, unknown, areas: applies, steps };
 }
 
 // `-z` keeps non-ASCII names literal: without it git C-quotes them ("apps/web/app/\344\270\255.tsx").

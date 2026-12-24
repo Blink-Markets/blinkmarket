@@ -86,7 +86,7 @@ pnpm test:service-build
 docker build -f infra/Dockerfile.api -t blink-api:local .
 ```
 
-The build produces `dist/services/{api,worker,indexer,signer}.mjs` and `dist/tools/{migrate,identity-admin}.mjs`, and the migration SQL is in `dist/migrations`. Each service can start on its own, with no runtime `tsx` and no workspace symlinks. `api-server.mjs` is for the bundle smoke test and is not an extra service.
+The build produces `dist/services/{api,worker,indexer,signer}.mjs` and `dist/tools/{migrate,identity-admin}.mjs`, and the migration SQL is in `dist/migrations`. Each service can start on its own, with no runtime `tsx` and no workspace symlinks. `dist/services/api-server.mjs` is for the bundle smoke test and is not an extra service.
 
 The Docker build context must be the repo root. The API runtime image contains only the API bundle, runs as a non-root user, and contains no key-issuing/migration tools or private keys. The Docker healthcheck checks liveness only and does not pretend the trading platform is ready. When this slice was delivered, the Worker / Indexer / Signer output was still a disabled skeleton. Business wiring and [Local Alpha verification](M5_LOCAL_ALPHA.md) came later, and it is still not a finished private deployment topology. TLS, external ingress rate limiting, a secret manager, persistence, release / rollback and network ACLs are left to deployment acceptance.
 

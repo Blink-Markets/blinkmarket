@@ -27,5 +27,5 @@ export function showcaseSources(): string[] {
       return entry.isDirectory() ? files(path) : /\.tsx?$/.test(path) ? [path] : [];
     });
   }
-  return [...files("apps/web/app"), ...files("apps/web/components"), ...["advantages", "positioning", "sample-markets"].map((name) => `apps/web/content/${name}.ts`)];
+  return [...files("apps/web/app"), ...files("apps/web/components"), ...["advantages", "positioning", "market-view"].map((name) => `apps/web/content/${name}.ts`)];
 }

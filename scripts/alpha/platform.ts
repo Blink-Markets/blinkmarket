@@ -40,6 +40,7 @@ import {
   txTrackingManifest,
   verifyProtocolDeployment,
   viemSignatureVerifier,
+  viemTxLookup,
   deployProtocol,
   planProtocolDeployment,
 } from "../../packages/adapters/src/index.ts";
@@ -646,6 +647,7 @@ async function startPglitePlatform(
         }),
         createTxTrackingService({
           store: postgresTxTrackingStore(pool),
+          chain: viemTxLookup(anvil.publicClient),
           identity,
           reader,
           deploymentId: DEPLOYMENT_ID,

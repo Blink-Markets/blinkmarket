@@ -28,6 +28,7 @@ import {
   postgresSuggestionStore,
   postgresRfqStore,
   postgresTxTrackingStore,
+  rpcTxLookup,
   postgresMarketReadStore,
   postgresEvaluationStore,
   postgresHealthReader,
@@ -160,6 +161,7 @@ try {
                       }),
                       createTxTrackingService({
                         store: postgresTxTrackingStore(pool),
+                        chain: rpcTxLookup(config.rpcUrl),
                         identity,
                         reader: protocolReader,
                         deploymentId: config.deploymentId,
