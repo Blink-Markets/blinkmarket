@@ -72,6 +72,8 @@ import { claimAsSharesCalls } from "../helpers/shares.ts";
 const RUN_SEED = BigInt(process.env.DIFFERENTIAL_SEED ?? "20261223");
 const SCENARIOS = 100;
 const SCHEDULE_CASES = 32;
+/** The largest market a scenario creates, in pairs. */
+const MOST_PAIRS = 50n;
 const REPLAY = process.env.DIFFERENTIAL_SCENARIO === undefined ? undefined : Number(process.env.DIFFERENTIAL_SCENARIO);
 
 const UNIT = 10n ** 18n; // one juror token
@@ -255,7 +257,9 @@ async function deploy(anvil: Anvil): Promise<Chain> {
   }
   const roleStake = BigInt(deployment.params.minRoleStake);
   const { unit } = collateralOf(deployment);
-  await must(c, who.creator, at.registry, abis.registry, "joinRole", [ROLE.CREATOR, roleStake]);
+  // A creator's open payouts stay within `creatorExposureMultiple` times its stake: the stake carries the largest market.
+  const exposureStake = (MOST_PAIRS * unit) / BigInt(deployment.params.creatorExposureMultiple);
+  await must(c, who.creator, at.registry, abis.registry, "joinRole", [ROLE.CREATOR, exposureStake > roleStake ? exposureStake : roleStake]);
   for (const name of POSTERS) {
     await must(c, who[name], at.registry, abis.registry, "joinRole", [ROLE.PROPOSER, roleStake]);
     await must(c, who[name], at.registry, abis.registry, "joinRole", [ROLE.CHALLENGER, roleStake]);
@@ -1399,7 +1403,7 @@ async function playFlavor(s: Scenario, index: number, rng: Prng): Promise<void> 
   const short = flavor === "decided timeout" || flavor === "undecided timeout" || (flavor === "chaos" && rng.chance(1, 2));
   s.log.push(`flavor ${flavor}${credit ? `, credit thresholds on, ${show(credit)} credit` : ""}`);
   await s.start({
-    maxPairs: rng.pick([1n, 7n, 11n, 13n, 50n]),
+    maxPairs: rng.pick([1n, 7n, 11n, 13n, MOST_PAIRS]),
     toClose: rng.between(3n, 40n),
     toProposalDeadline: rng.between(2n, 60n),
     // Two rounds at each credited level take longer than the schedule's minimum leaves.
