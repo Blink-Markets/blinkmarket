@@ -339,13 +339,7 @@ for (const [label, unit] of [
   ["18 decimals", UNIT_18],
 ] as const)
   test(`an INVALID position with a recorded cost is refunded at that cost, with ${label}`, async () => {
-    const manifest: ProtocolDeployment =
-      unit === UNIT_6
-        ? protocolManifest()
-        : {
-            ...protocolManifest(),
-            collateral: { vault: address(30), asset: address(4), decimals: 18, rateWad: "0" },
-          };
+    const manifest: ProtocolDeployment = unit === UNIT_6 ? protocolManifest() : vaultManifest();
     // 5 YES and 2 NO shares bought for 3.25 tokens: the refund is that cost, not half a unit a share (3.5 tokens).
     const cost = (13n * unit) / 4n;
     const reader = fakeProtocolReader({
