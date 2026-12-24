@@ -475,7 +475,7 @@ On the bundle size (risk R3), the review said the reader's chunk would shrink wi
 | --- | --- | --- |
 | Before (no `sideEffects` field) | 430,307 | 102,273 |
 | `"sideEffects": false` | 411,399 | 96,349 |
-| `"sideEffects": false` plus subpath exports (`./read-api`, `./freshness`, `./forecast-note`) and a reader that imports them | 411,391 | 96,359 |
+| `"sideEffects": false` plus subpath exports (`@blink/schemas/read-api`, `@blink/schemas/freshness`, `@blink/schemas/forecast-note`) and a reader that imports them | 411,391 | 96,359 |
 | Floor: a scratch page that imports only `Address` from the schemas `core` module (zod plus one small module) | 396,135 | 91,541 |
 
 **Result.** The flag removes 18,908 bytes raw (5,924 gzipped), about 4.4 percent, by dropping `http.ts` and its OpenAPI generator from the chunk. Subpath exports change the chunk by 8 bytes, so they were not kept: the bundler already drops the unused schema modules once the flag is set. The schemas the reader needs add about 15,000 bytes raw over the floor; the rest of the chunk (about 396,000 bytes) is zod itself. A materially smaller reader chunk needs a different zod entry point (`zod/mini`) or loading the reader lazily, which are separate, larger changes to the schemas or the pages, and are not part of this one.

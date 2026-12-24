@@ -1145,21 +1145,9 @@ const generatedNames = new Map([
   ["state.json", "a reference agent's saved state"],
 ]);
 
-// References to files that are gone, or that live elsewhere. These documents record finished work,
-// mostly of the removed v0.1 design; a count only goes down.
-const v01Record = "a record of the v0.1 design, whose files P2 removed";
-const deliveryRecord = "a delivery or progress record that names files later removed or renamed";
+// What the check reads as a path of this repository and is not one. A count only goes down.
 const deadReferences: readonly Allowed<PathKind>[] = [
-  ["CONTRIBUTING.md", "missing-path", 2, "two example branch names, which read like paths"],
-  ["docs/D1_EVENT_DRIVEN_PROGRESS.md", "missing-path", 3, deliveryRecord],
-  ["docs/FLEET_TESTNET_RUN_DELIVERY.md", "missing-path", 2, "files of the separate fleet repository"],
-  ["docs/M2_APPROVAL_DELIVERY.md", "missing-path", 1, v01Record],
-  ["docs/M2_IDENTITY_DELIVERY.md", "missing-path", 1, v01Record],
-  ["docs/M4_WEB_SHOWCASE_DELIVERY.md", "missing-path", 7, v01Record],
-  ["docs/M5_CLIENT_SDK.md", "missing-path", 1, v01Record],
-  ["docs/P2_OFFCHAIN_PROGRESS.md", "missing-path", 1, deliveryRecord],
-  ["docs/Q13_SIMULATION_PROGRESS.md", "missing-path", 1, "`-g4.test.ts` is the end of a range of file names"],
-  ["video/README.md", "missing-path", 1, "a file inside the Remotion package"],
+  ["docs/FLEET_TESTNET_RUN_DELIVERY.md", "missing-path", 2, "two files of the separate fleet repository, ivcained/blink-agent-fleet"],
 ];
 
 const lineCounts = new Map<string, number>();
@@ -1196,6 +1184,19 @@ test("a reference to a missing file, or past the end of one, is reported", () =>
     ),
     [],
   );
+});
+
+test("the end of a range of names, or an option, is not a path", () => {
+  const repo: Repo = { files: ["tests/g1.test.ts", "docs/A.md"], ignored: () => new Set(), lines: () => 1 };
+  const found = (body: string) => brokenReferences("docs/A.md", body, repo).map((hit) => hit.text);
+  assert.deepEqual(found("`tests/g1.test.ts` to `-g4.test.ts`, `-c.json`, `--x.yaml`"), []);
+  // A directory, a dash inside the name and a link each keep their meaning.
+  assert.deepEqual(found("`tests/-g4.test.ts`, `gone-g4.test.ts`, `./-g4.test.ts`, [x](-g4.test.ts)"), [
+    "tests/-g4.test.ts",
+    "gone-g4.test.ts",
+    "./-g4.test.ts",
+    "-g4.test.ts",
+  ]);
 });
 
 test("a code block is closed only by its own fence, with nothing after it", () => {
