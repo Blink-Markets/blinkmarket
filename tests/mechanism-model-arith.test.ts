@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as fc from "fast-check";
 import {
   DivisionByZero,
   MAX_ALLOWANCE,
@@ -184,6 +185,49 @@ test("Rational: multiplication and division are exact and normalized", () => {
   const baseline = Rational.of(750n).div(Rational.of(2000n));
   assert.equal(baseline.numerator, 3n);
   assert.equal(baseline.denominator, 8n);
+});
+
+// Reference: the textbook formula, reduced once by the gcd of the whole numerator and denominator.
+function reduced(numerator: bigint, denominator: bigint): [bigint, bigint] {
+  let x = numerator < 0n ? -numerator : numerator;
+  let y = denominator < 0n ? -denominator : denominator;
+  while (y !== 0n) [x, y] = [y, x % y];
+  const divisor = denominator < 0n ? -x : x;
+  return [numerator / divisor, denominator / divisor];
+}
+
+test("Rational: every operation gives the normalized value of the plain formula", async () => {
+  // Products of small primes and powers of the model's scales, so that the operands share factors, denominators and signs.
+  const factor = fc.constantFrom(1n, 2n, 3n, 6n, 7n, 12n, WAD, WAD + 1n, TWO_96, TWO_255 - 19n);
+  const positive = fc.array(factor, { minLength: 1, maxLength: 4 }).map((factors) => factors.reduce((a, b) => a * b, 1n));
+  const integer = fc.oneof(positive, positive.map((n) => -n), fc.bigInt({ min: -20n, max: 20n }), fc.bigInt({ min: -TWO_255, max: TWO_255 }));
+  const denominator = fc.oneof(fc.constant(1n), positive, fc.bigInt({ min: 1n, max: 60n }));
+  const pair = fc.oneof(
+    fc.tuple(integer, denominator, integer, denominator),
+    fc.tuple(integer, denominator, integer).map(([a, b, c]) => [a, b, c, b] as const),
+    fc.tuple(integer, denominator).map(([a, b]) => [a, b, -a, b] as const),
+  );
+  const parts = (value: Rational): [bigint, bigint] => [value.numerator, value.denominator];
+  const seen = { zeroSum: 0, sharedFactor: 0, coprime: 0, negativeDivisor: 0 };
+  await fc.assert(
+    fc.property(pair, ([a, b, c, d]) => {
+      const x = Rational.of(a, b);
+      const y = Rational.of(c, d);
+      assert.deepEqual(parts(x), reduced(a, b));
+      assert.deepEqual(parts(x.neg()), reduced(-a, b));
+      assert.deepEqual(parts(x.add(y)), reduced(a * d + c * b, b * d));
+      assert.deepEqual(parts(x.sub(y)), reduced(a * d - c * b, b * d));
+      assert.deepEqual(parts(x.mul(y)), reduced(a * c, b * d));
+      if (c === 0n) assert.throws(() => x.div(y), DivisionByZero);
+      else assert.deepEqual(parts(x.div(y)), reduced(a * d, b * c));
+      if (a * d + c * b === 0n) seen.zeroSum += 1;
+      if (x.add(y).denominator === x.denominator * y.denominator) seen.coprime += 1;
+      else seen.sharedFactor += 1;
+      if (c < 0n) seen.negativeDivisor += 1;
+    }),
+    { seed: 20261225, numRuns: 5_000 },
+  );
+  for (const [kind, count] of Object.entries(seen)) assert.ok(count >= 100, `${kind}: only ${count} cases`);
 });
 
 test("Rational: comparison is a total order and works on negatives and the edge values", () => {
