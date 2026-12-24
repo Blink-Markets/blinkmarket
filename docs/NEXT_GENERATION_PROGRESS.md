@@ -211,7 +211,7 @@ Verification of the update: `check-changed` against the branch of Task 1 passed 
 
 ### Task 3. The manifest's two shapes
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Implemented, in pull request #148.
 
 **Scope.** `blink.deployment/2` accepts the house shape and the vault shape, plus the mixed shape of stage 1's deployer until Task 5 removes it. Every reader handles a vault manifest. The hosted API, worker and indexer, and agents' clients, must run this code before anyone registers a vault manifest.
 
@@ -222,3 +222,11 @@ Verification of the update: `check-changed` against the branch of Task 1 passed 
 - For Task 5: the guard in `stakeAllTokens` is unreachable; `collateralOf` type-accepts an anchor-only deployment without `collateral`; no test pins that the house shape refuses `collateral`.
 - For Task 6: `tests/anvil/vault-shares.test.ts` can be off by one unit, because `owed` is read before the block that redeems.
 - For Task 6: `ResolutionDispute.t.sol` reads `block.timestamp` where the suites use `clock.now_()`.
+
+**Update to the branch of Task 2, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-freeze-house-abis` at `4fcbba2`, which has `main` up to #115. Besides this record, two files had textual conflicts:
+- The comment on `ensureShares` keeps the retry and `SHARES_SHORT` from the base and adds the `NO_FAUCET` sentence of this task.
+- The fake agent of the shares test now keeps its own registry state. It starts from the `registered` and `held` of a test's setup, so the two vault-manifest tests prove what they did.
+
+One test also had to change: the tracked-store stub in the shape tests answers `tracked`, which the store gained on `main`. No source had to change. The Low about `vault-shares.test.ts` is fixed by `f6facb8`, which came in with this update: the redemption test states the assets at the redeeming block. The other Lows still apply. `docs/DEVELOPMENT.md` now also says that the deployer reads a previous registry with the current ABI (a Nit of the review of #133).
+
+Verification of the update: `check-changed` against the branch of Task 2 passed (96 test files, with the contract compile, type checks, lint and boundaries), all 103 Anvil tests passed, and `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check passed. `pnpm test:postgres` (51 passed), `pnpm drill:restore:test`, `pnpm alpha:local` and the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped) passed. No contract differs from the base, so the Foundry suites were not run for this update. Firefox, WebKit and the autonomous drill test were not run locally; CI runs the first two, and the drill nightly.
