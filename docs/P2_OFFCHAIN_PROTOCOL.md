@@ -1,5 +1,7 @@
 # P2 off-chain protocol delivery
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 P2 rewrote the off-chain side so that the platform keeps only infrastructure. After P2 the platform:
 - runs an API, an indexer and a worker;
 - holds no private key and signs nothing;
@@ -21,7 +23,7 @@ This is a slice of the roadmap, not the whole vision. P3 (reference agents, agen
 | Worker (`apps/worker`) | `forecast.schedule`, `evaluation.score`, `alert.deliver`, `alert.evaluate`, `operations.prune` | Discovery, forecasting, baseline, trading, keeping and faucet jobs |
 | Web (`apps/web`) | Documentation site and read-only testnet markets | Trading, positions, administration |
 
-`apps/signer` and its container image no longer exist. `assertNoRoleKeys` makes the API, worker and indexer refuse to start when their environment holds a private key, a mnemonic, a key file or a bare 32-byte hex value (see [platform keys](#platform-keys-cannot-exist)).
+[apps/signer] and its container image no longer exist. `assertNoRoleKeys` makes the API, worker and indexer refuse to start when their environment holds a private key, a mnemonic, a key file or a bare 32-byte hex value (see [platform keys](#platform-keys-cannot-exist)).
 
 ## What was removed
 
@@ -29,13 +31,13 @@ This is the design's §6 checklist, with the files. Migrations were only added, 
 
 | §6 item | Removed (Task) | Replaced by |
 | --- | --- | --- |
-| Contracts: the v0.1 `maker`, `admin`, `resultProposer`, `challenger` and `arbiter` roles, the pause switches and `arbitrate`; the fixed bUSD minter | `contracts/src/BlinkMarket.sol`, `contracts/src/interfaces/IBlinkMarket.sol` and the v0.1 Foundry tests `BlinkMarket.t.sol`, `Adversarial.t.sol`, `Invariant.t.sol`, `TestBase.sol`, plus the v0.1 reducer, ABI, log and store adapters and deployer (5) | The P1 protocol contracts in `contracts/src/protocol/`. `BlinkTestUSD` stays, and `BlinkFaucet` is its immutable minter |
-| Market approval flow | `application/{approval,approval-preflight,preparation,creation-tracker,creation-poller}.ts`, `adapters/{approval-store,preparation-store,creation-tracker-store,creation-tracking-schedule,creation-receipt-reader,creation-calldata}.ts`, the matching ports, `domain/approval.ts`, `schemas/{preparation,creation-status}.ts`, `scripts/reconcile-creation.ts` (2) | Agents create markets on chain through `BlinkMarkets` |
-| Platform agents | `application/{discovery,platform-forecaster,budgeted-model,evidence-fetch,keeper,faucet,trader,resolution}.ts`, `apps/worker/src/{execution,trader}.ts`, the matching stores, the fixture model gateway and the model budget ledger, `domain/{trader-rule,keeper,prompts,costs}.ts`, `fixtures/replay/models/`, `scripts/{local-replay,resolution-draft}.ts` (1, 2) | Independent agents; the faucet is on chain |
-| Signer and dispatcher | `apps/signer`, `infra/Dockerfile.signer`, `application/{signer,tx-dispatcher,execution}.ts`, `adapters/{signer-client,signing-calldata,signing-rpc,signing-store,gas-oracle,key-file,execution-chain-reader}.ts`, `domain/signing-policy.ts`, `ports/signing.ts`, the platform nonce management and the signing runtime role (migration `0025`) (1) | Nothing: the platform has no business that needs a signature |
-| Invite-only identity | `scripts/identity-admin.ts`; migration `0028` revokes every active invite key and drops `blink_identity_admin` (6) | Self-serve wallet identity |
-| Single-maker pricing and reservations | `application/{rfq,quote-reconcile}.ts`, `domain/pricing.ts`, `adapters/{trading-store,trading-admin}.ts`, `apps/api/src/trading.ts`, `scripts/trading-admin.ts` (1) | The multi-maker RFQ relay |
-| Evidence and forecast administration | `adapters/{evidence-admin,spec-archive,forecast-admin}.ts`, `scripts/{evidence-admin,forecast-admin}.ts`; migrations `0030` and `0033` drop `blink_evidence_admin` and `blink_forecast_admin` (8, 10) | Hash-addressed content and signed forecasts |
+| Contracts: the v0.1 `maker`, `admin`, `resultProposer`, `challenger` and `arbiter` roles, the pause switches and `arbitrate`; the fixed bUSD minter | [contracts/src/BlinkMarket.sol], [contracts/src/interfaces/IBlinkMarket.sol] and the v0.1 Foundry tests [BlinkMarket.t.sol], [Adversarial.t.sol], [Invariant.t.sol], [TestBase.sol], plus the v0.1 reducer, ABI, log and store adapters and deployer (5) | The P1 protocol contracts in `contracts/src/protocol/`. `BlinkTestUSD` stays, and `BlinkFaucet` is its immutable minter |
+| Market approval flow | [application/{approval,approval-preflight,preparation,creation-tracker,creation-poller}.ts], [adapters/{approval-store,preparation-store,creation-tracker-store,creation-tracking-schedule,creation-receipt-reader,creation-calldata}.ts], the matching ports, [domain/approval.ts], [schemas/{preparation,creation-status}.ts], [scripts/reconcile-creation.ts] (2) | Agents create markets on chain through `BlinkMarkets` |
+| Platform agents | [application/{discovery,platform-forecaster,budgeted-model,evidence-fetch,keeper,faucet,trader,resolution}.ts], [apps/worker/src/{execution,trader}.ts], the matching stores, the fixture model gateway and the model budget ledger, [domain/{trader-rule,keeper,prompts,costs}.ts], [fixtures/replay/models/], [scripts/{local-replay,resolution-draft}.ts] (1, 2) | Independent agents; the faucet is on chain |
+| Signer and dispatcher | [apps/signer], [infra/Dockerfile.signer], [application/{signer,tx-dispatcher,execution}.ts], [adapters/{signer-client,signing-calldata,signing-rpc,signing-store,gas-oracle,key-file,execution-chain-reader}.ts], [domain/signing-policy.ts], [ports/signing.ts], the platform nonce management and the signing runtime role (migration `0025`) (1) | Nothing: the platform has no business that needs a signature |
+| Invite-only identity | [scripts/identity-admin.ts]; migration `0028` revokes every active invite key and drops `blink_identity_admin` (6) | Self-serve wallet identity |
+| Single-maker pricing and reservations | [application/{rfq,quote-reconcile}.ts], [domain/pricing.ts], [adapters/{trading-store,trading-admin}.ts], [apps/api/src/trading.ts], [scripts/trading-admin.ts] (1) | The multi-maker RFQ relay |
+| Evidence and forecast administration | [adapters/{evidence-admin,spec-archive,forecast-admin}.ts], [scripts/{evidence-admin,forecast-admin}.ts]; migrations `0030` and `0033` drop `blink_evidence_admin` and `blink_forecast_admin` (8, 10) | Hash-addressed content and signed forecasts |
 | v0.1 documentation | Fixed roles, manual approval and team-operated disclosures are marked historical in the v0.1 delivery docs and the web role pages | This document, [P2 progress](P2_OFFCHAIN_PROGRESS.md) and the notices below |
 
 Migrations added by P2:
@@ -214,7 +216,7 @@ Local alpha and tooling
 - The worker's health listener is fixed at port 3002, so the harness refuses to start when it is taken (`ALPHA_WORKER_PORT_IN_USE`). Progress, Task 11.
 - The live-environment key check reads `/proc/<pid>/environ` and therefore runs on Linux only. Progress, Task 11.
 - `assertNoRoleKeys` is a name and shape rule. No legitimate configuration value is a bare 32-byte hex string today, and none can be passed through the environment. Progress, Task 11.
-- A deployment on chain 31337 fails, because every constructor reverts `WrongChain` off 84532, so local nodes must use chain ID 84532. Task 4 report (`.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-4-report.md`).
+- A deployment on chain 31337 fails, because every constructor reverts `WrongChain` off 84532, so local nodes must use chain ID 84532. Task 4 report (not committed to the repository).
 - Verification substitutes each named immutable reference in the artifact template with its expected value, then compares every runtime byte. It also checks the runtime hash and on-chain cross-links. Task 4 report.
 - The restore drill checks infrastructure rows, schema, grants and cursor lease recovery of a real `pg_dump` and restore against a quiescent database. The old trading and contract round trip was retired with the v0.1 alpha harness and has no replacement. Progress, Task 1.
 - `pnpm build` and `pnpm build:pages` (Turbopack) were not run locally. They run in CI only. The real-PostgreSQL suites do run locally, in a Docker `postgres:17.6` container, the same image as CI.
@@ -244,7 +246,7 @@ The forge count differs from the 255 recorded for Task 13 in [P1](P1_PROTOCOL_CO
 
 The local alpha asserts against the API and the chain: FINAL with fees equal to the `FeesDistributed` event and to their breakdown, the redeemed payout equal to `PositionRedeemed`, the anchor visible, the suggestion `MARKET_CREATED`, an index rebuild with no differences, and a key-free environment for every platform process.
 
-Tasks 1 to 11 and 13 were each independently reviewed before merging (review records in `.superpowers/sdd/2026-10-24-p2-offchain-protocol/`). The final whole-branch review of P2 is done, and its six findings are fixed and merged.
+Tasks 1 to 11 and 13 were each independently reviewed before merging (the review records were not committed to the repository). The final whole-branch review of P2 is done, and its six findings are fixed and merged.
 
 
 ## Implementation rulings
@@ -259,3 +261,34 @@ Tasks 1 to 11 and 13 were each independently reviewed before merging (review rec
 | Sealing (Task 10) | The API role keeps its read of open-window rows (needed for a forecaster's own answers and duplicate checks); DB-level sealing covers the worker. The operator-read limitation is documented |
 | Time (Task 11) | Real time. No clock is shifted; chain waits are conditions on the chain head |
 | Quotes and ERC-6492 (Task 9) | Strict parity with `BlinkMarkets.fillQuote`: wrapped signatures are refused |
+
+[apps/signer]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/apps/signer
+[contracts/src/BlinkMarket.sol]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/contracts/src/BlinkMarket.sol
+[contracts/src/interfaces/IBlinkMarket.sol]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/contracts/src/interfaces/IBlinkMarket.sol
+[BlinkMarket.t.sol]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/contracts/test/BlinkMarket.t.sol
+[Adversarial.t.sol]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/contracts/test/Adversarial.t.sol
+[Invariant.t.sol]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/contracts/test/Invariant.t.sol
+[TestBase.sol]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/contracts/test/TestBase.sol
+[application/{approval,approval-preflight,preparation,creation-tracker,creation-poller}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/aacc5a7/packages/application/src
+[adapters/{approval-store,preparation-store,creation-tracker-store,creation-tracking-schedule,creation-receipt-reader,creation-calldata}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/aacc5a7/packages/adapters/src
+[domain/approval.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/domain/src/approval.ts
+[schemas/{preparation,creation-status}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/aacc5a7/packages/schemas/src
+[scripts/reconcile-creation.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/scripts/reconcile-creation.ts
+[application/{discovery,platform-forecaster,budgeted-model,evidence-fetch,keeper,faucet,trader,resolution}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/packages/application/src
+[apps/worker/src/{execution,trader}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/apps/worker/src
+[domain/{trader-rule,keeper,prompts,costs}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/packages/domain/src
+[fixtures/replay/models/]: https://github.com/Blink-Markets/blinkmarket/tree/aacc5a7/fixtures/replay/models
+[scripts/{local-replay,resolution-draft}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/aacc5a7/scripts
+[infra/Dockerfile.signer]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/infra/Dockerfile.signer
+[application/{signer,tx-dispatcher,execution}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/packages/application/src
+[adapters/{signer-client,signing-calldata,signing-rpc,signing-store,gas-oracle,key-file,execution-chain-reader}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/packages/adapters/src
+[domain/signing-policy.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/domain/src/signing-policy.ts
+[ports/signing.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/ports/src/signing.ts
+[scripts/identity-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/scripts/identity-admin.ts
+[application/{rfq,quote-reconcile}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/packages/application/src
+[domain/pricing.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/domain/src/pricing.ts
+[adapters/{trading-store,trading-admin}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/packages/adapters/src
+[apps/api/src/trading.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/apps/api/src/trading.ts
+[scripts/trading-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/scripts/trading-admin.ts
+[adapters/{evidence-admin,spec-archive,forecast-admin}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/22eba46/packages/adapters/src
+[scripts/{evidence-admin,forecast-admin}.ts]: https://github.com/Blink-Markets/blinkmarket/tree/22eba46/scripts

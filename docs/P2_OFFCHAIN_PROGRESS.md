@@ -1,5 +1,7 @@
 # P2 off-chain protocol progress
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 ## Task 1 — platform execution retirement (2026-10-24)
 
 The signer workspace, platform dispatcher, keeper, faucet worker, internal trader,
@@ -374,7 +376,7 @@ templates) as public, key-less, paged reads.
 
 ### Verification
 
-See `.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-7-report.md`. Not run
+The Task 7 report was not committed to the repository. Not run
 locally: `tests/postgres/*` (no PostgreSQL here) and `pnpm build` (runs in
 CI). This covers only the Task 7 scope, not the P2 milestone.
 
@@ -407,8 +409,8 @@ Migration `0030_content_and_suggestions.sql` adds the `content` and `suggestions
 schemas (append-only, `blink_api` SELECT/INSERT), drops `markets.specs` and the
 `blink_evidence_admin` role. `evidence.sources` and `evidence.records` stay,
 because `forecasts` still validates evidence ids against them until Task 10 moves
-forecasts to content hashes. Removed: `spec-archive.ts`, `evidence-admin.ts`,
-`scripts/evidence-admin.ts`, the `evidence:admin` script, `getEvidence` in the
+forecasts to content hashes. Removed: [spec-archive.ts], [evidence-admin.ts],
+[scripts/evidence-admin.ts], the `evidence:admin` script, `getEvidence` in the
 client. Market spec reads now use the platform archive at
 `local-object:<specHash>`, the bytes `POST /v1/content` stored. `SPEC_PUBLIC_ORIGIN`
 is now required in `markets` mode.
@@ -419,7 +421,7 @@ Task 5 check: `ws/p2-t5:0029_protocol_index.sql` references none of `evidence.*`
 
 ### Verification
 
-See `.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-8-report.md`. Not run
+The Task 8 report was not committed to the repository. Not run
 locally: `tests/postgres/*` (no PostgreSQL here), including the new
 `tests/postgres/content-suggestions.test.ts`; `pnpm build` (runs in
 CI). This covers only the Task 8 scope, not the P2 milestone.
@@ -479,7 +481,7 @@ P3 reference agents, deployment.
   maker stats, `trackTransaction`, auth, deployment/markets/spec/disputes/fees/accounts/
   positions/templates reads, content upload and suggestions. The retired v0.1 methods
   (`requestQuote`, `getQuote`, `claimFaucet`, `getResolution`) are gone.
-- **`examples/agent/run.ts`.** The taker-only flow described in `examples/agent/README.md`.
+- **[examples/agent/run.ts].** The taker-only flow described in [examples/agent/README.md].
 
 ### ERC-6492
 
@@ -501,7 +503,7 @@ checked off chain (wallet proofs, forecasts), not to quotes.
 - A quote is checked a second time after the signature check (clock, RFQ openness, quote
   expiry, market tradability, index health, epoch, digest, balance), and the store
   re-checks that the RFQ is still open under the per-RFQ quote lock.
-- `examples/agent/run.ts` imports `@blink/client`; the repository root `tsconfig.json`
+- [examples/agent/run.ts] imports `@blink/client`; the repository root `tsconfig.json`
   maps that name to `packages/client/src/index.ts` for `tsc` and `tsx`.
 
 ### Fix round 2
@@ -526,7 +528,7 @@ dependency are gone, and `POST /v1/transactions` belongs to the tx-tracking serv
 
 ### Verification
 
-See `.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-9-report.md`. Not run locally:
+The Task 9 report was not committed to the repository. Not run locally:
 `tests/postgres/*` (no PostgreSQL here), including the new
 `tests/postgres/rfq-relay.test.ts`; `pnpm build` (runs in CI). This
 covers only the Task 9 scope, not the P2 milestone.
@@ -603,7 +605,7 @@ between agents, not against the platform operator.
 
 ### Verification
 
-See `.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-10-report.md`. Not run locally:
+The Task 10 report was not committed to the repository. Not run locally:
 `tests/postgres/*` (no PostgreSQL here), including the rewritten `tests/postgres/forecasts.test.ts`;
 `pnpm build` (runs in CI).
 
@@ -701,10 +703,10 @@ case), `pnpm drill:restore:test`, `pnpm test:anvil`, `pnpm check`, `pnpm build:s
 
 ## Task 12: P2 delivery docs
 
-Scope: documentation, plus web copy: the first commit (`15163ba`) changed documents, the web notices and one docs test; `d7ea6fd` and fix round 1 changed the site's page text, the architecture illustration and tests. No contract, migration, API or service code changed. Tasks 3 (data contract and signature verifier), 4 (generation deploy tooling) and 13 (contract-wallet makers) have no section above: their record is in `.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-3-report.md`, `task-4-report.md` and the Task 13 addendum in `docs/P1_PROTOCOL_CONTRACTS.md`, and `docs/P2_OFFCHAIN_PROTOCOL.md` summarises them.
+Scope: documentation, plus web copy: the first commit (`15163ba`) changed documents, the web notices and one docs test; `d7ea6fd` and fix round 1 changed the site's page text, the architecture illustration and tests. No contract, migration, API or service code changed. Tasks 3 (data contract and signature verifier), 4 (generation deploy tooling) and 13 (contract-wallet makers) have no section above: their record is in the Task 3 and Task 4 reports, which were not committed to the repository, and the Task 13 addendum in `docs/P1_PROTOCOL_CONTRACTS.md`, and `docs/P2_OFFCHAIN_PROTOCOL.md` summarises them.
 
 - **New:** `docs/P2_OFFCHAIN_PROTOCOL.md`: what was removed (the design's §6 checklist with files), the self-serve identity flow, the RFQ relay rules, the content store and suggestions, signed forecasts with roots and anchoring, the consensus formula, the maker-stats decision, local deploy tooling, ERC-8004 (not adopted), the archived-bytes rule for class A, wallet neutrality, one list of known limitations (each line points to where it is enforced or documented) and the measured test counts.
-- **Rewritten to the P2 state:** `README.md`, `README.zh-TW.md` (status, architecture, how it works, principles, layout, links), `CONTEXT.md` (P1/P2 glossary; the v0.1 terms moved to a history section), `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md` (from migrations 0001–0034), `docs/DEVELOPMENT.md`, `docs/OPERATIONS.md`, `contracts/README.md`, `packages/adapters/migrations/README.md`; `docs/ROADMAP.md` ticks P2 (Tasks 1–11 and 13 merged, the final whole-branch review pending, P3 next).
+- **Rewritten to the P2 state:** `README.md`, `README.zh-TW.md` (status, architecture, how it works, principles, layout, links), `CONTEXT.md` (P1/P2 glossary; the v0.1 terms moved to a history section), `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md` (from migrations 0001–0034), `docs/DEVELOPMENT.md`, `docs/OPERATIONS.md`, `contracts/README.md`, [packages/adapters/migrations/README.md]; `docs/ROADMAP.md` ticks P2 (Tasks 1–11 and 13 merged, the final whole-branch review pending, P3 next).
 - **Historical notices** (one blockquote under the title, saying what replaced the content): `ARCHITECTURE_GUIDE`, `VERIFICATION`, `ACCEPTANCE_MATRIX`, `DEPLOYMENT_RUNBOOK`, `M2_CHAIN_INDEXER`, `M2_PUBLIC_READS` and every v0.1 delivery doc that did not have one (`M0_M1`, `M2_*`, `M3_*`, `M4`, `M5_*`). `M2_IDENTITY_DELIVERY` and `M3_FORECASTS` already had one.
 - **Web docs:** every page under `apps/web/content/docs/` carries a notice naming what is v0.1 and what is current (`forecaster` is current in part: signed forecasts; `errors` in part: the envelope and retry rules; `api` is generated from the schemas), and `apps/web/app/how-it-works/page.tsx` says it describes v0.1. A new test in `tests/web-docs-content.test.ts` requires the notice. A follow-up commit removed the claims about the removed signer, the old local Alpha harness and the deployed contracts from the home page, the hero, the footer, the markets page, the how-it-works lede and caption, and the architecture illustration (the signer box and its arrows are gone); it redesigns nothing, and the how-it-works chapters stay under their v0.1 notice until P4. Fix round 1 then made the markets page describe its sample forecast without attributing it to platform forecasters, took the diagram out of the how-it-works v0.1 notice (it is captioned as the current architecture) and added the design link to every web notice.
 - Verification is in `docs/P2_OFFCHAIN_PROTOCOL.md#verification`. `pnpm build` and `pnpm build:pages` were not run locally; CI runs them. The real-PostgreSQL suites run locally in a Docker `postgres:17.6` container.
@@ -796,3 +798,10 @@ Property tests now feed generated input to every request schema and route (`test
 - **Still the framework's own body.** A request that Node's HTTP parser refuses (a request head that is too large, a timeout, invalid syntax) and a request that arrives on an open connection while the service shuts down.
 - **Tests.** The property for broken escapes failed before the change and passes now; one plain example is in `tests/api-route-services.test.ts`. Generated path parameters are no longer limited to 100 characters.
 - **Verification.** `pnpm check:changed` passed (2,418 tests, typechecks, boundaries); `pnpm build:services`, `pnpm test:service-build` (4), `pnpm build` and `pnpm build:pages` with the export check passed. `curl` against the scaffold API returned the envelope for `/v1/markets/%`. The other commands of `pnpm verify:plan` were not run locally; CI covers them. The change is not deployed.
+
+[spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
+[evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts
+[scripts/evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts
+[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/run.ts
+[examples/agent/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/README.md
+[packages/adapters/migrations/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/a3b8f4c/packages/adapters/migrations/README.md
