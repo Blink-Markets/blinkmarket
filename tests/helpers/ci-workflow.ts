@@ -21,6 +21,7 @@ export type Job = {
   container?: string | { image?: string; options?: string };
   env?: Record<string, string>;
   outputs?: Record<string, string>;
+  strategy?: { "fail-fast"?: boolean; matrix?: Record<string, unknown> };
   steps?: Step[];
 };
 export type Workflow = {
@@ -46,6 +47,23 @@ export function parseCondition(expression: string): Condition {
   assert.ok(match, `a condition that does not come from the plan: ${expression}`);
   return { output: match[1]!, operator: match[2] as "==" | "!=", value: match[3]! };
 }
+
+/** One part of the unit tests of a full run: `pnpm test`, with node's own shard of the files. */
+export const unitPartCommand = 'pnpm exec node --import tsx --test --test-shard="$PART/$PARTS" tests/*.test.ts';
+
+/**
+ * What a full run runs in place of `pnpm check`: the `check` job's steps and the parts of the
+ * `unit-tests` job. tests/check-changed.test.ts holds them to the `check` script.
+ */
+export const fullCheck: { job: string; command: string }[] = [
+  { job: "check", command: "pnpm typecheck" },
+  { job: "check", command: "pnpm lint" },
+  { job: "check", command: "pnpm check:contracts" },
+  { job: "check", command: "pnpm check:boundaries" },
+  // The compiled contracts again, as the tests read them.
+  { job: "unit-tests", command: "pnpm check:contracts" },
+  { job: "unit-tests", command: unitPartCommand },
+];
 
 /** An output the plan did not write is the empty string, as in a GitHub expression. */
 export function holds(expression: string | undefined, outputs: Record<string, string>): boolean {

@@ -6,13 +6,13 @@ import { execFileSync } from "node:child_process";
 // `perPush` is false for the rows CI does not run on every pull request.
 // This file imports only Node: the plan runs in a job that installs nothing.
 
-/** Prerequisite of every code change; CI runs it in the `check` job. */
+/** Prerequisite of every code change. A full CI run splits it between `check` and `unit-tests`. */
 const everyChange = {
   id: "check",
   name: "Every change",
   paths: [/^/],
   commands: ["pnpm check"],
-  ciJob: "check",
+  ciJob: "check, unit-tests",
   perPush: true,
   note: "",
   always: true,

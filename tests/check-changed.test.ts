@@ -20,6 +20,7 @@ import {
   type Graph,
 } from "../scripts/check-changed-select.mjs";
 import { readDocsOnlyPattern } from "../scripts/verify-plan-areas.mjs";
+import { commandsRun, unitPartCommand } from "./helpers/ci-workflow.ts";
 
 // scripts/check-changed.mjs picks the typechecks, test files and gates that a change needs, so a
 // local run is not the full `pnpm check`. A pull request runs it with `--ci`, which keeps every
@@ -910,4 +911,41 @@ test("--ci runs every step of pnpm check, the unit tests as a selection", () => 
     assert.equal(missed.length, 1);
     assert.match(missed[0]!, /^pnpm check runs "pnpm test:anvil"/);
   });
+});
+
+// A full CI run does not call `pnpm check`: the `check` job runs its steps without the tests, and
+// the unit-tests job runs those in parts (tests/ci-workflow.test.ts holds the parts to the suite).
+// A step added to `pnpm check` would then run on a developer's machine and in no full run.
+
+/** The commands of a full run, as the commands of package scripts they end up running. */
+function fullRunCommands(): string[] {
+  // The compile is repeated in the parts as a prerequisite; every other command runs in one job.
+  const jobs = commandsRun({}).filter((entry) => entry.job === "check" || entry.job === "unit-tests");
+  return jobs
+    .filter((entry) => !(entry.job === "unit-tests" && entry.command === "pnpm check:contracts"))
+    .flatMap((entry) => {
+      // A part is the `test` script with node's shard option, run through pnpm.
+      const command = entry.command === unitPartCommand ? entry.command.replace(/^pnpm exec | --test-shard="\$PART\/\$PARTS"/g, "") : entry.command;
+      return commandsOf(command).map((expanded) => expanded.command);
+    });
+}
+
+/** Why a full run misses or repeats a part of the `check` script, one line for each command. */
+const notRunOnce = (check: string, ran: string[]): string[] =>
+  commandsOf(check).flatMap(({ step, command }) => {
+    const times = ran.filter((entry) => entry === command).length;
+    return times === 1
+      ? []
+      : [`pnpm check runs "${step}" (${command}), which a full CI run runs ${times} times. Change the steps in ci.yml.`];
+  });
+
+test("a full CI run runs every step of pnpm check, each once", () => {
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string> };
+  const ran = fullRunCommands();
+  assert.deepEqual(notRunOnce(scripts["check"]!, ran), []);
+  // A step that check gains and the workflow lacks is named, and so is one that runs twice.
+  const missed = notRunOnce(`${scripts["check"]} && pnpm test:anvil`, ran);
+  assert.equal(missed.length, 1);
+  assert.match(missed[0]!, /^pnpm check runs "pnpm test:anvil".* 0 times/);
+  assert.match(notRunOnce("pnpm lint", [...ran, ...ran])[0]!, / 2 times/);
 });

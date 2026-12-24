@@ -6,7 +6,8 @@ import { areas, planFor } from "./verify-plan-areas.mjs";
 // What the pull request workflow runs, for the `changes` job of .github/workflows/ci.yml. It takes
 // the table of scripts/verify-plan-areas.mjs and writes one job output per row that has a job of
 // its own or a step in the `check` job, plus `check-mode`: `selected` (the `check` job runs the
-// unit tests the change reaches) or `full` (the whole `pnpm check`).
+// unit tests the change reaches) or `full` (all of `pnpm check`: its steps in the `check` job and
+// its unit tests in the parts of `unit-tests`).
 //
 // The change is everything the pull request would bring to the default branch: the diff from the
 // merge base of origin/<default branch> and its head, whatever its own base is. A stacked pull

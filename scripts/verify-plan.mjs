@@ -57,12 +57,14 @@ if (paths.length > 0) {
     const check = step.command === "pnpm check";
     const note = check
       ? plan.full
-        ? "; CI runs the full pnpm check"
+        ? "; CI runs the full pnpm check, its unit tests in parts"
         : "; CI runs pnpm check:changed --ci --base <default branch>: every step of pnpm check, lint included, with the selected tests"
       : step.note === ""
         ? ""
         : `; ${step.note}`;
     console.log(`  ${check && !plan.full ? "pnpm check:changed" : step.command}`);
-    console.log(`      ${step.areas.join("; ")} (CI job: ${step.ciJob}${note})`);
+    // The unit-tests parts run only in a full run.
+    const job = check && !plan.full ? "check" : step.ciJob;
+    console.log(`      ${step.areas.join("; ")} (CI job: ${job}${note})`);
   }
 }
