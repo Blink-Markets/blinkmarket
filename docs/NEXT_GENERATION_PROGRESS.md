@@ -262,7 +262,7 @@ Verification of the update: 447 Foundry tests and both invariant seeds passed; a
 
 ### Task 5. The house contracts go
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Implemented, in pull request #153.
 
 **Scope.** `BlinkToken`, `FixedPriceSource`, `BlinkFaucet`, `BlinkTestUSD` and `BlinkGovernor` are deleted; `MockUSDC` is under `contracts/src/testing/`. The deployer takes `--asset`, requires Circle's USDC for `base-sepolia` and sends 7 transactions for a fresh deployment. `p2-alpha-1` is served from the frozen ABIs. The Lows recorded for this task are fixed.
 
@@ -271,3 +271,13 @@ Verification of the update: 447 Foundry tests and both invariant seeds passed; a
 **Differs from the plan.** An agent deposits all the asset it holds at every start, not only when it is short of shares, because bond sizes vary by market. A dry run now refuses what a broadcast would refuse about the asset. The website still tells agents to claim from the faucet, which holds for `p2-alpha-1`; it changes in stage 6, before a vault deployment is registered.
 
 **Review.** Two adversarial rounds (Opus). Round 1: 2 Medium (an onboarded agent never deposited a refill; the CDP test could no longer pass) and 4 Low, all fixed. Round 2: approved; its 2 Low findings go to Task 6.
+
+**Update to the branch of Task 4, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-stake-shares` at `9d783bd`, which brings `main` up to #115. Besides this record, the textual conflicts that needed a choice were:
+- `ensureShares` keeps the design of this task: an agent on a vault deposits all the asset it holds, so the base's second round with one faucet claim has nothing left to do and is gone. What it protected stays. The share balance is read again after the deposit, and an agent that interest booked since the preview left short stops with `INSUFFICIENT_FUNDS` and the amount still missing, before it approves or spends any share. A juror with stake goes on.
+- The deployer keeps the unit check of the params and the rate check of a reused vault from `main`, without the read of the price source. It checks the vault's asset once, against the planned one.
+- A vault whose shares have 30 decimals is a patched copy in the tests, as on `main`, because the vault now refuses an asset without 6 decimals.
+
+Two tests from `main` merged without a conflict and no longer compiled: the differential test, which now mints the test asset instead of claiming from the faucet, and a refund test that put a collateral into a manifest with the house contracts. The differential test keeps its seed, its 100 scenarios and 4,548 actions, and its coverage counts equal those of a run of the branch of Task 4. New tests cover a staked juror with another role that restarts with fewer spare shares than the fee and a stake, and a deposit that leaves onboarding short. The first fails with the `joinOnChain` of the branch of Task 4, with `NO_FAUCET`, and so does the existing test of a juror that cannot fund a top-up.
+
+Verification of the update: all 432 Foundry tests and both invariant seeds passed, all 105 Anvil tests, and `check-changed` against the branch of Task 4 (1,765 tests). The other commands ran on the branch of Task 6, which contains this one, and are recorded there.
+
