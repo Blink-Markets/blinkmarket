@@ -757,6 +757,12 @@ test(
         assert.ok(BigInt(String(claim.args.amount)) > 0n);
         assert.equal(claimed.status, "success");
         assert.equal(p.jurors.get(addr("arbiter"))?.rewardsOwed, String(await view("jurors", "rewards", [arbiter])));
+        // The folded stream equals the contract's after a notification and a top-up. When both land in the same second the
+        // p2-alpha-1 rule gives the same result, so the reducer tests pin the difference.
+        const pool = p.rewardPool.get("pool")!;
+        assert.ok(BigInt(pool.rate) > 0n);
+        assert.equal(pool.rate, String(await view("jurors", "rewardRate")));
+        assert.equal(pool.periodFinish, Number(await view("jurors", "periodFinish")));
         // The claim resets the fold to what the contract holds after paying: nothing.
         assert.equal(p.jurors.get(addr("arbiter"))?.rewardsOwed, "0");
       });

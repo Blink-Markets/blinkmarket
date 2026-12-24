@@ -1,9 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { href } from "./helpers.ts";
+import { marketsPageBody } from "./live-fixtures.ts";
+import { href, stubApi } from "./helpers.ts";
 
 for (const route of ["/", "/docs/concepts"]) {
   test(`footer on ${route}: landscape, links, fixed cobalt even in docs dark theme`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("blink-theme", "dark"));
+    // The home page reads the public API when its markets come near the screen; the stub keeps the run off the network.
+    if (route === "/") await stubApi(page, { "/v1/markets": { body: marketsPageBody([]) } });
     await page.goto(`.${route}`, { waitUntil: "load" });
     const footer = page.locator("footer").last();
     await footer.scrollIntoViewIfNeeded();

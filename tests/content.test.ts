@@ -4,7 +4,12 @@ import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keccak256 } from "viem";
-import { apiContracts, parseMarketSpec } from "../packages/schemas/src/index.js";
+import {
+  CONTENT_MAX_BYTES,
+  apiContracts,
+  parseMarketSpec,
+} from "../packages/schemas/src/index.js";
+import { createContentService } from "../packages/application/src/content.js";
 import {
   PUBLIC_ORIGIN,
   addresses,
@@ -117,6 +122,7 @@ test("oversize refused", async () => {
       "text/plain",
     );
     assert.equal(over.statusCode, 413);
+    assert.equal(over.json().code, "INVALID_REQUEST");
     const exact = await f.upload(
       f.agents.creator,
       Buffer.alloc(limit, 0x61),
@@ -150,6 +156,7 @@ test("only the five media types are accepted", async () => {
     ]) {
       const res = await f.upload(f.agents.creator, "payload", type);
       assert.equal(res.statusCode, 415, type);
+      assert.equal(res.json().code, "INVALID_REQUEST", type);
     }
     for (const type of [
       "application/json",
@@ -159,7 +166,7 @@ test("only the five media types are accepted", async () => {
       "application/pdf",
       "Text/Plain; charset=utf-8",
     ]) {
-      const res = await f.upload(f.agents.creator, "payload " + type, type);
+      const res = await f.upload(f.agents.creator, JSON.stringify("payload " + type), type);
       assert.equal(res.statusCode, 201, type + " " + res.body);
     }
     const noType = await f.app.inject({
@@ -169,10 +176,48 @@ test("only the five media types are accepted", async () => {
       payload: Buffer.from("x"),
     });
     assert.equal(noType.statusCode, 415);
+    // Without a type and a body the framework parses nothing, so the service itself refuses.
+    const nothing = await f.app.inject({
+      method: "POST",
+      url: "/v1/content",
+      headers: f.bearer(f.agents.creator),
+    });
+    assert.equal(nothing.statusCode, 415);
+    assert.equal(nothing.json().code, "INVALID_REQUEST");
     assert.equal(await count(f), 6);
   } finally {
     await f.close();
   }
+});
+
+// Over HTTP the framework refuses these two first; the service's own checks answer the same code.
+test("the service itself refuses a media type and a size with INVALID_REQUEST", async () => {
+  const unused = async (): Promise<never> => {
+    throw new Error("not reached");
+  };
+  const service = createContentService({
+    store: { put: unused, get: unused, getUpTo: unused },
+    identity: { authenticate: async () => ({}) as never },
+    reader: { health: unused, account: unused },
+    publicOrigin: PUBLIC_ORIGIN,
+  });
+  const upload = (contentType: string, body: Uint8Array) =>
+    service.handle({
+      method: "POST",
+      path: "/v1/content",
+      params: {},
+      query: {},
+      contentType,
+      body,
+    } as unknown as Parameters<typeof service.handle>[0]);
+  await assert.rejects(upload("image/png", Buffer.from("x")), {
+    status: 415,
+    code: "INVALID_REQUEST",
+  });
+  await assert.rejects(
+    upload("text/plain", Buffer.alloc(CONTENT_MAX_BYTES + 1, 0x61)),
+    { status: 413, code: "INVALID_REQUEST" },
+  );
 });
 
 test("html served as sandboxed attachment", async () => {
@@ -413,6 +458,68 @@ test("security headers are on every content response, errors included", async ()
       assert.equal(res.headers["content-security-policy"], "sandbox");
       assert.equal(res.headers["cache-control"], "no-store");
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test("application/json uploads that are not JSON are refused", async () => {
+  const f = await offchainFixture();
+  try {
+    const res = await f.upload(f.agents.creator, "{not json");
+    assert.equal(res.statusCode, 400, res.body);
+    assert.equal(res.json().code, "INVALID_REQUEST");
+    assert.equal(await count(f), 0);
+    // The same bytes as text remain a stored document: the media type is the claim.
+    const text = await f.upload(f.agents.creator, "{not json", "text/plain");
+    assert.equal(text.statusCode, 201, text.body);
+  } finally {
+    await f.close();
+  }
+});
+
+test("application/json that is not a wrapped spec is stored as before", async () => {
+  const f = await offchainFixture();
+  try {
+    for (const body of [
+      "[1]",
+      '{"content":"hello"}',
+      '{"content":{"schema":"example/1"},"mediaType":"application/json"}',
+      // A document of its own that happens to carry a spec.
+      JSON.stringify({ title: "Review", content: spec() }),
+    ]) {
+      const res = await f.upload(f.agents.creator, body);
+      assert.equal(res.statusCode, 201, body + " " + res.body);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("a market spec wrapped in a content envelope is refused", async () => {
+  const f = await offchainFixture();
+  try {
+    const inner = spec();
+    const envelopes = [
+      { content: JSON.stringify(inner) },
+      { mediaType: "application/json", content: JSON.stringify(inner) },
+      { mediaType: "application/json", content: inner },
+      {
+        hash: "0x" + "11".repeat(32),
+        mediaType: "application/json",
+        content: inner,
+        uri: "https://blink.example/v1/content/" + "0x" + "11".repeat(32),
+      },
+    ];
+    for (const envelope of envelopes) {
+      const res = await f.upload(f.agents.creator, JSON.stringify(envelope));
+      assert.equal(res.statusCode, 400, JSON.stringify(envelope) + " " + res.body);
+      assert.equal(typeof res.json().code, "string");
+    }
+    assert.equal(await count(f), 0);
+    const stored = await f.upload(f.agents.creator, JSON.stringify(inner));
+    assert.equal(stored.statusCode, 201, stored.body);
+    assert.equal(parseMarketSpec(Buffer.from(JSON.stringify(inner))).ok, true);
   } finally {
     await f.close();
   }

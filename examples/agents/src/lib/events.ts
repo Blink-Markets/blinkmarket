@@ -35,7 +35,7 @@ export const MAX_LOG_BLOCK_RANGE = 100_000;
 export const DEFAULT_LOG_CHUNKS_PER_TICK = 20;
 /** The most `BLINK_LOG_CHUNKS_PER_TICK` accepted. */
 export const MAX_LOG_CHUNKS_PER_TICK = 1_000;
-/** How many of the newest blocks a scan leaves unread. A fact in the last 3 blocks is found 3 blocks (6 seconds on Base) later. */
+/** How many of the newest blocks a scan leaves unread, so that a block replaced near the head or a node a block or two behind cannot move the cursor past an unread event. A fact in the newest blocks is found that many blocks later. */
 export const DEFAULT_LOG_CONFIRMATIONS = 3;
 /** The most `BLINK_LOG_CONFIRMATIONS` accepted. */
 export const MAX_LOG_CONFIRMATIONS = 1_000;

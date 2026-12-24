@@ -2,14 +2,17 @@
 // resolution need, from today's contract (`BlinkResolution.sol`: `propose`, `challengeResult`, `commitVote`, `revealVote`,
 // `settleRound`, `appeal`, `finalizeDispute`, `finalizeTimeout`, `settleVote`, `_settleBonds`) and from
 // `BlinkMarkets.distributeFees`, and leaves the rest out: creation challenges, roles and credit, the proposer's challenge
-// window by market class, the caller's tip on bonds, juror rewards, and the pending-unstake part of a slash. A commitment to a
-// vote is sealed by construction (the choice stays inside the model until `revealVote`), so its hash is not modelled.
+// window by market class, juror rewards, and the pending-unstake part of a slash. A commitment to a vote is sealed by
+// construction (the choice stays inside the model until `revealVote`), so its hash is not modelled.
 //
 // What it copies:
 //   bonds        floor(base x bps / 10,000), rounded down as `BlinkResolution` does, where spec 4.0 rule 1 (what a
-//                participant pays in rounds up) would round up; the differential test against the contracts arbitrates.
-//                The base is maxPayout (today) or the market's bound shares (OQ-14 (b)), read
-//                at the call; a challenge doubles nothing, an appeal doubles the last bond.
+//                participant pays in rounds up) would round up. The base is maxPayout (today) or the market's bound shares
+//                (OQ-14 (b)), read at the call; a challenge doubles nothing, an appeal doubles the last bond. With today's
+//                base, maxPayout = maxPairs x 1,000,000, the product always divides evenly and an appeal doubles the last
+//                bond, so the rounding direction cannot be observed on today's contracts: the differential test against them
+//                checks the bond's value and that it divides evenly. The direction matters only for a base that does not
+//                divide, such as the bound shares of OQ-14 (b), which no deployed contract has.
 //   rounds       a round has commit, reveal and appeal phases; a snapshot of the stake one second before it starts; a quorum
 //                of quorumBps[level] of the snapshot's total stake (20%, 30%, 40%, 50%), rounded down; a round below quorum,
 //                or tied, restarts at the same level; an appeal raises the level; at most `maxRounds` levels.
@@ -53,6 +56,7 @@
 //                backs one), and the challenger's opening bond is returned when the proposal is overturned to an answer it
 //                did not claim. Generation p2-alpha-1 had YES and NO only (`invalidOutcome` false).
 //   keeper       the call that finalizes the market is paid `keeperReward` from the creator's escrow, once (`keeperReward`).
+//                Its caller gets no tip from the bonds; the caller's tip is on fees (`callerTipBps`, `distributeFees`).
 //   fee shares   what an INVALID market hands to the jurors (the creator's, the unwon proposal's and the overturn share,
 //                `BlinkMarkets.sol:413`, `:417`, `:421`) goes to the treasury under OQ-29 (d).
 
@@ -130,8 +134,9 @@ export interface ResolutionParams {
   readonly invalidOutcome: boolean;
   /**
    * `keeperReward`: the fixed amount the creator escrowed at creation, paid to the caller of the call that finalizes the
-   * market (`finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`). 100,000 (0.10 bUSD) in the testnet presets. It is
-   * paid from `accounts.keeperEscrowAccount`, which the engine does not fund: creation is outside this model. Zero pays nothing.
+   * market (`finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`). The default is the testnet presets' 100,000
+   * (0.10 bUSD in bUSD micros; a ledger in another unit scales it); generation p2-alpha-1 paid none. It is paid from
+   * `accounts.keeperEscrowAccount`, which the engine does not fund: creation is outside this model. Zero pays nothing.
    */
   readonly keeperReward: bigint;
 }
@@ -171,7 +176,7 @@ export const TODAYS_RESOLUTION: ResolutionParams = Object.freeze({
   requireRevealBeforeHardDeadline: true,
   finalizeUnchallengedAfterDeadline: true,
   invalidOutcome: true,
-  keeperReward: 0n,
+  keeperReward: 100_000n,
 });
 
 /** The quorum of a level: floor(total stake at the snapshot x quorumBps[level] / 10,000) (`settleRound`). */

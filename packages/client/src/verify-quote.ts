@@ -36,9 +36,9 @@ export class QuoteVerificationError extends Error {
 }
 
 /**
- * Seconds a quote must still have left (unless the caller says otherwise): one block for the
- * approval, one for the fill and one of slack, assuming 2-second blocks. An assumption, not
- * something measured here.
+ * Seconds a quote must still have left (unless the caller says otherwise): room for the approval,
+ * the fill and some slack. A margin, not a measured block time; Base Sepolia's blocks are well
+ * under a second apart, so it is ample there. A slower chain needs a larger value.
  */
 export const DEFAULT_MIN_VALIDITY_SECONDS = 6n;
 /** BlinkMarkets refuses a quote that lives longer than this. */

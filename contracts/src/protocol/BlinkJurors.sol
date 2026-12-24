@@ -36,7 +36,7 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     event Staked(address indexed juror, uint256 amount);
     event UnstakeRequested(address indexed juror, uint256 amount, uint256 unlockAt);
     event UnstakeWithdrawn(address indexed juror, uint256 amount);
-    event RewardNotified(address indexed from, uint256 amount, uint256 rewardPerToken);
+    event RewardNotified(address indexed from, uint256 amount, uint256 rewardPerToken, uint256 rewardRate, uint256 periodFinish);
     event RewardsClaimed(address indexed juror, uint256 amount);
     event Slashed(address indexed juror, uint256 requested, uint256 slashed, address indexed to);
     event JurorRewarded(address indexed juror, uint256 amount);
@@ -225,6 +225,10 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
 
     /// @dev The cost of the stake that can carry a level-0 round: just over half of the level-0 quorum, not half of all
     /// stake. Multiplied first, divided once, so it rounds down (the conservative side).
+    /// The result is in the unit of `priceSource.tokenPriceMicros()`, and createMarket and requestUnstake compare it with
+    /// payouts in collateral base units. So the price must be collateral base units per 1e18 token units: 1e6 a unit for
+    /// the 6-decimal bUSD, 1e18 a unit for 18-decimal shares. No contract checks it. A price in 6 decimals on an
+    /// 18-decimal collateral blocks every market; one in 18 decimals on a 6-decimal collateral removes the bound silently.
     function attackCostMicros() public view returns (uint256) {
         return totalStaked() * priceSource.tokenPriceMicros() * registry.params().quorumBps[0] / (1e18 * 10_000 * 2);
     }
@@ -252,7 +256,7 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         rewardRate = (busdAmount * RATE_PRECISION + leftover) / duration;
         lastUpdateTime = block.timestamp;
         periodFinish = block.timestamp + duration;
-        emit RewardNotified(msg.sender, busdAmount, rewardPerTokenStored);
+        emit RewardNotified(msg.sender, busdAmount, rewardPerTokenStored, rewardRate, periodFinish);
     }
 
     function unstreamedRewards() external view returns (uint256) {
