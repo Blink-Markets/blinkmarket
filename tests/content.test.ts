@@ -4,7 +4,12 @@ import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keccak256 } from "viem";
-import { apiContracts, parseMarketSpec } from "../packages/schemas/src/index.js";
+import {
+  CONTENT_MAX_BYTES,
+  apiContracts,
+  parseMarketSpec,
+} from "../packages/schemas/src/index.js";
+import { createContentService } from "../packages/application/src/content.js";
 import {
   PUBLIC_ORIGIN,
   addresses,
@@ -117,6 +122,7 @@ test("oversize refused", async () => {
       "text/plain",
     );
     assert.equal(over.statusCode, 413);
+    assert.equal(over.json().code, "INVALID_REQUEST");
     const exact = await f.upload(
       f.agents.creator,
       Buffer.alloc(limit, 0x61),
@@ -150,6 +156,7 @@ test("only the five media types are accepted", async () => {
     ]) {
       const res = await f.upload(f.agents.creator, "payload", type);
       assert.equal(res.statusCode, 415, type);
+      assert.equal(res.json().code, "INVALID_REQUEST", type);
     }
     for (const type of [
       "application/json",
@@ -173,6 +180,36 @@ test("only the five media types are accepted", async () => {
   } finally {
     await f.close();
   }
+});
+
+// Over HTTP the framework refuses these first; the service's own checks answer the same code.
+test("the service itself refuses a media type and a size with INVALID_REQUEST", async () => {
+  const unused = async (): Promise<never> => {
+    throw new Error("not reached");
+  };
+  const service = createContentService({
+    store: { put: unused, get: unused },
+    identity: { authenticate: async () => ({}) as never },
+    reader: { health: unused, account: unused },
+    publicOrigin: PUBLIC_ORIGIN,
+  });
+  const upload = (contentType: string, body: Uint8Array) =>
+    service.handle({
+      method: "POST",
+      path: "/v1/content",
+      params: {},
+      query: {},
+      contentType,
+      body,
+    } as unknown as Parameters<typeof service.handle>[0]);
+  await assert.rejects(upload("image/png", Buffer.from("x")), {
+    status: 415,
+    code: "INVALID_REQUEST",
+  });
+  await assert.rejects(
+    upload("text/plain", Buffer.alloc(CONTENT_MAX_BYTES + 1, 0x61)),
+    { status: 413, code: "INVALID_REQUEST" },
+  );
 });
 
 test("html served as sandboxed attachment", async () => {
