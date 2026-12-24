@@ -177,6 +177,11 @@ test("every root script that CI calls has the text held here", () => {
 });
 
 test("no package has an install script, and no script that CI calls has a pre or post script", () => {
+  assert.deepEqual(
+    trackedFiles.filter((path) => /(^|\/)(package\.(yaml|json5)|binding\.gyp)$/.test(path)),
+    [],
+    "pnpm reads these for scripts or builds them on install, and this test reads only package.json: use package.json",
+  );
   const manifests = trackedFiles.filter((path) => /(^|\/)package\.json$/.test(path));
   assert.ok(manifests.length > 10, "the workspace packages were not found");
   const found = manifests.flatMap((path) =>
