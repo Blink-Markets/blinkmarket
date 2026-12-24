@@ -46,7 +46,9 @@
 /tests/workflow-lint.test.ts                 @BrianHuang813
 /eslint.config.mjs                           @BrianHuang813
 /tests/browser/playwright.config.ts          @BrianHuang813
-# pnpm's settings, which decide how node and the scripts run
+
+# pnpm: its settings can change how every script and test runs. tests/repo-conventions.test.ts
+# holds the settings; the owner is the second layer.
 /pnpm-workspace.yaml                         @BrianHuang813
 
 # Database migrations
