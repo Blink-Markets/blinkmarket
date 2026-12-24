@@ -203,7 +203,7 @@ test("tokenPriceMicros is a number or a decimal string", () => {
     parseProtocolDeployment({ ...v2(), tokenPriceMicros });
   const big = price("1000000000000000000");
   assert.ok(big.ok);
-  assert.equal(BigInt(big.manifest.tokenPriceMicros), 10n ** 18n);
+  assert.equal(BigInt(big.manifest.tokenPriceMicros!), 10n ** 18n);
   const small = price(1_000_000);
   assert.ok(small.ok);
   assert.equal(small.manifest.tokenPriceMicros, 1_000_000);

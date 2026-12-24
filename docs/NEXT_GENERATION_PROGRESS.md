@@ -208,3 +208,25 @@ Verification of the update: all 441 contract tests passed (the branch of Task 6 
 **Update to the branch of Task 1, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-test-stake-token`, which has `main` up to #115 through the branch of stage 1. The one textual conflict was in this record. No source or test of this task had to change: the frozen ABIs and the generation tests hold against what `main` added since, among it the manifest's `collateral`, the vault entries of `agentAbi`, the deployer's reads of a reused vault and the newer `RewardNotified` of the current jurors contract.
 
 Verification of the update: `check-changed` against the branch of Task 1 passed (1,131 tests), all 103 Anvil tests passed, and `pnpm build:services` and `pnpm test:service-build` (4 passed) passed. The PostgreSQL-backed commands, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.
+
+### Task 3. The manifest's two shapes
+
+**Status.** Implemented, in pull request #148.
+
+**Scope.** `blink.deployment/2` accepts the house shape and the vault shape, plus the mixed shape of stage 1's deployer until Task 5 removes it. Every reader handles a vault manifest. The hosted API, worker and indexer, and agents' clients, must run this code before anyone registers a vault manifest.
+
+**Verification.** `pnpm test` 2,460 passed; `pnpm test:contracts` 431; `pnpm test:anvil` 93; `check-changed`, builds, the pages check and the autonomous drill on PGlite passed. Not complete locally: `pnpm test:postgres` (the database container stopped responding; only the new suite ran), `drill:restore:test`, `alpha:local`, and most of `test:browsers` (missing system libraries). CI runs them.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Lows:
+- For Task 5: an already onboarded agent that restarts short of shares and asset on a vault stops with `NO_FAUCET`, even if it needs nothing.
+- For Task 5: the guard in `stakeAllTokens` is unreachable; `collateralOf` type-accepts an anchor-only deployment without `collateral`; no test pins that the house shape refuses `collateral`.
+- For Task 6: `tests/anvil/vault-shares.test.ts` can be off by one unit, because `owed` is read before the block that redeems.
+- For Task 6: `ResolutionDispute.t.sol` reads `block.timestamp` where the suites use `clock.now_()`.
+
+**Update to the branch of Task 2, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-freeze-house-abis` at `4fcbba2`, which has `main` up to #115. Besides this record, two files had textual conflicts:
+- The comment on `ensureShares` keeps the retry and `SHARES_SHORT` from the base and adds the `NO_FAUCET` sentence of this task.
+- The fake agent of the shares test now keeps its own registry state. It starts from the `registered` and `held` of a test's setup, so the two vault-manifest tests prove what they did.
+
+One test also had to change: the tracked-store stub in the shape tests answers `tracked`, which the store gained on `main`. No source had to change. The Low about `vault-shares.test.ts` is fixed by `f6facb8`, which came in with this update: the redemption test states the assets at the redeeming block. The other Lows still apply. `docs/DEVELOPMENT.md` now also says that the deployer reads a previous registry with the current ABI (a Nit of the review of #133).
+
+Verification of the update: `check-changed` against the branch of Task 2 passed (96 test files, with the contract compile, type checks, lint and boundaries), all 103 Anvil tests passed, and `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check passed. `pnpm test:postgres` (51 passed), `pnpm drill:restore:test`, `pnpm alpha:local` and the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped) passed. No contract differs from the base, so the Foundry suites were not run for this update. Firefox, WebKit and the autonomous drill test were not run locally; CI runs the first two, and the drill nightly.

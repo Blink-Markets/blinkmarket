@@ -645,7 +645,7 @@ for (const [label, room, expected] of [
     startNonce(chain);
     const agent = await creatorWithRoom(chain, quietCreate(), undefined, room);
     Object.assign(agent.ctx.deployment as object, {
-      collateral: { vault: "0x" + "5a".repeat(20), asset: agent.ctx.deployment.shared.busd, decimals: 18, rateWad: "0" },
+      collateral: { vault: "0x" + "5a".repeat(20), asset: (agent.ctx.deployment.shared as { busd: string }).busd, decimals: 18, rateWad: "0" },
     });
     // The creator wants 3 pairs: only the room can hold it below that.
     Object.assign(agent.ctx as object, { model: { questions: async () => [{ ...DRAFT, maxPairs: 3 }] } });

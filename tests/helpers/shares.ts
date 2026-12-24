@@ -1,5 +1,5 @@
 import { erc20Abi, parseAbi, type Abi, type Address } from "viem";
-import { collateralOf, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
+import { collateralOf, type HouseDeployment, type MixedDeployment } from "../../packages/schemas/src/index.ts";
 import { protocolAbi } from "../../packages/adapters/src/protocol-abi.ts";
 
 /** What one faucet claim pays in bUSD (BlinkFaucet.CLAIM_BUSD). */
@@ -14,7 +14,7 @@ export type Call = [address: string, abi: Abi, functionName: string, args: reado
  * little less than 1,000: a test reads the balance and does not assume the figure. A deployment without a vault
  * counts in the bUSD itself, so the claim is all there is.
  */
-export function claimAsSharesCalls(deployment: Pick<ProtocolDeployment, "shared" | "collateral">, holder: Address): Call[] {
+export function claimAsSharesCalls(deployment: Pick<HouseDeployment | MixedDeployment, "shared" | "collateral">, holder: Address): Call[] {
   const claim: Call = [deployment.shared.faucet, protocolAbi.faucet as unknown as Abi, "claim", []];
   const { address, asset } = collateralOf(deployment);
   if (asset === undefined) return [claim];

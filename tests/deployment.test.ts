@@ -19,6 +19,7 @@ import {
 } from "../packages/adapters/src/protocol-deployer.js";
 import {
   parseProtocolDeployment,
+  type HouseDeployment,
   presets,
 } from "../packages/schemas/src/index.js";
 
@@ -343,7 +344,7 @@ test("shared contracts without a vault are refused before anything is listed", (
     () =>
       planProtocolDeployment({
         ...planInput,
-        shared: frozen.manifest.shared,
+        shared: (frozen.manifest as HouseDeployment).shared,
         previousRegistry: frozen.manifest.generation.registry as `0x${string}`,
       }),
     /SHARED_WITHOUT_VAULT/,

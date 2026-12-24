@@ -38,6 +38,7 @@ import {
   collateralOf,
   presets,
   ProtocolDeployment,
+  type MixedDeployment,
 } from "../../packages/schemas/src/index.js";
 import { startAnvil, type Anvil } from "../helpers/anvil.js";
 import { createTestDatabase } from "../helpers/database.js";
@@ -231,7 +232,7 @@ test("nonce drift after the shared contracts aborts before the first generation 
   }
 });
 
-let generation1: ProtocolDeployment;
+let generation1: MixedDeployment;
 let generation1Plan: DeploymentPlan;
 
 test("deploys shared contracts and generation 1 with alpha params", async () => {
@@ -315,11 +316,11 @@ test("verification rejects replay bounds after deployment or above the head", as
 test("verification reports every kind of mismatch", async () => {
   const flip = (hash: string) =>
     (hash.slice(0, -1) + (hash.endsWith("0") ? "1" : "0")) as `0x${string}`;
-  const sameShape = (change: (m: ProtocolDeployment) => ProtocolDeployment) =>
+  const sameShape = (change: (m: MixedDeployment) => MixedDeployment) =>
     verifyProtocolDeployment(client, change(structuredClone(generation1)));
   const cases: [
     string,
-    (m: ProtocolDeployment) => ProtocolDeployment,
+    (m: MixedDeployment) => MixedDeployment,
     string,
   ][] = [
     [
@@ -498,7 +499,7 @@ test("verification rejects one patched immutable occurrence even when the manife
   }
 });
 
-let generation2: ProtocolDeployment;
+let generation2: MixedDeployment;
 
 test("deploys generation 2 reusing shared contracts", async () => {
   const before = await nonceOf(deployerAddress);
@@ -669,7 +670,7 @@ const sendAs = async (
  * role; three jurors stake enough platform tokens for the security bound; the creator registers a template and creates
  * the market. Returns the market's state right after creation and again once the keeper has opened it.
  */
-async function createMarketOn(d: ProtocolDeployment) {
+async function createMarketOn(d: MixedDeployment) {
   const { generation, shared } = d;
   const registry = generation.registry as Address;
   const markets = generation.markets as Address;
@@ -824,7 +825,7 @@ test("generation 2 on the reused vault opens a market, and a reused price source
       ...generation1,
       shared,
       generation: { ...generation1.generation, ...honest.generation, index: 1, previousRegistry: null },
-    } as ProtocolDeployment;
+    } as MixedDeployment;
     await assert.rejects(createMarketOn(built), /SecurityBoundExceeded/);
   } finally {
     await anvil.revert(afterRefusal);

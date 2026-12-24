@@ -18,6 +18,7 @@ import {
 import {
   parseProtocolDeployment,
   presets,
+  type HouseDeployment,
   type ProtocolDeployment,
 } from "../packages/schemas/src/index.ts";
 import { foldProtocolEvents } from "../packages/domain/src/protocol-reducer.ts";
@@ -62,12 +63,12 @@ const v2Manifests = (): [string, ProtocolDeployment][] =>
 const p2Alpha1 = () => {
   const found = v2Manifests().find(([f]) => f === "p2-alpha-1.manifest.json");
   assert.ok(found, "p2-alpha-1 manifest parses as v2");
-  return found[1];
+  return found[1] as HouseDeployment;
 };
-const withHashes = (
-  base: ProtocolDeployment,
+const withHashes = <T extends ProtocolDeployment>(
+  base: T,
   hashes: Record<string, string>,
-): ProtocolDeployment => ({
+): T => ({
   ...base,
   contracts: Object.fromEntries(
     Object.entries(base.contracts).map(([name, record]) => [
@@ -333,7 +334,7 @@ test("without the current house ABIs the receipt reader names p2-alpha-1 faucet 
 
 // A chain of p2-alpha-1 house contracts: the answers are encoded with the frozen ABIs and decoded
 // with whichever ABI the verifier passes, so a missing or wrong ABI fails the read.
-function houseChain(manifest: ProtocolDeployment, overrides: Record<string, unknown> = {}) {
+function houseChain(manifest: HouseDeployment, overrides: Record<string, unknown> = {}) {
   const { shared, governor } = manifest;
   const abiAt = new Map<string, Abi>(
     [
@@ -370,7 +371,7 @@ function houseChain(manifest: ProtocolDeployment, overrides: Record<string, unkn
     },
   } as unknown as PublicClient;
 }
-const houseChecks = async (client: PublicClient, manifest: ProtocolDeployment) =>
+const houseChecks = async (client: PublicClient, manifest: HouseDeployment) =>
   (await withoutCurrentHouseEntries(() => verifyProtocolDeployment(client, manifest))).checks.filter(
     (c) => ["faucet", "governor", "priceSource"].includes(c.name),
   );
