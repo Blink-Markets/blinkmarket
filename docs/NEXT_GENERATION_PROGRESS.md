@@ -233,7 +233,7 @@ Verification of the update: `check-changed` against the branch of Task 2 passed 
 
 ### Task 4. Jurors stake shares
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Implemented, in pull request #149.
 
 **Scope.** `BlinkJurors` holds one token, the collateral: stakes, withdrawals, slashes and rewards all move it, and `notifyReward` requires the balance to cover all four sums. The attack cost is counted in shares, so the security bound needs no price. The deployer refuses a previous registry whose `addresses()` answer is not 7 words. A juror agent on a vault stakes `BLINK_JUROR_STAKE`.
 
@@ -245,3 +245,17 @@ Verification of the update: `check-changed` against the branch of Task 2 passed 
 - `session.ts` has no extra gas for `stake`: a top-up right after a reward notification can run out of gas until a restart.
 - A juror that cannot fund a top-up, or is fully staked and restarts on a vault, stops with `NO_FAUCET` before its loop starts, so a reveal can be missed. It must log and continue when it already has stake.
 - Stale text: a comment in `BlinkRegistry.sol` still says the juror stake is the token; the deployer's comment before the shape check names `p2-alpha-1` twice.
+
+**Update to the branch of Task 3, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-manifest-shapes` with its own update, which brings `main` up to #115. Besides this record, the textual conflicts were:
+- `BlinkJurors` takes no price source here, and emits `RewardNotified` with the rate and end of the stream, as on `main`.
+- The unit harness drops the price override with the price source.
+- The deployer keeps the rate check of a reused vault from `main`.
+- The agents' README, the CDP check and the fake agent of the shares test keep both sides.
+
+Two tests from `main` took the platform token or a price source for granted and merged without a conflict:
+- The differential test now stakes vault shares. Stakes, rewards and slashes are collateral, so its ledger moves them and the balance comparison covers the slashes sent to the treasury, which it compared on their own before. The seed, the 100 scenarios, the 4,548 actions and the coverage counts are those of the branch of Task 3.
+- In `VaultCollateral.t.sol`, the bound test of the configured cap counts the attack cost in shares (4,000 to attack 40,000 staked). The test of a price source that counts in 6 decimals is removed: no generation contract takes a price source.
+
+The three Lows of the review still apply.
+
+Verification of the update: 447 Foundry tests and both invariant seeds passed; all 104 Anvil tests; the autonomous drill on PGlite; `pnpm q13:invariants` (10,000 scenarios, seed 1); `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check; `pnpm test:postgres` (51 passed), `pnpm drill:restore:test` and `pnpm alpha:local`; the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped); and `check-changed` against the branch of Task 3. Firefox, WebKit and `tests/cdp` were not run locally; CI runs the browsers, and `tests/cdp` needs credentials.
