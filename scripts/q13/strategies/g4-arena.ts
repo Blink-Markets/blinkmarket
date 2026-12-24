@@ -314,8 +314,8 @@ export function resolutionFor(ruleSet: RuleSet, over: Partial<ResolutionParams> 
 }
 
 /**
- * The current values of the rules that generation p2-alpha-1 had differently. The keeper reward is 0.10 bUSD: the preset counts
- * bUSD's 6 decimals, and this ledger counts 18.
+ * The current values of the rules that generation p2-alpha-1 had differently. The keeper reward is 0.10: `TODAYS_RESOLUTION`
+ * counts it in 6 decimals, and this ledger counts 18.
  */
 const NEXT_RULES: Partial<ResolutionParams> = {
   ...(Object.fromEntries(Object.keys(P2_ALPHA_1_TIMEOUT_RULES).map((key) => [key, TODAYS_RESOLUTION[key as keyof ResolutionParams]])) as Partial<ResolutionParams>),

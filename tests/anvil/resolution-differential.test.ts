@@ -67,6 +67,7 @@ import {
 import { collateralOf, creditUnitOf, presets, type ProtocolParams } from "../../packages/schemas/src/index.ts";
 import { Prng, scenarioSeed } from "../../scripts/q13/prng.ts";
 import { deployAlphaProtocol, startAnvil, type Anvil } from "../helpers/anvil.ts";
+import { claimAsSharesCalls } from "../helpers/shares.ts";
 
 const RUN_SEED = BigInt(process.env.DIFFERENTIAL_SEED ?? "20261223");
 const SCENARIOS = 100;
@@ -85,7 +86,8 @@ const EVIDENCE = keccak256(toBytes("evidence"));
 
 // ---------------------------------------------------------------------------------------------------------------- actors
 
-// Account 0 deploys and account 8 is the deployment's treasury (tests/helpers/anvil.ts): neither acts.
+// The deployer is an account past these (`anvil.deployer`) and account 8 is the deployment's treasury
+// (tests/helpers/anvil.ts): neither acts.
 const INDEX = { creator: 1, proposer: 2, challenger: 3, appellantA: 4, appellantB: 5, keeper: 6, maker: 7, J0: 9, J1: 10, J2: 11, J3: 12, J4: 13, J5: 14, J6: 15 } as const;
 type Actor = keyof typeof INDEX;
 const ACTORS = Object.keys(INDEX) as Actor[];
@@ -243,7 +245,8 @@ async function deploy(anvil: Anvil): Promise<Chain> {
   const max = 2n ** 256n - 1n;
   for (const name of ACTORS) {
     const from = who[name];
-    await must(c, from, at.faucet, abis.faucet, "claim");
+    // Claim the faucet's bUSD and put all of it in the vault: a little under 1,000 shares each.
+    for (const [address, abi, functionName, args] of claimAsSharesCalls(deployment, from)) await must(c, from, address as Address, abi, functionName, args);
     for (const spender of [at.registry, at.markets, at.resolution]) await must(c, from, at.collateral, abis.busd, "approve", [spender, max]);
     await must(c, from, at.token, abis.token, "approve", [at.jurors, max]);
     await must(c, from, at.registry, abis.registry, "register");
@@ -1564,7 +1567,8 @@ async function aroundTheHardDeadline(s: Scenario, variant: number): Promise<void
 // ---------------------------------------------------------------------------------------------------------------- tests
 
 test("TODAYS_RESOLUTION is the Base Sepolia preset, class 0", () => {
-  assert.deepEqual(modelParams(presets.baseSepolia, 0), TODAYS_RESOLUTION);
+  // The model states the keeper reward, its one amount, for a 6-decimal unit; the preset counts 18-decimal vault shares.
+  assert.deepEqual(modelParams(presets.baseSepolia, 0), { ...TODAYS_RESOLUTION, keeperReward: TODAYS_RESOLUTION.keeperReward * 10n ** 12n });
 });
 
 test("the resolution model agrees with BlinkResolution after every action of generated sequences", async (t) => {

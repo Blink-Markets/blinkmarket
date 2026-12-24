@@ -166,7 +166,7 @@ async function main() {
     }, 500);
     const api = apiClient = createBlinkClient(platform.apiUrl);
     const deployment = (await api.getDeployment()).deployment;
-    // What the deployment counts in: the collateral's address (the vault's shares, or bUSD on p2-alpha-1) and unit.
+    // What the local deployment counts in: the vault's shares, their address and unit.
     const collateral = collateralOf(deployment);
     const deadlines = {} as Record<typeof scenarios[number], number>;
     const deadlineFor = (scenario: typeof scenarios[number]) => deadlines[scenario] ?? Date.now() + config.timeout * 1000;

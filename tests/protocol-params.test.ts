@@ -316,13 +316,13 @@ test("the fee floor and the maker share are in both presets and optional for p2-
 });
 
 const AMOUNTS = ["registrationFee", "minRoleStake", "creditUnit", "keeperReward", "minTakerFee"] as const;
-// The preset's five amounts, moved from the 6 decimals they are written in to `decimals`.
+// The preset's five amounts, moved from the 18 decimals they are written in to `decimals`.
 const presetAt = (decimals: number) => ({
   ...presets.baseSepolia,
   ...Object.fromEntries(
     AMOUNTS.map((name) => [
       name,
-      ((BigInt(presets.baseSepolia[name]!) * 10n ** BigInt(decimals)) / 10n ** 6n).toString(),
+      ((BigInt(presets.baseSepolia[name]!) * 10n ** BigInt(decimals)) / 10n ** 18n).toString(),
     ]),
   ),
 });
@@ -361,10 +361,12 @@ test("a plan refuses params written for another collateral", async () => {
   const { planProtocolDeployment } = await import("../packages/adapters/src/protocol-deployer.ts");
   const deployer = `0x${"11".repeat(20)}` as const;
   const treasury = `0x${"22".repeat(20)}` as const;
+  // A generation counts in the vault's shares, of 18 decimals: amounts written for the 6 decimals of bUSD are refused.
   assert.throws(
-    () => planProtocolDeployment({ deployer, nonce: 0, params: presetAt(18), treasury }),
+    () => planProtocolDeployment({ deployer, nonce: 0, params: presetAt(6), treasury }),
     /PARAMS_UNIT_MISMATCH: registrationFee /,
   );
+  assert.doesNotThrow(() => planProtocolDeployment({ deployer, nonce: 0, params: presetAt(18), treasury }));
   // The price source of a new deployment counts in the same unit: one collateral unit per whole token.
-  assert.equal(BigInt(TEST_TOKEN_PRICE_MICROS), 10n ** 6n);
+  assert.equal(BigInt(TEST_TOKEN_PRICE_MICROS), 10n ** 18n);
 });

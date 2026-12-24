@@ -37,8 +37,6 @@ import { protocolAbi } from "./protocol-abi.js";
 // and every contract constructor refuses any chain id but 84532.
 export const DEPLOY_CHAIN_IDS = [31337, 84532] as const;
 export const DEPLOY_ESTIMATE_RETRY = { attempts: 30, delayMs: 1000 } as const;
-// The collateral of a planned generation is the 6-decimal bUSD.
-const COLLATERAL_UNIT = 10n ** 6n;
 const MAX_GENERATION_DEPTH = 64;
 const GAS_MARGIN_NUMERATOR = 12n;
 const GAS_MARGIN_DENOMINATOR = 10n;
@@ -67,6 +65,8 @@ export const VAULT_PARAMS = {
   reserveAssets: 100_000_000n,
 } as const;
 export const VAULT_DECIMALS = 18;
+// The collateral of a planned generation is the vault's shares, new or reused: the unit its params count in.
+const COLLATERAL_UNIT = 10n ** BigInt(VAULT_DECIMALS);
 /** The vault's shares have this many decimals more than its asset (MockYieldVault._decimalsOffset). */
 export const VAULT_DECIMALS_OFFSET = 12;
 export const GENERATION_SLOT_CONTRACTS = {

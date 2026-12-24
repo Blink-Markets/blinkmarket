@@ -134,8 +134,8 @@ export interface ResolutionParams {
   readonly invalidOutcome: boolean;
   /**
    * `keeperReward`: the fixed amount the creator escrowed at creation, paid to the caller of the call that finalizes the
-   * market (`finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`). The default is the testnet presets' 100,000
-   * (0.10 bUSD in bUSD micros; a ledger in another unit scales it); generation p2-alpha-1 paid none. It is paid from
+   * market (`finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`). The default is 100,000, the testnet presets'
+   * 0.10 counted in 6 decimals (a ledger in another unit scales it); generation p2-alpha-1 paid none. It is paid from
    * `accounts.keeperEscrowAccount`, which the engine does not fund: creation is outside this model. Zero pays nothing.
    */
   readonly keeperReward: bigint;

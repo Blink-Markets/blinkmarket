@@ -443,18 +443,12 @@ test("verification reports every kind of mismatch", async () => {
 test("verification names a vault whose shares do not have 18 decimals", async () => {
   const snapshot = await anvil.snapshot();
   try {
-    const { MockYieldVault: artifact } = await loadProtocolArtifacts();
-    const trader = anvil.wallet(anvil.accounts.trader);
-    const send = async (hash: Promise<`0x${string}`>) =>
-      assert.equal((await client.waitForTransactionReceipt({ hash: await hash })).status, "success");
-    // The platform token has 18 decimals, so a vault over it has 30.
-    await send(trader.writeContract({ address: generation1.shared.faucet as Address, abi: protocolAbi.faucet as Abi, functionName: "claim" }));
-    const vault = getContractAddress({ from: anvil.accounts.trader.address, nonce: BigInt(await nonceOf(anvil.accounts.trader.address)) + 1n });
-    await send(trader.writeContract({ address: generation1.shared.token as Address, abi: erc20Abi, functionName: "approve", args: [vault, 2n] }));
-    await send(trader.deployContract({ abi: artifact.abi, bytecode: artifact.bytecode, args: [generation1.shared.token, 0n, 1n, 1n] }));
+    // The vault's constructor refuses an asset without 6 decimals, so such a vault is made from the deployed one:
+    // its shares count 12 decimals more than the asset's, 30 when it takes the asset to have 18.
+    const vault = await copyWithImmutable(generation1.collateral!.vault as Address, "ERC4626._underlyingDecimals", 18n);
     const report = await verifyProtocolDeployment(client, {
       ...generation1,
-      collateral: { ...generation1.collateral!, vault, asset: generation1.shared.token },
+      collateral: { ...generation1.collateral!, vault },
     });
     assert.ok(failedChecks(report).includes("collateral"), failedChecks(report).join(","));
     assert.match(report.checks.find((c) => c.name === "collateral")!.detail!, /decimals\(\) is 30/);
