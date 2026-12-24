@@ -2,17 +2,19 @@
 
 > Historical (v0.1): this indexer folded the `BlinkMarket` v0.1 events. P2 Task 5 replaced it with the multi-contract protocol index (registry, jurors, markets, resolution, faucet, anchor and governor), and Tasks 5 and 7 added the read models. The lease, fencing, reorg and rebuild ideas carried over; the 3-block and 10-second RFQ gate became the 30-second timestamp-lag gate. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 This slice adds the per-deployment indexer that scans the BlinkMarket contract's logs into `chain.events`, folds them into the rebuildable projections of migration 0007, survives reorgs and duplicate delivery, cross-checks the projections against contract reads, and publishes the freshness the RFQ gate needs (spec 14.2, design 04 "Indexer"). It is a second, independently enabled loop in `apps/indexer`; the opt-in creation receipt poller is unchanged. Nothing here signs, sends or reads private keys, and no migration was added (0007 and the existing grants were enough).
 
 ## What it does
 
 | Piece | Where | Behavior |
 | --- | --- | --- |
-| Reducer | `packages/domain/src/chain-reducer.ts` | Pure bigint fold of the 12 event types. It asserts the fill arithmetic (`takerCost + makerCost = q * 1e6`, `takerCost = q * priceBps * 100`), maker balance, one-step epochs, outcome state transitions, redeem payouts (YES `yes*1e6`, NO `no*1e6`, INVALID `(yes+no)*500000`) and, after every event, `escrow = totalPairs * 1e6` for a market that is not FINAL. A rejected event throws `ChainProjectionError("INCONSISTENT_EVENT")` and leaves the projection untouched. `foldEvents` sorts by `(blockNumber, txIndex, logIndex)`. |
+| Reducer | [packages/domain/src/chain-reducer.ts] | Pure bigint fold of the 12 event types. It asserts the fill arithmetic (`takerCost + makerCost = q * 1e6`, `takerCost = q * priceBps * 100`), maker balance, one-step epochs, outcome state transitions, redeem payouts (YES `yes*1e6`, NO `no*1e6`, INVALID `(yes+no)*500000`) and, after every event, `escrow = totalPairs * 1e6` for a market that is not FINAL. A rejected event throws `ChainProjectionError("INCONSISTENT_EVENT")` and leaves the projection untouched. `foldEvents` sorts by `(blockNumber, txIndex, logIndex)`. |
 | Ports | `packages/ports/src/chain-index.ts` | `ChainLogReader`, `ChainIndexStore`, `IndexCursor`, commit shapes. It re-exports the domain projection types because `adapters` may import only `schemas` and `ports`. |
 | Indexer | `packages/application/src/chain-indexer.ts` | `createChainIndexer(...).syncOnce()`, `startChainIndexer(...)` (poll loop with `stop()` and `health()`), `chainIndexHealth`, `rebuildChainProjection`. |
-| Store | `packages/adapters/src/chain-index-store.ts` | PostgreSQL implementation: fenced lease, atomic range and reorg commits, projection load/replace, `loadChainDeployment`. |
-| Reader | `packages/adapters/src/chain-log-reader.ts` | viem implementation. Logs are decoded with `blinkMarketAbi` into decimal strings and lowercase hex; a removed, pending, foreign-address or undecodable log is an error. Contract reads use EIP-1898 (`blockHash` with `requireCanonical`). The `finalized` tag reads as `null` only when the provider answers "method or params not supported"; any other failure propagates. |
+| Store | [packages/adapters/src/chain-index-store.ts] | PostgreSQL implementation: fenced lease, atomic range and reorg commits, projection load/replace, `loadChainDeployment`. |
+| Reader | [packages/adapters/src/chain-log-reader.ts] | viem implementation. Logs are decoded with `blinkMarketAbi` into decimal strings and lowercase hex; a removed, pending, foreign-address or undecodable log is an error. Contract reads use EIP-1898 (`blockHash` with `requireCanonical`). The `finalized` tag reads as `null` only when the provider answers "method or params not supported"; any other failure propagates. |
 | Process | `apps/indexer/src/main.ts`, `config.ts`, `chain-health.ts` | `CHAIN_INDEXER_ENABLED=true` starts the loop next to the creation poller. |
 | Tool | `scripts/rebuild-chain-index.ts`, `pnpm chain:rebuild` | Recomputes projections from canonical events; `--verify` only compares. Also bundled to `dist/tools/rebuild-chain-index.mjs`. |
 
@@ -59,7 +61,7 @@ Run on 2026-10-14 against a local PostgreSQL.
 - `TEST_POSTGRES_ADMIN_URL=… pnpm test:postgres`: exit 0, 2 tests. The new test races two indexer pools for one lease for six rounds, checks that only one advances per lease, that a stale holder is rejected by token and by version on every mutating store call, that the outbox has no duplicate versions, and that the rebuild tool repairs a damaged projection. Pool connection errors and teardown failures fail the test (the database is dropped with a plain `DROP DATABASE`, retried only while the closing backends of the ended pools exit). It passed 12 of 12 sequential runs and 30 of 30 runs when five copies ran concurrently against the same server.
 - Mutation checks (temporary, reverted): removing log de-duplication, the lease token fence, tombstoning, the lagging-head guard, the mid-read re-check, the finalized-conflict check, the fill arithmetic assertion or the opposite-side update each makes at least one new test fail.
 - Review fix round 1: each regression test (pinned range end with the A/B interleaving and the flip-and-back variant, empty-range cross-check, omitted logs, idle poll versus the mismatch gate, touched-but-unchanged markets, missing maker row in `--verify`, atomic outcome handlers) fails against the first implementation and passes now.
-- New tests: `tests/chain-reducer.test.ts`, `tests/chain-indexer.test.ts` (fake chain plus PGlite store as `blink_indexer`), `tests/chain-log-reader.test.ts`, `tests/anvil/chain-indexer.test.ts`, `tests/postgres/chain-indexer.test.ts`, and chain additions to `tests/indexer-config.test.ts`.
+- New tests: [tests/chain-reducer.test.ts], `tests/chain-indexer.test.ts` (fake chain plus PGlite store as `blink_indexer`), [tests/chain-log-reader.test.ts], [tests/anvil/chain-indexer.test.ts], `tests/postgres/chain-indexer.test.ts`, and chain additions to `tests/indexer-config.test.ts`.
 
 ## Remaining limits
 
@@ -69,3 +71,10 @@ Run on 2026-10-14 against a local PostgreSQL.
 - **Idle outbox:** `chain.synced` is written when the cursor advances, not on every idle poll; the cursor's `synced_at` is the freshness signal.
 - **Scale:** a refold or reorg loads every canonical event of the deployment and rewrites the projection tables; that is fine for v0.1 volumes. `as_of_block_hash` on a projection row is the cursor block at which the row was last written, not a per-row event block.
 - **Not covered here:** quote/reservation reconciliation (Task 9), the RFQ gate's own use of the endpoint, and any chain-index read API (Task 6).
+
+[packages/domain/src/chain-reducer.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/packages/domain/src/chain-reducer.ts
+[packages/adapters/src/chain-index-store.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/packages/adapters/src/chain-index-store.ts
+[packages/adapters/src/chain-log-reader.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/packages/adapters/src/chain-log-reader.ts
+[tests/chain-reducer.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/tests/chain-reducer.test.ts
+[tests/chain-log-reader.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/tests/chain-log-reader.test.ts
+[tests/anvil/chain-indexer.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/tests/anvil/chain-indexer.test.ts

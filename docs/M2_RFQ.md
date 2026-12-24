@@ -2,6 +2,8 @@
 
 > Historical (v0.1): ensemble pricing, maker collateral reservations and signer-signed quotes were removed in P2 Task 1. The RFQ is now a multi-maker relay of maker-signed quotes. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
+
 This slice turns on `trading` mode: `POST /v1/rfqs` prices a quote deterministically from the platform ensemble, refuses to quote on stale or gated state, reserves the maker's collateral under a row lock, has the restricted signer sign the EIP-712 quote, and answers idempotently. `GET /v1/quotes/:quoteId` reports a quote's state from canonical chain state. A worker reconciles every reservation against the indexer's cursor, including after a reorg. Nothing here sends a transaction: the taker approves and fills with their own wallet, and the maker key never leaves the signer process.
 
 ## What was added
@@ -9,16 +11,16 @@ This slice turns on `trading` mode: `POST /v1/rfqs` prices a quote deterministic
 | Piece | Where | Behavior |
 | --- | --- | --- |
 | Schema | `0012_trading.sql` | Schema `trading`: `maker_pools`, `quote_gates`, `quotes`, `collateral_reservations`, append-only `reservation_events`; group role `blink_trading_admin`. |
-| Pricing | `packages/domain/src/pricing.ts` | `askPriceBps` (`clamp(snapshotPriceBase + spread, 1, 9999)`), `quoteCosts` (`taker = q*price*100`, `maker = q*1e6 - taker`), `quoteValidity` (`validAfter` is the head block time, 30 seconds or the close, at least 5 seconds). |
-| Ports | `packages/ports/src/trading.ts` | `ChainSnapshotReader` (replaces the old draft `ChainReader` in `index.ts`), `TradingStore`/`TradingTransaction`, `ReservationReader`. |
-| RFQ service | `packages/application/src/rfq.ts` | `createRfqService` (`POST /v1/rfqs`, `GET /v1/quotes/:quoteId`), `createTradingReadiness` (`config()` for `/v1/config`, `canTrade` for market reads), `indexerStatus` (the lag rule). |
-| Reconciliation | `packages/application/src/quote-reconcile.ts` | `createQuoteReconciler(store).reconcileOnce(deploymentId)`, the pure `decideReservation`, and the `quote.reconcile` job handler (payload `{deploymentId}`). |
-| Signer check | `packages/application/src/signer.ts` | `createReservationQuoteCheck(reader)` is the signer's `quoteCheck`: a quote is signed only while its row waits for a signature and a `HELD` reservation of exactly its maker cost backs it (`RESERVATION_MISSING` otherwise). `apps/signer` wires it and refuses to start without migration 0012. |
-| Adapters | `packages/adapters/src/trading-store.ts`, `chain-snapshot-reader.ts`, `trading-admin.ts` | PostgreSQL store and the signer's read-only reservation reader; EIP-1898 contract reads pinned to the head hash with `requireCanonical`; the `trading:admin` implementation. |
-| API wiring | `apps/api/src/trading.ts`, `main.ts` | In `trading` mode the API registers the RFQ service, passes `readiness.canTrade` to the market read service and `readiness.config` to `buildApi`. It refuses an RPC on chain 8453 (`MAINNET_REFUSED`) or any chain but 84532. |
+| Pricing | [packages/domain/src/pricing.ts] | `askPriceBps` (`clamp(snapshotPriceBase + spread, 1, 9999)`), `quoteCosts` (`taker = q*price*100`, `maker = q*1e6 - taker`), `quoteValidity` (`validAfter` is the head block time, 30 seconds or the close, at least 5 seconds). |
+| Ports | [packages/ports/src/trading.ts] | `ChainSnapshotReader` (replaces the old draft `ChainReader` in `index.ts`), `TradingStore`/`TradingTransaction`, `ReservationReader`. |
+| RFQ service | [packages/application/src/rfq.ts] | `createRfqService` (`POST /v1/rfqs`, `GET /v1/quotes/:quoteId`), `createTradingReadiness` (`config()` for `/v1/config`, `canTrade` for market reads), `indexerStatus` (the lag rule). |
+| Reconciliation | [packages/application/src/quote-reconcile.ts] | `createQuoteReconciler(store).reconcileOnce(deploymentId)`, the pure `decideReservation`, and the `quote.reconcile` job handler (payload `{deploymentId}`). |
+| Signer check | [packages/application/src/signer.ts] | `createReservationQuoteCheck(reader)` is the signer's `quoteCheck`: a quote is signed only while its row waits for a signature and a `HELD` reservation of exactly its maker cost backs it (`RESERVATION_MISSING` otherwise). [apps/signer] wires it and refuses to start without migration 0012. |
+| Adapters | [packages/adapters/src/trading-store.ts], [chain-snapshot-reader.ts], [trading-admin.ts] | PostgreSQL store and the signer's read-only reservation reader; EIP-1898 contract reads pinned to the head hash with `requireCanonical`; the `trading:admin` implementation. |
+| API wiring | [apps/api/src/trading.ts], `main.ts` | In `trading` mode the API registers the RFQ service, passes `readiness.canTrade` to the market read service and `readiness.config` to `buildApi`. It refuses an RPC on chain 8453 (`MAINNET_REFUSED`) or any chain but 84532. |
 | Worker wiring | `apps/worker/src/handlers.ts`, `main.ts` | `quote.reconcile` is registered; outbox `chain.synced` and `chain.reorged` map to it; a 5 second timer enqueues it for every deployment that still holds reservations or a gated pool. |
 | Outbox | `packages/adapters/src/outbox-dispatcher.ts` | A mapped job spec may set `coalesce: true` to keep its own dedupe key instead of `outbox:<id>:<type>`. |
-| Tool | `scripts/trading-admin.ts`, `pnpm trading:admin` | `close-gate` and `reopen-gate` with `--deployment --market --reason --note`; also bundled to `dist/tools/trading-admin.mjs`. |
+| Tool | [scripts/trading-admin.ts], `pnpm trading:admin` | `close-gate` and `reopen-gate` with `--deployment --market --reason --note`; also bundled to `dist/tools/trading-admin.mjs`. |
 
 ## `POST /v1/rfqs`
 
@@ -31,7 +33,7 @@ This slice turns on `trading` mode: `POST /v1/rfqs` prices a quote deterministic
 7. Signing happens after Transaction A has committed, with no connection held. `SIGNED`: Transaction B locks the quote, builds the envelope (`SignedQuoteResponse`: digest as `quoteId`, `message` with decimal strings and side `"0"`/`"1"`, `calldata` from the shared encoder, `chainCursor` of the head the quote was priced at), marks it `SIGNED` and finishes the key with 200. `REJECTED`: the quote is `SIGN_REJECTED`, the reservation `RELEASED`, and the key ends with 409 `NO_QUOTE` (`reason: SIGNER_REJECTED`, `signerCode`). `UNKNOWN` (timeout, lost answer, or a SIGNED answer without a matching signature): the quote becomes `SIGN_UNKNOWN`, the reservation stays `HELD`, the key stays in progress and the response is 503 `SERVICE_NOT_READY` (`Retry-After: 1`).
 8. **Resume.** The same key with a quote in `SIGN_UNKNOWN` asks the signer about the same sign request (the signer is idempotent) and continues as above; no quote, nonce or reservation is ever created twice. A `SIGN_REQUESTED` quote whose database `updated_at` is older than the signer call timeout (5 seconds) follows the same resume path, recovering a crash before the signer call or a failed Transaction B. A newer `SIGN_REQUESTED` quote is 409 `REQUEST_IN_PROGRESS`. On BUSY, the committed payload hash is checked before either resuming or finishing the key; a different payload is always 409 `IDEMPOTENCY_CONFLICT`. A quote that expired on block time while its signing was unknown ends the key with 409 `NO_QUOTE` (`QUOTE_EXPIRED`).
 
-**Lock order.** RFQ admission: idempotency claim, then the pool row, then inserts. Reconciliation: pool row, then reservation rows, then the quote row. A signer rejection takes the reservation before the quote, and a successful signing touches only the quote row, so none of them can wait on another in a cycle (`tests/postgres/rfq.test.ts` races them on real connections). Transaction A reads the chain before it takes the pool lock, and the signer is called after Transaction A has committed, so the pool lock is never held across an RPC or signing call.
+**Lock order.** RFQ admission: idempotency claim, then the pool row, then inserts. Reconciliation: pool row, then reservation rows, then the quote row. A signer rejection takes the reservation before the quote, and a successful signing touches only the quote row, so none of them can wait on another in a cycle ([tests/postgres/rfq.test.ts] races them on real connections). Transaction A reads the chain before it takes the pool lock, and the signer is called after Transaction A has committed, so the pool lock is never held across an RPC or signing call.
 
 ## `GET /v1/quotes/:quoteId`
 
@@ -64,9 +66,9 @@ Triggers: outbox `chain.synced` and `chain.reorged`, coalesced to one job per de
 - `available` also subtracts `ACCOUNTED` reservations above the head the balance was read at (see above).
 - Only 409/404 rejections are stored as terminal answers; 503s are retryable and not stored.
 - Reorg detection is by the canonical flag of the block hash each settled reservation recorded, not by an `ancestorNumber` carried in the job: `reconcileOnce(deploymentId)` has only the deployment, and the check also repairs a lost `chain.reorged` event.
-- The reservation check sits in `signer.ts` as `createReservationQuoteCheck`; `createRfqService` takes one extra dependency, `encodeCall` (application code cannot import the adapter ABI), the same way `createSignerService` does.
+- The reservation check sits in [signer.ts] as `createReservationQuoteCheck`; `createRfqService` takes one extra dependency, `encodeCall` (application code cannot import the adapter ABI), the same way `createSignerService` does.
 - The 5 second backstop is a dedicated timer in `apps/worker/src/main.ts`, because the worker's existing schedule tick is 30 seconds. Event coalescing needed `OutboxJobSpec.coalesce` because `dispatchOutbox` always replaced a mapped job's dedupe key.
-- `trading-admin.ts` is an adapter file like `forecast-admin.ts`; `market-read-store.ts` now exports `indexerStaleSql`, the one definition of the 10 second age rule, and `apps/web/content/docs/architecture.md` names `ChainSnapshotReader` where the public ports table listed the removed draft `ChainReader`.
+- [trading-admin.ts] is an adapter file like [forecast-admin.ts]; `market-read-store.ts` now exports `indexerStaleSql`, the one definition of the 10 second age rule, and `apps/web/content/docs/architecture.md` names `ChainSnapshotReader` where the public ports table listed the removed draft `ChainReader`.
 
 ## Follow-up fix round 1
 
@@ -83,9 +85,9 @@ Run on 2026-10-15 against local PostgreSQL 17 and a local Anvil with chain ID 84
 - `pnpm check`: exit 0, 484 Node tests, package boundaries pass.
 - `pnpm build`: exit 0.
 - `pnpm build:services && pnpm test:service-build`: exit 0, 5 bundle tests; `dist/tools/trading-admin.mjs` is built.
-- `pnpm test:anvil`: exit 0, 40 tests (3 new in `tests/anvil/rfq.test.ts`): a funded maker, an ensemble from two platform forecasters in a closed window, the RFQ over the real API (composed by `tradingServices`) and signer (key from a mode 0600 file, over HTTP), the taker verifies the signature and the contract's own `hashQuote`, approves exactly the cost and fills with the returned calldata, the indexer syncs, reconciliation accounts the fill and `GET /v1/quotes/:id` says `CONSUMED` with matching positions; block-time expiry and an epoch bump release; an `evm_snapshot`/`evm_revert` reorg reopens the accounted reservation, closes the quote gate until reconciled, and the same fill later counts once.
-- `TEST_POSTGRES_ADMIN_URL=... pnpm test:postgres`: exit 0, 28 tests (3 new in `tests/postgres/rfq.test.ts`, run four more times with the same result): six concurrent RFQs from two API instances for collateral that fits three admit exactly three (three rounds) and two takers racing for the last slot get one 200 and one `INSUFFICIENT_MAKER_BALANCE`; four concurrent retries of one key leave one quote, reservation and artifact; reconciliation, quoting and signer rejections release the same reservations concurrently without deadlock (real `blink_api`, `blink_signer` and `blink_worker` logins).
-- New unit tests: `tests/pricing.test.ts` (6), `tests/rfq.test.ts` (24), `tests/quote-reconcile.test.ts` (12, including a real indexer on a scripted fork), `tests/trading-ops.test.ts` (6: admin tool, least privilege, event coalescing, backstop, handler).
+- `pnpm test:anvil`: exit 0, 40 tests (3 new in [tests/anvil/rfq.test.ts]): a funded maker, an ensemble from two platform forecasters in a closed window, the RFQ over the real API (composed by `tradingServices`) and signer (key from a mode 0600 file, over HTTP), the taker verifies the signature and the contract's own `hashQuote`, approves exactly the cost and fills with the returned calldata, the indexer syncs, reconciliation accounts the fill and `GET /v1/quotes/:id` says `CONSUMED` with matching positions; block-time expiry and an epoch bump release; an `evm_snapshot`/`evm_revert` reorg reopens the accounted reservation, closes the quote gate until reconciled, and the same fill later counts once.
+- `TEST_POSTGRES_ADMIN_URL=... pnpm test:postgres`: exit 0, 28 tests (3 new in [tests/postgres/rfq.test.ts], run four more times with the same result): six concurrent RFQs from two API instances for collateral that fits three admit exactly three (three rounds) and two takers racing for the last slot get one 200 and one `INSUFFICIENT_MAKER_BALANCE`; four concurrent retries of one key leave one quote, reservation and artifact; reconciliation, quoting and signer rejections release the same reservations concurrently without deadlock (real `blink_api`, `blink_signer` and `blink_worker` logins).
+- New unit tests: [tests/pricing.test.ts] (6), [tests/rfq.test.ts] (24), [tests/quote-reconcile.test.ts] (12, including a real indexer on a scripted fork), [tests/trading-ops.test.ts] (6: admin tool, least privilege, event coalescing, backstop, handler).
 - Mutation checks (temporary, reverted), each makes at least one test fail: removing the pool `FOR UPDATE`, the ACCOUNTED-above-head term, the reconcile-required gate, the reorg reopen step, the resume path, the storing of terminal rejections, the signer's amount comparison; an off-by-one at the expiry and a local clock deciding expiry.
 
 ## Remaining limits and open items
@@ -99,3 +101,23 @@ Run on 2026-10-15 against local PostgreSQL 17 and a local Anvil with chain ID 84
 - **Snapshot read per request**: the ensemble is read before admission, also for replays, because it needs its own connection.
 - **Worker mapping merge**: `chain.synced`/`chain.reorged` mappings are added next to any existing ones; another task assigning those keys after this block would replace them.
 - **Outside this slice**: maker withdrawal handling (stop quoting, drain outstanding quotes) beyond the `OVERCOMMITTED` gate. The internal trader is now delivered separately in [M3_INTERNAL_TRADER.md](M3_INTERNAL_TRADER.md), including public RFQ integration and its remaining mandate/runtime limits.
+
+[packages/domain/src/pricing.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/domain/src/pricing.ts
+[packages/ports/src/trading.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/ports/src/trading.ts
+[packages/application/src/rfq.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/application/src/rfq.ts
+[packages/application/src/quote-reconcile.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/application/src/quote-reconcile.ts
+[packages/application/src/signer.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/application/src/signer.ts
+[apps/signer]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/apps/signer
+[packages/adapters/src/trading-store.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/adapters/src/trading-store.ts
+[chain-snapshot-reader.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/adapters/src/chain-snapshot-reader.ts
+[trading-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/adapters/src/trading-admin.ts
+[apps/api/src/trading.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/apps/api/src/trading.ts
+[scripts/trading-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/scripts/trading-admin.ts
+[tests/postgres/rfq.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/postgres/rfq.test.ts
+[signer.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/application/src/signer.ts
+[forecast-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/981778f/packages/adapters/src/forecast-admin.ts
+[tests/anvil/rfq.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/anvil/rfq.test.ts
+[tests/pricing.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/pricing.test.ts
+[tests/rfq.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/rfq.test.ts
+[tests/quote-reconcile.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/quote-reconcile.test.ts
+[tests/trading-ops.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/trading-ops.test.ts

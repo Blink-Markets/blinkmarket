@@ -1,6 +1,8 @@
 # M2 restricted signer, nonce manager and transaction dispatcher
 
-> Historical (v0.1): `apps/signer`, the dispatcher and nonce management were removed in P2 Task 1. The platform holds no key and signs nothing. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
+> Historical (v0.1): [apps/signer], the dispatcher and nonce management were removed in P2 Task 1. The platform holds no key and signs nothing. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
+
+A linked file or directory name is one that is no longer at that path. The link opens it, or its directory, at a commit that still had it.
 
 This slice adds the private signer process that alone holds keys, the persisted sign-request protocol it serves, per-sender nonce allocation that never re-nonces an unknown transaction, gas caps, and a dispatcher that broadcasts only persisted artifacts and tracks receipts, replacements and reorgs. Nothing is wired into the API or the worker yet: the quote reservation check (Task 9) and the keeper, faucet and trader callers (Tasks 13 and 14) build on these seams, and the `tx.dispatch` handler is exported but not registered with `apps/worker`.
 
@@ -9,12 +11,12 @@ This slice adds the private signer process that alone holds keys, the persisted 
 | Piece | Where | Behavior |
 | --- | --- | --- |
 | Schema | `0010_signing.sql` | Schema `signing`: `economic_intents`, `sign_requests`, `artifacts` (append-only), `nonce_allocations` (append-only), `signing_plans` (append-only), `sender_guards`, `tx_attempts`, `gas_spend`, with least-privilege grants for `blink_api`, `blink_worker` and `blink_signer`. |
-| Policy | `packages/domain/src/signing-policy.ts` | Pure checks for maker quotes and for keeper, faucet and trader calls, gas arithmetic and caps, the 12.5 percent replacement bump, canonical JSON. |
-| Ports | `packages/ports/src/signing.ts` | `RestrictedSigner`, `SigningIntentWriter`, `SignerStore`, `DispatchStore`, `SignerRpc`, `DispatchRpc`. The draft `SignRequest`, `SignResult` and `RestrictedSigner` in `domain/execution.ts` and `ports/index.ts` are replaced; nothing else imported them. |
-| Signer service | `packages/application/src/signer.ts` | `createSignerService`, `assertSignerStartup`, `transactionRequestHash`, `quoteRequestHash`, `QuoteCheckRejection`. |
-| Dispatcher | `packages/application/src/tx-dispatcher.ts` | `createTxDispatcher` and the `tx.dispatch` handler (`createTxDispatchHandler`, structural job-handler type, `TxDispatchError` with `code` and `retryable`). |
-| Adapters | `packages/adapters/src/signing-store.ts`, `signer-client.ts`, `key-file.ts`, `gas-oracle.ts`, `signing-rpc.ts`, `signing-calldata.ts` | PostgreSQL stores and intent writer, HTTP signer client, key-file reader, Base GasPriceOracle call and loopback check, viem RPC adapters, canonical-ABI calldata encoder. |
-| Process | `apps/signer/src/config.ts`, `server.ts`, `main.ts` | `POST /internal/sign` on `SIGNER_HOST:SIGNER_PORT` (default `127.0.0.1:3004`). Without `SIGNER_ENABLED=true` the process stays the old health-only stub. Every startup failure, including an invalid configuration, prints a code only and exits 1. |
+| Policy | [packages/domain/src/signing-policy.ts] | Pure checks for maker quotes and for keeper, faucet and trader calls, gas arithmetic and caps, the 12.5 percent replacement bump, canonical JSON. |
+| Ports | [packages/ports/src/signing.ts] | `RestrictedSigner`, `SigningIntentWriter`, `SignerStore`, `DispatchStore`, `SignerRpc`, `DispatchRpc`. The draft `SignRequest`, `SignResult` and `RestrictedSigner` in `packages/domain/src/execution.ts` and `packages/ports/src/index.ts` are replaced; nothing else imported them. |
+| Signer service | [packages/application/src/signer.ts] | `createSignerService`, `assertSignerStartup`, `transactionRequestHash`, `quoteRequestHash`, `QuoteCheckRejection`. |
+| Dispatcher | [packages/application/src/tx-dispatcher.ts] | `createTxDispatcher` and the `tx.dispatch` handler (`createTxDispatchHandler`, structural job-handler type, `TxDispatchError` with `code` and `retryable`). |
+| Adapters | [packages/adapters/src/signing-store.ts], [signer-client.ts], [key-file.ts], [gas-oracle.ts], [signing-rpc.ts], [signing-calldata.ts] | PostgreSQL stores and intent writer, HTTP signer client, key-file reader, Base GasPriceOracle call and loopback check, viem RPC adapters, canonical-ABI calldata encoder. |
+| Process | [apps/signer/src/config.ts], `server.ts`, `main.ts` | `POST /internal/sign` on `SIGNER_HOST:SIGNER_PORT` (default `127.0.0.1:3004`). Without `SIGNER_ENABLED=true` the process stays the old health-only stub. Every startup failure, including an invalid configuration, prints a code only and exits 1. |
 | Runtime | `packages/runtime/src/index.ts` | `createService` accepts an optional readiness check; the default is unchanged (always not ready). |
 
 ## Protocol
@@ -46,7 +48,7 @@ Deployment enabled and `manifest.tradingEnabled`; `maker` equals the maker key a
 | `FILL` (trader) | BlinkMarket | `fillQuote(q, sig)` | `q.taker` is the trader key, `q.maker` is the manifest maker |
 | `REDEEM` (trader) | BlinkMarket | `redeem(id)` | `id > 0` |
 
-The intent kind pins the exact function; the signer encodes calldata from `blink-abi.ts`; value is always 0. Rejection codes: `PAYLOAD_INVALID` (extra keys such as `data` or `value`, wrong shapes), `INTENT_MISMATCH`, `SELECTOR_NOT_ALLOWED`, `TARGET_NOT_ALLOWED`, `AMOUNT_NOT_ALLOWED`, `TAKER_NOT_ALLOWED`, `MAKER_NOT_ALLOWED`. Other request-level codes: `DEPLOYMENT_MISMATCH`, `DEPLOYMENT_DISABLED`, `POLICY_VERSION_UNSUPPORTED`, `INTENT_NOT_SIGNABLE`, `VERSION_NOT_ALLOWED`, `PAYLOAD_HASH_MISMATCH`, and the quote codes in `signing-policy.ts` (`QUOTE_INVALID`, `TRADING_DISABLED`, `QUOTE_LIFETIME_INVALID`, `QUOTE_EXPIRED`, `MARKET_NOT_FOUND`, `MARKET_NOT_OPEN`, `QUOTE_AFTER_CLOSE`, `SPEC_HASH_MISMATCH`, `EPOCH_MISMATCH`, `QUANTITY_NOT_ALLOWED`, `PRICE_NOT_ALLOWED`).
+The intent kind pins the exact function; the signer encodes calldata from [blink-abi.ts]; value is always 0. Rejection codes: `PAYLOAD_INVALID` (extra keys such as `data` or `value`, wrong shapes), `INTENT_MISMATCH`, `SELECTOR_NOT_ALLOWED`, `TARGET_NOT_ALLOWED`, `AMOUNT_NOT_ALLOWED`, `TAKER_NOT_ALLOWED`, `MAKER_NOT_ALLOWED`. Other request-level codes: `DEPLOYMENT_MISMATCH`, `DEPLOYMENT_DISABLED`, `POLICY_VERSION_UNSUPPORTED`, `INTENT_NOT_SIGNABLE`, `VERSION_NOT_ALLOWED`, `PAYLOAD_HASH_MISMATCH`, and the quote codes in [signing-policy.ts] (`QUOTE_INVALID`, `TRADING_DISABLED`, `QUOTE_LIFETIME_INVALID`, `QUOTE_EXPIRED`, `MARKET_NOT_FOUND`, `MARKET_NOT_OPEN`, `QUOTE_AFTER_CLOSE`, `SPEC_HASH_MISMATCH`, `EPOCH_MISMATCH`, `QUANTITY_NOT_ALLOWED`, `PRICE_NOT_ALLOWED`).
 
 ### Gas
 
@@ -80,14 +82,14 @@ The handler returns only for `FINALIZED` and `REVERTED`; every other result thro
 
 ## Differences from the brief
 
-- Application code cannot import adapters, so `createSignerService` takes one extra dependency, `encodeCall` (the canonical-ABI encoder, `encodeAllowedCall`), plus optional `now` and `onError`. `viem` is now a dependency of `@blink/application` and `apps/signer` (lockfile updated).
+- Application code cannot import adapters, so `createSignerService` takes one extra dependency, `encodeCall` (the canonical-ABI encoder, `encodeAllowedCall`), plus optional `now` and `onError`. `viem` is now a dependency of `@blink/application` and [apps/signer] (lockfile updated).
 - `signing.artifacts` has an extra nullable `max_cost_wei` (set for transactions) so the dispatcher can release exactly what the signer reserved; `blink_api` cannot read it. `sender_guards` has an `updated_at` column because `SELECT ... FOR UPDATE` needs an UPDATE privilege, which the signer holds on that column only.
 - `blink_worker` may update `gas_spend.reserved_wei` as well as `spent_wei`, because moving a reservation into spent needs both.
 - `signing.signing_plans` is a new append-only table (not in the brief) holding the pre-signing plan; `tx_attempts` gains `receipt_status`, `gas_reserved_wei` and a non-null `gas_spent_wei` for the ledger deltas, and `REVERTED` now means a final revert. `blink_worker` reads plans to find the ledger day.
 - A `BEFORE INSERT` trigger on `sign_requests` requires a request's role to match its intent's role, and limits `blink_api` to first-version maker quotes. `economic_intents` has a (kind, role) CHECK. Superusers are exempt from the `blink_api` triggers, since `pg_has_role` reports a superuser as a member of every role; runtime logins are refused as superusers at startup.
 - `request_hash` for transactions is the keccak256 of the canonical JSON of the payload; the brief did not define it.
 - A transport failure answers `503 UNKNOWN` and persists nothing new; `GAS_ESTIMATE_FAILED` and the other policy codes are persisted rejections. A request with a committed plan keeps the plan on failure (that is the point of the plan).
-- `apps/signer/src/server.ts` and `packages/adapters/src/signing-rpc.ts`, `signing-calldata.ts` are extra files.
+- [apps/signer/src/server.ts] and [packages/adapters/src/signing-rpc.ts], [signing-calldata.ts] are extra files.
 
 ## Verification
 
@@ -98,9 +100,9 @@ Run on 2026-10-14 against a local PostgreSQL 17 and a local Anvil with chain ID 
 - `pnpm build:services && pnpm test:service-build`: exit 0, 4 bundle tests pass (the signer bundle fails closed with `SIGNER_CONFIGURATION_REQUIRED` when enabled without configuration, and prints only a code for an invalid configuration).
 - `pnpm test:anvil`: exit 0, 8 tests (7 new): a faucet MINT is signed over HTTP, dispatched and INCLUDED with +1000 bUSD; a crash after signing, with the real fee market moved by 40 empty blocks and another intent signed meanwhile, re-signs the planned bytes with the same tx hash and nonce; a replacement keeps the nonce and raises both fees and only the included version stays while the other is REPLACED; a reorg gives REORGED, the same bytes are rebroadcast and the ledger holds the new actual cost; the combined replacement-plus-reorg case (the other version wins on the new branch and is charged its exact actual cost, then an orphaned version returns with its own bytes and holds its reservation again); a transaction already in the pool is UNKNOWN and found once mined; the HTTP client maps an unreachable signer to UNKNOWN and a bad token to REJECTED.
 - `TEST_POSTGRES_ADMIN_URL=... pnpm test:postgres`: exit 0, 9 tests (8 new, real PostgreSQL 17), run five times in a row with the same result. They cover twelve concurrent requests from two real signer logins getting distinct consecutive nonces; one artifact from the same request signed by two pools at once; S07 (a restarted dispatcher with an UNKNOWN attempt creates no new nonce, intent or attempt, and settles gas once under racing dispatchers); the runtime guard accepting an ordinary signer login and refusing an administrator with `role=blink_signer`, a login that is also a worker or API login, one with CREATEDB, and a database owner; six rounds of observers with conflicting final views (revert versus success) always ending in one coherent attempt, intent and ledger; a replacement plan left behind by a final outcome released exactly once while the dispatcher's cleanup races signing retries from two signer processes (four rounds, with three unrelated reservations held so a double release would show); the real roles' grants; and the signer process refusing a shifted business clock and reporting readiness from its database, deployment row and RPC. The test roles and databases are dropped afterwards.
-- Unit tests: `tests/signing-policy.test.ts` (12), `tests/signer.test.ts` (21, PGlite and a fake RPC), `tests/tx-dispatcher.test.ts` (21), `tests/signer-config.test.ts` (4), `tests/signer-server.test.ts` (2).
+- Unit tests: [tests/signing-policy.test.ts] (12), [tests/signer.test.ts] (21, PGlite and a fake RPC), [tests/tx-dispatcher.test.ts] (21), [tests/signer-config.test.ts] (4), [tests/signer-server.test.ts] (2).
 - Mutation checks: removing the final-outcome reconciliation, the sender lock, the observation version comparison, the REORGED-first send choice, the final-before-revert rule, the spend reversal, or the plan reuse each makes its regression test fail.
-- A throwaway script (not committed) also ran `apps/signer/src/main.ts` as a process against real PostgreSQL with a non-owner `blink_signer` login and an Anvil node: a superuser login, a 0644 key file, a wrong maker key and a chain 8453 node each exit 1 with only their code; a MINT request signs over HTTP; a wrong token is rejected; stdout and stderr contain neither the key nor the bearer token.
+- A throwaway script (not committed) also ran [apps/signer/src/main.ts] as a process against real PostgreSQL with a non-owner `blink_signer` login and an Anvil node: a superuser login, a 0644 key file, a wrong maker key and a chain 8453 node each exit 1 with only their code; a MINT request signs over HTTP; a wrong token is rejected; stdout and stderr contain neither the key nor the bearer token.
 
 ## Remaining limits
 
@@ -133,3 +135,26 @@ Verification: `pnpm check` passed (598 tests); `pnpm test:postgres` passed (50);
 `pnpm test:anvil` passed (50); `pnpm build:services && pnpm test:service-build`
 passed (5). A final `pnpm typecheck` and `git diff --check` also passed. The web build
 was not verified locally.
+
+[apps/signer]: https://github.com/Blink-Markets/blinkmarket/tree/dd9540b/apps/signer
+[packages/domain/src/signing-policy.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/domain/src/signing-policy.ts
+[packages/ports/src/signing.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/ports/src/signing.ts
+[packages/application/src/signer.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/application/src/signer.ts
+[packages/application/src/tx-dispatcher.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/application/src/tx-dispatcher.ts
+[packages/adapters/src/signing-store.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/adapters/src/signing-store.ts
+[signer-client.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/adapters/src/signer-client.ts
+[key-file.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/adapters/src/key-file.ts
+[gas-oracle.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/adapters/src/gas-oracle.ts
+[signing-rpc.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/adapters/src/signing-rpc.ts
+[signing-calldata.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/adapters/src/signing-calldata.ts
+[apps/signer/src/config.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/apps/signer/src/config.ts
+[blink-abi.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/packages/adapters/src/blink-abi.ts
+[signing-policy.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/domain/src/signing-policy.ts
+[apps/signer/src/server.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/apps/signer/src/server.ts
+[packages/adapters/src/signing-rpc.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/packages/adapters/src/signing-rpc.ts
+[tests/signing-policy.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/signing-policy.test.ts
+[tests/signer.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/signer.test.ts
+[tests/tx-dispatcher.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/tx-dispatcher.test.ts
+[tests/signer-config.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/signer-config.test.ts
+[tests/signer-server.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/tests/signer-server.test.ts
+[apps/signer/src/main.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/apps/signer/src/main.ts
