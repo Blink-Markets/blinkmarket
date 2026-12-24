@@ -8,7 +8,7 @@ import { BlinkApiError, agentAbi, collateralOf, quoteTypedData } from "@blink/cl
 import type { AgentContext, AgentDeployment } from "../lib/env.ts";
 import { confirmedHead, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
-import { send } from "../lib/session.ts";
+import { ensureRoleShares, send } from "../lib/session.ts";
 import { makerBalanceUnitsOf } from "../lib/sizes.ts";
 import { redeemFinal } from "./trader.ts";
 
@@ -97,8 +97,9 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * while that scan still lags the confirmed block the answer is unknown, and nothing is sent. The
  * nonce and the events are both read as of that confirmed block (the head less
  * `BLINK_LOG_CONFIRMATIONS`): a deposit that is mined above it is in neither, so it is never taken
- * for an attempt that was dropped, and no second deposit is sent for it. Returns whether the
- * deposit is done (false: try again on a later tick).
+ * for an attempt that was dropped, and no second deposit is sent for it. On a vault deployment a
+ * new attempt is made only by a maker that holds the role and the working balance (see
+ * `ensureRoleShares`). Returns whether the deposit is done (false: try again on a later tick).
  */
 async function ensureDeposit(ctx: AgentContext): Promise<boolean> {
   const deposited = actedOn(ctx, DEPOSITED);
@@ -121,6 +122,8 @@ async function ensureDeposit(ctx: AgentContext): Promise<boolean> {
     attempt = undefined;
   }
   if (!attempt) {
+    // Before anything is sent: the deposit has a fixed gas, so one that would revert is mined all the same.
+    await ensureRoleShares(ctx, "maker", workingBalanceOf(ctx.deployment));
     // The approval is mined before the nonce is read, so it can never take the deposit's nonce.
     await send(ctx, "APPROVE_DEPOSIT", {
       address: collateralOf(ctx.deployment).address as Hex,

@@ -18,6 +18,7 @@ import {
   uploadEvidence,
   viewOf,
 } from "../lib/resolution.ts";
+import { ensureRoleShares } from "../lib/session.ts";
 
 /**
  * Market ids this challenger has acted on, per kind of challenge (`state.acted`). A creation
@@ -35,7 +36,9 @@ async function challenge(
   functionName: "challengeCreation" | "challengeResult",
   args: readonly unknown[],
 ) {
-  await approveBond(ctx, await bondOf(ctx, ROLE.CHALLENGER, ctx.deployment.params.challengeBondBps, maxPairs));
+  const bond = await bondOf(ctx, ROLE.CHALLENGER, ctx.deployment.params.challengeBondBps, maxPairs);
+  await ensureRoleShares(ctx, "challenger", bond);
+  await approveBond(ctx, bond);
   const fields = { marketId };
   const done = await attempt(
     ctx,

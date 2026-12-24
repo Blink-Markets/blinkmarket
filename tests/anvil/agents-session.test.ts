@@ -4,7 +4,8 @@ import { createWalletClient, encodeFunctionData, erc20Abi, http, maxUint256, num
 import { agentAbi, collateralOf } from "../../packages/client/src/index.ts";
 import type { AgentContext } from "../../examples/agents/src/lib/env.ts";
 import { joinOnChain, send } from "../../examples/agents/src/lib/session.ts";
-import { workingBalanceOf } from "../../examples/agents/src/roles/maker.ts";
+import { emptyState } from "../../examples/agents/src/lib/state.ts";
+import { maker, workingBalanceOf } from "../../examples/agents/src/roles/maker.ts";
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
 import { mintAssetCall, mintSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
 
@@ -255,6 +256,56 @@ test("the amount INSUFFICIENT_FUNDS names is still enough two minutes later", { 
     await mint(named);
     await joinOnChain(ctx);
     assert.equal(await assets(), 0n);
+  } finally {
+    await anvil.stop();
+  }
+});
+
+/**
+ * The maker's ticks on an onboarded agent: how many transactions three of them send and what they throw. Events
+ * are read up to the head, and no RFQ is open.
+ */
+async function makerTicks(anvil: Awaited<ReturnType<typeof startAnvil>>, ctx: AgentContext) {
+  const data = (ctx as { state?: { data: ReturnType<typeof emptyState> } }).state?.data ?? emptyState();
+  Object.assign(ctx, { state: { data, save: async () => undefined }, client: { listRfqs: async () => ({ items: [] }) }, logConfirmations: 0 });
+  const count = () => anvil.publicClient.getTransactionCount({ address: ctx.account.address });
+  const before = await count();
+  const thrown: string[] = [];
+  for (let tick = 0; tick < 3; tick++) await maker(ctx).catch((error: Error) => thrown.push(error.message.split(":")[0]!));
+  return { sent: (await count()) - before, thrown, deposited: data.acted["maker.deposited"] ?? [] };
+}
+
+test("a maker funded with exactly what INSUFFICIENT_FUNDS names sends nothing until it has its working balance", { timeout: 60_000 }, async () => {
+  const { anvil, d, ctx, mint, shares } = await onboarding("maker", ["maker"]);
+  try {
+    let named = 0n;
+    await assert.rejects(joinOnChain(ctx), (error: Error) => {
+      named = BigInt(/^INSUFFICIENT_FUNDS: send (\d+) base units/.exec(error.message)![1]!);
+      return true;
+    });
+    await mint(named);
+    await joinOnChain(ctx);
+    assert.ok((await shares()) < workingBalanceOf(d), "the named amount leaves nothing for the working balance");
+    assert.deepEqual(await makerTicks(anvil, ctx), { sent: 0, thrown: Array(3).fill("INSUFFICIENT_FUNDS"), deposited: [] });
+    await mint(11n * 10n ** 6n);
+    const funded = await makerTicks(anvil, ctx);
+    assert.deepEqual([funded.thrown, funded.deposited], [[], [workingBalanceOf(d).toString()]]);
+  } finally {
+    await anvil.stop();
+  }
+});
+
+test("a staked juror restarted without the funds for its maker role sends no deposit for it", { timeout: 60_000 }, async () => {
+  const { anvil, ctx, mint } = await onboarding("maker", ["juror"]);
+  try {
+    // 11 units cover the fee and the juror's stake of 10, and no role stake.
+    await mint(11n * 10n ** 6n);
+    await joinOnChain(ctx);
+    Object.assign(ctx, { roles: ["juror", "maker"] });
+    await joinOnChain(ctx);
+    // With the funds for the working balance too: depositMaker still reverts without the role.
+    await mint(20n * 10n ** 6n);
+    assert.deepEqual(await makerTicks(anvil, ctx), { sent: 0, thrown: Array(3).fill("MAKER_ROLE_NOT_JOINED"), deposited: [] });
   } finally {
     await anvil.stop();
   }
