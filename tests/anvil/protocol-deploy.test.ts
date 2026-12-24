@@ -911,18 +911,20 @@ test("a reused vault must hold the shared bUSD, count in 18 decimals and pay the
       "MockYieldVault.rateWad",
       50_000_000_000_000_000n,
     );
-    const cases: [string, Address, RegExp][] = [
-      ["another asset", other.vault, /VAULT_ASSET_MISMATCH/],
-      ["a contract that is no vault", generation1.shared.token as Address, /VAULT_ASSET_MISMATCH/],
-      ["shares in 30 decimals", wrongDecimals, /VAULT_DECIMALS_MISMATCH: .* counts in 30 decimals, not 18/],
+    const cases: [string, Partial<NonNullable<ProtocolDeployment["collateral"]>>, RegExp][] = [
+      ["another asset", { vault: other.vault }, /VAULT_ASSET_MISMATCH/],
+      ["a contract that is no vault", { vault: generation1.shared.token }, /VAULT_ASSET_MISMATCH/],
+      // The vault holds the shared bUSD, and the plan and the manifest name another token as its asset.
+      ["another planned asset", { asset: generation1.shared.token }, /VAULT_ASSET_MISMATCH: .* not the planned asset/],
+      ["shares in 30 decimals", { vault: wrongDecimals }, /VAULT_DECIMALS_MISMATCH: .* counts in 30 decimals, not 18/],
       [
         "another rate",
-        wrongRate,
+        { vault: wrongRate },
         /VAULT_RATE_MISMATCH: .* pays the rate 50000000000000000, not 40000000000000000/,
       ],
     ];
-    for (const [name, vault, message] of cases) {
-      const collateral = { ...generation1.collateral!, vault };
+    for (const [name, changed, message] of cases) {
+      const collateral = { ...generation1.collateral!, ...changed };
       const plan = await planAt({
         shared: generation1.shared,
         collateral,

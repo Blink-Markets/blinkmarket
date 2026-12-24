@@ -723,8 +723,9 @@ async function run(
     ])
       if (!(await client.getCode({ address: address as Address })))
         throw new Error("SHARED_NOT_DEPLOYED: " + address);
-    // A vault with code is not yet the vault the plan names: it must hold the shared bUSD, count its shares
-    // in 18 decimals and pay the planned rate, or every generation on it would be built over a different collateral.
+    // A vault with code is not yet the vault the plan names: it must hold the shared bUSD, which the plan must
+    // name as its asset, count its shares in 18 decimals and pay the planned rate, or every generation on it
+    // would be built over, or recorded with, a different collateral.
     const readVault = (functionName: "asset" | "decimals" | "rateWad") =>
       client
         .readContract({
@@ -745,6 +746,15 @@ async function run(
           vaultAsset +
           ", not the shared bUSD " +
           plan.shared.busd,
+      );
+    if (vaultAsset.toLowerCase() !== plan.collateral.asset.toLowerCase())
+      throw new Error(
+        "VAULT_ASSET_MISMATCH: the vault " +
+          plan.collateral.vault +
+          " holds " +
+          vaultAsset +
+          ", not the planned asset " +
+          plan.collateral.asset,
       );
     const vaultDecimals = await readVault("decimals");
     if (vaultDecimals !== VAULT_DECIMALS)
