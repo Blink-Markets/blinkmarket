@@ -101,8 +101,7 @@ contract RegistryTest is ProtocolBase {
         require(w.jurors == address(jurors), "jurors");
         require(w.markets == address(markets), "markets");
         require(w.resolution == address(resolution), "resolution");
-        require(w.collateral == address(shares) && w.token == address(token), "tokens");
-        require(w.priceSource == address(priceSource) && w.treasury == treasury, "pre-existing");
+        require(w.collateral == address(shares) && w.treasury == treasury, "pre-existing");
         require(w.previousRegistry == address(0), "previous");
     }
 
@@ -119,12 +118,7 @@ contract RegistryTest is ProtocolBase {
         new BlinkRegistry(p, a);
 
         a = predictGeneration(address(this), address(0));
-        a.token = address(0);
-        vm.expectRevert(BlinkRegistry.InvalidAddress.selector);
-        new BlinkRegistry(p, a);
-
-        a = predictGeneration(address(this), address(0));
-        a.priceSource = address(0);
+        a.collateral = address(0);
         vm.expectRevert(BlinkRegistry.InvalidAddress.selector);
         new BlinkRegistry(p, a);
 

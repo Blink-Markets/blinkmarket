@@ -173,7 +173,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         resolution.settleVote(dispute, 0, j1);
         eq(jurors.undistributedSlashed(), 49e18);
         eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
-        require(stakeToken.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.undistributedSlashed(), "slash residue funded");
+        require(jurorsCovered(jurors), "slash residue funded");
     }
 
     function test_slashesBeforeADecidedTimeoutPayTheCoherentVoter() public {
@@ -229,12 +229,13 @@ contract ProtocolReentrancyTest is ProtocolScenario {
         ProtocolBase.setUp();
         hostile = new ProtocolHostileToken();
         shares = IERC20(address(hostile));
+        stakeToken = shares;
         _setupGeneration(defaultParams());
     }
 
     function _fundIdentity(address who) internal override {
-        claimAs(who); // real faucet provides the platform token; collateral is the malicious test double
-        hostile.mint(who, 1000 * ONE);
+        hostile.mint(who, 1_000 * ONE); // collateral is the malicious test double
+        hostile.mint(who, 1_000 * ONE); // the stake, on its own: fundStake hands out vault shares, not this token
     }
 
     function _guarded() private view {

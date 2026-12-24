@@ -6,7 +6,6 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
 import {ProtocolBase} from "./ProtocolBase.sol";
 import {MockUSDC} from "./MockUSDC.sol";
 import {MockYieldVault} from "../../src/protocol/MockYieldVault.sol";
-import {FixedPriceSource} from "../../src/protocol/FixedPriceSource.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
@@ -46,6 +45,7 @@ abstract contract UnitHarness is ProtocolBase {
 
     uint16 internal feeBps = 100; // set before `_setUpOn`
     uint16 internal makerShareBps = 2_500; // set before `_setUpOn`
+    uint16 internal securityBps; // set before `_setUpOn`; 0 keeps the base's multiple
     Params internal p;
     BlinkRegistry internal registry;
     BlinkJurors internal jurors;
@@ -60,7 +60,6 @@ abstract contract UnitHarness is ProtocolBase {
     address internal keeper;
     bytes32 internal templateId;
     uint256 internal serial;
-    uint256 internal tokenPriceOverride; // when set, the next generation's token price in base units
     uint256 internal minTakerFeeOverride; // when set, the next generation's fee floor in base units
 
     event QuoteFilled(
@@ -92,12 +91,6 @@ abstract contract UnitHarness is ProtocolBase {
         }
     }
 
-    function _addresses(IERC20Metadata collateral, uint256 tokenPrice) internal returns (GenerationAddresses memory a) {
-        FixedPriceSource source = new FixedPriceSource(tokenPrice);
-        a = predictGeneration(address(this), address(0));
-        a.collateral = address(collateral);
-        a.priceSource = address(source);
-    }
 
     /// @dev A new generation on `collateral`, with the four amounts of `defaultParams()` rescaled to its unit.
     function _setUpOn(IERC20Metadata collateral, uint256 creditUnit) internal {
@@ -107,11 +100,13 @@ abstract contract UnitHarness is ProtocolBase {
         p = defaultParams();
         p.feeBps = feeBps;
         p.makerFeeShareBps = makerShareBps;
+        if (securityBps != 0) p.securityMultipleBps = securityBps;
         p.registrationFee = 10 * unit;
         p.minRoleStake = 100 * unit;
         p.creditUnit = creditUnit;
         p.minTakerFee = minTakerFeeOverride != 0 ? minTakerFeeOverride : unit / 1_000; // a thousandth of a unit, as in the base
-        GenerationAddresses memory a = _addresses(collateral, tokenPriceOverride != 0 ? tokenPriceOverride : 5 * unit);
+        GenerationAddresses memory a = predictGeneration(address(this), address(0));
+        a.collateral = address(collateral);
         registry = new BlinkRegistry(p, a);
         jurors = new BlinkJurors(a);
         markets = new BlinkMarkets(a);
@@ -140,27 +135,16 @@ abstract contract UnitHarness is ProtocolBase {
         return who;
     }
 
-    // The juror's token stake carries the security bound: 4,000 tokens, 1,000 from each of four accounts.
+    // The juror's stake of 4,000 units of the collateral carries the security bound.
     function _stakeJuror(address who) internal {
         juror = who;
-        // A second generation in one test finds the grant's interval still running.
-        waitForStakeGrant(who);
-        _give(who, p.registrationFee);
+        _give(who, p.registrationFee + 4_000 * unit);
         vm.startPrank(who);
         col.approve(address(registry), type(uint256).max);
         registry.register();
+        col.approve(address(jurors), type(uint256).max);
+        jurors.stake(4_000 * unit);
         vm.stopPrank();
-        fundStake(who);
-        vm.prank(who);
-        stakeToken.approve(address(jurors), type(uint256).max);
-        for (uint256 i; i < 3; ++i) {
-            address donor = address(uint160(uint256(keccak256(abi.encode("donor", i)))));
-            fundStake(donor);
-            vm.prank(donor);
-            stakeToken.transfer(who, 1000e18);
-        }
-        vm.prank(who);
-        jurors.stake(4000e18);
     }
 
     function _args(uint64 pairs) internal returns (IBlinkMarkets.CreateArgs memory) {

@@ -41,7 +41,7 @@ import { deployAlphaProtocol, startAnvil } from "./anvil.ts";
 import { contractWalletArtifacts } from "./contract-wallet.ts";
 import { createTestDatabase } from "./database.ts";
 import { seedProtocolDeployment } from "./protocol-index.ts";
-import { claimAsSharesCalls, type Call } from "./shares.ts";
+import { claimAsSharesCalls, stakeSharesCalls, type Call } from "./shares.ts";
 
 export const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, Abi>;
 export type Who =
@@ -278,16 +278,12 @@ export async function startRfqStack() {
       },
       /**
        * createMarket is bounded by what the jurors have at stake: the stake that carries a level-0 round costs a tenth of
-       * its value, and the faucet grants 1,000 tokens an account, so three accounts stake the grant (room for 150 pairs).
+       * its value, and one claim buys under 1,000 shares, so three accounts stake 900 each (room for 135 pairs).
        */
       async stakeJurors() {
-        const stake = 1000n * 10n ** 18n;
-        for (const juror of [anvil.accounts.arbiter, anvil.account(10), anvil.account(11)]) {
-          for (const [address, abi, fn, args] of onboardingCalls(null, juror.address))
+        for (const juror of [anvil.accounts.arbiter, anvil.account(10), anvil.account(11)])
+          for (const [address, abi, fn, args] of [...onboardingCalls(null, juror.address), ...stakeSharesCalls(d)])
             await write(juror, address, abi, fn, args);
-          await write(juror, d.shared.token, erc20Abi as Abi, "approve", [d.generation.jurors, stake]);
-          await write(juror, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);
-        }
       },
       /** A class-B market, open now, closing `closeIn` seconds from now; its spec is stored unless `readableSpec` is false; `maxPairs` counts against the jurors' security room and the creator's limit (25 pairs at the minimum stake). */
       async createOpenMarket(closeIn = 600n, readableSpec = true, maxPairs = 10n) {

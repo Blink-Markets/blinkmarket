@@ -313,7 +313,7 @@ contract ResolutionDisputeTest is ProtocolBase {
     }
 
     function _assertJurorsFunded() internal view {
-        require(stakeToken.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed(), "funded");
+        require(jurorsCovered(jurors), "funded");
     }
 
     function _noOpenVotes() internal view {
@@ -341,7 +341,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         eq(registry.creditOf(j1, Role.JUROR), 0);
         vm.expectRevert(BlinkResolution.AlreadySettled.selector); resolution.settleVote(id, 0, j1);
         vm.expectRevert(BlinkResolution.AlreadySettled.selector); resolution.settleVote(id, 0, j2);
-        require(stakeToken.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed(), "funded");
+        require(jurorsCovered(jurors), "funded");
     }
 
     function test_timeoutWithOpenAppealFinalizesTheAppealedResult() public {
@@ -398,7 +398,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.expectRevert(BlinkResolution.AlreadySettled.selector); resolution.settleVote(id, 0, j1);
         vm.expectRevert(BlinkResolution.AlreadySettled.selector); resolution.settleVote(id, 0, j3);
         vm.expectRevert(BlinkResolution.AlreadySettled.selector); resolution.settleVote(id, 1, j2);
-        require(stakeToken.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed(), "funded");
+        require(jurorsCovered(jurors), "funded");
     }
 
     function test_timeoutReturnsBothBondsOfResultDispute() public {
@@ -546,9 +546,10 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.warp(clock.now_() + 2 hours); resolution.settleRound(id); // never revealed: restart
         _commit(id, 3, j1, 0); _commit(id, 3, j2, 0);
         vm.warp(clock.now_() + 1 hours); _reveal(id, j1, 0);
-        uint256 treasuryBefore = stakeToken.balanceOf(treasury);
         _timeout(); // round 3 is still open
         _assertFinal(Outcome.NO);
+        // Read after the timeout, whose bond money reaches the treasury in the same token as the slashes.
+        uint256 treasuryBefore = stakeToken.balanceOf(treasury);
         eq(registry.roleStake(proposer, Role.PROPOSER), 90 * ONE);
         eq(shares.balanceOf(address(resolution)), 0);
         (IBlinkResolution.Dispute memory d,) = resolution.getDispute(id);
@@ -599,8 +600,9 @@ contract ResolutionDisputeTest is ProtocolBase {
         _commit(id, 1, j1, 0);
         vm.warp(clock.now_() + 2 hours); resolution.settleRound(id); // never revealed: restart
         vm.expectRevert(BlinkResolution.InvalidState.selector); resolution.settleVote(id, 1, j1);
-        uint256 treasuryBefore = stakeToken.balanceOf(treasury);
         _timeout();
+        // Read after the timeout, whose bond money reaches the treasury in the same token as the slashes.
+        uint256 treasuryBefore = stakeToken.balanceOf(treasury);
         vm.expectEmit(true, true, true, true);
         emit VoteSettled(id, 1, j1, 6e18, 0);
         resolution.settleVote(id, 1, j1);
@@ -769,7 +771,6 @@ contract ResolutionDisputeTest is ProtocolBase {
 
         uint256[7] memory rounds = [uint256(0), 1, 1, 1, 2, 3, 3];
         address[7] memory voters = [j3, j1, j2, j3, j1, j2, j3];
-        uint256 treasuryBefore = stakeToken.balanceOf(treasury);
         uint256 j1Before = stakeToken.balanceOf(j1);
         // Some of the withheld reveals of level 0 are slashed before the deadline.
         if (seed & 1 != 0) resolution.settleVote(id, 0, j3);
@@ -780,6 +781,8 @@ contract ResolutionDisputeTest is ProtocolBase {
         }
         _timeout();
         _assertFinal(Outcome.NO);
+        // Read after the timeout, whose bond money reaches the treasury in the same token as the slashes.
+        uint256 treasuryBefore = stakeToken.balanceOf(treasury);
 
         // Call settleVote in a random order until every vote reports AlreadySettled.
         bool[7] memory done;

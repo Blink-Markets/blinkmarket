@@ -6,7 +6,6 @@ import {BlinkToken} from "../../src/protocol/BlinkToken.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MockUSDC} from "./MockUSDC.sol";
 import {MockYieldVault} from "../../src/protocol/MockYieldVault.sol";
-import {FixedPriceSource} from "../../src/protocol/FixedPriceSource.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
@@ -50,20 +49,15 @@ contract Clock {
 
 abstract contract ProtocolBase {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
-    // The attack cost is the stake that carries a level-0 round: a tenth of the stake's value at the 20% level-0 quorum.
-    // At 5 shares per token that is half the stake in tokens, what the cost was when it was half of all stake at 1 share
-    // per token, so the fixtures keep their security capacity without changing the stake literals that carry vote weights.
-    uint256 internal constant TOKEN_PRICE_MICROS = 5 * ONE;
     BlinkFaucet internal faucet;
     // The collateral is a share of a vault over a 6-decimal asset. Its rate is 0, so that balances stay exact.
     MockUSDC internal asset;
     MockYieldVault internal vault;
     IERC20 internal shares;
     BlinkToken internal token;
-    // What a juror stakes: the platform token for now.
+    // What a juror stakes: the same shares.
     IERC20 internal stakeToken;
     Clock internal clock;
-    FixedPriceSource internal priceSource;
     address internal treasury;
 
     function setUp() public virtual {
@@ -76,9 +70,8 @@ abstract contract ProtocolBase {
         vault = new MockYieldVault(asset, 0, 1e6, 0);
         shares = IERC20(address(vault));
         token = faucet.token();
-        stakeToken = IERC20(address(token));
+        stakeToken = shares;
         clock = new Clock();
-        priceSource = new FixedPriceSource(TOKEN_PRICE_MICROS);
         treasury = actor("treasury");
     }
 
@@ -118,7 +111,10 @@ abstract contract ProtocolBase {
         p.incoherentSlashBps = 500;
         p.roleSlashBps = 1000;
         p.jurorUnstakeCooldown = 2 days;
-        p.securityMultipleBps = 20_000;
+        // The attack cost is a tenth of the stake at the 20% level-0 quorum. A multiple of 4,000 lets the open payouts
+        // reach a quarter of the stake, so that the stake amounts carrying vote weights stay as they are. The presets
+        // keep 20,000, which StakeShares.t.sol runs with.
+        p.securityMultipleBps = 4_000;
         p.maxMarketPairs = 10_000;
         p.maxTakerShares = 500;
         p.maxFillShares = 100;
@@ -146,8 +142,6 @@ abstract contract ProtocolBase {
         a.markets = vm.computeCreateAddress(deployer, n + 2);
         a.resolution = vm.computeCreateAddress(deployer, n + 3);
         a.collateral = address(shares);
-        a.token = address(stakeToken);
-        a.priceSource = address(priceSource);
         a.treasury = treasury;
         a.previousRegistry = previous;
     }
@@ -176,15 +170,21 @@ abstract contract ProtocolBase {
         return address(uint160(uint256(keccak256(bytes(label)))));
     }
 
-    // The platform token's grant of 1,000 for `who`, which is what a juror stakes for now.
+    // 1,000 shares more for `who`, to stake as a juror.
     function fundStake(address who) internal {
+        fundCollateral(who);
+    }
+
+    // The faucet's grant, for the platform token that the governor counts votes in.
+    function fundPlatformToken(address who) internal {
         vm.prank(who);
         faucet.claim();
     }
 
-    // Moves time on until the stake grant of `who` may be claimed again.
-    function waitForStakeGrant(address who) internal {
-        if (faucet.nextClaimAt(who) > clock.now_()) vm.warp(faucet.nextClaimAt(who));
+    // The jurors contract's one solvency rule: its balance of the one token covers these four sums.
+    function jurorsCovered(BlinkJurors jurors_) internal view returns (bool) {
+        return stakeToken.balanceOf(address(jurors_))
+            >= jurors_.totalStaked() + jurors_.totalPending() + jurors_.undistributedSlashed() + jurors_.rewardsOwed();
     }
 
     // 1,000 of the asset turned into shares.
