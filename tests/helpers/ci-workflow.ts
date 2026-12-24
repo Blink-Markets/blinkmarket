@@ -30,6 +30,41 @@ export type Workflow = {
   jobs: Record<string, Job>;
 };
 
+// Every action the workflows and the setup action may use, by its whole reference: a branch or
+// another tag after `@` is other code in the same place. A version bump edits this list.
+export const actions = {
+  checkout: "actions/checkout@v4",
+  setup: "./.github/actions/setup",
+  pnpm: "pnpm/action-setup@v4",
+  node: "actions/setup-node@v4",
+  cache: "actions/cache@v4",
+  uploadArtifact: "actions/upload-artifact@v4",
+  configurePages: "actions/configure-pages@v5",
+  uploadPages: "actions/upload-pages-artifact@v3",
+  deployPages: "actions/deploy-pages@v4",
+};
+
+/**
+ * A step in one line: its keys, the names under `env` and `with`, the shell, then the action it
+ * uses, or its id, or its command. A script with an id is held by the tests that run it.
+ */
+export function shapeOfStep(step: Step): string {
+  const keys = Object.entries(step)
+    .map(([key, value]) => {
+      if (key === "env" || key === "with") return `${key}(${Object.keys(value as object).sort().join(" ")})`;
+      return key === "shell" ? `shell(${String(value)})` : key;
+    })
+    .sort();
+  return `${keys.join(" ")} | ${step.uses ?? (step.id === undefined ? step.run : `id ${step.id}`)}`;
+}
+
+/**
+ * The step of the `conventions` job. A variable that an earlier step wrote to $GITHUB_ENV can skip
+ * every test (NODE_TEST_CONTEXT, even empty, or a test filter in NODE_OPTIONS), so they are removed.
+ */
+const conventionsEnv = "env -u NODE_OPTIONS -u NODE_TEST_CONTEXT ";
+export const conventionsCiRun = `${conventionsEnv}node --import tsx --test tests/repo-conventions.test.ts`;
+
 export const ciText = readFileSync(".github/workflows/ci.yml", "utf8");
 export const workflow = parse(ciText) as Workflow;
 
@@ -81,7 +116,8 @@ export function commandsRun(outputs: Record<string, string>): { job: string; com
     for (const step of job.steps ?? []) {
       if (step.run === undefined || !holds(step.if, outputs)) continue;
       // `if: failure()` uploads carry no command, so every step here has a plan condition or none.
-      run.push({ job: name, command: step.run.trim() });
+      // The conventions job's `env -u` is CI's own: what a person runs is the command after it.
+      run.push({ job: name, command: step.run.trim().replace(conventionsEnv, "") });
     }
   }
   return run;

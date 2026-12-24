@@ -47,6 +47,10 @@
 /eslint.config.mjs                           @BrianHuang813
 /tests/browser/playwright.config.ts          @BrianHuang813
 
+# pnpm: its settings can change how every script and test runs. tests/repo-conventions.test.ts
+# holds the settings; the owner is the second layer.
+/pnpm-workspace.yaml                         @BrianHuang813
+
 # Database migrations
 /packages/adapters/migrations/               @BrianHuang813
 
@@ -60,7 +64,6 @@
 /scripts/verify-deployment.ts                @BrianHuang813
 /scripts/validate-manifest.ts                @BrianHuang813
 /scripts/images-smoke.ts                     @BrianHuang813
-/scripts/check-contracts.mjs                 @BrianHuang813
 /apps/web/scripts/copy-deployments.ts        @BrianHuang813
 /packages/schemas/src/deployment*.ts         @BrianHuang813
 /packages/adapters/src/protocol-deployer.ts  @BrianHuang813
