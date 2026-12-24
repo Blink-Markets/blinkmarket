@@ -378,6 +378,23 @@ test("ci-ok always runs and needs every other job", () => {
   );
 });
 
+// ci-ok is the gate. A `shell` of `bash -n {0}` only parses its verdict, a skipped step leaves the
+// job green, and a variable such as BASH_ENV changes what the script does, so the job and its step
+// hold these keys and no other. A top-level env or defaults is refused below.
+test("the verdict of ci-ok runs as written, and nothing around it can pass it unread", () => {
+  const ciOk = workflow.jobs["ci-ok"]!;
+  assert.deepEqual(Object.keys(ciOk).sort(), ["if", "needs", "runs-on", "steps", "timeout-minutes"], "the keys of the ci-ok job");
+  assert.equal(ciOk.if, "always()", "ci-ok runs whatever the jobs it needs did");
+  assert.equal(ciOk.steps?.length, 1, "ci-ok is one step, the verdict");
+  const verdict = ciOk.steps[0]!;
+  assert.deepEqual(Object.keys(verdict).sort(), ["env", "id", "run"], "the keys of the verdict step");
+  assert.deepEqual(
+    Object.keys(verdict.env ?? {}).sort(),
+    ["CHECK_MODE", "NEEDS_RESULTS", "UNIT_TESTS_RESULT"],
+    "the variables of the verdict step",
+  );
+});
+
 // The lints police the documentation files that a docs-only pull request changes, and `pnpm check`
 // is skipped for those, so they run in a job of their own on every pull request.
 test("the conventions job lints every pull request, whatever the changes job says", () => {
