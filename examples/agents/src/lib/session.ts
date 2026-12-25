@@ -106,6 +106,43 @@ export class InsufficientFunds extends Error {
   }
 }
 
+/** The name of the contract error a failed claim reverted with (`ClaimTooSoon`), otherwise its failure code. */
+const claimFailure = (error: unknown) => {
+  const revert = error instanceof BaseError ? error.walk((e) => e instanceof ContractFunctionRevertedError) : null;
+  return (revert as ContractFunctionRevertedError | null)?.data?.errorName ?? failureCode(error);
+};
+
+/** The agents on p2-alpha-1 whose last start went on although the faucet claim it wanted failed. */
+const unclaimed = new WeakSet<AgentContext>();
+
+/** Claims from the faucet of p2-alpha-1. */
+async function claimFaucet(ctx: AgentContext, faucet: string) {
+  await send(ctx, "FAUCET_CLAIM", { address: faucet as Hex, abi: agentAbi.faucet, functionName: "claim" });
+  ctx.log("faucet_claimed");
+}
+
+/**
+ * The claim of an agent that started without one, tried again because it is short of `needed`. While a transaction of
+ * its wallet is not mined it sends none: that may be the claim itself, and the faucet would refuse a second. An agent
+ * that is still short after it throws `InsufficientFunds`.
+ */
+async function claimAgain(ctx: AgentContext, faucet: string, needed: bigint) {
+  const address = ctx.account.address;
+  const count = (blockTag: "pending" | "latest") => ctx.publicClient.getTransactionCount({ address, blockTag });
+  let code: string | undefined;
+  try {
+    if ((await count("pending")) > (await count("latest"))) code = "CLAIM_PENDING";
+    else await claimFaucet(ctx, faucet);
+  } catch (error) {
+    code = claimFailure(error);
+  }
+  const { address: asset } = collateralOf(ctx.deployment);
+  const lacking = needed - (await balanceOf(ctx, asset));
+  if (lacking <= 0n) return;
+  ctx.log("insufficient_funds", { lacking: lacking.toString(), asset, address, ...(code ? { code } : {}) });
+  throw new InsufficientFunds(lacking, asset, address);
+}
+
 /**
  * Makes sure the agent holds `needed` base units of the deployment's collateral. A deployment that counts in
  * a vault's shares has no faucet: an agent that is short of shares deposits its whole asset balance (no estimate
@@ -115,7 +152,8 @@ export class InsufficientFunds extends Error {
  * interest, so the balance is read again: an agent that the deposit left short throws the same error with what is
  * still missing. A role asks for what it is about to spend, so the amount onboarding names leaves out the maker's
  * working balance and the bonds: each comes on top, and the role names it itself when short. On p2-alpha-1 the
- * faucet pays the collateral itself, and the agent claims when it is short.
+ * faucet pays the collateral itself, and the agent claims when it is short (see `claimAgain` for one that started
+ * without its claim).
  */
 export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
   const { deployment } = ctx;
@@ -124,13 +162,8 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
   const held = await balanceOf(ctx, collateral.address);
   if (held >= needed) return;
   if (hasHouseContracts(deployment)) {
-    await send(ctx, "FAUCET_CLAIM", {
-      address: deployment.shared.faucet as Hex,
-      abi: agentAbi.faucet,
-      functionName: "claim",
-    });
-    ctx.log("faucet_claimed");
-    return;
+    const { faucet } = deployment.shared;
+    return unclaimed.has(ctx) ? claimAgain(ctx, faucet, needed) : claimFaucet(ctx, faucet);
   }
   const asset = collateral.asset as Hex;
   const costOf = (shares: bigint) =>
@@ -156,36 +189,13 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
   throw short(rest, rest);
 }
 
-/** The name of the contract error a failed claim reverted with (`ClaimTooSoon`), otherwise its failure code. */
-const claimFailure = (error: unknown) => {
-  const revert = error instanceof BaseError ? error.walk((e) => e instanceof ContractFunctionRevertedError) : null;
-  return (revert as ContractFunctionRevertedError | null)?.data?.errorName ?? failureCode(error);
-};
-
-/** The agents on p2-alpha-1 whose last start went on although the faucet claim it wanted failed. */
-const unclaimed = new WeakSet<AgentContext>();
-
 /**
  * `ensureShares` on a vault deployment, before a role approves what it is about to spend: an agent that cannot pay
  * throws and sends nothing, however often its tick runs. On p2-alpha-1 it does nothing, except for an agent that
- * started without its faucet claim: when that one is short it tries the claim again, and throws `InsufficientFunds`
- * while the faucet refuses.
+ * started without its faucet claim.
  */
 export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Promise<void> {
-  if (!hasHouseContracts(ctx.deployment)) return ensureShares(ctx, needed);
-  if (!unclaimed.has(ctx)) return;
-  const { address: asset } = collateralOf(ctx.deployment);
-  let code: string | undefined;
-  try {
-    await ensureShares(ctx, needed);
-  } catch (error) {
-    code = claimFailure(error);
-  }
-  const lacking = needed - (await balanceOf(ctx, asset));
-  if (lacking <= 0n) return;
-  const address = ctx.account.address;
-  ctx.log("insufficient_funds", { lacking: lacking.toString(), asset, address, ...(code ? { code } : {}) });
-  throw new InsufficientFunds(lacking, asset, address);
+  if (!hasHouseContracts(ctx.deployment) || unclaimed.has(ctx)) await ensureShares(ctx, needed);
 }
 
 /**
