@@ -39,6 +39,8 @@ type World = {
   /** The vault's share price cannot be read. */
   noPrice?: boolean;
   house?: boolean;
+  /** p2-alpha-1's faucet refuses a claim: the last one is less than a day old. */
+  claimedToday?: boolean;
   /** What the API lists, by market state. */
   markets?: Partial<Record<"PENDING" | "OPEN" | "PROPOSED" | "DISPUTED", Record<string, unknown>[]>>;
   proposal?: Record<string, unknown>;
@@ -135,6 +137,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
   });
   Object.assign(agent.ctx.publicClient as object, {
     estimateContractGas: async ({ functionName, args }: { functionName: string; args?: unknown[] }) => {
+      if (functionName === "claim" && world.claimedToday) throw new Error("ClaimTooSoon");
       if (reverts(functionName, args)) throw new Error("the fake chain: " + functionName + " reverts");
       return 100_000n;
     },
@@ -146,6 +149,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
       chain.nonce++;
       if (reverted) return "0x" + "01".repeat(32);
       const pay = (amount: bigint) => balances.set(collateral, of(collateral) - amount);
+      if (functionName === "claim") balances.set(collateral, of(collateral) + 1_000n * USDC);
       if (functionName === "deposit") {
         balances.set(ASSET, of(ASSET) - (args[0] as bigint));
         balances.set(VAULT, of(VAULT) + (args[0] as bigint) * 10n ** 12n);
@@ -487,4 +491,82 @@ test("on p2-alpha-1 the trader and the maker send what they sent before: no clai
     assert.deepEqual(quoter.writes, ["approve", "depositMaker"]);
     assert.equal(quoter.chain.callsOf("readContract:hasRole"), 0);
   }
+});
+
+// The start went on although the faucet refused its claim, so a tick on p2-alpha-1 may lack what it is about to spend.
+for (const [label, role, tick, id, world, call] of [
+  ["maker", "maker", maker, ROLE.MAKER, {}, "depositMaker"] as const,
+  ...bonded,
+]) {
+  test(`on p2-alpha-1 a ${label} that started without its claim sends nothing it cannot pay for, and claims once it can`, async () => {
+    const chain = { ...world, house: true, held: [id], staked: SHARE, claimedToday: true };
+    const agent = await agentOn(["juror", role], chain);
+    await joinOnChain(agent.ctx);
+    await agent.rounds(tick, 3);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+    chain.claimedToday = false;
+    // The fake's bonds cost a whole 18-decimal share, more than a claim: only the maker's deposit is paid by one.
+    if (role !== "maker") agent.balances.set(protocolManifest().shared.busd, 1_000n * SHARE);
+    await agent.rounds(tick, 1);
+    assert.deepEqual(agent.writes, role === "maker" ? ["claim", "approve", call] : ["approve", call]);
+    assert.deepEqual(agent.errors(), []);
+  });
+}
+
+test("on p2-alpha-1 a staked juror that could not pay for its maker role sends no deposit for it", async () => {
+  const agent = await agentOn(["juror", "maker"], { house: true, staked: SHARE, claimedToday: true });
+  await joinOnChain(agent.ctx);
+  await agent.rounds(maker, 3);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), thrice("MAKER_ROLE_NOT_HELD"));
+});
+
+test("on p2-alpha-1 a staked juror whose claim was refused approves no trader stake it cannot pay", async () => {
+  const agent = await agentOn(["juror", "trader"], { house: true, staked: SHARE, claimedToday: true, markets: openForTrade });
+  await joinOnChain(agent.ctx);
+  await agent.rounds(trader, 3);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+});
+
+test("on p2-alpha-1 a claim that is sent but not mined is not sent again, tick after tick", async () => {
+  const agent = await agentOn(["juror", "maker"], { house: true, held: [ROLE.MAKER], staked: SHARE });
+  const busd = protocolManifest().shared.busd;
+  const publicClient = agent.ctx.publicClient as unknown as Record<string, (args: never) => Promise<unknown>>;
+  const { waitForTransactionReceipt, getTransactionCount } = publicClient;
+  // The claim stays in the pool: no receipt arrives, and only the pending count includes it.
+  let stuck = true;
+  publicClient.waitForTransactionReceipt = async (args) => {
+    if (!stuck) return waitForTransactionReceipt!(args);
+    agent.balances.set(busd, 0n);
+    throw new Error("Timed out while waiting for transaction");
+  };
+  publicClient.getTransactionCount = async (args: { blockTag?: string }) =>
+    ((await getTransactionCount!(args as never)) as number) - (stuck && args.blockTag === "latest" ? 1 : 0);
+  await joinOnChain(agent.ctx);
+  assert.deepEqual(agent.writes, ["claim"]);
+  await agent.rounds(maker, 3);
+  assert.deepEqual(agent.writes, ["claim"], "one claim in all");
+  assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+  assert.deepEqual(agent.events("insufficient_funds").map((l) => l.code), thrice("CLAIM_PENDING"));
+  // It lands, and the maker goes on.
+  stuck = false;
+  agent.balances.set(busd, 1_000n * USDC);
+  await agent.rounds(maker, 1);
+  assert.deepEqual(agent.writes, ["claim", "approve", "depositMaker"]);
+});
+
+test("on p2-alpha-1 a trader that started without its claim names what a fill lacks, and sends nothing", async () => {
+  const chain = { house: true, held: [ROLE.TAKER], staked: SHARE, claimedToday: true, markets: openForTrade };
+  const agent = await agentOn(["juror", "trader"], chain);
+  await joinOnChain(agent.ctx);
+  await agent.rounds(trader, 3);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+  assert.equal(agent.events("insufficient_funds").length, 3);
+  chain.claimedToday = false;
+  await agent.rounds(trader, 1);
+  assert.deepEqual(agent.writes, ["claim"]);
+  assert.deepEqual(agent.errors(), ["REACHED_RFQ"]);
 });

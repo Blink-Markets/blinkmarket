@@ -317,8 +317,20 @@ Verification of the update: `pnpm check` (2,685 tests); all 432 Foundry tests an
 
 **`p2-alpha-1`.** An agent now also reaches its loop there without such a role, where its maker would have sent a `depositMaker` that reverts, tick after tick. The check of the role before a spend therefore covers the roles onboarding left out, also before the maker repeats a saved deposit. An agent that holds its roles sends the same transactions as before.
 
-**Limits.** The agent neither tops up nor withdraws such a role; the operator does. On `p2-alpha-1` a start can still stop at the faucet: it claims when the balance is below a stake and the fee, also when nothing is left to pay, and the faucet refuses a second claim within a day.
+**Limits.** The agent neither tops up nor withdraws such a role; the operator does.
 
 **Verification.** On `be812cc`: all 110 Anvil tests, among them a restart with an exiting and with a slashed maker role against the real registry, and `check-changed` against the branch of Task 6 (1,305 tests). Both restarts failed with `RoleAlreadyJoined` before the change. The agent process, restarted on the local platform with an exiting maker role, sent nothing, logged the code and ran its loop. No contract changed, so the Foundry tests were not run. The autonomous drill was not run; it stays pending until a nightly run after the merge.
 
 **Review.** Two rounds, both approved with no Important finding. The Nits of the first are fixed. One of the second stays: a start whose earlier `joinRole` is still pending, and which deposits new asset meanwhile, can stop once; the next start goes on.
+
+### After Task 6. A start on `p2-alpha-1` that the faucet refuses
+
+**Status.** Implemented on top of #193.
+
+**Scope.** On `p2-alpha-1` onboarding claims from the faucet when the balance is below a stake and the fee, also when nothing is left to pay, and the faucet refuses a second claim within a day (`ClaimTooSoon`). That stopped the start, also of a juror with a vote to reveal. A failed claim now stops only an agent that needs it: one that can pay what it owes goes on, and so does a juror with stake, without the roles it cannot pay for. After such a start a role checks its funds before it approves, and tries the claim again when it is short. The claim itself is asked for as before, and an agent whose claim succeeds, or that needs none, makes the same calls. A deployment with a vault has no faucet and is unchanged.
+
+**Limits.** A role left out because it could not be paid for waits for the next start. A process that restarts while its earlier claim is not mined can send one more, which reverts, as before. A staked juror with at least a stake and the fee, but less than it owes for all its roles, makes no claim and can still stop once at the second role; the next start goes on.
+
+**Verification.** On `e53d652`: all 110 Anvil tests and `check-changed` against the branch of #193 (1,483 tests). Onboarding and the maker's tick also ran against the contracts of the `p2-alpha-1` release commit on a local Anvil: a juror with 50 bUSD left restarted the same day and sent nothing, with and without a maker role it could not pay for, and a day later it claimed and joined the maker role. The other roles ran on the fake chain. The autonomous drill was not run; it stays pending until a nightly run after the merge.
+
+**Review.** Two rounds. The first requested changes: the public contracts page did not list the new `ClaimTooSoon` entry of the agent ABI. That and its Nits (a claim repeated while the first was not mined, the trader's log) are fixed, and the second round approved.
