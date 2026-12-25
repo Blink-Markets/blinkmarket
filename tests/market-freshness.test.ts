@@ -107,7 +107,8 @@ async function withFixture<T>(
   options: Parameters<typeof forecastFixture>[0],
   run: (fx: ForecastFixture) => Promise<T>,
 ) {
-  const fx = await forecastFixture(options);
+  // Each test has its own database, a copy of one migrated once: this file starts dozens of them.
+  const fx = await forecastFixture({ ...options, fromSnapshot: true });
   try {
     return await run(fx);
   } finally {
