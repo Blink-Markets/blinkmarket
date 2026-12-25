@@ -9,6 +9,7 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 - **2026-12-17, the creator's exposure limit.** `creatorExposureMultiple` is 5: a creator's open markets may pay out at most 5 times the creator's stake, times the credit multiplier (stage 1 plan, OQ1).
 - **2026-12-17, draft pull requests until the open issues are dealt with.** The user: "這些下一代合約的改動可以先做發draft但不合併，等到issue都處理好再進行接上主線合併" (English gloss: "the next-generation contract changes can be done now and opened as drafts, but not merged; once the issues are all dealt with, connect them to the main line and merge"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified. Each task's branch starts from the branch of the task before it, and its pull request targets that branch, so the diffs stay separate.
 - **2026-12-20, stage 1 is merged.** The contract issues are dealt with, and the user agreed to bring the stage 1 pull requests up to `main` and merge them in order, each after a review and a green `ci-ok`. Later stages stay drafts.
+- **2026-12-24, stage 2 leaves draft.** The user asked to "start change those PRs related to #81 and #93 to review state" and agreed to the plan for it: #132, #133, #148, #149, #153 and #156 are brought up to date from the bottom of the stack and marked ready for review. Their merge is a separate decision. This replaces "Later stages stay drafts" above for these six.
 
 ## Stage 1. Unit of account
 
@@ -191,3 +192,19 @@ Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/
 **Update to the branch of stage 1, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-testnet-amounts` at `cabdc6d`, which has `main` up to #115. The one textual conflict was in `MockYieldVault.t.sol`: it keeps the new `DecimalsToken` and reads the time from the shared `Clock`. Tests that came from `main` were converted too: two reward-event tests in `Jurors.t.sol` read the time from `Clock`, and the security-bound test in `VaultCollateral.t.sol` funds its donors with `fundStake` and moves their stake as `stakeToken`. Outside the test base, only `Faucet.t.sol` still calls the faucet or reads the token's clock.
 
 Verification of the update: all 441 contract tests passed (the branch of Task 6 declares the same number), and both invariant seeds pass, with the repository's pinned solc-js as the compiler Forge uses. `check-changed` against the branch of Task 6 passed (1,527 tests). `pnpm test:anvil` was not run for this update; CI runs it.
+
+### Task 2. The ABIs of the shared contracts are frozen
+
+**Status.** Implemented, in pull request #133.
+
+**Scope.** The ABIs of `p2-alpha-1`'s faucet, test bUSD, token, price source, governor and anchor stand next to the four frozen ones, and `protocolAbiFor` selects all ten by the manifest's `abiHash`. Behaviour does not change.
+
+**Verification.** Every frozen ABI hashes to the committed manifest's value. `pnpm test` 2,353 passed; `pnpm test:anvil` 92 passed; `pnpm typecheck`, `pnpm build:services`, `pnpm test:service-build` and `check-changed` passed. The PostgreSQL and local-alpha commands were not run locally; CI runs them.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Two Low findings go to Task 5:
+- These read the current faucet or anchor ABI of contracts they just deployed, and break when the entries go: `protocol-deployer.ts`, `tests/helpers/shares.ts`, and the Anvil suites `protocol-deploy`, `vault-shares` and `protocol-indexer`.
+- Add a test that no other module reads the current ABI of these contracts.
+
+**Update to the branch of Task 1, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-test-stake-token`, which has `main` up to #115 through the branch of stage 1. The one textual conflict was in this record. No source or test of this task had to change: the frozen ABIs and the generation tests hold against what `main` added since, among it the manifest's `collateral`, the vault entries of `agentAbi`, the deployer's reads of a reused vault and the newer `RewardNotified` of the current jurors contract.
+
+Verification of the update: `check-changed` against the branch of Task 1 passed (1,131 tests), all 103 Anvil tests passed, and `pnpm build:services` and `pnpm test:service-build` (4 passed) passed. The PostgreSQL-backed commands, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.

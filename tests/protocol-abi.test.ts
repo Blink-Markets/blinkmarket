@@ -47,6 +47,7 @@ const artifacts: Record<ProtocolContractName, string> = {
   markets: "BlinkMarkets",
   resolution: "BlinkResolution",
   faucet: "BlinkFaucet",
+  busd: "BlinkTestUSD",
   token: "BlinkToken",
   governor: "BlinkGovernor",
   anchor: "BlinkAnchor",
