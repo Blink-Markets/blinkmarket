@@ -126,17 +126,29 @@ builds on an install.
 The `conventions` job runs that file with `NODE_OPTIONS` and `NODE_TEST_CONTEXT` removed, since
 under them a test run can skip its tests and pass.
 
-The guards also refuse, in every workflow: a variable or a step that reaches the later steps
-(`BASH_ENV`, `PATH`, `GITHUB_ENV`, `GITHUB_PATH`), `defaults` or a step's `shell`, and a token that
-may write checks or statuses; and in `ci.yml`, a planned job that needs any job but `changes`.
+The guards also refuse:
+
+- in every workflow and in the setup action: the variables `NODE_OPTIONS`, `NODE_TEST_*`,
+  `BASH_ENV`, `PATH`, `SHELLOPTS`, `BASHOPTS` and `ACTIONS_ALLOW_UNSECURE_COMMANDS` under any
+  `env`; an `env`, a container or a service that cannot be read because it is an expression; an
+  environment option (`-e`, `--env`, `--env-file`) in a container's or a service's `options`; and a
+  step or a value that names `GITHUB_ENV`, `GITHUB_PATH`, `github.env`, `github.path`, `::set-env`
+  or `::add-path`;
+- in every workflow: `defaults`, a step's `shell`, and a token that may write checks or statuses,
+  or no stated `permissions`;
+- where `pnpm` is called: `working-directory`, `cd`, `pushd` or `env -C`, pnpm under `pnpm exec`,
+  and an option other than `--filter <package>`;
+- in `ci.yml`: a planned job that needs any job but `changes`.
 
 They read text, so they cannot see everything:
 
 - A file that CI runs (a script, a configuration) is not held, only the call to it. It can write
-  `BASH_ENV` or `PATH` for the later steps, or preload code, and so silence the guards in the same
-  pull request. Review is the stop there.
-- A step can build a name at run time in a way the guards do not read.
+  `BASH_ENV` or `PATH` for the later steps, preload code or change directory, and so silence the
+  guards in the same pull request. Review is the stop there.
+- A step can build a name (a variable, a command, a directory change) at run time in a way the
+  guards do not read.
 - Only `pnpm` calls are followed to a script's text: not `npm run` or `node --run`.
+- A container image can carry variables of its own.
 - A step with another token, from the repository's secrets, could still report a `ci-ok`.
 - A top-level `defaults.run.shell` in `ci.yml`, or any edit that stops the guard tests from running,
   is red locally but not in the CI run it poisons. The code owner's approval of `ci.yml` and the

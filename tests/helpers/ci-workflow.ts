@@ -15,12 +15,14 @@ export type Step = {
   env?: Record<string, string>;
   with?: Record<string, unknown>;
   shell?: string;
+  "working-directory"?: string;
 };
 export type Job = {
   needs?: string | string[];
   if?: string;
   container?: string | { image?: string; options?: string };
   env?: Record<string, string>;
+  services?: unknown;
   permissions?: unknown;
   defaults?: unknown;
   outputs?: Record<string, string>;
@@ -72,14 +74,23 @@ const conventionsEnv = "env -u NODE_OPTIONS -u NODE_TEST_CONTEXT ";
 export const conventionsCiRun = `${conventionsEnv}node --import tsx --test tests/repo-conventions.test.ts`;
 
 export const ciText = readFileSync(".github/workflows/ci.yml", "utf8");
-export const workflow = parse(ciText) as Workflow;
+// YAML reads `run: true` as a boolean, and a step's command is text.
+const asWritten = (parsed: Workflow): Workflow => {
+  for (const step of Object.values(parsed.jobs).flatMap((job) => job.steps ?? [])) {
+    if (step.run !== undefined) step.run = String(step.run);
+  }
+  return parsed;
+};
+export const workflow = asWritten(parse(ciText) as Workflow);
 
-/** Every workflow of the repository, parsed. */
+/** Every workflow of the repository, parsed. GitHub reads no other file of the directory. */
 export const workflowFiles = (): { file: string; parsed: Workflow }[] =>
-  readdirSync(".github/workflows").map((name) => {
-    const file = `.github/workflows/${name}`;
-    return { file, parsed: parse(readFileSync(file, "utf8")) as Workflow };
-  });
+  readdirSync(".github/workflows")
+    .filter((name) => /\.ya?ml$/.test(name))
+    .map((name) => {
+      const file = `.github/workflows/${name}`;
+      return { file, parsed: asWritten(parse(readFileSync(file, "utf8")) as Workflow) };
+    });
 
 export const needsOf = (job: Job): string[] =>
   job.needs === undefined ? [] : Array.isArray(job.needs) ? job.needs : [job.needs];

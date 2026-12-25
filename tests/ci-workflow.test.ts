@@ -92,10 +92,7 @@ test("pushes run only on main, since every change arrives through a pull request
 });
 
 test("no run script interpolates a ${{ }} expression; values come through env", () => {
-  for (const file of ["ci.yml", "pages.yml", "autonomous.yml"]) {
-    const parsed = parse(
-      readFileSync(`.github/workflows/${file}`, "utf8"),
-    ) as Workflow;
+  for (const { file, parsed } of workflowFiles()) {
     for (const [jobName, job] of Object.entries(parsed.jobs)) {
       for (const step of job.steps ?? []) {
         if (step.run === undefined) continue;
@@ -517,7 +514,7 @@ test("every job and step of ci.yml has the keys, variables, action and runner th
 
 test("every workflow and the setup action use only the listed actions, at the listed versions", () => {
   const files = [
-    ...readdirSync(".github/workflows").map((name) => `.github/workflows/${name}`),
+    ...workflowFiles().map(({ file }) => file),
     ".github/actions/setup/action.yml",
   ];
   for (const file of files) {
@@ -536,11 +533,9 @@ test("every workflow and the setup action use only the listed actions, at the li
 // The branch rule of main requires a check named ci-ok, and a job reports under its `name`, or its
 // id without one. A second job by that name, in any workflow, reports under the required name.
 test("only the ci-ok job of ci.yml reports a check named ci-ok", () => {
-  for (const file of readdirSync(".github/workflows")) {
-    const parsed = parse(readFileSync(`.github/workflows/${file}`, "utf8")) as {
-      jobs: Record<string, { name?: string }>;
-    };
-    for (const [id, job] of Object.entries(parsed.jobs)) {
+  for (const { file: path, parsed } of workflowFiles()) {
+    const file = path.replace(".github/workflows/", "");
+    for (const [id, job] of Object.entries(parsed.jobs as Record<string, { name?: string }>)) {
       // An expression can evaluate to any name.
       assert.ok(!String(job.name ?? "").includes("${{"), `${file} job ${id}: write its name out, without an expression`);
       if (file === "ci.yml" && id === "ci-ok") {
