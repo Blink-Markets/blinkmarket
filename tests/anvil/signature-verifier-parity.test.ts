@@ -7,6 +7,7 @@ import {
   serializeCompactSignature,
   serializeErc6492Signature,
   signatureToCompactSignature,
+  zeroAddress,
   type Address,
   type Hex,
   type LocalAccount,
@@ -200,6 +201,8 @@ test("every encoding of the owner's signature, for an EOA, a wallet and others",
     ["a wallet that refuses", refusing, false],
     ["a wallet that reverts", reverting, false],
     ["a contract that is no wallet", factory, false],
+    // ecrecover answers zero for what it cannot recover: that is not a signature by this address.
+    ["the zero address", zeroAddress, false],
   ];
   const rows = [];
   for (const kind of kinds) {
@@ -248,7 +251,7 @@ test("the zero address signs nothing that carries a signer", async () => {
     rows.push({
       label: "zero address, another signer",
       kind,
-      address: "0x0000000000000000000000000000000000000000" as Address,
+      address: zeroAddress,
       signature: await sign(owner, kind),
       expected: false,
     });
