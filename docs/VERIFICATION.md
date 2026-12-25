@@ -153,9 +153,10 @@ They read text, so they cannot see everything:
   `pnpm` calls inside it. It can write
   `BASH_ENV` or `PATH` for the later steps, preload code or change directory, and so silence the
   guards in the same pull request. Review is the stop there.
-- The guards read the text of the steps. Shell text that another program unpacks or builds (an
+- The guards read the text of the steps. Shell text that the shell or another program unpacks or builds (an
   escape other than `\n`, `\r`, `\t`, `\x0a` and `\012`, `eval`, a variable that holds a command,
-  a name written in pieces, a separator inside `$(…)`, or a quoted one in a command other than `env`
+  a name written in pieces, brace expansion or `$'…'` quoting that builds an option or a name, a
+  separator inside `$(…)`, or a quoted one or a redirection's `&` in a command other than `env`
   or `sudo`) is not held. Such an edit is still a workflow change, which the code owner reviews, and
   `tests/ci-workflow.test.ts` holds the command of every `ci.yml` step without an id and runs the
   two with one.
