@@ -27,7 +27,7 @@ import {
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
-import { ensureShares, ensureVaultShares, send } from "../lib/session.ts";
+import { ensureShares, ensureVaultShares, roleState, send } from "../lib/session.ts";
 import { traderQuantityOf } from "../lib/sizes.ts";
 import type { PendingFill } from "../lib/state.ts";
 
@@ -122,17 +122,16 @@ const consumedNow = (ctx: AgentContext, digest: Hex) =>
     args: [digest],
   });
 
-/** Joins TAKER once; the stake is approved exactly. An agent on a vault that cannot pay it sends nothing. */
+/**
+ * Joins TAKER once; the stake is approved exactly. An agent on a vault that cannot pay it sends nothing, and neither
+ * does one whose role the registry refuses to join (exiting, or slashed below the minimum: see `roleState`).
+ */
 async function ensureTakerRole(ctx: AgentContext) {
   const { generation, params } = ctx.deployment;
   const registry = generation.registry as Hex;
-  const held = await ctx.publicClient.readContract({
-    address: registry,
-    abi: agentAbi.registry,
-    functionName: "hasRole",
-    args: [ctx.account.address, ROLE.TAKER],
-  } as never);
-  if (held) return;
+  const state = await roleState(ctx, ROLE.TAKER);
+  if (state === "held") return;
+  if (state !== "joinable") throw new Error("TRADER_ROLE_NOT_HELD");
   const stake = BigInt(params.minRoleStake);
   await ensureVaultShares(ctx, stake);
   await send(ctx, "APPROVE_STAKE", {

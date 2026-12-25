@@ -36,6 +36,11 @@ type Setup = {
   booking?: (cents: bigint) => bigint;
   registered?: boolean;
   held?: boolean;
+  /**
+   * The stake of roles the registry has on record although `hasRole` denies them: one that is exiting (the whole
+   * stake) or was slashed below the minimum. `joinRole` refuses them.
+   */
+  onRecord?: Record<number, bigint>;
   /** What the juror already has staked or waiting to leave. */
   staked?: bigint;
   platformTokens?: bigint;
@@ -61,8 +66,10 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
   const calls: { to: string; fn: string; args: readonly unknown[] }[] = [];
   const events: string[] = [];
   const logged: Record<string, unknown> = {};
+  const lines: [string, unknown][] = [];
   let registered = setup.registered ?? false;
-  const joined = new Set<number>(setup.held ? Object.values(ROLE) : []);
+  const onRecord = setup.onRecord ?? {};
+  const joined = new Set<number>(setup.held ? Object.values(ROLE).filter((role) => !(role in onRecord)) : []);
   let cents = setup.cents ?? 100n;
   const scale = 100n * 1_000_000_000_000n; // a price of 1: one share (18 decimals) is worth one bUSD (6)
   const publicClient = {
@@ -77,12 +84,17 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
       if (functionName === "isRegistered") return registered;
       // As in BlinkRegistry: a juror stakes in the jurors contract, so registration alone holds the JUROR role.
       if (functionName === "hasRole") return args[1] === ROLE.JUROR ? registered : joined.has(args[1] as number);
+      if (functionName === "roleStake") {
+        const role = args[1] as number;
+        return joined.has(role) ? BigInt(deployment.params.minRoleStake) : (onRecord[role] ?? 0n);
+      }
       if (functionName === "slashableStake") return setup.staked ?? 0n;
       throw new Error("unexpected read " + functionName);
     },
     estimateContractGas: async ({ address, functionName, args }: { address: string; functionName: string; args?: readonly unknown[] }) => {
       // The registry refuses `joinRole(JUROR)` (`JurorUsesToken`), so the estimate that comes before a send reverts.
       if (functionName === "joinRole" && args![0] === ROLE.JUROR) throw new Error("JurorUsesToken");
+      if (functionName === "joinRole" && (args![0] as number) in onRecord) throw new Error("RoleAlreadyJoined");
       if (functionName === setup.stakeStuck && (functionName === "stake" || args?.[0] === JURORS))
         throw new Error("execution reverted");
       if (setup.assetStuck && address === ASSET && functionName === "approve") throw new Error("execution reverted");
@@ -115,6 +127,7 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
   const record = (event: string, fields?: unknown) => {
     events.push(event);
     logged[event] = fields;
+    lines.push([event, fields]);
   };
   const log = Object.assign(record, { redact: () => undefined });
   const deployment = {
@@ -132,7 +145,7 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
     walletClient,
     log,
   } as unknown as AgentContext;
-  return { ctx, calls, events, logged, balances, token };
+  return { ctx, calls, events, logged, lines, balances, token };
 }
 
 const names = (calls: { fn: string }[]) => calls.map((c) => c.fn);
@@ -444,4 +457,66 @@ test("on p2-alpha-1 an agent still claims, and a juror stakes its whole platform
   const fresh = fakeAgent("busd", { platformTokens: 1_000n * SHARE }, ["juror"]);
   await joinOnChain(fresh.ctx);
   assert.deepEqual(names(fresh.calls), ["claim", "approve", "register", "approve", "stake"]);
+});
+
+// `hasRole` is false for these roles, and `joinRole` reverts with `RoleAlreadyJoined`.
+const blocked = (kind: "shares" | "busd") => {
+  const min = BigInt((kind === "shares" ? params : legacyParams).minRoleStake);
+  return [
+    ["ROLE_EXITING", min],
+    ["ROLE_STAKE_TOO_LOW", min - 1n],
+  ] as const;
+};
+
+for (const kind of ["shares", "busd"] as const) {
+  const name = kind === "shares" ? "a vault deployment" : "p2-alpha-1";
+  test(`on ${name} an agent goes on without a role that is exiting or slashed, and still joins the others`, async () => {
+    for (const [code, stake] of blocked(kind)) {
+      const funds = kind === "shares" ? { shares: 100n * SHARE } : { assets: 500_000_000n };
+      const setup = { registered: true, staked: 10n * SHARE, onRecord: { [ROLE.MAKER]: stake }, ...funds };
+      const agent = fakeAgent(kind, setup, ["juror", "maker", "proposer"]);
+      await joinOnChain(agent.ctx);
+      // One approval and one join, both for the proposer: nothing is sent for the maker.
+      assert.deepEqual(names(agent.calls), ["approve", "joinRole"], code);
+      assert.equal(agent.calls[1]!.args[0], ROLE.PROPOSER, code);
+      assert.deepEqual(agent.lines, [
+        ["role_not_joinable", { role: "maker", code, stake: stake.toString() }],
+        ["joined_role", { role: "proposer" }],
+      ]);
+    }
+  });
+}
+
+test("a staked juror short of the stake of another role still logs the role that cannot be joined", async () => {
+  for (const [code, stake] of blocked("shares")) {
+    const setup = { registered: true, staked: 10n * SHARE, onRecord: { [ROLE.MAKER]: stake, [ROLE.TAKER]: stake } };
+    const agent = fakeAgent("shares", setup, ["juror", "maker", "trader", "proposer"]);
+    await joinOnChain(agent.ctx);
+    assert.deepEqual(agent.calls, [], code);
+    assert.deepEqual(agent.lines.filter(([event]) => event === "role_not_joinable"), [
+      ["role_not_joinable", { role: "maker", code, stake: stake.toString() }],
+      ["role_not_joinable", { role: "trader", code, stake: stake.toString() }],
+    ]);
+    assert.ok(agent.events.includes("juror_top_up_skipped"), code);
+  }
+});
+
+test("onboarding asks no funds for a role that cannot be joined", async () => {
+  for (const [code, stake] of blocked("shares")) {
+    // Nothing is left to pay for, so an agent without funds starts, a trader whose own role is blocked included.
+    for (const [role, id] of [["maker", ROLE.MAKER], ["trader", ROLE.TAKER]] as const) {
+      const agent = fakeAgent("shares", { registered: true, onRecord: { [id]: stake } }, [role]);
+      await joinOnChain(agent.ctx);
+      assert.deepEqual(agent.calls, [], `${role} ${code}`);
+      assert.equal(agent.events.includes("insufficient_funds"), false, `${role} ${code}`);
+    }
+    // A juror's top-up keeps back no stake for a trader role that cannot be joined.
+    const juror = fakeAgent(
+      "shares",
+      { registered: true, shares: 6n * SHARE, staked: 4n * SHARE, onRecord: { [ROLE.TAKER]: stake } },
+      ["juror", "trader"],
+    );
+    await joinOnChain(juror.ctx);
+    assert.deepEqual(juror.calls, stakeCalls(6n * SHARE), code);
+  }
 });
