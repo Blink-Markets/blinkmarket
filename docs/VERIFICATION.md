@@ -131,8 +131,8 @@ The guards also refuse:
 
 - in every workflow and in the setup action: the variables `NODE_OPTIONS`, `NODE_TEST_*`,
   `BASH_ENV`, `BASH_FUNC_*`, `PATH`, `SHELLOPTS`, `BASHOPTS`, `LD_PRELOAD`, `pnpm_config_*` (in any
-  case) and `ACTIONS_ALLOW_UNSECURE_COMMANDS`, under any `env` or assigned in a run script (`NAME=`,
-  `NAME+=`); an `env`, a container or a service that cannot be read because it is an expression; an
+  case) and `ACTIONS_ALLOW_UNSECURE_COMMANDS`, under any `env` or written as `NAME=` or `NAME+=` in a
+  run script; `env -S` and `--split-string` in a run script; an `env`, a container or a service that cannot be read because it is an expression; an
   environment option (`-e`, `--env`, `--env-file`) in a container's or a service's `options`, read
   as words that only double quotes group, which is how we read the runner's source (not run); and a
   step or a value that names `GITHUB_ENV`, `GITHUB_PATH`, `github.env`, `github.path`, `::set-env`
@@ -152,8 +152,12 @@ They read text, so they cannot see everything:
   `pnpm` calls inside it. It can write
   `BASH_ENV` or `PATH` for the later steps, preload code or change directory, and so silence the
   guards in the same pull request. Review is the stop there.
-- A step can build a name (a variable, a command, a directory change) at run time, or write it in
-  pieces, in a way the guards do not read.
+- The guards read the text of the steps. Shell text that another program unpacks or builds (an
+  escape other than `\n`, `\r`, `\t`, `\x0a` and `\012`, `eval`, a variable that holds a command,
+  a name written in pieces, a separator inside `$(…)`, or a quoted one in a command other than `env`
+  or `sudo`) is not held. Such an edit is still a workflow change, which the code owner reviews, and
+  `tests/ci-workflow.test.ts` holds the command of every `ci.yml` step without an id and runs the
+  two with one.
 - A directory changed in another way is not seen: by a sourced file or a function, or by a
   wrapper's option that is not listed above (`unshare --wd`).
 - Other variables are not read, though some change what a tool runs. Nor is one of the names above

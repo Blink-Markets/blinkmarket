@@ -144,7 +144,7 @@ const environmentOption = /^(-(?!-)[A-Za-z]*e|--env(-file)?(=|$))/;
  * nothing, and each is dropped from a word before it is judged, which can only refuse more.
  */
 const setsVariables = (options: unknown): boolean =>
-  ([options ?? ""].flat().join(" ").match(/(?:\\\\|\\"|"(?:\\\\|\\"|[^"])*"|[^\s"])+/g) ?? [])
+  ([options ?? ""].flat().join(" ").match(/(?:\\\\|\\"|"(?:\\\\|\\"|[^"])*"|[^\s"]|")+/g) ?? [])
     .map((word) => word.replace(/["'\\]/g, ""))
     .some((word) => environmentOption.test(word));
 
@@ -163,6 +163,8 @@ test("an environment option is found as a word of the options, not inside anothe
     "--health-cmd='a --env b'",
     "--name a\\ -e BASH_ENV=x",
     '--name a" -e A=1',
+    '-"eA=1',
+    '--user 1 -"-env=A=1',
     '--name a\\" -e A=1 \\"',
   ]) {
     assert.ok(setsVariables(options), JSON.stringify(options));
@@ -191,10 +193,14 @@ test("no workflow sets a variable that skips tests or runs a file first, and no 
       for (const [service, value] of services) holders.push([`service ${service} of job ${name}`, value]);
       for (const [index, step] of (job.steps ?? []).entries()) {
         holders.push([`job ${name}, step ${index + 1}`, step]);
-        assert.ok(
-          !forbiddenAssignment.test(joinedLines(String(step.run ?? "")).replace(/["'\\]/g, "")),
-          `remove this assignment from ${file}, job ${name}, step ${index + 1}: under it a command can pass without ` +
-            "running its work (a comment or quoted text is read as code: reword it)",
+        const problem = scriptProblem(String(step.run ?? ""));
+        assert.equal(
+          problem,
+          undefined,
+          `remove this ${problem} from ${file}, job ${name}, step ${index + 1}: under it a command can pass without ` +
+            "running its work. For a tool, call it by its full path (a new tool directory goes into the setup " +
+            "action, which the code owner reviews); for `env -S`, write the command out. A comment or quoted " +
+            "text is read as code: reword it",
         );
         assert.ok(
           !laterStepsFile.test(JSON.stringify(step)),
@@ -297,11 +303,53 @@ const manifestScripts = (path: string): Record<string, string> =>
 const manifests = trackedFiles.filter((path) => /(^|\/)package\.json$/.test(path));
 
 /**
- * The text with each line that ends in a backslash joined to the next. A line with a `#` gets a
- * space there: it may be a comment, which does not continue, so the next line's first word stays one.
+ * The ways a script's text is read, so that what any of them shows is found: as written, and with
+ * the escapes `\\n`, `\\r`, `\\x0a` and `\\012` as line breaks and `\\t` as a space (`$'…'` and `printf`
+ * make them so); each with a line that ends in a backslash joined to the next both with nothing, as
+ * the shell does, and with a space, which keeps the next line's first word one after a comment.
  */
-const joinedLines = (text: string): string =>
-  text.replace(/^([^\n]*)\\\r?\n/gm, (_, line: string) => (line.includes("#") ? `${line} ` : line));
+function readings(text: string): string[] {
+  const unescaped = text.replace(/\\(?:n|r|x0?[aA]|0?12)/g, "\n").replace(/\\t/g, " ");
+  return [...new Set([text, unescaped].flatMap((read) => ["", " "].map((joint) => read.replace(/\\\r?\n/g, joint))))];
+}
+
+/** A reading with no separator inside quotes or after a backslash, then without those marks. */
+const oneCommand = (read: string): string =>
+  read
+    .replace(/\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g, (part) => part.replace(/[;&|\n]/g, " "))
+    .replace(/["'\\]/g, "");
+
+/** What a run script's text does that no step may: assign a refused variable, or `env -S`. */
+function scriptProblem(run: string): "assignment" | "`env -S`" | undefined {
+  for (const read of readings(run)) {
+    if (forbiddenAssignment.test(read.replace(/["'\\]/g, ""))) return "assignment";
+    if (/\benv(?![\w-])[^;&|\n]*\s(-[A-Za-z]*S|--s[a-z-]*)/.test(oneCommand(read))) return "`env -S`";
+  }
+  return undefined;
+}
+
+test("a refused assignment or env -S is found through escapes and continuations", () => {
+  for (const run of [
+    "PATH=/x pnpm a",
+    "bash -c $'true\\nBASH_ENV=x bash s.sh'",
+    "printf 'x\\x0aLD_PRELOAD=y z' | bash",
+    "echo \"#\"; BASH_\\\nENV=x true",
+  ]) {
+    assert.equal(scriptProblem(run), "assignment", JSON.stringify(run));
+  }
+  for (const run of [
+    'env -S"A=1 bash s.sh"',
+    'env -S"-C x bash" -c "set -e; pnpm a"',
+    "env -iS 'x y'",
+    "env --split-string=x",
+    'env A="a;b" -S x',
+  ]) {
+    assert.equal(scriptProblem(run), "`env -S`", JSON.stringify(run));
+  }
+  for (const run of ["env -u NODE_OPTIONS node x", "TZ=UTC git show -s", "printf '%s\\n' \"$PATH\"", "git -S x"]) {
+    assert.equal(scriptProblem(run), undefined, run);
+  }
+});
 
 // The finder does not tell a comment or a quoted text from a command: whatever it could skip, a
 // shell might still run (a heredoc, a string over lines). So every message says this.
@@ -314,7 +362,14 @@ const readAsCode = " (A comment or quoted text that mentions pnpm or cd is read 
  * script's. `pnpm exec`, `install`, `store` and `--version` run no script.
  */
 function scriptCalls(text: string, own: string): { manifest: string; name: string; command: string }[] {
-  const code = joinedLines(text);
+  const calls = new Map<string, { manifest: string; name: string; command: string }>();
+  for (const read of readings(text)) {
+    for (const call of callsAsRead(read, text, own)) calls.set(`${call.manifest} ${call.name}`, call);
+  }
+  return [...calls.values()];
+}
+
+function callsAsRead(code: string, text: string, own: string): { manifest: string; name: string; command: string }[] {
   const calls: { manifest: string; name: string; command: string }[] = [];
   // The look-ahead keeps each `pnpm` of a command a match of its own.
   const commands = [...code.matchAll(/\bpnpm(?![\w./-])(?=([^&|;\n)]*))/g)];
@@ -324,7 +379,7 @@ function scriptCalls(text: string, own: string): { manifest: string; name: strin
   // `find -execdir`, before pnpm in one command.
   assert.ok(
     !/(?<![\w./-])(cd|pushd)(?![\w./-])/.test(unquoted) &&
-      !/\b(env|sudo)(?![\w-])[^;&|\n]*\s(-[A-Za-z]*[CD]|--ch[a-z]*)/.test(unquoted) &&
+      !/\b(env|sudo)(?![\w-])[^;&|\n]*\s(-[A-Za-z]*[CD]|--ch[a-z]*)/.test(oneCommand(code)) &&
       !/(?<![\w.-])(-[A-Za-z]*[CD][^\s;&|]*|--chdir(=[^\s;&|]*)?|-execdir|-okdir)(?![\w-])[^;&|\n]*\bpnpm(?![\w./-])/.test(unquoted),
     `\`${text.trim()}\`: it changes directory, so scriptCalls in tests/repo-conventions.test.ts cannot tell ` +
       `which package's script pnpm runs: use pnpm --filter <package> instead.${readAsCode}`,
@@ -379,6 +434,17 @@ test("the finder of script calls follows each form it reads, and refuses the oth
     "package.json install",
     "package.json a",
   ]);
+  // A name split over lines is read as the shell joins it, after a `#` too, and escapes as breaks.
+  for (const [text, name] of [
+    ['echo "#"; pnpm a\\\n:evil', "a:evil"],
+    ['echo "$#"; pnpm a\\\n:evil', "a:evil"],
+    ["bash -c $'set -e\\npnpm a'", "a"],
+    ["printf 'set -e\\npnpm a\\n' | bash", "a"],
+    ["bash -c $'true\\x0apnpm a'", "a"],
+    ["bash -c $'true\\012pnpm a'", "a"],
+  ] as const) {
+    assert.ok(calls(text).includes(`package.json ${name}`), JSON.stringify(text));
+  }
   // A directory option of another command is not one of `env`.
   for (const text of [
     "git -C x status\npnpm a",
@@ -427,6 +493,9 @@ test("the finder of script calls follows each form it reads, and refuses the oth
     "env -C x bash <<EOF\npnpm a\nEOF",
     'echo "#"; env -C x \\\npnpm a',
     "/usr/bin/env -Cx true && pnpm a",
+    "bash -c $'set -e\\ncd x\\ntrue; pnpm a'",
+    'env A="a;b" -C x bash -c "set -e; pnpm a"',
+    'env A=a\\;b -C x bash -c "set -e; pnpm a"',
     "sudo --chdir=x true; pnpm a",
     "env -iC x pnpm a",
     "env --chdir=x pnpm a",
