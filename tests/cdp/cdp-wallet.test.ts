@@ -58,7 +58,7 @@ const world = parseWorld(
           sources: ["https://example.com/cdp-check"],
         },
         closeInSeconds: 240,
-        maxPairs: 100,
+        maxPairs: 25,
       },
     },
     suggestions: {},
@@ -141,7 +141,7 @@ async function write(platform: AlphaPlatform, who: LocalAccount, address: string
 
 /**
  * Three jurors stake shares: createMarket is bounded by what the jurors have at stake, and the stake that carries a
- * level-0 round costs a tenth of its value, so the market of 100 pairs needs 2,000 shares, more than two claims buy.
+ * level-0 round costs a tenth of its value, so the market of 25 pairs needs 500 shares.
  */
 async function stakeJurors(platform: AlphaPlatform) {
   const { deployment } = platform;
@@ -164,12 +164,14 @@ async function openMarket(platform: AlphaPlatform, dirs: string[]): Promise<stri
   const marketId = String(events(agent, "market_created")[0]?.marketId);
   const markets = platform.deployment.generation.markets;
   const chainTime = async () => (await platform.anvil.publicClient.getBlock()).timestamp;
-  const { openAt } = (await platform.anvil.publicClient.readContract({
+  const { openAt, maxPairs } = (await platform.anvil.publicClient.readContract({
     address: markets as Hex,
     abi: agentAbi.markets,
     functionName: "getMarket",
     args: [BigInt(marketId)],
-  } as never)) as { openAt: bigint };
+  } as never)) as { openAt: bigint; maxPairs: bigint };
+  // Within the caps: the creator would silently shrink a larger size.
+  assert.equal(maxPairs, BigInt(world.questions.q!.maxPairs!), "the market has the size the world asks for");
   await waitFor("the creation window", async () => (await chainTime()) >= openAt, 120_000, 500);
   await write(platform, platform.accounts.keeper, markets, agentAbi.markets as Abi, "open", [BigInt(marketId)]);
   await waitFor("the market open in the index", async () => (await agent.ctx.client.getMarket({ marketId })).market.state === "OPEN", 120_000);
