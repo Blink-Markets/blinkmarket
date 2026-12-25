@@ -30,7 +30,10 @@ test("prefetching the Team page does not download its photos", async ({ page }, 
     if (/\/team\/[^/]+\.(png|jpg)$/.test(new URL(request.url()).pathname)) photos.push(request.url());
   });
   // The payload of the Team page itself: the one that lists what to preload for it.
-  const prefetch = page.waitForResponse(async (response) => new URL(response.url()).searchParams.has("_rsc") && (await response.text().catch(() => "")).includes("The people behind Blink"));
+  const prefetch = page.waitForResponse((response) => {
+    const segment = response.request().headers()["next-router-segment-prefetch"] ?? "";
+    return segment.startsWith("/team/") && segment.endsWith("__PAGE__");
+  });
   await page.goto("./");
   // On mobile the Team link is only on screen, and so only prefetched, once the menu is open.
   if (info.project.name.endsWith("-mobile")) await page.getByRole("button", { name: "Menu" }).click();
