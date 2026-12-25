@@ -9,10 +9,9 @@ import type { AgentContext, AgentDeployment } from "../lib/env.ts";
 import { confirmedHead, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import { send } from "../lib/session.ts";
+import { makerBalanceUnitsOf } from "../lib/sizes.ts";
 import { redeemFinal } from "./trader.ts";
 
-/** The working balance, in whole units of the deployment's collateral. */
-const WORKING_BALANCE_UNITS = 100n;
 const HALF_SPREAD_BPS = 300;
 const QUOTE_LIFETIME_SECONDS = 30n;
 /** A quote with less than this left before the market closes is not worth posting. */
@@ -21,9 +20,9 @@ const DEPOSITED = "maker.deposited";
 /** The RFQs this process has dealt with: the relay holds one quote per maker per RFQ. */
 const answered = new WeakMap<AgentContext, Set<string>>();
 
-/** What the maker deposits: 100 whole units of the collateral, 100,000,000 base units on p2-alpha-1. */
-export const workingBalanceOf = (deployment: Pick<AgentDeployment, "shared" | "collateral">): bigint =>
-  WORKING_BALANCE_UNITS * collateralOf(deployment).unit;
+/** What the maker deposits: 10 times the trader's quantity in whole units of the collateral (100, or 100,000,000 base units, on p2-alpha-1). */
+export const workingBalanceOf = (deployment: Pick<AgentDeployment, "shared" | "collateral" | "params">): bigint =>
+  makerBalanceUnitsOf(deployment.params) * collateralOf(deployment).unit;
 
 const actedOn = (ctx: AgentContext, action: string) => (ctx.state.data.acted[action] ??= []);
 const markets = (ctx: AgentContext) => ctx.deployment.generation.markets as Hex;

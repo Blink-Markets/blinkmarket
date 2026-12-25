@@ -27,7 +27,7 @@ function traderOn(items: ReturnType<typeof open>[]) {
     deployment: {
       generation: { markets: "0x" + "bb".repeat(20), registry: "0x" + "cc".repeat(20) },
       shared: { busd: "0x" + "dd".repeat(20), faucet: "0x" + "ee".repeat(20) },
-      params: { feeBps: "100", minRoleStake: "1000000", registrationFee: "1000000" },
+      params: { feeBps: "100", minRoleStake: "1000000", registrationFee: "1000000", maxFillShares: 100 },
     },
     state: { data: emptyState(), save: async () => undefined },
     model: { probabilityBps: async () => 7000 },
@@ -88,7 +88,9 @@ test("no RFQ is posted when every OPEN market is full", async () => {
  * the room. A maker quotes every RFQ. Each trader has its own wallet, the chain is shared.
  */
 function twoTraders() {
-  const deployment = protocolManifest("trader-full-market");
+  // A fill cap of 100 gives each trader 10 shares a fill (`traderQuantityOf`), all the room the market has.
+  const manifest = protocolManifest("trader-full-market");
+  const deployment = { ...manifest, params: { ...manifest.params, maxFillShares: 100 } };
   const markets = deployment.generation.markets as Hex;
   const specHash = "0x" + "77".repeat(32);
   const chain = { minted: 0n, maxPairs: 10n, fillAttempts: 0 };
@@ -120,15 +122,17 @@ function twoTraders() {
         },
       },
       walletClient: {
-        writeContract: async ({ functionName }: { functionName: string }) => {
+        writeContract: async ({ functionName, args }: { functionName: string; args?: readonly unknown[] }) => {
           if (functionName === "fillQuote") {
             chain.fillAttempts++;
+            // The chain mints what the quote says.
+            const quantity = BigInt((args![0] as { quantity: string }).quantity);
             // The node's gas estimate reverts: CapExceeded, and nothing is broadcast.
-            if (chain.minted + 10n > chain.maxPairs)
+            if (chain.minted + quantity > chain.maxPairs)
               throw new BaseError("execution reverted", {
                 cause: new ContractFunctionRevertedError({ abi: agentAbi.markets, functionName: "fillQuote" }),
               });
-            chain.minted += 10n;
+            chain.minted += quantity;
           }
           return ("0x" + (functionName === "fillQuote" ? "ab" : "cd").repeat(32)) as Hex;
         },

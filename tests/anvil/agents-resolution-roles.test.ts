@@ -96,7 +96,7 @@ const worldJson = () => ({
       {
         spec: questionSpec(key),
         closeInSeconds: 400,
-        maxPairs: 50,
+        maxPairs: 5,
         ...(key === "gm" ? { sources: { "https://example.com/results": "results.txt" } } : {}),
       },
     ]),
@@ -357,7 +357,7 @@ async function createMarket(key: Key): Promise<Created> {
       closeAt,
       proposalDeadline: closeAt + 200n,
       hardDeadline: closeAt + 1200n,
-      maxPairs: 50n,
+      maxPairs: 5n,
     },
   ]);
   const [created] = parseEventLogs({ abi: agentAbi.markets, logs: receipt.logs, eventName: "MarketCreated" });
@@ -1069,7 +1069,7 @@ test("missing evidence bytes change neither the challenger's nor the juror's ans
   await warpTo(m.closeAt);
   // A proposal for YES whose evidence hash names bytes nobody ever stored.
   const evidenceHash = keccak256(toBytes("evidence that was never uploaded"));
-  const bond = (50n * UNIT * BigInt(platform.deployment.params.proposerBondBps)) / 10_000n;
+  const bond = (5n * UNIT * BigInt(platform.deployment.params.proposerBondBps)) / 10_000n;
   const { proposer: account } = platform.accounts;
   await write(account, collateral(), agentAbi.usd as Abi, "approve", [resolution(), bond]);
   await write(account, resolution(), agentAbi.resolution as Abi, "propose", [
@@ -1212,7 +1212,7 @@ test("conflicted juror never commits", { timeout: 900_000 }, async () => {
     maker: maker.address.toLowerCase(),
     taker: taker.address.toLowerCase(),
     side: "0" as const,
-    quantity: "10",
+    quantity: "5",
     priceBps: "5000",
     validAfter: String(now),
     expiresAt: String(now + 50n),
@@ -1227,7 +1227,7 @@ test("conflicted juror never commits", { timeout: 900_000 }, async () => {
       maker: maker.address,
       taker: taker.address,
       side: 0,
-      quantity: 10n,
+      quantity: 5n,
       priceBps: 5000,
       validAfter: now,
       expiresAt: now + 50n,
@@ -1242,7 +1242,7 @@ test("conflicted juror never commits", { timeout: 900_000 }, async () => {
     functionName: "getPosition",
     args: [m.marketId, taker.address],
   });
-  assert.equal(yes, 10n);
+  assert.equal(yes, 5n);
 
   await propose(m);
   await run(agents.challenger, challenger);

@@ -289,8 +289,8 @@ export async function startRfqStack() {
           await write(juror, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);
         }
       },
-      /** A class-B market, open now, closing `closeIn` seconds from now; its spec is stored unless `readableSpec` is false; `maxPairs` counts against the jurors' security room. */
-      async createOpenMarket(closeIn = 600n, readableSpec = true, maxPairs = 100n) {
+      /** A class-B market, open now, closing `closeIn` seconds from now; its spec is stored unless `readableSpec` is false; `maxPairs` counts against the jurors' security room and the creator's limit (25 pairs at the minimum stake). */
+      async createOpenMarket(closeIn = 600n, readableSpec = true, maxPairs = 10n) {
         const parserHash = keccak256(toBytes("rfq-stack-parser"));
         // A spec the API can read, so that an agent's model can be asked about the market.
         const title = "rfq-stack-spec-" + Math.random();
@@ -391,7 +391,7 @@ export async function startRfqStack() {
           maker: maker.toLowerCase(),
           taker: taker.toLowerCase(),
           side: "0",
-          quantity: "10",
+          quantity: "5",
           priceBps: "4000",
           validAfter: String(now),
           expiresAt: String(now + 60n),

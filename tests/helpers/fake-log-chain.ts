@@ -192,7 +192,8 @@ export async function fakeAgent(chain: FakeLogChain, options: FakeAgentOptions =
       // A p2-alpha-1 deployment, whose dispute events these fakes use.
       contracts: { BlinkResolution: { abiHash: "0xababaf21042111812347a572e80b79f8ce8cce01f4905bc93291457382f57f7e" } },
       shared: { busd: ME, faucet: ME },
-      params: {},
+      // p2-alpha-1's cap on a fill, so a maker deposits 100 units and a trader trades 10 (6-decimal collateral).
+      params: { maxFillShares: 100 },
     },
     publicClient,
     walletClient,

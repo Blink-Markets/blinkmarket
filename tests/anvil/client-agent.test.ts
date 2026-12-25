@@ -7,7 +7,6 @@ import { quoteStruct, startRfqStack } from "../helpers/rfq-stack.ts";
 import { runTrader } from "../helpers/trader-agent.ts";
 import { UNIT_18 } from "../helpers/units.ts";
 
-const QUANTITY = "10";
 const PRICE_BPS = "4000";
 const POLL_MS = 100;
 
@@ -91,8 +90,8 @@ test(
       assert.equal(result.finalOutcome, "YES");
       assert.match(result.fillTxHash, /^0x[0-9a-f]{64}$/);
       assert.match(result.redeemTxHash, /^0x[0-9a-f]{64}$/);
-      // 10 YES shares bought at 40% pay one whole share each when YES wins.
-      assert.equal(result.payoutMicros, String(10n * UNIT_18));
+      // The trader buys 1 YES share (maxFillShares 5 / 10), which pays one whole share when YES wins.
+      assert.equal(result.payoutMicros, String(UNIT_18));
 
       // The index agrees: the digest is consumed and the maker's stats show one relayed, filled quote.
       await stack.sync();

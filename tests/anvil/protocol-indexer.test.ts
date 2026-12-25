@@ -252,7 +252,7 @@ test(
             closeAt: now + 600n,
             proposalDeadline: now + 700n,
             hardDeadline: now + 1200n,
-            maxPairs: 100n,
+            maxPairs: 10n,
           },
         ],
       );
@@ -273,7 +273,7 @@ test(
           maker: anvil.accounts[who].address,
           taker: anvil.accounts.taker.address,
           side: 0,
-          quantity: 10n,
+          quantity: 5n,
           priceBps: 6000,
           validAfter: time,
           expiresAt: time + 60n,
@@ -306,19 +306,19 @@ test(
         "incrementMakerEpoch",
       );
       const filled = await check();
-      // The maker pays Params.makerFeeShareBps of the taker rate on the notional (10 shares at one whole unit each).
+      // The maker pays Params.makerFeeShareBps of the taker rate on the notional (5 shares at one whole unit each; the cap on a fill is 5).
       const makerFee =
-        (10n * UNIT_18 *
+        (5n * UNIT_18 *
           BigInt(d.params.feeBps) *
           BigInt(d.params.makerFeeShareBps ?? 0)) /
         100_000_000n;
       assert.ok(makerFee > 0n);
-      assert.equal(filled.markets.get("1")?.escrowMicros, String(20n * UNIT_18));
+      assert.equal(filled.markets.get("1")?.escrowMicros, String(10n * UNIT_18));
       assert.equal(
         filled.makers.get(anvil.accounts.maker.address.toLowerCase())
           ?.freeMicros,
-        // 100 shares deposited, less the maker's cost of its one fill (4) and the maker fee on that fill's notional.
-        String(100n * UNIT_18 - 4n * UNIT_18 - makerFee),
+        // 100 shares deposited, less the maker's cost of its one fill (2) and the maker fee on that fill's notional.
+        String(100n * UNIT_18 - 2n * UNIT_18 - makerFee),
       );
       await anvil.setNextTimestamp(m.closeAt);
       await write(
@@ -543,7 +543,7 @@ test(
           closeAt: now + 600n,
           proposalDeadline: now + 700n,
           hardDeadline: now + 1200n,
-          maxPairs: 100n,
+          maxPairs: 10n,
         },
       ]);
       const m = await view("markets", "getMarket", [1n]);
@@ -559,7 +559,7 @@ test(
           maker: A[who].address,
           taker: A.taker.address,
           side: 0,
-          quantity: 10n,
+          quantity: 5n,
           priceBps: 6000,
           validAfter: time,
           expiresAt: time + 60n,
@@ -785,8 +785,8 @@ test(
             closeAt: base + 600n,
             proposalDeadline: base + 700n,
             hardDeadline: base + 1200n,
-            // The stake left after the slashes and unstakes above carries 50 pairs, not 100.
-            maxPairs: 50n,
+            // The creator's limit is 25 open pairs at the minimum stake, and the stake left after the slashes still carries more.
+            maxPairs: 10n,
           },
         ]);
         const m2 = await view("markets", "getMarket", [2n]);
@@ -798,7 +798,7 @@ test(
           maker: A.maker.address,
           taker: A.taker.address,
           side: 0,
-          quantity: 10n,
+          quantity: 5n,
           priceBps: 6000,
           validAfter: time,
           expiresAt: time + 60n,
@@ -862,8 +862,8 @@ test(
             closeAt: base + 600n,
             proposalDeadline: base + 700n,
             hardDeadline: base + 1200n,
-            // The restaked 1,000 tokens cost 100 bUSD to attack (a tenth of their value); at a multiple of 2 that carries 50 pairs.
-            maxPairs: 50n,
+            // The restaked 1,000 tokens carry 50 pairs, and the creator's limit is 25 open pairs at the minimum stake.
+            maxPairs: 10n,
           },
         ]);
         const m3 = await view("markets", "getMarket", [3n]);

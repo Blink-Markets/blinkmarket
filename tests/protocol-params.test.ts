@@ -70,6 +70,8 @@ const protocolBaseDefaults = {
 } as const;
 
 const SHARE_AMOUNTS = ["registrationFee", "minRoleStake", "creditUnit", "keeperReward", "minTakerFee"];
+// The caps and the exposure limit the testnet generation sets (spec O-34, plan Task 6); the contract defaults keep the old ones.
+const TESTNET_LIMITS = ["maxMarketPairs", "maxTakerShares", "maxFillShares", "creatorExposureMultiple"];
 
 test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {
   assert.deepEqual(
@@ -80,7 +82,7 @@ test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {
     const actual =
       presets.baseSepolia[field as keyof typeof presets.baseSepolia];
     if (field === "replayAllowed") assert.equal(actual, false, field);
-    else if (SHARE_AMOUNTS.includes(field)) continue;
+    else if (SHARE_AMOUNTS.includes(field) || TESTNET_LIMITS.includes(field)) continue;
     else assert.deepEqual(actual, value, field);
   }
   assert.deepEqual(
@@ -193,13 +195,25 @@ test("the five amounts of the next generation are in vault shares in both preset
   }
 });
 
-test("the caps, the exposure limit and the clocks wait for Task 6", () => {
-  for (const preset of Object.values(presets)) {
-    assert.equal(preset.maxMarketPairs, 10_000);
-    assert.equal(preset.maxTakerShares, 500);
-    assert.equal(preset.maxFillShares, 100);
-    assert.equal(preset.creatorExposureMultiple, 50_000);
+test("both presets carry the caps and the exposure limit of the testnet generation", () => {
+  for (const [name, preset] of Object.entries(presets)) {
+    assert.equal(preset.maxMarketPairs, 500, name + " maxMarketPairs");
+    assert.equal(preset.maxTakerShares, 25, name + " maxTakerShares");
+    assert.equal(preset.maxFillShares, 5, name + " maxFillShares");
+    // Open payouts up to 5 times the stake at the starting credit multiplier (plan OQ1).
+    assert.equal(preset.creatorExposureMultiple, 5, name + " creatorExposureMultiple");
   }
+});
+
+test("the committed p2-alpha-1 manifest keeps its caps and exposure limit", () => {
+  const manifest = JSON.parse(readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"));
+  const params = ProtocolParams.parse(manifest.params);
+  assert.equal(params.maxMarketPairs, 10_000);
+  assert.equal(params.maxTakerShares, 500);
+  assert.equal(params.maxFillShares, 100);
+  assert.equal(params.creatorExposureMultiple, 50_000);
+  assert.equal(params.registrationFee, "10000000");
+  assert.equal(params.minRoleStake, "100000000");
 });
 
 test("maxMarketDuration is 30, 60 and 90 days and a new deployment cannot omit it", async () => {

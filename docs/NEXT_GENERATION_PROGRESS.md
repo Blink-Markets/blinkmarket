@@ -127,6 +127,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - **Verifier** checks the vault's code and immutables, its asset (`shared.busd`), 18 decimals, its rate, `markets.UNIT()`, and that the token price is one whole share. Nothing new for a manifest without `collateral`.
 - **Agents** deposit their asset when they are short of shares and claim first only if they lack the asset. The drill and the test helpers read the unit and the collateral from the deployment.
 - The docs-coverage test leaves out `agentAbi.vault` until the website follows (stage 6). The local Anvil fixture funds one more account, which deploys, because the deployment uses up its faucet claim.
+- An agent's vault deposit gets 40,000 gas above the usual headroom. An estimate taken in the second of the vault's last booking misses the writes for the interest, about 26,000 gas, so the deposit could run out of gas when it was mined later. An Anvil test reproduces it. The bug was found with Task 6 and its fix moved here (`f16bb23`).
 
 **Verification.** `pnpm typecheck` passed; `pnpm test` 2,342 passed; `pnpm test:anvil` 90 passed; `pnpm test:contracts` 364 passed; `check-changed` against the branch of Task 4 passed; `pnpm build:services` and `pnpm test:service-build` passed. The autonomous drill with the PGlite backend passed all five scenarios. `pnpm alpha:local`, `pnpm test:postgres`, `pnpm drill:restore:test` and the autonomous drill test were not run locally (no dedicated PostgreSQL); CI runs the first three. `pnpm images:smoke` needs Docker and has no CI job: not run.
 
@@ -140,3 +141,32 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - Re-run: `check-changed` against the branch of Task 4 (2,357 tests), all 101 Anvil tests, `pnpm q13:invariants` (10,000 scenarios, seed 1), `pnpm build`, the pages export check, `pnpm build:services`, `pnpm test:service-build` 4 passed, and the autonomous drill with the PGlite backend passed all five scenarios (934 s). `pnpm test:contracts`, `pnpm test:browsers`, `pnpm test:postgres`, `pnpm drill:restore:test`, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.
 
 **Review.** Adversarial, two rounds. The first requested changes: no test showed that a second generation on a reused vault can open a market (Medium), plus four Low findings: the verifier did not tie the token price to the unit, two guards had no test, the agents' top-up was tested only at a share price of 1, and a reused vault was not read before deploying. All are fixed, and the second round approved with no open finding.
+
+### Task 6. The testnet amounts
+
+**Status.** Implemented, in a draft pull request.
+
+**Scope.**
+- The presets: `maxMarketPairs` 500, `maxTakerShares` 25, `maxFillShares` 5, `creatorExposureMultiple` 5.
+- The agents' sizes follow the parameters: the trader's quantity, the maker's balance and the juror's smallest claim are 10, 100 and 1 on `p2-alpha-1`, as before, and 1, 10 and 0.05 on the new presets.
+- Tests and the drill fit the caps. The drill's four 20-pair markets have 6 pairs. Its `creation` market still never opens: it is challenged and cancelled while PENDING, so no trader fills it.
+- The deposit gas bug of Task 5 was found and first fixed on this branch. The fix and its test are now part of Task 5, and this branch has them from there.
+
+**Verification.** `pnpm typecheck` passed; `pnpm test` 2,347 passed; `pnpm test:anvil` 92 passed; `pnpm test:contracts` 364 passed. On Anvil, 4,000 staked tokens leave room for exactly 200 open pairs. The autonomous drill with the PGlite backend passed all five scenarios, also after the gas fix. The PostgreSQL, browser and local-alpha commands were not run locally; CI runs them. The autonomous drill test with PostgreSQL stays pending until a nightly run after the merge.
+
+**Update to `main`, 2026-12-20.** The figures above are from before the update. After it: `pnpm test` 2,441 passed, `pnpm test:anvil` 93, `pnpm test:contracts` 431, and the autonomous drill on the PGlite backend passed. The role-cost test now counts #109's fee floor and maker fee, and the maker is still the highest at 15.5 shares. An agent review of the update approved it, with no Critical, High or Medium finding.
+
+**Update to the branch of Task 5, 2026-12-24.** The branch took `contracts/next-gen-local-shares` at `f16bb23`, which has `main` up to #115. The one textual conflict was in the preset file. After the merge only tests changed:
+- The differential test of the resolution model (#167) creates markets of up to 50 pairs, and at `creatorExposureMultiple` 5 the minimum stake carries 25. Its creator now stakes 10 shares. The seed, the market sizes and the coverage floor are unchanged, and the run reports the same coverage counts as with the old multiple.
+- The two-trader fixture sets the fill cap that its ten-pair market assumes, and the onboarding fake follows the registry's juror rule.
+- `tests/cdp/cdp-wallet.test.ts` funds the jurors in the deployment's collateral. With a local key in place of the CDP wallet, `register` reverted before the change and every stage passes after it. The run with CDP credentials was not made.
+
+Verification of the update: `check-changed` against the branch of Task 5 passed (1,704 tests), all 103 Anvil tests passed, and the autonomous drill on the PGlite backend passed (936 s). `pnpm test:contracts`, `pnpm test:browsers`, `pnpm test:postgres`, `pnpm drill:restore:test`, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Open Lows, for stage 2, which changes the same code:
+- The role-cost test is arithmetic, not a run on a balance of 20, and prices the proposer's and challenger's bonds at 25 pairs. At 200 pairs they cost 15.5 shares, still under 20.
+- `tests/cdp/cdp-wallet.test.ts` still asks for 100 pairs. It needs credentials, and the creator would clamp the size.
+
+### Stage 1 as a whole
+
+All six tasks are implemented and reviewed, in stacked draft pull requests: #112, #113, #114, #115, #121 and #124. The stage's criterion is tested in Foundry and on Anvil: one outcome share at 43% costs exactly 0.43 vault shares, plus the fee of 0.0043. The stage is not complete until the stack has taken `main`, passed its checks again and been merged.

@@ -28,9 +28,9 @@ import {
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import { ensureShares, send } from "../lib/session.ts";
+import { traderQuantityOf } from "../lib/sizes.ts";
 import type { PendingFill } from "../lib/state.ts";
 
-const QUANTITY = "10";
 /** The model's probability of the side it buys must beat the best quote's price by this much. */
 const MIN_EDGE_BPS = 500;
 const MAX_RFQ_ATTEMPTS = 3;
@@ -44,6 +44,7 @@ const FULL = "trader.full";
 export type TraderOptions = {
   /** Fixes the side; otherwise the model's probability decides (YES from 50%). */
   side?: "YES" | "NO";
+  /** Outcome shares per fill; by default `traderQuantityOf` the deployment's parameters. */
   quantity?: string;
   /** Delay between polls of the API and the chain. */
   pollMs?: number;
@@ -470,7 +471,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
 export function createTrader(options: TraderOptions = {}): RoleTick {
   const s: Settings = {
     side: options.side,
-    quantity: options.quantity ?? QUANTITY,
+    quantity: "",
     pollMs: options.pollMs ?? 1000,
     waits: {
       quotes: options.waitMs?.quotes ?? 20_000,
@@ -480,6 +481,7 @@ export function createTrader(options: TraderOptions = {}): RoleTick {
     },
   };
   return async (ctx) => {
+    s.quantity = options.quantity ?? traderQuantityOf(ctx.deployment.params).toString();
     await settlePending(ctx, s);
     await redeemFinal(ctx);
     await tradeOne(ctx, s);

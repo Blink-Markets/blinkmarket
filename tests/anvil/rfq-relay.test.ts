@@ -18,7 +18,7 @@ import {
 import { UNIT_18 } from "../helpers/units.ts";
 
 const MAKER_DEPOSIT = 100n * UNIT_18;
-const QUANTITY = "10";
+const QUANTITY = "5";
 
 async function deployWallet(stack: RfqStack, owner: Address) {
   const { wallet } = contractWalletArtifacts();
@@ -111,7 +111,7 @@ test(
       });
       assert.equal(verified.digest, walletDigest.digest);
       assert.notEqual(verified.digest, eoaDigest.digest);
-      assert.equal(verified.maxCost, 404n * UNIT_18 / 100n);
+      assert.equal(verified.maxCost, 202n * UNIT_18 / 100n);
       await stack.write(accounts.taker, collateralOf(stack.d).address, erc20Abi, "approve", [stack.markets, verified.maxCost]);
       await stack.write(accounts.taker, stack.markets, protocolAbi.markets, "fillQuote", [
         quoteStruct(best.quote),
