@@ -84,18 +84,25 @@ test("send funds a juror claim that the reward clock makes more expensive after 
       args: [notified],
       gas: 1_000_000n,
     });
-    assert.equal((await anvil.publicClient.waitForTransactionReceipt({ hash: notifyHash })).status, "success");
+    const notification = await anvil.publicClient.waitForTransactionReceipt({ hash: notifyHash });
+    assert.equal(notification.status, "success");
+    const notifiedAt = (await anvil.publicClient.getBlock({ blockHash: notification.blockHash })).timestamp;
     const before = (await anvil.publicClient.readContract({ address: busd, abi: erc20Abi, functionName: "balanceOf", args: [juror.address] })) as bigint;
 
-    // The estimate sees the stream a moment after it started: nothing is owed yet. Right after it
-    // returns, the next block is moved an hour on, where the payout is above zero.
+    // The estimate is taken in the second the stream started: nothing is owed yet, and booking writes
+    // nothing new (a later second already costs far more). Right after it returns, the next block is
+    // moved an hour on, where the payout is above zero.
     let estimate = 0n;
     let jumpTo = 0n;
     const publicClient = {
       ...anvil.publicClient,
-      async estimateContractGas(args: never) {
-        estimate = await anvil.publicClient.estimateContractGas(args);
-        jumpTo = (await anvil.publicClient.getBlock()).timestamp + 3600n;
+      async estimateContractGas(args: { address: Address; abi: Abi; functionName: string }) {
+        const data = encodeFunctionData({ abi: args.abi, functionName: args.functionName });
+        estimate = BigInt(await anvil.publicClient.request({
+          method: "eth_estimateGas" as never,
+          params: [{ from: juror.address, to: args.address, data }, "latest", {}, { time: numberToHex(notifiedAt) }] as never,
+        }));
+        jumpTo = notifiedAt + 3600n;
         await anvil.setNextTimestamp(jumpTo);
         return estimate;
       },
