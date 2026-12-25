@@ -11,7 +11,7 @@ import {
   type PlatformName,
   type PlatformProcess,
 } from "./alpha/platform.ts";
-import { claimAsSharesCalls } from "../tests/helpers/shares.ts";
+import { mintSharesCalls } from "../tests/helpers/shares.ts";
 
 // What used to live here stays importable from here.
 export { ALPHA_FORECAST_SCHEDULE, runCleanup, waitFor, type PlatformName, type PlatformProcess };
@@ -113,14 +113,14 @@ export async function startLocalAlpha(
   const joined = (address: string, role: number) =>
     joinedRoles.set(address.toLowerCase(), (joinedRoles.get(address.toLowerCase()) ?? new Set()).add(role));
   /**
-   * The calls an account makes to join the protocol as `role`, sent by the account itself (`holder`): faucet
-   * claim, all of the claimed bUSD turned into vault shares, approvals of the shares, register and the role stake.
+   * The calls an account makes to join the protocol as `role`, sent by the account itself (`holder`): a mint of
+   * the test asset, that asset turned into vault shares, approvals of the shares, register and the role stake.
    */
   const onboardingCalls = (role: number | null, holder: Address) => {
     const { generation, params } = deployment;
     const vault = collateralOf(deployment).address;
     const calls: [string, Abi, string, readonly unknown[]][] = [
-      ...claimAsSharesCalls(deployment, holder),
+      ...mintSharesCalls(deployment, holder),
       ...[generation.registry, markets, generation.resolution].map(
         (spender): [string, Abi, string, readonly unknown[]] => [
           vault,

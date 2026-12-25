@@ -4,10 +4,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   collateralOf,
-  governorDefaults,
   parseProtocolDeployment,
   presets,
-  TEST_TOKEN_PRICE_MICROS,
 } from "../packages/schemas/src/index.ts";
 
 const address = (n: number) => "0x" + n.toString(16).padStart(40, "0");
@@ -42,8 +40,14 @@ const v2 = () => ({
     previousRegistry: null,
   },
   params: presets.alpha,
-  governor: governorDefaults,
-  tokenPriceMicros: TEST_TOKEN_PRICE_MICROS,
+  governor: {
+    votingDelay: 86_400,
+    votingPeriod: 259_200,
+    proposalThreshold: "10000000000000000000",
+    quorumFraction: 4,
+    adoptionDelay: 172_800,
+  },
+  tokenPriceMicros: "1000000000000000000",
   contracts: Object.fromEntries(
     names.map((name, i) => [
       name,
@@ -122,15 +126,20 @@ test("the committed p2-alpha-1 manifest parses as v2 and matches the verified ha
   assert.equal(result.manifest.params.jurorUnstakeCooldown, 172800);
 });
 
-const withVault = () => ({
-  ...v2(),
-  collateral: {
-    vault: address(30),
-    asset: address(11),
-    decimals: 18,
-    rateWad: "40000000000000000",
-  },
-});
+const withVault = () => {
+  const { governor: _governor, tokenPriceMicros: _price, contracts: _contracts, ...rest } = v2();
+  return {
+    ...rest,
+    shared: { anchor: address(15) },
+    contracts: {},
+    collateral: {
+      vault: address(30),
+      asset: address(31),
+      decimals: 18,
+      rateWad: "40000000000000000",
+    },
+  };
+};
 
 test("a manifest without collateral counts in 6-decimal bUSD", () => {
   const parsed = parseProtocolDeployment(v2());
@@ -147,7 +156,7 @@ test("a manifest with a vault counts in its share, with 18 decimals", () => {
   assert.ok(parsed.ok, parsed.ok ? "" : parsed.reason);
   assert.deepEqual(collateralOf(parsed.manifest), {
     address: address(30),
-    asset: address(11),
+    asset: address(31),
     decimals: 18,
     unit: 10n ** 18n,
   });
@@ -177,8 +186,6 @@ test("the asset of a vault is not the vault or a contract of the generation", ()
   for (const [label, asset] of [["registry", registry], ["jurors", jurors], ["markets", markets], ["resolution", resolution]] as const)
     assert.equal(withAsset(asset), false, label);
   assert.equal(withAsset(address(24), address(24)), false, "the previous registry");
-  // The local case: the vault wraps the test bUSD, which is a shared contract.
-  assert.equal(withAsset(v2().shared.busd), true, "shared.busd");
   assert.equal(withAsset(address(40)), true, "an address outside the manifest");
 });
 
@@ -191,11 +198,11 @@ test("a malformed collateral is refused", () => {
     ["rate as a number", { ...good, rateWad: 4e16 }],
     ["rate with a sign", { ...good, rateWad: "-1" }],
     ["zero vault", { ...good, vault: address(0) }],
-    ["a vault that is another slot", { ...good, vault: address(13) }],
+    ["a vault that is another slot", { ...good, vault: address(15) }],
     ["an unknown field", { ...good, extra: 1 }],
     ["a missing asset", { vault: good.vault, decimals: 18, rateWad: good.rateWad }],
   ] as const)
-    assert.equal(parseProtocolDeployment({ ...v2(), collateral }).ok, false, label);
+    assert.equal(parseProtocolDeployment({ ...withVault(), collateral }).ok, false, label);
 });
 
 test("tokenPriceMicros is a number or a decimal string", () => {

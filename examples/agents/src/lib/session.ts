@@ -25,10 +25,13 @@ const GAS_HEADROOM_PERCENT = 25n;
 // its cold writes. 25% of the cheaper estimate does not cover it. Measured on the anvil suite's stake,
 // a same-second estimate of 39_706 later costs 136_529, and one of 64_776 later costs 119_429. The
 // limit adds 120_000 on top of the percentage headroom, which covers both.
+// A stake books the reward stream first. In the second of the last booking that writes nothing new; later it
+// writes the stream's accumulator and time and, for a juror never paid before, two words of its own. Measured:
+// an estimate of 88_702 later costs 197_581. The limit adds 150_000, which also leaves room for new checkpoints.
 // A vault deposit books interest first. In the second of the last booking that writes nothing new; some seconds
 // later it writes the carry, the reserve and the time of the booking. Measured: an estimate of 74_892 later
 // costs 100_554, more than 25% above it. The limit adds 40_000, and the gas not used is refunded.
-const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n, deposit: 40_000n };
+const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n, deposit: 40_000n, stake: 150_000n };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -73,75 +76,155 @@ export async function send(
 const read = (ctx: AgentContext, request: Record<string, unknown>) =>
   ctx.publicClient.readContract(request as never) as Promise<never>;
 
+const balanceOf = (ctx: AgentContext, token: string) =>
+  read(ctx, { address: token, abi: agentAbi.usd, functionName: "balanceOf", args: [ctx.account.address] }) as Promise<bigint>;
+
+/** Turns `assets` base units of the vault's asset into the agent's shares. */
+async function depositAssets(ctx: AgentContext, assets: bigint) {
+  const collateral = collateralOf(ctx.deployment);
+  const vault = collateral.address as Hex;
+  await send(ctx, "APPROVE_DEPOSIT", {
+    address: collateral.asset as Hex,
+    abi: agentAbi.usd,
+    functionName: "approve",
+    args: [vault, assets],
+  });
+  await send(ctx, "DEPOSIT_ASSETS", {
+    address: vault,
+    abi: agentAbi.vault,
+    functionName: "deposit",
+    args: [assets, ctx.account.address],
+  });
+  ctx.log("shares_deposited", { assets: assets.toString() });
+}
+
+/** The agent lacks the asset that would buy the shares it needs, and nothing that spends shares is sent. */
+export class InsufficientFunds extends Error {
+  constructor(lacking: bigint, asset: string, address: string) {
+    super(`INSUFFICIENT_FUNDS: send ${lacking} base units of ${asset} to ${address}`);
+  }
+}
+
 /**
  * Makes sure the agent holds `needed` base units of the deployment's collateral. A deployment that counts in
- * a vault's shares: when the agent is short of shares, it claims from the faucet if it is also short of the
- * asset that would buy them, then deposits its whole asset balance (the deposit can be redeemed at any time).
- * The share price rises as the vault books interest, so a deposit can buy slightly fewer shares than the preview
- * showed: it then reads the balance again and funds what is still missing, once, with at most one claim in all,
- * and throws `SHARES_SHORT` if the agent is still short. Without a vault the faucet pays the collateral itself,
- * and the agent claims when it is short. A vault deployment without the house contracts has no faucet: an agent
- * that would claim stops with `NO_FAUCET`.
+ * a vault's shares has no faucet: an agent that is short of shares deposits its whole asset balance (no estimate
+ * of the share price is needed, and the deposit can be redeemed at any time), and one whose asset would not buy
+ * what is missing throws `InsufficientFunds`, naming the asset to send with 0.1% of the cost on top: the share
+ * price rises while the money is on its way. It rises too between the preview and the deposit, as the vault books
+ * interest, so the balance is read again: an agent that the deposit left short throws the same error with what is
+ * still missing. A role asks for what it is about to spend, so the amount onboarding names leaves out the maker's
+ * working balance and the bonds: each comes on top, and the role names it itself when short. On p2-alpha-1 the
+ * faucet pays the collateral itself, and the agent claims when it is short.
  */
 export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
-  const collateral = collateralOf(ctx.deployment);
+  const { deployment } = ctx;
+  const collateral = collateralOf(deployment);
   const owner = ctx.account.address;
-  const balanceOf = (token: string) =>
-    read(ctx, { address: token, abi: agentAbi.usd, functionName: "balanceOf", args: [owner] }) as Promise<bigint>;
-  const claim = async () => {
-    if (!hasHouseContracts(ctx.deployment)) throw new Error("NO_FAUCET");
+  const held = await balanceOf(ctx, collateral.address);
+  if (held >= needed) return;
+  if (hasHouseContracts(deployment)) {
     await send(ctx, "FAUCET_CLAIM", {
-      address: ctx.deployment.shared.faucet as Hex,
+      address: deployment.shared.faucet as Hex,
       abi: agentAbi.faucet,
       functionName: "claim",
     });
     ctx.log("faucet_claimed");
-  };
-  let held = await balanceOf(collateral.address);
-  if (held >= needed) return;
-  if (collateral.asset === undefined) return claim();
-  const vault = collateral.address as Hex;
+    return;
+  }
   const asset = collateral.asset as Hex;
-  let claimed = false;
-  // Two deposits at most: the first, and one for what interest booked since its preview left missing.
-  for (let deposit = 0; deposit < 2; deposit++) {
-    let assets = await balanceOf(asset);
-    const buys = (await read(ctx, {
-      address: vault,
+  const costOf = (shares: bigint) =>
+    read(ctx, {
+      address: collateral.address,
       abi: agentAbi.vault,
       functionName: "previewMint",
-      args: [needed - held],
-    })) as bigint;
-    // The faucet refuses a second claim for a day.
-    if (assets < buys && !claimed) {
-      await claim();
-      claimed = true;
-      assets = await balanceOf(asset);
-    }
-    if (assets === 0n) break;
-    await send(ctx, "APPROVE_DEPOSIT", {
-      address: asset,
-      abi: agentAbi.usd,
-      functionName: "approve",
-      args: [vault, assets],
-    });
-    await send(ctx, "DEPOSIT_ASSETS", {
-      address: vault,
-      abi: agentAbi.vault,
-      functionName: "deposit",
-      args: [assets, owner],
-    });
-    ctx.log("shares_deposited", { assets: assets.toString() });
-    held = await balanceOf(collateral.address);
-    if (held >= needed) return;
-  }
-  throw new Error(`SHARES_SHORT: the agent holds ${held} base units of shares and needs ${needed}`);
+      args: [shares],
+    }) as Promise<bigint>;
+  const short = (lacking: bigint, cost: bigint) => {
+    const amount = lacking + (cost + 999n) / 1000n;
+    ctx.log("insufficient_funds", { lacking: amount.toString(), asset, address: owner });
+    return new InsufficientFunds(amount, asset, owner);
+  };
+  const assets = await balanceOf(ctx, asset);
+  const buys = await costOf(needed - held);
+  if (assets < buys) throw short(buys - assets, buys);
+  await depositAssets(ctx, assets);
+  const bought = await balanceOf(ctx, collateral.address);
+  if (bought >= needed) return;
+  // All the asset is deposited by now, so the whole cost of the rest is still missing.
+  const rest = await costOf(needed - bought);
+  throw short(rest, rest);
 }
 
 /**
- * The chain steps of `onboard`, each only when it is missing: hold enough collateral for the fee and a stake,
- * register, join every role except the trader (which joins TAKER when it first trades), and stake a juror
- * (see `stakeJuror`).
+ * `ensureShares` on a vault deployment, before a role approves what it is about to spend: an agent that cannot pay
+ * throws and sends nothing, however often its tick runs. On p2-alpha-1 it does nothing.
+ */
+export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Promise<void> {
+  if (!hasHouseContracts(ctx.deployment)) await ensureShares(ctx, needed);
+}
+
+/**
+ * `ensureVaultShares` for a call that only a holder of the role may make. A role is not held when it was never
+ * joined (a juror with stake goes on without one it could not pay for), when it was slashed below the minimum,
+ * or when it is exiting. Its tick runs all the same: where it would make such a call, this sends nothing and
+ * throws `<ROLE>_ROLE_NOT_HELD`.
+ */
+export async function ensureRoleShares(ctx: AgentContext, role: RoleName, needed: bigint): Promise<void> {
+  if (hasHouseContracts(ctx.deployment)) return;
+  if (!(await roleHeld(ctx, ROLE_ID[role]!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_HELD`);
+  await ensureShares(ctx, needed);
+}
+
+/**
+ * Deposits the asset the agent holds, if any: what it was sent since it joined. Onboarding owes nothing for the
+ * maker's working balance or for a bond, and each of them is paid in shares.
+ */
+async function depositHeld(ctx: AgentContext): Promise<void> {
+  const assets = await balanceOf(ctx, collateralOf(ctx.deployment).asset as Hex);
+  if (assets > 0n) await depositAssets(ctx, assets);
+}
+
+const roleHeld = (ctx: AgentContext, role: number) =>
+  read(ctx, {
+    address: ctx.deployment.generation.registry as Hex,
+    abi: agentAbi.registry,
+    functionName: "hasRole",
+    args: [ctx.account.address, role],
+  }) as Promise<boolean>;
+
+/** What a juror has staked in a vault deployment, a pending unstake included. */
+const jurorStaked = (ctx: AgentContext) =>
+  read(ctx, {
+    address: ctx.deployment.generation.jurors as Hex,
+    abi: agentAbi.jurors,
+    functionName: "slashableStake",
+    args: [ctx.account.address],
+  }) as Promise<bigint>;
+
+/**
+ * The collateral onboarding has still to spend, the juror's stake aside: the fee if unregistered, and a stake for
+ * every role not yet held (the trader's too, which it joins when it first trades). What a role spends after that
+ * (the maker's working balance, a bond) is not counted: the role asks for it itself (see `ensureShares`).
+ */
+async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<bigint> {
+  const { params } = ctx.deployment;
+  let owed = registered ? 0n : BigInt(params.registrationFee);
+  for (const name of ctx.roles) {
+    const role = ROLE_ID[name];
+    if (role === null || name === "juror" || (registered && (await roleHeld(ctx, role)))) continue;
+    owed += BigInt(params.minRoleStake);
+  }
+  return owed;
+}
+
+/**
+ * The chain steps of `onboard`, each only when it is missing: hold enough collateral, register, join every role
+ * except the trader (which joins TAKER when it first trades), and stake a juror (see `stakeJuror`). On a vault
+ * deployment the agent needs only what it has not yet spent, and nothing is sent when it cannot pay for all of
+ * it (when interest booked during its deposit leaves it short, the deposit is all that is sent); then any asset it
+ * still holds is deposited (see `depositHeld`). A juror that already has stake goes on whatever it cannot pay: an
+ * open vote must still be revealed. A role left unjoined that way waits for a start with enough funds, and its tick
+ * sends nothing meanwhile (`ensureRoleShares`); the trader joins its own role when it first trades.
  */
 export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const { generation, params } = ctx.deployment;
@@ -150,14 +233,34 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const collateral = collateralOf(ctx.deployment).address as Hex;
   const stake = BigInt(params.minRoleStake);
   const fee = BigInt(params.registrationFee);
-  await ensureShares(ctx, stake + fee);
+  const house = hasHouseContracts(ctx.deployment);
+  // p2-alpha-1: one claim of the faucet covers every step.
+  if (house) await ensureShares(ctx, stake + fee);
 
-  const registered = await read(ctx, {
+  const registered = (await read(ctx, {
     address: registry,
     abi: agentAbi.registry,
     functionName: "isRegistered",
     args: [owner],
-  });
+  })) as boolean;
+  const juror = ctx.roles.includes("juror");
+  if (!house) {
+    const staked = juror ? await jurorStaked(ctx) : 0n;
+    const topUp = juror && staked < ctx.jurorStake ? ctx.jurorStake - staked : 0n;
+    const owed = await owedCollateral(ctx, registered);
+    let short = false;
+    try {
+      // A first stake is part of the start; a top-up is tried on its own, after the rest.
+      const needed = staked === 0n ? owed + topUp : owed;
+      if (needed > 0n) await ensureShares(ctx, needed);
+    } catch (error) {
+      if (!(error instanceof InsufficientFunds) || staked === 0n) throw error;
+      ctx.log("juror_top_up_skipped", { staked: staked.toString() });
+      short = true;
+    }
+    await depositHeld(ctx);
+    if (short) return;
+  }
   if (!registered) {
     await send(ctx, "APPROVE_FEE", {
       address: collateral,
@@ -172,13 +275,7 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
   for (const name of ctx.roles) {
     const role = ROLE_ID[name];
     if (role === null || name === "trader") continue;
-    const held = await read(ctx, {
-      address: registry,
-      abi: agentAbi.registry,
-      functionName: "hasRole",
-      args: [owner, role],
-    });
-    if (held) continue;
+    if (await roleHeld(ctx, role)) continue;
     await send(ctx, "APPROVE_STAKE", {
       address: collateral,
       abi: agentAbi.usd,
@@ -194,7 +291,7 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
     ctx.log("joined_role", { role: name });
   }
 
-  if (ctx.roles.includes("juror")) await stakeJuror(ctx);
+  if (juror) await stakeJuror(ctx);
 }
 
 /**
@@ -208,37 +305,42 @@ export async function onboard(ctx: AgentContext): Promise<void> {
 }
 
 /**
- * Stakes a juror. With a collateral in the manifest the stake is in its shares: the agent tops what it has
- * staked, pending unstake included, up to `ctx.jurorStake` and never above it. Without one (p2-alpha-1) it
- * stakes its whole BlinkToken balance; once it has, the balance is zero and this does nothing.
+ * Stakes a juror. On a vault deployment the stake is in the vault's shares: the agent tops what it has staked,
+ * pending unstake included, up to `ctx.jurorStake` and never above it; one that already has stake and cannot
+ * pay for the top-up goes on without it. A top-up also leaves the stake of a trader role that is not yet joined.
+ * On p2-alpha-1 it stakes its whole BlinkToken balance; once it has, the balance is zero and this does nothing.
  */
 async function stakeJuror(ctx: AgentContext) {
-  const jurors = ctx.deployment.generation.jurors as Hex;
-  const owner = ctx.account.address;
+  const { deployment } = ctx;
+  const jurors = deployment.generation.jurors as Hex;
   let token: Hex;
   let amount: bigint;
-  if (ctx.deployment.collateral) {
-    token = collateralOf(ctx.deployment).address as Hex;
-    const staked = (await read(ctx, {
-      address: jurors,
-      abi: agentAbi.jurors,
-      functionName: "slashableStake",
-      args: [owner],
-    })) as bigint;
-    if (staked >= ctx.jurorStake) return;
-    amount = ctx.jurorStake - staked;
-    // The fee and the role stakes are paid by now, so this claims again when too little is left.
-    await ensureShares(ctx, amount);
-  } else {
-    if (!hasHouseContracts(ctx.deployment)) return; // a manifest without a collateral has them
-    token = ctx.deployment.shared.token as Hex;
+  if (hasHouseContracts(deployment)) {
+    token = deployment.shared.token as Hex;
     amount = (await read(ctx, {
       address: token,
       abi: agentAbi.platformToken,
       functionName: "balanceOf",
-      args: [owner],
+      args: [ctx.account.address],
     })) as bigint;
     if (amount === 0n) return;
+  } else {
+    token = collateralOf(deployment).address as Hex;
+    const staked = await jurorStaked(ctx);
+    if (staked >= ctx.jurorStake) return;
+    amount = ctx.jurorStake - staked;
+    try {
+      // A first stake was counted together with the trader's stake; a top-up must not spend it.
+      const reserved =
+        staked > 0n && ctx.roles.includes("trader") && !(await roleHeld(ctx, ROLE.TAKER))
+          ? BigInt(deployment.params.minRoleStake)
+          : 0n;
+      await ensureShares(ctx, amount + reserved);
+    } catch (error) {
+      if (!(error instanceof InsufficientFunds) || staked === 0n) throw error;
+      ctx.log("juror_top_up_skipped", { staked: staked.toString() });
+      return;
+    }
   }
   await send(ctx, "APPROVE_TOKEN", {
     address: token,

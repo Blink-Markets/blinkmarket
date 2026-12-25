@@ -243,21 +243,6 @@ export const GovernorSettings = z.strictObject({
 });
 export type GovernorSettings = z.infer<typeof GovernorSettings>;
 
-export const governorDefaults: GovernorSettings = {
-  votingDelay: 86_400,
-  votingPeriod: 259_200,
-  proposalThreshold: "10000000000000000000",
-  quorumFraction: 4,
-  adoptionDelay: 172_800,
-};
-
-/**
- * Collateral base units per whole platform token for the immutable FixedPriceSource: one token is worth one
- * whole share of the 18-decimal vault, so the security bound compares like with like. A decimal string,
- * because 10^18 does not fit a JSON number.
- */
-export const TEST_TOKEN_PRICE_MICROS = "1000000000000000000";
-
 /**
  * Which resolution and payout rules a deployment's contracts apply. p2-alpha-1 votes between two
  * choices and pays half for a share of an INVALID market; the current generation can propose and

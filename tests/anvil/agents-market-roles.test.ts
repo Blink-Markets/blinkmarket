@@ -30,7 +30,7 @@ import { creator } from "../../examples/agents/src/roles/creator.ts";
 import { forecaster } from "../../examples/agents/src/roles/forecaster.ts";
 import { maker, makerStop } from "../../examples/agents/src/roles/maker.ts";
 import { createTrader } from "../../examples/agents/src/roles/trader.ts";
-import { claimAsSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
+import { mintSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
 import { HEARTBEAT_MS, startAlphaPlatform, waitFor, type AlphaPlatform } from "../../scripts/alpha/platform.ts";
 import type { RoleTick } from "../../examples/agents/src/lib/loop.ts";
 
@@ -208,7 +208,7 @@ async function stakeJurors(shares: bigint) {
     if (left === 0n) break;
     const juror = name === "arbiter" ? accounts.arbiter : platform.anvil.account(Number(name));
     if (!unstaked.has(name)) {
-      for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, juror.address)) await write(juror, address, abi, fn, [...args]);
+      for (const [address, abi, fn, args] of mintSharesCalls(platform.deployment, juror.address)) await write(juror, address, abi, fn, [...args]);
       await write(juror, collateralOf(platform.deployment).address, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee)]);
       await write(juror, generation.registry, agentAbi.registry as Abi, "register");
       unstaked.set(name, STAKER_SHARES);
@@ -620,7 +620,7 @@ test("trader redeems after FINAL and the payout equals getPosition", { timeout: 
   const { generation, params } = platform.deployment;
   const proposer = accounts.proposer;
   const collateral = collateralOf(platform.deployment).address;
-  for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, proposer.address)) await write(proposer, address, abi, fn, [...args]);
+  for (const [address, abi, fn, args] of mintSharesCalls(platform.deployment, proposer.address)) await write(proposer, address, abi, fn, [...args]);
   await write(proposer, collateral, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee) + BigInt(params.minRoleStake)]);
   await write(proposer, generation.registry, agentAbi.registry as Abi, "register");
   await write(proposer, generation.registry, agentAbi.registry as Abi, "joinRole", [ROLE.PROPOSER, BigInt(params.minRoleStake)]);

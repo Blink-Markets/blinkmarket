@@ -41,7 +41,7 @@ import { deployAlphaProtocol, startAnvil } from "./anvil.ts";
 import { contractWalletArtifacts } from "./contract-wallet.ts";
 import { createTestDatabase } from "./database.ts";
 import { seedProtocolDeployment } from "./protocol-index.ts";
-import { claimAsSharesCalls, stakeSharesCalls, type Call } from "./shares.ts";
+import { mintAssetCall, mintSharesCalls, stakeSharesCalls, type Call } from "./shares.ts";
 
 export const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, Abi>;
 export type Who =
@@ -215,11 +215,11 @@ export async function startRfqStack() {
     const vault = collateralOf(d).address;
     /**
      * The calls an account makes to join the protocol as `role`; sent by the account itself, and `holder` is that
-     * account: claim the bUSD, turn all of it into vault shares, approve the shares, register and join.
+     * account: mint the asset, turn all of it into vault shares, approve the shares, register and join.
      */
     const onboardingCalls = (role: number | null, holder: Address) => {
       const calls: Call[] = [
-        ...claimAsSharesCalls(d, holder),
+        ...mintSharesCalls(d, holder),
         ...[d.generation.registry, markets, d.generation.resolution].map(
           (spender): [string, Abi, string, readonly unknown[]] => [
             vault,
@@ -257,10 +257,16 @@ export async function startRfqStack() {
         await loop;
         if (syncError) throw syncError;
       },
-      /** An EOA joins the protocol (faucet, approvals, register, role). */
+      /** An EOA joins the protocol (shares, approvals, register, role). */
       async onboard(who: Who, role: number | null) {
         for (const [address, abi, fn, args] of onboardingCalls(role, anvil.accounts[who].address))
           await write(anvil.accounts[who], address, abi, fn, args);
+      },
+      /** The asset an agent needs before it starts: it claims from no faucet. */
+      async fundAsset(who: Who) {
+        const { asset } = collateralOf(d) as { asset: Address };
+        const [address, abi, fn, args] = mintAssetCall(asset, anvil.accounts[who].address);
+        await write(anvil.accounts[who], address as Address, abi, fn, args);
       },
       /** A contract wallet does the same through its owner. */
       async onboardWallet(wallet: Address, owner: LocalAccount, role: number | null) {

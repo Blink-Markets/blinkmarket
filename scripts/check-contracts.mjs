@@ -10,17 +10,18 @@ import {
 } from "node:fs";
 import { keccak256, toBytes } from "viem";
 const EIP170_MAX_RUNTIME_BYTES = 24_576;
-for (const name of ["BlinkMarket", "IBlinkMarket"])
-  rmSync(`contracts/artifacts/${name}.json`, { force: true });
-const protocolDir = "contracts/src/protocol";
-const paths = [
-  "contracts/src/BlinkTestUSD.sol",
-  ...readdirSync(protocolDir, { recursive: true })
+// Artifacts of contracts whose source is gone.
+const removed = ["BlinkMarket", "IBlinkMarket", "BlinkFaucet", "BlinkTestUSD", "IBlinkTestUSD", "BlinkToken",
+  "BlinkGovernor", "FixedPriceSource", "IBlinkPriceSource"];
+for (const name of removed) rmSync(`contracts/artifacts/${name}.json`, { force: true });
+// testing/ holds what only a local chain deploys.
+const paths = ["contracts/src/protocol", "contracts/src/testing"].flatMap((dir) =>
+  readdirSync(dir, { recursive: true })
     .map((f) => f.replaceAll("\\", "/"))
     .filter((f) => f.endsWith(".sol"))
     .sort()
-    .map((f) => protocolDir + "/" + f),
-];
+    .map((f) => dir + "/" + f),
+);
 const input = {
   language: "Solidity",
   sources: Object.fromEntries(

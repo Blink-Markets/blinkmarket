@@ -51,7 +51,7 @@ import type { AgentContext } from "../lib/env.ts";
 import { confirmedHead, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import type { QuestionDraft } from "../lib/model.ts";
-import { gasWithHeadroom, send } from "../lib/session.ts";
+import { ensureRoleShares, gasWithHeadroom, send } from "../lib/session.ts";
 import type { CreateAttempt, CreateIntent } from "../lib/state.ts";
 
 /** The template of every class B and C market: no parser, one per class, shared by every creator. */
@@ -358,12 +358,15 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
     ROLE.CREATOR,
     (pairs * collateralOf(ctx.deployment).unit * BigInt(params.creationBondBps)) / 10_000n,
   ]);
+  // The creator escrows the keeper reward next to the bond (absent in a generation without one). Room is no proof
+  // of the role: `hasRole` is false for a role slashed below the minimum or exiting, while `roleStake` stays positive.
+  const escrow = bond + BigInt(params.keeperReward ?? "0");
+  await ensureRoleShares(ctx, "creator", escrow);
   await send(ctx, "APPROVE_BOND", {
     address: collateralOf(ctx.deployment).address as Hex,
     abi: agentAbi.usd,
     functionName: "approve",
-    // The creator escrows the keeper reward next to the bond (absent in a generation without one).
-    args: [markets, bond + BigInt(params.keeperReward ?? "0")],
+    args: [markets, escrow],
   });
   // The approval is mined before the nonce is read, so it can never take the creation's nonce. The
   // nonce and the numbers are saved only after the gas estimate (a simulation of the creation) has

@@ -20,7 +20,10 @@
 // BLINK_JUROR_MIN_CLAIM_BUSD (optional, default minRoleStake / 100: 1 on p2-alpha-1) is the least, in whole units of the collateral, that the juror claims while the reward
 // stream runs; once the stream has ended it claims whatever is left.
 // BLINK_JUROR_STAKE (optional, default 10) is what a juror stakes, in whole shares of the vault; a restarted agent tops its
-// stake up to it. On a deployment without a vault (p2-alpha-1) a juror stakes its whole BlinkToken balance instead.
+// stake up to it, and one that has stake but not the funds goes on without the top-up. On a deployment with a vault no agent
+// claims from a faucet: it needs the vault's asset (INSUFFICIENT_FUNDS says how much; the maker's working balance and the
+// bonds come on top, and each role names its own), and it deposits what it holds of it at every start. On p2-alpha-1 it
+// claims, and a juror stakes its whole BlinkToken balance.
 //
 // BLINK_AGENT_TICK_MS (optional, default 2000, from 500 to 3600000) is the pause between rounds of ticks;
 // raise it on a remote testnet to stay under the API and RPC rate limits.

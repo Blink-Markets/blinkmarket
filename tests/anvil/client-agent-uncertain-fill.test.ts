@@ -34,6 +34,7 @@ async function scenario(
   let proxy: Awaited<ReturnType<typeof rpcFaultProxy>> | undefined;
   let running = true;
   try {
+    await stack.fundAsset("taker");
     const { accounts } = stack.anvil;
     await stack.onboard("admin", 0);
     await stack.onboard("maker", 1);

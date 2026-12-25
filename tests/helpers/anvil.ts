@@ -5,6 +5,8 @@ import {
   planProtocolDeployment,
 } from "../../packages/adapters/src/protocol-deployer.ts";
 import { presets } from "../../packages/schemas/src/index.ts";
+import { readFile } from "node:fs/promises";
+import { mintAssetCall } from "./shares.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   createPublicClient,
@@ -12,6 +14,7 @@ import {
   defineChain,
   http,
   numberToHex,
+  type Address,
   type Hex,
   type LocalAccount,
 } from "viem";
@@ -80,7 +83,7 @@ export async function startAnvil(
       String(port),
       "--chain-id",
       String(chainId),
-      // One more than the named ones: the deployer, which claims from the faucet during the deployment.
+      // One more than the named ones: the deployer.
       "--accounts",
       String((options.accountCount ?? 10) + 1),
       ...(options.baseFee === undefined
@@ -176,8 +179,8 @@ export async function startAnvil(
     publicClient,
     accounts,
     /**
-     * The account that deploys. The deployment claims from the faucet with it (the vault's seed and reserve), and
-     * a claim uses up the account's 24-hour interval, so no actor of a test is this account.
+     * The account that deploys and mints the test asset. No actor of a test is this account: an agent refuses a
+     * new state for a wallet that has already sent transactions.
      */
     deployer: account(options.accountCount ?? 10),
     /** The funded account at `addressIndex`, also beyond the ten named ones when `accountCount` asks for more. */
@@ -213,7 +216,31 @@ export async function startAnvil(
   };
 }
 
+/**
+ * Deploys MockUSDC, the asset of a local vault, and mints TEST_ASSET_BALANCE of it to the deployer, which pays
+ * the vault's seed and reserve, and to `holders`. Returns its address.
+ */
+export async function deployTestAsset(anvil: Anvil, holders: readonly Address[] = []): Promise<Address> {
+  const artifact = JSON.parse(
+    await readFile(new URL("../../contracts/artifacts/MockUSDC.json", import.meta.url), "utf8"),
+  ) as { abi: []; bytecode: Hex };
+  const wallet = anvil.wallet(anvil.deployer);
+  const confirmed = async (hash: Hex) => {
+    const receipt = await anvil.publicClient.waitForTransactionReceipt({ hash });
+    if (receipt.status !== "success") throw new Error("TEST_ASSET_TRANSACTION_REVERTED: " + hash);
+    return receipt;
+  };
+  const { contractAddress } = await confirmed(await wallet.deployContract(artifact));
+  const asset = contractAddress!;
+  for (const holder of [anvil.deployer.address, ...holders]) {
+    const [address, abi, functionName, args] = mintAssetCall(asset, holder);
+    await confirmed(await wallet.writeContract({ address: address as Address, abi, functionName, args }));
+  }
+  return asset;
+}
+
 export async function deployAlphaProtocol(anvil: Anvil) {
+  const asset = await deployTestAsset(anvil);
   const wallet = anvil.wallet(anvil.deployer);
   const plan = await planProtocolDeployment({
     deployer: anvil.deployer.address,
@@ -222,6 +249,7 @@ export async function deployAlphaProtocol(anvil: Anvil) {
     }),
     params: presets.alpha,
     treasury: anvil.accounts.keeper.address,
+    asset,
   });
   return deployProtocol(wallet, anvil.publicClient, plan, {
     deploymentId: "local-protocol",

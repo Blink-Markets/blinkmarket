@@ -5,7 +5,7 @@ import { ROLE, templateIdFor } from "../../packages/client/src/index.ts";
 import { collateralOf, presets } from "../../packages/schemas/src/index.ts";
 import { protocolAbi as typedAbi, type ProtocolContractName } from "../../packages/adapters/src/protocol-abi.ts";
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
-import { claimAsSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
+import { mintSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
 
 const abis = typedAbi as unknown as Record<ProtocolContractName, Abi>;
 const WAD = 10n ** 18n;
@@ -33,7 +33,7 @@ test(
       };
 
       for (const juror of [10, 11, 12, 13, 23].map(anvil.account)) {
-        for (const [address, abi, fn, args] of claimAsSharesCalls(d, juror.address)) await write(juror, address, abi, fn, args);
+        for (const [address, abi, fn, args] of mintSharesCalls(d, juror.address)) await write(juror, address, abi, fn, args);
         await approveAll(juror);
         await write(juror, d.generation.registry, abis.registry, "register");
         for (const [address, abi, fn, args] of stakeSharesCalls(d, 800n * WAD)) await write(juror, address, abi, fn, args);
@@ -78,7 +78,7 @@ test(
         } as never);
       const creators = Array.from({ length: 9 }, (_, i) => anvil.account(14 + i));
       for (const creator of creators) {
-        for (const [address, abi, fn, args] of claimAsSharesCalls(d, creator.address)) await write(creator, address, abi, fn, args);
+        for (const [address, abi, fn, args] of mintSharesCalls(d, creator.address)) await write(creator, address, abi, fn, args);
         await approveAll(creator);
         await write(creator, d.generation.registry, abis.registry, "register");
         await write(creator, d.generation.registry, abis.registry, "joinRole", [ROLE.CREATOR, BigInt(params.minRoleStake)]);

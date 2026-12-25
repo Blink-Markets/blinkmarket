@@ -55,13 +55,13 @@ test(
         return { ctx, lines };
       };
 
-      // First run: faucet, the claimed bUSD turned into vault shares, registration, the MAKER role and an API key that
-      // the platform accepts.
+      // First run: the asset turned into vault shares, registration, the MAKER role and an API key that the platform
+      // accepts.
       const first = await start();
       const events = first.lines.map((l) => l.event);
       assert.deepEqual(
         events.filter((e) => e !== "api_key_issued"),
-        ["faucet_claimed", "shares_deposited", "registered", "joined_role"],
+        ["shares_deposited", "registered", "joined_role"],
       );
       assert.equal((await first.ctx.client.listRfqs()).items.length, 0);
 

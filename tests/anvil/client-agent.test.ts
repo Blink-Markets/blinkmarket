@@ -16,6 +16,7 @@ test(
   async () => {
     const stack = await startRfqStack();
     try {
+      await stack.fundAsset("taker");
       const { accounts } = stack.anvil;
       // The agent is the taker account; it starts with nothing and does its own onboarding.
       await stack.onboard("admin", 0);
@@ -102,7 +103,7 @@ test(
         quotesCancelledBeforeExpiry: 0,
       });
       assert.ok(
-        logLines.some((l) => (JSON.parse(l) as { event: string }).event === "faucet_claimed"),
+        logLines.some((l) => (JSON.parse(l) as { event: string }).event === "shares_deposited"),
         logLines.join("\n"),
       );
       // The agent's key never reaches its log.

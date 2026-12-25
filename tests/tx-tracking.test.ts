@@ -12,6 +12,7 @@ import { identityCrypto } from "../packages/adapters/src/identity-crypto.js";
 import { postgresIdentityStore } from "../packages/adapters/src/identity-store.js";
 import { postgresMarketReadStore } from "../packages/adapters/src/market-read-store.js";
 import { protocolAbi } from "../packages/adapters/src/protocol-abi.js";
+import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.js";
 import { rpcTxLookup, viemTxLookup } from "../packages/adapters/src/tx-lookup.js";
 import { txReceiptReader } from "../packages/adapters/src/tx-receipt-reader.js";
 import { postgresTxTrackingStore } from "../packages/adapters/src/tx-tracking-store.js";
@@ -571,7 +572,7 @@ test("receipt reader decodes calldata by contract from the protocol ABI and chec
       encodeFunctionData({ abi: protocolAbi.registry, functionName: "joinRole", args: [2, 100n] } as never),
       "joinRole",
     ],
-    [manifest.shared.faucet, "faucet", encodeFunctionData({ abi: protocolAbi.faucet, functionName: "claim" }), "claim"],
+    [manifest.shared.faucet, "faucet", encodeFunctionData({ abi: p2Alpha1Abi.faucet, functionName: "claim" }), "claim"],
     [
       manifest.shared.anchor,
       "anchor",
@@ -588,7 +589,7 @@ test("receipt reader decodes calldata by contract from the protocol ABI and chec
   }
   // ...calldata of another contract's ABI matches nothing here...
   to = manifest.generation.markets;
-  input = encodeFunctionData({ abi: protocolAbi.faucet, functionName: "claim" });
+  input = encodeFunctionData({ abi: p2Alpha1Abi.faucet, functionName: "claim" });
   assert.equal((await reader.read(row, manifest)).transaction!.action, null);
   input = "0x12345678";
   assert.equal((await reader.read(row, manifest)).transaction!.action, null);
