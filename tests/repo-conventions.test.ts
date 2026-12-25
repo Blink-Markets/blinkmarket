@@ -200,7 +200,7 @@ test("no workflow sets a variable that skips tests or runs a file first, and no 
           `remove this ${problem} from ${file}, job ${name}, step ${index + 1}: under it a command can pass without ` +
             "running its work. For a tool, call it by its full path (a new tool directory goes into the setup " +
             "action, which the code owner reviews); for `env -S`, write the command out. A comment or quoted " +
-            "text is read as code: reword it",
+            `text is read as code: reword it.${ownOptionHint}`,
         );
         assert.ok(
           !laterStepsFile.test(JSON.stringify(step)),
@@ -305,25 +305,63 @@ const manifests = trackedFiles.filter((path) => /(^|\/)package\.json$/.test(path
 /**
  * The ways a script's text is read, so that what any of them shows is found: as written, and with
  * the escapes `\\n`, `\\r`, `\\x0a` and `\\012` as line breaks and `\\t` as a space (`$'…'` and `printf`
- * make them so); each with a line that ends in a backslash joined to the next both with nothing, as
- * the shell does, and with a space, which keeps the next line's first word one after a comment.
+ * make them so). A line that ends in a backslash is joined to the next in three ways: with nothing,
+ * as the shell does; with a space, which keeps the next line's first word one after a comment; and
+ * line by line, with a space after a line that holds `#` and with nothing after any other.
  */
 function readings(text: string): string[] {
   const unescaped = text.replace(/\\(?:n|r|x0?[aA]|0?12)/g, "\n").replace(/\\t/g, " ");
-  return [...new Set([text, unescaped].flatMap((read) => ["", " "].map((joint) => read.replace(/\\\r?\n/g, joint))))];
+  const joins = (read: string): string[] => [
+    read.replace(/\\\r?\n/g, ""),
+    read.replace(/\\\r?\n/g, " "),
+    read.replace(/^([^\n]*)\\\r?\n/gm, (_, line: string) => (line.includes("#") ? `${line} ` : line)),
+  ];
+  return [...new Set([text, unescaped].flatMap(joins))];
 }
 
-/** A reading with no separator inside quotes or after a backslash, then without those marks. */
-const oneCommand = (read: string): string =>
-  read
-    .replace(/\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g, (part) => part.replace(/[;&|\n]/g, " "))
-    .replace(/["'\\]/g, "");
+/**
+ * The options that `env` and `sudo` take themselves, wherever either is named: the words after it
+ * up to the command it runs. A separator inside quotes or after a backslash ends nothing. A word
+ * that may be an option, an assignment or an option's argument counts as theirs; only a plain word
+ * is taken for the command.
+ */
+function ownOptions(read: string): { tool: string; option: string }[] {
+  const text = read.replace(/\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g, (part) => part.replace(/[;&|\n]/g, " "));
+  const found: { tool: string; option: string }[] = [];
+  for (const match of text.matchAll(/(?<![\w.-])(env|sudo)(?![\w-])["']?/g)) {
+    const tool = match[1]!;
+    const rest = /^[^;&|\n]*/.exec(text.slice(match.index + match[0].length))![0];
+    const words = rest.match(/(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|[^\s"'\\]|["'\\])+/g) ?? [];
+    // The options that take the next word as their argument: the last letter of a group, or a long name.
+    const short = tool === "env" ? /^-(?!-)[^uCSa]*[uCSa]$/ : /^-(?!-)[^ugDhpCTRUrt]*[ugDhpCTRUrt]$/;
+    const long =
+      tool === "env"
+        ? ["--unset", "--chdir", "--split-string", "--argv0"]
+        : ["--user", "--group", "--chdir", "--host", "--prompt", "--close-from", "--command-timeout", "--chroot", "--other-user", "--role", "--type"];
+    for (let index = 0; index < words.length; index += 1) {
+      const option = words[index]!.replace(/["'\\]/g, "");
+      if (option.startsWith("-")) {
+        found.push({ tool, option });
+        if (short.test(option) || (option.length > 2 && long.some((name) => name.startsWith(option)))) index += 1;
+      } else if (/^[^="'\\$`<>(){}]+$/.test(words[index]!)) {
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+const ownOptionHint =
+  " (For `env` and `sudo` this is about their own options, not those of the command they run; a " +
+  "variable set under the step's `env:` needs no `env` command.)";
 
 /** What a run script's text does that no step may: assign a refused variable, or `env -S`. */
 function scriptProblem(run: string): "assignment" | "`env -S`" | undefined {
   for (const read of readings(run)) {
     if (forbiddenAssignment.test(read.replace(/["'\\]/g, ""))) return "assignment";
-    if (/\benv(?![\w-])[^;&|\n]*\s(-[A-Za-z]*S|--s[a-z-]*)/.test(oneCommand(read))) return "`env -S`";
+    if (ownOptions(read).some(({ tool, option }) => tool === "env" && /^-(?!-)[A-Za-z]*S|^--s/.test(option))) {
+      return "`env -S`";
+    }
   }
   return undefined;
 }
@@ -334,6 +372,7 @@ test("a refused assignment or env -S is found through escapes and continuations"
     "bash -c $'true\\nBASH_ENV=x bash s.sh'",
     "printf 'x\\x0aLD_PRELOAD=y z' | bash",
     "echo \"#\"; BASH_\\\nENV=x true",
+    "# x\\\nBASH_\\\nENV=x bash s.sh",
   ]) {
     assert.equal(scriptProblem(run), "assignment", JSON.stringify(run));
   }
@@ -343,10 +382,28 @@ test("a refused assignment or env -S is found through escapes and continuations"
     "env -iS 'x y'",
     "env --split-string=x",
     'env A="a;b" -S x',
+    "env --split x",
+    'env -vS"x y"',
+    "env --s=x",
+    "env -u A -S x",
+    "command env -S x",
+    "\\env -S x",
+    '"env" -S x',
   ]) {
     assert.equal(scriptProblem(run), "`env -S`", JSON.stringify(run));
   }
-  for (const run of ["env -u NODE_OPTIONS node x", "TZ=UTC git show -s", "printf '%s\\n' \"$PATH\"", "git -S x"]) {
+  for (const run of [
+    "env -u NODE_OPTIONS node x",
+    "TZ=UTC git show -s",
+    "printf '%s\\n' \"$PATH\"",
+    "git -S x",
+    // Options of the command that `env` runs, and words that only hold its name.
+    "env FOO=1 pnpm lint --silent",
+    "env FOO=1 node x --seed 1",
+    "env FOO=1 node --import tsx x --scenarios 10",
+    "env FOO=1 curl -sS http://x",
+    "docker compose --env-file .env --services",
+  ]) {
     assert.equal(scriptProblem(run), undefined, run);
   }
 });
@@ -375,14 +432,14 @@ function callsAsRead(code: string, text: string, own: string): { manifest: strin
   const commands = [...code.matchAll(/\bpnpm(?![\w./-])(?=([^&|;\n)]*))/g)];
   if (commands.length === 0) return calls;
   const unquoted = code.replace(/["'\\]/g, "");
-  // `cd` anywhere; `-C`, `-D` or `--chdir` on an `env` or `sudo` command anywhere; those, or
+  // `cd` anywhere; `-C`, `-D` or `--chdir` as an option of `env` or `sudo` itself, anywhere; those, or
   // `find -execdir`, before pnpm in one command.
   assert.ok(
     !/(?<![\w./-])(cd|pushd)(?![\w./-])/.test(unquoted) &&
-      !/\b(env|sudo)(?![\w-])[^;&|\n]*\s(-[A-Za-z]*[CD]|--ch[a-z]*)/.test(oneCommand(code)) &&
+      !ownOptions(code).some(({ option }) => /^-(?!-)[A-Za-z]*[CD]|^--ch/.test(option)) &&
       !/(?<![\w.-])(-[A-Za-z]*[CD][^\s;&|]*|--chdir(=[^\s;&|]*)?|-execdir|-okdir)(?![\w-])[^;&|\n]*\bpnpm(?![\w./-])/.test(unquoted),
     `\`${text.trim()}\`: it changes directory, so scriptCalls in tests/repo-conventions.test.ts cannot tell ` +
-      `which package's script pnpm runs: use pnpm --filter <package> instead.${readAsCode}`,
+      `which package's script pnpm runs: use pnpm --filter <package> instead.${ownOptionHint}${readAsCode}`,
   );
   for (const [, rest] of commands) {
     const command = `pnpm${rest}`.trim();
@@ -442,8 +499,10 @@ test("the finder of script calls follows each form it reads, and refuses the oth
     ["printf 'set -e\\npnpm a\\n' | bash", "a"],
     ["bash -c $'true\\x0apnpm a'", "a"],
     ["bash -c $'true\\012pnpm a'", "a"],
+    ["# x\\\npnpm a\\\n:evil", "a:evil"],
+    ["# x\\\npnpm --filter @blink/web a\\\n:evil", "a:evil"],
   ] as const) {
-    assert.ok(calls(text).includes(`package.json ${name}`), JSON.stringify(text));
+    assert.ok(calls(text).some((call) => call.endsWith(`package.json ${name}`)), JSON.stringify(text));
   }
   // A directory option of another command is not one of `env`.
   for (const text of [
@@ -454,6 +513,14 @@ test("the finder of script calls follows each form it reads, and refuses the oth
     "make -C x && pnpm a",
     "gcc -DFOO x.c && pnpm a",
     "curl -D h u && pnpm a",
+  ]) {
+    assert.deepEqual(calls(text), ["package.json a"], JSON.stringify(text));
+  }
+  for (const text of [
+    "env FOO=1 pnpm a --silent",
+    "env FOO=1 node x --check && pnpm a",
+    "env FOO=1 curl -sS u; pnpm a",
+    "docker compose --env-file .env --services && pnpm a",
   ]) {
     assert.deepEqual(calls(text), ["package.json a"], JSON.stringify(text));
   }
@@ -496,6 +563,13 @@ test("the finder of script calls follows each form it reads, and refuses the oth
     "bash -c $'set -e\\ncd x\\ntrue; pnpm a'",
     'env A="a;b" -C x bash -c "set -e; pnpm a"',
     'env A=a\\;b -C x bash -c "set -e; pnpm a"',
+    "command env -C x pnpm a",
+    "\\env -C x true && pnpm a",
+    "env -u A -C x true && pnpm a",
+    'env "-C" x true && pnpm a',
+    "sudo -nD x true && pnpm a",
+    "sudo -u root -D x true && pnpm a",
+    'sudo -u "a;b" -D x true && pnpm a',
     "sudo --chdir=x true; pnpm a",
     "env -iC x pnpm a",
     "env --chdir=x pnpm a",
