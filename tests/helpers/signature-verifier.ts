@@ -1,6 +1,7 @@
 import {
   hashMessage,
   hashTypedData,
+  isAddress,
   isErc6492Signature,
   parseErc6492Signature,
   recoverAddress,
@@ -23,10 +24,10 @@ const isCanonical = (signature: Hex) =>
 
 /**
  * Local stand-in for viemSignatureVerifier. An EOA is checked by recovery; a listed contract wallet
- * (`contractWallets[wallet] = owner`) accepts its owner's signature, like the ERC-1271 mock, also
- * inside an ERC-6492 wrapper. Recovery is allowed here because this is a test fake; platform code
- * goes through SignatureVerifier. tests/anvil/signature-verifier-parity.test.ts holds the two to the
- * same answers.
+ * (`contractWallets[wallet] = owner`, taken as deployed) accepts its owner's signature, like the
+ * ERC-1271 mock, also inside an ERC-6492 wrapper. Recovery is allowed here because this is a test
+ * fake; platform code goes through SignatureVerifier.
+ * tests/anvil/signature-verifier-parity.test.ts holds the two to the same answers.
  */
 export function fakeSignatureVerifier(
   opts: { contractWallets?: Record<Address, Address> } = {},
@@ -48,22 +49,23 @@ export function fakeSignatureVerifier(
     // Only a wallet takes a wrapper: for an EOA it is just bytes of the wrong length.
     const wrapped =
       !!owner && typeof signature === "string" && isErc6492Signature(signature);
+    let valid = false;
     try {
       const inner = wrapped
         ? parseErc6492Signature(signature).signature
         : signature;
       const signer = await recoverAddress({ hash: digest, signature: inner });
-      return {
-        valid: isCanonical(inner) && signer.toLowerCase() === expected,
-        blockNumber,
-      };
+      valid = isCanonical(inner) && signer.toLowerCase() === expected;
     } catch (error) {
       // Over a good hash, viem and its curve library refuse a malformed signature with a plain
       // Error and have no class of their own for it. A subclass, such as a TypeError, is a bug,
       // except from decoding what only claims to be an ERC-6492 wrapper.
       if (!wrapped && (error as Error).constructor !== Error) throw error;
-      return { valid: false, blockNumber };
     }
+    // viem cannot encode an address with a bad checksum, all upper case too, into its validator
+    // call: what would pass is unavailable there.
+    if (valid && !isAddress(address)) throw new SignatureCheckUnavailable();
+    return { valid, blockNumber };
   };
   return {
     setUnavailable(on) {
