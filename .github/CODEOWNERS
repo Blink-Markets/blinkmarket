@@ -1,13 +1,14 @@
 # Code owners: a pull request that changes a path below needs an approval from its owner
 # (branch rules require code-owner review; see CONTRIBUTING.md).
 #
-# Every owner is a placeholder until area owners are named: the maintainer owns all areas
-# for now. When people join, replace the owner per area (a person or a team) and keep the
-# area boundaries. Paths without an entry here need one approval from anyone with write access.
+# @masaun owns the contracts and the mechanism model, @ozzyshaik the backend: migrations and
+# deployment. The maintainer, @BrianHuang813, owns every area with them, and the checks alone.
+# One owner of a path is enough. When owners change, keep the area boundaries. Paths without
+# an entry here need one approval from anyone with write access.
 
 # Contracts and the mechanism model
-/contracts/                                  @BrianHuang813
-/packages/mechanism-model/                   @BrianHuang813
+/contracts/                                  @BrianHuang813 @masaun
+/packages/mechanism-model/                   @BrianHuang813 @masaun
 
 # Checks: what judges a change. A change cannot change its own judge, so a change to one of
 # these goes in its own pull request, which the owner approves and merges
@@ -52,25 +53,25 @@
 /pnpm-workspace.yaml                         @BrianHuang813
 
 # Database migrations
-/packages/adapters/migrations/               @BrianHuang813
+/packages/adapters/migrations/               @BrianHuang813 @ozzyshaik
 
 # Deployment: tooling, records, container images and Compose files, runbooks
-/deployments/                                @BrianHuang813
-/infra/                                      @BrianHuang813
-/.dockerignore                               @BrianHuang813
-/scripts/deploy-contracts.ts                 @BrianHuang813
-/scripts/deploy-preflight.ts                 @BrianHuang813
-/scripts/register-deployment.ts              @BrianHuang813
-/scripts/verify-deployment.ts                @BrianHuang813
-/scripts/validate-manifest.ts                @BrianHuang813
-/scripts/images-smoke.ts                     @BrianHuang813
-/apps/web/scripts/copy-deployments.ts        @BrianHuang813
-/packages/schemas/src/deployment*.ts         @BrianHuang813
-/packages/adapters/src/protocol-deployer.ts  @BrianHuang813
-/packages/adapters/src/deployment-registry.ts @BrianHuang813
-/packages/adapters/src/deployment-verifier.ts @BrianHuang813
-/docs/DEPLOYMENT_RUNBOOK.md                  @BrianHuang813
-/docs/AWS_DEPLOYMENT_PLAN.md                 @BrianHuang813
-/docs/M5_DEPLOYMENT_TOOLING.md               @BrianHuang813
-/docs/M5_DEPLOYMENT_PREFLIGHT.md             @BrianHuang813
-/docs/M5_SERVICE_IMAGES.md                   @BrianHuang813
+/deployments/                                @BrianHuang813 @ozzyshaik
+/infra/                                      @BrianHuang813 @ozzyshaik
+/.dockerignore                               @BrianHuang813 @ozzyshaik
+/scripts/deploy-contracts.ts                 @BrianHuang813 @ozzyshaik
+/scripts/deploy-preflight.ts                 @BrianHuang813 @ozzyshaik
+/scripts/register-deployment.ts              @BrianHuang813 @ozzyshaik
+/scripts/verify-deployment.ts                @BrianHuang813 @ozzyshaik
+/scripts/validate-manifest.ts                @BrianHuang813 @ozzyshaik
+/scripts/images-smoke.ts                     @BrianHuang813 @ozzyshaik
+/apps/web/scripts/copy-deployments.ts        @BrianHuang813 @ozzyshaik
+/packages/schemas/src/deployment*.ts         @BrianHuang813 @ozzyshaik
+/packages/adapters/src/protocol-deployer.ts  @BrianHuang813 @ozzyshaik
+/packages/adapters/src/deployment-registry.ts @BrianHuang813 @ozzyshaik
+/packages/adapters/src/deployment-verifier.ts @BrianHuang813 @ozzyshaik
+/docs/DEPLOYMENT_RUNBOOK.md                  @BrianHuang813 @ozzyshaik
+/docs/AWS_DEPLOYMENT_PLAN.md                 @BrianHuang813 @ozzyshaik
+/docs/M5_DEPLOYMENT_TOOLING.md               @BrianHuang813 @ozzyshaik
+/docs/M5_DEPLOYMENT_PREFLIGHT.md             @BrianHuang813 @ozzyshaik
+/docs/M5_SERVICE_IMAGES.md                   @BrianHuang813 @ozzyshaik
