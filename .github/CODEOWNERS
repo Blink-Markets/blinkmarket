@@ -1,10 +1,11 @@
 # Code owners: a pull request that changes a path below needs an approval from its owner
 # (branch rules require code-owner review; see CONTRIBUTING.md).
 #
-# @masaun owns the contracts and the mechanism model, @ozzyshaik the backend: migrations and
-# deployment. The maintainer, @BrianHuang813, owns every area with them, and the checks alone.
-# One owner of a path is enough. When owners change, keep the area boundaries. Paths without
-# an entry here need one approval from anyone with write access.
+# @masaun owns the contracts and the mechanism model, @ozzyshaik the backend: the API,
+# worker and indexer apps, migrations and deployment. The maintainer, @BrianHuang813, owns
+# every area with them, and the checks alone. One owner of a path is enough. When owners
+# change, keep the area boundaries. Paths without an entry here need one approval from anyone
+# with write access.
 
 # Contracts and the mechanism model
 /contracts/                                  @BrianHuang813 @masaun
@@ -51,6 +52,11 @@
 # pnpm: its settings can change how every script and test runs. tests/repo-conventions.test.ts
 # holds the settings; the owner is the second layer.
 /pnpm-workspace.yaml                         @BrianHuang813
+
+# Backend applications
+/apps/api/                                   @BrianHuang813 @ozzyshaik
+/apps/worker/                                @BrianHuang813 @ozzyshaik
+/apps/indexer/                               @BrianHuang813 @ozzyshaik
 
 # Database migrations
 /packages/adapters/migrations/               @BrianHuang813 @ozzyshaik
