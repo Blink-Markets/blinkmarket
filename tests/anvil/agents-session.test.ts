@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createWalletClient, encodeFunctionData, erc20Abi, http, maxUint256, numberToHex, parseAbi, type Abi, type Address } from "viem";
-import { agentAbi, collateralOf } from "../../packages/client/src/index.ts";
+import { ROLE, agentAbi, collateralOf } from "../../packages/client/src/index.ts";
 import type { AgentContext } from "../../examples/agents/src/lib/env.ts";
+import { runAgent } from "../../examples/agents/src/lib/loop.ts";
 import { joinOnChain, send } from "../../examples/agents/src/lib/session.ts";
 import { emptyState } from "../../examples/agents/src/lib/state.ts";
 import { maker, workingBalanceOf } from "../../examples/agents/src/roles/maker.ts";
@@ -310,3 +311,50 @@ test("a staked juror restarted without the funds for its maker role sends no dep
     await anvil.stop();
   }
 });
+
+// Against the real registry: `hasRole` denies both, and `joinRole` reverts with `RoleAlreadyJoined` for both.
+for (const [state, code] of [["exiting", "ROLE_EXITING"], ["slashed below the minimum", "ROLE_STAKE_TOO_LOW"]] as const) {
+  test(`a staked juror whose maker role is ${state} restarts, sends nothing for it and reaches its loop`, { timeout: 60_000 }, async () => {
+    const { anvil, d, ctx, mint } = await onboarding("maker", ["juror", "maker"]);
+    try {
+      const registry = d.generation.registry as Address;
+      // Enough for the fee, both stakes, a second role stake and the maker's working balance.
+      await mint(40n * 10n ** 6n);
+      await joinOnChain(ctx);
+      const confirmed = async (hash: `0x${string}`) =>
+        assert.equal((await anvil.publicClient.waitForTransactionReceipt({ hash })).status, "success");
+      if (state === "exiting") {
+        await confirmed(await ctx.walletClient.writeContract({ address: registry, abi: agentAbi.registry, functionName: "requestRoleExit", args: [ROLE.MAKER] } as never));
+      } else {
+        // The resolution contract is one of the registry's reporters: it slashes a role that lost a dispute.
+        const resolution = d.generation.resolution as Address;
+        await anvil.publicClient.request({ method: "anvil_setBalance" as never, params: [resolution, "0x56bc75e2d63100000"] as never });
+        await anvil.publicClient.request({ method: "anvil_impersonateAccount" as never, params: [resolution] as never });
+        const reporter = createWalletClient({ account: resolution, chain: anvil.publicClient.chain, transport: http(anvil.url) });
+        await confirmed(await reporter.writeContract({
+          address: registry,
+          abi: parseAbi(["function slashRole(address account, uint8 role) returns (uint256)"]),
+          functionName: "slashRole",
+          args: [ctx.account.address, ROLE.MAKER],
+        }));
+      }
+      const lines: [string, Record<string, unknown> | undefined][] = [];
+      Object.assign(ctx, { log: Object.assign((event: string, fields?: Record<string, unknown>) => void lines.push([event, fields]), { redact: () => undefined }) });
+      const count = () => anvil.publicClient.getTransactionCount({ address: ctx.account.address });
+      const before = await count();
+      await joinOnChain(ctx);
+      assert.equal(await count(), before, "the restart sends nothing");
+      assert.deepEqual(lines.map(([event, fields]) => [event, fields?.role, fields?.code]), [["role_not_joinable", "maker", code]]);
+      // The loop runs the maker's tick, which sends nothing either, and then the juror's.
+      const stop = new AbortController();
+      let jurorTicks = 0;
+      Object.assign(ctx, { state: { data: emptyState(), save: async () => undefined }, client: { listRfqs: async () => ({ items: [] }) }, logConfirmations: 0 });
+      await runAgent(ctx, [maker, async () => { jurorTicks++; stop.abort(); }], { tickMs: 1, signal: stop.signal });
+      assert.equal(jurorTicks, 1);
+      assert.equal(await count(), before);
+      assert.deepEqual(lines.slice(1), [["tick_error", { code: "MAKER_ROLE_NOT_HELD" }]]);
+    } finally {
+      await anvil.stop();
+    }
+  });
+}

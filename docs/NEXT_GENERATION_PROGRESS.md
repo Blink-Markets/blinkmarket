@@ -308,3 +308,13 @@ Verification of the update: `pnpm check` (2,685 tests); all 432 Foundry tests an
 **The fix of Task 5, 2026-12-24.** The branch took the fix for the review recorded under Task 5. The reserve for a trader role that is not yet joined sits inside the single error handling of this task around the top-up, and the role costs still fit one claim of 20. Verification: `pnpm check` (2,698 tests), all 108 Anvil tests, `check-changed` against the branch of Task 5 (1,641 tests) and the autonomous drill with the PGlite backend, all five scenarios. No contract changed, so the Foundry tests were not run again.
 
 **The second fix of Task 5, 2026-12-25.** The branch took Task 5 again, with the fix from its second review, above. One sentence of "Getting shares" now says that a short role sends nothing for what it cannot pay, since its tick may still send something else. Verification: `pnpm check` (2,706 tests), all 108 Anvil tests, `check-changed` against the branch of Task 5 (1,649 tests) and the autonomous drill with the PGlite backend, all five scenarios. No contract changed, so the Foundry tests were not run again.
+
+### After Task 6. A role the registry refuses to join
+
+**Status.** Implemented on top of #156.
+
+**Scope.** `hasRole` is false for a role that is exiting or was slashed below the minimum, and `joinRole` reverts for both with `RoleAlreadyJoined`. Onboarding took the first for "not joined": it paid for an approval, then stopped the start, so a staked juror with such a second role never reached its loop. Onboarding now reads `roleStake` next to `hasRole`, sends nothing for such a role, counts no stake for it, logs `role_not_joinable` with `ROLE_EXITING` or `ROLE_STAKE_TOO_LOW`, and goes on. The trader, which joins its role in its tick, reads the same state: it approved the stake again on every tick.
+
+**`p2-alpha-1`.** An agent now also reaches its loop there without such a role, where its maker would have sent a `depositMaker` that reverts, tick after tick. The check of the role before a spend therefore covers the roles onboarding left out. An agent that holds its roles makes the same calls as before.
+
+**Limits.** The agent neither tops up nor withdraws such a role; the operator does. On `p2-alpha-1` a start can still stop at the faucet: it claims when the balance is below a stake and the fee, also when nothing is left to pay, and the faucet refuses a second claim within a day.

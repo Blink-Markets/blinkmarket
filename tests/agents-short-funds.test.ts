@@ -34,7 +34,7 @@ type World = {
   held?: number[];
   registered?: boolean;
   staked?: bigint;
-  /** The creator's role stake, which stays on record when the role is no longer held. */
+  /** The stake the registry has on record for a role that is no longer held (slashed or exiting); none by default. */
   roleStake?: bigint;
   /** The vault's share price cannot be read. */
   noPrice?: boolean;
@@ -84,7 +84,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
       case "attackCostMicros": return 1_000_000n * SHARE;
       case "openPayoutTotal":
       case "openPayoutByCreator": return 0n;
-      case "roleStake": return world.roleStake ?? BigInt(params.minRoleStake);
+      case "roleStake": return held.has(args![1] as number) ? BigInt(params.minRoleStake) : (world.roleStake ?? 0n);
       case "limitMultiplierBps": return 10_000n;
       default: throw new Error("UNEXPECTED_READ:" + functionName);
     }
@@ -329,6 +329,25 @@ for (const [label, role, tick, , world] of bonded.filter(([label]) => label !== 
   });
 }
 
+// Onboarding goes on without a role that is exiting or slashed on p2-alpha-1 too, so these ticks run there without it.
+for (const [label, role, tick, id, world, call] of [
+  ["maker", "maker", maker, ROLE.MAKER, {}, "depositMaker"] as const,
+  ...bonded,
+]) {
+  test(`on p2-alpha-1 a ${label} that does not hold its role sends nothing, and goes on once it does`, async () => {
+    const agent = await agentOn(["juror", role], { ...world, house: true, shares: 1_000_000n * SHARE, roleStake: BigInt(params.minRoleStake) });
+    await joinOnChain(agent.ctx);
+    assert.deepEqual(agent.events("role_not_joinable").map((l) => l.role), [role]);
+    await agent.rounds(tick, 3);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), thrice(role.toUpperCase() + "_ROLE_NOT_HELD"));
+    agent.held.add(id);
+    await agent.rounds(tick, 1);
+    assert.deepEqual(agent.writes, ["approve", call]);
+    assert.deepEqual(agent.errors(), []);
+  });
+}
+
 // `hasRole` is false for a role that was slashed below the minimum or is exiting, while `roleStake` stays
 // positive: the creator still finds room for a market, and only the check of the role keeps it from approving one.
 for (const [state, roleStake] of [
@@ -423,6 +442,17 @@ test("a proposer's appeal that fails for another reason than funds is still a ti
   assert.deepEqual(agent.writes, []);
   assert.deepEqual(agent.errors(), ["PRICE_READ_FAILED"]);
 });
+
+for (const house of [false, true]) {
+  test(`a trader whose role is exiting or slashed approves nothing for it ${house ? "on p2-alpha-1" : "on a vault"}, tick after tick`, async () => {
+    for (const roleStake of [BigInt(params.minRoleStake), 1n]) {
+      const agent = await agentOn(["juror", "trader"], { house, shares: 1_000n * SHARE, staked: 10n * SHARE, roleStake, markets: openForTrade });
+      await agent.rounds(trader, 3);
+      assert.deepEqual(agent.writes, []);
+      assert.deepEqual(agent.errors(), thrice("TRADER_ROLE_NOT_HELD"));
+    }
+  });
+}
 
 test("on p2-alpha-1 the trader and the maker send what they sent before: no claim ahead of a join or a deposit", async () => {
   // With 1,000 bUSD, and with none: short of the stake and of the working balance, an agent would claim from the

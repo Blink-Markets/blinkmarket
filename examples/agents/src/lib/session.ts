@@ -164,16 +164,20 @@ export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Prom
   if (!hasHouseContracts(ctx.deployment)) await ensureShares(ctx, needed);
 }
 
+/** The roles the last onboarding of an agent went on without, because the registry refuses to join them. */
+const leftOut = new WeakMap<AgentContext, Set<RoleName>>();
+
 /**
  * `ensureVaultShares` for a call that only a holder of the role may make. A role is not held when it was never
  * joined (a juror with stake goes on without one it could not pay for), when it was slashed below the minimum,
  * or when it is exiting. Its tick runs all the same: where it would make such a call, this sends nothing and
- * throws `<ROLE>_ROLE_NOT_HELD`.
+ * throws `<ROLE>_ROLE_NOT_HELD`. On p2-alpha-1 it checks only a role that onboarding left out: there, any other
+ * role was joined at the start.
  */
 export async function ensureRoleShares(ctx: AgentContext, role: RoleName, needed: bigint): Promise<void> {
-  if (hasHouseContracts(ctx.deployment)) return;
+  if (hasHouseContracts(ctx.deployment) && !leftOut.get(ctx)?.has(role)) return;
   if (!(await roleHeld(ctx, ROLE_ID[role]!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_HELD`);
-  await ensureShares(ctx, needed);
+  await ensureVaultShares(ctx, needed);
 }
 
 /**
@@ -193,6 +197,28 @@ const roleHeld = (ctx: AgentContext, role: number) =>
     args: [ctx.account.address, role],
   }) as Promise<boolean>;
 
+/** The registry refuses to join this role (`RoleAlreadyJoined`), although the agent does not hold it. */
+type Unjoinable = { code: "ROLE_EXITING" | "ROLE_STAKE_TOO_LOW"; stake: bigint };
+
+/**
+ * Whether the agent holds a role, can join it, or neither. `hasRole` alone does not tell the last two apart: it
+ * also denies a role that is exiting or was slashed below the minimum, which the registry still has on record. Such
+ * a role keeps a stake above zero (a slash takes a part of it, rounded down), and one never joined, or withdrawn,
+ * has none. A stake that still reaches the minimum is one that is exiting; a smaller one was slashed, and may be
+ * exiting as well.
+ */
+export async function roleState(ctx: AgentContext, role: number): Promise<"held" | "joinable" | Unjoinable> {
+  if (await roleHeld(ctx, role)) return "held";
+  const stake = (await read(ctx, {
+    address: ctx.deployment.generation.registry as Hex,
+    abi: agentAbi.registry,
+    functionName: "roleStake",
+    args: [ctx.account.address, role],
+  })) as bigint;
+  if (stake === 0n) return "joinable";
+  return { code: stake >= BigInt(ctx.deployment.params.minRoleStake) ? "ROLE_EXITING" : "ROLE_STAKE_TOO_LOW", stake };
+}
+
 /** What a juror has staked in a vault deployment, a pending unstake included. */
 const jurorStaked = (ctx: AgentContext) =>
   read(ctx, {
@@ -204,7 +230,7 @@ const jurorStaked = (ctx: AgentContext) =>
 
 /**
  * The collateral onboarding has still to spend, the juror's stake aside: the fee if unregistered, and a stake for
- * every role not yet held (the trader's too, which it joins when it first trades). What a role spends after that
+ * every role it can still join (the trader's too, which it joins when it first trades). What a role spends after that
  * (the maker's working balance, a bond) is not counted: the role asks for it itself (see `ensureShares`).
  */
 async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<bigint> {
@@ -212,7 +238,7 @@ async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<b
   let owed = registered ? 0n : BigInt(params.registrationFee);
   for (const name of ctx.roles) {
     const role = ROLE_ID[name];
-    if (role === null || name === "juror" || (registered && (await roleHeld(ctx, role)))) continue;
+    if (role === null || name === "juror" || (registered && (await roleState(ctx, role)) !== "joinable")) continue;
     owed += BigInt(params.minRoleStake);
   }
   return owed;
@@ -226,6 +252,8 @@ async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<b
  * still holds is deposited (see `depositHeld`). A juror that already has stake goes on whatever it cannot pay or
  * deposit: an open vote must still be revealed. A role left unjoined that way waits for a start with enough funds,
  * and its tick sends nothing meanwhile (`ensureRoleShares`); the trader joins its own role when it first trades.
+ * A role the registry refuses to join (see `roleState`) is logged as `role_not_joinable` and left out the same way,
+ * on every deployment and with no stake counted for it: a start never stops for it.
  */
 export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const { generation, params } = ctx.deployment;
@@ -278,10 +306,18 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
     ctx.log("registered");
   }
 
+  const refused = new Set<RoleName>();
+  leftOut.set(ctx, refused);
   for (const name of ctx.roles) {
     const role = ROLE_ID[name];
     if (role === null || name === "trader") continue;
-    if (await roleHeld(ctx, role)) continue;
+    const state = await roleState(ctx, role);
+    if (state === "held") continue;
+    if (state !== "joinable") {
+      refused.add(name);
+      ctx.log("role_not_joinable", { role: name, code: state.code, stake: state.stake.toString() });
+      continue;
+    }
     await send(ctx, "APPROVE_STAKE", {
       address: collateral,
       abi: agentAbi.usd,
@@ -320,7 +356,7 @@ function skipTopUp(ctx: AgentContext, staked: bigint, error: unknown) {
  * Stakes a juror. On a vault deployment the stake is in the vault's shares: the agent tops what it has staked,
  * pending unstake included, up to `ctx.jurorStake` and never above it; one that already has stake and cannot
  * pay for the top-up, or whose approval or stake fails, goes on without it. A top-up also leaves the stake of a
- * trader role that is not yet joined. On p2-alpha-1 it stakes its whole BlinkToken balance; once it has, the
+ * trader role that can still be joined. On p2-alpha-1 it stakes its whole BlinkToken balance; once it has, the
  * balance is zero and this does nothing.
  */
 async function stakeJuror(ctx: AgentContext) {
@@ -348,7 +384,7 @@ async function stakeJuror(ctx: AgentContext) {
     if (!hasHouseContracts(deployment)) {
       // A first stake was counted together with the trader's stake; a top-up must not spend it.
       const reserved =
-        staked > 0n && ctx.roles.includes("trader") && !(await roleHeld(ctx, ROLE.TAKER))
+        staked > 0n && ctx.roles.includes("trader") && (await roleState(ctx, ROLE.TAKER)) === "joinable"
           ? BigInt(deployment.params.minRoleStake)
           : 0n;
       await ensureShares(ctx, amount + reserved);
