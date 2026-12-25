@@ -114,21 +114,63 @@ are how-to guides: they are fixed in
 the pull request that finds them wrong.
 
 `pnpm-workspace.yaml` has a code owner and is not a check: `tests/repo-conventions.test.ts` holds
-which settings it may have, so an `allowBuilds` or `packages` edit rides with its dependency change.
+which settings it may have, and that `allowBuilds` names no dependency by a path, git or a URL, so
+an `allowBuilds` or `packages` edit rides with its dependency change.
 
 `package.json` has no code owner either, so that a dependency change does not wait for one.
-`tests/repo-conventions.test.ts` holds the text of every root script that CI calls and refuses
-install scripts in every package, and pre and post scripts of the called ones. It also refuses a
+`tests/repo-conventions.test.ts` holds the text of the `package.json` scripts, in the root and in
+the workspace packages, that a step of a workflow or of the setup action calls with `pnpm` written
+out, and of those they call, within the limits below. It refuses install scripts in every package,
+and pre and post scripts of the called ones. It also refuses a
 YAML or JSON5 package manifest (package.yaml, package.json5) and a binding.gyp, which pnpm reads or
 builds on an install.
 The `conventions` job runs that file with `NODE_OPTIONS` and `NODE_TEST_CONTEXT` removed, since
 under them a test run can skip its tests and pass.
 
-The guards cannot see everything in the run they guard. A step or a script that changes the
-environment in another way (`PATH`, `BASH_ENV`, a preload) in the same pull request can silence
-them, and a top-level `defaults.run.shell`, or any edit that stops the guard tests from running, is
-red locally but not in the CI run it poisons. The code owner's approval of `ci.yml` and the setup
-action is the stop there.
+The guards also refuse:
+
+- in every workflow and in the setup action: the variables `NODE_OPTIONS`, `NODE_TEST_*`,
+  `BASH_ENV`, `BASH_FUNC_*`, `PATH`, `SHELLOPTS`, `BASHOPTS`, `LD_PRELOAD`, `pnpm_config_*` (in any
+  case) and `ACTIONS_ALLOW_UNSECURE_COMMANDS`, under any `env` or written as `NAME=` or `NAME+=` in a
+  run script; `-S` or `--split-string` among the own options of `env` in a run script (after a substitution, a
+  redirection or a backslash, the whole command is read as its options); an `env`, a container or a service that cannot be read because it is an expression; an
+  environment option (`-e`, `--env`, `--env-file`) in a container's or a service's `options`, read
+  as words that only double quotes group, which is how we read the runner's source (not run); and a
+  step or a value that names `GITHUB_ENV`, `GITHUB_PATH`, `github.env`, `github.path`, `::set-env`
+  or `::add-path`;
+- in every workflow: `defaults`, a step's `shell`, and a token that may write checks or statuses,
+  or no stated `permissions`;
+- in a step or script that mentions `pnpm`, comments and quoted text included: `working-directory`
+  on the step; `cd` or `pushd`; `-C`, `-D` or `--chdir` among the own options of an `env` or `sudo` command
+  anywhere in the script (read the same way); `-C`, `-D`, `--chdir`, `-execdir` or `-okdir` before `pnpm` in one command; pnpm under
+  `pnpm exec`; an option other than `--filter <package>`; and a form that runs no script of the
+  package (`pnpm audit`), apart from `exec`, `install`, `store` and `--version`;
+- in `ci.yml`: a planned job that needs any job but `changes`.
+
+They read text, so they cannot see everything:
+
+- A file that CI runs (a script, a configuration) is not held, only the call to it, nor are the
+  `pnpm` calls inside it. It can write
+  `BASH_ENV` or `PATH` for the later steps, preload code or change directory, and so silence the
+  guards in the same pull request. Review is the stop there.
+- The guards read the text of the steps. Shell text that the shell or another program unpacks or builds (an
+  escape other than `\n`, `\r`, `\t`, `\x0a` and `\012`, `eval`, a variable that holds a command,
+  a name written in pieces, brace expansion or `$'…'` quoting that builds an option or a name, a
+  separator inside `$(…)`, or a quoted one or a redirection's `&` in a command other than `env`
+  or `sudo`) is not held. Such an edit is still a workflow change, which the code owner reviews, and
+  `tests/ci-workflow.test.ts` holds the command of every `ci.yml` step without an id and runs the
+  two with one.
+- A directory changed in another way is not seen: by a sourced file or a function, or by a
+  wrapper's option that is not listed above (`unshare --wd`).
+- Other variables are not read, though some change what a tool runs. Nor is one of the names above
+  when a script sets it without `NAME=` (`read`, `printf -v`, `export NAME` of a value set
+  elsewhere) or a file that CI runs sets it.
+- Only `pnpm` calls are followed to a script's text: not `npm run` or `node --run`.
+- A container image can carry variables of its own.
+- A step with another token, from the repository's secrets, could still report a `ci-ok`.
+- A top-level `defaults.run.shell` in `ci.yml`, or any edit that stops the guard tests from running,
+  is red locally but not in the CI run it poisons. The code owner's approval of `ci.yml` and the
+  setup action is the stop there.
 
 - A change to a check goes in its own pull request, apart from any code the check judges.
 - Three edits under those paths are not such a change, and ride with the change that causes them:

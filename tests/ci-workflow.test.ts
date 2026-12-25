@@ -28,6 +28,7 @@ import {
   unitPartCommand,
   unplannedJobs,
   workflow,
+  workflowFiles,
   type Step,
   type Workflow,
 } from "./helpers/ci-workflow.ts";
@@ -91,10 +92,7 @@ test("pushes run only on main, since every change arrives through a pull request
 });
 
 test("no run script interpolates a ${{ }} expression; values come through env", () => {
-  for (const file of ["ci.yml", "pages.yml", "autonomous.yml"]) {
-    const parsed = parse(
-      readFileSync(`.github/workflows/${file}`, "utf8"),
-    ) as Workflow;
+  for (const { file, parsed } of workflowFiles()) {
     for (const [jobName, job] of Object.entries(parsed.jobs)) {
       for (const step of job.steps ?? []) {
         if (step.run === undefined) continue;
@@ -113,7 +111,8 @@ test("every job but changes, conventions and ci-ok needs changes and takes its c
   assert.deepEqual([...gated].sort(), Object.keys(gates).sort(), "a new job needs a gate in the plan");
   for (const name of gated) {
     const job = workflow.jobs[name]!;
-    assert.ok(needsOf(job).includes("changes"), `${name} needs changes`);
+    // GitHub skips a job whose needed job was skipped, and ci-ok takes a skip for a pass.
+    assert.deepEqual(needsOf(job), ["changes"], `${name} needs changes and no other job, whose skip would skip it`);
     assert.equal(job.if, gates[name], `${name} is gated by the plan`);
   }
   assert.deepEqual(needsOf(workflow.jobs.changes!), []);
@@ -515,7 +514,7 @@ test("every job and step of ci.yml has the keys, variables, action and runner th
 
 test("every workflow and the setup action use only the listed actions, at the listed versions", () => {
   const files = [
-    ...readdirSync(".github/workflows").map((name) => `.github/workflows/${name}`),
+    ...workflowFiles().map(({ file }) => file),
     ".github/actions/setup/action.yml",
   ];
   for (const file of files) {
@@ -534,11 +533,9 @@ test("every workflow and the setup action use only the listed actions, at the li
 // The branch rule of main requires a check named ci-ok, and a job reports under its `name`, or its
 // id without one. A second job by that name, in any workflow, reports under the required name.
 test("only the ci-ok job of ci.yml reports a check named ci-ok", () => {
-  for (const file of readdirSync(".github/workflows")) {
-    const parsed = parse(readFileSync(`.github/workflows/${file}`, "utf8")) as {
-      jobs: Record<string, { name?: string }>;
-    };
-    for (const [id, job] of Object.entries(parsed.jobs)) {
+  for (const { file: path, parsed } of workflowFiles()) {
+    const file = path.replace(".github/workflows/", "");
+    for (const [id, job] of Object.entries(parsed.jobs as Record<string, { name?: string }>)) {
       // An expression can evaluate to any name.
       assert.ok(!String(job.name ?? "").includes("${{"), `${file} job ${id}: write its name out, without an expression`);
       if (file === "ci.yml" && id === "ci-ok") {
@@ -546,6 +543,22 @@ test("only the ci-ok job of ci.yml reports a check named ci-ok", () => {
       } else {
         assert.ok(id !== "ci-ok" && job.name !== "ci-ok", `${file} job ${id} reports as ci-ok: give it another id and name`);
       }
+    }
+  }
+});
+
+// A step can also report a check or a commit status named ci-ok through the API, with a token that
+// may write checks or statuses. A workflow without `permissions` takes the repository's default.
+test("no workflow gives its token the right to report a check or a commit status", () => {
+  for (const { file, parsed } of workflowFiles()) {
+    assert.ok(parsed.permissions, `${file}: state its top-level permissions; the default may let it report ci-ok`);
+    const scopes = [parsed, ...Object.values(parsed.jobs)].map((entry) => entry.permissions ?? {});
+    for (const permissions of scopes) {
+      const writes =
+        typeof permissions === "string"
+          ? permissions !== "read-all"
+          : ["checks", "statuses"].some((scope) => !["read", "none", undefined].includes((permissions as Record<string, string>)[scope]));
+      assert.ok(!writes, `${file}: remove the write of checks or statuses, with which a step can report ci-ok`);
     }
   }
 });

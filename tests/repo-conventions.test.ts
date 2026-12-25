@@ -25,7 +25,7 @@ import {
   type WaitKind,
 } from "../scripts/check-test-hygiene.ts";
 import { checks as reliabilityChecks } from "../scripts/reliability-checks.mjs";
-import { actions, shapeOfStep, workflow, type Step } from "./helpers/ci-workflow.ts";
+import { actions, shapeOfStep, workflowFiles, type Job, type Step, type Workflow } from "./helpers/ci-workflow.ts";
 
 // Conventions that AGENTS.md and CONTRIBUTING.md used to state only in prose. Each test names the
 // rule it enforces, so a failure explains what to change.
@@ -71,10 +71,24 @@ test("pnpm-workspace.yaml holds only the listed settings, has an owner, and no p
   assert.deepEqual(readdirSync(".").filter((name) => name.startsWith(".pnpmfile")), [], "no pnpmfile");
 });
 
+// pnpm lets a dependency that does not come from the registry (a file, a directory, git, a URL) run
+// its install scripts only when allowBuilds names it with its source, as `name@file:vendor/x.tgz`.
+// Such a source holds a ":", which a package name and its versions never do.
+test("allowBuilds in pnpm-workspace.yaml allows no dependency by a local path, git or a URL", () => {
+  // A missing allowBuilds is named by the test of the settings above.
+  const { allowBuilds } = parse(readText("pnpm-workspace.yaml")) as { allowBuilds?: Record<string, unknown> };
+  assert.deepEqual(
+    Object.keys(allowBuilds ?? {}).filter((key) => key.includes(":")),
+    [],
+    "remove this entry from allowBuilds in pnpm-workspace.yaml: it runs, on every install, a script of code " +
+      "that is not a published package. Depend on a published version instead",
+  );
+});
+
 // What follows holds what a job's own steps run before and around the tests. CI runs this file
-// with the variables that skip tests removed. A step or a lifecycle script that changes the
-// environment in another way (PATH, BASH_ENV, a preload) in the same pull request can still silence
-// it: the code owner's review of the setup action and ci.yml is the stop there.
+// with the variables that skip tests removed. A script that CI runs can still change the
+// environment of later steps (PATH, BASH_ENV, a preload) and silence it: docs/VERIFICATION.md
+// lists what these guards cannot see.
 
 // The action runs inside every job, so what it writes (to $GITHUB_ENV or $GITHUB_PATH, among
 // others) reaches the test steps: its command is held whole, and so are the inputs that decide what
@@ -107,73 +121,527 @@ test("the setup action has only the steps, commands and inputs held here", () =>
   );
 });
 
-test("ci.yml sets no variable that skips tests or runs a file first, and no step writes to later steps", () => {
-  type Env = { env?: Record<string, string> };
-  const jobs = Object.values(workflow.jobs);
-  const steps = jobs.flatMap((job) => job.steps ?? []);
-  const names = [workflow as Env, ...jobs, ...steps].flatMap((entry) => Object.keys(entry.env ?? {}));
-  assert.deepEqual(
-    names.filter((name) => /^(NODE_OPTIONS|NODE_TEST_.*|BASH_ENV)$/.test(name)),
-    [],
-    "remove this variable from .github/workflows/ci.yml: under it a job can pass without running its tests",
-  );
-  assert.deepEqual(
-    steps.map((step) => step.run ?? "").filter((run) => /GITHUB_(ENV|PATH)/.test(run)),
-    [],
-    "remove this write from .github/workflows/ci.yml: it changes what the later steps run",
-  );
+// GITHUB_ENV and GITHUB_PATH, or `github.env` and `github.path` in an expression, name the files
+// through which a step sets variables (BASH_ENV, PATH, ...) for the steps after it. The `set-env`
+// and `add-path` commands did the same.
+const laterStepsFile =
+  /GITHUB_(ENV|PATH)|::(set-env|add-path)\b|\b[Gg][Ii][Tt][Hh][Uu][Bb]\s*(\.\s*|\[\s*')([Ee][Nn][Vv]|[Pp][Aa][Tt][Hh])\b/;
+// Variables under which a step can pass without its work: they skip tests, run code first, change
+// where commands are found or how bash or pnpm runs them, or bring the two commands above back.
+const forbiddenName =
+  /(?:NODE_OPTIONS|NODE_TEST_[^=\s]*|BASH_ENV|PATH|SHELLOPTS|BASHOPTS|LD_PRELOAD|ACTIONS_ALLOW_UNSECURE_COMMANDS|BASH_FUNC_[^=\s]*|[Pp][Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_[^=\s]*)/
+    .source;
+const forbiddenVariables = new RegExp(`^${forbiddenName}$`);
+// `NAME=` or `NAME+=` in a script: before a command, after `export` or as a word of `env`.
+const forbiddenAssignment = new RegExp(`(?<![\\w$.-])${forbiddenName}\\+?=`);
+// `-e`, `-eX`, `-ite`, `--env` and `--env-file` of docker, as one word of the options.
+const environmentOption = /^(-(?!-)[A-Za-z]*e|--env(-file)?(=|$))/;
+
+/**
+ * Whether a container's options may set variables. No shell reads them: as we read the runner's
+ * source (not run), it hands the string to a parser of process arguments, where only double quotes
+ * group words and a backslash is special only before one. So a single quote or a `\\ ` hides
+ * nothing, and each is dropped from a word before it is judged, which can only refuse more.
+ */
+const setsVariables = (options: unknown): boolean =>
+  ([options ?? ""].flat().join(" ").match(/(?:\\\\|\\"|"(?:\\\\|\\"|[^"])*"|[^\s"]|")+/g) ?? [])
+    .map((word) => word.replace(/["'\\]/g, ""))
+    .some((word) => environmentOption.test(word));
+
+test("an environment option is found as a word of the options, not inside another option's value", () => {
+  for (const options of [
+    "-e A=1",
+    '"-e" A=1',
+    "--user 1\n--env A=1",
+    ["--user 1", "-e A=1"],
+    "--env=A=1",
+    "--env-file=./x",
+    "--env-file ./x",
+    "-eA=1",
+    "-ite A=1",
+    "--health-cmd 'a -e BASH_ENV=x -e B=c'",
+    "--health-cmd='a --env b'",
+    "--name a\\ -e BASH_ENV=x",
+    '--name a" -e A=1',
+    '-"eA=1',
+    '--user 1 -"-env=A=1',
+    '--name a\\" -e A=1 \\"',
+  ]) {
+    assert.ok(setsVariables(options), JSON.stringify(options));
+  }
+  for (const options of ['--health-cmd "test -e /x" --health-retries 10', '--health-cmd="a --env b"', "--entrypoint x", "--user 1001 --ipc=host"]) {
+    assert.ok(!setsVariables(options), options);
+  }
+});
+
+const isMapping = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+test("no workflow sets a variable that skips tests or runs a file first, and no step writes to later steps", () => {
+  const action = parse(readText(".github/actions/setup/action.yml")) as { runs: { steps: Step[] } };
+  const files = [
+    ...workflowFiles(),
+    { file: ".github/actions/setup/action.yml", parsed: { jobs: { setup: { steps: action.runs.steps } } } as unknown as Workflow },
+  ];
+  for (const { file, parsed } of files) {
+    // Everything that can hold variables, with the words that name it.
+    const holders: [where: string, holder: unknown][] = [["the workflow", parsed]];
+    for (const [name, job] of Object.entries(parsed.jobs) as [string, Job][]) {
+      holders.push([`job ${name}`, job]);
+      holders.push([`the container of job ${name}`, job.container]);
+      const services = isMapping(job.services) ? Object.entries(job.services) : [["(all)", job.services] as const];
+      for (const [service, value] of services) holders.push([`service ${service} of job ${name}`, value]);
+      for (const [index, step] of (job.steps ?? []).entries()) {
+        holders.push([`job ${name}, step ${index + 1}`, step]);
+        const problem = scriptProblem(String(step.run ?? ""));
+        assert.equal(
+          problem,
+          undefined,
+          `remove this ${problem} from ${file}, job ${name}, step ${index + 1}: under it a command can pass without ` +
+            "running its work. For a tool, call it by its full path (a new tool directory goes into the setup " +
+            "action, which the code owner reviews); for `env -S`, write the command out. A comment or quoted " +
+            `text is read as code: reword it.${ownOptionHint}`,
+        );
+        assert.ok(
+          !laterStepsFile.test(JSON.stringify(step)),
+          `remove this write from ${file}, job ${name}, step ${index + 1}: it changes what the later steps run`,
+        );
+      }
+    }
+    for (const [where, holder] of holders) {
+      assert.ok(
+        !String(typeof holder === "string" ? holder : "").includes("${{"),
+        `${file}: write out ${where}; its variables cannot be read from an expression`,
+      );
+      if (!isMapping(holder)) continue;
+      const env = holder["env"] ?? {};
+      assert.ok(isMapping(env), `${file}: write the env of ${where} as a mapping, so that its names can be read`);
+      assert.deepEqual(
+        Object.keys(env).filter((name) => forbiddenVariables.test(name)),
+        [],
+        `remove this variable from ${file}, ${where}: under it a job can pass without running its work`,
+      );
+      assert.ok(
+        !laterStepsFile.test(JSON.stringify(env)),
+        `remove this value from ${file}, ${where}: it names the file that sets variables for the later steps`,
+      );
+      const options = String(holder["options"] ?? "");
+      assert.ok(
+        !setsVariables(holder["options"]) && !options.includes("${{"),
+        `${file}, ${where}: set variables under env, where they are read, not in options: ${options}`,
+      );
+    }
+  }
+});
+
+// A shell such as `bash -n {0}` only parses a script, so the step passes without running. ci.yml's
+// table holds its own steps' keys; this holds every workflow. In ci.yml itself a default shell also
+// reaches the step that runs this file, so only a run outside that workflow sees it.
+test("no workflow sets defaults or a step's shell", () => {
+  for (const { file, parsed } of workflowFiles()) {
+    const jobs = Object.entries(parsed.jobs);
+    const found = [
+      ...(parsed.defaults === undefined ? [] : ["top-level defaults"]),
+      ...jobs.filter(([, job]) => job.defaults !== undefined).map(([name]) => `defaults of job ${name}`),
+      ...jobs.flatMap(([name, job]) =>
+        (job.steps ?? []).flatMap((step, index) =>
+          step.shell === undefined ? [] : [`shell of job ${name}, step ${index + 1}`],
+        ),
+      ),
+    ];
+    assert.deepEqual(
+      found,
+      [],
+      `remove these from ${file}: a shell can pass a step without running it (for pipefail, write ` +
+        "`set -o pipefail` in the run script)",
+    );
+  }
 });
 
 // pnpm runs these on an install, in the root and in every workspace package: in CI, inside the
 // setup action, before anything is checked. A dependency's own are another matter (`allowBuilds`).
 const installScripts = /^(preinstall|install|postinstall|preprepare|prepare|postprepare|prepublish.*|pnpm:devPreinstall)$/;
 
-// The text of every root script that CI calls, directly or through one of these. package.json has
-// no code owner, so a change here is what brings the owner in.
-const calledScripts: Record<string, string> = {
-  "alpha:local": "node scripts/check-contracts.mjs && node --import tsx --test tests/alpha/local-alpha.test.ts",
-  build: "pnpm --filter @blink/web build",
-  "build:pages": "pnpm --filter @blink/web build:pages",
-  "build:services": "node scripts/build-services.mjs",
-  "check:boundaries": "node scripts/check-boundaries.mjs",
-  "check:changed": "node scripts/check-changed.mjs",
-  "check:contracts": "node scripts/check-contracts.mjs",
-  "drill:restore:test": "node scripts/check-contracts.mjs && node --import tsx --test tests/alpha/restore-drill.test.ts",
-  lint: "node --import tsx scripts/check-lint.ts",
-  "q13:invariants": "node --import tsx scripts/q13/run-invariants.ts",
-  "test:anvil": "node --import tsx --test tests/anvil/*.test.ts",
-  "test:browsers": "playwright test -c tests/browser/playwright.config.ts",
-  "test:contracts": "node scripts/foundry.mjs forge test --root contracts",
-  "test:contracts:seeds":
-    "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x01 && " +
-    "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x02",
-  "test:postgres": "node --import tsx --test --test-concurrency=1 tests/postgres/*.test.ts",
-  "test:service-build": "node --test tests/service-build.test.mjs",
-  typecheck: "tsc --noEmit && pnpm --filter @blink/web typecheck && pnpm --filter @blink/video typecheck",
+// The text of every package.json script that a workflow or the setup action calls, directly or
+// through one of these, by manifest. No package.json has a code owner, so a change here is what
+// brings the owner in.
+const calledScripts: Record<string, Record<string, string>> = {
+  "package.json": {
+    "alpha:local": "node scripts/check-contracts.mjs && node --import tsx --test tests/alpha/local-alpha.test.ts",
+    build: "pnpm --filter @blink/web build",
+    "build:pages": "pnpm --filter @blink/web build:pages",
+    "build:services": "node scripts/build-services.mjs",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check:changed": "node scripts/check-changed.mjs",
+    "check:contracts": "node scripts/check-contracts.mjs",
+    "drill:restore:test": "node scripts/check-contracts.mjs && node --import tsx --test tests/alpha/restore-drill.test.ts",
+    lint: "node --import tsx scripts/check-lint.ts",
+    "q13:invariants": "node --import tsx scripts/q13/run-invariants.ts",
+    "test:anvil": "node --import tsx --test tests/anvil/*.test.ts",
+    "test:browsers": "playwright test -c tests/browser/playwright.config.ts",
+    "test:contracts": "node scripts/foundry.mjs forge test --root contracts",
+    "test:contracts:seeds":
+      "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x01 && " +
+      "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x02",
+    "test:postgres": "node --import tsx --test --test-concurrency=1 tests/postgres/*.test.ts",
+    "test:service-build": "node --test tests/service-build.test.mjs",
+    typecheck: "tsc --noEmit && pnpm --filter @blink/web typecheck && pnpm --filter @blink/video typecheck",
+  },
+  "apps/web/package.json": {
+    build: "pnpm run docs:md && next build",
+    "build:pages":
+      "BLINK_PAGES=1 NEXT_PUBLIC_SITE_URL=https://blinkmarket.xyz pnpm run build && touch out/.nojekyll",
+    "docs:md": "node --import tsx scripts/write-docs-md.ts && node --import tsx scripts/copy-deployments.ts",
+    typecheck: "tsc --noEmit",
+  },
+  "video/package.json": { typecheck: "tsc --noEmit" },
 };
 
 const manifestScripts = (path: string): Record<string, string> =>
   (JSON.parse(readText(path)) as { scripts?: Record<string, string> }).scripts ?? {};
 
-test("every root script that CI calls has the text held here", () => {
-  const scripts = manifestScripts("package.json");
-  const action = parse(readText(".github/actions/setup/action.yml")) as { runs: { steps: Step[] } };
-  const texts = [...Object.values(workflow.jobs).flatMap((job) => job.steps ?? []), ...action.runs.steps].map(
-    (step) => ({ text: step.run ?? "", inScript: false }),
+const manifests = trackedFiles.filter((path) => /(^|\/)package\.json$/.test(path));
+
+/**
+ * The ways a script's text is read, so that what any of them shows is found: as written, and with
+ * the escapes `\\n`, `\\r`, `\\x0a` and `\\012` as line breaks and `\\t` as a space (`$'…'` and `printf`
+ * make them so). A line that ends in a backslash is joined to the next in three ways: with nothing,
+ * as the shell does; with a space, which keeps the next line's first word one after a comment; and
+ * line by line, with a space after a line that holds `#` and with nothing after any other.
+ */
+function readings(text: string): string[] {
+  const unescaped = text.replace(/\\(?:n|r|x0?[aA]|0?12)/g, "\n").replace(/\\t/g, " ");
+  const joins = (read: string): string[] => [
+    read.replace(/\\\r?\n/g, ""),
+    read.replace(/\\\r?\n/g, " "),
+    read.replace(/^([^\n]*)\\\r?\n/gm, (_, line: string) => (line.includes("#") ? `${line} ` : line)),
+  ];
+  return [...new Set([text, unescaped].flatMap(joins))];
+}
+
+/**
+ * The options that `env` and `sudo` take themselves, wherever either is named: the words after it
+ * up to the command it runs. A separator inside quotes or after a backslash ends nothing. A word
+ * that may be an option, an assignment or an option's argument counts as theirs; only a plain word
+ * is taken for the command, and none is after a substitution, a redirection or a backslash, since
+ * the words of those are not told apart: the command is then read whole.
+ */
+function ownOptions(read: string): { tool: string; option: string }[] {
+  const text = read
+    .replace(/\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g, (part) => part.replace(/[;&|\n]/g, " "))
+    // The `&` of a redirection (`2>&1`, `&>file`) ends no command.
+    .replace(/[<>]&|&>/g, ">");
+  const found: { tool: string; option: string }[] = [];
+  for (const match of text.matchAll(/(?<![\w.-])(env|sudo)(?![\w-])["']?/g)) {
+    const tool = match[1]!;
+    const rest = /^[^;&|\n]*/.exec(text.slice(match.index + match[0].length))![0];
+    const words = rest.match(/(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|[^\s"'\\]|["'\\])+/g) ?? [];
+    // The options that take the next word as their argument: the last letter of a group, or a long name.
+    const short = tool === "env" ? /^-(?!-)[^uCSa]*[uCSa]$/ : /^-(?!-)[^ugDhpCTRUrt]*[ugDhpCTRUrt]$/;
+    const long =
+      tool === "env"
+        ? ["--unset", "--chdir", "--split-string", "--argv0"]
+        : ["--user", "--group", "--chdir", "--host", "--prompt", "--close-from", "--command-timeout", "--chroot", "--other-user", "--role", "--type"];
+    for (let index = 0; index < words.length; index += 1) {
+      const option = words[index]!.replace(/["'\\]/g, "");
+      if (option.startsWith("-")) {
+        found.push({ tool, option });
+        if (short.test(option) || (option.length > 2 && long.some((name) => name.startsWith(option)))) index += 1;
+      } else if (/^[^="'\\$`<>(){}]+$/.test(words[index]!) && !/\$[({]|[`<>\\]/.test(words.slice(0, index).join(" "))) {
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+const ownOptionHint =
+  " (For `env` and `sudo` this is about their own options, not those of the command they run, unless " +
+  "a substitution, a redirection or a backslash has the whole command read as theirs; a variable set " +
+  "under the step's `env:` needs no `env` command.)";
+
+/** What a run script's text does that no step may: assign a refused variable, or `env -S`. */
+function scriptProblem(run: string): "assignment" | "`env -S`" | undefined {
+  for (const read of readings(run)) {
+    if (forbiddenAssignment.test(read.replace(/["'\\]/g, ""))) return "assignment";
+    if (ownOptions(read).some(({ tool, option }) => tool === "env" && /^-(?!-)[A-Za-z]*S|^--s/.test(option))) {
+      return "`env -S`";
+    }
+  }
+  return undefined;
+}
+
+test("a refused assignment or env -S is found through escapes and continuations", () => {
+  for (const run of [
+    "PATH=/x pnpm a",
+    "bash -c $'true\\nBASH_ENV=x bash s.sh'",
+    "printf 'x\\x0aLD_PRELOAD=y z' | bash",
+    "echo \"#\"; BASH_\\\nENV=x true",
+    "# x\\\nBASH_\\\nENV=x bash s.sh",
+  ]) {
+    assert.equal(scriptProblem(run), "assignment", JSON.stringify(run));
+  }
+  for (const run of [
+    'env -S"A=1 bash s.sh"',
+    'env -S"-C x bash" -c "set -e; pnpm a"',
+    "env -iS 'x y'",
+    "env --split-string=x",
+    'env A="a;b" -S x',
+    "env --split x",
+    'env -vS"x y"',
+    "env --s=x",
+    "env -u A -S x",
+    "command env -S x",
+    "\\env -S x",
+    '"env" -S x',
+    'env $(grep -v x .env) -S "a b"',
+    'env > l -S "a b"',
+    "env -u $(echo A) -S x",
+    "env FOO=$(git rev-parse HEAD) node x --seed 1",
+  ]) {
+    assert.equal(scriptProblem(run), "`env -S`", JSON.stringify(run));
+  }
+  for (const run of [
+    "env -u NODE_OPTIONS node x",
+    "TZ=UTC git show -s",
+    "printf '%s\\n' \"$PATH\"",
+    "git -S x",
+    // Options of the command that `env` runs, and words that only hold its name.
+    "env FOO=1 pnpm lint --silent",
+    "env FOO=1 node x --seed 1",
+    "env FOO=1 node --import tsx x --scenarios 10",
+    "env FOO=1 curl -sS http://x",
+    "docker compose --env-file .env --services",
+  ]) {
+    assert.equal(scriptProblem(run), undefined, run);
+  }
+});
+
+// The finder does not tell a comment or a quoted text from a command: whatever it could skip, a
+// shell might still run (a heredoc, a string over lines). So every message says this.
+const readAsCode = " (A comment or quoted text that mentions pnpm or cd is read as code: reword it.)";
+
+/**
+ * The scripts that the pnpm calls in `text` run, each with its manifest; `own` is the manifest of
+ * the text. It reads `pnpm [--filter <package>] [run] <script>` and refuses another option, some
+ * ways to change directory and pnpm under `pnpm exec`, so that such a call is not read as another
+ * script's. `pnpm exec`, `install`, `store` and `--version` run no script.
+ */
+function scriptCalls(text: string, own: string): { manifest: string; name: string; command: string }[] {
+  const calls = new Map<string, { manifest: string; name: string; command: string }>();
+  for (const read of readings(text)) {
+    for (const call of callsAsRead(read, text, own)) calls.set(`${call.manifest} ${call.name}`, call);
+  }
+  return [...calls.values()];
+}
+
+function callsAsRead(code: string, text: string, own: string): { manifest: string; name: string; command: string }[] {
+  const calls: { manifest: string; name: string; command: string }[] = [];
+  // The look-ahead keeps each `pnpm` of a command a match of its own.
+  const commands = [...code.matchAll(/\bpnpm(?![\w./-])(?=([^&|;\n)]*))/g)];
+  if (commands.length === 0) return calls;
+  const unquoted = code.replace(/["'\\]/g, "");
+  // `cd` anywhere; `-C`, `-D` or `--chdir` as an option of `env` or `sudo` itself, anywhere; those, or
+  // `find -execdir`, before pnpm in one command.
+  assert.ok(
+    !/(?<![\w./-])(cd|pushd)(?![\w./-])/.test(unquoted) &&
+      !ownOptions(code).some(({ option }) => /^-(?!-)[A-Za-z]*[CD]|^--c/.test(option)) &&
+      !/(?<![\w.-])(-[A-Za-z]*[CD][^\s;&|]*|--chdir(=[^\s;&|]*)?|-execdir|-okdir)(?![\w-])[^;&|\n]*\bpnpm(?![\w./-])/.test(unquoted),
+    `\`${text.trim()}\`: it changes directory, so scriptCalls in tests/repo-conventions.test.ts cannot tell ` +
+      `which package's script pnpm runs: use pnpm --filter <package> instead.${ownOptionHint}${readAsCode}`,
   );
-  const called = new Set<string>();
+  for (const [, rest] of commands) {
+    const command = `pnpm${rest}`.trim();
+    const words = rest!.replace(/["']/g, "").split(/\s+/).filter(Boolean);
+    if (words[0] === "--version" || words[0] === "-v") continue;
+    let manifest = own;
+    if (words[0] === "--filter") {
+      const [, selected] = words.splice(0, 2);
+      const found = manifests.find((path) => (JSON.parse(readText(path)) as { name?: string }).name === selected);
+      assert.ok(
+        found,
+        `\`${command}\`: scriptCalls reads --filter with the name of one package, and none is ${selected}.${readAsCode}`,
+      );
+      manifest = found;
+    }
+    const run = words[0] === "run";
+    if (run) words.shift();
+    const name = words[0];
+    assert.ok(
+      name !== undefined && !name.startsWith("-"),
+      `\`${command}\`: this form is not allowed in a workflow step; write pnpm [--filter <package>] [run] ` +
+        `<script>, or teach scriptCalls in tests/repo-conventions.test.ts this form.${readAsCode}`,
+    );
+    if (!run && name === "exec") {
+      assert.ok(
+        !words.some((word) => /\bpnpm\b/.test(word)),
+        `\`${command}\`: call the script without pnpm exec.${readAsCode}`,
+      );
+      continue;
+    }
+    if (!run && (name === "install" || name === "store")) continue;
+    calls.push({ manifest, name, command });
+  }
+  return calls;
+}
+
+test("the finder of script calls follows each form it reads, and refuses the others", () => {
+  const calls = (text: string) => scriptCalls(text, "package.json").map((call) => `${call.manifest} ${call.name}`);
+  assert.deepEqual(calls("pnpm a && pnpm run b -- --x; pnpm exec c | pnpm install --frozen-lockfile"), [
+    "package.json a",
+    "package.json b",
+  ]);
+  assert.deepEqual(calls("pnpm --filter '@blink/web' run a\nX=1 pnpm --filter @blink/video b"), [
+    "apps/web/package.json a",
+    "video/package.json b",
+  ]);
+  assert.deepEqual(calls("pnpm run exec; pnpm run install; pnpm \\\n a"), [
+    "package.json exec",
+    "package.json install",
+    "package.json a",
+  ]);
+  // A name split over lines is read as the shell joins it, after a `#` too, and escapes as breaks.
+  for (const [text, name] of [
+    ['echo "#"; pnpm a\\\n:evil', "a:evil"],
+    ['echo "$#"; pnpm a\\\n:evil', "a:evil"],
+    ["bash -c $'set -e\\npnpm a'", "a"],
+    ["printf 'set -e\\npnpm a\\n' | bash", "a"],
+    ["bash -c $'true\\x0apnpm a'", "a"],
+    ["bash -c $'true\\012pnpm a'", "a"],
+    ["# x\\\npnpm a\\\n:evil", "a:evil"],
+    ["# x\\\npnpm --filter @blink/web a\\\n:evil", "a:evil"],
+  ] as const) {
+    assert.ok(calls(text).some((call) => call.endsWith(`package.json ${name}`)), JSON.stringify(text));
+  }
+  // A directory option of another command is not one of `env`.
+  for (const text of [
+    "git -C x status\npnpm a",
+    "git -C x status && pnpm a",
+    "git -C x status; pnpm a",
+    "tar -C x -xf y && pnpm a",
+    "make -C x && pnpm a",
+    "gcc -DFOO x.c && pnpm a",
+    "curl -D h u && pnpm a",
+  ]) {
+    assert.deepEqual(calls(text), ["package.json a"], JSON.stringify(text));
+  }
+  for (const text of [
+    "env FOO=1 pnpm a --silent",
+    "env FOO=1 node x --check && pnpm a",
+    "env FOO=1 curl -sS u; pnpm a",
+    "docker compose --env-file .env --services && pnpm a",
+  ]) {
+    assert.deepEqual(calls(text), ["package.json a"], JSON.stringify(text));
+  }
+  assert.deepEqual(calls("hashFiles('pnpm-lock.yaml') pnpm-workspace.yaml; pnpm --version; pnpm store path"), []);
+  // A comment is read too, and so is every text that only looks like one.
+  for (const text of [
+    "# pnpm a",
+    "pnpm a # pnpm store",
+    "cat <<EOF\n# Images $(pnpm a)\nEOF",
+    "cat <<'EOF'\n# $(pnpm a)\nEOF",
+    "cat <<-EOF\n\t# $(pnpm a)\n\tEOF",
+    'echo "\n# $(pnpm a)\n"',
+    ": ${x:-y # z}; pnpm a",
+    "x=$(\n# $(true\npnpm a)",
+    "echo $((16#ff)) # ; pnpm a",
+    "[[ $# -gt 0 ]] && pnpm a",
+    "# x\\\npnpm a",
+    "echo $# ${#x}; pnpm a",
+    "x\\\n#y; pnpm a",
+  ]) {
+    assert.ok(calls(text).includes("package.json a"), JSON.stringify(text));
+  }
+  for (const text of [
+    "pnpm -r a",
+    "pnpm --filter=@blink/web a",
+    "pnpm --dir video a",
+    "pnpm --filter ./apps/* a",
+    "pnpm exec pnpm a",
+    "cd x && pnpm a",
+    "(cd x && pnpm a)",
+    "builtin cd x; pnpm a",
+    "pushd x\npnpm run a",
+    "\\cd x\npnpm a",
+    "# we don't cd here\npnpm a",
+    "env -C x pnpm a",
+    'env -C x bash -c "set -e; pnpm a"',
+    "env -C x bash <<EOF\npnpm a\nEOF",
+    'echo "#"; env -C x \\\npnpm a',
+    "/usr/bin/env -Cx true && pnpm a",
+    "bash -c $'set -e\\ncd x\\ntrue; pnpm a'",
+    'env A="a;b" -C x bash -c "set -e; pnpm a"',
+    'env A=a\\;b -C x bash -c "set -e; pnpm a"',
+    "command env -C x pnpm a",
+    "\\env -C x true && pnpm a",
+    "env -u A -C x true && pnpm a",
+    'env "-C" x true && pnpm a',
+    "sudo -nD x true && pnpm a",
+    "sudo -u root -D x true && pnpm a",
+    'sudo -u "a;b" -D x true && pnpm a',
+    'env $(grep -v x .env) -C x bash -c "true; pnpm a"',
+    'env > l -C x bash -c "true; pnpm a"',
+    "bash -c \"env A=\\\"b c d\\\" -C x sh -c 'true; pnpm a'\"",
+    'env ${X:-A=1 B C} -C x bash -c "true; pnpm a"',
+    'env `cat f` -C x bash -c "true; pnpm a"',
+    'env --c=x bash -c "true; pnpm a"',
+    "env --c x pnpm a",
+    'env 2>&1 -C x bash -c "true; pnpm a"',
+    'env &>log -C x bash -c "true; pnpm a"',
+    "sudo --chdir=x true; pnpm a",
+    "env -iC x pnpm a",
+    "env --chdir=x pnpm a",
+    "sudo -D x pnpm a",
+    "find x -execdir pnpm a \\;",
+    "corepack enable pnpm",
+    "which pnpm",
+    "npm install -g pnpm",
+    "pnpm a # pnpm",
+  ]) {
+    assert.throws(() => calls(text), /read as code/, JSON.stringify(text));
+  }
+});
+
+test("every package.json script that a workflow calls has the text held here", () => {
+  const action = parse(readText(".github/actions/setup/action.yml")) as { runs: { steps: Step[] } };
+  const jobs = workflowFiles().flatMap(({ parsed }) => Object.values(parsed.jobs));
+  const steps = [...jobs.flatMap((job) => job.steps ?? []), ...action.runs.steps];
+  const texts = steps.map((step) => ({ text: String(step.run ?? ""), manifest: "package.json" }));
+  assert.deepEqual(
+    steps.filter((step) => step["working-directory"] !== undefined && /\bpnpm(?![\w./-])/.test(String(step.run))),
+    [],
+    "remove working-directory from this step: there pnpm runs another package's script, so use pnpm --filter " +
+      `<package>.${readAsCode}`,
+  );
+  const called = new Map<string, Set<string>>();
   // The list grows while it is read: a called script can call another.
-  for (const { text, inScript } of texts) {
-    for (const [, word] of text.matchAll(/\bpnpm(?:\s+run)?\s+([^\s&|;]+)/g)) {
-      // `--filter` in a script runs a workspace package's script, which is not held here.
-      if (word === "exec" || word === "install" || (inScript && word === "--filter") || called.has(word!)) continue;
-      called.add(word!);
-      texts.push({ text: scripts[word!] ?? "", inScript: true });
+  for (const { text, manifest } of texts) {
+    for (const call of scriptCalls(text, manifest)) {
+      assert.ok(
+        Object.hasOwn(manifestScripts(call.manifest), call.name),
+        `\`${call.command}\`: ${call.manifest} has no script ${call.name}, and this form of pnpm is not allowed in a ` +
+          `workflow step.${readAsCode}`,
+      );
+      const names = called.get(call.manifest) ?? new Set<string>();
+      called.set(call.manifest, names);
+      if (names.has(call.name)) continue;
+      names.add(call.name);
+      texts.push({ text: manifestScripts(call.manifest)[call.name] ?? "", manifest: call.manifest });
     }
   }
   const update = "update the table in tests/repo-conventions.test.ts if this change is intended";
-  assert.deepEqual([...called].sort(), Object.keys(calledScripts).sort(), `the scripts that CI calls: ${update}`);
-  for (const name of called) assert.equal(scripts[name], calledScripts[name], `the script ${name} of package.json: ${update}`);
+  const listed = (entries: [string, Iterable<string>][]) =>
+    entries.flatMap(([manifest, names]) => [...names].map((name) => `${manifest}: ${name}`)).sort();
+  assert.deepEqual(
+    listed([...called]),
+    listed(Object.entries(calledScripts).map(([manifest, scripts]) => [manifest, Object.keys(scripts)])),
+    `the scripts that the workflows call: ${update}.${readAsCode}`,
+  );
+  for (const [manifest, scripts] of Object.entries(calledScripts)) {
+    for (const [name, text] of Object.entries(scripts)) {
+      assert.equal(manifestScripts(manifest)[name], text, `the script ${name} of ${manifest}: ${update}`);
+    }
+  }
 });
 
 test("no package has an install script, and no script that CI calls has a pre or post script", () => {
@@ -182,7 +650,6 @@ test("no package has an install script, and no script that CI calls has a pre or
     [],
     "pnpm reads these for scripts or builds them on install, and this test reads only package.json: use package.json",
   );
-  const manifests = trackedFiles.filter((path) => /(^|\/)package\.json$/.test(path));
   assert.ok(manifests.length > 10, "the workspace packages were not found");
   const found = manifests.flatMap((path) =>
     Object.keys(manifestScripts(path))
@@ -190,9 +657,11 @@ test("no package has an install script, and no script that CI calls has a pre or
       .map((name) => `${path}: ${name}`),
   );
   // `pnpm <name>` runs pre<name> before and post<name> after.
-  for (const name of Object.keys(manifestScripts("package.json"))) {
-    const hooked = /^(?:pre|post)(.+)$/.exec(name)?.[1];
-    if (hooked !== undefined && hooked in calledScripts) found.push(`package.json: ${name}`);
+  for (const [manifest, scripts] of Object.entries(calledScripts)) {
+    for (const name of Object.keys(manifestScripts(manifest))) {
+      const hooked = /^(?:pre|post)(.+)$/.exec(name)?.[1];
+      if (hooked !== undefined && hooked in scripts) found.push(`${manifest}: ${name}`);
+    }
   }
   assert.deepEqual(found, [], "pnpm runs these by their names alone: remove them, and call what they did from a step");
 });
