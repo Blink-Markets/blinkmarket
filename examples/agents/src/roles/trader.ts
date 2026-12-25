@@ -27,7 +27,7 @@ import {
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
-import { send } from "../lib/session.ts";
+import { ensureShares, send } from "../lib/session.ts";
 import type { PendingFill } from "../lib/state.ts";
 
 const QUANTITY = "10";
@@ -148,26 +148,13 @@ async function ensureTakerRole(ctx: AgentContext) {
   ctx.log("joined_role", { role: "trader" });
 }
 
-/** Claims test bUSD when the balance cannot cover the most one fill can cost. */
-async function ensureFunds(ctx: AgentContext, quantity: string) {
-  const { shared, params } = ctx.deployment;
+/** Gets the collateral for the most one fill can cost: claims and deposits when the agent holds less (see `ensureShares`). */
+export async function ensureFunds(ctx: AgentContext, quantity: string) {
   const collateral = collateralOf(ctx.deployment);
   // All shares at nearly one whole unit each, plus the fee.
   const shares = BigInt(quantity) * collateral.unit;
-  const worstFill = shares + feeOf(shares, params.feeBps, minTakerFeeOf(params));
-  const balance = await ctx.publicClient.readContract({
-    address: collateral.address as Hex,
-    abi: agentAbi.usd,
-    functionName: "balanceOf",
-    args: [ctx.account.address],
-  });
-  if (balance >= worstFill) return;
-  await send(ctx, "FAUCET_CLAIM", {
-    address: shared.faucet as Hex,
-    abi: agentAbi.faucet,
-    functionName: "claim",
-  });
-  ctx.log("faucet_claimed");
+  const { params } = ctx.deployment;
+  await ensureShares(ctx, shares + feeOf(shares, params.feeBps, minTakerFeeOf(params)));
 }
 
 /**

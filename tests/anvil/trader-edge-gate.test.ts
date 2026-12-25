@@ -12,6 +12,7 @@ import { onboard } from "../../examples/agents/src/lib/session.ts";
 import { createTrader } from "../../examples/agents/src/roles/trader.ts";
 import { createBlinkClient } from "../../packages/client/src/index.ts";
 import { protocolAbi, startRfqStack } from "../helpers/rfq-stack.ts";
+import { UNIT_18 } from "../helpers/units.ts";
 
 const POLL_MS = 100;
 const VIEW_BPS = 7000;
@@ -35,7 +36,7 @@ test(
       const { accounts } = stack.anvil;
       await stack.onboard("admin", 0);
       await stack.onboard("maker", 1);
-      await stack.depositMaker("maker", 100_000_000n);
+      await stack.depositMaker("maker", 100n * UNIT_18);
       await stack.stakeJurors();
       await stack.sync();
       const makerClient = createBlinkClient(stack.apiUrl, await stack.keyFor(accounts.maker));

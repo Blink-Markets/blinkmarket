@@ -1,6 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keccak256, toBytes, type PublicClient, type Abi } from "viem";
+import {
+  encodeAbiParameters,
+  encodeFunctionData,
+  keccak256,
+  parseAbi,
+  parseAbiParameters,
+  toBytes,
+  type PublicClient,
+  type Abi,
+} from "viem";
 import { getAddress, getContractAddress } from "viem";
 import { readFileSync } from "node:fs";
 import { verifyDeploymentOnChain } from "../packages/adapters/src/deployment-verifier.js";
@@ -193,26 +202,43 @@ const planInput = {
   treasury: TREASURY as `0x${string}`,
 };
 
-test("a protocol plan lists eight transactions with consecutive nonces and predicted addresses", () => {
+test("a protocol plan lists the shared contracts, the vault steps and the generation with consecutive nonces", () => {
   const plan = planProtocolDeployment(planInput);
   assert.deepEqual(
-    plan.transactions.map((t) => [t.name, t.phase, t.nonce]),
+    plan.transactions.map((t) => [t.name, t.kind, t.phase, t.nonce]),
     [
-      ["BlinkFaucet", "shared", 7],
-      ["FixedPriceSource", "shared", 8],
-      ["BlinkGovernor", "shared", 9],
-      ["BlinkAnchor", "shared", 10],
-      ["BlinkRegistry", "generation", 11],
-      ["BlinkJurors", "generation", 12],
-      ["BlinkMarkets", "generation", 13],
-      ["BlinkResolution", "generation", 14],
+      ["BlinkFaucet", "create", "shared", 7],
+      ["FixedPriceSource", "create", "shared", 8],
+      ["BlinkGovernor", "create", "shared", 9],
+      ["BlinkAnchor", "create", "shared", 10],
+      ["BlinkFaucet.claim", "call", "shared", 11],
+      ["BlinkTestUSD.approve", "call", "shared", 12],
+      ["MockYieldVault", "create", "shared", 13],
+      ["BlinkRegistry", "create", "generation", 14],
+      ["BlinkJurors", "create", "generation", 15],
+      ["BlinkMarkets", "create", "generation", 16],
+      ["BlinkResolution", "create", "generation", 17],
     ],
   );
-  for (const t of plan.transactions)
+  // Only a creation produces an address of its own; a call names the contract it is sent to.
+  for (const t of plan.transactions.filter((t) => t.kind === "create"))
     assert.equal(
       t.address,
       getContractAddress({ from: plan.deployer, nonce: BigInt(t.nonce) }),
+      t.name,
     );
+  const call = (name: string) => plan.transactions.find((t) => t.name === name)!;
+  assert.equal(call("BlinkFaucet.claim").address, plan.shared.faucet);
+  assert.equal(call("BlinkTestUSD.approve").address, plan.shared.busd);
+  // The vault is the creation at the deployer's sixth step, and the generation follows it.
+  assert.equal(plan.collateral.vault, call("MockYieldVault").address);
+  assert.equal(plan.collateral.asset, plan.shared.busd);
+  assert.equal(plan.collateral.decimals, 18);
+  assert.equal(plan.collateral.rateWad, "40000000000000000");
+  assert.equal(
+    plan.generation.registry,
+    getContractAddress({ from: plan.deployer, nonce: 14n }),
+  );
   // BlinkFaucet creates bUSD then the platform token: its CREATE nonces 1 and 2.
   assert.equal(
     plan.shared.busd,
@@ -230,27 +256,101 @@ test("a protocol plan lists eight transactions with consecutive nonces and predi
   );
   assert.deepEqual(planProtocolDeployment(planInput), plan);
   for (const t of plan.transactions)
-    assert.match(t.constructorArgsHash, /^0x[0-9a-f]{64}$/);
+    assert.match(
+      t.kind === "create" ? t.constructorArgsHash : t.dataHash,
+      /^0x[0-9a-f]{64}$/,
+    );
 });
 
-test("a plan that reuses shared contracts only lists the generation", () => {
+test("the vault is built on bUSD with a seed of 1 and a reserve of 100, and the approval covers both", () => {
+  const plan = planProtocolDeployment(planInput);
+  const hashOf = (name: string) => {
+    const row = plan.transactions.find((t) => t.name === name)!;
+    return row.kind === "create" ? row.constructorArgsHash : row.dataHash;
+  };
+  assert.equal(
+    hashOf("MockYieldVault"),
+    keccak256(
+      encodeAbiParameters(
+        parseAbiParameters("address, uint256, uint256, uint256"),
+        [plan.shared.busd as `0x${string}`, 40_000_000_000_000_000n, 1_000_000n, 100_000_000n],
+      ),
+    ),
+  );
+  assert.equal(
+    hashOf("BlinkTestUSD.approve"),
+    keccak256(
+      encodeFunctionData({
+        abi: parseAbi(["function approve(address spender, uint256 value) returns (bool)"]),
+        functionName: "approve",
+        args: [plan.collateral.vault as `0x${string}`, 101_000_000n],
+      }),
+    ),
+  );
+  assert.equal(
+    hashOf("BlinkFaucet.claim"),
+    keccak256(encodeFunctionData({ abi: parseAbi(["function claim()"]), functionName: "claim" })),
+  );
+  // The price source counts one platform token as one share.
+  assert.equal(
+    hashOf("FixedPriceSource"),
+    keccak256(encodeAbiParameters(parseAbiParameters("uint256"), [10n ** 18n])),
+  );
+});
+
+test("a plan that reuses shared contracts lists the generation only, and keeps the vault", () => {
   const first = planProtocolDeployment(planInput);
   const second = planProtocolDeployment({
     ...planInput,
     nonce: 20,
     shared: first.shared,
+    collateral: first.collateral,
     previousRegistry: first.generation.registry,
   });
   assert.deepEqual(
-    second.transactions.map((t) => t.nonce),
-    [20, 21, 22, 23],
+    second.transactions.map((t) => [t.name, t.kind, t.nonce]),
+    [
+      ["BlinkRegistry", "create", 20],
+      ["BlinkJurors", "create", 21],
+      ["BlinkMarkets", "create", 22],
+      ["BlinkResolution", "create", 23],
+    ],
   );
   assert.deepEqual(second.shared, first.shared);
+  assert.deepEqual(second.collateral, first.collateral);
   assert.equal(second.previousRegistry, first.generation.registry);
   // The registry hash covers the previous registry; generation 1's does not.
+  const registry = (plan: typeof first) =>
+    plan.transactions.find((t) => t.name === "BlinkRegistry")!;
   assert.notEqual(
-    second.transactions[0]!.constructorArgsHash,
-    first.transactions[4]!.constructorArgsHash,
+    (registry(second) as { constructorArgsHash: string }).constructorArgsHash,
+    (registry(first) as { constructorArgsHash: string }).constructorArgsHash,
+  );
+});
+
+test("shared contracts without a vault are refused before anything is listed", () => {
+  const first = planProtocolDeployment(planInput);
+  assert.throws(
+    () => planProtocolDeployment({ ...planInput, shared: first.shared }),
+    /SHARED_WITHOUT_VAULT/,
+  );
+  // The committed p2-alpha-1 manifest has no collateral: its price source counts in 6 decimals.
+  const frozen = parseProtocolDeployment(
+    JSON.parse(readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8")),
+  );
+  assert.ok(frozen.ok);
+  assert.throws(
+    () =>
+      planProtocolDeployment({
+        ...planInput,
+        shared: frozen.manifest.shared,
+        previousRegistry: frozen.manifest.generation.registry as `0x${string}`,
+      }),
+    /SHARED_WITHOUT_VAULT/,
+  );
+  assert.throws(
+    () => planProtocolDeployment({ ...planInput, collateral: first.collateral }),
+    /COLLATERAL_REQUIRES_SHARED/,
   );
 });
 

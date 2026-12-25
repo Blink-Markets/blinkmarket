@@ -27,6 +27,8 @@ import { collateralOf, quoteTypes, RoleName } from "../../packages/schemas/src/i
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
 import { createTestDatabase } from "../helpers/database.ts";
 import { seedProtocolDeployment } from "../helpers/protocol-index.ts";
+import { claimAsSharesCalls } from "../helpers/shares.ts";
+import { UNIT_18 } from "../helpers/units.ts";
 
 const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, Abi>;
 
@@ -174,13 +176,14 @@ test(
         ["arbiter", 6],
         ["minter", 6],
       ] as const) {
-        await write(who, d.shared.faucet, protocolAbi.faucet, "claim");
+        for (const [address, abi, fn, args] of claimAsSharesCalls(d, anvil.accounts[who].address))
+          await write(who, address, abi, fn, [...args]);
         for (const spender of [
           d.generation.registry,
           d.generation.markets,
           d.generation.resolution,
         ])
-          await write(who, d.shared.busd, erc20Abi, "approve", [
+          await write(who, collateralOf(d).address, erc20Abi, "approve", [
             spender,
             2n ** 256n - 1n,
           ]);
@@ -215,7 +218,7 @@ test(
           d.generation.markets,
           protocolAbi.markets,
           "depositMaker",
-          [100000000n],
+          [100n * UNIT_18],
         );
       const parserHash = keccak256(toBytes("indexer-parser"));
       const templateReceipt = await write(
@@ -303,19 +306,19 @@ test(
         "incrementMakerEpoch",
       );
       const filled = await check();
-      // The maker pays Params.makerFeeShareBps of the taker rate on the notional (10 shares of 1 bUSD).
+      // The maker pays Params.makerFeeShareBps of the taker rate on the notional (10 shares at one whole unit each).
       const makerFee =
-        (10_000_000n *
+        (10n * UNIT_18 *
           BigInt(d.params.feeBps) *
           BigInt(d.params.makerFeeShareBps ?? 0)) /
         100_000_000n;
       assert.ok(makerFee > 0n);
-      assert.equal(filled.markets.get("1")?.escrowMicros, "20000000");
+      assert.equal(filled.markets.get("1")?.escrowMicros, String(20n * UNIT_18));
       assert.equal(
         filled.makers.get(anvil.accounts.maker.address.toLowerCase())
           ?.freeMicros,
-        // 100 bUSD deposited, less the maker's cost of its one fill (4) and the maker fee on that fill's notional.
-        String(100_000_000n - 4_000_000n - makerFee),
+        // 100 shares deposited, less the maker's cost of its one fill (4) and the maker fee on that fill's notional.
+        String(100n * UNIT_18 - 4n * UNIT_18 - makerFee),
       );
       await anvil.setNextTimestamp(m.closeAt);
       await write(
@@ -476,7 +479,7 @@ test(
         } as never) as Promise<any>;
       const balance = (who: string, blockNumber: bigint) =>
         anvil.publicClient.readContract({
-          address: d.shared.busd as Hex,
+          address: collateralOf(d).address as Hex,
           abi: erc20Abi,
           functionName: "balanceOf",
           args: [who as Hex],
@@ -502,9 +505,10 @@ test(
         ["arbiter", 6],
         ["minter", 6],
       ] as const) {
-        await write(who, d.shared.faucet, protocolAbi.faucet, "claim");
+        for (const [address, abi, fn, args] of claimAsSharesCalls(d, A[who].address))
+          await write(who, address, abi, fn, [...args]);
         for (const spender of [d.generation.registry, d.generation.markets, d.generation.resolution])
-          await write(who, d.shared.busd, erc20Abi, "approve", [spender, 2n ** 256n - 1n]);
+          await write(who, collateralOf(d).address, erc20Abi, "approve", [spender, 2n ** 256n - 1n]);
         await write(who, d.generation.registry, protocolAbi.registry, "register");
         if (role !== 6)
           await write(who, d.generation.registry, protocolAbi.registry, "joinRole", [
@@ -518,7 +522,7 @@ test(
         await jur("stake", [STAKE], who);
       }
       for (const who of ["maker", "trader"] as const)
-        await write(who, d.generation.markets, protocolAbi.markets, "depositMaker", [100000000n]);
+        await write(who, d.generation.markets, protocolAbi.markets, "depositMaker", [100n * UNIT_18]);
       const parserHash = keccak256(toBytes("resolution-parser"));
       const templateReceipt = await write("admin", d.generation.markets, protocolAbi.markets, "registerTemplate", [
         0,

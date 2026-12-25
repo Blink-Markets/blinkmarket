@@ -138,7 +138,13 @@ try {
     ...(values["previous-registry"]
       ? { previousRegistry: values["previous-registry"] as Address }
       : {}),
-    ...(sharedFrom ? { shared: sharedFrom.shared } : {}),
+    // A manifest without a vault is refused by the planner, before anything is sent.
+    ...(sharedFrom
+      ? {
+          shared: sharedFrom.shared,
+          ...(sharedFrom.collateral ? { collateral: sharedFrom.collateral } : {}),
+        }
+      : {}),
   });
   if (!account) {
     console.log(json({ mode: "DRY_RUN", deploymentId, releaseCommit, plan }));

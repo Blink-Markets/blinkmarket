@@ -41,6 +41,7 @@ import { deployAlphaProtocol, startAnvil } from "./anvil.ts";
 import { contractWalletArtifacts } from "./contract-wallet.ts";
 import { createTestDatabase } from "./database.ts";
 import { seedProtocolDeployment } from "./protocol-index.ts";
+import { claimAsSharesCalls, type Call } from "./shares.ts";
 
 export const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, Abi>;
 export type Who =
@@ -211,13 +212,17 @@ export async function startRfqStack() {
     const mread = <T = any>(functionName: string, args: readonly unknown[] = []) =>
       read<T>(markets, protocolAbi.markets, functionName, args);
 
-    /** The calls an account makes to join the protocol as `role`; sent by the account itself. */
-    const onboardingCalls = (role: number | null) => {
-      const calls: [string, Abi, string, readonly unknown[]][] = [
-        [d.shared.faucet, protocolAbi.faucet, "claim", []],
+    const vault = collateralOf(d).address;
+    /**
+     * The calls an account makes to join the protocol as `role`; sent by the account itself, and `holder` is that
+     * account: claim the bUSD, turn all of it into vault shares, approve the shares, register and join.
+     */
+    const onboardingCalls = (role: number | null, holder: Address) => {
+      const calls: Call[] = [
+        ...claimAsSharesCalls(d, holder),
         ...[d.generation.registry, markets, d.generation.resolution].map(
           (spender): [string, Abi, string, readonly unknown[]] => [
-            d.shared.busd,
+            vault,
             erc20Abi as Abi,
             "approve",
             [spender, 2n ** 256n - 1n],
@@ -254,12 +259,12 @@ export async function startRfqStack() {
       },
       /** An EOA joins the protocol (faucet, approvals, register, role). */
       async onboard(who: Who, role: number | null) {
-        for (const [address, abi, fn, args] of onboardingCalls(role))
+        for (const [address, abi, fn, args] of onboardingCalls(role, anvil.accounts[who].address))
           await write(anvil.accounts[who], address, abi, fn, args);
       },
       /** A contract wallet does the same through its owner. */
       async onboardWallet(wallet: Address, owner: LocalAccount, role: number | null) {
-        for (const [address, abi, fn, args] of onboardingCalls(role))
+        for (const [address, abi, fn, args] of onboardingCalls(role, wallet))
           await write(
             owner,
             wallet,
@@ -268,8 +273,8 @@ export async function startRfqStack() {
             [address, 0n, encodeFunctionData({ abi, functionName: fn, args } as never)],
           );
       },
-      async depositMaker(who: Who, micros: bigint) {
-        await write(anvil.accounts[who], markets, protocolAbi.markets, "depositMaker", [micros]);
+      async depositMaker(who: Who, amount: bigint) {
+        await write(anvil.accounts[who], markets, protocolAbi.markets, "depositMaker", [amount]);
       },
       /**
        * createMarket is bounded by what the jurors have at stake: the stake that carries a level-0 round costs a tenth of
@@ -278,7 +283,7 @@ export async function startRfqStack() {
       async stakeJurors() {
         const stake = 1000n * 10n ** 18n;
         for (const juror of [anvil.accounts.arbiter, anvil.account(10), anvil.account(11)]) {
-          for (const [address, abi, fn, args] of onboardingCalls(null))
+          for (const [address, abi, fn, args] of onboardingCalls(null, juror.address))
             await write(juror, address, abi, fn, args);
           await write(juror, d.shared.token, erc20Abi as Abi, "approve", [d.generation.jurors, stake]);
           await write(juror, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);

@@ -6,6 +6,7 @@ import type { QuoteFields } from "../../packages/schemas/src/index.ts";
 import { protocolAbi, startRfqStack } from "../helpers/rfq-stack.ts";
 import { rpcFaultProxy, type SendFault } from "../helpers/rpc-fault-proxy.ts";
 import { runTrader } from "../helpers/trader-agent.ts";
+import { UNIT_18 } from "../helpers/units.ts";
 
 const POLL_MS = 100;
 const FILL_SELECTOR = toFunctionSelector(
@@ -37,7 +38,7 @@ async function scenario(
     await stack.onboard("admin", 0);
     await stack.onboard("maker", 1);
     await stack.onboard("proposer", 4);
-    await stack.depositMaker("maker", 100_000_000n);
+    await stack.depositMaker("maker", 100n * UNIT_18);
     await stack.stakeJurors();
     const market = await stack.createOpenMarket();
     await stack.sync();
@@ -128,7 +129,7 @@ test(
     assert.equal(run.fills, 1);
     assert.equal(run.rfqs, 1);
     assert.equal(run.result.fillTxHash, "");
-    assert.equal(run.result.payoutMicros, "10000000");
+    assert.equal(run.result.payoutMicros, String(10n * UNIT_18));
   },
 );
 

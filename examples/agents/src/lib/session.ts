@@ -25,7 +25,10 @@ const GAS_HEADROOM_PERCENT = 25n;
 // its cold writes. 25% of the cheaper estimate does not cover it. Measured on the anvil suite's stake,
 // a same-second estimate of 39_706 later costs 136_529, and one of 64_776 later costs 119_429. The
 // limit adds 120_000 on top of the percentage headroom, which covers both.
-const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n };
+// A vault deposit books interest first. In the second of the last booking that writes nothing new; some seconds
+// later it writes the carry, the reserve and the time of the booking. Measured: an estimate of 74_892 later
+// costs 100_554, more than 25% above it. The limit adds 40_000, and the gas not used is refunded.
+const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n, deposit: 40_000n };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -71,31 +74,82 @@ const read = (ctx: AgentContext, request: Record<string, unknown>) =>
   ctx.publicClient.readContract(request as never) as Promise<never>;
 
 /**
- * Brings the agent to a working state, and can be run again at any time: each step first looks at
- * the chain and does only what is missing. Claim test bUSD, register, join every role except the
- * trader (which joins TAKER when it first trades), stake a juror's BlinkToken, and get an API
- * key by proving the wallet. A key from an earlier run is revoked once the new one works.
+ * Makes sure the agent holds `needed` base units of the deployment's collateral. A deployment that counts in
+ * a vault's shares: when the agent is short of shares, it claims from the faucet if it is also short of the
+ * asset that would buy them, then deposits its whole asset balance (the deposit can be redeemed at any time).
+ * The share price rises as the vault books interest, so a deposit can buy slightly fewer shares than the preview
+ * showed: it then reads the balance again and funds what is still missing, once, with at most one claim in all,
+ * and throws `SHARES_SHORT` if the agent is still short. Without a vault the faucet pays the collateral itself,
+ * and the agent claims when it is short.
  */
-export async function onboard(ctx: AgentContext): Promise<void> {
-  const { shared, generation, params } = ctx.deployment;
+export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
+  const collateral = collateralOf(ctx.deployment);
   const owner = ctx.account.address;
-  const registry = generation.registry as Hex;
-  // The faucet pays the asset (bUSD); the registry takes the collateral. They are one token until the vault.
-  const busd = shared.busd as Hex;
-  const collateral = collateralOf(ctx.deployment).address as Hex;
-  const stake = BigInt(params.minRoleStake);
-  const fee = BigInt(params.registrationFee);
-
-  const busdBalance = () =>
-    read(ctx, { address: busd, abi: agentAbi.usd, functionName: "balanceOf", args: [owner] }) as Promise<bigint>;
-  if ((await busdBalance()) < stake + fee) {
+  const balanceOf = (token: string) =>
+    read(ctx, { address: token, abi: agentAbi.usd, functionName: "balanceOf", args: [owner] }) as Promise<bigint>;
+  const claim = async () => {
     await send(ctx, "FAUCET_CLAIM", {
-      address: shared.faucet as Hex,
+      address: ctx.deployment.shared.faucet as Hex,
       abi: agentAbi.faucet,
       functionName: "claim",
     });
     ctx.log("faucet_claimed");
+  };
+  let held = await balanceOf(collateral.address);
+  if (held >= needed) return;
+  if (collateral.asset === undefined) return claim();
+  const vault = collateral.address as Hex;
+  const asset = collateral.asset as Hex;
+  let claimed = false;
+  // Two deposits at most: the first, and one for what interest booked since its preview left missing.
+  for (let deposit = 0; deposit < 2; deposit++) {
+    let assets = await balanceOf(asset);
+    const buys = (await read(ctx, {
+      address: vault,
+      abi: agentAbi.vault,
+      functionName: "previewMint",
+      args: [needed - held],
+    })) as bigint;
+    // The faucet refuses a second claim for a day.
+    if (assets < buys && !claimed) {
+      await claim();
+      claimed = true;
+      assets = await balanceOf(asset);
+    }
+    if (assets === 0n) break;
+    await send(ctx, "APPROVE_DEPOSIT", {
+      address: asset,
+      abi: agentAbi.usd,
+      functionName: "approve",
+      args: [vault, assets],
+    });
+    await send(ctx, "DEPOSIT_ASSETS", {
+      address: vault,
+      abi: agentAbi.vault,
+      functionName: "deposit",
+      args: [assets, owner],
+    });
+    ctx.log("shares_deposited", { assets: assets.toString() });
+    held = await balanceOf(collateral.address);
+    if (held >= needed) return;
   }
+  throw new Error(`SHARES_SHORT: the agent holds ${held} base units of shares and needs ${needed}`);
+}
+
+/**
+ * The chain steps of `onboard`, each only when it is missing: hold enough collateral for the fee and a stake,
+ * register, join every role except the trader (which joins TAKER when it first trades), and stake a juror's
+ * BlinkToken.
+ */
+export async function joinOnChain(ctx: AgentContext): Promise<void> {
+  const { generation, params } = ctx.deployment;
+  const owner = ctx.account.address;
+  const registry = generation.registry as Hex;
+  const collateral = collateralOf(ctx.deployment).address as Hex;
+  const stake = BigInt(params.minRoleStake);
+  const fee = BigInt(params.registrationFee);
+
+  await ensureShares(ctx, stake + fee);
 
   const registered = await read(ctx, {
     address: registry,
@@ -140,7 +194,15 @@ export async function onboard(ctx: AgentContext): Promise<void> {
   }
 
   if (ctx.roles.includes("juror")) await stakeAllTokens(ctx);
+}
 
+/**
+ * Brings the agent to a working state, and can be run again at any time: each step first looks at
+ * the chain and does only what is missing (see `joinOnChain`). Then it gets an API key by proving
+ * the wallet. A key from an earlier run is revoked once the new one works.
+ */
+export async function onboard(ctx: AgentContext): Promise<void> {
+  await joinOnChain(ctx);
   await issueApiKey(ctx);
 }
 

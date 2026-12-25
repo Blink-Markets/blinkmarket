@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { createWalletClient, custom, erc20Abi, http, maxUint256, parseAbi, type Abi, type Address } from "viem";
-import { agentAbi } from "../../packages/client/src/index.ts";
+import { createWalletClient, custom, encodeFunctionData, erc20Abi, http, maxUint256, numberToHex, parseAbi, type Abi, type Address } from "viem";
+import { agentAbi, collateralOf } from "../../packages/client/src/index.ts";
 import { loadProtocolArtifacts } from "../../packages/adapters/src/protocol-deployer.ts";
 import type { AgentContext } from "../../examples/agents/src/lib/env.ts";
 import { send } from "../../examples/agents/src/lib/session.ts";
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
+import { claimAsSharesCalls } from "../helpers/shares.ts";
 
 test("send funds a faucet checkpoint append when estimation and mining cross a second", { timeout: 30_000 }, async () => {
   const anvil = await startAnvil();
@@ -51,7 +52,8 @@ test("send funds a juror claim that the reward clock makes more expensive after 
   try {
     const d = await deployAlphaProtocol(anvil);
     const juror = anvil.accounts.arbiter;
-    const busd = d.shared.busd as Address, token = d.shared.token as Address, faucet = d.shared.faucet as Address;
+    // The collateral of the deployment is the vault's share; the juror's reward stream is paid in it.
+    const busd = collateralOf(d).address as Address, token = d.shared.token as Address;
     const registry = d.generation.registry as Address, jurors = d.generation.jurors as Address, markets = d.generation.markets as Address;
     const write = async (who: keyof typeof anvil.accounts, address: Address, abi: Abi, functionName: string, args: readonly unknown[] = []) => {
       const receipt = await anvil.publicClient.waitForTransactionReceipt({
@@ -60,17 +62,17 @@ test("send funds a juror claim that the reward clock makes more expensive after 
       assert.equal(receipt.status, "success", functionName);
     };
     // A registered juror with the whole faucet token grant staked.
-    await write("arbiter", faucet, agentAbi.faucet, "claim");
+    for (const [address, abi, fn, args] of claimAsSharesCalls(d, juror.address)) await write("arbiter", address as Address, abi, fn, [...args]);
     await write("arbiter", busd, agentAbi.usd, "approve", [registry, maxUint256]);
     await write("arbiter", registry, agentAbi.registry, "register");
     const stake = (await anvil.publicClient.readContract({ address: token, abi: agentAbi.platformToken, functionName: "balanceOf", args: [juror.address] })) as bigint;
     await write("arbiter", token, agentAbi.platformToken, "approve", [jurors, stake]);
     await write("arbiter", jurors, agentAbi.jurors, "stake", [stake]);
-    // A reward stream, notified the way the markets contract does: its bUSD arrives first, then the
+    // A reward stream, notified the way the markets contract does: its shares arrive first, then the
     // markets address itself calls notifyReward. The amount is so small that the stream pays the juror
-    // nothing for the first minutes and a few micro-bUSD after an hour.
+    // nothing for the first minutes and a few base units of a share after an hour.
     const notified = 1000n;
-    await write("admin", faucet, agentAbi.faucet, "claim");
+    for (const [address, abi, fn, args] of claimAsSharesCalls(d, anvil.accounts.admin.address)) await write("admin", address as Address, abi, fn, [...args]);
     await write("admin", busd, erc20Abi, "transfer", [jurors, notified]);
     await anvil.publicClient.request({ method: "anvil_setBalance" as never, params: [markets, "0x56bc75e2d63100000"] as never });
     await anvil.publicClient.request({ method: "anvil_impersonateAccount" as never, params: [markets] as never });
@@ -108,6 +110,60 @@ test("send funds a juror claim that the reward clock makes more expensive after 
     const tx = await anvil.publicClient.getTransaction({ hash: receipt.transactionHash });
     assert.ok(tx.gas >= receipt.gasUsed);
     console.log(`claimRewards boundary: estimate=${estimate} gasLimit=${tx.gas} gasUsed=${receipt.gasUsed} paid=${paid}`);
+  } finally {
+    await anvil.stop();
+  }
+});
+
+test("send funds a vault deposit that booking interest makes more expensive after estimation", { timeout: 60_000 }, async () => {
+  const anvil = await startAnvil();
+  try {
+    const d = await deployAlphaProtocol(anvil);
+    const { asset, address: vault } = collateralOf(d) as { asset: Address; address: Address };
+    const write = async (address: Address, abi: Abi, functionName: string, args: readonly unknown[] = [], at?: bigint) => {
+      if (at !== undefined) await anvil.setNextTimestamp(at);
+      const receipt = await anvil.publicClient.waitForTransactionReceipt({
+        hash: await anvil.wallet(anvil.accounts.taker).writeContract({ address, abi, functionName, args, gas: 1_000_000n } as never),
+      });
+      assert.equal(receipt.status, "success", functionName);
+      return receipt;
+    };
+    const taker = anvil.accounts.taker;
+    const assets = 100n * 10n ** 6n;
+    await write(d.shared.faucet as Address, agentAbi.faucet, "claim");
+    await write(asset, agentAbi.usd, "approve", [vault, maxUint256]);
+    // The vault pays interest by the second and keeps the part of a base unit that is not yet due as a carry.
+    // The carry is zero when the interest due is a whole number of base units. The first deposit comes 3,942
+    // seconds after the deployment and pays 5 base units on the vault's 1 asset; the vault then holds
+    // 788,400,000 base units, which earn exactly 1 base unit in the next second.
+    const created = (await anvil.publicClient.readContract({ address: vault, abi: parseAbi(["function lastAccrualAt() view returns (uint256)"]), functionName: "lastAccrualAt" })) as bigint;
+    const first = await write(vault, agentAbi.vault, "deposit", [787_399_995n, taker.address], created + 3942n);
+    const seedTime = (await anvil.publicClient.getBlock({ blockHash: first.blockHash })).timestamp + 1n;
+    await write(vault, agentAbi.vault, "deposit", [assets, taker.address], seedTime);
+
+    // The estimate is taken in the second of the last booking, where booking writes nothing new. Right after it
+    // returns, the next block is moved 30 seconds on, where booking writes the carry, the reserve and the time.
+    let estimate = 0n;
+    const publicClient = {
+      ...anvil.publicClient,
+      async estimateContractGas(args: { address: Address; abi: Abi; functionName: string; args: readonly unknown[] }) {
+        const data = encodeFunctionData({ abi: args.abi, functionName: args.functionName, args: args.args });
+        estimate = BigInt(await anvil.publicClient.request({
+          method: "eth_estimateGas" as never,
+          params: [{ from: taker.address, to: args.address, data }, "latest", {}, { time: numberToHex(seedTime) }] as never,
+        }));
+        await anvil.setNextTimestamp(seedTime + 30n);
+        return estimate;
+      },
+    };
+    const request = { address: vault, abi: agentAbi.vault, functionName: "deposit", args: [assets, taker.address] } as const;
+    const receipt = await send({ account: taker, publicClient, walletClient: anvil.wallet(taker) } as unknown as AgentContext, "DEPOSIT_ASSETS", request);
+    const depositBlock = await anvil.publicClient.getBlock({ blockHash: receipt.blockHash });
+    assert.equal(depositBlock.timestamp, seedTime + 30n);
+    assert.ok(receipt.gasUsed > estimate * 125n / 100n, "the 25 percent headroom alone would not have covered this deposit");
+    const tx = await anvil.publicClient.getTransaction({ hash: receipt.transactionHash });
+    assert.ok(tx.gas >= receipt.gasUsed);
+    console.log(`vault deposit boundary: estimate=${estimate} gasLimit=${tx.gas} gasUsed=${receipt.gasUsed}`);
   } finally {
     await anvil.stop();
   }

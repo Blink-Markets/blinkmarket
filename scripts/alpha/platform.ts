@@ -400,13 +400,13 @@ async function startPostgresPlatform(
     heartbeat = startHeartbeat(anvil);
     const { accounts } = anvil;
     const plan = await planProtocolDeployment({
-      deployer: accounts.trader.address,
-      nonce: await anvil.publicClient.getTransactionCount({ address: accounts.trader.address }),
+      deployer: anvil.deployer.address,
+      nonce: await anvil.publicClient.getTransactionCount({ address: anvil.deployer.address }),
       params: presets.alpha,
       treasury: accounts.keeper.address,
     });
     const deployment: ProtocolDeployment = await deployProtocol(
-      anvil.wallet(accounts.trader),
+      anvil.wallet(anvil.deployer),
       anvil.publicClient,
       plan,
       { deploymentId: DEPLOYMENT_ID, releaseCommit: "0".repeat(40) },
@@ -490,12 +490,12 @@ async function startPostgresPlatform(
 async function deployAlphaGeneration(anvil: Anvil) {
   const { accounts } = anvil;
   const plan = await planProtocolDeployment({
-    deployer: accounts.trader.address,
-    nonce: await anvil.publicClient.getTransactionCount({ address: accounts.trader.address }),
+    deployer: anvil.deployer.address,
+    nonce: await anvil.publicClient.getTransactionCount({ address: anvil.deployer.address }),
     params: presets.alpha,
     treasury: accounts.keeper.address,
   });
-  return deployProtocol(anvil.wallet(accounts.trader), anvil.publicClient, plan, {
+  return deployProtocol(anvil.wallet(anvil.deployer), anvil.publicClient, plan, {
     deploymentId: DEPLOYMENT_ID,
     releaseCommit: "0".repeat(40),
   });

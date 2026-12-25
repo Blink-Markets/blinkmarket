@@ -9,6 +9,7 @@ import { createBlinkClient } from "../../packages/client/src/index.ts";
 import type { QuoteFields } from "../../packages/schemas/src/index.ts";
 import { protocolAbi, startRfqStack } from "../helpers/rfq-stack.ts";
 import { runTrader } from "../helpers/trader-agent.ts";
+import { UNIT_18 } from "../helpers/units.ts";
 
 const POLL_MS = 100;
 
@@ -58,7 +59,7 @@ async function scenario(checkpoint: Checkpoint) {
     await stack.onboard("admin", 0);
     await stack.onboard("maker", 1);
     await stack.onboard("proposer", 4);
-    await stack.depositMaker("maker", 100_000_000n);
+    await stack.depositMaker("maker", 100n * UNIT_18);
     await stack.stakeJurors();
     const market = await stack.createOpenMarket();
     await stack.sync();
@@ -157,7 +158,7 @@ for (const [checkpoint, rfqs] of [
       const run = await scenario(checkpoint);
       assert.equal(run.fills, 1);
       assert.equal(run.rfqs, rfqs);
-      assert.equal(run.result.payoutMicros, "10000000");
+      assert.equal(run.result.payoutMicros, String(10n * UNIT_18));
       assert.equal(run.result.finalOutcome, "YES");
     },
   );

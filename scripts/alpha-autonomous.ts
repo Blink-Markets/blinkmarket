@@ -166,6 +166,8 @@ async function main() {
     }, 500);
     const api = apiClient = createBlinkClient(platform.apiUrl);
     const deployment = (await api.getDeployment()).deployment;
+    // What the local deployment counts in: the vault's shares, their address and unit.
+    const collateral = collateralOf(deployment);
     const deadlines = {} as Record<typeof scenarios[number], number>;
     const deadlineFor = (scenario: typeof scenarios[number]) => deadlines[scenario] ?? Date.now() + config.timeout * 1000;
     const p = deployment.params;
@@ -207,7 +209,7 @@ async function main() {
     const event = async (contract: "markets" | "resolution", eventName: string, args: Record<string, unknown> = {}, toBlock?: bigint) => platform!.anvil.publicClient.getContractEvents({ address: deployment.generation[contract] as Address, abi: contract === "markets" ? protocolAbi.markets : protocolAbi.resolution, eventName, args, fromBlock: BigInt(deployment.startBlock), ...(toBlock === undefined ? {} : { toBlock }) } as never) as Promise<any[]>;
     const transfers = async (hash: Hex, from: Address, to: Address) => {
       const receipt = await platform!.anvil.publicClient.getTransactionReceipt({ hash });
-      return parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: receipt.logs.filter((log) => log.address.toLowerCase() === deployment.shared.busd.toLowerCase()) })
+      return parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: receipt.logs.filter((log) => log.address.toLowerCase() === collateral.address.toLowerCase()) })
         .filter((transfer) => transfer.args.from.toLowerCase() === from.toLowerCase() && transfer.args.to.toLowerCase() === to.toLowerCase());
     };
     const market = async (key: string) => {
@@ -251,7 +253,7 @@ async function main() {
         const receipt = (await event("markets", "PositionRedeemed", { marketId: BigInt(ids[key]!), account: trader.account.address }))[0]!;
         const yes = BigInt(receipt.args.yes), no = BigInt(receipt.args.no);
         // The contracts refund an INVALID market at cost, so the expectation comes from the fills, not from the API row.
-        assert.equal(payout, expectedRedeemPayout({ outcome, account: trader.account.address, yes, no, unit: collateralOf(deployment).unit, fills: fills.map((fill) => ({ taker: fill.args.taker, maker: fill.args.maker, takerCost: BigInt(fill.args.takerCost), makerCost: BigInt(fill.args.makerCost) })) }));
+        assert.equal(payout, expectedRedeemPayout({ outcome, account: trader.account.address, yes, no, unit: collateral.unit, fills: fills.map((fill) => ({ taker: fill.args.taker, maker: fill.args.maker, takerCost: BigInt(fill.args.takerCost), makerCost: BigInt(fill.args.makerCost) })) }));
       }
       for (const maker of actors.filter((actor) => actor.roles.includes("maker"))) {
         const position = await platform!.anvil.publicClient.readContract({ address: deployment.generation.markets as Address, abi: agentAbi.markets, functionName: "getPosition", args: [BigInt(ids[key]!), maker.account.address] });
@@ -364,8 +366,8 @@ async function main() {
 
     if (agentExited) {
       const nextClaimAt = await platform.anvil.publicClient.readContract({ address: deployment.shared.faucet as Address, abi: agentAbi.faucet, functionName: "nextClaimAt", args: [agentExited.account.address] });
-      const balance = await platform.anvil.publicClient.readContract({ address: deployment.shared.busd as Address, abi: agentAbi.usd, functionName: "balanceOf", args: [agentExited.account.address] });
-      failure = new Error(`AGENT_EXIT:${agentExited.name}:${agentExited.child.exitCode}:address=${agentExited.account.address}:faucetNext=${nextClaimAt}:busdBalance=${balance}`);
+      const balance = await platform.anvil.publicClient.readContract({ address: collateral.address as Address, abi: agentAbi.usd, functionName: "balanceOf", args: [agentExited.account.address] });
+      failure = new Error(`AGENT_EXIT:${agentExited.name}:${agentExited.child.exitCode}:address=${agentExited.account.address}:faucetNext=${nextClaimAt}:collateralBalance=${balance}`);
     }
 
     for (const actor of actors) for (const role of actor.roles) if (roleId[role] !== undefined) {

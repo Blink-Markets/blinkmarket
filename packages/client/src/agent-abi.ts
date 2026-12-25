@@ -4,7 +4,7 @@ import { parseAbi, type Abi } from "viem";
 // role steps in the spec, the views an agent reads before it acts and the custom errors a role
 // tells apart. Each line is a signature of the live p2-alpha-1 generation: tests/client-agent-kit.test.ts
 // compares the registry, jurors, markets and resolution entries with the frozen p2-alpha-1 ABI and
-// the rest with the compiled artifacts. An agent that needs another function, event or error adds
+// the rest with the compiled artifacts (the vault's with the MockYieldVault one). An agent that needs another function, event or error adds
 // it here.
 export const agentAbi = {
   registry: parseAbi([
@@ -114,6 +114,12 @@ export const agentAbi = {
     "function approve(address spender, uint256 value) returns (bool)",
     "function balanceOf(address account) view returns (uint256)",
     "function allowance(address owner, address spender) view returns (uint256)",
+  ]),
+  // The collateral of a deployment with a `collateral` in its manifest is this vault's share, an ERC-20 whose
+  // approve and balanceOf are `usd`'s. An agent turns the vault's asset into shares with `deposit`.
+  vault: parseAbi([
+    "function previewMint(uint256 shares) view returns (uint256)",
+    "function deposit(uint256 assets, address receiver) returns (uint256)",
   ]),
   platformToken: parseAbi([
     "function approve(address spender, uint256 value) returns (bool)",

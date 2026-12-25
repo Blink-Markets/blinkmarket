@@ -9,11 +9,13 @@ import {
   governorDefaults,
   presets,
 } from "../packages/schemas/src/index.ts";
+import { PARAMS_6, UNIT_6 } from "./helpers/units.ts";
 
 // Copied from contracts/test/protocol/ProtocolBase.sol defaultParams(), in declaration order, with its amounts
 // counted in the 6-decimal bUSD of the deployed generation (the contract suites count in the unit of their collateral).
 // replayAllowed is true there and keeperReward is zero (so most suites keep exact balances); the baseSepolia preset
-// turns the first off and sets the second to 0.10 bUSD.
+// turns the first off. The preset's five amounts (registrationFee, minRoleStake, creditUnit, keeperReward, minTakerFee) count
+// in vault shares and have their own test below.
 const protocolBaseDefaults = {
   registrationFee: "10000000",
   minRoleStake: "100000000",
@@ -67,6 +69,8 @@ const protocolBaseDefaults = {
   makerFeeShareBps: 2500,
 } as const;
 
+const SHARE_AMOUNTS = ["registrationFee", "minRoleStake", "creditUnit", "keeperReward", "minTakerFee"];
+
 test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {
   assert.deepEqual(
     Object.keys(presets.baseSepolia),
@@ -76,7 +80,7 @@ test("baseSepolia equals ProtocolBase defaults except replayAllowed", () => {
     const actual =
       presets.baseSepolia[field as keyof typeof presets.baseSepolia];
     if (field === "replayAllowed") assert.equal(actual, false, field);
-    else if (field === "keeperReward") assert.equal(actual, "100000", field);
+    else if (SHARE_AMOUNTS.includes(field)) continue;
     else assert.deepEqual(actual, value, field);
   }
   assert.deepEqual(
@@ -175,7 +179,27 @@ test("governor defaults and test token price are fixed", () => {
     quorumFraction: 4,
     adoptionDelay: 172_800,
   });
-  assert.equal(TEST_TOKEN_PRICE_MICROS, 1_000_000);
+  // One whole platform token is worth one unit of an 18-decimal collateral (a decimal string: it exceeds 2^53).
+  assert.equal(TEST_TOKEN_PRICE_MICROS, "1000000000000000000");
+});
+
+test("the five amounts of the next generation are in vault shares in both presets", () => {
+  for (const [name, preset] of Object.entries(presets)) {
+    assert.equal(preset.registrationFee, "500000000000000000", name + " registrationFee is 0.5 share");
+    assert.equal(preset.minRoleStake, "5000000000000000000", name + " minRoleStake is 5 shares");
+    assert.equal(preset.creditUnit, "5000000000000000000", name + " creditUnit is 5 shares");
+    assert.equal(preset.keeperReward, "100000000000000000", name + " keeperReward is 0.1 share");
+    assert.equal(preset.minTakerFee, "1000000000000000", name + " minTakerFee is 0.001 share (O-34)");
+  }
+});
+
+test("the caps, the exposure limit and the clocks wait for Task 6", () => {
+  for (const preset of Object.values(presets)) {
+    assert.equal(preset.maxMarketPairs, 10_000);
+    assert.equal(preset.maxTakerShares, 500);
+    assert.equal(preset.maxFillShares, 100);
+    assert.equal(preset.creatorExposureMultiple, 50_000);
+  }
 });
 
 test("maxMarketDuration is 30, 60 and 90 days and a new deployment cannot omit it", async () => {
@@ -220,17 +244,17 @@ test("maxMarketDuration must be usable: above zero, a schedule fits, and at most
   }
 });
 
-test("keeperReward is 0.10 bUSD in both presets and optional for a generation that has none", () => {
-  assert.equal(presets.baseSepolia.keeperReward, "100000");
-  assert.equal(presets.alpha.keeperReward, "100000");
+test("keeperReward is 0.1 share in both presets and optional for a generation that has none", () => {
+  assert.equal(presets.baseSepolia.keeperReward, "100000000000000000");
+  assert.equal(presets.alpha.keeperReward, "100000000000000000");
   const { keeperReward: _omitted, ...p2Alpha1 } = presets.baseSepolia;
   assert.equal(ProtocolParams.parse(p2Alpha1).keeperReward, undefined);
 });
 
 test("Params take exactly one of creditUnit and creditUnitMicros", () => {
   const { creditUnit, keeperReward: _none, ...withoutUnit } = presets.alpha;
-  assert.equal(creditUnit, "100000000");
-  const oldName = { ...withoutUnit, creditUnitMicros: creditUnit };
+  assert.equal(creditUnit, "5000000000000000000");
+  const oldName = { ...withoutUnit, creditUnitMicros: "100000000" };
   assert.deepEqual(ProtocolParams.parse(oldName).creditUnitMicros, "100000000");
   assert.equal(ProtocolParams.parse(oldName).creditUnit, undefined);
   assert.equal(ProtocolParams.parse(presets.alpha).creditUnitMicros, undefined);
@@ -259,7 +283,7 @@ test("the committed p2-alpha-1 manifest keeps its creditUnitMicros", () => {
 
 test("creditUnitOf reads the credit unit under either name", () => {
   const { creditUnit, keeperReward: _none, ...withoutUnit } = presets.alpha;
-  const oldName = ProtocolParams.parse({ ...withoutUnit, creditUnitMicros: creditUnit });
+  const oldName = ProtocolParams.parse({ ...withoutUnit, creditUnitMicros: "100000000" });
   assert.equal(oldName.creditUnit, undefined);
   assert.equal(creditUnitOf(oldName), 100_000_000n);
   assert.equal(creditUnitOf(ProtocolParams.parse(presets.alpha)), BigInt(creditUnit!));
@@ -283,7 +307,7 @@ test("a manifest that names creditUnitMicros has no keeperReward", () => {
 
 test("the fee floor and the maker share are in both presets and optional for p2-alpha-1", () => {
   for (const preset of [presets.baseSepolia, presets.alpha]) {
-    assert.equal(preset.minTakerFee, "1000");
+    assert.equal(preset.minTakerFee, "1000000000000000");
     assert.equal(preset.makerFeeShareBps, 2500);
   }
   const { keeperReward: _k, minTakerFee: _f, makerFeeShareBps: _m, ...p2Alpha1 } = presets.baseSepolia;
@@ -293,13 +317,13 @@ test("the fee floor and the maker share are in both presets and optional for p2-
 });
 
 const AMOUNTS = ["registrationFee", "minRoleStake", "creditUnit", "keeperReward", "minTakerFee"] as const;
-// The preset's five amounts, moved from the 6 decimals they are written in to `decimals`.
+// The preset's five amounts, moved from the 18 decimals they are written in to `decimals`.
 const presetAt = (decimals: number) => ({
   ...presets.baseSepolia,
   ...Object.fromEntries(
     AMOUNTS.map((name) => [
       name,
-      ((BigInt(presets.baseSepolia[name]!) * 10n ** BigInt(decimals)) / 10n ** 6n).toString(),
+      ((BigInt(presets.baseSepolia[name]!) * 10n ** BigInt(decimals)) / 10n ** 18n).toString(),
     ]),
   ),
 });
@@ -334,14 +358,20 @@ test("the unit check allows 0, which turns an amount off, and its exact bounds",
   assert.throws(at(unit * 100_000n + 1n), /PARAMS_UNIT_MISMATCH: minTakerFee /);
 });
 
+test("the 6-decimal fixture writes all its amounts in 6 decimals", () => {
+  assert.doesNotThrow(() => assertParamsUnit(PARAMS_6, UNIT_6));
+});
+
 test("a plan refuses params written for another collateral", async () => {
   const { planProtocolDeployment } = await import("../packages/adapters/src/protocol-deployer.ts");
   const deployer = `0x${"11".repeat(20)}` as const;
   const treasury = `0x${"22".repeat(20)}` as const;
+  // A generation counts in the vault's shares, of 18 decimals: amounts written for the 6 decimals of bUSD are refused.
   assert.throws(
-    () => planProtocolDeployment({ deployer, nonce: 0, params: presetAt(18), treasury }),
+    () => planProtocolDeployment({ deployer, nonce: 0, params: presetAt(6), treasury }),
     /PARAMS_UNIT_MISMATCH: registrationFee /,
   );
+  assert.doesNotThrow(() => planProtocolDeployment({ deployer, nonce: 0, params: presetAt(18), treasury }));
   // The price source of a new deployment counts in the same unit: one collateral unit per whole token.
-  assert.equal(BigInt(TEST_TOKEN_PRICE_MICROS), 10n ** 6n);
+  assert.equal(BigInt(TEST_TOKEN_PRICE_MICROS), 10n ** 18n);
 });

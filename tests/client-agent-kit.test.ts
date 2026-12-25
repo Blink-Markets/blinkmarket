@@ -74,6 +74,7 @@ const artifacts: Record<keyof typeof agentAbi, string> = {
   resolution: "BlinkResolution",
   faucet: "BlinkFaucet",
   usd: "BlinkTestUSD",
+  vault: "MockYieldVault",
   platformToken: "BlinkToken",
   anchor: "BlinkAnchor",
 };
@@ -197,6 +198,7 @@ test("agentAbi lists what the role steps and the agent reads need", () => {
     ],
     faucet: ["claim"],
     usd: ["approve", "balanceOf", "allowance"],
+    vault: ["previewMint", "deposit"],
     platformToken: ["approve", "balanceOf", "allowance"],
     anchor: ["anchoredAt"],
   };
