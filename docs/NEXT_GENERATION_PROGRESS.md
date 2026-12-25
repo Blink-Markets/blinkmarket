@@ -285,6 +285,10 @@ Verification of the update: all 432 Foundry tests and both invariant seeds passe
 
 Verification of the fix: all 107 Anvil tests, and `check-changed` against the branch of Task 4 (1,778 tests). No contract changed, so the Foundry tests were not run again.
 
+**Second review of the update, 2026-12-25.** A review of `8def05a` confirmed the two fixes and found one Important regression in them. A proposer that could not pay an appeal bond ended its tick before the proposals, on every tick while the appeal window was open, so a due market got no proposal although its bond could be paid. The proposer now goes on to its other appeals and its proposals, and asks again next tick. With it, the creator checks that it holds its role before it approves (a role slashed below the minimum or exiting keeps its stake on record, and with it the room for a market), and the tick error for a role that is not held is `<ROLE>_ROLE_NOT_HELD`. New tests also pin the keeper reward in the creator's check, the whole appeal bond in the proposer's, the place of the maker's check after the reconciliation and the saved attempt, and that `p2-alpha-1` claims nothing ahead of a join or a deposit. On `8def05a`, 8 of the 21 fake-chain tests failed, five on the appeal and the creator and three on the renamed error; all pass now.
+
+Verification of the second fix: all 107 Anvil tests, and `check-changed` against the branch of Task 4 (1,786 tests). No contract changed, so the Foundry tests were not run again.
+
 ### Task 6. Close the stage
 
 **Status.** Implemented, in pull request #156.
