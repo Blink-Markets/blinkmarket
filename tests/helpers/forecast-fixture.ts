@@ -119,9 +119,11 @@ export async function forecastFixture(
     wrapStore?: (store: ForecastStore) => ForecastStore;
     /** The market ids the index knows. Default: market 1. */
     markets?: number[];
+    /** Start from a copy of an already migrated database (see `createTestDatabase`). */
+    fromSnapshot?: boolean;
   } = {},
 ) {
-  const t = await createTestDatabase();
+  const t = await createTestDatabase({ fromSnapshot: options.fromSnapshot === true });
   await t.db
     .exec(`CREATE OR REPLACE FUNCTION blink.now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$
     SELECT to_timestamp(${ORIGIN}) + make_interval(secs => COALESCE(NULLIF(current_setting('blink.test_clock_offset_seconds',true),''),'0')::double precision)

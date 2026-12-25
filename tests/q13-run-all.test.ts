@@ -712,8 +712,9 @@ test("invariants.md says that the exact engine stops after a divergence, prints 
 });
 
 test("a failed --invariants run shows in invariants.md, and a harness failure on the command line is a clear message and exit 1", () => {
-  const dir = scratch();
-  runAll({ out: dir, mode: "quick", seed: 1n, invariants: 5, phases: ["strategies", "sweeps", "sponsor", "invariants", "summary"] }, { runInvariants: () => smallReport({ belowFloor: ["settle.invalid"] }) });
+  // Over the shared quick run's phase files: only the invariants phase and the summary write what is read here.
+  const dir = phaseCopy();
+  runAll({ out: dir, mode: "quick", seed: 1n, invariants: 5, phases: ["invariants", "summary"] }, { runInvariants: () => smallReport({ belowFloor: ["settle.invalid"] }) });
   assert.match(read(dir, "invariants.md"), /\*\*FAILED\*\* \(exit 1\): coverage branch below the floor/);
   // The command line: a missing phase file is an error message and exit 1, not a stack trace.
   const empty = scratch();
@@ -811,13 +812,13 @@ test("a run stopped after three strategies goes on from them: the three are reus
 
 test("a strategy whose result was made in one process is reused with its own time, and a reused checkpoint is not rerun", () => {
   const dir = scratch();
-  runAll(quickOptions(dir, { phases: ["strategies"], strategies: ["T-2"] }));
-  const before = readJson(dir, checkpointFile("T-2")) as { result: { seconds: number } };
+  runAll(quickOptions(dir, { phases: ["strategies"], strategies: ["T-5"] }));
+  const before = readJson(dir, checkpointFile("T-5")) as { result: { seconds: number } };
   const edited = { ...before, result: { ...before.result, seconds: 123.4 } };
-  writeFileSync(join(dir, checkpointFile("T-2")), JSON.stringify(edited));
+  writeFileSync(join(dir, checkpointFile("T-5")), JSON.stringify(edited));
   const progress: string[] = [];
-  runAll(quickOptions(dir, { phases: ["strategies"], strategies: ["T-2"] }), { progress: (line) => progress.push(line) });
-  assert.ok(progress.some((line) => isReused(line) && line.includes("T-2") && line.includes("123.4 s")), progress.join("\n"));
+  runAll(quickOptions(dir, { phases: ["strategies"], strategies: ["T-5"] }), { progress: (line) => progress.push(line) });
+  assert.ok(progress.some((line) => isReused(line) && line.includes("T-5") && line.includes("123.4 s")), progress.join("\n"));
   assert.ok(!progress.some(isDone), "nothing ran");
 });
 

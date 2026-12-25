@@ -801,6 +801,19 @@ export class BountyEngine<N> {
   bountyHeadOf(marketId: bigint): BountyView<N> {
     return viewOf(this.stateOf(marketId), true);
   }
+  /**
+   * The stored fields the Q19 query reads (`manipulationCost`), with no copy: a maker asks it for every drag of a grid, and the copies of
+   * `bountyOf` took about a third of that. They are the engine's own state, typed read-only: read them before the next action and keep no
+   * reference to them.
+   */
+  quoteStateOf(marketId: bigint): {
+    readonly windows: readonly Readonly<WindowState<N>>[];
+    readonly allowances: readonly N[];
+    readonly entryFeeWad: bigint;
+    readonly sponsors: readonly Account[];
+  } {
+    return this.stateOf(marketId);
+  }
   windowOf(marketId: bigint, window: bigint): Readonly<WindowState<N>> {
     return Object.freeze({ ...need(this.stateOf(marketId).windows[Number(window) - 1], `window ${window}`) });
   }

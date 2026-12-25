@@ -14,7 +14,8 @@ const roles = new Set([
 
 export type TestDatabase = Awaited<ReturnType<typeof createTestDatabase>>;
 
-export async function createTestDatabase() {
+/** A new database with every migration and the test clock overlay applied. */
+async function migratedDatabase() {
   const db = new PGlite();
   await migrate({
     async query(sql, params) {
@@ -32,6 +33,31 @@ export async function createTestDatabase() {
       "utf8",
     ),
   );
+  return db;
+}
+
+let snapshot: Promise<Blob> | undefined;
+/** The data directory of one migrated database, made once per process. */
+function migratedSnapshot() {
+  return (snapshot ??= (async () => {
+    const db = await migratedDatabase();
+    try {
+      return await db.dumpDataDir("none");
+    } finally {
+      await db.close();
+    }
+  })());
+}
+
+/**
+ * `fromSnapshot`: load a copy of the data directory of a database this process migrated once, instead of creating and migrating a new
+ * one. It is as isolated as a new one (nothing written to it reaches the snapshot or another copy) and takes about a quarter of the
+ * time, for a file that needs many of them. The session starts anew, so it carries no setting that a migration may have made in its own.
+ */
+export async function createTestDatabase(options: { fromSnapshot?: boolean } = {}) {
+  const db = options.fromSnapshot
+    ? new PGlite({ loadDataDir: await migratedSnapshot() })
+    : await migratedDatabase();
   // One PGlite session: serialize checkout. This is NOT a multi-connection lock test.
   let previous = Promise.resolve();
   const connect = async () => {
