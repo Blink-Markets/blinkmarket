@@ -167,6 +167,18 @@ export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Prom
 /** The roles the last onboarding of an agent went on without, because the registry refuses to join them. */
 const leftOut = new WeakMap<AgentContext, Set<RoleName>>();
 
+const requireRole = async (ctx: AgentContext, role: RoleName) => {
+  if (!(await roleHeld(ctx, ROLE_ID[role]!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_HELD`);
+};
+
+/**
+ * Throws `<ROLE>_ROLE_NOT_HELD` while a role that onboarding left out is still not held. For any other role it reads
+ * nothing.
+ */
+export async function refuseLeftOut(ctx: AgentContext, role: RoleName): Promise<void> {
+  if (leftOut.get(ctx)?.has(role)) await requireRole(ctx, role);
+}
+
 /**
  * `ensureVaultShares` for a call that only a holder of the role may make. A role is not held when it was never
  * joined (a juror with stake goes on without one it could not pay for), when it was slashed below the minimum,
@@ -175,9 +187,9 @@ const leftOut = new WeakMap<AgentContext, Set<RoleName>>();
  * role was joined at the start.
  */
 export async function ensureRoleShares(ctx: AgentContext, role: RoleName, needed: bigint): Promise<void> {
-  if (hasHouseContracts(ctx.deployment) && !leftOut.get(ctx)?.has(role)) return;
-  if (!(await roleHeld(ctx, ROLE_ID[role]!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_HELD`);
-  await ensureVaultShares(ctx, needed);
+  if (hasHouseContracts(ctx.deployment)) return refuseLeftOut(ctx, role);
+  await requireRole(ctx, role);
+  await ensureShares(ctx, needed);
 }
 
 /**
@@ -233,15 +245,32 @@ const jurorStaked = (ctx: AgentContext) =>
  * every role it can still join (the trader's too, which it joins when it first trades). What a role spends after that
  * (the maker's working balance, a bond) is not counted: the role asks for it itself (see `ensureShares`).
  */
-async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<bigint> {
+function owedCollateral(ctx: AgentContext, registered: boolean, joinable: ReadonlySet<RoleName>): bigint {
   const { params } = ctx.deployment;
-  let owed = registered ? 0n : BigInt(params.registrationFee);
+  const owed = registered ? 0n : BigInt(params.registrationFee);
+  return owed + BigInt(joinable.size) * BigInt(params.minRoleStake);
+}
+
+/**
+ * The staked roles the agent can still join, the trader's included. Those the registry refuses to join are logged and
+ * remembered as left out (see `refuseLeftOut`).
+ */
+async function joinableRoles(ctx: AgentContext, registered: boolean): Promise<Set<RoleName>> {
+  const joinable = new Set<RoleName>();
+  const refused = new Set<RoleName>();
   for (const name of ctx.roles) {
     const role = ROLE_ID[name];
-    if (role === null || name === "juror" || (registered && (await roleState(ctx, role)) !== "joinable")) continue;
-    owed += BigInt(params.minRoleStake);
+    // Registration alone holds the JUROR role, and without it no role was ever joined.
+    if (role === null || name === "juror") continue;
+    const state = registered ? await roleState(ctx, role) : "joinable";
+    if (state === "joinable") joinable.add(name);
+    else if (state !== "held") {
+      refused.add(name);
+      ctx.log("role_not_joinable", { role: name, code: state.code, stake: state.stake.toString() });
+    }
   }
-  return owed;
+  leftOut.set(ctx, refused);
+  return joinable;
 }
 
 /**
@@ -272,11 +301,12 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
     functionName: "isRegistered",
     args: [owner],
   })) as boolean;
+  const joinable = await joinableRoles(ctx, registered);
   const juror = ctx.roles.includes("juror");
   if (!house) {
     const staked = juror ? await jurorStaked(ctx) : 0n;
     const topUp = juror && staked < ctx.jurorStake ? ctx.jurorStake - staked : 0n;
-    const owed = await owedCollateral(ctx, registered);
+    const owed = owedCollateral(ctx, registered, joinable);
     let short = false;
     try {
       // A first stake is part of the start; a top-up is tried on its own, after the rest.
@@ -306,18 +336,9 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
     ctx.log("registered");
   }
 
-  const refused = new Set<RoleName>();
-  leftOut.set(ctx, refused);
-  for (const name of ctx.roles) {
+  for (const name of joinable) {
+    if (name === "trader") continue;
     const role = ROLE_ID[name];
-    if (role === null || name === "trader") continue;
-    const state = await roleState(ctx, role);
-    if (state === "held") continue;
-    if (state !== "joinable") {
-      refused.add(name);
-      ctx.log("role_not_joinable", { role: name, code: state.code, stake: state.stake.toString() });
-      continue;
-    }
     await send(ctx, "APPROVE_STAKE", {
       address: collateral,
       abi: agentAbi.usd,

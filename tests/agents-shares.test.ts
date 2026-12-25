@@ -487,6 +487,20 @@ for (const kind of ["shares", "busd"] as const) {
   });
 }
 
+test("a staked juror short of the stake of another role still logs the role that cannot be joined", async () => {
+  for (const [code, stake] of blocked("shares")) {
+    const setup = { registered: true, staked: 10n * SHARE, onRecord: { [ROLE.MAKER]: stake, [ROLE.TAKER]: stake } };
+    const agent = fakeAgent("shares", setup, ["juror", "maker", "trader", "proposer"]);
+    await joinOnChain(agent.ctx);
+    assert.deepEqual(agent.calls, [], code);
+    assert.deepEqual(agent.lines.filter(([event]) => event === "role_not_joinable"), [
+      ["role_not_joinable", { role: "maker", code, stake: stake.toString() }],
+      ["role_not_joinable", { role: "trader", code, stake: stake.toString() }],
+    ]);
+    assert.ok(agent.events.includes("juror_top_up_skipped"), code);
+  }
+});
+
 test("onboarding asks no funds for a role that cannot be joined", async () => {
   for (const [code, stake] of blocked("shares")) {
     // Nothing is left to pay for, so an agent without funds starts, a trader whose own role is blocked included.

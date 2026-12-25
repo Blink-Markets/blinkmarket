@@ -444,6 +444,24 @@ test("a proposer's appeal that fails for another reason than funds is still a ti
 });
 
 for (const house of [false, true]) {
+  test(`a maker whose role is exiting does not send its saved deposit again ${house ? "on p2-alpha-1" : "on a vault"}, and keeps it`, async () => {
+    const agent = await agentOn(["juror", "maker"], { house, shares: 1_000n * SHARE, staked: 10n * SHARE, roleStake: BigInt(params.minRoleStake) });
+    const saved = JSON.stringify({ nonce: agent.chain.nonce });
+    agent.ctx.state.data.acted["maker.deposit-attempt"] = [saved];
+    await joinOnChain(agent.ctx);
+    await agent.rounds(maker, 3);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), thrice("MAKER_ROLE_NOT_HELD"));
+    // An earlier send may still be in the pool, so its record stays, and the same nonce is used once the role is held.
+    assert.deepEqual(agent.ctx.state.data.acted["maker.deposit-attempt"], [saved]);
+    agent.held.add(ROLE.MAKER);
+    await agent.rounds(maker, 1);
+    assert.deepEqual(agent.writes, ["depositMaker"]);
+    assert.deepEqual(agent.errors(), []);
+  });
+}
+
+for (const house of [false, true]) {
   test(`a trader whose role is exiting or slashed approves nothing for it ${house ? "on p2-alpha-1" : "on a vault"}, tick after tick`, async () => {
     for (const roleStake of [BigInt(params.minRoleStake), 1n]) {
       const agent = await agentOn(["juror", "trader"], { house, shares: 1_000n * SHARE, staked: 10n * SHARE, roleStake, markets: openForTrade });
