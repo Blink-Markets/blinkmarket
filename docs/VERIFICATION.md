@@ -114,21 +114,33 @@ are how-to guides: they are fixed in
 the pull request that finds them wrong.
 
 `pnpm-workspace.yaml` has a code owner and is not a check: `tests/repo-conventions.test.ts` holds
-which settings it may have, so an `allowBuilds` or `packages` edit rides with its dependency change.
+which settings it may have, and that `allowBuilds` names no dependency by a path, git or a URL, so
+an `allowBuilds` or `packages` edit rides with its dependency change.
 
 `package.json` has no code owner either, so that a dependency change does not wait for one.
-`tests/repo-conventions.test.ts` holds the text of every root script that CI calls and refuses
+`tests/repo-conventions.test.ts` holds the text of every `package.json` script that a workflow or
+the setup action calls through `pnpm`, in the root and in the workspace packages, and refuses
 install scripts in every package, and pre and post scripts of the called ones. It also refuses a
 YAML or JSON5 package manifest (package.yaml, package.json5) and a binding.gyp, which pnpm reads or
 builds on an install.
 The `conventions` job runs that file with `NODE_OPTIONS` and `NODE_TEST_CONTEXT` removed, since
 under them a test run can skip its tests and pass.
 
-The guards cannot see everything in the run they guard. A step or a script that changes the
-environment in another way (`PATH`, `BASH_ENV`, a preload) in the same pull request can silence
-them, and a top-level `defaults.run.shell`, or any edit that stops the guard tests from running, is
-red locally but not in the CI run it poisons. The code owner's approval of `ci.yml` and the setup
-action is the stop there.
+The guards also refuse, in every workflow: a variable or a step that reaches the later steps
+(`BASH_ENV`, `PATH`, `GITHUB_ENV`, `GITHUB_PATH`), `defaults` or a step's `shell`, and a token that
+may write checks or statuses; and in `ci.yml`, a planned job that needs any job but `changes`.
+
+They read text, so they cannot see everything:
+
+- A file that CI runs (a script, a configuration) is not held, only the call to it. It can write
+  `BASH_ENV` or `PATH` for the later steps, or preload code, and so silence the guards in the same
+  pull request. Review is the stop there.
+- A step can build a name at run time in a way the guards do not read.
+- Only `pnpm` calls are followed to a script's text: not `npm run` or `node --run`.
+- A step with another token, from the repository's secrets, could still report a `ci-ok`.
+- A top-level `defaults.run.shell` in `ci.yml`, or any edit that stops the guard tests from running,
+  is red locally but not in the CI run it poisons. The code owner's approval of `ci.yml` and the
+  setup action is the stop there.
 
 - A change to a check goes in its own pull request, apart from any code the check judges.
 - Three edits under those paths are not such a change, and ride with the change that causes them:

@@ -25,7 +25,7 @@ import {
   type WaitKind,
 } from "../scripts/check-test-hygiene.ts";
 import { checks as reliabilityChecks } from "../scripts/reliability-checks.mjs";
-import { actions, shapeOfStep, workflow, type Step } from "./helpers/ci-workflow.ts";
+import { actions, shapeOfStep, workflow, workflowFiles, type Step } from "./helpers/ci-workflow.ts";
 
 // Conventions that AGENTS.md and CONTRIBUTING.md used to state only in prose. Each test names the
 // rule it enforces, so a failure explains what to change.
@@ -71,10 +71,23 @@ test("pnpm-workspace.yaml holds only the listed settings, has an owner, and no p
   assert.deepEqual(readdirSync(".").filter((name) => name.startsWith(".pnpmfile")), [], "no pnpmfile");
 });
 
+// pnpm lets a dependency that does not come from the registry (a file, a directory, git, a URL) run
+// its install scripts only when allowBuilds names it with its source, as `name@file:vendor/x.tgz`.
+// Such a source holds a ":", which a package name and its versions never do.
+test("allowBuilds in pnpm-workspace.yaml allows no dependency by a local path, git or a URL", () => {
+  const { allowBuilds } = parse(readText("pnpm-workspace.yaml")) as { allowBuilds: Record<string, unknown> };
+  assert.deepEqual(
+    Object.keys(allowBuilds).filter((key) => key.includes(":")),
+    [],
+    "remove this entry from allowBuilds in pnpm-workspace.yaml: it runs, on every install, a script of code " +
+      "that is not a published package. Depend on a published version instead",
+  );
+});
+
 // What follows holds what a job's own steps run before and around the tests. CI runs this file
-// with the variables that skip tests removed. A step or a lifecycle script that changes the
-// environment in another way (PATH, BASH_ENV, a preload) in the same pull request can still silence
-// it: the code owner's review of the setup action and ci.yml is the stop there.
+// with the variables that skip tests removed. A script that CI runs can still change the
+// environment of later steps (PATH, BASH_ENV, a preload) and silence it: docs/VERIFICATION.md
+// lists what these guards cannot see.
 
 // The action runs inside every job, so what it writes (to $GITHUB_ENV or $GITHUB_PATH, among
 // others) reaches the test steps: its command is held whole, and so are the inputs that decide what
@@ -107,73 +120,174 @@ test("the setup action has only the steps, commands and inputs held here", () =>
   );
 });
 
-test("ci.yml sets no variable that skips tests or runs a file first, and no step writes to later steps", () => {
+// GITHUB_ENV and GITHUB_PATH, or `github.env` and `github.path` in an expression, name the files
+// through which a step sets variables (BASH_ENV, PATH, ...) for the steps after it.
+const laterStepsFile = /GITHUB_(ENV|PATH)|\b[Gg][Ii][Tt][Hh][Uu][Bb]\s*(\.\s*|\[\s*')([Ee][Nn][Vv]|[Pp][Aa][Tt][Hh])\b/;
+
+test("no workflow sets a variable that skips tests or runs a file first, and no step writes to later steps", () => {
   type Env = { env?: Record<string, string> };
-  const jobs = Object.values(workflow.jobs);
-  const steps = jobs.flatMap((job) => job.steps ?? []);
-  const names = [workflow as Env, ...jobs, ...steps].flatMap((entry) => Object.keys(entry.env ?? {}));
-  assert.deepEqual(
-    names.filter((name) => /^(NODE_OPTIONS|NODE_TEST_.*|BASH_ENV)$/.test(name)),
-    [],
-    "remove this variable from .github/workflows/ci.yml: under it a job can pass without running its tests",
-  );
-  assert.deepEqual(
-    steps.map((step) => step.run ?? "").filter((run) => /GITHUB_(ENV|PATH)/.test(run)),
-    [],
-    "remove this write from .github/workflows/ci.yml: it changes what the later steps run",
-  );
+  const action = parse(readText(".github/actions/setup/action.yml")) as { runs: { steps: Step[] } };
+  const files = [
+    ...workflowFiles().map(({ file, parsed }) => ({
+      file,
+      entries: [parsed as Env, ...Object.values(parsed.jobs)],
+      steps: Object.values(parsed.jobs).flatMap((job) => job.steps ?? []),
+    })),
+    { file: ".github/actions/setup/action.yml", entries: [] as Env[], steps: action.runs.steps },
+  ];
+  for (const { file, entries, steps } of files) {
+    const names = [...entries, ...(steps as Env[])].flatMap((entry) => Object.keys(entry.env ?? {}));
+    assert.deepEqual(
+      names.filter((name) => /^(NODE_OPTIONS|NODE_TEST_.*|BASH_ENV|PATH)$/.test(name)),
+      [],
+      `remove this variable from ${file}: under it a job can pass without running its work`,
+    );
+    assert.deepEqual(
+      steps.filter((step) => laterStepsFile.test(JSON.stringify(step))),
+      [],
+      `remove this write from ${file}: it changes what the later steps run`,
+    );
+  }
+});
+
+// A shell such as `bash -n {0}` only parses a script, so the step passes without running. ci.yml's
+// table holds its own steps' keys; this holds every workflow. In ci.yml itself a default shell also
+// reaches the step that runs this file, so only a run outside that workflow sees it.
+test("no workflow sets defaults or a step's shell", () => {
+  for (const { file, parsed } of workflowFiles()) {
+    const jobs = Object.entries(parsed.jobs);
+    const found = [
+      ...(parsed.defaults === undefined ? [] : ["top-level defaults"]),
+      ...jobs.filter(([, job]) => job.defaults !== undefined).map(([name]) => `defaults of job ${name}`),
+      ...jobs.flatMap(([name, job]) =>
+        (job.steps ?? []).flatMap((step, index) =>
+          step.shell === undefined ? [] : [`shell of job ${name}, step ${index + 1}`],
+        ),
+      ),
+    ];
+    assert.deepEqual(found, [], `remove these from ${file}: a shell can pass a step without running it`);
+  }
 });
 
 // pnpm runs these on an install, in the root and in every workspace package: in CI, inside the
 // setup action, before anything is checked. A dependency's own are another matter (`allowBuilds`).
 const installScripts = /^(preinstall|install|postinstall|preprepare|prepare|postprepare|prepublish.*|pnpm:devPreinstall)$/;
 
-// The text of every root script that CI calls, directly or through one of these. package.json has
-// no code owner, so a change here is what brings the owner in.
-const calledScripts: Record<string, string> = {
-  "alpha:local": "node scripts/check-contracts.mjs && node --import tsx --test tests/alpha/local-alpha.test.ts",
-  build: "pnpm --filter @blink/web build",
-  "build:pages": "pnpm --filter @blink/web build:pages",
-  "build:services": "node scripts/build-services.mjs",
-  "check:boundaries": "node scripts/check-boundaries.mjs",
-  "check:changed": "node scripts/check-changed.mjs",
-  "check:contracts": "node scripts/check-contracts.mjs",
-  "drill:restore:test": "node scripts/check-contracts.mjs && node --import tsx --test tests/alpha/restore-drill.test.ts",
-  lint: "node --import tsx scripts/check-lint.ts",
-  "q13:invariants": "node --import tsx scripts/q13/run-invariants.ts",
-  "test:anvil": "node --import tsx --test tests/anvil/*.test.ts",
-  "test:browsers": "playwright test -c tests/browser/playwright.config.ts",
-  "test:contracts": "node scripts/foundry.mjs forge test --root contracts",
-  "test:contracts:seeds":
-    "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x01 && " +
-    "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x02",
-  "test:postgres": "node --import tsx --test --test-concurrency=1 tests/postgres/*.test.ts",
-  "test:service-build": "node --test tests/service-build.test.mjs",
-  typecheck: "tsc --noEmit && pnpm --filter @blink/web typecheck && pnpm --filter @blink/video typecheck",
+// The text of every package.json script that a workflow or the setup action calls, directly or
+// through one of these, by manifest. No package.json has a code owner, so a change here is what
+// brings the owner in.
+const calledScripts: Record<string, Record<string, string>> = {
+  "package.json": {
+    "alpha:local": "node scripts/check-contracts.mjs && node --import tsx --test tests/alpha/local-alpha.test.ts",
+    build: "pnpm --filter @blink/web build",
+    "build:pages": "pnpm --filter @blink/web build:pages",
+    "build:services": "node scripts/build-services.mjs",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check:changed": "node scripts/check-changed.mjs",
+    "check:contracts": "node scripts/check-contracts.mjs",
+    "drill:restore:test": "node scripts/check-contracts.mjs && node --import tsx --test tests/alpha/restore-drill.test.ts",
+    lint: "node --import tsx scripts/check-lint.ts",
+    "q13:invariants": "node --import tsx scripts/q13/run-invariants.ts",
+    "test:anvil": "node --import tsx --test tests/anvil/*.test.ts",
+    "test:browsers": "playwright test -c tests/browser/playwright.config.ts",
+    "test:contracts": "node scripts/foundry.mjs forge test --root contracts",
+    "test:contracts:seeds":
+      "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x01 && " +
+      "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x02",
+    "test:postgres": "node --import tsx --test --test-concurrency=1 tests/postgres/*.test.ts",
+    "test:service-build": "node --test tests/service-build.test.mjs",
+    typecheck: "tsc --noEmit && pnpm --filter @blink/web typecheck && pnpm --filter @blink/video typecheck",
+  },
+  "apps/web/package.json": {
+    build: "pnpm run docs:md && next build",
+    "build:pages":
+      "BLINK_PAGES=1 NEXT_PUBLIC_SITE_URL=https://blinkmarket.xyz pnpm run build && touch out/.nojekyll",
+    "docs:md": "node --import tsx scripts/write-docs-md.ts && node --import tsx scripts/copy-deployments.ts",
+    typecheck: "tsc --noEmit",
+  },
+  "video/package.json": { typecheck: "tsc --noEmit" },
 };
 
 const manifestScripts = (path: string): Record<string, string> =>
   (JSON.parse(readText(path)) as { scripts?: Record<string, string> }).scripts ?? {};
 
-test("every root script that CI calls has the text held here", () => {
-  const scripts = manifestScripts("package.json");
+const manifests = trackedFiles.filter((path) => /(^|\/)package\.json$/.test(path));
+
+/**
+ * The scripts that the pnpm calls in `text` run, each with its manifest; `own` is the manifest of
+ * the text. It reads `pnpm [--filter <package>] [run] <script>` and refuses any other option, so
+ * that a form it cannot follow is not skipped. `pnpm exec` and `pnpm install` run no script.
+ */
+function scriptCalls(text: string, own: string): { manifest: string; name: string }[] {
+  const calls: { manifest: string; name: string }[] = [];
+  for (const [command, rest] of text.matchAll(/\bpnpm(?![\w./-])([^&|;\n)]*)/g)) {
+    const words = rest!.replace(/["']/g, "").split(/\s+/).filter(Boolean);
+    let manifest = own;
+    if (words[0] === "--filter") {
+      const [, selected] = words.splice(0, 2);
+      const found = manifests.find((path) => (JSON.parse(readText(path)) as { name?: string }).name === selected);
+      assert.ok(found, `\`${command.trim()}\`: --filter takes the name of one package here, and none is ${selected}`);
+      manifest = found;
+    }
+    if (words[0] === "run") words.shift();
+    const name = words[0];
+    assert.ok(
+      name !== undefined && !name.startsWith("-"),
+      `\`${command.trim()}\`: write it as pnpm [--filter <package>] [run] <script>, or teach ` +
+        "scriptCalls in tests/repo-conventions.test.ts this form",
+    );
+    if (name !== "exec" && name !== "install") calls.push({ manifest, name });
+  }
+  return calls;
+}
+
+test("the finder of script calls follows each form it reads, and refuses the others", () => {
+  const calls = (text: string) => scriptCalls(text, "package.json").map((call) => `${call.manifest} ${call.name}`);
+  assert.deepEqual(calls("pnpm a && pnpm run b -- --x; pnpm exec c | pnpm install --frozen-lockfile"), [
+    "package.json a",
+    "package.json b",
+  ]);
+  assert.deepEqual(calls("pnpm --filter '@blink/web' run a\nX=1 pnpm --filter @blink/video b"), [
+    "apps/web/package.json a",
+    "video/package.json b",
+  ]);
+  assert.deepEqual(calls("hashFiles('pnpm-lock.yaml') pnpm-workspace.yaml"), []);
+  for (const text of ["pnpm -r a", "pnpm --filter=@blink/web a", "pnpm --dir video a", "pnpm --filter ./apps/* a"]) {
+    assert.throws(() => calls(text), /pnpm/, text);
+  }
+});
+
+test("every package.json script that a workflow calls has the text held here", () => {
   const action = parse(readText(".github/actions/setup/action.yml")) as { runs: { steps: Step[] } };
-  const texts = [...Object.values(workflow.jobs).flatMap((job) => job.steps ?? []), ...action.runs.steps].map(
-    (step) => ({ text: step.run ?? "", inScript: false }),
-  );
-  const called = new Set<string>();
+  const jobs = workflowFiles().flatMap(({ parsed }) => Object.values(parsed.jobs));
+  const texts = [...jobs.flatMap((job) => job.steps ?? []), ...action.runs.steps].map((step) => ({
+    text: step.run ?? "",
+    manifest: "package.json",
+  }));
+  const called = new Map<string, Set<string>>();
   // The list grows while it is read: a called script can call another.
-  for (const { text, inScript } of texts) {
-    for (const [, word] of text.matchAll(/\bpnpm(?:\s+run)?\s+([^\s&|;]+)/g)) {
-      // `--filter` in a script runs a workspace package's script, which is not held here.
-      if (word === "exec" || word === "install" || (inScript && word === "--filter") || called.has(word!)) continue;
-      called.add(word!);
-      texts.push({ text: scripts[word!] ?? "", inScript: true });
+  for (const { text, manifest } of texts) {
+    for (const call of scriptCalls(text, manifest)) {
+      const names = called.get(call.manifest) ?? new Set<string>();
+      called.set(call.manifest, names);
+      if (names.has(call.name)) continue;
+      names.add(call.name);
+      texts.push({ text: manifestScripts(call.manifest)[call.name] ?? "", manifest: call.manifest });
     }
   }
   const update = "update the table in tests/repo-conventions.test.ts if this change is intended";
-  assert.deepEqual([...called].sort(), Object.keys(calledScripts).sort(), `the scripts that CI calls: ${update}`);
-  for (const name of called) assert.equal(scripts[name], calledScripts[name], `the script ${name} of package.json: ${update}`);
+  const listed = (entries: [string, Iterable<string>][]) =>
+    entries.flatMap(([manifest, names]) => [...names].map((name) => `${manifest}: ${name}`)).sort();
+  assert.deepEqual(
+    listed([...called]),
+    listed(Object.entries(calledScripts).map(([manifest, scripts]) => [manifest, Object.keys(scripts)])),
+    `the scripts that the workflows call: ${update}`,
+  );
+  for (const [manifest, scripts] of Object.entries(calledScripts)) {
+    for (const [name, text] of Object.entries(scripts)) {
+      assert.equal(manifestScripts(manifest)[name], text, `the script ${name} of ${manifest}: ${update}`);
+    }
+  }
 });
 
 test("no package has an install script, and no script that CI calls has a pre or post script", () => {
@@ -182,7 +296,6 @@ test("no package has an install script, and no script that CI calls has a pre or
     [],
     "pnpm reads these for scripts or builds them on install, and this test reads only package.json: use package.json",
   );
-  const manifests = trackedFiles.filter((path) => /(^|\/)package\.json$/.test(path));
   assert.ok(manifests.length > 10, "the workspace packages were not found");
   const found = manifests.flatMap((path) =>
     Object.keys(manifestScripts(path))
@@ -190,9 +303,11 @@ test("no package has an install script, and no script that CI calls has a pre or
       .map((name) => `${path}: ${name}`),
   );
   // `pnpm <name>` runs pre<name> before and post<name> after.
-  for (const name of Object.keys(manifestScripts("package.json"))) {
-    const hooked = /^(?:pre|post)(.+)$/.exec(name)?.[1];
-    if (hooked !== undefined && hooked in calledScripts) found.push(`package.json: ${name}`);
+  for (const [manifest, scripts] of Object.entries(calledScripts)) {
+    for (const name of Object.keys(manifestScripts(manifest))) {
+      const hooked = /^(?:pre|post)(.+)$/.exec(name)?.[1];
+      if (hooked !== undefined && hooked in scripts) found.push(`${manifest}: ${name}`);
+    }
   }
   assert.deepEqual(found, [], "pnpm runs these by their names alone: remove them, and call what they did from a step");
 });

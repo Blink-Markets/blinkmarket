@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { parse } from "yaml";
 
 // Reads .github/workflows/ci.yml the way GitHub runs it, far enough to answer which commands a set
@@ -14,12 +14,15 @@ export type Step = {
   if?: string;
   env?: Record<string, string>;
   with?: Record<string, unknown>;
+  shell?: string;
 };
 export type Job = {
   needs?: string | string[];
   if?: string;
   container?: string | { image?: string; options?: string };
   env?: Record<string, string>;
+  permissions?: unknown;
+  defaults?: unknown;
   outputs?: Record<string, string>;
   strategy?: { "fail-fast"?: boolean; matrix?: Record<string, unknown> };
   steps?: Step[];
@@ -27,6 +30,9 @@ export type Job = {
 export type Workflow = {
   on: Record<string, { "paths-ignore"?: string[]; branches?: string[] } | null>;
   concurrency?: { group?: string; "cancel-in-progress"?: boolean };
+  env?: Record<string, string>;
+  permissions?: unknown;
+  defaults?: unknown;
   jobs: Record<string, Job>;
 };
 
@@ -67,6 +73,13 @@ export const conventionsCiRun = `${conventionsEnv}node --import tsx --test tests
 
 export const ciText = readFileSync(".github/workflows/ci.yml", "utf8");
 export const workflow = parse(ciText) as Workflow;
+
+/** Every workflow of the repository, parsed. */
+export const workflowFiles = (): { file: string; parsed: Workflow }[] =>
+  readdirSync(".github/workflows").map((name) => {
+    const file = `.github/workflows/${name}`;
+    return { file, parsed: parse(readFileSync(file, "utf8")) as Workflow };
+  });
 
 export const needsOf = (job: Job): string[] =>
   job.needs === undefined ? [] : Array.isArray(job.needs) ? job.needs : [job.needs];

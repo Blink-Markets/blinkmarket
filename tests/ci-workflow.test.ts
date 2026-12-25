@@ -28,6 +28,7 @@ import {
   unitPartCommand,
   unplannedJobs,
   workflow,
+  workflowFiles,
   type Step,
   type Workflow,
 } from "./helpers/ci-workflow.ts";
@@ -113,7 +114,8 @@ test("every job but changes, conventions and ci-ok needs changes and takes its c
   assert.deepEqual([...gated].sort(), Object.keys(gates).sort(), "a new job needs a gate in the plan");
   for (const name of gated) {
     const job = workflow.jobs[name]!;
-    assert.ok(needsOf(job).includes("changes"), `${name} needs changes`);
+    // GitHub skips a job whose needed job was skipped, and ci-ok takes a skip for a pass.
+    assert.deepEqual(needsOf(job), ["changes"], `${name} needs changes and no other job, whose skip would skip it`);
     assert.equal(job.if, gates[name], `${name} is gated by the plan`);
   }
   assert.deepEqual(needsOf(workflow.jobs.changes!), []);
@@ -546,6 +548,22 @@ test("only the ci-ok job of ci.yml reports a check named ci-ok", () => {
       } else {
         assert.ok(id !== "ci-ok" && job.name !== "ci-ok", `${file} job ${id} reports as ci-ok: give it another id and name`);
       }
+    }
+  }
+});
+
+// A step can also report a check or a commit status named ci-ok through the API, with a token that
+// may write checks or statuses. A workflow without `permissions` takes the repository's default.
+test("no workflow gives its token the right to report a check or a commit status", () => {
+  for (const { file, parsed } of workflowFiles()) {
+    assert.ok(parsed.permissions, `${file}: state its top-level permissions; the default may let it report ci-ok`);
+    const scopes = [parsed, ...Object.values(parsed.jobs)].map((entry) => entry.permissions ?? {});
+    for (const permissions of scopes) {
+      const writes =
+        typeof permissions === "string"
+          ? permissions !== "read-all"
+          : ["checks", "statuses"].some((scope) => !["read", "none", undefined].includes((permissions as Record<string, string>)[scope]));
+      assert.ok(!writes, `${file}: remove the write of checks or statuses, with which a step can report ci-ok`);
     }
   }
 });
