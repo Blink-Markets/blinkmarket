@@ -14,13 +14,16 @@ type Call = { account: { address: Address }; address: Address; abi: Abi; functio
 const estimateTxAt = async (anvil: Awaited<ReturnType<typeof startAnvil>>, time: bigint, tx: unknown) =>
   BigInt(await anvil.publicClient.request({ method: "eth_estimateGas" as never, params: [tx, "latest", {}, { time: numberToHex(time) }] as never }));
 
-/** The same, of exactly the call it is handed. */
+/** The same, of exactly the call it is handed: a field it would not forward is an error, not dropped. */
 function estimateAt(anvil: Awaited<ReturnType<typeof startAnvil>>, time: bigint, call: Call) {
+  const { account, address, abi, functionName, args, value, ...rest } = call;
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new Error(`estimateAt does not forward: ${unknown.join(", ")}`);
   return estimateTxAt(anvil, time, {
-    from: call.account?.address,
-    to: call.address,
-    data: encodeFunctionData({ abi: call.abi, functionName: call.functionName, args: call.args }),
-    value: call.value === undefined ? undefined : numberToHex(call.value),
+    from: account?.address,
+    to: address,
+    data: encodeFunctionData({ abi, functionName, args }),
+    value: value === undefined ? undefined : numberToHex(value),
   });
 }
 
@@ -171,12 +174,8 @@ test("send funds a vault deposit that booking interest makes more expensive afte
     let estimate = 0n;
     const publicClient = {
       ...anvil.publicClient,
-      async estimateContractGas(args: { account: { address: Address }; address: Address; abi: Abi; functionName: string; args: readonly unknown[] }) {
-        const data = encodeFunctionData({ abi: args.abi, functionName: args.functionName, args: args.args });
-        estimate = BigInt(await anvil.publicClient.request({
-          method: "eth_estimateGas" as never,
-          params: [{ from: args.account?.address, to: args.address, data }, "latest", {}, { time: numberToHex(seedTime) }] as never,
-        }));
+      async estimateContractGas(args: Call) {
+        estimate = await estimateAt(anvil, seedTime, args);
         await anvil.setNextTimestamp(seedTime + 30n);
         return estimate;
       },
