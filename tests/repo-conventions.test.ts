@@ -126,12 +126,37 @@ test("the setup action has only the steps, commands and inputs held here", () =>
 // and `add-path` commands did the same.
 const laterStepsFile =
   /GITHUB_(ENV|PATH)|::(set-env|add-path)\b|\b[Gg][Ii][Tt][Hh][Uu][Bb]\s*(\.\s*|\[\s*')([Ee][Nn][Vv]|[Pp][Aa][Tt][Hh])\b/;
-// Variables under which a step can pass without its work: they skip tests, run a file first, change
-// where commands are found or how bash runs, or bring the two commands above back.
+// Variables under which a step can pass without its work: they skip tests, run code first, change
+// where commands are found or how bash or pnpm runs them, or bring the two commands above back.
 const forbiddenVariables =
-  /^(NODE_OPTIONS|NODE_TEST_.*|BASH_ENV|PATH|SHELLOPTS|BASHOPTS|ACTIONS_ALLOW_UNSECURE_COMMANDS)$/;
-// `-e`, `-ie`, `--env` and `--env-file` of docker.
-const environmentOption = /(?<![\w-])(-[A-Za-z]*e|--env)/;
+  /^((NODE_OPTIONS|NODE_TEST_.*|BASH_ENV|PATH|SHELLOPTS|BASHOPTS|LD_PRELOAD|ACTIONS_ALLOW_UNSECURE_COMMANDS)$|BASH_FUNC_|[Pp][Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_)/;
+// `-e`, `-eX`, `-ite`, `--env` and `--env-file` of docker, as one word of the options.
+const environmentOption = /^(-(?!-)[A-Za-z]*e|--env(-file)?(=|$))/;
+
+/** Whether a container's options, split into words as a shell does, hold one that sets variables. */
+const setsVariables = (options: unknown): boolean =>
+  ([options ?? ""].flat().join(" ").match(/(?:[^\s"'\\]|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|["'])+/g) ?? [])
+    .map((word) => word.replace(/\\([\s\S])|["']/g, "$1"))
+    .some((word) => environmentOption.test(word));
+
+test("an environment option is found as a word of the options, not inside another option's value", () => {
+  for (const options of [
+    "-e A=1",
+    '"-e" A=1',
+    "--user 1\n--env A=1",
+    ["--user 1", "-e A=1"],
+    "--env=A=1",
+    "--env-file=./x",
+    "--env-file ./x",
+    "-eA=1",
+    "-ite A=1",
+  ]) {
+    assert.ok(setsVariables(options), JSON.stringify(options));
+  }
+  for (const options of ['--health-cmd "test -e /x" --health-retries 10', "--health-cmd='a --env b'", "--entrypoint x", "--user 1001 --ipc=host"]) {
+    assert.ok(!setsVariables(options), options);
+  }
+});
 
 const isMapping = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -177,7 +202,7 @@ test("no workflow sets a variable that skips tests or runs a file first, and no 
       );
       const options = String(holder["options"] ?? "");
       assert.ok(
-        !environmentOption.test(options.replace(/["'\\]/g, "")) && !options.includes("${{"),
+        !setsVariables(holder["options"]) && !options.includes("${{"),
         `${file}, ${where}: set variables under env, where they are read, not in options: ${options}`,
       );
     }
@@ -252,27 +277,31 @@ const manifestScripts = (path: string): Record<string, string> =>
 
 const manifests = trackedFiles.filter((path) => /(^|\/)package\.json$/.test(path));
 
-// A line's comment, where no quote, backtick or backslash can make the `#` or the line a part of a
-// string or of a word. Any other `#` is read as code: that can only refuse too much.
-const plainComment = /^(?<!\\\r?\n)([^"'`#\\\n]*(?<=^|\s|;))#[^"'`\n]*$/gm;
+// The finder does not tell a comment or a quoted text from a command: whatever it could skip, a
+// shell might still run (a heredoc, a string over lines). So every message says this.
+const readAsCode = " (A comment or quoted text that mentions pnpm or cd is read as code: reword it.)";
 
 /**
  * The scripts that the pnpm calls in `text` run, each with its manifest; `own` is the manifest of
- * the text. It reads `pnpm [--filter <package>] [run] <script>` and refuses what it cannot follow
- * (another option, a change of directory, pnpm under `pnpm exec`), so that no call is skipped or
- * read as another package's. `pnpm exec`, `install`, `store` and `--version` run no script.
+ * the text. It reads `pnpm [--filter <package>] [run] <script>` and refuses another option, some
+ * ways to change directory and pnpm under `pnpm exec`, so that such a call is not read as another
+ * script's. `pnpm exec`, `install`, `store` and `--version` run no script.
  */
-function scriptCalls(text: string, own: string): { manifest: string; name: string }[] {
-  const code = text.replace(plainComment, "$1").replace(/\\\r?\n/g, " ");
-  const calls: { manifest: string; name: string }[] = [];
+function scriptCalls(text: string, own: string): { manifest: string; name: string; command: string }[] {
+  // The shell joins a line that ends in a backslash. A line with a `#` is left as it is, since a
+  // comment does not continue.
+  const code = text.replace(/^([^#\n]*)\\\r?\n/gm, "$1");
+  const calls: { manifest: string; name: string; command: string }[] = [];
   // The look-ahead keeps each `pnpm` of a command a match of its own.
   const commands = [...code.matchAll(/\bpnpm(?![\w./-])(?=([^&|;\n)]*))/g)];
   if (commands.length === 0) return calls;
   const unquoted = code.replace(/["'\\]/g, "");
+  // `cd` anywhere; `-C`, `-D`, `--chdir` or `find -execdir` before pnpm in one command.
   assert.ok(
-    !/(?<![\w./-])(cd|pushd)(?![\w./-])|\benv\b[^;&|\n]*\s(-C|--chdir)/.test(unquoted),
+    !/(?<![\w./-])(cd|pushd)(?![\w./-])/.test(unquoted) &&
+      !/(?<![\w.-])(-[A-Za-z]*[CD][^\s;&|]*|--chdir(=[^\s;&|]*)?|-execdir|-okdir)(?![\w-])[^;&|\n]*\bpnpm(?![\w./-])/.test(unquoted),
     `\`${text.trim()}\`: it changes directory, so scriptCalls in tests/repo-conventions.test.ts cannot tell ` +
-      "which package's script pnpm runs: use pnpm --filter <package> instead",
+      `which package's script pnpm runs: use pnpm --filter <package> instead.${readAsCode}`,
   );
   for (const [, rest] of commands) {
     const command = `pnpm${rest}`.trim();
@@ -282,7 +311,10 @@ function scriptCalls(text: string, own: string): { manifest: string; name: strin
     if (words[0] === "--filter") {
       const [, selected] = words.splice(0, 2);
       const found = manifests.find((path) => (JSON.parse(readText(path)) as { name?: string }).name === selected);
-      assert.ok(found, `\`${command}\`: scriptCalls reads --filter with the name of one package, and none is ${selected}`);
+      assert.ok(
+        found,
+        `\`${command}\`: scriptCalls reads --filter with the name of one package, and none is ${selected}.${readAsCode}`,
+      );
       manifest = found;
     }
     const run = words[0] === "run";
@@ -290,15 +322,18 @@ function scriptCalls(text: string, own: string): { manifest: string; name: strin
     const name = words[0];
     assert.ok(
       name !== undefined && !name.startsWith("-"),
-      `\`${command}\`: write it as pnpm [--filter <package>] [run] <script>, or teach scriptCalls in ` +
-        "tests/repo-conventions.test.ts this form (a comment is read as code when its line holds a quote)",
+      `\`${command}\`: this form is not allowed in a workflow step; write pnpm [--filter <package>] [run] ` +
+        `<script>, or teach scriptCalls in tests/repo-conventions.test.ts this form.${readAsCode}`,
     );
     if (!run && name === "exec") {
-      assert.ok(!words.some((word) => /\bpnpm\b/.test(word)), `\`${command}\`: call the script without pnpm exec`);
+      assert.ok(
+        !words.some((word) => /\bpnpm\b/.test(word)),
+        `\`${command}\`: call the script without pnpm exec.${readAsCode}`,
+      );
       continue;
     }
     if (!run && (name === "install" || name === "store")) continue;
-    calls.push({ manifest, name });
+    calls.push({ manifest, name, command });
   }
   return calls;
 }
@@ -319,16 +354,21 @@ test("the finder of script calls follows each form it reads, and refuses the oth
     "package.json a",
   ]);
   assert.deepEqual(calls("hashFiles('pnpm-lock.yaml') pnpm-workspace.yaml; pnpm --version; pnpm store path"), []);
-  // Comments, and what only looks like one.
-  assert.deepEqual(calls("# pnpm is cached here\n  # cd, then pnpm x\ntrue # pnpm y\nnode z;# pnpm w"), []);
+  // A comment is read too, and so is every text that only looks like one.
   for (const text of [
-    "pnpm a # pnpm",
-    'echo " # "; pnpm a',
-    "echo '\n# ' ; pnpm a",
+    "# pnpm a",
+    "pnpm a # pnpm store",
+    "cat <<EOF\n# Images $(pnpm a)\nEOF",
+    "cat <<'EOF'\n# $(pnpm a)\nEOF",
+    "cat <<-EOF\n\t# $(pnpm a)\n\tEOF",
+    'echo "\n# $(pnpm a)\n"',
+    ": ${x:-y # z}; pnpm a",
+    "x=$(\n# $(true\npnpm a)",
+    "echo $((16#ff)) # ; pnpm a",
+    "[[ $# -gt 0 ]] && pnpm a",
+    "# x\\\npnpm a",
     "echo $# ${#x}; pnpm a",
     "x\\\n#y; pnpm a",
-    "# x \\\npnpm a",
-    "echo \\ # ; pnpm a",
   ]) {
     assert.ok(calls(text).includes("package.json a"), JSON.stringify(text));
   }
@@ -343,9 +383,18 @@ test("the finder of script calls follows each form it reads, and refuses the oth
     "builtin cd x; pnpm a",
     "pushd x\npnpm run a",
     "\\cd x\npnpm a",
+    "# we don't cd here\npnpm a",
     "env -C x pnpm a",
+    "env -iC x pnpm a",
+    "env --chdir=x pnpm a",
+    "sudo -D x pnpm a",
+    "find x -execdir pnpm a \\;",
+    "corepack enable pnpm",
+    "which pnpm",
+    "npm install -g pnpm",
+    "pnpm a # pnpm",
   ]) {
-    assert.throws(() => calls(text), /pnpm/, JSON.stringify(text));
+    assert.throws(() => calls(text), /read as code/, JSON.stringify(text));
   }
 });
 
@@ -363,6 +412,11 @@ test("every package.json script that a workflow calls has the text held here", (
   // The list grows while it is read: a called script can call another.
   for (const { text, manifest } of texts) {
     for (const call of scriptCalls(text, manifest)) {
+      assert.ok(
+        Object.hasOwn(manifestScripts(call.manifest), call.name),
+        `\`${call.command}\`: ${call.manifest} has no script ${call.name}, and this form of pnpm is not allowed in a ` +
+          `workflow step.${readAsCode}`,
+      );
       const names = called.get(call.manifest) ?? new Set<string>();
       called.set(call.manifest, names);
       if (names.has(call.name)) continue;
@@ -376,7 +430,7 @@ test("every package.json script that a workflow calls has the text held here", (
   assert.deepEqual(
     listed([...called]),
     listed(Object.entries(calledScripts).map(([manifest, scripts]) => [manifest, Object.keys(scripts)])),
-    `the scripts that the workflows call: ${update}`,
+    `the scripts that the workflows call: ${update}.${readAsCode}`,
   );
   for (const [manifest, scripts] of Object.entries(calledScripts)) {
     for (const [name, text] of Object.entries(scripts)) {

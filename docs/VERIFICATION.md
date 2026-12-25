@@ -118,9 +118,10 @@ which settings it may have, and that `allowBuilds` names no dependency by a path
 an `allowBuilds` or `packages` edit rides with its dependency change.
 
 `package.json` has no code owner either, so that a dependency change does not wait for one.
-`tests/repo-conventions.test.ts` holds the text of every `package.json` script that a workflow or
-the setup action calls through `pnpm`, in the root and in the workspace packages, and refuses
-install scripts in every package, and pre and post scripts of the called ones. It also refuses a
+`tests/repo-conventions.test.ts` holds the text of the `package.json` scripts, in the root and in
+the workspace packages, that a step of a workflow or of the setup action calls with `pnpm` written
+out, and of those they call, within the limits below. It refuses install scripts in every package,
+and pre and post scripts of the called ones. It also refuses a
 YAML or JSON5 package manifest (package.yaml, package.json5) and a binding.gyp, which pnpm reads or
 builds on an install.
 The `conventions` job runs that file with `NODE_OPTIONS` and `NODE_TEST_CONTEXT` removed, since
@@ -129,24 +130,30 @@ under them a test run can skip its tests and pass.
 The guards also refuse:
 
 - in every workflow and in the setup action: the variables `NODE_OPTIONS`, `NODE_TEST_*`,
-  `BASH_ENV`, `PATH`, `SHELLOPTS`, `BASHOPTS` and `ACTIONS_ALLOW_UNSECURE_COMMANDS` under any
-  `env`; an `env`, a container or a service that cannot be read because it is an expression; an
+  `BASH_ENV`, `BASH_FUNC_*`, `PATH`, `SHELLOPTS`, `BASHOPTS`, `LD_PRELOAD`, `pnpm_config_*` (in any
+  case) and `ACTIONS_ALLOW_UNSECURE_COMMANDS` under any `env`; an `env`, a container or a service that cannot be read because it is an expression; an
   environment option (`-e`, `--env`, `--env-file`) in a container's or a service's `options`; and a
   step or a value that names `GITHUB_ENV`, `GITHUB_PATH`, `github.env`, `github.path`, `::set-env`
   or `::add-path`;
 - in every workflow: `defaults`, a step's `shell`, and a token that may write checks or statuses,
   or no stated `permissions`;
-- where `pnpm` is called: `working-directory`, `cd`, `pushd` or `env -C`, pnpm under `pnpm exec`,
-  and an option other than `--filter <package>`;
+- in a step or script that mentions `pnpm`, comments and quoted text included: `working-directory`
+  on the step; `cd` or `pushd`; `-C`, `-D`, `--chdir`, `-execdir` or `-okdir` before `pnpm` in one
+  command; pnpm under `pnpm exec`; an option other than `--filter <package>`; and a form that runs
+  no script of the package (`pnpm audit`), apart from `exec`, `install`, `store` and `--version`;
 - in `ci.yml`: a planned job that needs any job but `changes`.
 
 They read text, so they cannot see everything:
 
-- A file that CI runs (a script, a configuration) is not held, only the call to it. It can write
+- A file that CI runs (a script, a configuration) is not held, only the call to it, nor are the
+  `pnpm` calls inside it. It can write
   `BASH_ENV` or `PATH` for the later steps, preload code or change directory, and so silence the
   guards in the same pull request. Review is the stop there.
-- A step can build a name (a variable, a command, a directory change) at run time in a way the
-  guards do not read.
+- A step can build a name (a variable, a command, a directory change) at run time, or write it in
+  pieces, in a way the guards do not read.
+- A directory changed in another way is not seen: by a sourced file or a function, or by a
+  wrapper's option that is not listed above (`unshare --wd`).
+- Other variables are not read, though some change what a tool runs.
 - Only `pnpm` calls are followed to a script's text: not `npm run` or `node --run`.
 - A container image can carry variables of its own.
 - A step with another token, from the repository's secrets, could still report a `ci-ok`.
