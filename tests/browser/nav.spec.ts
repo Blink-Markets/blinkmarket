@@ -23,3 +23,32 @@ test("nav links visible at desktop and mobile widths", async ({ page }, info) =>
   }
   await expect(nav.getByRole("link", { name: "GitHub" })).toHaveCount(0);
 });
+
+test("prefetching the Team page does not download its photos", async ({ page }, info) => {
+  const photos: string[] = [];
+  page.on("request", (request) => {
+    if (/\/team\/[^/]+\.(png|jpg)$/.test(new URL(request.url()).pathname)) photos.push(request.url());
+  });
+  // The payload of the Team page itself: the one that lists what to preload for it.
+  const prefetch = page.waitForResponse(async (response) => new URL(response.url()).searchParams.has("_rsc") && (await response.text().catch(() => "")).includes("The people behind Blink"));
+  await page.goto("./");
+  // On mobile the Team link is only on screen, and so only prefetched, once the menu is open.
+  if (info.project.name.endsWith("-mobile")) await page.getByRole("button", { name: "Menu" }).click();
+  const payload = await (await prefetch).text();
+  // The browser has acted on the payload once the preload of the Team page's own stylesheet is in the document.
+  const stylesheets = [...payload.matchAll(/HL\["([^"]+\.css[^"]*)","style"/g)].map((match) => match[1]!);
+  expect(stylesheets.length).toBeGreaterThan(0);
+  for (const stylesheet of stylesheets) await expect(page.locator(`link[href="${stylesheet}"]`).first()).toBeAttached();
+  expect(photos).toEqual([]);
+
+  // The photos still load when the page is opened.
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Team" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("The people behind Blink");
+  const images = page.locator("article img");
+  await expect(images).toHaveCount(4);
+  for (const image of await images.all()) {
+    await image.scrollIntoViewIfNeeded();
+    await expect(image).toHaveJSProperty("complete", true);
+    await expect(image).not.toHaveJSProperty("naturalWidth", 0);
+  }
+});

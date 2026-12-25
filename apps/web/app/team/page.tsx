@@ -127,11 +127,14 @@ export default function TeamPage() {
           <article key={member.name} className={styles.member}>
             <span className={styles.number}>{String(index + 1).padStart(2, "0")}</span>
             {/* Plain img: the Pages build is a static export without an image optimizer. */}
+            {/* Lazy: React lists an eager image as a preload in the page's payload, so every page that prefetches
+                the Team link would download all the photos. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               className={member.pixelArt ? `${styles.photo} ${styles.pixelArt}` : styles.photo}
               src={withBase(member.image)}
               alt={member.name}
+              loading="lazy"
               width={member.imageWidth}
               height={member.imageHeight}
             />
