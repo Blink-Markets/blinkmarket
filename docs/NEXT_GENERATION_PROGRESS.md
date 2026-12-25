@@ -317,8 +317,14 @@ Verification of the update: `pnpm check` (2,685 tests); all 432 Foundry tests an
 
 **`p2-alpha-1`.** An agent now also reaches its loop there without such a role, where its maker would have sent a `depositMaker` that reverts, tick after tick. The check of the role before a spend therefore covers the roles onboarding left out, also before the maker repeats a saved deposit. An agent that holds its roles sends the same transactions as before.
 
-**Limits.** The agent neither tops up nor withdraws such a role; the operator does. On `p2-alpha-1` a start can still stop at the faucet: it claims when the balance is below a stake and the fee, also when nothing is left to pay, and the faucet refuses a second claim within a day.
+**Limits.** The agent neither tops up nor withdraws such a role; the operator does.
 
 **Verification.** On `be812cc`: all 110 Anvil tests, among them a restart with an exiting and with a slashed maker role against the real registry, and `check-changed` against the branch of Task 6 (1,305 tests). Both restarts failed with `RoleAlreadyJoined` before the change. The agent process, restarted on the local platform with an exiting maker role, sent nothing, logged the code and ran its loop. No contract changed, so the Foundry tests were not run. The autonomous drill was not run; it stays pending until a nightly run after the merge.
 
 **Review.** Two rounds, both approved with no Important finding. The Nits of the first are fixed. One of the second stays: a start whose earlier `joinRole` is still pending, and which deposits new asset meanwhile, can stop once; the next start goes on.
+
+### After Task 6. A start on `p2-alpha-1` that the faucet refuses
+
+**Status.** Implemented on top of #193.
+
+**Scope.** On `p2-alpha-1` onboarding claims from the faucet when the balance is below a stake and the fee, also when nothing is left to pay, and the faucet refuses a second claim within a day (`ClaimTooSoon`). That stopped the start, also of a juror with a vote to reveal. A failed claim now stops only an agent that needs it: one that can pay what it owes goes on, and so does a juror with stake, without the roles it cannot pay for. After such a start a role checks its funds before it approves, and tries the claim again when it is short. The claim itself is asked for as before, and an agent whose claim succeeds, or that needs none, makes the same calls. A deployment with a vault has no faucet and is unchanged.

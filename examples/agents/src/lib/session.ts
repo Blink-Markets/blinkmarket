@@ -1,5 +1,5 @@
 import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge, hasHouseContracts } from "@blink/client";
-import type { Hex } from "viem";
+import { BaseError, ContractFunctionRevertedError, type Hex } from "viem";
 import type { AgentContext, RoleName } from "./env.ts";
 import { failureCode } from "./events.ts";
 
@@ -156,15 +156,42 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
   throw short(rest, rest);
 }
 
+/** The name of the contract error a failed claim reverted with (`ClaimTooSoon`), otherwise its failure code. */
+const claimFailure = (error: unknown) => {
+  const revert = error instanceof BaseError ? error.walk((e) => e instanceof ContractFunctionRevertedError) : null;
+  return (revert as ContractFunctionRevertedError | null)?.data?.errorName ?? failureCode(error);
+};
+
+/** The agents on p2-alpha-1 whose last start went on although the faucet claim it wanted failed. */
+const unclaimed = new WeakSet<AgentContext>();
+
 /**
  * `ensureShares` on a vault deployment, before a role approves what it is about to spend: an agent that cannot pay
- * throws and sends nothing, however often its tick runs. On p2-alpha-1 it does nothing.
+ * throws and sends nothing, however often its tick runs. On p2-alpha-1 it does nothing, except for an agent that
+ * started without its faucet claim: when that one is short it tries the claim again, and throws `InsufficientFunds`
+ * while the faucet refuses.
  */
 export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Promise<void> {
-  if (!hasHouseContracts(ctx.deployment)) await ensureShares(ctx, needed);
+  if (!hasHouseContracts(ctx.deployment)) return ensureShares(ctx, needed);
+  if (!unclaimed.has(ctx)) return;
+  const { address: asset } = collateralOf(ctx.deployment);
+  let code: string | undefined;
+  try {
+    await ensureShares(ctx, needed);
+  } catch (error) {
+    code = claimFailure(error);
+  }
+  const lacking = needed - (await balanceOf(ctx, asset));
+  if (lacking <= 0n) return;
+  const address = ctx.account.address;
+  ctx.log("insufficient_funds", { lacking: lacking.toString(), asset, address, ...(code ? { code } : {}) });
+  throw new InsufficientFunds(lacking, asset, address);
 }
 
-/** The roles the last onboarding of an agent went on without, because the registry refuses to join them. */
+/**
+ * The roles the last onboarding of an agent went on without: the registry refuses to join them, or, on p2-alpha-1, a
+ * juror with stake could not pay for them.
+ */
 const leftOut = new WeakMap<AgentContext, Set<RoleName>>();
 
 const requireRole = async (ctx: AgentContext, role: RoleName) => {
@@ -187,9 +214,9 @@ export async function refuseLeftOut(ctx: AgentContext, role: RoleName): Promise<
  * role was joined at the start.
  */
 export async function ensureRoleShares(ctx: AgentContext, role: RoleName, needed: bigint): Promise<void> {
-  if (hasHouseContracts(ctx.deployment)) return refuseLeftOut(ctx, role);
-  await requireRole(ctx, role);
-  await ensureShares(ctx, needed);
+  if (hasHouseContracts(ctx.deployment)) await refuseLeftOut(ctx, role);
+  else await requireRole(ctx, role);
+  await ensureVaultShares(ctx, needed);
 }
 
 /**
@@ -231,7 +258,7 @@ export async function roleState(ctx: AgentContext, role: number): Promise<"held"
   return { code: stake >= BigInt(ctx.deployment.params.minRoleStake) ? "ROLE_EXITING" : "ROLE_STAKE_TOO_LOW", stake };
 }
 
-/** What a juror has staked in a vault deployment, a pending unstake included. */
+/** What a juror has staked, a pending unstake included. */
 const jurorStaked = (ctx: AgentContext) =>
   read(ctx, {
     address: ctx.deployment.generation.jurors as Hex,
@@ -274,6 +301,26 @@ async function joinableRoles(ctx: AgentContext, registered: boolean): Promise<Se
 }
 
 /**
+ * What a start on p2-alpha-1 does when its faucet claim failed (the faucet refuses a second one within a day). The
+ * claim is asked for whenever the balance is below a stake and the fee, also when less is owed or nothing. An agent
+ * that can pay what it owes goes on. So does a juror with stake that cannot, without the roles it has not joined: an
+ * open vote must still be revealed. Any other agent stops, and so does a juror with neither stake nor tokens, which
+ * only the claim would bring. Returns whether the roles still to join can be paid for.
+ */
+async function goOnUnclaimed(ctx: AgentContext, owed: bigint, error: unknown): Promise<boolean> {
+  const { deployment } = ctx;
+  if (!hasHouseContracts(deployment)) throw error; // only p2-alpha-1 has a faucet
+  const funded = (await balanceOf(ctx, collateralOf(deployment).address)) >= owed;
+  if (ctx.roles.includes("juror") || !funded) {
+    const staked = ctx.roles.includes("juror") ? await jurorStaked(ctx) : 0n;
+    if (staked === 0n && (!funded || (await balanceOf(ctx, deployment.shared.token)) === 0n)) throw error;
+  }
+  unclaimed.add(ctx);
+  ctx.log("faucet_claim_failed", { owed: owed.toString(), code: claimFailure(error) });
+  return funded;
+}
+
+/**
  * The chain steps of `onboard`, each only when it is missing: hold enough collateral, register, join every role
  * except the trader (which joins TAKER when it first trades), and stake a juror (see `stakeJuror`). On a vault
  * deployment the agent needs only what it has not yet spent, and nothing is sent when it cannot pay for all of
@@ -282,7 +329,8 @@ async function joinableRoles(ctx: AgentContext, registered: boolean): Promise<Se
  * deposit: an open vote must still be revealed. A role left unjoined that way waits for a start with enough funds,
  * and its tick sends nothing meanwhile (`ensureRoleShares`); the trader joins its own role when it first trades.
  * A role the registry refuses to join (see `roleState`) is logged as `role_not_joinable` and left out the same way,
- * on every deployment and with no stake counted for it: a start never stops for it.
+ * on every deployment and with no stake counted for it: a start never stops for it. On p2-alpha-1 a failed faucet
+ * claim stops only a start that needs it (see `goOnUnclaimed`).
  */
 export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const { generation, params } = ctx.deployment;
@@ -293,7 +341,14 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const fee = BigInt(params.registrationFee);
   const house = hasHouseContracts(ctx.deployment);
   // p2-alpha-1: one claim of the faucet covers every step.
-  if (house) await ensureShares(ctx, stake + fee);
+  let claimError: unknown;
+  unclaimed.delete(ctx);
+  if (house)
+    try {
+      await ensureShares(ctx, stake + fee);
+    } catch (error) {
+      claimError = error;
+    }
 
   const registered = (await read(ctx, {
     address: registry,
@@ -303,6 +358,10 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
   })) as boolean;
   const joinable = await joinableRoles(ctx, registered);
   const juror = ctx.roles.includes("juror");
+  if (claimError !== undefined && !(await goOnUnclaimed(ctx, owedCollateral(ctx, registered, joinable), claimError))) {
+    for (const name of joinable) leftOut.get(ctx)!.add(name);
+    joinable.clear();
+  }
   if (!house) {
     const staked = juror ? await jurorStaked(ctx) : 0n;
     const topUp = juror && staked < ctx.jurorStake ? ctx.jurorStake - staked : 0n;

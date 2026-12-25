@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ROLE } from "../packages/client/src/index.ts";
+import { ContractFunctionExecutionError, ContractFunctionRevertedError, encodeErrorResult } from "viem";
+import { ROLE, agentAbi } from "../packages/client/src/index.ts";
 import type { AgentContext } from "../examples/agents/src/lib/env.ts";
 import { joinOnChain } from "../examples/agents/src/lib/session.ts";
 import { ensureFunds } from "../examples/agents/src/roles/trader.ts";
@@ -48,6 +49,8 @@ type Setup = {
   assetStuck?: boolean;
   /** The send of this step of a juror's stake reverts in its estimate. */
   stakeStuck?: "approve" | "stake";
+  /** The faucet refuses a claim: the last one is less than a day old. */
+  claimedToday?: boolean;
 };
 
 // "shares" is a vault deployment, "busd" is p2-alpha-1.
@@ -97,6 +100,12 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
       if (functionName === "joinRole" && (args![0] as number) in onRecord) throw new Error("RoleAlreadyJoined");
       if (functionName === setup.stakeStuck && (functionName === "stake" || args?.[0] === JURORS))
         throw new Error("execution reverted");
+      if (functionName === "claim" && setup.claimedToday) {
+        // As viem reports a revert that the ABI names.
+        const abi = agentAbi.faucet;
+        const data = encodeErrorResult({ abi, errorName: "ClaimTooSoon" });
+        throw new ContractFunctionExecutionError(new ContractFunctionRevertedError({ abi, data, functionName: "claim" }), { abi, functionName: "claim" });
+      }
       if (setup.assetStuck && address === ASSET && functionName === "approve") throw new Error("execution reverted");
       return 100_000n;
     },
@@ -519,4 +528,50 @@ test("onboarding asks no funds for a role that cannot be joined", async () => {
     await joinOnChain(juror.ctx);
     assert.deepEqual(juror.calls, stakeCalls(6n * SHARE), code);
   }
+});
+
+const USD = 10n ** 6n;
+
+test("on p2-alpha-1 an agent that owes nothing starts although the faucet refuses its claim", async () => {
+  for (const [roles, staked] of [[["juror"], SHARE], [["juror", "maker"], SHARE], [["maker"], 0n]] as const) {
+    const agent = fakeAgent("busd", { ...joined, assets: 109n * USD, staked, claimedToday: true }, [...roles]);
+    await joinOnChain(agent.ctx);
+    assert.deepEqual(agent.calls, [], roles.join());
+    assert.deepEqual(agent.lines, [["faucet_claim_failed", { owed: "0", code: "ClaimTooSoon" }]], roles.join());
+  }
+});
+
+test("on p2-alpha-1 an agent that can pay what it owes joins although the faucet refuses its claim", async () => {
+  // 100 bUSD pay the maker's stake, and the fee is paid already: only the claim counted it again.
+  const agent = fakeAgent("busd", { registered: true, assets: 100n * USD, claimedToday: true }, ["maker"]);
+  await joinOnChain(agent.ctx);
+  assert.deepEqual(names(agent.calls), ["approve", "joinRole"]);
+});
+
+test("on p2-alpha-1 a staked juror goes on without a role it cannot pay for, and still stakes its tokens", async () => {
+  const setup = { registered: true, assets: 99n * USD, staked: SHARE, platformTokens: 5n * SHARE, claimedToday: true };
+  const agent = fakeAgent("busd", setup, ["juror", "maker"]);
+  await joinOnChain(agent.ctx);
+  assert.deepEqual(agent.calls, [
+    { to: TOKEN, fn: "approve", args: [JURORS, 5n * SHARE] },
+    { to: JURORS, fn: "stake", args: [5n * SHARE] },
+  ]);
+  assert.deepEqual(agent.logged["faucet_claim_failed"], { owed: "100000000", code: "ClaimTooSoon" });
+});
+
+test("on p2-alpha-1 a refused claim still stops an agent that needs it to start", async () => {
+  const short = { assets: 99n * USD, claimedToday: true };
+  for (const [setup, roles] of [
+    [{ ...short, assets: 9n * USD }, ["juror"]], // the fee
+    [{ ...short, registered: true }, ["maker"]], // a stake, and no juror's vote at risk
+    [{ ...short, ...joined }, ["juror"]], // no stake, and no token to stake: only the claim brings some
+  ] as const) {
+    const agent = fakeAgent("busd", setup, [...roles]);
+    await assert.rejects(joinOnChain(agent.ctx), /ClaimTooSoon/);
+    assert.deepEqual(agent.calls, []);
+  }
+  // With tokens at hand it stakes them.
+  const holder = fakeAgent("busd", { ...short, ...joined, platformTokens: SHARE }, ["juror"]);
+  await joinOnChain(holder.ctx);
+  assert.deepEqual(names(holder.calls), ["approve", "stake"]);
 });
