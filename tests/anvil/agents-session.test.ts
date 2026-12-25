@@ -18,24 +18,29 @@ test("send funds a faucet checkpoint append when estimation and mining cross a s
     });
     assert.equal(deployed.status, "success");
     const request = { address: deployed.contractAddress as Address, abi: agentAbi.faucet, functionName: "claim" } as const;
-    // Start near a wall-clock second's beginning so the seed and estimate share its checkpoint.
-    await delay(1000 - Date.now() % 1000 + 20);
     const seeded = await anvil.publicClient.waitForTransactionReceipt({
       hash: await anvil.wallet(anvil.accounts.maker).writeContract({ ...request, gas: 300_000n }),
     });
     assert.equal(seeded.status, "success");
     const account = anvil.accounts.taker;
-    const estimate = await anvil.publicClient.estimateContractGas({ ...request, account });
+    // Both estimates, this one and send's, are taken in the second of the seed block: the claim only updates
+    // that second's checkpoint. In a later second it appends one, and the estimate already pays for that.
+    const seedBlock = await anvil.publicClient.getBlock({ blockHash: seeded.blockHash });
+    const estimateAtSeed = async () => BigInt(await anvil.publicClient.request({
+      method: "eth_estimateGas" as never,
+      params: [{ from: account.address, to: request.address, data: encodeFunctionData(request) }, "latest", {}, { time: numberToHex(seedBlock.timestamp) }] as never,
+    }));
+    const estimate = await estimateAtSeed();
     assert.ok(estimate < 145_631n, `expected the checkpoint-update estimate, got ${estimate}`);
-    // Delay only the signed transaction's submission: viem's real gas estimation still runs.
+    // Delay only the signed transaction's submission, so it is mined in a later second.
     const walletClient = createWalletClient({ account, chain: anvil.publicClient.chain, transport: custom({
       async request(args) {
         if (args.method === "eth_sendRawTransaction") await delay(1200);
         return anvil.publicClient.request(args as never);
       },
     }) });
-    const receipt = await send({ account, publicClient: anvil.publicClient, walletClient } as unknown as AgentContext, "FAUCET_CLAIM", request);
-    const seedBlock = await anvil.publicClient.getBlock({ blockHash: seeded.blockHash });
+    const publicClient = { ...anvil.publicClient, estimateContractGas: estimateAtSeed };
+    const receipt = await send({ account, publicClient, walletClient } as unknown as AgentContext, "FAUCET_CLAIM", request);
     const claimBlock = await anvil.publicClient.getBlock({ blockHash: receipt.blockHash });
     assert.ok(claimBlock.timestamp > seedBlock.timestamp);
     assert.ok(receipt.gasUsed > estimate, "claim must exercise the more expensive checkpoint append");
