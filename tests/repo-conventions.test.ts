@@ -323,10 +323,14 @@ function readings(text: string): string[] {
  * The options that `env` and `sudo` take themselves, wherever either is named: the words after it
  * up to the command it runs. A separator inside quotes or after a backslash ends nothing. A word
  * that may be an option, an assignment or an option's argument counts as theirs; only a plain word
- * is taken for the command.
+ * is taken for the command, and none is after a substitution, a redirection or a backslash, since
+ * the words of those are not told apart: the command is then read whole.
  */
 function ownOptions(read: string): { tool: string; option: string }[] {
-  const text = read.replace(/\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g, (part) => part.replace(/[;&|\n]/g, " "));
+  const text = read
+    .replace(/\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g, (part) => part.replace(/[;&|\n]/g, " "))
+    // The `&` of a redirection (`2>&1`, `&>file`) ends no command.
+    .replace(/[<>]&|&>/g, ">");
   const found: { tool: string; option: string }[] = [];
   for (const match of text.matchAll(/(?<![\w.-])(env|sudo)(?![\w-])["']?/g)) {
     const tool = match[1]!;
@@ -343,7 +347,7 @@ function ownOptions(read: string): { tool: string; option: string }[] {
       if (option.startsWith("-")) {
         found.push({ tool, option });
         if (short.test(option) || (option.length > 2 && long.some((name) => name.startsWith(option)))) index += 1;
-      } else if (/^[^="'\\$`<>(){}]+$/.test(words[index]!)) {
+      } else if (/^[^="'\\$`<>(){}]+$/.test(words[index]!) && !/\$[({]|[`<>\\]/.test(words.slice(0, index).join(" "))) {
         break;
       }
     }
@@ -352,8 +356,9 @@ function ownOptions(read: string): { tool: string; option: string }[] {
 }
 
 const ownOptionHint =
-  " (For `env` and `sudo` this is about their own options, not those of the command they run; a " +
-  "variable set under the step's `env:` needs no `env` command.)";
+  " (For `env` and `sudo` this is about their own options, not those of the command they run, unless " +
+  "a substitution, a redirection or a backslash has the whole command read as theirs; a variable set " +
+  "under the step's `env:` needs no `env` command.)";
 
 /** What a run script's text does that no step may: assign a refused variable, or `env -S`. */
 function scriptProblem(run: string): "assignment" | "`env -S`" | undefined {
@@ -389,6 +394,10 @@ test("a refused assignment or env -S is found through escapes and continuations"
     "command env -S x",
     "\\env -S x",
     '"env" -S x',
+    'env $(grep -v x .env) -S "a b"',
+    'env > l -S "a b"',
+    "env -u $(echo A) -S x",
+    "env FOO=$(git rev-parse HEAD) node x --seed 1",
   ]) {
     assert.equal(scriptProblem(run), "`env -S`", JSON.stringify(run));
   }
@@ -436,7 +445,7 @@ function callsAsRead(code: string, text: string, own: string): { manifest: strin
   // `find -execdir`, before pnpm in one command.
   assert.ok(
     !/(?<![\w./-])(cd|pushd)(?![\w./-])/.test(unquoted) &&
-      !ownOptions(code).some(({ option }) => /^-(?!-)[A-Za-z]*[CD]|^--ch/.test(option)) &&
+      !ownOptions(code).some(({ option }) => /^-(?!-)[A-Za-z]*[CD]|^--c/.test(option)) &&
       !/(?<![\w.-])(-[A-Za-z]*[CD][^\s;&|]*|--chdir(=[^\s;&|]*)?|-execdir|-okdir)(?![\w-])[^;&|\n]*\bpnpm(?![\w./-])/.test(unquoted),
     `\`${text.trim()}\`: it changes directory, so scriptCalls in tests/repo-conventions.test.ts cannot tell ` +
       `which package's script pnpm runs: use pnpm --filter <package> instead.${ownOptionHint}${readAsCode}`,
@@ -570,6 +579,15 @@ test("the finder of script calls follows each form it reads, and refuses the oth
     "sudo -nD x true && pnpm a",
     "sudo -u root -D x true && pnpm a",
     'sudo -u "a;b" -D x true && pnpm a',
+    'env $(grep -v x .env) -C x bash -c "true; pnpm a"',
+    'env > l -C x bash -c "true; pnpm a"',
+    "bash -c \"env A=\\\"b c d\\\" -C x sh -c 'true; pnpm a'\"",
+    'env ${X:-A=1 B C} -C x bash -c "true; pnpm a"',
+    'env `cat f` -C x bash -c "true; pnpm a"',
+    'env --c=x bash -c "true; pnpm a"',
+    "env --c x pnpm a",
+    'env 2>&1 -C x bash -c "true; pnpm a"',
+    'env &>log -C x bash -c "true; pnpm a"',
     "sudo --chdir=x true; pnpm a",
     "env -iC x pnpm a",
     "env --chdir=x pnpm a",

@@ -132,7 +132,8 @@ The guards also refuse:
 - in every workflow and in the setup action: the variables `NODE_OPTIONS`, `NODE_TEST_*`,
   `BASH_ENV`, `BASH_FUNC_*`, `PATH`, `SHELLOPTS`, `BASHOPTS`, `LD_PRELOAD`, `pnpm_config_*` (in any
   case) and `ACTIONS_ALLOW_UNSECURE_COMMANDS`, under any `env` or written as `NAME=` or `NAME+=` in a
-  run script; `-S` or `--split-string` among the own options of `env` in a run script; an `env`, a container or a service that cannot be read because it is an expression; an
+  run script; `-S` or `--split-string` among the own options of `env` in a run script (after a substitution, a
+  redirection or a backslash, the whole command is read as its options); an `env`, a container or a service that cannot be read because it is an expression; an
   environment option (`-e`, `--env`, `--env-file`) in a container's or a service's `options`, read
   as words that only double quotes group, which is how we read the runner's source (not run); and a
   step or a value that names `GITHUB_ENV`, `GITHUB_PATH`, `github.env`, `github.path`, `::set-env`
@@ -141,7 +142,7 @@ The guards also refuse:
   or no stated `permissions`;
 - in a step or script that mentions `pnpm`, comments and quoted text included: `working-directory`
   on the step; `cd` or `pushd`; `-C`, `-D` or `--chdir` among the own options of an `env` or `sudo` command
-  anywhere in the script; `-C`, `-D`, `--chdir`, `-execdir` or `-okdir` before `pnpm` in one command; pnpm under
+  anywhere in the script (read the same way); `-C`, `-D`, `--chdir`, `-execdir` or `-okdir` before `pnpm` in one command; pnpm under
   `pnpm exec`; an option other than `--filter <package>`; and a form that runs no script of the
   package (`pnpm audit`), apart from `exec`, `install`, `store` and `--version`;
 - in `ci.yml`: a planned job that needs any job but `changes`.
