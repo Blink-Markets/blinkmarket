@@ -34,11 +34,17 @@ type World = {
   held?: number[];
   registered?: boolean;
   staked?: bigint;
+  /** The creator's role stake, which stays on record when the role is no longer held. */
+  roleStake?: bigint;
+  /** The vault's share price cannot be read. */
+  noPrice?: boolean;
   house?: boolean;
   /** What the API lists, by market state. */
   markets?: Partial<Record<"PENDING" | "OPEN" | "PROPOSED" | "DISPUTED", Record<string, unknown>[]>>;
   proposal?: Record<string, unknown>;
   disputes?: Record<string, unknown>[];
+  /** The last bond of a dispute, by its id; 1 share for one that is not named. */
+  lastBonds?: Record<string, bigint>;
 };
 
 async function agentOn(roles: RoleName[], world: World = {}) {
@@ -62,7 +68,9 @@ async function agentOn(roles: RoleName[], world: World = {}) {
     switch (functionName) {
       case "balanceOf": return of(address!);
       // A price of exactly 1: one share is worth one unit of the 6-decimal asset.
-      case "previewMint": return ((args![0] as bigint) + 10n ** 12n - 1n) / 10n ** 12n;
+      case "previewMint":
+        if (world.noPrice) throw new Error("PRICE_READ_FAILED");
+        return ((args![0] as bigint) + 10n ** 12n - 1n) / 10n ** 12n;
       case "isRegistered": return registered;
       case "hasRole": return args![1] === ROLE.JUROR ? registered : held.has(args![1] as number);
       case "slashableStake": return world.staked ?? 0n;
@@ -70,13 +78,13 @@ async function agentOn(roles: RoleName[], world: World = {}) {
       case "bondFor": return args![2];
       case "getDispute":
         return [
-          { appealRound: 0, lastBond: SHARE },
+          { appealRound: 0, lastBond: world.lastBonds?.[String(args![0])] ?? SHARE },
           { settled: true, restarted: false, leadingChoice: OUTCOME.NO, appealEnd: BigInt(now + 1_000) },
         ];
       case "attackCostMicros": return 1_000_000n * SHARE;
       case "openPayoutTotal":
       case "openPayoutByCreator": return 0n;
-      case "roleStake": return BigInt(params.minRoleStake);
+      case "roleStake": return world.roleStake ?? BigInt(params.minRoleStake);
       case "limitMultiplierBps": return 10_000n;
       default: throw new Error("UNEXPECTED_READ:" + functionName);
     }
@@ -106,7 +114,9 @@ async function agentOn(roles: RoleName[], world: World = {}) {
   const client = {
     listMarkets: async ({ state }: { state: keyof NonNullable<World["markets"]> }) => ({ items: world.markets?.[state] ?? [], next: null }),
     getMarket: async ({ marketId }: { marketId: string }) => ({ market: { marketId, state: "OPEN" }, proposal: world.proposal }),
-    listDisputes: async () => ({ items: world.disputes ?? [] }),
+    listDisputes: async ({ marketId }: { marketId: string }) => ({
+      items: (world.disputes ?? []).filter((d) => (d.marketId ?? marketId) === marketId),
+    }),
     listRfqs: async () => (rfqs.push("listed"), { items: [] }),
     createRfq: async () => {
       rfqs.push("posted");
@@ -204,12 +214,33 @@ test("a maker whose role was never joined sends nothing, even with the funds, an
     const agent = await agentOn(["juror", "maker"], world);
     await agent.rounds(maker, 3);
     assert.deepEqual(agent.writes, []);
-    assert.deepEqual(agent.errors(), thrice("MAKER_ROLE_NOT_JOINED"));
+    assert.deepEqual(agent.errors(), thrice("MAKER_ROLE_NOT_HELD"));
     agent.held.add(ROLE.MAKER);
     await agent.rounds(maker, 1);
     assert.equal(agent.writes.at(-1), "depositMaker");
     assert.deepEqual(agent.errors(), []);
   }
+});
+
+// The next two makers have neither the role nor the working balance. What an earlier deposit left behind is still
+// settled: the check of both stands where a new attempt is made, and nowhere ahead of that.
+test("a short maker still reconciles a deposit that landed, and goes on quoting", async () => {
+  const agent = await agentOn(["maker"]);
+  agent.chain.add(LONG_HEAD - 1, vault.generation.markets as `0x${string}`, "MakerDeposited", { maker: ME, amount: SHARE });
+  await agent.rounds(maker, 2);
+  assert.deepEqual(agent.errors(), []);
+  assert.deepEqual(agent.writes, []);
+  assert.equal(agent.events("deposit_reconciled").length, 1);
+  assert.deepEqual(agent.rfqs, ["listed", "listed"]);
+});
+
+test("a short maker still repeats an unresolved deposit attempt, without a new approval", async () => {
+  const agent = await agentOn(["maker"]);
+  agent.ctx.state.data.acted["maker.deposit-attempt"] = [JSON.stringify({ nonce: agent.chain.nonce })];
+  await agent.rounds(maker, 1);
+  assert.deepEqual(agent.writes, ["depositMaker"]);
+  // The fake chain mines the repeat and refuses it, which ends the attempt.
+  assert.deepEqual(agent.errors(), ["DEPOSIT_FAILED"]);
 });
 
 test("a staked juror that restarts short of the trader's stake sends nothing, and joins once it is funded", async () => {
@@ -294,33 +325,118 @@ for (const [label, role, tick, , world] of bonded.filter(([label]) => label !== 
     const agent = await agentOn(["juror", role], { ...world, shares: 100n * SHARE });
     await agent.rounds(tick, 3);
     assert.deepEqual(agent.writes, []);
-    assert.deepEqual(agent.errors(), thrice(label.toUpperCase() + "_ROLE_NOT_JOINED"));
+    assert.deepEqual(agent.errors(), thrice(label.toUpperCase() + "_ROLE_NOT_HELD"));
   });
 }
 
-test("a proposer without the shares of an appeal bond sends nothing, and appeals once it is funded", async () => {
-  const world: World = {
-    held: [ROLE.PROPOSER],
-    markets: { DISPUTED: [{ market: { marketId: "1", hardDeadline: now + 100_000 }, spec: { ok: true, spec: {} } }] },
-    proposal: { proposer: ME, outcome: "YES" },
-    disputes: [{ disputeId: "1", kind: "RESULT", settled: false }],
-  };
-  const agent = await agentOn(["proposer"], world);
-  await agent.rounds(proposer, 3);
+// `hasRole` is false for a role that was slashed below the minimum or is exiting, while `roleStake` stays
+// positive: the creator still finds room for a market, and only the check of the role keeps it from approving one.
+for (const [state, roleStake] of [
+  ["slashed below the minimum", BigInt(params.minRoleStake) - 1n],
+  ["exiting", BigInt(params.minRoleStake)],
+] as const) {
+  test(`a creator whose role is ${state} sends nothing, tick after tick, and creates once it holds it again`, async () => {
+    const agent = await agentOn(["juror", "creator"], { shares: 100n * SHARE, roleStake });
+    await agent.rounds(creator, 3);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), thrice("CREATOR_ROLE_NOT_HELD"));
+    agent.held.add(ROLE.CREATOR);
+    await agent.rounds(creator, 1);
+    assert.deepEqual(agent.writes, ["approve", "createMarket"]);
+    assert.deepEqual(agent.errors(), []);
+  });
+}
+
+test("a creator that can pay the bond but not the keeper reward with it sends nothing", async () => {
+  // A bond of 0.1 shares for 2 pairs and a keeper reward of 0.1: 0.15 shares pay the one and not both.
+  const agent = await agentOn(["creator"], { held: [ROLE.CREATOR], shares: (15n * SHARE) / 100n });
+  await agent.rounds(creator, 3);
   assert.deepEqual(agent.writes, []);
   assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+  // The missing 0.05 shares, and 0.1% of their price on top.
+  assert.equal(agent.events("insufficient_funds")[0]!.lacking, "50050");
+});
+
+/** A lost dispute of this proposer's own proposal, whose appeal bond is 2 shares. */
+const lostDispute: World = {
+  held: [ROLE.PROPOSER],
+  markets: { DISPUTED: [{ market: { marketId: "1", hardDeadline: now + 100_000 }, spec: { ok: true, spec: {} } }] },
+  proposal: { proposer: ME, outcome: "YES" },
+  disputes: [{ disputeId: "1", kind: "RESULT", settled: false }],
+};
+
+test("a proposer without the shares of an appeal bond sends nothing, and appeals once it is funded", async () => {
+  const agent = await agentOn(["proposer"], lostDispute);
+  await agent.rounds(proposer, 3);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), []);
+  assert.equal(agent.events("insufficient_funds").length, 3);
   agent.balances.set(ASSET, 20n * USDC);
   await agent.rounds(proposer, 1);
   assert.deepEqual(agent.writes, ["approve", "deposit", "approve", "appeal"]);
 });
 
+test("a proposer that cannot pay an appeal bond still proposes what it can pay, and appeals once it is funded", async () => {
+  // 1.5 shares: the appeal costs 2, the bond of the other market's proposal 1. The asset would not buy the missing
+  // half share, so nothing of it is deposited.
+  const due = { market: { marketId: "2", closeAt: now - 10, proposalDeadline: now + 1_000, maxPairs: "20" }, spec: { ok: true, spec: {} } };
+  const agent = await agentOn(["proposer"], {
+    ...lostDispute,
+    shares: (15n * SHARE) / 10n,
+    assets: 400_000n,
+    markets: { ...lostDispute.markets, OPEN: [due] },
+  });
+  await agent.rounds(proposer, 3);
+  assert.deepEqual(agent.writes, ["approve", "propose"]);
+  assert.deepEqual(agent.errors(), []);
+  assert.equal(agent.events("proposed").length, 1);
+  assert.equal(agent.events("insufficient_funds").length, 3);
+  assert.equal(agent.of(ASSET), 400_000n);
+  agent.balances.set(ASSET, 20n * USDC);
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes.slice(2), ["approve", "deposit", "approve", "appeal"]);
+  assert.deepEqual(agent.errors(), []);
+});
+
+test("an appeal bond that cannot be paid does not skip the appeal of another market that can", async () => {
+  // The first dispute's appeal costs 8 shares and the second's 2, which is what the agent holds.
+  const disputed = (marketId: string) => ({ market: { marketId, hardDeadline: now + 100_000 }, spec: { ok: true, spec: {} } });
+  const agent = await agentOn(["proposer"], {
+    ...lostDispute,
+    shares: 2n * SHARE,
+    markets: { DISPUTED: [disputed("1"), disputed("2")] },
+    disputes: [
+      { disputeId: "1", marketId: "1", kind: "RESULT", settled: false },
+      { disputeId: "2", marketId: "2", kind: "RESULT", settled: false },
+    ],
+    lastBonds: { "1": 4n * SHARE },
+  });
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes, ["approve", "appeal"]);
+  assert.deepEqual(agent.errors(), []);
+  assert.deepEqual(agent.events("appealed").map((l) => l.disputeId), ["2"]);
+});
+
+test("a proposer's appeal that fails for another reason than funds is still a tick error", async () => {
+  const agent = await agentOn(["proposer"], { ...lostDispute, noPrice: true });
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), ["PRICE_READ_FAILED"]);
+});
+
 test("on p2-alpha-1 the trader and the maker send what they sent before: no claim ahead of a join or a deposit", async () => {
-  const funded = 1_000n * USDC;
-  const taker = await agentOn(["trader"], { house: true, shares: funded, markets: openForTrade });
-  await taker.rounds(trader, 1);
-  assert.deepEqual(taker.writes, ["approve", "joinRole"]);
-  const quoter = await agentOn(["maker"], { house: true, shares: funded, held: [ROLE.MAKER] });
-  await quoter.rounds(maker, 1);
-  assert.deepEqual(quoter.writes, ["approve", "depositMaker"]);
-  assert.equal(quoter.chain.callsOf("readContract:hasRole"), 0);
+  // With 1,000 bUSD, and with none: short of the stake and of the working balance, an agent would claim from the
+  // faucet if a check of either ran here. It sends what it did, and the chain refuses what it cannot pay.
+  for (const [shares, joins] of [
+    [1_000n * USDC, ["approve", "joinRole"]],
+    [0n, ["approve"]],
+  ] as const) {
+    const taker = await agentOn(["trader"], { house: true, shares, markets: openForTrade });
+    await taker.rounds(trader, 1);
+    assert.deepEqual(taker.writes, joins);
+    const quoter = await agentOn(["maker"], { house: true, shares, held: [ROLE.MAKER] });
+    await quoter.rounds(maker, 1);
+    assert.deepEqual(quoter.writes, ["approve", "depositMaker"]);
+    assert.equal(quoter.chain.callsOf("readContract:hasRole"), 0);
+  }
 });

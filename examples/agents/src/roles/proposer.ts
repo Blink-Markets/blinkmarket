@@ -22,7 +22,7 @@ import {
   uploadEvidence,
   viewOf,
 } from "../lib/resolution.ts";
-import { ensureRoleShares, ensureVaultShares } from "../lib/session.ts";
+import { InsufficientFunds, ensureRoleShares, ensureVaultShares } from "../lib/session.ts";
 
 /** Market ids this proposer has proposed on, and dispute ids it has appealed (`state.acted`). */
 const PROPOSED = "proposer.proposed";
@@ -131,8 +131,14 @@ async function appealLost(ctx: AgentContext, now: number) {
       // An appeal starts a round that must end, with appealSeconds left to settle it, before the market's hard deadline.
       if (now + params.commitSeconds + params.revealSeconds + params.appealSeconds >= market.hardDeadline) continue;
       if (!view || !(await ctx.model.appeal(view))) continue;
-      // No role check: whoever has posted in this dispute may appeal without the role.
-      await ensureVaultShares(ctx, d.lastBond * 2n);
+      // No role check: whoever has posted in this dispute may appeal without the role. A bond that cannot be paid
+      // (already logged) leaves the other appeals and the proposals of this tick to go on; it is asked again next tick.
+      try {
+        await ensureVaultShares(ctx, d.lastBond * 2n);
+      } catch (error) {
+        if (!(error instanceof InsufficientFunds)) throw error;
+        continue;
+      }
       await approveBond(ctx, d.lastBond * 2n);
       const fields = { marketId: market.marketId, disputeId: dispute.disputeId };
       // A saved intent prevents another appeal while its transaction may still be pending.

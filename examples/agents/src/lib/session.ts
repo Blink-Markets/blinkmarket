@@ -164,13 +164,14 @@ export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Prom
 }
 
 /**
- * `ensureVaultShares` for a call that only a holder of the role may make. A juror with stake goes on without a
- * role it could not pay for, and that role's tick runs all the same: it sends nothing and throws
- * `<ROLE>_ROLE_NOT_JOINED`.
+ * `ensureVaultShares` for a call that only a holder of the role may make. A role is not held when it was never
+ * joined (a juror with stake goes on without one it could not pay for), when it was slashed below the minimum,
+ * or when it is exiting. Its tick runs all the same: where it would make such a call, this sends nothing and
+ * throws `<ROLE>_ROLE_NOT_HELD`.
  */
 export async function ensureRoleShares(ctx: AgentContext, role: RoleName, needed: bigint): Promise<void> {
   if (hasHouseContracts(ctx.deployment)) return;
-  if (!(await roleHeld(ctx, ROLE_ID[role]!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_JOINED`);
+  if (!(await roleHeld(ctx, ROLE_ID[role]!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_HELD`);
   await ensureShares(ctx, needed);
 }
 

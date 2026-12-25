@@ -305,7 +305,7 @@ test("a staked juror restarted without the funds for its maker role sends no dep
     await joinOnChain(ctx);
     // With the funds for the working balance too: depositMaker still reverts without the role.
     await mint(20n * 10n ** 6n);
-    assert.deepEqual(await makerTicks(anvil, ctx), { sent: 0, thrown: Array(3).fill("MAKER_ROLE_NOT_JOINED"), deposited: [] });
+    assert.deepEqual(await makerTicks(anvil, ctx), { sent: 0, thrown: Array(3).fill("MAKER_ROLE_NOT_HELD"), deposited: [] });
   } finally {
     await anvil.stop();
   }
