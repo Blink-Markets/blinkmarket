@@ -18,7 +18,6 @@ const HALF_CURVE_ORDER =
 // What OpenZeppelin ECDSA accepts, on chain for an EOA and inside the mock wallet: 65 bytes, low s
 // and v of 27 or 28. recoverAddress also takes high s, v of 0 or 1 and a last half byte.
 const isCanonical = (signature: Hex) =>
-  signature.length === 132 &&
   BigInt(`0x${signature.slice(66, 130)}`) <= HALF_CURVE_ORDER &&
   ["1b", "1c"].includes(signature.slice(130).toLowerCase());
 
