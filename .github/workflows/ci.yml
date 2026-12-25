@@ -168,8 +168,9 @@ jobs:
     if: needs.changes.outputs.check-mode != 'selected'
     runs-on: ubuntu-latest
     # `pnpm test` in parts, each on a runner of its own. The parts are node's --test-shard: every
-    # n-th file of the sorted list, so a new test file is in one part without an edit here. Three
-    # parts were no shorter when measured: by index, most of the long files fell into one of them.
+    # n-th file of the sorted list, so a new test file is in one part without an edit here. The
+    # parts are not balanced by time: a part count does not shorten the run by its share, since the
+    # long files can fall into one part, and a new file moves every later one to another part.
     # tests/ci-workflow.test.ts holds the parts to the whole suite. The slowest part is expected to
     # take up to about 12 minutes.
     timeout-minutes: 25
@@ -177,7 +178,7 @@ jobs:
       # A failed part does not cancel the others, so one run shows every failure.
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
