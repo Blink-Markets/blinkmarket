@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadRegistration, type VerdictRow } from "../scripts/q13/report.ts";
@@ -22,7 +22,16 @@ const registration = loadRegistration();
 const committedHash = readFileSync("scripts/q13/criteria.sha256", "utf8").trim();
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
-const scratch = (): string => mkdtempSync(join(tmpdir(), "q13-run-all-"));
+const scratchDirs: string[] = [];
+const scratch = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "q13-run-all-"));
+  scratchDirs.push(dir);
+  return dir;
+};
+// Only after the whole file: several tests read the shared quick run's directory.
+after(() => {
+  for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
+});
 const quickOptions = (out: string, over: Partial<Parameters<typeof runAll>[0]> = {}): Parameters<typeof runAll>[0] => ({ out, mode: "quick", seed: 1n, invariants: 0, phases: PHASES, ...over });
 const read = (dir: string, name: string): string => readFileSync(join(dir, name), "utf8");
 const readJson = (dir: string, name: string): Record<string, unknown> => JSON.parse(read(dir, name)) as Record<string, unknown>;
