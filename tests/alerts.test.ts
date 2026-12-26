@@ -314,7 +314,7 @@ test("an alert the sink keeps refusing is given up 24 hours after it was created
   }
 });
 
-test("an old alert still gets its normal attempts, so a worker that was down for days delivers its backlog", async () => {
+test("an old alert that has attempts left is retried until they are spent", async () => {
   const t = await createTestDatabase();
   try {
     const { queue, job } = await agedAlert(t, 3 * DAY_SECONDS, 2);
@@ -324,6 +324,35 @@ test("an old alert still gets its normal attempts, so a worker that was down for
     const second = await queue.lease("aged", ["alert.deliver"], 60_000);
     assert.ok(second);
     assert.equal(await queue.fail(second, failure), "DEAD");
+  } finally {
+    await t.close();
+  }
+});
+
+test("a clock that passes the 24 hours during the failure leaves a consistent row", async () => {
+  const t = await createTestDatabase();
+  try {
+    // Every reading of the clock is a second later than the one before, so for one of these ages the
+    // limit falls between any two readings the statement makes.
+    await t.pool.query("CREATE SEQUENCE reading");
+    for (let left = 1; left <= 8; left++) {
+      await t.pool.query(
+        "CREATE OR REPLACE FUNCTION blink.now() RETURNS timestamptz LANGUAGE sql VOLATILE AS 'SELECT clock_timestamp()'",
+      );
+      await t.pool.query("DELETE FROM operations.jobs");
+      const { queue, job } = await agedAlert(t, DAY_SECONDS - left + 0.5);
+      await t.pool.query("ALTER SEQUENCE reading RESTART");
+      await t.pool.query(
+        "CREATE OR REPLACE FUNCTION blink.now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT clock_timestamp()+nextval('reading')*interval '1 second' $$",
+      );
+      const result = await queue.fail(job, {
+        code: "ALERT_SINK_FAILED",
+        retryable: true,
+      });
+      const row = await alertJob(t);
+      assert.equal(row.state, result === "RETRY" ? "QUEUED" : "DEAD");
+      assert.equal(row.finished, row.state === "DEAD", `${left} s left`);
+    }
   } finally {
     await t.close();
   }
