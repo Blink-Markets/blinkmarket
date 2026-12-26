@@ -186,6 +186,27 @@ export const areas = [
     note: "needs TEST_POSTGRES_ADMIN_URL",
   },
   {
+    // The website against the real local stack: what the test imports, what it builds (the site,
+    // with the published manifests) and what it deploys (the compiled contracts).
+    id: "web-live",
+    name: "The website against the real local stack",
+    paths: [
+      /^apps\/(web|api|worker|indexer)\//,
+      /^packages\/(adapters|application|client|domain|ports|runtime|schemas)\//,
+      /^deployments\/.*\.manifest\.json$/,
+      /^contracts\/src\/.*\.sol$/,
+      /^scripts\/(check-contracts|foundry)\.mjs$/,
+      /^scripts\/local-alpha\.ts$/,
+      /^scripts\/alpha\//,
+      /^tests\/alpha\/web-live\//,
+      /^tests\/helpers\//,
+    ],
+    commands: ["pnpm test:browsers:live"],
+    ciJob: "web-live",
+    perPush: true,
+    note: "needs TEST_POSTGRES_ADMIN_URL",
+  },
+  {
     id: "autonomous",
     name: "Reference agents, or the full market lifecycle",
     paths: [

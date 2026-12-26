@@ -25,6 +25,7 @@ const everything = {
   contracts: "true",
   postgres: "true",
   "alpha-local": "true",
+  "web-live": "true",
 };
 
 /** A selected pull request run: the `check` job plus the named areas. */
@@ -60,7 +61,7 @@ const samples: [name: string, paths: string[], expected: Record<string, string>]
   [
     "web only (f3a93a2)",
     ["apps/web/app/team/page.tsx", "apps/web/components/SiteFooter.tsx", "tests/browser/footer.spec.ts"],
-    selected("web"),
+    selected("web", "web-live"),
   ],
   [
     "contracts only (ba4b31e)",
@@ -71,8 +72,8 @@ const samples: [name: string, paths: string[], expected: Record<string, string>]
       "contracts/test/protocol/MockYieldVault.t.sol",
       "docs/NEXT_GENERATION_PROGRESS.md",
     ],
-    // alpha-local deploys what contracts/src compiles.
-    selected("solidity", "contracts", "alpha-local"),
+    // alpha-local and web-live deploy what contracts/src compiles.
+    selected("solidity", "contracts", "alpha-local", "web-live"),
   ],
   [
     "mechanism model only (0b38b62)",
@@ -96,7 +97,7 @@ const samples: [name: string, paths: string[], expected: Record<string, string>]
       "tests/market-freshness.test.ts",
       "tests/postgres/forecast-freshness.test.ts",
     ],
-    selected("services", "contracts", "postgres", "alpha-local"),
+    selected("services", "contracts", "postgres", "alpha-local", "web-live"),
   ],
   [
     "a manifest change (06890f4)",
@@ -226,7 +227,7 @@ test("the paths only the check job needs stay selected", () => {
 });
 
 test("a path on the documentation-only list next to code does not skip the code's jobs", () => {
-  assert.deepEqual(outputsFor(["docs/ROADMAP.md", "apps/web/app/page.tsx"]), selected("web"));
+  assert.deepEqual(outputsFor(["docs/ROADMAP.md", "apps/web/app/page.tsx"]), selected("web", "web-live"));
 });
 
 // The script itself, run the way the `changes` job runs it: node only, against a real repository.
@@ -295,7 +296,7 @@ test("the script reads the three-dot diff and writes every output once", () => {
     const check = () => {
       const run = runScript(dir, pullRequest(head));
       assert.equal(run.status, 0, run.stdout);
-      assert.deepEqual(run.outputs, selected("web"), run.stdout);
+      assert.deepEqual(run.outputs, selected("web", "web-live"), run.stdout);
       assert.equal(run.lines.length, outputNames.length);
       assert.match(run.stdout, /apps\/web\/app\/\u4e2d\.tsx/, "the log lists the changed paths");
     };
@@ -316,7 +317,7 @@ test("a stacked pull request gets the jobs its whole stack needs, not those of i
     const head = commit(dir, git, ["apps/web/app/page.tsx"]);
     // The event of a stacked pull request names the parent as its base; the plan does not read it.
     const run = runScript(dir, { ...pullRequest(head), BASE_SHA: parent });
-    assert.deepEqual(run.outputs, selected("web", "services", "solidity", "contracts", "alpha-local"), run.stdout);
+    assert.deepEqual(run.outputs, selected("web", "services", "solidity", "contracts", "alpha-local", "web-live"), run.stdout);
   });
 });
 
@@ -329,7 +330,7 @@ test("the script counts both sides of a rename", () => {
     git("mv", "contracts/src/A.sol", "docs/ROADMAP.md");
     git("commit", "-q", "-m", "move");
     const run = runScript(dir, pullRequest(git("rev-parse", "HEAD")));
-    assert.deepEqual(run.outputs, selected("solidity", "contracts", "alpha-local"), run.stdout);
+    assert.deepEqual(run.outputs, selected("solidity", "contracts", "alpha-local", "web-live"), run.stdout);
   });
 });
 
