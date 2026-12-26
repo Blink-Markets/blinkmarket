@@ -1,9 +1,9 @@
 import { defineConfig } from "@playwright/test";
 
 // The website against the real local stack, with no stubbed response (`pnpm test:browsers:live`).
-// Apart from tests/browser/playwright.config.ts: it starts no server of its own, since the site is
-// built for the API address of the stack that the test starts, and its files end in `.live.ts`, which
-// that suite does not match. Chromium only: the other engines are covered by the stubbed suite.
+// Apart from tests/browser and its config: it starts no server of its own, since the site is built
+// for the API address of the stack that the test starts, and it needs PostgreSQL, as the other files of
+// tests/alpha do. Chromium only: the other engines are covered by the stubbed suite.
 export default defineConfig({
   testDir: ".",
   testMatch: "*.live.ts",

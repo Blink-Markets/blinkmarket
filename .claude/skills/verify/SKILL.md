@@ -41,7 +41,7 @@ pnpm exec playwright screenshot --viewport-size=1440,900 --wait-for-timeout=3000
   `pnpm exec playwright test -c tests/browser/playwright.config.ts market-detail.spec.ts --project=chromium-desktop -g "<test title>"`
 - For the site against the real API, indexer and worker: `pnpm test:browsers:live` (about a minute
   and a half; needs `TEST_POSTGRES_ADMIN_URL`; Chromium). It creates one market and follows the list
-  to its page (`tests/browser/live-stack`).
+  to its page (`tests/alpha/web-live`).
 - Then the suites: `pnpm test:browsers` (builds first; all three engines), and
   `pnpm build:pages && node scripts/check-pages-export.mjs` for the static export.
 - A change to how a page is produced also changes its siblings: the raw markdown under
