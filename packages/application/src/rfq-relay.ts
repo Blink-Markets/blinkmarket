@@ -1,4 +1,4 @@
-import { hashTypedData, isErc6492Signature, type Hex } from "viem";
+import { hashTypedData, isAddress, isErc6492Signature, type Hex } from "viem";
 import {
   MAX_OPEN_RFQS,
   MAX_QUOTE_LIFETIME_SECONDS,
@@ -189,6 +189,21 @@ export function createRfqService(deps: {
     if (expiresAt > BigInt(market.closeAt)) throw terms("AFTER_CLOSE");
   }
 
+  /**
+   * The typed data cannot be hashed with an address in upper case or with a wrong EIP-55 checksum.
+   * A quote is stored and returned as sent, and the taker hashes it too, so it is refused rather
+   * than rewritten.
+   */
+  function requireHashable(quote: SignedQuote["quote"]) {
+    const issues = (["maker", "taker"] as const)
+      .filter((field) => !isAddress(quote[field]))
+      .map((field) => ({
+        path: `body.quote.${field}`,
+        message: "address must be in lower case or carry a correct EIP-55 checksum",
+      }));
+    if (issues.length) throw refuse(400, "INVALID_REQUEST", { issues });
+  }
+
   async function checkSignature(quote: SignedQuote["quote"], signature: string) {
     // BlinkMarkets takes ECDSA or ERC-1271, never an ERC-6492 wrapper, so the relay must not either.
     if (isErc6492Signature(signature as Hex))
@@ -242,6 +257,7 @@ export function createRfqService(deps: {
     const body = SignedQuote.safeParse(req.body);
     if (!body.success) throw invalidRequest({ body });
     const { quote, signature } = body.data;
+    requireHashable(quote);
     const rfq = await deps.store.get(req.params.id!);
     if (!rfq) throw new IdentityError(404, "NOT_FOUND");
     const digest = hashTypedData(typedData(quote));

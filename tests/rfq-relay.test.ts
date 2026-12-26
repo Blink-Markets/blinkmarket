@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getAddress, hashTypedData, type Hex } from "viem";
+import { getAddress, hashTypedData, serializeErc6492Signature, type Hex } from "viem";
 import { buildApi } from "../apps/api/src/server.js";
 import { identityCrypto } from "../packages/adapters/src/identity-crypto.js";
 import { postgresIdentityStore } from "../packages/adapters/src/identity-store.js";
@@ -468,6 +468,22 @@ test("contract wallet maker quote accepted", async () => {
       signature: wrapped,
     });
     assert.deepEqual([res6492.statusCode, res6492.json().code], [400, "INVALID_QUOTE_SIGNATURE"]);
+    // A real wrapper around the owner's good signature: the verifier takes it, so only the relay's
+    // own rule keeps it out.
+    const real = f.quoteFields(WALLET_MAKER, { nonce: "4" });
+    const resReal = await f.call("POST", `/v1/rfqs/${second.rfqId}/quotes`, f.agents.wallet, {
+      quote: real,
+      signature: serializeErc6492Signature({
+        address: ("0x" + "fa".repeat(20)) as Hex,
+        data: "0x1234",
+        signature: await f.sign(trader, real),
+      }),
+    });
+    assert.deepEqual(
+      [resReal.statusCode, resReal.json().code, resReal.json().details?.reason],
+      [400, "INVALID_QUOTE_SIGNATURE", "ERC6492_UNSUPPORTED"],
+      resReal.body,
+    );
     await nothingStored(f, 2, 1);
   } finally {
     await f.close();
@@ -641,6 +657,49 @@ test("relay refuses when index is stale", async () => {
       (await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote: q, signature })).statusCode,
       201,
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test("a quote with an address that cannot be hashed is a 400 naming the field, never a 500", async () => {
+  const f = await fixture();
+  try {
+    const { rfqId } = await f.openRfq();
+    // quoteFields types its taker as the checksummed test account, so the lower case goes in the patch.
+    const q = f.quoteFields(maker.address.toLowerCase(), { taker: taker.address.toLowerCase() });
+    // The same 20 bytes in every case, so this one signature is over all the spellings below.
+    const signature = await f.sign(maker, q);
+    const upper = (address: string) => "0x" + address.slice(2).toUpperCase();
+    // One letter of the checksummed form in the other case: mixed case, wrong checksum.
+    const badChecksum = (address: string) => {
+      const good = getAddress(address).slice(2);
+      const at = good.search(/[a-fA-F]/);
+      const letter = good[at]!;
+      const flipped = letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase();
+      return "0x" + good.slice(0, at) + flipped + good.slice(at + 1);
+    };
+    for (const field of ["maker", "taker"] as const)
+      for (const [label, spell] of [
+        ["all upper case", upper],
+        ["a bad checksum", badChecksum],
+      ] as const) {
+        const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, {
+          quote: { ...q, [field]: spell(q[field]) },
+          signature,
+        });
+        const what = `${field} in ${label}: ${res.body}`;
+        assert.deepEqual([res.statusCode, res.json().code], [400, "INVALID_REQUEST"], what);
+        assert.deepEqual(
+          res.json().details.issues.map((i: { path: string }) => i.path),
+          [`body.quote.${field}`],
+          what,
+        );
+      }
+    await nothingStored(f);
+    // Lower case is accepted; a correct checksum is what "quotes returned byte-identical" posts.
+    const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote: q, signature });
+    assert.equal(res.statusCode, 201, res.body);
   } finally {
     await f.close();
   }

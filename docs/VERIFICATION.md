@@ -36,7 +36,9 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
   a README or [Operations](OPERATIONS.md), still runs `check`.
 - The other jobs, and the web and service builds, run when the change touches their paths. The
   forge suites (the `contracts` job) run only for a Solidity change, the Anvil suites (the `anvil`
-  job) for any change to the contracts or to code that talks to the chain.
+  job) for any change to the contracts or to code that talks to the chain. The `web-live` job runs
+  the website against the real local stack in a browser (`pnpm test:browsers:live`) for a change to
+  the site, to the services and their packages, or to the contracts they deploy.
 - The `check` job runs every step of `pnpm check` with a selection of the unit test files
   (`pnpm check:changed --ci`): the typechecks, `pnpm lint` over all of `tests/` (it is
   type-aware, so a change under `packages/` can break a test that did not change), the contract
@@ -75,9 +77,10 @@ request. A flaky or already red test is not a miss of the plan; treat it as belo
 Running the change matters most. Among tests, prefer the kind that is hard to fool:
 
 - **End to end.** A real user flow through the real system: either the feature works or it does
-  not. Here: the Playwright suites (`tests/browser`), the local alpha (`pnpm alpha:local`), the
-  Anvil suites (`tests/anvil`) and the autonomous drill. Write one for a new flow or a changed
-  page, route or role.
+  not. Here: the Playwright suites (`tests/browser`), the website against the real local stack
+  (`pnpm test:browsers:live`), the local alpha (`pnpm alpha:local`), the Anvil suites
+  (`tests/anvil`) and the autonomous drill. Write one for a new flow or a changed page, route or
+  role.
 - **Property.** A statement that must never fail, tried against generated inputs: a round trip
   (encode then decode), an invariant (the ledger stays solvent), idempotency (a retry changes
   nothing), equivalence (the fast path equals the plain one). Here: the Foundry fuzz and
@@ -177,7 +180,7 @@ They read text, so they cannot see everything:
   taking an entry out of an allowlist, or lowering its count, when the change removes what the
   entry listed; following a rename, of a file or of a test, in an allowlist, a trigger or
   CODEOWNERS; and, when a change moves the `@playwright/test` version, moving the image tag of the
-  `browsers` job in `.github/workflows/ci.yml` to it in the same pull request
+  `browsers` and `web-live` jobs in `.github/workflows/ci.yml` to it in the same pull request
   (`tests/ci-workflow.test.ts` ties the two). CODEOWNERS still asks the owner to approve that pull
   request. Adding an entry, raising a count or widening what a rule lets pass is a change to a
   check.
@@ -362,8 +365,9 @@ Stated so that nobody assumes more than there is:
 - A reliability trigger reads paths and changed lines only. It cannot see a rule that moved to a
   file it does not name.
 - `pnpm review:checks` is run by the author and the reviewer; CI does not run it.
-- The Playwright suites retry once in CI. A test that passes only on the retry is reported as
-  flaky and is handled as one.
+- The browser suites (`tests/browser`) retry once in CI. A test that passes only on the retry is
+  reported as flaky and is handled as one. The website test against the real local stack
+  (`pnpm test:browsers:live`) does not retry.
 - The autonomous drill and the image smoke test do not run per pull request.
 - A pull request runs a selection. A path built at run time that neither the test selection nor the
   table can see is caught only by the push run on `main`.

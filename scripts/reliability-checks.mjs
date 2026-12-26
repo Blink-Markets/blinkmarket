@@ -199,7 +199,7 @@ export const checks = [
       /^tests\/helpers\/ci-workflow\.ts$/,
       /^tests\/(eslint|pr-description|toolchain|workflow-lint)\.test\.ts$/,
       /^eslint\.config\.mjs$/,
-      /^tests\/browser\/playwright\.config\.ts$/,
+      /^tests\/(browser|alpha\/web-live)\/playwright\.config\.ts$/,
       /^(REVIEW|AGENTS|CLAUDE|CONTRIBUTING)\.md$/,
       /^docs\/(VERIFICATION|AGENT_PROCESS)\.md$/,
       /^\.coderabbit\.yaml$/,

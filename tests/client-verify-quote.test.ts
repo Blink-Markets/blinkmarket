@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hashTypedData, verifyTypedData, type Hex } from "viem";
+import { hashTypedData, verifyTypedData, zeroAddress, type Hex } from "viem";
 import {
   DEFAULT_MIN_VALIDITY_SECONDS,
   QuoteVerificationError,
@@ -219,6 +219,19 @@ test("accepts only the signatures BlinkMarkets accepts", async () => {
   await refused("SIGNATURE_INVALID", baseQuote, signature.slice(0, 130) as Hex);
   // An ERC-6492 wrapper is not accepted by the contract, so it is not accepted here.
   await refused("SIGNATURE_INVALID", baseQuote, (signature + "6492".repeat(16)) as Hex);
+});
+
+test("the zero address as maker is refused: nothing signs for it", async () => {
+  const quote = { ...baseQuote, maker: zeroAddress };
+  // r = 0 recovers nothing. ecrecover answers zero for that, so a node says "valid" for the zero
+  // address (shown on a real one in tests/anvil/client-verify-quote.test.ts).
+  const unrecoverable = ("0x" + "00".repeat(32) + "00".repeat(31) + "011b") as Hex;
+  const node = {
+    getCode: async () => undefined,
+    verifyTypedData: async () => true,
+  } as unknown as QuoteVerificationContext["publicClient"];
+  for (const signature of [unrecoverable, await sign(quote)])
+    await refused("SIGNATURE_INVALID", quote, signature, ctx({ publicClient: node }));
 });
 
 test("a contract-wallet maker verifies through the chain, not by recovery", async () => {
