@@ -285,6 +285,7 @@ function platformEnvs(input: {
   specDirectory: string;
   schedule: typeof ALPHA_FORECAST_SCHEDULE;
   publicReadLimit?: { capacity: number; refillPerSecond: number };
+  corsOrigins?: readonly string[];
   databaseUrl: (login: "api" | "indexer" | "worker") => string;
 }): Record<PlatformName, Record<string, string>> {
   const common = { PATH: process.env.PATH ?? "", BASE_SEPOLIA_RPC_URL: input.rpcUrl };
@@ -302,6 +303,7 @@ function platformEnvs(input: {
       ...(input.publicReadLimit
         ? { API_PUBLIC_READ_LIMIT: `${input.publicReadLimit.capacity},${input.publicReadLimit.refillPerSecond}` }
         : {}),
+      ...(input.corsOrigins ? { API_CORS_ORIGINS: input.corsOrigins.join(",") } : {}),
     },
     indexer: {
       ...common,
@@ -330,6 +332,8 @@ async function startPostgresPlatform(
     forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
     publicReadLimit?: { capacity: number; refillPerSecond: number };
     accountCount?: number;
+    /** Browser origins the API answers cross-origin reads for; unset leaves the API's own default. */
+    corsOrigins?: readonly string[];
   } = {},
 ) {
   const adminUrl = options.adminUrl ?? process.env.TEST_POSTGRES_ADMIN_URL;
@@ -432,6 +436,7 @@ async function startPostgresPlatform(
       specDirectory,
       schedule,
       ...(options.publicReadLimit === undefined ? {} : { publicReadLimit: options.publicReadLimit }),
+      ...(options.corsOrigins === undefined ? {} : { corsOrigins: options.corsOrigins }),
       databaseUrl,
     });
     const entries: Record<PlatformName, string> = {
@@ -713,6 +718,7 @@ export function startAlphaPlatform(options: {
   forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
   publicReadLimit?: { capacity: number; refillPerSecond: number };
   accountCount?: number;
+  corsOrigins?: readonly string[];
 }): Promise<PostgresPlatform>;
 export function startAlphaPlatform(options: {
   backend: "pglite";
@@ -726,7 +732,7 @@ export function startAlphaPlatform(options: {
  */
 export function startAlphaPlatform(
   options:
-    | { backend: "postgres"; adminUrl?: string; forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE; publicReadLimit?: { capacity: number; refillPerSecond: number }; accountCount?: number }
+    | { backend: "postgres"; adminUrl?: string; forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE; publicReadLimit?: { capacity: number; refillPerSecond: number }; accountCount?: number; corsOrigins?: readonly string[] }
     | {
         backend: "pglite";
         forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;

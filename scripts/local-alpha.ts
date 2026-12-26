@@ -84,7 +84,12 @@ export async function waitForIndexedRoles(
 }
 
 export async function startLocalAlpha(
-  options: { adminUrl?: string; forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE; accountCount?: number } = {},
+  options: {
+    adminUrl?: string;
+    forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+    accountCount?: number;
+    corsOrigins?: readonly string[];
+  } = {},
 ) {
   const platform = await startAlphaPlatform({ backend: "postgres", ...options });
   const { anvil, deployment, apiUrl } = platform;
