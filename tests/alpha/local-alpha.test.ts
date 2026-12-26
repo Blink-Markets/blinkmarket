@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -155,13 +157,11 @@ test(
   },
 );
 
-/** The databases and logins of every alpha platform on the server. */
-async function platformObjects(admin: pg.Client) {
-  const { rows } = await admin.query<{ name: string }>(
-    `SELECT datname::text AS name FROM pg_database WHERE datname LIKE 'blink\\_alpha\\_%'
-     UNION ALL SELECT rolname::text FROM pg_roles WHERE rolname ~ '^alpha_(api|indexer|worker|deploy)_'`,
-  );
-  return rows.map((row) => row.name);
+/** What one platform created, as it tells its reaper. */
+interface PlatformNames {
+  database: string;
+  roles: string[];
+  specDirectory: string;
 }
 
 const alive = (pid: number) => {
@@ -173,63 +173,144 @@ const alive = (pid: number) => {
   }
 };
 
-/**
- * Starts the platform in a process of its own, signals that process (or its whole group, as a
- * terminal's Ctrl-C does) at `at`, and requires that nothing of the platform is left.
- */
-async function interrupt(signal: NodeJS.Signals, target: "process" | "group", at: "database" | "ready") {
+/** Which of exactly these names exist. Never a search by prefix: the server can hold other platforms. */
+async function existing(admin: pg.Client, { database, roles }: Pick<PlatformNames, "database" | "roles">) {
+  const { rows } = await admin.query<{ name: string }>(
+    `SELECT datname::text AS name FROM pg_database WHERE datname = $1
+     UNION ALL SELECT rolname::text FROM pg_roles WHERE rolname = ANY($2)`,
+    [database, roles],
+  );
+  return rows.map((row) => row.name).sort();
+}
+
+async function drop(admin: pg.Client, { database, roles }: Pick<PlatformNames, "database" | "roles">) {
+  await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+  for (const role of roles) await admin.query(`DROP ROLE IF EXISTS "${role}"`);
+}
+
+async function create(admin: pg.Client, { database, roles }: Pick<PlatformNames, "database" | "roles">) {
+  await admin.query(`CREATE DATABASE "${database}"`);
+  for (const role of roles) await admin.query(`CREATE ROLE "${role}"`);
+}
+
+/** The platform in a process of its own (tests/helpers/alpha-platform-child.ts). */
+async function withPlatformProcess(
+  run: (platform: {
+    admin: pg.Client;
+    child: ChildProcessByStdio<Writable, Readable, Readable>;
+    /** The first line the child prints that `pick` answers for. */
+    printed<T>(what: string, pick: (line: any) => T | undefined): Promise<T>;
+    names(): Promise<PlatformNames>;
+    /** Once the child and its reaper, which shares its stderr, are both gone. */
+    gone: Promise<unknown[]>;
+    /** What exists of this platform, the given processes included. */
+    left(pids?: readonly number[]): Promise<string[]>;
+  }) => Promise<void>,
+) {
   const admin = new pg.Client({ connectionString: adminUrl });
   await admin.connect();
   const temporary = await mkdtemp(join(tmpdir(), "blink-interrupt-"));
-  const before = new Set(await platformObjects(admin));
-  const created = async () => (await platformObjects(admin)).filter((name) => !before.has(name));
   const child = spawn(
     process.execPath,
     ["--import", "tsx", fileURLToPath(new URL("../helpers/alpha-platform-child.ts", import.meta.url))],
-    { env: { ...process.env, TMPDIR: temporary }, detached: true, stdio: ["ignore", "pipe", "inherit"] },
+    { env: { ...process.env, TMPDIR: temporary }, detached: true, stdio: ["pipe", "pipe", "pipe"] },
   );
-  const exited = once(child, "exit");
+  const gone = once(child, "close");
+  child.stderr.pipe(process.stderr, { end: false });
   let output = "";
   child.stdout.on("data", (chunk) => (output += String(chunk)));
-  let pids: number[] = [];
-  const left = async () => [
-    ...(await created()),
-    ...(await readdir(temporary)).filter((entry) => entry.startsWith("blink-alpha-specs-")),
-    ...pids.filter(alive).map((pid) => "process " + pid),
-  ];
-  try {
-    await waitFor(
-      "the " + at,
-      async () => {
-        assert.equal(child.exitCode, null, "the platform process ended by itself");
-        return at === "database" ? (await created()).length > 0 : output.includes("\n");
+  const lines = () => output.split("\n").slice(0, -1).map((line) => JSON.parse(line));
+  const find = <T>(pick: (line: any) => T | undefined) => lines().map(pick).find((found) => found !== undefined);
+  const printed = <T>(what: string, pick: (line: any) => T | undefined) =>
+    waitFor(
+      what,
+      () => {
+        const found = find(pick);
+        if (found === undefined) assert.equal(child.exitCode, null, "the platform process ended by itself");
+        return found;
       },
       120_000,
       20,
     );
-    if (at === "ready") pids = (JSON.parse(output.split("\n")[0]!) as { pids: number[] }).pids;
-    process.kill(target === "group" ? -child.pid! : child.pid!, signal);
-    assert.deepEqual(await exited, [null, signal], "the process ends by the signal it was sent");
-    // Until nothing is left or the time is up, then whatever is still there is named.
-    const deadline = Date.now() + 30_000;
-    let remaining = await left();
-    while (remaining.length && Date.now() < deadline) {
-      await delay(100);
-      remaining = await left();
-    }
-    assert.deepEqual(remaining, [], "left behind by " + signal + " to the " + target + " at the " + at);
+  const names = () => printed("the names of the platform", (line) => (line?.database ? (line as PlatformNames) : undefined));
+  const pids = () => lines().flatMap((line) => (line?.started ? [line.started as number] : []));
+  try {
+    await run({
+      admin,
+      child,
+      printed,
+      names,
+      gone,
+      async left(services = pids()) {
+        const platform = await names();
+        return [
+          ...(await existing(admin, platform)),
+          ...(await readdir(temporary)).filter((entry) => join(temporary, entry) === platform.specDirectory),
+          ...services.filter(alive).map((pid) => "process " + pid),
+        ];
+      },
+    });
   } finally {
-    // What a failed run leaves is removed here, so that it cannot reach another test.
+    // What a failed run leaves of this platform, and only of this one, is removed here.
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    for (const pid of pids.filter(alive)) process.kill(pid, "SIGKILL");
-    const names = await created();
-    for (const name of names.filter((n) => n.startsWith("blink_")))
-      await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-    for (const name of names.filter((n) => n.startsWith("alpha_"))) await admin.query(`DROP ROLE IF EXISTS "${name}"`);
+    await gone;
+    for (const pid of pids().filter(alive)) process.kill(pid, "SIGKILL");
+    const platform = find((line) => (line?.database ? (line as PlatformNames) : undefined));
+    if (platform) await drop(admin, platform);
     await rm(temporary, { recursive: true, force: true });
     await admin.end();
   }
 }
+
+/**
+ * Runs `run` while the server holds a database and logins named as another platform's would be, and
+ * requires that they are still there afterwards, whether or not `run` passed.
+ */
+async function besideAnotherPlatform(run: () => Promise<void>) {
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  const suffix = randomBytes(8).toString("hex");
+  const other = {
+    database: "blink_alpha_" + suffix,
+    roles: ["api", "indexer", "worker", "deploy"].map((role) => `alpha_${role}_${suffix}`),
+  };
+  try {
+    await create(admin, other);
+    try {
+      await run();
+    } finally {
+      assert.deepEqual(await existing(admin, other), [...other.roles, other.database].sort(), "another platform's objects");
+    }
+  } finally {
+    await drop(admin, other);
+    await admin.end();
+  }
+}
+
+/**
+ * Signals the platform's process (or its whole group, as a terminal's Ctrl-C does) at `at`, and
+ * requires that nothing of the platform is left.
+ */
+const interrupt = (signal: NodeJS.Signals, target: "process" | "group", at: "database" | "ready") =>
+  besideAnotherPlatform(() =>
+    withPlatformProcess(async ({ admin, child, printed, names, gone, left }) => {
+      const platform = await names();
+      if (at === "ready") await printed("the platform to be ready", (line) => line?.ready);
+      else
+        await waitFor("the database", async () => (await existing(admin, platform)).includes(platform.database), 120_000, 20);
+      process.kill(target === "group" ? -child.pid! : child.pid!, signal);
+      await gone;
+      assert.equal(child.signalCode, signal, "the process ends by the signal it was sent");
+      // A killed service can outlive the reaper for a moment: until nothing is left or the time is up.
+      const deadline = Date.now() + 10_000;
+      let remaining = await left();
+      while (remaining.length && Date.now() < deadline) {
+        await delay(100);
+        remaining = await left();
+      }
+      assert.deepEqual(remaining, [], "left behind by " + signal + " to the " + target + " at the " + at);
+    }),
+  );
 
 // The cases an interrupted command meets: Ctrl-C while the database is being set up, a stop of the one
 // process once the platform is up, and a kill that no code in the process survives (what a test
@@ -243,6 +324,36 @@ for (const [signal, target, at] of [
     assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
     await interrupt(signal, target, at);
   });
+
+test("a service that ended is withdrawn from the processes the reaper kills", { timeout: 180_000 }, async () => {
+  assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
+  await withPlatformProcess(async ({ printed }) => {
+    const [api] = await printed("the platform to be ready", (line) => line?.ready as number[] | undefined);
+    process.kill(api!, "SIGKILL");
+    await printed("the reaper to be told that process " + api + " ended", (line) => (line?.exited === api ? true : undefined));
+  });
+});
+
+test("a platform that was stopped leaves its reaper nothing to remove", { timeout: 180_000 }, async () => {
+  assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
+  await withPlatformProcess(async ({ admin, child, printed, names, gone, left }) => {
+    const platform = await names();
+    await printed("the platform to be ready", (line) => line?.ready);
+    child.stdin.write("stop\n");
+    await printed("the platform to stop", (line) => line?.stopped);
+    assert.deepEqual(await left(), [], "left behind by stop()");
+    // The same names again, now someone else's: a reaper that is still waiting would remove them.
+    await create(admin, platform);
+    await mkdir(platform.specDirectory);
+    child.kill("SIGKILL");
+    await gone;
+    assert.deepEqual(
+      (await left([])).sort(),
+      [...platform.roles, platform.database, basename(platform.specDirectory)].sort(),
+      "removed after stop()",
+    );
+  });
+});
 
 async function scenario(alpha: LocalAlpha) {
   const { anvil, deployment: d, markets, accounts, write, read } = alpha;
