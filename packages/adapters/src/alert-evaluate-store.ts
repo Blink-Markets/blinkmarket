@@ -359,6 +359,8 @@ export function postgresAlertEvaluateStore(
     },
     // Jobs that went DEAD in the last 24 hours (finished_at: set by the queue when it dead-letters
     // a job). A job left DEAD forever must not hold the episode open, so the window decides.
+    // A jobs_dead alert that was itself given up is not counted: while the destination is down,
+    // each one would announce the last.
     async jobsDead(db: Pool): Promise<FamilyResult> {
       const dead = await db.query<{
         type: string;
@@ -366,6 +368,7 @@ export function postgresAlertEvaluateStore(
       }>(
         `SELECT type,sum(count(*)) OVER ()::text AS total FROM operations.jobs
          WHERE state='DEAD' AND finished_at>=blink.now()-interval '24 hours'
+           AND NOT (type='alert.deliver' AND payload->>'type' IS NOT DISTINCT FROM 'alert.jobs_dead')
          GROUP BY type ORDER BY type COLLATE "C" LIMIT ${MAX_JOB_TYPES}`,
       );
       if (!dead.rows.length) return { observations: [] };
