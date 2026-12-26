@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BaseError, ContractFunctionRevertedError, verifyTypedData, type Hex } from "viem";
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  parseErc8010Signature,
+  verifyTypedData,
+  type Hex,
+} from "viem";
 import { BlinkApiError, agentAbi } from "../packages/client/src/index.ts";
 import { quoteTypes } from "../packages/schemas/src/index.ts";
 import { testAccounts } from "./helpers/protocol-fixture.ts";
@@ -251,5 +257,36 @@ test("a quote whose maker cannot be hashed is skipped, and the trader takes the 
   const ignored = bob.lines.filter((l) => l.event === "quote_ignored");
   assert.ok(ignored.length > 0);
   for (const line of ignored) assert.deepEqual([line.maker, line.code], [maker, "INVALID_ADDRESS"]);
+  assert.equal(bob.lines.filter((l) => l.event === "filled").length, 1);
+});
+
+test("a wallet maker's quote with the ERC-8010 suffix is skipped, and the trader takes the next one", async () => {
+  const { chain, bob } = twoTraders();
+  const maker = "0x" + "c0de".repeat(10);
+  const signature = "0x" + "8010".repeat(16);
+  const publicClient = bob.ctx.publicClient as unknown as {
+    getCode: (args: { address: string }) => Promise<Hex | undefined>;
+    verifyTypedData: (args: { address: string; signature: Hex }) => Promise<boolean>;
+  };
+  publicClient.getCode = async ({ address }) => (address === maker ? "0x60016000" : undefined);
+  const recover = publicClient.verifyTypedData;
+  // For a maker with code, viem unwraps a signature with that suffix before it asks the wallet.
+  publicClient.verifyTypedData = async (args) => {
+    if (args.address === maker) parseErc8010Signature(args.signature);
+    return recover(args);
+  };
+  const client = bob.ctx.client as unknown as {
+    listQuotes: (rfqId: string) => Promise<{ items: { quote: Record<string, string>; signature: string }[] }>;
+  };
+  const list = client.listQuotes.bind(client);
+  client.listQuotes = async (rfqId) => {
+    const { items } = await list(rfqId);
+    return { items: [{ quote: { ...items[0]!.quote, maker }, signature }, ...items] };
+  };
+  await createTrader({ pollMs: 1, waitMs: { quotes: 200 } })(bob.ctx);
+  assert.equal(chain.minted, 10n);
+  const ignored = bob.lines.filter((l) => l.event === "quote_ignored");
+  assert.ok(ignored.length > 0);
+  for (const line of ignored) assert.deepEqual([line.maker, line.code], [maker, "SIGNATURE_INVALID"]);
   assert.equal(bob.lines.filter((l) => l.event === "filled").length, 1);
 });

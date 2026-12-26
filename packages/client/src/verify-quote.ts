@@ -1,8 +1,14 @@
 import {
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
   hashTypedData,
   isAddress,
   isErc6492Signature,
+  isErc8010Signature,
   isHex,
+  parseAbi,
+  recoverAddress,
   size,
   slice,
   hexToBigInt,
@@ -51,10 +57,13 @@ const MAX_LIFETIME_SECONDS = 60n;
 const HALF_CURVE_ORDER =
   0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 const lower = (value: string) => value.toLowerCase();
+const walletAbi = parseAbi([
+  "function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)",
+]);
 
 export type QuoteVerificationContext = {
   /** The node the taker trusts (chain 84532). Reads the maker's code and checks the signature. */
-  publicClient: Pick<PublicClient, "getCode" | "verifyTypedData">;
+  publicClient: Pick<PublicClient, "getCode" | "readContract" | "verifyTypedData">;
   /** The generation the taker trusts: from `getDeployment()`, never from the quote itself. */
   deployment: Pick<ProtocolDeployment, "chainId" | "generation">;
   /**
@@ -139,6 +148,40 @@ function isCanonicalEcdsa(signature: Hex): boolean {
 }
 
 /**
+ * True unless viem's yes for a maker with code may not be the code's own: when the code refuses,
+ * viem still takes a signature that recovers to the maker, which the key of an EIP-7702 delegated
+ * account can make. fillQuote asks the code only, so for such a signature it is asked here too.
+ */
+async function walletAccepts(
+  publicClient: QuoteVerificationContext["publicClient"],
+  maker: Hex,
+  digest: Hex,
+  signature: Hex,
+): Promise<boolean> {
+  const signer = await recoverAddress({ hash: digest, signature }).catch(() => undefined);
+  if (signer === undefined || lower(signer) !== lower(maker)) return true;
+  try {
+    const answer = await publicClient.readContract({
+      address: maker,
+      abi: walletAbi,
+      functionName: "isValidSignature",
+      args: [digest, signature],
+    });
+    return answer === "0x1626ba7e";
+  } catch (error) {
+    // A revert or an empty answer is the code's no; anything else is the node's failure.
+    if (
+      error instanceof BaseError &&
+      error.walk(
+        (e) => e instanceof ContractFunctionRevertedError || e instanceof ContractFunctionZeroDataError,
+      )
+    )
+      return false;
+    throw error;
+  }
+}
+
+/**
  * The EIP-712 typed data of a quote: what a maker signs and what BlinkMarkets hashes. The domain
  * is the deployment's BlinkMarkets on chain 84532; the one builder for both sides of a fill.
  */
@@ -220,18 +263,17 @@ export async function verifySignedQuote(
     return fail("INVALID_ADDRESS");
 
   const typed = quoteTypedData(quote, deployment);
-  // BlinkMarkets takes ECDSA (no code) or ERC-1271 (code), never an ERC-6492 wrapper; viem's
-  // validator would accept one, so the same rule is applied here, not a looser one.
-  if (isErc6492Signature(signature)) return fail("SIGNATURE_INVALID");
+  // BlinkMarkets takes ECDSA (no code) or ERC-1271 (code) over the signature bytes as they are.
+  // viem's validator unwraps an ERC-6492 or ERC-8010 wrapper before it asks, so neither is taken.
+  if (isErc6492Signature(signature) || isErc8010Signature(signature))
+    return fail("SIGNATURE_INVALID");
   const code = await ctx.publicClient.getCode({
     address: quote.maker as Hex,
   });
   // ecrecover answers zero for what it cannot recover, which viem's validator would take as a
   // signature by the zero address.
-  if (
-    (!code || code === "0x") &&
-    (quote.maker === zeroAddress || !isCanonicalEcdsa(signature))
-  )
+  const hasCode = !!code && code !== "0x";
+  if (!hasCode && (quote.maker === zeroAddress || !isCanonicalEcdsa(signature)))
     return fail("SIGNATURE_INVALID");
   const valid = await ctx.publicClient.verifyTypedData({
     address: quote.maker as Hex,
@@ -239,11 +281,14 @@ export async function verifySignedQuote(
     signature,
   });
   if (!valid) return fail("SIGNATURE_INVALID");
+  const digest = hashTypedData(typed);
+  if (hasCode && !(await walletAccepts(ctx.publicClient, quote.maker as Hex, digest, signature)))
+    return fail("SIGNATURE_INVALID");
 
   const takerCost = takerCostOf(quote, ctx.unit);
   const fee = feeOf(takerCost, ctx.feeBps, ctx.minTakerFee);
   return {
-    digest: hashTypedData(typed),
+    digest,
     takerCost,
     fee,
     maxCost: takerCost + fee,

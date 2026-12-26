@@ -1,8 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  BaseError,
+  ContractFunctionExecutionError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
   hashTypedData,
+  parseAbi,
   serializeErc6492Signature,
+  serializeErc8010Signature,
   verifyTypedData,
   zeroAddress,
   type Hex,
@@ -305,6 +311,112 @@ for (const field of ["maker", "taker"] as const)
     const checksummed = { ...baseQuote, [field]: address };
     assert.ok(await verifySignedQuote(checksummed, await sign(checksummed), ctx()));
   });
+
+const WALLET = ("0x" + "c0de".repeat(10)) as Hex;
+const MAGIC_8010 = "8010".repeat(16);
+/** A node that says yes to every signature of a maker with code. */
+const yesNode = {
+  getCode: async () => "0x60016000" as Hex,
+  verifyTypedData: async () => true,
+} as unknown as QuoteVerificationContext["publicClient"];
+const erc8010Wrap = async (signature: Hex) => {
+  const { r, s, yParity } = await testAccounts.admin.signAuthorization!({
+    contractAddress: testAccounts.admin.address,
+    chainId: 84532,
+    nonce: 0,
+  });
+  return serializeErc8010Signature({
+    authorization: { address: testAccounts.admin.address, chainId: 84532, nonce: 0, r, s, yParity: yParity! },
+    signature,
+  });
+};
+
+test("an ERC-8010 suffix is refused, as the contract is given the raw bytes", async () => {
+  const quote = { ...baseQuote, maker: WALLET };
+  const inner = await sign(quote, testAccounts.trader);
+  // The bare suffix, a full wrapper and a good signature followed by the suffix.
+  for (const signature of [`0x${MAGIC_8010}`, await erc8010Wrap(inner), inner + MAGIC_8010] as Hex[])
+    await refused("SIGNATURE_INVALID", quote, signature, ctx({ publicClient: yesNode }));
+  await refused("SIGNATURE_INVALID", baseQuote, `0x${MAGIC_8010}`);
+  await refused("SIGNATURE_INVALID", baseQuote, await erc8010Wrap(await sign(baseQuote)));
+  // The same bytes anywhere but at the end mean nothing.
+  const inside = ("0x" + MAGIC_8010 + inner.slice(2)) as Hex;
+  assert.ok(await verifySignedQuote(quote, inside, ctx({ publicClient: yesNode })));
+});
+
+test("a node failure is not a verdict on the signature: it propagates", async () => {
+  const signature = await sign(baseQuote);
+  // What viem's readContract throws when the node is unreachable.
+  const down = new ContractFunctionExecutionError(new BaseError("HTTP request failed."), {
+    abi: parseAbi(["function isValidSignature(bytes32, bytes) view returns (bytes4)"]),
+    functionName: "isValidSignature",
+    args: [SPEC_HASH, signature],
+  });
+  const fails = async () => {
+    throw down;
+  };
+  for (const publicClient of [
+    { getCode: fails, verifyTypedData: async () => true },
+    { getCode: async () => undefined, verifyTypedData: fails },
+    { getCode: async () => "0x60016000", verifyTypedData: async () => true, readContract: fails },
+  ] as unknown as QuoteVerificationContext["publicClient"][])
+    await assert.rejects(
+      verifySignedQuote(baseQuote, signature, ctx({ publicClient })),
+      (error: unknown) => error === down,
+    );
+});
+
+// viem falls back to ECDSA recovery when a wallet refuses, so for a maker with code (an EIP-7702
+// delegation) the account key's own signature passes its check. fillQuote asks the wallet only.
+test("a maker with code that signed with its own key is verified only if its code accepts it", async () => {
+  const signature = await sign(baseQuote);
+  const abi = parseAbi(["function isValidSignature(bytes32, bytes) view returns (bytes4)"]);
+  const asked: unknown[] = [];
+  const wallet = (answer: () => Hex) =>
+    ({
+      ...yesNode,
+      readContract: async (call: { address: Hex; args: unknown[] }) => {
+        asked.push([call.address, ...call.args]);
+        return answer();
+      },
+    }) as unknown as QuoteVerificationContext["publicClient"];
+  assert.ok(await verifySignedQuote(baseQuote, signature, ctx({ publicClient: wallet(() => "0x1626ba7e") })));
+  assert.deepEqual(asked, [[baseQuote.maker, hashTypedData(typed(baseQuote)), signature]]);
+  const failure = (cause: ContractFunctionRevertedError | ContractFunctionZeroDataError) => () => {
+    throw new ContractFunctionExecutionError(cause, { abi, functionName: "isValidSignature", args: [SPEC_HASH, signature] });
+  };
+  for (const answer of [
+    () => "0xffffffff" as const,
+    failure(new ContractFunctionRevertedError({ abi, functionName: "isValidSignature" })),
+    failure(new ContractFunctionZeroDataError({ functionName: "isValidSignature" })),
+  ])
+    await refused("SIGNATURE_INVALID", baseQuote, signature, ctx({ publicClient: wallet(answer) }));
+});
+
+// The code of a refused quote is that of the first check that fails.
+test("an unhashable address does not hide an earlier failed check, and hides a later one", async () => {
+  const maker = upperCase(makerKey.address);
+  const signature = await sign(baseQuote);
+  const earlier: [QuoteVerificationCode, Partial<QuoteFields>, Partial<QuoteVerificationContext>][] = [
+    ["DEPLOYMENT_MISMATCH", {}, { deployment: { ...deployment, chainId: 8453 as never } }],
+    ["MAKER_MISMATCH", {}, { maker: testAccounts.proposer.address }],
+    ["TAKER_MISMATCH", { taker: testAccounts.taker2.address.toLowerCase() }, {}],
+    ["TERMS_MISMATCH", { quantity: "9" }, {}],
+    ["INVALID_PRICE", { priceBps: "0" }, {}],
+    ["INVALID_LIFETIME", { expiresAt: "1061" }, {}],
+    ["AFTER_CLOSE", {}, { market: { marketId: "1", specHash: SPEC_HASH, closeAt: 1029 } }],
+    ["NOT_YET_VALID", {}, { now: 999n }],
+    ["EXPIRED", {}, { now: 1030n }],
+  ];
+  for (const [code, patch, context] of earlier)
+    await refused(code, { ...baseQuote, maker, ...patch }, signature, ctx(context));
+  for (const later of [
+    serializeErc6492Signature({ address: testAccounts.admin.address, data: "0x", signature }),
+    await erc8010Wrap(signature),
+    "0x12" as Hex,
+  ])
+    await refused("INVALID_ADDRESS", { ...baseQuote, maker }, later);
+});
 
 test("verifySignedQuote is async so an un-awaited call cannot pass as verified", async () => {
   const signature = await sign(baseQuote);
