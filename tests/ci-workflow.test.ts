@@ -54,6 +54,7 @@ const gates: Record<string, string> = {
   contracts: "needs.changes.outputs.solidity != 'false'",
   anvil: "needs.changes.outputs.contracts != 'false'",
   browsers: "needs.changes.outputs.web != 'false'",
+  "web-live": "needs.changes.outputs.web-live != 'false'",
 };
 
 function stepRun(jobName: string, stepId: string): string {
@@ -363,17 +364,31 @@ test("a Pages run that deploys nothing does not take the concurrency group of th
 
 // The image holds the browsers and their system packages for one Playwright version, so a version
 // bump has to move the image with it.
-test("the browsers job runs in the Playwright image of the pinned version and installs no browser", () => {
+test("the browsers and web-live jobs run in the Playwright image of the pinned version and install no browser", () => {
   const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { devDependencies: Record<string, string> };
   const version = manifest.devDependencies["@playwright/test"]!;
   assert.match(version, /^\d+\.\d+\.\d+$/, "an exact version, so one image matches it");
-  const job = workflow.jobs.browsers!;
-  // The user owns the workspace and HOME, which Firefox requires; Chromium needs the host's IPC.
-  assert.deepEqual(job.container, {
-    image: `mcr.microsoft.com/playwright:v${version}-noble`,
-    options: "--user 1001 --ipc=host",
-  });
-  for (const step of job.steps ?? []) assert.doesNotMatch(step.run ?? "", /playwright (install|install-deps)/);
+  for (const name of ["browsers", "web-live"]) {
+    const job = workflow.jobs[name]!;
+    // The user owns the workspace and HOME, which Firefox requires; Chromium needs the host's IPC.
+    assert.deepEqual(
+      job.container,
+      { image: `mcr.microsoft.com/playwright:v${version}-noble`, options: "--user 1001 --ipc=host" },
+      name,
+    );
+    for (const step of job.steps ?? []) assert.doesNotMatch(step.run ?? "", /playwright (install|install-deps)/);
+  }
+});
+
+test("the web-live job has the database of the alpha-local job, reached by the name of its service", () => {
+  const job = workflow.jobs["web-live"]!;
+  const local = workflow.jobs["alpha-local"]!;
+  assert.deepEqual(job.services, local.services);
+  assert.equal(
+    job.env?.["TEST_POSTGRES_ADMIN_URL"],
+    local.env?.["TEST_POSTGRES_ADMIN_URL"]?.replace("@127.0.0.1:", "@postgres:"),
+    "in a job container the database is not on 127.0.0.1",
+  );
 });
 
 // With continue-on-error a failed step or job reports success, so ci-ok passes what failed.
@@ -490,6 +505,15 @@ const table: Record<string, { job: string; steps: string[] }> = {
       setup,
       "run | pnpm test:browsers",
       "name run | pnpm build:pages && node scripts/check-pages-export.mjs",
+      `if name uses with(name path retention-days) | ${actions.uploadArtifact}`,
+    ],
+  },
+  "web-live": {
+    job: "container env(TEST_POSTGRES_ADMIN_URL) if needs runs-on(ubuntu-latest) services steps timeout-minutes",
+    steps: [
+      checkout,
+      setup,
+      "run | pnpm test:browsers:live",
       `if name uses with(name path retention-days) | ${actions.uploadArtifact}`,
     ],
   },

@@ -279,6 +279,7 @@ const calledScripts: Record<string, Record<string, string>> = {
     "q13:invariants": "node --import tsx scripts/q13/run-invariants.ts",
     "test:anvil": "node --import tsx --test tests/anvil/*.test.ts",
     "test:browsers": "playwright test -c tests/browser/playwright.config.ts",
+    "test:browsers:live": "node scripts/check-contracts.mjs && playwright test -c tests/alpha/web-live/playwright.config.ts",
     "test:contracts": "node scripts/foundry.mjs forge test --root contracts",
     "test:contracts:seeds":
       "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x01 && " +

@@ -71,6 +71,7 @@ jobs:
       contracts: ${{ steps.diff.outputs.contracts }}
       postgres: ${{ steps.diff.outputs.postgres }}
       alpha-local: ${{ steps.diff.outputs.alpha-local }}
+      web-live: ${{ steps.diff.outputs.web-live }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -317,12 +318,51 @@ jobs:
             tests/browser/playwright-report
             tests/browser/test-results
           retention-days: 7
+  web-live:
+    needs: changes
+    if: needs.changes.outputs.web-live != 'false'
+    runs-on: ubuntu-latest
+    # The website against the real local stack in a browser, with no stubbed response: the site
+    # build, the API, indexer and worker against PostgreSQL and Anvil, about three minutes. The
+    # image is that of the browsers job. In a job container the database is reached by the name of
+    # its service, not on 127.0.0.1.
+    container:
+      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      options: --user 1001 --ipc=host
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_USER: blink_test
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U blink_test -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_POSTGRES_ADMIN_URL: postgresql://blink_test:local-ci-only@postgres:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: pnpm test:browsers:live
+      - name: Upload Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-live-results
+          path: test-results/live-stack
+          retention-days: 7
   ci-ok:
     # The one check to require on main. It always runs, even when a job it needs failed or was
     # skipped, and a skipped job counts as passed. The exception is unit-tests in a full run: its
     # parts are the unit tests, so only success passes.
     if: always()
-    needs: [changes, conventions, check, unit-tests, q13-invariants, postgres, alpha-local, contracts, anvil, browsers]
+    needs: [changes, conventions, check, unit-tests, q13-invariants, postgres, alpha-local, contracts, anvil, browsers, web-live]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
