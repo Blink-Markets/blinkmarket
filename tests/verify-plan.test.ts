@@ -276,6 +276,7 @@ test("what the live website test builds, serves and deploys maps to it", () => {
       "packages/schemas/src/index.ts",
       "deployments/base-sepolia/alpha-2.manifest.json",
       "contracts/src/protocol/BlinkMarkets.sol",
+      "scripts/check-contracts.mjs",
       "scripts/foundry.mjs",
       "tests/alpha/web-live/main-path.live.ts",
     ],

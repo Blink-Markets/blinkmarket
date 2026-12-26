@@ -78,8 +78,9 @@ Running the change matters most. Among tests, prefer the kind that is hard to fo
 
 - **End to end.** A real user flow through the real system: either the feature works or it does
   not. Here: the Playwright suites (`tests/browser`), the website against the real local stack
-  (`pnpm test:browsers:live`), the local alpha (`pnpm alpha:local`), the Anvil suites (`tests/anvil`) and the autonomous drill. Write one for a new flow or a changed
-  page, route or role.
+  (`pnpm test:browsers:live`), the local alpha (`pnpm alpha:local`), the Anvil suites
+  (`tests/anvil`) and the autonomous drill. Write one for a new flow or a changed page, route or
+  role.
 - **Property.** A statement that must never fail, tried against generated inputs: a round trip
   (encode then decode), an invariant (the ledger stays solvent), idempotency (a retry changes
   nothing), equivalence (the fast path equals the plain one). Here: the Foundry fuzz and
@@ -364,8 +365,9 @@ Stated so that nobody assumes more than there is:
 - A reliability trigger reads paths and changed lines only. It cannot see a rule that moved to a
   file it does not name.
 - `pnpm review:checks` is run by the author and the reviewer; CI does not run it.
-- The Playwright suites retry once in CI. A test that passes only on the retry is reported as
-  flaky and is handled as one.
+- The browser suites (`tests/browser`) retry once in CI. A test that passes only on the retry is
+  reported as flaky and is handled as one. The website test against the real local stack
+  (`pnpm test:browsers:live`) does not retry.
 - The autonomous drill and the image smoke test do not run per pull request.
 - A pull request runs a selection. A path built at run time that neither the test selection nor the
   table can see is caught only by the push run on `main`.
