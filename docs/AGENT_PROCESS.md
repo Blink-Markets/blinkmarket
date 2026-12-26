@@ -28,10 +28,31 @@ Sonnet, medium for Opus), so no agent silently inherits the controller's model.
   whose context has grown large.
 - One reviewer per task, at most two rounds; a second reviewer on top is not the way to find
   more. Severity is the one in [REVIEW.md](../REVIEW.md): Important findings are fixed and
-  re-reviewed; Nits found after the first round are recorded in the progress record or the
-  brief of a later task they affect; Pre-existing findings become issues. The second round gets
-  the first round's findings and the fixes, and builds on them. If an Important finding remains
-  after the second round, stop and report it to the user.
+  re-reviewed; Pre-existing findings become issues. The second round gets the first round's
+  findings and the fixes, and builds on them. If an Important finding remains after the second
+  round, stop and report it to the user.
+- Only an Important finding starts another round. A Nit is fixed in the same push as the
+  Important fixes, or recorded in the pull request or the brief of a later task it affects. A
+  push that fixes only Nits after an approval gets one look at the new commits from the same
+  reviewer, which is not a round; if that look finds an Important problem, it counts as one.
+- The implementer marks the pull request ready for review as soon as its own checks pass, so
+  the automated review runs while the reviewer reads. The reviewer judges each automated
+  comment in its round: valid and Important, valid and Nit, or not valid with the reason. The
+  controller merges only after the automated review of the final commit has finished or
+  reported that it will not run.
+- An implementer stays in its brief. A fault it finds outside the brief is reported with how to
+  reproduce it, not fixed; the controller decides whether it becomes an issue or joins the task.
+- A report shows that each new test failed without the change: its output on the code before
+  the fix, or the planted fault that turns it red. The reviewer sends back a fix whose test has
+  neither.
+- Planted faults are kept as a list in the task's records and in the pull request: what was
+  changed, which tests went red, and at which commit. Each later round reruns the whole list on
+  the new commit. A fault that was red and is now green is a weakened check: it is fixed before
+  the merge, whatever the verdict.
+- Agents share one machine. An agent stops only processes it started, by process id, and
+  removes only paths, databases and roles it created, by exact name; never by a pattern. It
+  reports what it left behind and why. A command that cannot run because another agent holds a
+  fixed port is "not run", with the reason.
 - An implementer whose check still fails after three attempts at the cause stops and reports;
   the controller then brings in the user rather than dispatching a fourth attempt.
 
@@ -43,9 +64,9 @@ Working notes live in `.claude/handoff/` (git-ignored) and are never committed.
   line with the commit, the user's decisions and the next step. A new session reads its
   last lines first.
 - Per task: `<task>-brief.md`, `<task>-review-<n>.md`, `<task>-fix-brief-<n>.md`, and
-  `<task>-records.md` for figures, findings, decisions and Nits. Rules shared by a
-  milestone go in one common file that every brief points to. Agents are pointed at the
-  brief, not given a pasted copy.
+  `<task>-records.md` for figures, findings, decisions, Nits and the planted faults. Rules
+  shared by a milestone go in one common file that every brief points to. Agents are pointed
+  at the brief, not given a pasted copy.
 - Move anything durable from the notes into the progress document at the stage checkpoint.
 
 ## Cleanup
