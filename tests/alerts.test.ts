@@ -214,7 +214,7 @@ test("local file sink appends safe JSON lines and config refuses incomplete or p
   }
 });
 
-test("sink failures remain pending past the ordinary retry ceiling", async () => {
+test("sink failures remain pending past the ordinary retry ceiling while the alert is under a day old", async () => {
   const t = await createTestDatabase();
   try {
     const queue = postgresJobQueue(t.pool);
@@ -246,6 +246,102 @@ test("sink failures remain pending past the ordinary retry ceiling", async () =>
       "crashed delivery workers cannot dead-letter the alert",
     );
     assert.equal(recovered.id, job.id);
+  } finally {
+    await t.close();
+  }
+});
+
+// One alert, leased and aged: `age` is how long ago it was created, in seconds.
+async function agedAlert(
+  t: Awaited<ReturnType<typeof createTestDatabase>>,
+  age: number,
+  maxAttempts = 1,
+) {
+  const queue = postgresJobQueue(t.pool);
+  await queue.enqueue({
+    type: "alert.deliver",
+    dedupeKey: randomUUID(),
+    payload: {},
+    maxAttempts,
+  });
+  await t.pool.query(
+    "UPDATE operations.jobs SET created_at=blink.now()-$1*interval '1 second'",
+    [age],
+  );
+  const job = await queue.lease("aged", ["alert.deliver"], 60_000);
+  assert.ok(job);
+  return { queue, job };
+}
+const DAY_SECONDS = 86_400;
+const alertJob = async (t: Awaited<ReturnType<typeof createTestDatabase>>) =>
+  (
+    await t.pool.query(
+      "SELECT state,last_error_code,finished_at IS NOT NULL AS finished FROM operations.jobs",
+    )
+  ).rows[0];
+
+test("an alert the sink keeps refusing is given up 24 hours after it was created, with an audit row", async () => {
+  const refusal = { code: "ALERT_SINK_REJECTED", retryable: true };
+  // A minute before the limit it is still retried, although its attempts are spent.
+  const young = await createTestDatabase();
+  try {
+    const { queue, job } = await agedAlert(young, DAY_SECONDS - 60);
+    assert.equal(await queue.fail(job, refusal), "RETRY");
+    assert.equal((await alertJob(young)).state, "QUEUED");
+  } finally {
+    await young.close();
+  }
+  const old = await createTestDatabase();
+  try {
+    const { queue, job } = await agedAlert(old, DAY_SECONDS);
+    assert.equal(await queue.fail(job, refusal), "DEAD");
+    assert.deepEqual(await alertJob(old), {
+      state: "DEAD",
+      last_error_code: "ALERT_SINK_REJECTED",
+      finished: true,
+    });
+    assert.equal(await queue.lease("after", ["alert.deliver"], 60_000), null);
+    assert.deepEqual(
+      (
+        await old.pool.query(
+          "SELECT action,resource,reason FROM operations.audit_log",
+        )
+      ).rows,
+      [{ action: "job.dead", resource: job.id, reason: "ALERT_SINK_REJECTED" }],
+    );
+  } finally {
+    await old.close();
+  }
+});
+
+test("an old alert still gets its normal attempts, so a worker that was down for days delivers its backlog", async () => {
+  const t = await createTestDatabase();
+  try {
+    const { queue, job } = await agedAlert(t, 3 * DAY_SECONDS, 2);
+    const failure = { code: "ALERT_SINK_FAILED", retryable: true };
+    assert.equal(await queue.fail(job, failure), "RETRY");
+    await t.pool.query("UPDATE operations.jobs SET next_run_at=blink.now()");
+    const second = await queue.lease("aged", ["alert.deliver"], 60_000);
+    assert.ok(second);
+    assert.equal(await queue.fail(second, failure), "DEAD");
+  } finally {
+    await t.close();
+  }
+});
+
+test("an alert that keeps crashing its worker is given up after 24 hours too", async () => {
+  const t = await createTestDatabase();
+  try {
+    const { queue } = await agedAlert(t, DAY_SECONDS);
+    await t.pool.query(
+      "UPDATE operations.jobs SET lease_until=blink.now()-interval '1 second'",
+    );
+    assert.equal(await queue.lease("next", ["alert.deliver"], 60_000), null);
+    assert.deepEqual(await alertJob(t), {
+      state: "DEAD",
+      last_error_code: "LEASE_EXPIRED",
+      finished: true,
+    });
   } finally {
     await t.close();
   }
