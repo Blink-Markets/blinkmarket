@@ -290,7 +290,10 @@ test("a contract-wallet maker verifies through the chain, not by recovery", asyn
   assert.equal(verified.maxCost, 4_040_000n);
   // One `eth_call` of the latest block, with no target: the check runs as creation code.
   assert.equal(calls.length, 1);
-  assert.deepEqual(Object.keys(calls[0]!), ["data"]);
+  // The gas is bounded, so that no maker's code decides how long the node works: 2^24, the most one
+  // transaction may have under EIP-7825, so a fill cannot give a wallet more.
+  assert.deepEqual(Object.keys(calls[0]!), ["data", "gas"]);
+  assert.equal((calls[0] as { gas?: bigint }).gas, 16_777_216n);
   assert.deepEqual(questionOf(calls[0]!.data), {
     maker: padHex(wallet),
     digest: hashTypedData(typed(quote)),
@@ -418,11 +421,13 @@ test("a signature that no call can carry is refused without asking the node", as
     verifyTypedData: async () => assert.fail("viem's validator was asked"),
     call: async () => assert.fail("the node was asked"),
   } as unknown as QuoteVerificationContext["publicClient"];
-  // Half a byte, no hex at all, and more than a node runs as creation code.
-  for (const signature of ["0x123", "not a signature", `0x${"11".repeat(49_000)}`] as Hex[])
+  // Half a byte, no hex at all (also of an even length), and one byte more than a node runs as
+  // creation code: 49,152 bytes less the check's 48, the maker's 32 and 100 around the signature.
+  for (const signature of ["0x123", "not a signature", "0xzz", `0x${"11".repeat(48_973)}`] as Hex[])
     await refused("SIGNATURE_INVALID", walletQuote, signature, ctx({ publicClient: node }));
-  // The relay's longest, 8,192 bytes, is asked.
-  assert.ok(await verifySignedQuote(walletQuote, `0x${"11".repeat(8192)}`, ctx({ publicClient: yesNode })));
+  // The longest that fits is asked, as is the relay's longest, 8,192 bytes.
+  for (const bytes of [8192, 48_972])
+    assert.ok(await verifySignedQuote(walletQuote, `0x${"11".repeat(bytes)}`, ctx({ publicClient: yesNode })), String(bytes));
 });
 
 type Reply = { result: string } | { error: { code: number; message: string; data?: string } } | { status: number } | "silence";

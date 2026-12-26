@@ -11,6 +11,7 @@ import {
   serializeErc6492Signature,
   serializeErc8010Signature,
   signatureToCompactSignature,
+  size,
   type Address,
   type Hex,
 } from "viem";
@@ -37,11 +38,13 @@ const word = (head: string) => head.padEnd(64, "0");
 const store = (head: string) => `7f${word(head)}5f52`;
 const ret = (size: number) => `61${size.toString(16).padStart(4, "0")}5ff3`;
 const BOMB = "100000";
+/** Answers the magic value when `condition` leaves 1, a zero word when it leaves 0. */
+const answersMagicIf = (condition: string) => `${condition}63${MAGIC}60e01b025f5260205ff3`;
 /** Loops until less than 2,300,000 gas is left: the 1 MiB answer that follows then costs almost all of it. */
 const burn = "5b5a62231860106000" + "57";
 
 /** Who the chain lets sign for the maker: nobody, its key, the wallet's owner or anything at all. */
-type Takes = "nothing" | "own key" | "owner" | "anything";
+type Takes = "nothing" | "own key" | "owner" | "anything" | "whole words only";
 
 function makers(ownerWallet: Hex, ownerAddress: Address, markets: Address) {
   const code = (hex: string) => `0x${hex}` as Hex;
@@ -61,6 +64,11 @@ function makers(ownerWallet: Hex, ownerAddress: Address, markets: Address) {
     ["returns 4 bytes", code(store(MAGIC) + ret(4)), "nothing"],
     ["returns 31 bytes", code(store(MAGIC) + ret(31)), "nothing"],
     ["magic and a dirty byte", code(store(MAGIC + "00".repeat(27) + "01") + ret(32)), "nothing"],
+    // The word a wallet that accepts answers, but as the data of a REVERT.
+    ["reverts with the magic value", code(store(MAGIC) + "60205ffd"), "nothing"],
+    // fillQuote sends 100 bytes and the signature as it is, with no padding to a whole word.
+    ["wants calldata as fillQuote sends it", code(answersMagicIf("60443560640136" + "14")), "anything"],
+    ["wants calldata padded to a word", code(answersMagicIf("604435601f01601f19166064013614")), "whole words only"],
     ["accepts all, 32 bytes", code(store(MAGIC) + ret(32)), "anything"],
     ["accepts all, 33 bytes", code(store(MAGIC) + ret(33)), "anything"],
     ["accepts all, 64 bytes", code(store(MAGIC) + ret(64)), "anything"],
@@ -144,9 +152,10 @@ test(
         ["own and a byte", `${at27.own}00`, at27.quote],
         ["1 byte", "0x01", at27.quote],
         ["empty", "0x", at27.quote],
-        // The longest signature the relay stores, and one past what a node runs as creation code.
+        // The longest signature the relay stores, the longest a node runs the check with, and one more.
         ["8192 bytes", `0x${"11".repeat(8192)}`, at27.quote],
-        ["50000 bytes", `0x${"11".repeat(50_000)}`, at27.quote],
+        ["48972 bytes", `0x${"11".repeat(48_972)}`, at27.quote],
+        ["48973 bytes", `0x${"11".repeat(48_973)}`, at27.quote],
         ["6492 of own", wrap6492(at27.own), at27.quote],
         ["6492 of owner", wrap6492(owner), at27.quote],
         ["bare 8010", MAGIC_8010, at27.quote],
@@ -183,7 +192,7 @@ test(
       };
       assert.equal(await mread("makerEpoch", [maker]), 0n);
 
-      const chainSays = async (quote: QuoteFields, signature: Hex) => {
+      const chainSays = async (quote: QuoteFields, signature: Hex, gas?: bigint) => {
         try {
           await publicClient.simulateContract({
             account: accounts.taker,
@@ -191,6 +200,7 @@ test(
             abi: protocolAbi.markets,
             functionName: "fillQuote",
             args: [quoteStruct(quote), signature],
+            ...(gas === undefined ? {} : { gas }),
           });
           return true;
         } catch (error) {
@@ -209,8 +219,9 @@ test(
           return `threw ${(error as Error).name}: ${(error as BaseError).shortMessage ?? (error as Error).message}`;
         }
       };
-      const takenBy = (takes: Takes, name: string) =>
+      const takenBy = (takes: Takes, name: string, signature: Hex) =>
         takes === "anything" ||
+        (takes === "whole words only" && size(signature) % 32 === 0) ||
         (takes === "own key" && (name === "own v27" || name === "own v28")) ||
         (takes === "owner" && name === "owner");
 
@@ -226,18 +237,38 @@ test(
           if (client.startsWith("threw")) line += "!";
           else if ((client === "accepted") === chain) line += chain ? "A" : ".";
           else line += chain ? "r" : "c";
-          assert.equal(chain, takenBy(takes, name), `the chain: ${label}, ${name}`);
+          assert.equal(chain, takenBy(takes, name, signature), `the chain: ${label}, ${name}`);
           // The intended differences: a wrapper is refused by rule, a signature too long for a node to
           // run the check with, and a code that tells callers apart, which cannot be asked as
           // BlinkMarkets off the chain.
           const refusedByRule =
-            WRAPPED.includes(name) || name === "50000 bytes" || label === "accepts only BlinkMarkets as caller";
+            WRAPPED.includes(name) || name === "48973 bytes" || label === "accepts only BlinkMarkets as caller";
           const expected = chain && !(code && refusedByRule) ? "accepted" : "SIGNATURE_INVALID";
           if (client !== expected) wrong.push(`${label}, ${name}: expected ${expected}, client ${client}`);
         }
         t.diagnostic(`${line}  ${label}`);
       }
       assert.deepEqual(wrong, []);
+
+      // The check gives a wallet at least as much gas as any fill can. The most a fill gives, within
+      // the 16,777,216 gas one transaction may have, is found by a wallet that needs more than
+      // `needed`; a wallet that needs exactly that much is then accepted here too.
+      const needs = (needed: number) =>
+        publicClient.request({
+          method: "anvil_setCode" as never,
+          params: [maker, `0x${answersMagicIf(`5a62${needed.toString(16).padStart(6, "0")}10`)}`] as never,
+        });
+      let [low, high] = [0, 16_777_215];
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        await needs(middle);
+        if (await chainSays(at27.quote, owner, 16_777_216n)) low = middle;
+        else high = middle - 1;
+      }
+      t.diagnostic(`a fill of 16,777,216 gas reaches the wallet with more than ${low} gas`);
+      assert.ok(low > 16_000_000, `the search found ${low}`);
+      await needs(low);
+      assert.equal(await clientSays(at27.quote, owner), "accepted");
     } finally {
       await stack.close();
     }

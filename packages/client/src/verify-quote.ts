@@ -151,13 +151,14 @@ const erc1271Abi = parseAbi([
   "function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)",
 ]);
 /**
- * Creation code that puts to a maker with code what OpenZeppelin `SignatureChecker` puts to it in
- * fillQuote, and returns the word 1 or 0. It is run by `eth_call` and never deployed. Appended to it:
+ * Creation code that sends a maker with code the calldata OpenZeppelin `SignatureChecker` sends it
+ * in fillQuote, and returns the word 1 or 0. It is run by `eth_call` and never deployed. Appended to it:
  * the maker as a word, then the calldata of `isValidSignature`.
  *
  * The answer is judged in the EVM as fillQuote judges it: the STATICCALL succeeds, at least 32 bytes
  * come back and the first word is the selector, left-aligned. It copies that one word only and has
- * no REVERT, so whatever a wallet does (revert, run out of gas, answer at any length) ends in 0.
+ * no REVERT, so a wallet that reverts, runs out of its gas or answers at any length ends in 0, as
+ * long as the node runs the check with the gas below.
  */
 const WALLET_CHECK: Hex = `0x${[
   "602060305f39", // CODECOPY(0, 0x30, 32): the maker word; 0x30 is the length of this program
@@ -168,6 +169,13 @@ const WALLET_CHECK: Hex = `0x${[
   "5f51631626ba7e60e01b1416", // and MLOAD(0) == 0x1626ba7e << 224
   "5f5260205ff3", // return that as one word
 ].join("")}`;
+/**
+ * The gas of the check: 2^24, the most one transaction may have under EIP-7825, which Base enforces,
+ * so no fill can give a wallet more. Without it `eth_call` runs at the node's own cap, and a
+ * maker's code could spend that on slow work until the request timed out. A node whose cap is lower
+ * runs the check with less, or refuses the call.
+ */
+const WALLET_CHECK_GAS = 16_777_216n;
 /** EIP-3860: a node refuses to run longer creation code. */
 const MAX_INITCODE_BYTES = 49_152;
 
@@ -181,20 +189,24 @@ async function walletTakes(
   // Calldata carries whole bytes only.
   if (!isHex(signature, { strict: true }) || signature.length % 2 !== 0)
     return false;
+  const encoded = encodeFunctionData({
+    abi: erc1271Abi,
+    functionName: "isValidSignature",
+    args: [digest, signature],
+  });
+  // As SignatureChecker sends it: the selector, the digest, the offset, the length and the
+  // signature's own bytes, without the padding to a whole word that the ABI encoder adds.
   const data = concatHex([
     WALLET_CHECK,
     padHex(maker),
-    encodeFunctionData({
-      abi: erc1271Abi,
-      functionName: "isValidSignature",
-      args: [digest, signature],
-    }),
+    slice(encoded, 0, 100 + size(signature)),
   ]);
-  // Some 48,900 bytes of signature: the relay stores at most 8,192.
+  // More than 48,972 bytes of signature: the relay stores at most 8,192.
   if (size(data) > MAX_INITCODE_BYTES) return false;
   // Nothing is caught: a wallet's refusal is the answer 0, so an error is the node's or the
   // transport's.
-  const answer = (await publicClient.call({ data })).data;
+  const answer = (await publicClient.call({ data, gas: WALLET_CHECK_GAS }))
+    .data;
   if (answer === numberToHex(1, { size: 32 })) return true;
   if (answer === numberToHex(0, { size: 32 })) return false;
   throw new Error("The node did not run the wallet signature check");
