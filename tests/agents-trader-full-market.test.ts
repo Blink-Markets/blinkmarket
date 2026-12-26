@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   BaseError,
   ContractFunctionRevertedError,
-  parseErc8010Signature,
+  numberToHex,
   verifyTypedData,
   type Hex,
 } from "viem";
@@ -266,15 +266,11 @@ test("a wallet maker's quote with the ERC-8010 suffix is skipped, and the trader
   const signature = "0x" + "8010".repeat(16);
   const publicClient = bob.ctx.publicClient as unknown as {
     getCode: (args: { address: string }) => Promise<Hex | undefined>;
-    verifyTypedData: (args: { address: string; signature: Hex }) => Promise<boolean>;
+    call: () => Promise<{ data: Hex }>;
   };
   publicClient.getCode = async ({ address }) => (address === maker ? "0x60016000" : undefined);
-  const recover = publicClient.verifyTypedData;
-  // For a maker with code, viem unwraps a signature with that suffix before it asks the wallet.
-  publicClient.verifyTypedData = async (args) => {
-    if (args.address === maker) parseErc8010Signature(args.signature);
-    return recover(args);
-  };
+  // The wallet would take any bytes: only the client's rule keeps this quote out.
+  publicClient.call = async () => ({ data: numberToHex(1, { size: 32 }) });
   const client = bob.ctx.client as unknown as {
     listQuotes: (rfqId: string) => Promise<{ items: { quote: Record<string, string>; signature: string }[] }>;
   };
@@ -284,6 +280,73 @@ test("a wallet maker's quote with the ERC-8010 suffix is skipped, and the trader
     return { items: [{ quote: { ...items[0]!.quote, maker }, signature }, ...items] };
   };
   await createTrader({ pollMs: 1, waitMs: { quotes: 200 } })(bob.ctx);
+  assert.equal(chain.minted, 10n);
+  const ignored = bob.lines.filter((l) => l.event === "quote_ignored");
+  assert.ok(ignored.length > 0);
+  for (const line of ignored) assert.deepEqual([line.maker, line.code], [maker, "SIGNATURE_INVALID"]);
+  assert.equal(bob.lines.filter((l) => l.event === "filled").length, 1);
+});
+
+test("a delegated maker's own signature that its code refuses is skipped, and the trader takes the next quote", async () => {
+  const { chain, bob } = twoTraders();
+  // An EIP-7702 account: it has code, which refuses what its own key signed.
+  const delegated = testAccounts.proposer;
+  const maker = delegated.address.toLowerCase();
+  const publicClient = bob.ctx.publicClient as unknown as {
+    getCode: (args: { address: string }) => Promise<Hex | undefined>;
+    call: () => Promise<{ data: Hex }>;
+  };
+  publicClient.getCode = async ({ address }) =>
+    address === maker ? (`0xef0100${"11".repeat(20)}` as Hex) : undefined;
+  publicClient.call = async () => ({ data: numberToHex(0, { size: 32 }) });
+  const markets = bob.ctx.deployment.generation.markets as Hex;
+  const client = bob.ctx.client as unknown as {
+    listQuotes: (rfqId: string) => Promise<{ items: { quote: Record<string, string>; signature: string }[] }>;
+  };
+  const list = client.listQuotes.bind(client);
+  // The cheapest quote comes first: the delegated maker's, signed by its own key.
+  client.listQuotes = async (rfqId) => {
+    const { items } = await list(rfqId);
+    const quote: Record<string, string> = { ...items[0]!.quote, maker, priceBps: "3000" };
+    const signature = await delegated.signTypedData({
+      domain: { name: "Blink RFQ", version: "0.2", chainId: bob.ctx.deployment.chainId, verifyingContract: markets },
+      types: quoteTypes,
+      primaryType: "Quote",
+      message: {
+        marketId: BigInt(quote.marketId!),
+        specHash: quote.specHash as Hex,
+        maker: maker as Hex,
+        taker: quote.taker as Hex,
+        side: Number(quote.side),
+        quantity: BigInt(quote.quantity!),
+        priceBps: Number(quote.priceBps),
+        validAfter: BigInt(quote.validAfter!),
+        expiresAt: BigInt(quote.expiresAt!),
+        nonce: BigInt(quote.nonce!),
+        epoch: BigInt(quote.epoch!),
+      },
+    });
+    return { items: [{ quote, signature }, ...items] };
+  };
+  // As on chain: a fill of the delegated maker's quote reverts `InvalidSignature`.
+  const walletClient = bob.ctx.walletClient as unknown as {
+    writeContract: (args: { functionName: string; args?: readonly unknown[] }) => Promise<Hex>;
+  };
+  const write = walletClient.writeContract;
+  const filledMakers: string[] = [];
+  walletClient.writeContract = async (args) => {
+    if (args.functionName === "fillQuote") {
+      const filled = (args.args![0] as { maker: string }).maker.toLowerCase();
+      filledMakers.push(filled);
+      if (filled === maker)
+        throw new BaseError("execution reverted", {
+          cause: new ContractFunctionRevertedError({ abi: agentAbi.markets, functionName: "fillQuote" }),
+        });
+    }
+    return write(args);
+  };
+  await createTrader({ pollMs: 1, waitMs: { quotes: 200 } })(bob.ctx);
+  assert.deepEqual(filledMakers, [testAccounts.maker.address.toLowerCase()], "the makers of the fills sent");
   assert.equal(chain.minted, 10n);
   const ignored = bob.lines.filter((l) => l.event === "quote_ignored");
   assert.ok(ignored.length > 0);
