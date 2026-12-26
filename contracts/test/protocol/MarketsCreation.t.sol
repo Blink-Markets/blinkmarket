@@ -53,7 +53,7 @@ contract MarketsCreationTest is ProtocolBase {
             address donor = address(uint160(uint256(keccak256(abi.encode("donor", i)))));
             claimAs(donor);
             vm.prank(donor);
-            token.transfer(juror, 1000e18);
+            stakeToken.transfer(juror, 1000e18);
             if (i == 0) {
                 vm.prank(donor);
                 shares.transfer(creator, 1000 * ONE);
@@ -65,7 +65,7 @@ contract MarketsCreationTest is ProtocolBase {
         registry.joinRole(Role.CREATOR, 500 * ONE);
         approveSharesAs(creator, address(markets));
         vm.startPrank(juror);
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
         jurors.stake(20_000e18);
         vm.stopPrank();
         templateId = markets.registerTemplate(QuestionClass.A_COMPUTABLE, keccak256("parser"), "fixture://template");
@@ -81,7 +81,7 @@ contract MarketsCreationTest is ProtocolBase {
         a.templateId = templateId;
         a.specHash = keccak256(abi.encode(++serial));
         a.specURI = "fixture://spec";
-        a.closeAt = uint64(token.clock() + 3 days);
+        a.closeAt = uint64(clock.now_() + 3 days);
         a.proposalDeadline = a.closeAt + 1 days;
         a.hardDeadline = a.proposalDeadline + 2 days;
         a.maxPairs = pairs;
@@ -118,7 +118,7 @@ contract MarketsCreationTest is ProtocolBase {
 
     function test_marketCreatedEventCarriesURI() public {
         IBlinkMarkets.CreateArgs memory a = _args(1000);
-        uint64 openAt = uint64(token.clock()) + p.creationWindow[0] + p.firstUseExtraWindow;
+        uint64 openAt = uint64(clock.now_()) + p.creationWindow[0] + p.firstUseExtraWindow;
         vm.expectEmit(true, true, true, true);
         emit IBlinkMarkets.MarketCreated(1, creator, a.specHash, a.specURI, a.templateId,
             QuestionClass.A_COMPUTABLE, false, openAt, a.closeAt, a.proposalDeadline, a.hardDeadline, a.maxPairs, 100 * ONE);
@@ -139,7 +139,7 @@ contract MarketsCreationTest is ProtocolBase {
         require(!markets.usedSpecHashes(keccak256(abi.encode(creator, a.specHash))), "spec consumed on revert");
         vm.prank(creator);
         registry.requestRoleExit(Role.CREATOR);
-        vm.warp(token.clock() + p.roleExitCooldown);
+        vm.warp(clock.now_() + p.roleExitCooldown);
         vm.prank(creator);
         registry.withdrawRole(Role.CREATOR);
         vm.prank(creator);
@@ -147,7 +147,7 @@ contract MarketsCreationTest is ProtocolBase {
         approveSharesAs(creator, address(markets));
         vm.prank(creator);
         uint256 id = markets.createMarket(a);
-        eq(markets.getMarket(id).openAt, token.clock() + p.creationWindow[0] + p.firstUseExtraWindow);
+        eq(markets.getMarket(id).openAt, clock.now_() + p.creationWindow[0] + p.firstUseExtraWindow);
     }
 
     function testFuzz_cancellationConservesBondAndReleasesExposure(uint64 input) public {
@@ -190,13 +190,13 @@ contract MarketsCreationTest is ProtocolBase {
     function _extraWindowApplies() private returns (bool) {
         uint256 id = _create(1);
         uint64 openAt = markets.getMarket(id).openAt;
-        if (openAt == token.clock() + p.creationWindow[0] + p.firstUseExtraWindow) return true;
-        eq(openAt, token.clock() + p.creationWindow[0]);
+        if (openAt == clock.now_() + p.creationWindow[0] + p.firstUseExtraWindow) return true;
+        eq(openAt, clock.now_() + p.creationWindow[0]);
         return false;
     }
 
     function test_firstTemplateUseHasLongerWindow() public {
-        uint256 createdAt = token.clock();
+        uint256 createdAt = clock.now_();
         uint256 first = _create(1000);
         eq(markets.getMarket(first).openAt, createdAt + p.creationWindow[0] + p.firstUseExtraWindow);
         _open(first);
@@ -206,7 +206,7 @@ contract MarketsCreationTest is ProtocolBase {
         // Re-registering cannot reset the completed template review.
         markets.registerTemplate(QuestionClass.A_COMPUTABLE, keccak256("parser"), "fixture://template");
         uint256 second = _create(1000);
-        eq(markets.getMarket(second).openAt, token.clock() + p.creationWindow[0]);
+        eq(markets.getMarket(second).openAt, clock.now_() + p.creationWindow[0]);
     }
 
     function test_noOutcomeAlsoReviewsTemplate() public {
@@ -232,13 +232,13 @@ contract MarketsCreationTest is ProtocolBase {
         a.templateId = other;
         vm.prank(creator);
         uint256 id = markets.createMarket(a);
-        eq(markets.getMarket(id).openAt, token.clock() + p.creationWindow[0] + p.firstUseExtraWindow);
+        eq(markets.getMarket(id).openAt, clock.now_() + p.creationWindow[0] + p.firstUseExtraWindow);
     }
 
     function test_smallFirstAndLargeSecondBothGetExtraWindow() public {
         uint256 first = _create(1);
         uint256 second = _create(1000);
-        uint256 expected = token.clock() + p.creationWindow[0] + p.firstUseExtraWindow;
+        uint256 expected = clock.now_() + p.creationWindow[0] + p.firstUseExtraWindow;
         eq(markets.getMarket(first).openAt, expected);
         eq(markets.getMarket(second).openAt, expected);
     }
@@ -249,7 +249,7 @@ contract MarketsCreationTest is ProtocolBase {
         vm.prank(generation.resolution);
         markets.resolveCreation(first, true, challenger, address(this));
         uint256 second = _create(1000);
-        eq(markets.getMarket(second).openAt, token.clock() + p.creationWindow[0] + p.firstUseExtraWindow);
+        eq(markets.getMarket(second).openAt, clock.now_() + p.creationWindow[0] + p.firstUseExtraWindow);
     }
 
     function test_rejectedCreationChallengeDoesNotReviewTemplate() public {
@@ -350,13 +350,13 @@ contract MarketsCreationTest is ProtocolBase {
         vm.warp(markets.getMarket(id).openAt + 10);
         vm.prank(generation.resolution);
         markets.resolveCreation(id, false, challenger, address(this));
-        eq(markets.getMarket(id).openAt, token.clock());
+        eq(markets.getMarket(id).openAt, clock.now_());
     }
 
     function _durationArgs(bytes32 template, QuestionClass cls, uint64 extra) private returns (IBlinkMarkets.CreateArgs memory a) {
         a = _args(100);
         a.templateId = template;
-        a.hardDeadline = uint64(token.clock()) + p.maxMarketDuration[uint256(cls)] + extra;
+        a.hardDeadline = uint64(clock.now_()) + p.maxMarketDuration[uint256(cls)] + extra;
     }
 
     function _assertDurationBound(QuestionClass cls) private {
@@ -368,8 +368,8 @@ contract MarketsCreationTest is ProtocolBase {
         IBlinkMarkets.CreateArgs memory exact = _durationArgs(template, cls, 0);
         vm.prank(creator);
         uint256 id = markets.createMarket(exact);
-        eq(markets.getMarket(id).hardDeadline, token.clock() + p.maxMarketDuration[uint256(cls)]);
-        eq(markets.getMarket(id).createdAt, token.clock());
+        eq(markets.getMarket(id).hardDeadline, clock.now_() + p.maxMarketDuration[uint256(cls)]);
+        eq(markets.getMarket(id).createdAt, clock.now_());
     }
 
     function test_durationBoundClassA() public { _assertDurationBound(QuestionClass.A_COMPUTABLE); }
@@ -451,7 +451,7 @@ contract MarketsCreationTest is ProtocolBase {
         vm.prank(juror);
         jurors.claimRewards();
         eq(shares.balanceOf(juror), jurorBefore);
-        vm.warp(token.clock() + jurors.REWARD_STREAM_SECONDS());
+        vm.warp(clock.now_() + jurors.REWARD_STREAM_SECONDS());
         vm.prank(juror);
         jurors.claimRewards();
         uint256 paid = shares.balanceOf(juror) - jurorBefore;
@@ -468,7 +468,7 @@ contract MarketsCreationTest is ProtocolBase {
         _challenge(second);
         vm.prank(creator);
         registry.requestRoleExit(Role.CREATOR);
-        vm.warp(token.clock() + p.roleExitCooldown);
+        vm.warp(clock.now_() + p.roleExitCooldown);
         vm.prank(generation.resolution);
         markets.resolveCreation(first, true, challenger, address(this));
         vm.expectRevert(BlinkRegistry.OpenObligations.selector);
@@ -573,19 +573,19 @@ contract MarketsCreationTest is ProtocolBase {
 
     function test_closeAtEqualToOpenAtRejected() public {
         IBlinkMarkets.CreateArgs memory a = _args(1000);
-        a.closeAt = uint64(token.clock()) + p.creationWindow[0] + p.firstUseExtraWindow;
+        a.closeAt = uint64(clock.now_()) + p.creationWindow[0] + p.firstUseExtraWindow;
         _expectCreateError(a, BlinkMarkets.InvalidSchedule.selector);
     }
 
     function test_closeAtBeforeOpenAtRejected() public {
         IBlinkMarkets.CreateArgs memory a = _args(1000);
-        a.closeAt = uint64(token.clock()) + p.creationWindow[0] + p.firstUseExtraWindow - 1;
+        a.closeAt = uint64(clock.now_()) + p.creationWindow[0] + p.firstUseExtraWindow - 1;
         _expectCreateError(a, BlinkMarkets.InvalidSchedule.selector);
     }
 
     function test_closeAtOneSecondAfterOpenAtAccepted() public {
         IBlinkMarkets.CreateArgs memory a = _args(1000);
-        a.closeAt = uint64(token.clock()) + p.creationWindow[0] + p.firstUseExtraWindow + 1;
+        a.closeAt = uint64(clock.now_()) + p.creationWindow[0] + p.firstUseExtraWindow + 1;
         vm.prank(creator);
         uint256 id = markets.createMarket(a);
         eq(markets.getMarket(id).openAt + 1, markets.getMarket(id).closeAt);
@@ -599,7 +599,7 @@ contract MarketsCreationTest is ProtocolBase {
         a.specHash = bytes32(0);
         _expectCreateError(a, BlinkMarkets.InvalidSpec.selector);
         a = _args(1000);
-        a.closeAt = uint64(token.clock());
+        a.closeAt = uint64(clock.now_());
         _expectCreateError(a, BlinkMarkets.InvalidSchedule.selector);
         a = _args(1000);
         a.hardDeadline = a.proposalDeadline + p.resultChallengeWindow[0];

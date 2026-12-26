@@ -12,7 +12,7 @@ import {Role, MarketState, Outcome} from "../../src/protocol/BlinkTypes.sol";
 // Market duration bound and the schedule shift after a rejected creation challenge (issue #61).
 contract MarketDurationTest is ProtocolScenario {
     function _createShort() internal returns (uint256 id) {
-        uint64 now_ = token.clock();
+        uint64 now_ = clock.now_();
         vm.prank(creator);
         id = markets.createMarket(IBlinkMarkets.CreateArgs(templateId, keccak256("short"), "x://", false,
             now_ + 3 hours, now_ + 4 hours, now_ + 2 days, 100));
@@ -32,7 +32,7 @@ contract MarketDurationTest is ProtocolScenario {
             max - 2_000_000, max - 1_000_000, max, 250));
         // Nothing was locked: capacity and juror stake stay free.
         eq(markets.openPayoutTotal(), 0);
-        uint64 now_ = token.clock();
+        uint64 now_ = clock.now_();
         vm.prank(creator);
         markets.createMarket(IBlinkMarkets.CreateArgs(templateId, keccak256("other"), "x://", false,
             now_ + 1 days, now_ + 2 days, now_ + 4 days, 1));
@@ -85,7 +85,7 @@ contract MarketDurationTest is ProtocolScenario {
 
     // A market created at the class limit cannot absorb any shift: the rejected challenge cancels it.
     function test_rejectedChallengePastTheBoundCancelsWithoutCreditLoss() public {
-        uint64 now_ = token.clock();
+        uint64 now_ = clock.now_();
         uint64 limit = p.maxMarketDuration[0];
         vm.prank(creator);
         uint256 id = markets.createMarket(IBlinkMarkets.CreateArgs(templateId, keccak256("long"), "x://", false,
@@ -122,7 +122,7 @@ contract MarketDurationTest is ProtocolScenario {
     // A market created `slack` seconds below the class limit, challenged and ruled on `slack` seconds after it was
     // meant to open, so the shift is exactly `slack`. Returns the market and the dispute (not yet finalized).
     function _createWithSlack(uint64 slack, bytes32 spec) internal returns (uint256 id, uint256 dispute, uint64 ruleAt) {
-        uint64 now_ = token.clock();
+        uint64 now_ = clock.now_();
         uint64 limit = p.maxMarketDuration[0];
         vm.prank(creator);
         id = markets.createMarket(IBlinkMarkets.CreateArgs(templateId, spec, "x://", false,
@@ -247,7 +247,7 @@ contract MarketDurationTest is ProtocolScenario {
     }
 
     function _createShort2() internal returns (uint256 id) {
-        uint64 now_ = token.clock();
+        uint64 now_ = clock.now_();
         vm.prank(creator);
         id = markets.createMarket(IBlinkMarkets.CreateArgs(templateId, keccak256("short2"), "x://", false,
             now_ + 3 hours, now_ + 4 hours, now_ + 2 days, 100));

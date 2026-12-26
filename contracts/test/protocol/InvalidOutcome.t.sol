@@ -66,7 +66,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         who = fundedActor(label);
         approveSharesAs(who, address(registry));
         vm.prank(who); registry.register();
-        vm.prank(who); token.approve(address(jurors), type(uint256).max);
+        vm.prank(who); stakeToken.approve(address(jurors), type(uint256).max);
         vm.prank(who); jurors.stake(amount * 1e18);
     }
 
@@ -76,7 +76,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         panel[1] = _juror("j2", b);
         if (c != 0) panel[2] = _juror("j3", c);
         bytes32 template = markets.registerTemplate(QuestionClass.A_COMPUTABLE, EVIDENCE, "ipfs://template");
-        uint64 start = token.clock();
+        uint64 start = clock.now_();
         vm.prank(creator);
         marketId = markets.createMarket(IBlinkMarkets.CreateArgs({
             templateId: template, specHash: EVIDENCE, specURI: "ipfs://spec", replay: false,
@@ -94,7 +94,7 @@ contract InvalidOutcomeTest is ProtocolBase {
 
     function _propose(Outcome o) internal {
         _open();
-        if (token.clock() < markets.getMarket(marketId).closeAt) vm.warp(markets.getMarket(marketId).closeAt);
+        if (clock.now_() < markets.getMarket(marketId).closeAt) vm.warp(markets.getMarket(marketId).closeAt);
         vm.prank(proposer); resolution.propose(marketId, o, EVIDENCE, "ipfs://evidence");
     }
 
@@ -118,9 +118,9 @@ contract InvalidOutcomeTest is ProtocolBase {
         uint256 round = d.currentRound;
         uint8[3] memory choices = [a, b, c];
         for (uint256 i; i < 3; ++i) if (choices[i] != ABSTAIN) _commit(id, round, panel[i], choices[i]);
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         for (uint256 i; i < 3; ++i) if (choices[i] != ABSTAIN) _reveal(id, panel[i], choices[i]);
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         resolution.settleRound(id);
         // the current round: the one just settled, or its successor when it restarted
         (, r) = resolution.getDispute(id);
@@ -133,7 +133,7 @@ contract InvalidOutcomeTest is ProtocolBase {
     }
 
     function _finalize(uint256 id) internal {
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         resolution.finalizeDispute(id);
     }
 
@@ -182,7 +182,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         uint256 before = shares.balanceOf(proposer);
         _propose(Outcome.INVALID);
         eq(shares.balanceOf(proposer), before - BOND);
-        vm.warp(token.clock() + p.resultChallengeWindow[0]);
+        vm.warp(clock.now_() + p.resultChallengeWindow[0]);
         resolution.finalizeUnchallenged(marketId);
         _assertFinal(Outcome.INVALID);
         eq(shares.balanceOf(proposer), before);
@@ -209,17 +209,17 @@ contract InvalidOutcomeTest is ProtocolBase {
         _start();
         uint256 id = _dispute(Outcome.YES, Outcome.NO);
         _commit(id, 0, panel[0], 3);
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         vm.expectRevert(BlinkResolution.InvalidChoice.selector);
         _reveal(id, panel[0], 3);
     }
 
     function test_creationDisputeHasTwoChoices() public {
         _start();
-        vm.warp(token.clock() + 1);
+        vm.warp(clock.now_() + 1);
         vm.prank(challenger); uint256 id = resolution.challengeCreation(marketId, 0, EVIDENCE);
         _commit(id, 0, panel[0], INVALID);
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         vm.expectRevert(BlinkResolution.InvalidChoice.selector);
         _reveal(id, panel[0], INVALID);
     }
@@ -244,7 +244,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         _start();
         uint256 id = _dispute(Outcome.YES, Outcome.NO);
         _commit(id, 0, panel[0], YES);
-        vm.warp(token.clock() + 2 hours);
+        vm.warp(clock.now_() + 2 hours);
         resolution.settleRound(id);
         _assertRestarted(id);
     }
@@ -433,7 +433,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         _open();
         IBlinkMarkets.Quote memory q = IBlinkMarkets.Quote(
             marketId, EVIDENCE, maker, taker, side, quantity, price,
-            token.clock(), token.clock() + 30, ++serial, 0
+            clock.now_(), clock.now_() + 30, ++serial, 0
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(MAKER_KEY, markets.hashQuote(q));
         vm.prank(taker); markets.fillQuote(q, abi.encodePacked(r, s, v));
@@ -452,7 +452,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         eq(markets.positionCost(marketId, maker), 34 * ONE);
         eq(markets.positionCost(marketId, taker) + markets.positionCost(marketId, maker), markets.getMarket(marketId).escrowMicros);
         _propose(Outcome.INVALID);
-        vm.warp(token.clock() + p.resultChallengeWindow[0]);
+        vm.warp(clock.now_() + p.resultChallengeWindow[0]);
         resolution.finalizeUnchallenged(marketId);
         uint256 takerBefore = shares.balanceOf(taker);
         uint256 makerBefore = shares.balanceOf(maker);

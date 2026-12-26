@@ -76,22 +76,22 @@ abstract contract ProtocolScenario is ProtocolBase {
         keeper = actor("keeper");
         _identity(keeper);
         vm.startPrank(j1);
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
         jurors.stake(510e18);
         vm.stopPrank();
         vm.startPrank(j2);
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
         jurors.stake(490e18);
         vm.stopPrank();
         vm.prank(maker); markets.depositMaker(300 * ONE);
         vm.prank(maker2); markets.depositMaker(300 * ONE);
         vm.prank(creator);
         templateId = markets.registerTemplate(QuestionClass.A_COMPUTABLE, EVIDENCE, "fixture://template");
-        vm.warp(token.clock() + 1);
+        vm.warp(clock.now_() + 1);
     }
 
     function _create(uint64 pairs) internal returns (uint256 id) {
-        uint64 now_ = token.clock();
+        uint64 now_ = clock.now_();
         vm.prank(creator);
         id = markets.createMarket(IBlinkMarkets.CreateArgs(templateId, keccak256(abi.encode(++serial)),
             "fixture://spec", false, now_ + 1 days, now_ + 2 days, now_ + 4 days, pairs));
@@ -99,7 +99,7 @@ abstract contract ProtocolScenario is ProtocolBase {
 
     function _open(uint256 id) internal {
         uint64 at = markets.getMarket(id).openAt;
-        if (token.clock() < at) vm.warp(at);
+        if (clock.now_() < at) vm.warp(at);
         vm.prank(keeper); markets.open(id);
     }
 
@@ -114,7 +114,7 @@ abstract contract ProtocolScenario is ProtocolBase {
     {
         address seller = vm.addr(key);
         q = IBlinkMarkets.Quote(id, markets.getMarket(id).specHash, seller, buyer, side, qty, price,
-            token.clock(), token.clock() + 30, ++serial, markets.makerEpoch(seller));
+            clock.now_(), clock.now_() + 30, ++serial, markets.makerEpoch(seller));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, markets.hashQuote(q));
         signature = abi.encodePacked(r, s, v);
     }
@@ -131,7 +131,7 @@ abstract contract ProtocolScenario is ProtocolBase {
 
     function _unchallenged(uint256 id) internal {
         _propose(id);
-        vm.warp(token.clock() + p.resultChallengeWindow[0]);
+        vm.warp(clock.now_() + p.resultChallengeWindow[0]);
         vm.prank(keeper); resolution.finalizeUnchallenged(id);
     }
 
@@ -173,7 +173,7 @@ abstract contract ProtocolScenario is ProtocolBase {
         eq(markets.finalizedCount(), expectedCount);
         eq(registry.creditOf(creator, Role.CREATOR), expectedCredit);
         vm.prank(creator); registry.requestRoleExit(Role.CREATOR);
-        vm.warp(token.clock() + p.roleExitCooldown);
+        vm.warp(clock.now_() + p.roleExitCooldown);
         vm.prank(creator); registry.withdrawRole(Role.CREATOR);
         vm.expectRevert(BlinkResolution.InvalidState.selector);
         vm.prank(keeper); resolution.finalizeTimeout(id);
@@ -195,7 +195,7 @@ contract LifecycleTest is ProtocolScenario {
         vm.prank(maker); markets.withdrawMaker(free);
         free = markets.makerFree(maker2);
         vm.prank(maker2); markets.withdrawMaker(free);
-        vm.warp(token.clock() + 7 days);
+        vm.warp(clock.now_() + 7 days);
         vm.prank(j1); jurors.claimRewards();
         vm.prank(j2); jurors.claimRewards();
         eq(shares.balanceOf(creator), 890_037_500 * MICRO);
@@ -241,7 +241,7 @@ contract LifecycleTest is ProtocolScenario {
         eq(registry.creditOf(j1, Role.JUROR), 1);
         vm.prank(proposer); registry.requestRoleExit(Role.PROPOSER);
         vm.prank(challenger); registry.requestRoleExit(Role.CHALLENGER);
-        vm.warp(token.clock() + 7 days);
+        vm.warp(clock.now_() + 7 days);
         vm.prank(j1); jurors.claimRewards(); vm.prank(j2); jurors.claimRewards();
         vm.prank(proposer); registry.withdrawRole(Role.PROPOSER);
         vm.prank(challenger); registry.withdrawRole(Role.CHALLENGER);
@@ -257,7 +257,7 @@ contract LifecycleTest is ProtocolScenario {
         eq(markets.openPayoutTotal(), 0); eq(markets.finalizedCount(), 0);
         eq(markets.getMarket(id).creationBond, 0);
         vm.prank(creator); registry.requestRoleExit(Role.CREATOR);
-        vm.warp(token.clock() + 7 days);
+        vm.warp(clock.now_() + 7 days);
         vm.prank(j1); jurors.claimRewards(); vm.prank(j2); jurors.claimRewards();
         vm.prank(creator); registry.withdrawRole(Role.CREATOR);
     }
@@ -289,7 +289,7 @@ contract LifecycleTest is ProtocolScenario {
         eq(jurors.openVotes(j1), 0);
         _creatorFinal(id, Outcome.INVALID, before, 0, 0); // never opened, so no fees: not counted
         vm.prank(challenger); registry.requestRoleExit(Role.CHALLENGER);
-        vm.warp(token.clock() + p.roleExitCooldown);
+        vm.warp(clock.now_() + p.roleExitCooldown);
         vm.prank(challenger); registry.withdrawRole(Role.CHALLENGER);
     }
 
@@ -312,7 +312,7 @@ contract LifecycleTest is ProtocolScenario {
         _unchallenged(id);
         (BlinkRegistry next,,,) = deployGeneration(p, address(registry));
         vm.prank(creator); token.delegate(creator);
-        vm.warp(token.clock() + 1);
+        vm.warp(clock.now_() + 1);
         address[] memory targets = new address[](1); targets[0] = address(gov);
         uint256[] memory values = new uint256[](1);
         bytes[] memory calls = new bytes[](1); calls[0] = abi.encodeCall(gov.adoptSuccessor, (address(next)));

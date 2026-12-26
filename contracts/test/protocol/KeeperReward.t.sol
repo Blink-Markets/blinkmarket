@@ -164,7 +164,7 @@ contract KeeperRewardTest is ProtocolScenario {
     function test_createMarketRevertsWhenOnlyTheBondIsApproved() public {
         uint256 bond = markets.getMarket(_create(100)).creationBond;
         vm.prank(creator); shares.approve(address(markets), bond);
-        uint64 now_ = token.clock();
+        uint64 now_ = clock.now_();
         IBlinkMarkets.CreateArgs memory args = IBlinkMarkets.CreateArgs(templateId, keccak256("bond only"),
             "fixture://spec", false, now_ + 1 days, now_ + 2 days, now_ + 4 days, 100);
         vm.expectRevert();
@@ -197,7 +197,7 @@ contract KeeperRewardTest is ProtocolScenario {
     // A rejected challenge whose shift would pass the duration bound ends the market (issue #61), so the call that
     // does it takes the escrow: no later call could.
     function _createAtTheBoundAndRejectTheChallenge() internal returns (uint256 id, uint256 dispute) {
-        uint64 now_ = token.clock();
+        uint64 now_ = clock.now_();
         vm.prank(creator);
         id = markets.createMarket(IBlinkMarkets.CreateArgs(templateId, keccak256("at the bound"), "fixture://spec",
             false, now_ + 3 hours, now_ + 4 hours, now_ + p.maxMarketDuration[0], 100));
