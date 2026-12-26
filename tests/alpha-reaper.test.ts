@@ -18,6 +18,7 @@ const planFor = (suffix: string) => ({
   database: "blink_alpha_" + suffix,
   roles: ["api", "indexer", "worker", "deploy"].map((role) => `alpha_${role}_${suffix}`),
   specDirectory: "/tmp/blink-alpha-specs-" + suffix,
+  controlApplication: "blink-alpha-control-" + suffix,
 });
 const suffix = "0123456789abcdef";
 const plan = planFor(suffix);
@@ -50,8 +51,18 @@ test("a message the reaper does not understand is refused and leaves the plan as
   assert.deepEqual(state, { plan, services: new Set([11]), done: false });
 });
 
+test("a second database session is refused: the first one is the one to wait for", () => {
+  const state = empty();
+  assert.ok(send(state, { controlBackend: 4321 }));
+  assert.equal(send(state, { controlBackend: 4322 }), false);
+  assert.equal(state.controlBackend, 4321);
+});
+
 test("only a plan with the names the platform generates and a server to connect to is accepted", () => {
   const wrong: Record<string, unknown>[] = [
+    { controlApplication: undefined },
+    { controlApplication: "psql" },
+    { controlApplication: "blink-alpha-control-" + "f".repeat(16) },
     { database: undefined },
     { database: "postgres" },
     { database: 'blink_alpha_0123456789abcdef"; DROP DATABASE postgres; --' },

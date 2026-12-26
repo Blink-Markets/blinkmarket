@@ -452,6 +452,7 @@ async function startPostgresPlatform(
     database: databaseName,
     roles: Object.values(logins).map((login) => login.user),
     specDirectory,
+    controlApplication: "blink-alpha-control-" + suffix,
   };
   if (!isReaperPlan(reaperTarget))
     throw new Error(
@@ -462,6 +463,8 @@ async function startPostgresPlatform(
   const control = new pg.Client({ connectionString: adminUrl });
   try {
     await control.connect();
+    // So that the reaper ends this session and no other. Set here, where the URL cannot override it.
+    await control.query("SELECT set_config('application_name', $1, false)", [reaperTarget.controlApplication]);
   } catch (error) {
     await reaper.disarm();
     throw error;

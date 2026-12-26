@@ -9,8 +9,10 @@ export interface ReaperPlan {
   database: string;
   roles: string[];
   specDirectory: string;
+  /** The `application_name` of the session that runs the platform's CREATE statements. */
+  controlApplication: string;
 }
-/** `controlBackend` is the server session that runs the platform's CREATE statements. */
+/** `controlBackend` is the server process of that session. */
 export type ReaperMessage = ReaperPlan | { controlBackend: number } | { started: number } | { exited: number } | "done";
 
 export interface ReaperState {
@@ -33,7 +35,7 @@ type Unchecked = Partial<Record<keyof ReaperPlan, unknown>>;
  * Whether the plan names what platform.ts generates, on a server that can be named. platform.ts asks
  * this before it creates anything: a plan the reaper would refuse is one it could not clean up after.
  */
-export function isReaperPlan({ adminUrl, database, roles, specDirectory }: Unchecked): boolean {
+export function isReaperPlan({ adminUrl, database, roles, specDirectory, controlApplication }: Unchecked): boolean {
   const suffix = typeof database === "string" ? /^blink_alpha_([0-9a-f]{16})$/.exec(database)?.[1] : undefined;
   return (
     suffix !== undefined &&
@@ -45,7 +47,8 @@ export function isReaperPlan({ adminUrl, database, roles, specDirectory }: Unche
     LOGINS.every((login) => roles.includes(`alpha_${login}_${suffix}`)) &&
     typeof specDirectory === "string" &&
     isAbsolute(specDirectory) &&
-    basename(specDirectory) === "blink-alpha-specs-" + suffix
+    basename(specDirectory) === "blink-alpha-specs-" + suffix &&
+    controlApplication === "blink-alpha-control-" + suffix
   );
 }
 

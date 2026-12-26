@@ -30,7 +30,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 if (state.plan && !state.done) await reap(state.plan, state);
 
 async function reap(
-  { adminUrl, database, roles, specDirectory }: ReaperPlan,
+  { adminUrl, database, roles, specDirectory, controlApplication }: ReaperPlan,
   { services, controlBackend }: ReaperState,
 ) {
   const attempt = async (what: string, step: () => unknown) => {
@@ -53,10 +53,13 @@ async function reap(
   const admin = new pg.Client({ connectionString: adminUrl });
   await attempt("connect", () => admin.connect());
   // The server finishes a CREATE whose client is gone: a DROP before that would find nothing. A
-  // session that does not end by itself is ended, so that nothing is created after the drops.
+  // session that does not end by itself is ended, so that nothing is created after the drops. A pid
+  // can have been given to another session since: only the one that says it is the platform's counts.
+  const platformSession = "FROM pg_stat_activity WHERE pid = $1 AND application_name = $2";
+  const identity = [controlBackend, controlApplication];
   const ended = async () => {
     const deadline = Date.now() + SESSION_END_TIMEOUT_MS;
-    while ((await admin.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1", [controlBackend])).rowCount) {
+    while ((await admin.query("SELECT 1 " + platformSession, identity)).rowCount) {
       if (Date.now() > deadline) return false;
       await delay(50);
     }
@@ -66,7 +69,7 @@ async function reap(
   if (controlBackend !== undefined)
     await attempt("control session", async () => {
       if (await ended()) return;
-      await admin.query("SELECT pg_terminate_backend($1)", [controlBackend]);
+      await admin.query("SELECT pg_terminate_backend(pid) " + platformSession, identity);
       if (!(await ended())) throw new Error("still open after it was terminated");
     });
   await attempt("drop database", () => admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`));
