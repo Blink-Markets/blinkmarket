@@ -218,7 +218,8 @@ inferring what code does or what a word means, observes first.
 - Rounds build on each other: the second round gets the first round's findings and the fixes,
   and checks those and what the fixes touched. At most two rounds; an Important finding still
   open after the second goes to a person. Only an Important finding starts a round: a Nit is
-  fixed along the way or recorded, and a look at a Nit-only push is not a round.
+  fixed along the way or recorded, and the one look at a Nit-only push after an approval is not
+  a round ([AGENT_PROCESS.md](AGENT_PROCESS.md)).
 - A finding is **Important** (fixed before the merge), **Nit** (fixed or recorded) or
   **Pre-existing** (not caused by this change: an issue, not a blocker). REVIEW.md defines them.
 - When a check or a code owner pulls in a reviewer, it says why, so the reviewer does not have to

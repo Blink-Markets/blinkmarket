@@ -37,8 +37,9 @@ without waiting to be asked, unless the user says otherwise (user preference sin
 A pull request that changes a check is opened the same way and left for the owner to merge.
 
 - Include only in-scope changes: no secrets, unrelated user edits or generated files. Update the delivery or progress doc with the scope, the results
-  and the limits; a slice is not a milestone. A change that only closes an issue has no such doc:
-  its pull request and the issue are the record.
+  and the limits; a slice is not a milestone. When no delivery or progress doc covers the
+  changed area, the pull request (and its issue, if any) records the scope, the results and the
+  limits instead.
 - Fill in the pull request template with the real results. If a push is rejected, report it and
   keep the local changes.
 - Record the reviewer's approval and the reviewed commit in the pull request. Squash-merge only
