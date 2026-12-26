@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base } from "@playwright/test";
 import { erc20Abi, keccak256, parseEventLogs, toBytes, type Abi, type Hex } from "viem";
 import { formatUnixUtc } from "../../../apps/web/content/market-view.ts";
 import { NO_CONTENT_HASH, createBlinkClient, forecastTypedData } from "../../../packages/client/src/index.ts";
@@ -124,9 +124,26 @@ interface Stack {
   marketId: string;
 }
 
-const test = base.extend<{ stack: Stack }>({
+const test = base.extend<{ stack: Stack; requestLog: void }>({
+  // A failed test names what the page asked for and how each request ended.
+  requestLog: [
+    async ({ page, stack }, use, testInfo) => {
+      const seen: string[] = [];
+      const outside = (url: string) => !url.startsWith(stack.siteUrl);
+      page.on("response", (r) => {
+        if (outside(r.url())) seen.push(`${r.status()} ${r.url()}`);
+      });
+      page.on("requestfailed", (r) => {
+        if (outside(r.url())) seen.push(`FAILED (${r.failure()?.errorText}) ${r.url()}`);
+      });
+      await use();
+      if (testInfo.status !== testInfo.expectedStatus)
+        console.error(`the stack's API is ${stack.apiUrl}; the page's requests elsewhere:\n${seen.join("\n") || "none"}`);
+    },
+    { auto: true },
+  ],
   stack: [
-    async ({}, use) => {
+    async ({}, use, testInfo) => {
       const sitePort = await freePort();
       const alpha = await startLocalAlpha({
         forecastSchedule: SCHEDULE,
@@ -138,10 +155,10 @@ const test = base.extend<{ stack: Stack }>({
         // Built while the forecast window runs out.
         site = await startSite(alpha.apiUrl, sitePort);
         await use({ apiUrl: alpha.apiUrl, siteUrl: site.url, marketId });
-      } catch (error) {
-        console.error(alpha.failureLogs()); // Codes only: the processes print no secrets.
-        throw error;
       } finally {
+        // A failed test does not throw here, so its status says whether to print the services' logs.
+        // Codes only: the processes print no secrets.
+        if (testInfo.status !== testInfo.expectedStatus) console.error(alpha.failureLogs());
         try {
           await site?.stop();
         } finally {
@@ -170,23 +187,8 @@ type Market = {
 };
 type Spec = { ok: true; spec: { title: string; question: string } };
 
-/** Every request the page sends to another origin, with its outcome, to name the cause of a failure. */
-function watchRequests(page: Page, siteUrl: string) {
-  const seen: string[] = [];
-  const outside = (url: string) => !url.startsWith(siteUrl);
-  page.on("response", (r) => {
-    if (outside(r.url())) seen.push(`${r.status()} ${r.url()}`);
-  });
-  page.on("requestfailed", (r) => {
-    if (outside(r.url())) seen.push(`FAILED (${r.failure()?.errorText}) ${r.url()}`);
-  });
-  return seen;
-}
-
 test("the site lists a market of the local stack and shows it as the API returns it", async ({ page, stack }) => {
   const { apiUrl, siteUrl, marketId } = stack;
-  const requests = watchRequests(page, siteUrl);
-  const fromApi = () => `the page's requests:\n${requests.join("\n") || "none"}\nthe stack's API is ${apiUrl}`;
 
   // The deadline of the forecast window passes on the database clock: wait for the API to report it.
   await waitFor(
@@ -211,17 +213,21 @@ test("the site lists a market of the local stack and shows it as the API returns
   const percent = `${(PROBABILITY_BPS / 100).toFixed(1)}%`;
 
   await page.goto(siteUrl + "/markets");
+  // The list or its error, so that a failed read shows the page's own words.
+  await expect(page.getByTestId("live-market-row").first().or(page.getByTestId("live-markets-error"))).toContainText(
+    detail.spec.spec.title,
+  );
   const row = page.getByTestId("live-market-row").filter({ hasText: listed!.spec.spec.title });
-  await expect(row, fromApi()).toHaveCount(1);
-  await expect(row.getByTestId("live-row-consensus"), fromApi()).toContainText(percent);
+  await expect(row).toHaveCount(1);
+  await expect(row.getByTestId("live-row-consensus")).toContainText(percent);
   await expect(row.getByTestId("live-row-state")).toHaveText("State: Open");
   await expect(row.getByTestId("live-row-mode")).toHaveText(`Mode: ${listed!.market.replay ? "REPLAY" : "LIVE"}`);
 
   await row.getByRole("link", { name: listed!.spec.spec.title }).click();
   await expect(page).toHaveURL(new RegExp(`/markets/live/?\\?id=${marketId}$`));
-  await expect(page.getByRole("heading", { level: 1 }), fromApi()).toHaveText(detail.spec.spec.title);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(detail.spec.spec.title);
   await expect(page.getByText(detail.spec.spec.question)).toBeVisible();
-  await expect(page.getByTestId("live-consensus"), fromApi()).toHaveText(percent);
+  await expect(page.getByTestId("live-consensus")).toHaveText(percent);
   const fact = (label: string) => page.getByText(label, { exact: true }).locator("xpath=following-sibling::span[1]").first();
   await expect(fact("State")).toHaveText("Open");
   await expect(fact("Close")).toHaveText(formatUnixUtc(detail.market.closeAt)!);
