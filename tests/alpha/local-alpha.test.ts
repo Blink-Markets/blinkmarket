@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -34,6 +35,7 @@ import {
   minTakerFeeOf,
   verifySignedQuote,
 } from "../../packages/client/src/index.ts";
+import { isReaperPlan, type ReaperPlan } from "../../scripts/alpha/reaper-messages.ts";
 import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { quoteTypes, type QuoteFields } from "../../packages/schemas/src/index.ts";
 import { rebuildChainProjection } from "../../packages/application/src/chain-indexer.ts";
@@ -158,10 +160,20 @@ test(
 );
 
 /** What one platform created, as it tells its reaper. */
-interface PlatformNames {
-  database: string;
-  roles: string[];
-  specDirectory: string;
+type PlatformNames = Pick<ReaperPlan, "database" | "roles" | "specDirectory">;
+
+/** The line as the plan the reaper takes: nothing else names something to look up or to drop. */
+const namesIn = (line: any): PlatformNames | undefined =>
+  line?.database !== undefined && isReaperPlan({ ...line, adminUrl }) ? (line as PlatformNames) : undefined;
+
+/** A line of the child as JSON; another line, whatever printed it, says nothing. */
+function parsed(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
 }
 
 const alive = (pid: number) => {
@@ -219,7 +231,7 @@ async function withPlatformProcess(
   child.stderr.pipe(process.stderr, { end: false });
   let output = "";
   child.stdout.on("data", (chunk) => (output += String(chunk)));
-  const lines = () => output.split("\n").slice(0, -1).map((line) => JSON.parse(line));
+  const lines = (): any[] => output.split("\n").slice(0, -1).map(parsed);
   const find = <T>(pick: (line: any) => T | undefined) => lines().map(pick).find((found) => found !== undefined);
   const printed = <T>(what: string, pick: (line: any) => T | undefined) =>
     waitFor(
@@ -232,9 +244,12 @@ async function withPlatformProcess(
       120_000,
       20,
     );
-  const names = () => printed("the names of the platform", (line) => (line?.database ? (line as PlatformNames) : undefined));
+  const names = () => printed("the names of the platform", namesIn);
   // From the platform's own list, not only from what the reaper was told: that is under test.
-  const pids = () => [...new Set<number>(lines().flatMap((line) => line?.ready ?? (line?.started ? [line.started] : [])))];
+  const pids = () =>
+    [...new Set<unknown>(lines().flatMap((line) => line?.ready ?? (line?.started ? [line.started] : [])))].filter(
+      (pid): pid is number => Number.isInteger(pid) && (pid as number) > 1,
+    );
   try {
     await run({
       admin,
@@ -246,7 +261,8 @@ async function withPlatformProcess(
         const platform = await names();
         return [
           ...(await existing(admin, platform)),
-          ...(await readdir(temporary)).filter((entry) => join(temporary, entry) === platform.specDirectory),
+          // The directory is this test's own, so any spec directory in it is this platform's.
+          ...(await readdir(temporary)).filter((entry) => entry.startsWith("blink-alpha-specs-")),
           ...services.filter(alive).map((pid) => "process " + pid),
         ];
       },
@@ -257,7 +273,7 @@ async function withPlatformProcess(
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
     await gone;
     for (const pid of pids().filter(alive)) process.kill(pid, "SIGKILL");
-    const platform = find((line) => (line?.database ? (line as PlatformNames) : undefined));
+    const platform = find(namesIn);
     if (platform) await drop(admin, platform);
     await rm(temporary, { recursive: true, force: true });
     await admin.end();
@@ -297,8 +313,14 @@ const interrupt = (signal: NodeJS.Signals, target: "process" | "group", at: "dat
   besideAnotherPlatform(() =>
     withPlatformProcess(async ({ admin, child, printed, names, gone, left }) => {
       const platform = await names();
-      if (at === "ready") await printed("the platform to be ready", (line) => line?.ready);
-      else
+      const existingAtPlan = await printed("what existed when the reaper was told", (line) => line?.existingAtPlan);
+      assert.equal(existingAtPlan, 0, "the reaper is told what will be created before any of it exists");
+      if (at === "ready") {
+        await printed("the platform to be ready", (line) => line?.ready);
+        // What the reaper was told is what was created, so that looking for it afterwards means something.
+        assert.deepEqual(await existing(admin, platform), [...platform.roles, platform.database].sort());
+        assert.ok(existsSync(platform.specDirectory), "the spec directory the reaper was told of");
+      } else
         await waitFor("the database", async () => (await existing(admin, platform)).includes(platform.database), 120_000, 20);
       process.kill(target === "group" ? -child.pid! : child.pid!, signal);
       await gone;

@@ -21,11 +21,19 @@ export interface ReaperState {
   done: boolean;
 }
 
+/** The platform's logins, one per process and one for the registration. */
+const LOGINS = ["api", "indexer", "worker", "deploy"];
+
 // Never 0, 1 or negative: `kill` reads those as this process group, init or a group.
 const isPid = (value: unknown) => Number.isInteger(value) && (value as number) > 1;
 
-function isPlan(value: Partial<Record<keyof ReaperPlan, unknown>>): boolean {
-  const { adminUrl, database, roles, specDirectory, controlBackend } = value;
+type Unchecked = Partial<Record<keyof ReaperPlan, unknown>>;
+
+/**
+ * Whether the plan names what platform.ts generates, on a server that can be named. platform.ts asks
+ * this before it creates anything: a plan the reaper would refuse is one it could not clean up after.
+ */
+export function isReaperTarget({ adminUrl, database, roles, specDirectory }: Unchecked): boolean {
   const suffix = typeof database === "string" ? /^blink_alpha_([0-9a-f]{16})$/.exec(database)?.[1] : undefined;
   return (
     suffix !== undefined &&
@@ -33,13 +41,15 @@ function isPlan(value: Partial<Record<keyof ReaperPlan, unknown>>): boolean {
     typeof adminUrl === "string" &&
     /^postgres(ql)?:\/\//.test(adminUrl) &&
     Array.isArray(roles) &&
-    roles.every((role) => typeof role === "string" && new RegExp(`^alpha_(api|indexer|worker|deploy)_${suffix}$`).test(role)) &&
+    roles.length === LOGINS.length &&
+    LOGINS.every((login) => roles.includes(`alpha_${login}_${suffix}`)) &&
     typeof specDirectory === "string" &&
     isAbsolute(specDirectory) &&
-    basename(specDirectory) === "blink-alpha-specs-" + suffix &&
-    isPid(controlBackend)
+    basename(specDirectory) === "blink-alpha-specs-" + suffix
   );
 }
+
+export const isReaperPlan = (plan: Unchecked) => isReaperTarget(plan) && isPid(plan.controlBackend);
 
 /** Applies one line to `state`. A line that is refused answers false and leaves `state` as it was. */
 export function receive(state: ReaperState, line: string): boolean {
@@ -59,7 +69,7 @@ export function receive(state: ReaperState, line: string): boolean {
   const { started, exited } = message as { started?: unknown; exited?: unknown };
   if (isPid(started)) state.services.add(started as number);
   else if (isPid(exited)) state.services.delete(exited as number);
-  else if (!state.plan && isPlan(message)) state.plan = message as ReaperPlan;
+  else if (!state.plan && isReaperPlan(message)) state.plan = message as ReaperPlan;
   else return false;
   return true;
 }

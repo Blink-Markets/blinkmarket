@@ -62,7 +62,7 @@ import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { collateralOf, presets, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
 import { startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
 import { createTestDatabase } from "../../tests/helpers/database.ts";
-import type { ReaperMessage } from "./reaper-messages.ts";
+import { isReaperTarget, type ReaperMessage } from "./reaper-messages.ts";
 
 /**
  * The platform of the local alpha (P2 spec 2.1.3, P3 spec 2.1.2): what the platform consists of and
@@ -392,7 +392,6 @@ async function startPostgresPlatform(
   const adminUrl = options.adminUrl ?? process.env.TEST_POSTGRES_ADMIN_URL;
   if (!adminUrl) throw new Error("TEST_POSTGRES_ADMIN_URL_REQUIRED");
   const schedule = options.forecastSchedule ?? ALPHA_FORECAST_SCHEDULE;
-  await assertPortFree(WORKER_PORT, "ALPHA_WORKER_PORT_IN_USE");
 
   const suffix = randomUUID().replaceAll("-", "").slice(0, 16);
   const databaseName = "blink_alpha_" + suffix;
@@ -415,6 +414,21 @@ async function startPostgresPlatform(
     return url.toString();
   };
 
+  const specDirectory = join(tmpdir(), "blink-alpha-specs-" + suffix);
+  // What the reaper is to remove, should this process end without stop(). Checked before anything
+  // exists: the reaper refuses what it cannot read, and would then clean up nothing.
+  const reaperTarget = {
+    adminUrl,
+    database: databaseName,
+    roles: Object.values(logins).map((login) => login.user),
+    specDirectory,
+  };
+  if (!isReaperTarget(reaperTarget))
+    throw new Error(
+      "LOCAL_ALPHA_PLAN_REFUSED: the admin URL must start with postgresql:// or postgres://, and TMPDIR must be an absolute path",
+    );
+  await assertPortFree(WORKER_PORT, "ALPHA_WORKER_PORT_IN_USE");
+
   const control = new pg.Client({ connectionString: adminUrl });
   await control.connect();
   const cleanups: (() => Promise<unknown>)[] = [];
@@ -427,7 +441,6 @@ async function startPostgresPlatform(
   let heartbeat: Heartbeat | undefined;
   let reaper: Awaited<ReturnType<typeof startReaper>> | undefined;
   const processes: ReturnType<typeof startProcess>[] = [];
-  const specDirectory = join(tmpdir(), "blink-alpha-specs-" + suffix);
   let stopping: Promise<void> | undefined;
   const stop = () =>
     (stopping ??= (async () => {
@@ -450,10 +463,7 @@ async function startPostgresPlatform(
     // Before anything exists, so that an interruption at any later point leaves nothing behind.
     reaper = await startReaper(options.reaperObserver);
     reaper.tell({
-      adminUrl,
-      database: databaseName,
-      roles: Object.values(logins).map((login) => login.user),
-      specDirectory,
+      ...reaperTarget,
       controlBackend: (control as pg.Client & { processID: number }).processID,
     });
 
