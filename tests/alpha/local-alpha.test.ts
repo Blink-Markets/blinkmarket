@@ -233,7 +233,8 @@ async function withPlatformProcess(
       20,
     );
   const names = () => printed("the names of the platform", (line) => (line?.database ? (line as PlatformNames) : undefined));
-  const pids = () => lines().flatMap((line) => (line?.started ? [line.started as number] : []));
+  // From the platform's own list, not only from what the reaper was told: that is under test.
+  const pids = () => [...new Set<number>(lines().flatMap((line) => line?.ready ?? (line?.started ? [line.started] : [])))];
   try {
     await run({
       admin,
