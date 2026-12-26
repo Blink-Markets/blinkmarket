@@ -9,20 +9,29 @@ import { receive, type ReaperPlan, type ReaperState } from "./reaper-messages.ts
 // a test runner that is interrupted calls process.exit() without running the caller's cleanup, where
 // nothing asynchronous runs any more. So platform.ts starts this process, in a process group of its
 // own (a Ctrl-C does not reach it), and writes to its stdin, one JSON value per line: what it is
-// about to create, then each service process it starts or sees end, and "done" after its own stop.
-// The pipe closes when that process ends, however it ends; without "done", everything is removed here.
+// about to create, then its database session, each service process it starts or sees end, and "done"
+// after its own stop. This process answers on stdout, once, "accepted" for the plan (or "refused"):
+// platform.ts creates nothing before that. The pipe closes when that process ends, however it ends; without "done", everything is removed here.
 
-const SESSION_END_TIMEOUT_MS = 30_000;
+const SESSION_END_TIMEOUT_MS = Number(process.argv[2] ?? 30_000);
+
+// The platform can be gone before it reads the answer: that must not end this process.
+process.stdout.on("error", () => undefined);
 
 const state: ReaperState = { services: new Set(), done: false };
-for await (const line of createInterface({ input: process.stdin }))
+for await (const line of createInterface({ input: process.stdin })) {
+  const planned = state.plan !== undefined;
   // Not the line itself: a plan carries the database password.
-  if (!receive(state, line)) console.error("LOCAL_ALPHA_REAPER_MESSAGE_REFUSED");
-if (state.plan && !state.done) await reap(state.plan, state.services);
+  if (!receive(state, line)) {
+    console.error("LOCAL_ALPHA_REAPER_MESSAGE_REFUSED");
+    if (!planned) process.stdout.write("refused\n");
+  } else if (!planned && state.plan) process.stdout.write("accepted\n");
+}
+if (state.plan && !state.done) await reap(state.plan, state);
 
 async function reap(
-  { adminUrl, database, roles, specDirectory, controlBackend }: ReaperPlan,
-  services: ReadonlySet<number>,
+  { adminUrl, database, roles, specDirectory }: ReaperPlan,
+  { services, controlBackend }: ReaperState,
 ) {
   const attempt = async (what: string, step: () => unknown) => {
     try {
@@ -43,14 +52,23 @@ async function reap(
   await attempt("spec directory", () => rm(specDirectory, { recursive: true, force: true }));
   const admin = new pg.Client({ connectionString: adminUrl });
   await attempt("connect", () => admin.connect());
-  // The server finishes a CREATE whose client is gone: a DROP before that would find nothing.
-  await attempt("control session", async () => {
+  // The server finishes a CREATE whose client is gone: a DROP before that would find nothing. A
+  // session that does not end by itself is ended, so that nothing is created after the drops.
+  const ended = async () => {
     const deadline = Date.now() + SESSION_END_TIMEOUT_MS;
     while ((await admin.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1", [controlBackend])).rowCount) {
-      if (Date.now() > deadline) throw new Error("still open");
+      if (Date.now() > deadline) return false;
       await delay(50);
     }
-  });
+    return true;
+  };
+  // Without a session, the platform ended before it could send a CREATE.
+  if (controlBackend !== undefined)
+    await attempt("control session", async () => {
+      if (await ended()) return;
+      await admin.query("SELECT pg_terminate_backend($1)", [controlBackend]);
+      if (!(await ended())) throw new Error("still open after it was terminated");
+    });
   await attempt("drop database", () => admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`));
   for (const role of roles) await attempt("drop role " + role, () => admin.query(`DROP ROLE IF EXISTS "${role}"`));
   await attempt("close", () => admin.end());

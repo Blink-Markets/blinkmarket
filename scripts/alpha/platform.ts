@@ -62,7 +62,7 @@ import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { collateralOf, presets, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
 import { startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
 import { createTestDatabase } from "../../tests/helpers/database.ts";
-import { isReaperTarget, type ReaperMessage } from "./reaper-messages.ts";
+import { isReaperPlan, type ReaperMessage, type ReaperPlan } from "./reaper-messages.ts";
 
 /**
  * The platform of the local alpha (P2 spec 2.1.3, P3 spec 2.1.2): what the platform consists of and
@@ -104,6 +104,7 @@ export const HEARTBEAT_MS = 1000;
 const READY_TIMEOUT_MS = 90_000;
 const LOG_LINES = 120;
 const INDEXER_POLL_MS = 500;
+const REAPER_READY_TIMEOUT_MS = 30_000;
 const OUTBOX_DISPATCH_MS = 1000;
 const SCHEDULE_MS = 15_000;
 const TX_TRACKING_MS = 2000;
@@ -285,26 +286,53 @@ function startProcess(
 }
 
 /**
- * Starts reaper.ts, which removes what the platform created if this process ends without stopping it.
- * `observe` sees every message the reaper is told.
+ * Starts reaper.ts, which removes what the platform created if this process ends without stopping it,
+ * and resolves once it has accepted `plan`: nothing may be created before that. `observe` sees every
+ * message the reaper is told; `entry` and `readyTimeoutMs` let a test put a faulty reaper in place.
  */
-async function startReaper(observe?: (message: ReaperMessage) => void) {
-  const child = spawn(process.execPath, ["--import", "tsx", "scripts/alpha/reaper.ts"], {
+async function startReaper(
+  plan: ReaperPlan,
+  observe?: (message: ReaperMessage) => void,
+  { entry = "scripts/alpha/reaper.ts", readyTimeoutMs = REAPER_READY_TIMEOUT_MS } = {},
+) {
+  const child = spawn(process.execPath, ["--import", "tsx", entry], {
     cwd: repository,
     detached: true,
-    stdio: ["pipe", "ignore", "inherit"],
+    stdio: ["pipe", "pipe", "inherit"],
   });
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   await new Promise<void>((resolve, reject) => child.once("spawn", resolve).once("error", reject));
   // A reaper that is gone cannot be written to; `disarm` reports it.
   child.stdin.on("error", () => undefined);
-  // It outlives this process by design, so it does not keep this one running.
-  child.unref();
-  (child.stdin as Socket).unref();
+  child.stdout.on("error", () => undefined);
   const tell = (message: ReaperMessage) => {
     child.stdin.write(JSON.stringify(message) + "\n");
     observe?.(message);
   };
+  tell(plan);
+  const answer = await new Promise<"ACCEPTED" | "REFUSED" | "EXITED" | "TIMEOUT">((resolve) => {
+    const timer = setTimeout(() => resolve("TIMEOUT"), readyTimeoutMs);
+    const settle = (answer: "ACCEPTED" | "REFUSED" | "EXITED") => {
+      clearTimeout(timer);
+      resolve(answer);
+    };
+    let said = "";
+    child.stdout.on("data", (chunk) => {
+      said += String(chunk);
+      if (said.includes("\n")) settle(said.startsWith("accepted\n") ? "ACCEPTED" : "REFUSED");
+    });
+    child.once("close", () => settle("EXITED"));
+  });
+  // The one answer has been read, or none will be.
+  child.stdout.destroy();
+  if (answer !== "ACCEPTED") {
+    child.kill("SIGKILL");
+    await exited;
+    throw new Error("LOCAL_ALPHA_REAPER_" + answer);
+  }
+  // It outlives this process by design, so it does not keep this one running.
+  child.unref();
+  (child.stdin as Socket).unref();
   return {
     tell,
     /** After a complete stop: nothing is left to remove. */
@@ -387,6 +415,8 @@ async function startPostgresPlatform(
     corsOrigins?: readonly string[];
     /** Sees what the reaper is told: what was created, and each service that started or ended. */
     reaperObserver?: (message: ReaperMessage) => void;
+    /** For the tests of the reaper's start: another program in its place, and how long to wait for it. */
+    reaperProcess?: { entry?: string; readyTimeoutMs?: number };
   } = {},
 ) {
   const adminUrl = options.adminUrl ?? process.env.TEST_POSTGRES_ADMIN_URL;
@@ -423,14 +453,19 @@ async function startPostgresPlatform(
     roles: Object.values(logins).map((login) => login.user),
     specDirectory,
   };
-  if (!isReaperTarget(reaperTarget))
+  if (!isReaperPlan(reaperTarget))
     throw new Error(
       "LOCAL_ALPHA_PLAN_REFUSED: the admin URL must start with postgresql:// or postgres://, and TMPDIR must be an absolute path",
     );
-  await assertPortFree(WORKER_PORT, "ALPHA_WORKER_PORT_IN_USE");
-
+  // Before anything exists, so that an interruption at any later point leaves nothing behind.
+  const reaper = await startReaper(reaperTarget, options.reaperObserver, options.reaperProcess);
   const control = new pg.Client({ connectionString: adminUrl });
-  await control.connect();
+  try {
+    await control.connect();
+  } catch (error) {
+    await reaper.disarm();
+    throw error;
+  }
   const cleanups: (() => Promise<unknown>)[] = [];
   const pools: pg.Pool[] = [];
   const pool = (login?: keyof typeof logins) => {
@@ -439,7 +474,6 @@ async function startPostgresPlatform(
     return created;
   };
   let heartbeat: Heartbeat | undefined;
-  let reaper: Awaited<ReturnType<typeof startReaper>> | undefined;
   const processes: ReturnType<typeof startProcess>[] = [];
   let stopping: Promise<void> | undefined;
   const stop = () =>
@@ -456,16 +490,13 @@ async function startPostgresPlatform(
         ["close control connection", () => control.end()],
       ]);
       // Only after every step passed: otherwise the reaper tries again when this process ends.
-      await reaper?.disarm();
+      await reaper.disarm();
     })());
 
   try {
-    // Before anything exists, so that an interruption at any later point leaves nothing behind.
-    reaper = await startReaper(options.reaperObserver);
-    reaper.tell({
-      ...reaperTarget,
-      controlBackend: (control as pg.Client & { processID: number }).processID,
-    });
+    await assertPortFree(WORKER_PORT, "ALPHA_WORKER_PORT_IN_USE");
+    // Before the first CREATE, so that the reaper can wait for this session.
+    reaper.tell({ controlBackend: (control as pg.Client & { processID: number }).processID });
 
     // Database: schema, one ordinary login per platform process, one for registration.
     await control.query(`CREATE DATABASE "${databaseName}"`);
@@ -522,7 +553,7 @@ async function startPostgresPlatform(
       worker: "apps/worker/src/main.ts",
     };
     for (const name of ["api", "indexer", "worker"] as const) {
-      const started = startProcess(name, entries[name], envs[name], (pid) => reaper?.tell({ exited: pid }));
+      const started = startProcess(name, entries[name], envs[name], (pid) => reaper.tell({ exited: pid }));
       processes.push(started);
       // A process that could not be spawned has no pid.
       if (started.process.pid !== undefined) reaper.tell({ started: started.process.pid });
@@ -801,6 +832,7 @@ export function startAlphaPlatform(options: {
   accountCount?: number;
   corsOrigins?: readonly string[];
   reaperObserver?: (message: ReaperMessage) => void;
+  reaperProcess?: { entry?: string; readyTimeoutMs?: number };
 }): Promise<PostgresPlatform>;
 export function startAlphaPlatform(options: {
   backend: "pglite";
@@ -814,7 +846,7 @@ export function startAlphaPlatform(options: {
  */
 export function startAlphaPlatform(
   options:
-    | { backend: "postgres"; adminUrl?: string; forecastSchedule?: WindowSchedule; publicReadLimit?: { capacity: number; refillPerSecond: number }; accountCount?: number; corsOrigins?: readonly string[]; reaperObserver?: (message: ReaperMessage) => void }
+    | { backend: "postgres"; adminUrl?: string; forecastSchedule?: WindowSchedule; publicReadLimit?: { capacity: number; refillPerSecond: number }; accountCount?: number; corsOrigins?: readonly string[]; reaperObserver?: (message: ReaperMessage) => void; reaperProcess?: { entry?: string; readyTimeoutMs?: number } }
     | {
         backend: "pglite";
         forecastSchedule?: WindowSchedule;

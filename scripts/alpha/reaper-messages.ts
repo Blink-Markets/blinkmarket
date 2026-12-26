@@ -9,13 +9,13 @@ export interface ReaperPlan {
   database: string;
   roles: string[];
   specDirectory: string;
-  /** The server session that runs the platform's CREATE statements. */
-  controlBackend: number;
 }
-export type ReaperMessage = ReaperPlan | { started: number } | { exited: number } | "done";
+/** `controlBackend` is the server session that runs the platform's CREATE statements. */
+export type ReaperMessage = ReaperPlan | { controlBackend: number } | { started: number } | { exited: number } | "done";
 
 export interface ReaperState {
   plan?: ReaperPlan;
+  controlBackend?: number;
   /** The service processes that are up. */
   services: Set<number>;
   done: boolean;
@@ -33,7 +33,7 @@ type Unchecked = Partial<Record<keyof ReaperPlan, unknown>>;
  * Whether the plan names what platform.ts generates, on a server that can be named. platform.ts asks
  * this before it creates anything: a plan the reaper would refuse is one it could not clean up after.
  */
-export function isReaperTarget({ adminUrl, database, roles, specDirectory }: Unchecked): boolean {
+export function isReaperPlan({ adminUrl, database, roles, specDirectory }: Unchecked): boolean {
   const suffix = typeof database === "string" ? /^blink_alpha_([0-9a-f]{16})$/.exec(database)?.[1] : undefined;
   return (
     suffix !== undefined &&
@@ -48,8 +48,6 @@ export function isReaperTarget({ adminUrl, database, roles, specDirectory }: Unc
     basename(specDirectory) === "blink-alpha-specs-" + suffix
   );
 }
-
-export const isReaperPlan = (plan: Unchecked) => isReaperTarget(plan) && isPid(plan.controlBackend);
 
 /** Applies one line to `state`. A line that is refused answers false and leaves `state` as it was. */
 export function receive(state: ReaperState, line: string): boolean {
@@ -66,8 +64,9 @@ export function receive(state: ReaperState, line: string): boolean {
     return true;
   }
   if (typeof message !== "object" || message === null) return false;
-  const { started, exited } = message as { started?: unknown; exited?: unknown };
-  if (isPid(started)) state.services.add(started as number);
+  const { started, exited, controlBackend } = message as Record<"started" | "exited" | "controlBackend", unknown>;
+  if (isPid(controlBackend) && state.controlBackend === undefined) state.controlBackend = controlBackend as number;
+  else if (isPid(started)) state.services.add(started as number);
   else if (isPid(exited)) state.services.delete(exited as number);
   else if (!state.plan && isReaperPlan(message)) state.plan = message as ReaperPlan;
   else return false;

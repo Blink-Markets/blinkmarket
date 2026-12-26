@@ -205,6 +205,8 @@ async function create(admin: pg.Client, { database, roles }: Pick<PlatformNames,
   for (const role of roles) await admin.query(`CREATE ROLE "${role}"`);
 }
 
+const ENDED = Symbol("ended");
+
 /** The platform in a process of its own (tests/helpers/alpha-platform-child.ts). */
 async function withPlatformProcess(
   run: (platform: {
@@ -236,14 +238,14 @@ async function withPlatformProcess(
   const printed = <T>(what: string, pick: (line: any) => T | undefined) =>
     waitFor(
       what,
-      () => {
-        const found = find(pick);
-        if (found === undefined) assert.equal(child.exitCode, null, "the platform process ended by itself");
-        return found;
-      },
+      // Its output has ended: nothing more will be printed, so waiting longer could find nothing.
+      () => find(pick) ?? (child.stdout.readableEnded ? ENDED : undefined),
       120_000,
       20,
-    );
+    ).then((found) => {
+      assert.notEqual(found, ENDED, "the platform process ended by itself, before " + what);
+      return found as T;
+    });
   const names = () => printed("the names of the platform", namesIn);
   // From the platform's own list, not only from what the reaper was told: that is under test.
   const pids = () =>
@@ -315,6 +317,8 @@ const interrupt = (signal: NodeJS.Signals, target: "process" | "group", at: "dat
       const platform = await names();
       const existingAtPlan = await printed("what existed when the reaper was told", (line) => line?.existingAtPlan);
       assert.equal(existingAtPlan, 0, "the reaper is told what will be created before any of it exists");
+      const existingAtSession = await printed("the reaper to be told the database session", (line) => line?.existingAtSession);
+      assert.equal(existingAtSession, 0, "the reaper is told the database session before it creates anything");
       if (at === "ready") {
         await printed("the platform to be ready", (line) => line?.ready);
         // What the reaper was told is what was created, so that looking for it afterwards means something.
@@ -335,6 +339,43 @@ const interrupt = (signal: NodeJS.Signals, target: "process" | "group", at: "dat
       assert.deepEqual(remaining, [], "left behind by " + signal + " to the " + target + " at the " + at);
     }),
   );
+
+test("a control session that does not end is ended before the drops", { timeout: 180_000 }, async () => {
+  assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
+  const suffix = randomBytes(8).toString("hex");
+  const plan: ReaperPlan = {
+    adminUrl,
+    database: "blink_alpha_" + suffix,
+    roles: ["api", "indexer", "worker", "deploy"].map((role) => `alpha_${role}_${suffix}`),
+    specDirectory: join(tmpdir(), "blink-alpha-specs-" + suffix),
+  };
+  const [admin, holder, control] = [1, 2, 3].map(() => new pg.Client({ connectionString: adminUrl })) as [pg.Client, pg.Client, pg.Client];
+  const lost: Error[] = [];
+  control.on("error", (error) => lost.push(error));
+  await Promise.all([admin.connect(), holder.connect(), control.connect()]);
+  try {
+    const lock = randomBytes(4).readInt32BE();
+    await holder.query("SELECT pg_advisory_lock($1)", [lock]);
+    // A CREATE still to come on the platform's session: it runs as soon as the lock is free.
+    const pending = control.query(`SELECT pg_advisory_lock(${lock}); CREATE ROLE "${plan.roles[0]}"`).then(
+      () => "ran",
+      (error: Error) => error.message,
+    );
+    const reaper = spawn(process.execPath, ["--import", "tsx", "scripts/alpha/reaper.ts", "200"], {
+      stdio: ["pipe", "ignore", "inherit"],
+    });
+    const controlBackend = (control as pg.Client & { processID: number }).processID;
+    reaper.stdin.end(JSON.stringify(plan) + "\n" + JSON.stringify({ controlBackend }) + "\n");
+    await once(reaper, "close");
+    await holder.query("SELECT pg_advisory_unlock($1)", [lock]);
+    const outcome = await pending;
+    assert.deepEqual(await existing(admin, plan), [], "created after the drops: the pending statement " + outcome);
+    assert.equal(reaper.exitCode, 0);
+  } finally {
+    await drop(admin, plan);
+    await Promise.all([admin.end(), holder.end(), control.end()]);
+  }
+});
 
 // The cases an interrupted command meets: Ctrl-C while the database is being set up, a stop of the one
 // process once the platform is up, and a kill that no code in the process survives (what a test

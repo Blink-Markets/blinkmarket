@@ -6,8 +6,8 @@ import type { ReaperPlan } from "../../scripts/alpha/reaper-messages.ts";
 // Starts the postgres platform and keeps it up: the process that tests/alpha/local-alpha.test.ts
 // interrupts. It does nothing about signals itself, as the platform's callers do not. It prints one
 // JSON value per line: everything the platform tells its reaper (so that the test knows exactly what
-// is this platform's), without the server's password, after the plan {"existingAtPlan": how many of
-// the things it names exist already}, then {"ready": pids}. A line on stdin makes it stop the
+// is this platform's), without the server's password; after the plan and after its database session,
+// how many of the things the plan names exist already; then {"ready": pids}. A line on stdin makes it stop the
 // platform, print {"stopped": true} and stay.
 const print = (value: unknown) => console.log(JSON.stringify(value));
 // Asked synchronously, in a process of its own: the platform sends its first CREATE only after the
@@ -27,12 +27,17 @@ function existingAt({ database, roles, specDirectory }: ReaperPlan) {
   return asked.status === 0 ? Number(asked.stdout) + Number(existsSync(specDirectory)) : null;
 }
 
+let plan: ReaperPlan | undefined;
 const platform = await startAlphaPlatform({
   backend: "postgres",
   reaperObserver: (message) => {
-    if (typeof message !== "object" || !("adminUrl" in message)) return print(message);
-    print({ ...message, adminUrl: undefined });
-    print({ existingAtPlan: existingAt(message) });
+    if (typeof message === "object" && "adminUrl" in message) {
+      plan = message;
+      print({ ...message, adminUrl: undefined });
+      return print({ existingAtPlan: existingAt(plan) });
+    }
+    print(message);
+    if (typeof message === "object" && "controlBackend" in message) print({ existingAtSession: plan && existingAt(plan) });
   },
 });
 process.stdin.once("data", async () => {

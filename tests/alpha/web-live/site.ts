@@ -59,6 +59,34 @@ function startGroup(command: string, args: string[], cwd: string, env: NodeJS.Pr
 }
 
 /**
+ * Resolves once the server this process started answers `url`, and throws if it exits first or the
+ * answer is not there by `deadline`. `now` is the clock the deadline is read on.
+ */
+export async function awaitSite(
+  server: { running(): boolean; output(): string },
+  url: string,
+  deadline: number,
+  now: () => number = Date.now,
+) {
+  const answer = await waitFor(
+    "the website to answer",
+    async () => {
+      if (!server.running()) return "exited";
+      // Next prints this once its own server holds the port. An answer before it is another
+      // process's: it took the port, and `next start` is about to fail on it.
+      if (!server.output().includes("Ready in ")) return false;
+      const left = deadline - now();
+      if (left <= 0) return "late";
+      const { ok } = await fetch(url, { signal: AbortSignal.timeout(Math.min(5000, left)) });
+      return ok && (now() < deadline ? "ready" : "late");
+    },
+    Math.max(0, Math.min(60_000, deadline - now())),
+  );
+  if (answer === "exited") throw new Error("next start exited");
+  if (answer === "late") throw new Error("the website answered after its deadline");
+}
+
+/**
  * Builds the site for `apiUrl` (Next puts the address into the bundle) and serves it on the reserved
  * port, all before `deadline` (a `Date.now()` time). Past it, what was started is stopped and this
  * throws, so that the caller still runs its own cleanup: a Playwright fixture that times out during
@@ -92,18 +120,7 @@ export async function startSite(apiUrl: string, reserved: Pick<Awaited<ReturnTyp
     env,
   );
   try {
-    const answer = await waitFor(
-      "the website to answer",
-      async () => {
-        if (!server.running()) return "exited";
-        // Next prints this once its own server holds the port. An answer before it is another
-        // process's: it took the port, and `next start` is about to fail on it.
-        if (!server.output().includes("Ready in ")) return false;
-        return (await fetch(url + "/markets", { signal: AbortSignal.timeout(5000) })).ok && "ready";
-      },
-      Math.max(0, Math.min(60_000, deadline - Date.now())),
-    );
-    if (answer === "exited") throw new Error("next start exited");
+    await awaitSite(server, url + "/markets", deadline);
   } catch (error) {
     await server.stop();
     throw new Error(String(error) + "\n" + server.output());
