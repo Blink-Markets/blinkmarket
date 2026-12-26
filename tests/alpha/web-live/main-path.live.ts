@@ -26,6 +26,12 @@ const WINDOW_SECONDS = 60;
 const SCHEDULE = { preCloseLeadSeconds: 600, openSeconds: 600 };
 /** The public read limit refills one request per second. */
 const POLL_MS = 1500;
+const STACK_TIMEOUT_MS = 360_000;
+/**
+ * The website has to be served this long after the fixture's start. It ends before the fixture's
+ * own timeout, so that a build that hangs fails here and the stack is still stopped.
+ */
+const SITE_DEADLINE_MS = STACK_TIMEOUT_MS - 30_000;
 
 /** An OPEN market with one forecast in a window that will close in under a minute. */
 async function seedMarket(alpha: LocalAlpha) {
@@ -152,6 +158,7 @@ const test = base.extend<{ stack: Stack; requestLog: void }>({
   ],
   stack: [
     async ({}, use, testInfo) => {
+      const siteDeadline = Date.now() + SITE_DEADLINE_MS;
       // The API is started with the site's origin, so the port is chosen first. It stays bound, so that
       // nothing else gets it, until the site server takes it over.
       const sitePort = await reservePort();
@@ -168,7 +175,7 @@ const test = base.extend<{ stack: Stack; requestLog: void }>({
         try {
           seeded = await seedMarket(alpha);
           // Built while the forecast window runs out.
-          site = await startSite(alpha.apiUrl, sitePort);
+          site = await startSite(alpha.apiUrl, sitePort, siteDeadline);
         } catch (error) {
           // The test has no status yet while its fixture is still being set up.
           printLogs();
@@ -186,7 +193,7 @@ const test = base.extend<{ stack: Stack; requestLog: void }>({
         }
       }
     },
-    { timeout: 360_000 },
+    { timeout: STACK_TIMEOUT_MS },
   ],
 });
 
