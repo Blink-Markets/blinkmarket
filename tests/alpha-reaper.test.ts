@@ -90,6 +90,8 @@ function startRealReaper() {
   child.stderr.on("data", (chunk) => (logged += String(chunk)));
   return {
     child,
+    // Listened for from the start: a reaper that already ended would otherwise be waited for forever.
+    closed: once(child, "close"),
     write: (message: unknown) => child.stdin.write(JSON.stringify(message) + "\n"),
     said: () => said,
     logged: () => logged,
@@ -116,14 +118,14 @@ test("the reaper answers accepted for a plan it takes, and only then", { timeout
   const refusing = startRealReaper();
   refusing.write({ ...plan, roles: [] });
   refusing.child.stdin.end();
-  await once(refusing.child, "close");
+  await refusing.closed;
   assert.equal(refusing.said(), "refused\n");
 
   const accepting = startRealReaper();
   accepting.write(plan);
   accepting.write("done");
   accepting.child.stdin.end();
-  await once(accepting.child, "close");
+  await accepting.closed;
   assert.equal(accepting.said(), "accepted\n");
   assert.equal(accepting.child.exitCode, 0);
 });
@@ -140,7 +142,7 @@ test("a reaper whose platform is gone before reading its answer still cleans up"
     reaper.write("not a message");
     await waitFor("the reaper to have read the plan", () => reaper.logged().includes("REFUSED"), 30_000, 20);
     reaper.child.stdin.end();
-    await once(reaper.child, "close");
+    await reaper.closed;
     assert.equal(existsSync(own.specDirectory), false, reaper.logged());
   } finally {
     await rm(temporary, { recursive: true, force: true });
