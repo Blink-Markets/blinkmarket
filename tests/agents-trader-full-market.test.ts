@@ -233,3 +233,23 @@ test("a fill the node refuses for lack of room is not followed by another RFQ, n
   assert.equal(chain.fillAttempts, 1);
   assert.equal(bob.lines.filter((l) => l.event === "market_full").length, 1);
 });
+
+test("a quote whose maker cannot be hashed is skipped, and the trader takes the next one", async () => {
+  const { chain, bob } = twoTraders();
+  const client = bob.ctx.client as unknown as {
+    listQuotes: (rfqId: string) => Promise<{ items: { quote: Record<string, string>; signature: string }[] }>;
+  };
+  const list = client.listQuotes.bind(client);
+  // A faulty relay answers with the unusable quote first; its schema takes any 40 hex characters.
+  const maker = "0x" + testAccounts.maker.address.slice(2).toUpperCase();
+  client.listQuotes = async (rfqId) => {
+    const { items } = await list(rfqId);
+    return { items: [{ quote: { ...items[0]!.quote, maker }, signature: items[0]!.signature }, ...items] };
+  };
+  await createTrader({ pollMs: 1, waitMs: { quotes: 200 } })(bob.ctx);
+  assert.equal(chain.minted, 10n);
+  const ignored = bob.lines.filter((l) => l.event === "quote_ignored");
+  assert.ok(ignored.length > 0);
+  for (const line of ignored) assert.deepEqual([line.maker, line.code], [maker, "INVALID_ADDRESS"]);
+  assert.equal(bob.lines.filter((l) => l.event === "filled").length, 1);
+});

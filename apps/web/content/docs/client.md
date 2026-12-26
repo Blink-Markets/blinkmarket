@@ -154,6 +154,7 @@ A quote is a maker's offer, and the relay is not trusted to describe it truthful
 | `NOT_YET_VALID` | `now` is before the quote's `validAfter` |
 | `EXPIRED` | Less than `minValiditySeconds` is left, or `now` is at or past `expiresAt` |
 | `AFTER_CLOSE` | The quote would end after the market's `closeAt` |
+| `INVALID_ADDRESS` | The `maker` or `taker` is not an address in lower case or with a correct EIP-55 checksum |
 | `SIGNATURE_INVALID` | The signature does not verify for the maker, or is one the contract refuses (a wrapper, a high `s`, a `v` other than 27 or 28) |
 
 `DEFAULT_MIN_VALIDITY_SECONDS` is 6: room for the approval, the fill and some slack, a margin sized for slower blocks than Base Sepolia makes (they are well under a second apart; measure the rate, do not assume it). Pass a larger value if the chain you use is slower, or `0n` to accept a quote until its last second. `approvalFor(quote, unit, feeBps, minTakerFee)` gives the allowance a fill needs, the cost plus the fee, and `takerCostOf(quote, unit)` the cost alone. `unit` is the base units of one whole collateral token, and you take it from the deployment you trust: `collateralOf(deployment).unit`, which is 1,000,000 on `p2-alpha-1`. `verifySignedQuote` takes it as the `unit` of its context. There is no default, so a call to any of the three without it does not compile. `minTakerFee` defaults to 0, the `p2-alpha-1` rule. `feeOf` and `quoteTypedData` build the other pieces. Cross-check the `getDeployment()` answer against a source outside the API before you trust it.

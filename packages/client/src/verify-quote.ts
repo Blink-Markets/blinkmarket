@@ -1,5 +1,6 @@
 import {
   hashTypedData,
+  isAddress,
   isErc6492Signature,
   isHex,
   size,
@@ -27,6 +28,7 @@ export type QuoteVerificationCode =
   | "NOT_YET_VALID"
   | "EXPIRED"
   | "AFTER_CLOSE"
+  | "INVALID_ADDRESS"
   | "SIGNATURE_INVALID";
 
 export class QuoteVerificationError extends Error {
@@ -212,6 +214,10 @@ export async function verifySignedQuote(
   const left = expiresAt - ctx.now;
   if (left <= 0n || left < (ctx.minValiditySeconds ?? DEFAULT_MIN_VALIDITY_SECONDS))
     return fail("EXPIRED");
+  // The typed data cannot be hashed with an address in upper case or with a wrong EIP-55 checksum,
+  // and the comparisons above ignore case. The quote is refused, never rewritten.
+  if (!isAddress(quote.maker) || !isAddress(quote.taker))
+    return fail("INVALID_ADDRESS");
 
   const typed = quoteTypedData(quote, deployment);
   // BlinkMarkets takes ECDSA (no code) or ERC-1271 (code), never an ERC-6492 wrapper; viem's

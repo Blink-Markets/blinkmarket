@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hashTypedData, verifyTypedData, zeroAddress, type Hex } from "viem";
+import {
+  hashTypedData,
+  serializeErc6492Signature,
+  verifyTypedData,
+  zeroAddress,
+  type Hex,
+} from "viem";
 import {
   DEFAULT_MIN_VALIDITY_SECONDS,
   QuoteVerificationError,
@@ -252,6 +258,53 @@ test("a contract-wallet maker verifies through the chain, not by recovery", asyn
   assert.equal(calls.length, 1);
   await refused("SIGNATURE_INVALID", quote, await sign(quote, makerKey), ctx({ publicClient: walletClient }));
 });
+
+test("an ERC-6492 wrapper is refused for a contract wallet, although the node's validator takes it", async () => {
+  const wallet = ("0x" + "c0de".repeat(10)) as Hex;
+  const quote = { ...baseQuote, maker: wallet };
+  // A node with viem's validator says yes to the wallet's signature, wrapped or not.
+  const node = {
+    getCode: async () => "0x60016000" as Hex,
+    verifyTypedData: async () => true,
+  } as unknown as QuoteVerificationContext["publicClient"];
+  const inner = await sign(quote, testAccounts.trader);
+  await refused(
+    "SIGNATURE_INVALID",
+    quote,
+    serializeErc6492Signature({ address: testAccounts.admin.address, data: "0x1234", signature: inner }),
+    ctx({ publicClient: node }),
+  );
+  // Only the wrapper is refused: a contract wallet's own signature may be long (two owners here).
+  const long = (inner + inner.slice(2)) as Hex;
+  assert.ok(await verifySignedQuote(quote, long, ctx({ publicClient: node })));
+});
+
+// The relay's response schema takes any 40 hex characters; the typed data can only be hashed with an
+// address in lower case or with a correct EIP-55 checksum.
+const upperCase = (address: string) => "0x" + address.slice(2).toUpperCase();
+const badChecksum = (address: string) =>
+  // Swaps the case of the first letter of the checksummed form.
+  address.replace(/(?<=^0x[0-9]*)[a-fA-F]/, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
+
+for (const field of ["maker", "taker"] as const)
+  test(`a ${field} address that cannot be hashed is a refused quote, not another error`, async () => {
+    const { address } = testAccounts[field];
+    const signature = await sign(baseQuote);
+    // The node is not asked about such a quote.
+    const node = {
+      getCode: async () => assert.fail("the node was asked"),
+      verifyTypedData: async () => assert.fail("the node was asked"),
+    } as unknown as QuoteVerificationContext["publicClient"];
+    for (const bad of [upperCase(address), badChecksum(address), "0x12"]) {
+      // The same account in another case passes the mismatch check, which ignores case.
+      // A short address matches only an RFQ that names the same text.
+      const rfq = { ...ctx().rfq, taker: field === "taker" && bad === "0x12" ? bad : taker };
+      await refused("INVALID_ADDRESS", { ...baseQuote, [field]: bad }, signature, ctx({ publicClient: node, rfq }));
+    }
+    // A correct checksum is accepted as it is written.
+    const checksummed = { ...baseQuote, [field]: address };
+    assert.ok(await verifySignedQuote(checksummed, await sign(checksummed), ctx()));
+  });
 
 test("verifySignedQuote is async so an un-awaited call cannot pass as verified", async () => {
   const signature = await sign(baseQuote);
