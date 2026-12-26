@@ -1,6 +1,8 @@
 import {
   hashTypedData,
+  isAddress,
   isErc6492Signature,
+  isErc8010Signature,
   isHex,
   size,
   slice,
@@ -27,6 +29,7 @@ export type QuoteVerificationCode =
   | "NOT_YET_VALID"
   | "EXPIRED"
   | "AFTER_CLOSE"
+  | "INVALID_ADDRESS"
   | "SIGNATURE_INVALID";
 
 export class QuoteVerificationError extends Error {
@@ -212,11 +215,16 @@ export async function verifySignedQuote(
   const left = expiresAt - ctx.now;
   if (left <= 0n || left < (ctx.minValiditySeconds ?? DEFAULT_MIN_VALIDITY_SECONDS))
     return fail("EXPIRED");
+  // The typed data cannot be hashed with an address in upper case or with a wrong EIP-55 checksum,
+  // and the comparisons above ignore case. The quote is refused, never rewritten.
+  if (!isAddress(quote.maker) || !isAddress(quote.taker))
+    return fail("INVALID_ADDRESS");
 
   const typed = quoteTypedData(quote, deployment);
-  // BlinkMarkets takes ECDSA (no code) or ERC-1271 (code), never an ERC-6492 wrapper; viem's
-  // validator would accept one, so the same rule is applied here, not a looser one.
-  if (isErc6492Signature(signature)) return fail("SIGNATURE_INVALID");
+  // BlinkMarkets takes ECDSA (no code) or ERC-1271 (code) over the signature bytes as they are.
+  // viem's validator unwraps an ERC-6492 or ERC-8010 wrapper before it asks, so neither is taken.
+  if (isErc6492Signature(signature) || isErc8010Signature(signature))
+    return fail("SIGNATURE_INVALID");
   const code = await ctx.publicClient.getCode({
     address: quote.maker as Hex,
   });
