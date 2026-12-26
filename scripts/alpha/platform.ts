@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,6 +62,7 @@ import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { collateralOf, presets, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
 import { startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
 import { createTestDatabase } from "../../tests/helpers/database.ts";
+import { isReaperTarget, type ReaperMessage } from "./reaper-messages.ts";
 
 /**
  * The platform of the local alpha (P2 spec 2.1.3, P3 spec 2.1.2): what the platform consists of and
@@ -88,6 +89,12 @@ import { createTestDatabase } from "../../tests/helpers/database.ts";
  * lag gate compares two chain timestamps, and the age of a sync two database times. Forecast windows
  * open and close on the database clock. The chain stays ahead of that clock afterwards, so a caller
  * that compares a chain time with a database time has to allow for the jump.
+ *
+ * Interruption. A process that ends without `stop` (signalled, killed, or a test runner's
+ * process.exit) leaves no database, login, spec directory or service process of the postgres backend:
+ * reaper.ts removes them once it is gone, and may still be doing so for a moment after the command
+ * has returned. The Anvil node is stopped by tests/helpers/anvil.ts, which cannot do so for a
+ * process killed with SIGKILL: the node and its state directory then stay.
  */
 
 const repository = fileURLToPath(new URL("../..", import.meta.url));
@@ -219,7 +226,12 @@ export async function waitFor<T>(
   }
 }
 
-function startProcess(name: PlatformName, entry: string, env: Record<string, string>) {
+function startProcess(
+  name: PlatformName,
+  entry: string,
+  env: Record<string, string>,
+  onExit: (pid: number) => void,
+) {
   assertNoRoleKeys(env);
   const child: ChildProcess = spawn(process.execPath, ["--import", "tsx", entry], {
     cwd: repository,
@@ -250,6 +262,7 @@ function startProcess(name: PlatformName, entry: string, env: Record<string, str
   child.once("exit", () => {
     done = true;
     process.off("exit", killOnExit);
+    onExit(child.pid!);
   });
   const stopped = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   return {
@@ -268,6 +281,40 @@ function startProcess(name: PlatformName, entry: string, env: Record<string, str
       clearTimeout(timer);
     },
     kill: () => child.kill("SIGKILL"),
+  };
+}
+
+/**
+ * Starts reaper.ts, which removes what the platform created if this process ends without stopping it.
+ * `observe` sees every message the reaper is told.
+ */
+async function startReaper(observe?: (message: ReaperMessage) => void) {
+  const child = spawn(process.execPath, ["--import", "tsx", "scripts/alpha/reaper.ts"], {
+    cwd: repository,
+    detached: true,
+    stdio: ["pipe", "ignore", "inherit"],
+  });
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  await new Promise<void>((resolve, reject) => child.once("spawn", resolve).once("error", reject));
+  // A reaper that is gone cannot be written to; `disarm` reports it.
+  child.stdin.on("error", () => undefined);
+  // It outlives this process by design, so it does not keep this one running.
+  child.unref();
+  (child.stdin as Socket).unref();
+  const tell = (message: ReaperMessage) => {
+    child.stdin.write(JSON.stringify(message) + "\n");
+    observe?.(message);
+  };
+  return {
+    tell,
+    /** After a complete stop: nothing is left to remove. */
+    async disarm() {
+      child.ref();
+      tell("done");
+      child.stdin.end();
+      await exited;
+      if (child.exitCode !== 0) throw new Error("LOCAL_ALPHA_REAPER_EXITED: " + (child.exitCode ?? child.signalCode));
+    },
   };
 }
 
@@ -338,12 +385,13 @@ async function startPostgresPlatform(
     accountCount?: number;
     /** Browser origins the API answers cross-origin reads for; unset leaves the API's own default. */
     corsOrigins?: readonly string[];
+    /** Sees what the reaper is told: what was created, and each service that started or ended. */
+    reaperObserver?: (message: ReaperMessage) => void;
   } = {},
 ) {
   const adminUrl = options.adminUrl ?? process.env.TEST_POSTGRES_ADMIN_URL;
   if (!adminUrl) throw new Error("TEST_POSTGRES_ADMIN_URL_REQUIRED");
   const schedule = options.forecastSchedule ?? ALPHA_FORECAST_SCHEDULE;
-  await assertPortFree(WORKER_PORT, "ALPHA_WORKER_PORT_IN_USE");
 
   const suffix = randomUUID().replaceAll("-", "").slice(0, 16);
   const databaseName = "blink_alpha_" + suffix;
@@ -366,6 +414,21 @@ async function startPostgresPlatform(
     return url.toString();
   };
 
+  const specDirectory = join(tmpdir(), "blink-alpha-specs-" + suffix);
+  // What the reaper is to remove, should this process end without stop(). Checked before anything
+  // exists: the reaper refuses what it cannot read, and would then clean up nothing.
+  const reaperTarget = {
+    adminUrl,
+    database: databaseName,
+    roles: Object.values(logins).map((login) => login.user),
+    specDirectory,
+  };
+  if (!isReaperTarget(reaperTarget))
+    throw new Error(
+      "LOCAL_ALPHA_PLAN_REFUSED: the admin URL must start with postgresql:// or postgres://, and TMPDIR must be an absolute path",
+    );
+  await assertPortFree(WORKER_PORT, "ALPHA_WORKER_PORT_IN_USE");
+
   const control = new pg.Client({ connectionString: adminUrl });
   await control.connect();
   const cleanups: (() => Promise<unknown>)[] = [];
@@ -376,6 +439,7 @@ async function startPostgresPlatform(
     return created;
   };
   let heartbeat: Heartbeat | undefined;
+  let reaper: Awaited<ReturnType<typeof startReaper>> | undefined;
   const processes: ReturnType<typeof startProcess>[] = [];
   let stopping: Promise<void> | undefined;
   const stop = () =>
@@ -391,9 +455,18 @@ async function startPostgresPlatform(
         ),
         ["close control connection", () => control.end()],
       ]);
+      // Only after every step passed: otherwise the reaper tries again when this process ends.
+      await reaper?.disarm();
     })());
 
   try {
+    // Before anything exists, so that an interruption at any later point leaves nothing behind.
+    reaper = await startReaper(options.reaperObserver);
+    reaper.tell({
+      ...reaperTarget,
+      controlBackend: (control as pg.Client & { processID: number }).processID,
+    });
+
     // Database: schema, one ordinary login per platform process, one for registration.
     await control.query(`CREATE DATABASE "${databaseName}"`);
     await migratePostgres(databaseUrl());
@@ -430,7 +503,7 @@ async function startPostgresPlatform(
     const apiPort = await freePort();
     const indexerPort = await freePort();
     const apiUrl = "http://127.0.0.1:" + apiPort;
-    const specDirectory = await mkdtemp(join(tmpdir(), "blink-alpha-specs-"));
+    await mkdir(specDirectory, { mode: 0o700 });
     cleanups.push(() => rm(specDirectory, { recursive: true, force: true }));
     const envs = platformEnvs({
       rpcUrl: anvil.url,
@@ -448,8 +521,12 @@ async function startPostgresPlatform(
       indexer: "apps/indexer/src/main.ts",
       worker: "apps/worker/src/main.ts",
     };
-    for (const name of ["api", "indexer", "worker"] as const)
-      processes.push(startProcess(name, entries[name], envs[name]));
+    for (const name of ["api", "indexer", "worker"] as const) {
+      const started = startProcess(name, entries[name], envs[name], (pid) => reaper?.tell({ exited: pid }));
+      processes.push(started);
+      // A process that could not be spawned has no pid.
+      if (started.process.pid !== undefined) reaper.tell({ started: started.process.pid });
+    }
     const platform = Object.fromEntries(processes.map((p) => [p.name, p.process])) as Record<
       PlatformName,
       PlatformProcess
@@ -723,6 +800,7 @@ export function startAlphaPlatform(options: {
   publicReadLimit?: { capacity: number; refillPerSecond: number };
   accountCount?: number;
   corsOrigins?: readonly string[];
+  reaperObserver?: (message: ReaperMessage) => void;
 }): Promise<PostgresPlatform>;
 export function startAlphaPlatform(options: {
   backend: "pglite";
@@ -736,7 +814,7 @@ export function startAlphaPlatform(options: {
  */
 export function startAlphaPlatform(
   options:
-    | { backend: "postgres"; adminUrl?: string; forecastSchedule?: WindowSchedule; publicReadLimit?: { capacity: number; refillPerSecond: number }; accountCount?: number; corsOrigins?: readonly string[] }
+    | { backend: "postgres"; adminUrl?: string; forecastSchedule?: WindowSchedule; publicReadLimit?: { capacity: number; refillPerSecond: number }; accountCount?: number; corsOrigins?: readonly string[]; reaperObserver?: (message: ReaperMessage) => void }
     | {
         backend: "pglite";
         forecastSchedule?: WindowSchedule;
