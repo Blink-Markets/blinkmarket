@@ -801,7 +801,7 @@ Property tests now feed generated input to every request schema and route (`test
 
 ## The v0.1 market spec schemas are removed (2026-12-27)
 
-`packages/schemas` kept two generations of the market spec. MarketSpec 0.2 (`MarketSpecV02`, read by `parseMarketSpec`) replaced v0.1 and v0.1.1 in P2 Task 3 on 2026-10-24, and no service, package, script or agent read the old schemas any more.
+`packages/schemas` kept two generations of the market spec. MarketSpec 0.2 (`MarketSpecV02`, read by `parseMarketSpec`) was added in P2 Task 3 (2026-10-24) and replaced v0.1 and v0.1.1 in the read routes and the client in Task 7 (2026-10-25). The [P2 plan](superpowers/plans/2026-10-24-p2-offchain-protocol.md) (Task 7) says to delete the old schemas once nothing imports them, and no service, package, script or agent did any more.
 
 - **Removed.** `MarketSpecV01`, `MarketSpecV011`, their union `MarketSpec`, `ResolutionPolicy`, the type re-export in `packages/domain` and the assertions on the old union in `tests/architecture.test.ts`.
 - **Unchanged.** `parseMarketSpec` and `MarketSpecV02`, so every route and `@blink/client` answer as before. A test now holds that a v0.1 spec is refused.
