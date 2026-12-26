@@ -4,6 +4,7 @@ import {
   BaseError,
   ContractFunctionRevertedError,
   concatHex,
+  hashTypedData,
   numberToHex,
   parseSignature,
   serializeCompactSignature,
@@ -17,6 +18,7 @@ import {
   QuoteVerificationError,
   collateralOf,
   minTakerFeeOf,
+  quoteTypedData,
   verifySignedQuote,
   type QuoteVerificationContext,
 } from "../../packages/client/src/index.ts";
@@ -107,11 +109,15 @@ test(
       const maker = accounts.maker.address;
       const taker = accounts.taker.address.toLowerCase();
 
-      // A quote whose signature by the maker's own key has v = 27, and one with v = 28.
+      // A quote whose signature by the maker's own key has v = 27, and one with v = 28. Byte 27 of
+      // each digest is zero: the check writes the answer over its own calldata, where that byte is
+      // the 32nd, so a 31-byte answer of the magic value leaves the very word a full answer has.
+      // Only the length tells the two apart.
       const base = await stack.quoteFor(market, maker, accounts.taker.address);
       const quotes = new Map<string, { quote: QuoteFields; own: Hex }>();
       for (let n = 0; quotes.size < 2; n++) {
         const quote = { ...base, nonce: String(n + 1) };
+        if (hashTypedData(quoteTypedData(quote, d)).slice(56, 58) !== "00") continue;
         const own = await stack.sign(accounts.maker, quote);
         quotes.set(own.slice(-2), { quote, own });
       }
