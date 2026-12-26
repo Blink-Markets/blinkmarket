@@ -252,8 +252,9 @@ async function withPlatformProcess(
       },
     });
   } finally {
-    // What a failed run leaves of this platform, and only of this one, is removed here.
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    // What a failed run leaves of this platform, and only of this one, is removed here. SIGTERM, not
+    // SIGKILL: the Anvil helper then stops its node.
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
     await gone;
     for (const pid of pids().filter(alive)) process.kill(pid, "SIGKILL");
     const platform = find((line) => (line?.database ? (line as PlatformNames) : undefined));
