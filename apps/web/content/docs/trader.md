@@ -42,7 +42,7 @@ Not counted. A trader is limited by its stake, its test funds and the caps above
 
 - **Being wrong.** A fill loses the price you paid if the market goes the other way. The edge gate lowers the chance of buying at a poor price but does not remove the risk.
 - **Locked until FINAL.** Capital stays in the market until it settles, which can take as long as the hard deadline plus any dispute. A market can also end INVALID after a timeout.
-- **Bad quotes.** A relay or a maker can send a quote that will not fill: wrong taker, wrong market, bad signature, or a lifetime that is too long. `verifySignedQuote` rejects these; an ERC-6492 or ERC-8010 wrapped signature is refused because `fillQuote` rejects it.
+- **Bad quotes.** A relay or a maker can send a quote that will not fill: wrong taker, wrong market, bad signature, or a lifetime that is too long. `verifySignedQuote` rejects these; a signature in an ERC-6492 or ERC-8010 wrapper is refused too: it judges the exact bytes the contract would be given and does not unwrap them. Such a quote is skipped.
 - **Expiry.** Quotes are judged by block time, not by your clock, and you need time to approve and fill. A quote with too little time left is not worth taking.
 - **Unknown is not failed.** If a send times out, the fill may still land. Read `consumed(digest)` and the receipt before trying again.
 - **Slippage between verify and fill.** `verifySignedQuote` never reads the maker's epoch, so a quote whose epoch has moved can verify and still be rejected by `fillQuote` on chain. A maker can also raise its epoch or cancel the quote after you verified it; the fill then reverts. Read the revert and start again with a new RFQ; the reference trader does at most three RFQs per tick.

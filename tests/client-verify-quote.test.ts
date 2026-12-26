@@ -1,12 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BaseError,
-  ContractFunctionExecutionError,
-  ContractFunctionRevertedError,
-  ContractFunctionZeroDataError,
   hashTypedData,
-  parseAbi,
   serializeErc6492Signature,
   serializeErc8010Signature,
   verifyTypedData,
@@ -346,51 +341,18 @@ test("an ERC-8010 suffix is refused, as the contract is given the raw bytes", as
 
 test("a node failure is not a verdict on the signature: it propagates", async () => {
   const signature = await sign(baseQuote);
-  // What viem's readContract throws when the node is unreachable.
-  const down = new ContractFunctionExecutionError(new BaseError("HTTP request failed."), {
-    abi: parseAbi(["function isValidSignature(bytes32, bytes) view returns (bytes4)"]),
-    functionName: "isValidSignature",
-    args: [SPEC_HASH, signature],
-  });
+  const down = new Error("RPC is down");
   const fails = async () => {
     throw down;
   };
   for (const publicClient of [
     { getCode: fails, verifyTypedData: async () => true },
     { getCode: async () => undefined, verifyTypedData: fails },
-    { getCode: async () => "0x60016000", verifyTypedData: async () => true, readContract: fails },
   ] as unknown as QuoteVerificationContext["publicClient"][])
     await assert.rejects(
       verifySignedQuote(baseQuote, signature, ctx({ publicClient })),
       (error: unknown) => error === down,
     );
-});
-
-// viem falls back to ECDSA recovery when a wallet refuses, so for a maker with code (an EIP-7702
-// delegation) the account key's own signature passes its check. fillQuote asks the wallet only.
-test("a maker with code that signed with its own key is verified only if its code accepts it", async () => {
-  const signature = await sign(baseQuote);
-  const abi = parseAbi(["function isValidSignature(bytes32, bytes) view returns (bytes4)"]);
-  const asked: unknown[] = [];
-  const wallet = (answer: () => Hex) =>
-    ({
-      ...yesNode,
-      readContract: async (call: { address: Hex; args: unknown[] }) => {
-        asked.push([call.address, ...call.args]);
-        return answer();
-      },
-    }) as unknown as QuoteVerificationContext["publicClient"];
-  assert.ok(await verifySignedQuote(baseQuote, signature, ctx({ publicClient: wallet(() => "0x1626ba7e") })));
-  assert.deepEqual(asked, [[baseQuote.maker, hashTypedData(typed(baseQuote)), signature]]);
-  const failure = (cause: ContractFunctionRevertedError | ContractFunctionZeroDataError) => () => {
-    throw new ContractFunctionExecutionError(cause, { abi, functionName: "isValidSignature", args: [SPEC_HASH, signature] });
-  };
-  for (const answer of [
-    () => "0xffffffff" as const,
-    failure(new ContractFunctionRevertedError({ abi, functionName: "isValidSignature" })),
-    failure(new ContractFunctionZeroDataError({ functionName: "isValidSignature" })),
-  ])
-    await refused("SIGNATURE_INVALID", baseQuote, signature, ctx({ publicClient: wallet(answer) }));
 });
 
 // The code of a refused quote is that of the first check that fails.

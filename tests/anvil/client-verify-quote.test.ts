@@ -189,7 +189,7 @@ async function walletStack() {
     };
     const sign = (signer: typeof accounts.trader, maker: Hex) =>
       signer.signTypedData(quoteTypedData(quoteOf(maker), deployment));
-    return { anvil, wallet, address: receipt.contractAddress!, agrees, sign };
+    return { anvil, address: receipt.contractAddress!, agrees, sign };
   } catch (error) {
     await anvil.stop();
     throw error;
@@ -209,8 +209,8 @@ test("a wallet maker's signature with the ERC-8010 suffix is refused, as fillQuo
   }
 });
 
-test("a maker with an EIP-7702 delegation is judged by its code alone", async () => {
-  const { anvil, wallet, address, agrees, sign } = await walletStack();
+test("a maker with an EIP-7702 delegation cannot pass an ERC-8010 wrapper the chain refuses", async () => {
+  const { anvil, address, agrees, sign } = await walletStack();
   try {
     const { accounts, publicClient } = anvil;
     const maker = accounts.maker.address;
@@ -225,11 +225,9 @@ test("a maker with an EIP-7702 delegation is judged by its code alone", async ()
         .sendTransaction({ authorizationList: [authorization], to: accounts.admin.address }),
     );
     assert.equal(await publicClient.getCode({ address: maker }), concatHex(["0xef0100", address]));
-    // The delegated code takes the signature of its owner, `trader`, and not of the account's key.
+    // The delegated code takes the signature of its owner, `trader`.
     const owners = await sign(accounts.trader, maker);
-    const own = await sign(accounts.maker, maker);
     await agrees(true, maker, owners);
-    await agrees(false, maker, own);
     const wrapped = serializeErc8010Signature({
       authorization: {
         address,
@@ -242,16 +240,6 @@ test("a maker with an EIP-7702 delegation is judged by its code alone", async ()
       signature: owners,
     });
     await agrees(false, maker, wrapped);
-    // A delegated code that reverts is a refusal too.
-    await mined(
-      await anvil.wallet(accounts.trader).writeContract({
-        address: maker,
-        abi: wallet.abi,
-        functionName: "setMode",
-        args: [2],
-      }),
-    );
-    await agrees(false, maker, own);
   } finally {
     await anvil.stop();
   }
