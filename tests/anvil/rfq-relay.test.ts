@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { encodeFunctionData, erc20Abi, type Address, type Hex } from "viem";
+import {
+  encodeFunctionData,
+  erc20Abi,
+  serializeErc6492Signature,
+  type Address,
+  type Hex,
+} from "viem";
 import {
   BlinkApiError,
   collateralOf,
@@ -86,6 +92,19 @@ test(
         signature: await stack.sign(accounts.maker, eoaQuote),
       });
       const walletSignature = await stack.sign(accounts.trader, walletQuote);
+      // The same good signature in an ERC-6492 wrapper: viem's validator takes it, BlinkMarkets
+      // does not, so the relay refuses it.
+      await assert.rejects(
+        as(key.wallet).postQuote(rfq.rfqId, {
+          quote: walletQuote,
+          signature: serializeErc6492Signature({
+            address: accounts.admin.address,
+            data: "0x",
+            signature: walletSignature,
+          }),
+        }),
+        refusal("INVALID_QUOTE_SIGNATURE"),
+      );
       const walletDigest = await as(key.wallet).postQuote(rfq.rfqId, {
         quote: walletQuote,
         signature: walletSignature,

@@ -5,6 +5,7 @@ import {
   size,
   slice,
   hexToBigInt,
+  zeroAddress,
   type Hex,
   type PublicClient,
 } from "viem";
@@ -219,7 +220,12 @@ export async function verifySignedQuote(
   const code = await ctx.publicClient.getCode({
     address: quote.maker as Hex,
   });
-  if ((!code || code === "0x") && !isCanonicalEcdsa(signature))
+  // ecrecover answers zero for what it cannot recover, which viem's validator would take as a
+  // signature by the zero address.
+  if (
+    (!code || code === "0x") &&
+    (quote.maker === zeroAddress || !isCanonicalEcdsa(signature))
+  )
     return fail("SIGNATURE_INVALID");
   const valid = await ctx.publicClient.verifyTypedData({
     address: quote.maker as Hex,
