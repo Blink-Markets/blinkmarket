@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
 import {
   encodeFunctionData,
   erc20Abi,
@@ -146,6 +154,95 @@ test(
     if (failure !== undefined) throw failure;
   },
 );
+
+/** The databases and logins of every alpha platform on the server. */
+async function platformObjects(admin: pg.Client) {
+  const { rows } = await admin.query<{ name: string }>(
+    `SELECT datname::text AS name FROM pg_database WHERE datname LIKE 'blink\\_alpha\\_%'
+     UNION ALL SELECT rolname::text FROM pg_roles WHERE rolname ~ '^alpha_(api|indexer|worker|deploy)_'`,
+  );
+  return rows.map((row) => row.name);
+}
+
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+};
+
+/**
+ * Starts the platform in a process of its own, signals that process (or its whole group, as a
+ * terminal's Ctrl-C does) at `at`, and requires that nothing of the platform is left.
+ */
+async function interrupt(signal: NodeJS.Signals, target: "process" | "group", at: "database" | "ready") {
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  const temporary = await mkdtemp(join(tmpdir(), "blink-interrupt-"));
+  const before = new Set(await platformObjects(admin));
+  const created = async () => (await platformObjects(admin)).filter((name) => !before.has(name));
+  const child = spawn(
+    process.execPath,
+    ["--import", "tsx", fileURLToPath(new URL("../helpers/alpha-platform-child.ts", import.meta.url))],
+    { env: { ...process.env, TMPDIR: temporary }, detached: true, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const exited = once(child, "exit");
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += String(chunk)));
+  let pids: number[] = [];
+  const left = async () => [
+    ...(await created()),
+    ...(await readdir(temporary)).filter((entry) => entry.startsWith("blink-alpha-specs-")),
+    ...pids.filter(alive).map((pid) => "process " + pid),
+  ];
+  try {
+    await waitFor(
+      "the " + at,
+      async () => {
+        assert.equal(child.exitCode, null, "the platform process ended by itself");
+        return at === "database" ? (await created()).length > 0 : output.includes("\n");
+      },
+      120_000,
+      20,
+    );
+    if (at === "ready") pids = (JSON.parse(output.split("\n")[0]!) as { pids: number[] }).pids;
+    process.kill(target === "group" ? -child.pid! : child.pid!, signal);
+    assert.deepEqual(await exited, [null, signal], "the process ends by the signal it was sent");
+    // Until nothing is left or the time is up, then whatever is still there is named.
+    const deadline = Date.now() + 30_000;
+    let remaining = await left();
+    while (remaining.length && Date.now() < deadline) {
+      await delay(100);
+      remaining = await left();
+    }
+    assert.deepEqual(remaining, [], "left behind by " + signal + " to the " + target + " at the " + at);
+  } finally {
+    // What a failed run leaves is removed here, so that it cannot reach another test.
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    for (const pid of pids.filter(alive)) process.kill(pid, "SIGKILL");
+    const names = await created();
+    for (const name of names.filter((n) => n.startsWith("blink_")))
+      await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    for (const name of names.filter((n) => n.startsWith("alpha_"))) await admin.query(`DROP ROLE IF EXISTS "${name}"`);
+    await rm(temporary, { recursive: true, force: true });
+    await admin.end();
+  }
+}
+
+// The cases an interrupted command meets: Ctrl-C while the database is being set up, a stop of the one
+// process once the platform is up, and a kill that no code in the process survives (what a test
+// runner's process.exit() also amounts to: none of the caller's own cleanup runs).
+for (const [signal, target, at] of [
+  ["SIGINT", "group", "database"],
+  ["SIGTERM", "process", "ready"],
+  ["SIGKILL", "process", "database"],
+] as const)
+  test(`${signal} to the ${target} at the ${at} leaves nothing of the platform`, { timeout: 180_000 }, async () => {
+    assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
+    await interrupt(signal, target, at);
+  });
 
 async function scenario(alpha: LocalAlpha) {
   const { anvil, deployment: d, markets, accounts, write, read } = alpha;

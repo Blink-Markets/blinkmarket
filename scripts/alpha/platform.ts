@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,6 +62,7 @@ import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { collateralOf, presets, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
 import { startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
 import { createTestDatabase } from "../../tests/helpers/database.ts";
+import type { ReaperMessage } from "./reaper.ts";
 
 /**
  * The platform of the local alpha (P2 spec 2.1.3, P3 spec 2.1.2): what the platform consists of and
@@ -88,6 +89,11 @@ import { createTestDatabase } from "../../tests/helpers/database.ts";
  * lag gate compares two chain timestamps, and the age of a sync two database times. Forecast windows
  * open and close on the database clock. The chain stays ahead of that clock afterwards, so a caller
  * that compares a chain time with a database time has to allow for the jump.
+ *
+ * Interruption. A process that ends without `stop` (signalled, killed, or a test runner's
+ * process.exit) leaves nothing of the postgres backend: reaper.ts removes the database, the logins,
+ * the spec directory and the service processes once it is gone. It may still be doing so for a
+ * moment after the command has returned.
  */
 
 const repository = fileURLToPath(new URL("../..", import.meta.url));
@@ -219,7 +225,12 @@ export async function waitFor<T>(
   }
 }
 
-function startProcess(name: PlatformName, entry: string, env: Record<string, string>) {
+function startProcess(
+  name: PlatformName,
+  entry: string,
+  env: Record<string, string>,
+  onExit: (pid: number) => void,
+) {
   assertNoRoleKeys(env);
   const child: ChildProcess = spawn(process.execPath, ["--import", "tsx", entry], {
     cwd: repository,
@@ -250,6 +261,7 @@ function startProcess(name: PlatformName, entry: string, env: Record<string, str
   child.once("exit", () => {
     done = true;
     process.off("exit", killOnExit);
+    onExit(child.pid!);
   });
   const stopped = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   return {
@@ -268,6 +280,34 @@ function startProcess(name: PlatformName, entry: string, env: Record<string, str
       clearTimeout(timer);
     },
     kill: () => child.kill("SIGKILL"),
+  };
+}
+
+/** Starts reaper.ts, which removes what the platform created if this process ends without stopping it. */
+async function startReaper() {
+  const child = spawn(process.execPath, ["--import", "tsx", "scripts/alpha/reaper.ts"], {
+    cwd: repository,
+    detached: true,
+    stdio: ["pipe", "ignore", "inherit"],
+  });
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  await new Promise<void>((resolve, reject) => child.once("spawn", resolve).once("error", reject));
+  // A reaper that is gone cannot be written to; `disarm` reports it.
+  child.stdin.on("error", () => undefined);
+  // It outlives this process by design, so it does not keep this one running.
+  child.unref();
+  (child.stdin as Socket).unref();
+  const tell = (message: ReaperMessage) => child.stdin.write(JSON.stringify(message) + "\n");
+  return {
+    tell,
+    /** After a complete stop: nothing is left to remove. */
+    async disarm() {
+      child.ref();
+      tell("done");
+      child.stdin.end();
+      await exited;
+      if (child.exitCode !== 0) throw new Error("LOCAL_ALPHA_REAPER_EXITED: " + (child.exitCode ?? child.signalCode));
+    },
   };
 }
 
@@ -376,7 +416,9 @@ async function startPostgresPlatform(
     return created;
   };
   let heartbeat: Heartbeat | undefined;
+  let reaper: Awaited<ReturnType<typeof startReaper>> | undefined;
   const processes: ReturnType<typeof startProcess>[] = [];
+  const specDirectory = join(tmpdir(), "blink-alpha-specs-" + suffix);
   let stopping: Promise<void> | undefined;
   const stop = () =>
     (stopping ??= (async () => {
@@ -391,9 +433,21 @@ async function startPostgresPlatform(
         ),
         ["close control connection", () => control.end()],
       ]);
+      // Only after every step passed: otherwise the reaper tries again when this process ends.
+      await reaper?.disarm();
     })());
 
   try {
+    // Before anything exists, so that an interruption at any later point leaves nothing behind.
+    reaper = await startReaper();
+    reaper.tell({
+      adminUrl,
+      database: databaseName,
+      roles: Object.values(logins).map((login) => login.user),
+      specDirectory,
+      controlBackend: (control as pg.Client & { processID: number }).processID,
+    });
+
     // Database: schema, one ordinary login per platform process, one for registration.
     await control.query(`CREATE DATABASE "${databaseName}"`);
     await migratePostgres(databaseUrl());
@@ -430,7 +484,7 @@ async function startPostgresPlatform(
     const apiPort = await freePort();
     const indexerPort = await freePort();
     const apiUrl = "http://127.0.0.1:" + apiPort;
-    const specDirectory = await mkdtemp(join(tmpdir(), "blink-alpha-specs-"));
+    await mkdir(specDirectory, { mode: 0o700 });
     cleanups.push(() => rm(specDirectory, { recursive: true, force: true }));
     const envs = platformEnvs({
       rpcUrl: anvil.url,
@@ -448,8 +502,11 @@ async function startPostgresPlatform(
       indexer: "apps/indexer/src/main.ts",
       worker: "apps/worker/src/main.ts",
     };
-    for (const name of ["api", "indexer", "worker"] as const)
-      processes.push(startProcess(name, entries[name], envs[name]));
+    for (const name of ["api", "indexer", "worker"] as const) {
+      const started = startProcess(name, entries[name], envs[name], (pid) => reaper?.tell({ exited: pid }));
+      processes.push(started);
+      reaper.tell({ started: started.process.pid });
+    }
     const platform = Object.fromEntries(processes.map((p) => [p.name, p.process])) as Record<
       PlatformName,
       PlatformProcess

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { waitFor } from "../../../scripts/alpha/platform.ts";
 
 // The real website build of apps/web, served by `next start` and reading the API at `apiUrl`.
@@ -57,14 +58,28 @@ function startGroup(command: string, args: string[], cwd: string, env: NodeJS.Pr
   };
 }
 
-/** Builds the site for `apiUrl` (Next puts the address into the bundle) and serves it on the reserved port. */
-export async function startSite(apiUrl: string, reserved: Awaited<ReturnType<typeof reservePort>>) {
+/**
+ * Builds the site for `apiUrl` (Next puts the address into the bundle) and serves it on the reserved
+ * port, all before `deadline` (a `Date.now()` time). Past it, what was started is stopped and this
+ * throws, so that the caller still runs its own cleanup: a Playwright fixture that times out during
+ * its setup never reaches its `finally`.
+ */
+export async function startSite(apiUrl: string, reserved: Pick<Awaited<ReturnType<typeof reservePort>>, "port" | "release">, deadline: number) {
   const { port } = reserved;
   const env: NodeJS.ProcessEnv = { ...process.env, NEXT_PUBLIC_BLINK_API_URL: apiUrl, NEXT_TELEMETRY_DISABLED: "1" };
   delete env["NEXT_PUBLIC_BASE_PATH"];
   delete env["BLINK_PAGES"];
   const build = startGroup("pnpm", ["--filter", "@blink/web", "build"], repository, env);
-  if ((await build.exited) !== 0) throw new Error("the website build failed\n" + build.output());
+  const expiry = new AbortController();
+  const code = await Promise.race([
+    build.exited,
+    delay(Math.max(0, deadline - Date.now()), "expired" as const, { signal: expiry.signal }),
+  ]).finally(() => expiry.abort());
+  if (code === "expired") {
+    await build.stop();
+    throw new Error("the website build did not finish before its deadline\n" + build.output());
+  }
+  if (code !== 0) throw new Error("the website build failed\n" + build.output());
 
   const url = `http://127.0.0.1:${port}`;
   await reserved.release();
@@ -77,13 +92,21 @@ export async function startSite(apiUrl: string, reserved: Awaited<ReturnType<typ
     env,
   );
   try {
-    await waitFor("the website to answer", async () => {
-      if (!server.running()) throw new Error("next start exited\n" + server.output());
-      return (await fetch(url + "/markets", { signal: AbortSignal.timeout(5000) })).ok;
-    });
+    const answer = await waitFor(
+      "the website to answer",
+      async () => {
+        if (!server.running()) return "exited";
+        // Next prints this once its own server holds the port. An answer before it is another
+        // process's: it took the port, and `next start` is about to fail on it.
+        if (!server.output().includes("Ready in ")) return false;
+        return (await fetch(url + "/markets", { signal: AbortSignal.timeout(5000) })).ok && "ready";
+      },
+      Math.max(0, Math.min(60_000, deadline - Date.now())),
+    );
+    if (answer === "exited") throw new Error("next start exited");
   } catch (error) {
     await server.stop();
-    throw error;
+    throw new Error(String(error) + "\n" + server.output());
   }
   return { url, stop: () => server.stop() };
 }
