@@ -799,6 +799,14 @@ Property tests now feed generated input to every request schema and route (`test
 - **Tests.** The property for broken escapes failed before the change and passes now; one plain example is in `tests/api-route-services.test.ts`. Generated path parameters are no longer limited to 100 characters.
 - **Verification.** `pnpm check:changed` passed (2,418 tests, typechecks, boundaries); `pnpm build:services`, `pnpm test:service-build` (4), `pnpm build` and `pnpm build:pages` with the export check passed. `curl` against the scaffold API returned the envelope for `/v1/markets/%`. The other commands of `pnpm verify:plan` were not run locally; CI covers them. The change is not deployed.
 
+## The v0.1 market spec schemas are removed (2026-12-27)
+
+`packages/schemas` kept two generations of the market spec. MarketSpec 0.2 (`MarketSpecV02`, read by `parseMarketSpec`) replaced v0.1 and v0.1.1 in P2 Task 3 on 2026-10-24, and no service, package, script or agent read the old schemas any more.
+
+- **Removed.** `MarketSpecV01`, `MarketSpecV011`, their union `MarketSpec`, `ResolutionPolicy`, the type re-export in `packages/domain` and the assertions on the old union in `tests/architecture.test.ts`.
+- **Unchanged.** `parseMarketSpec` and `MarketSpecV02`, so every route and `@blink/client` answer as before. A test now holds that a v0.1 spec is refused.
+- **Kept.** `fixtures/replay/market-spec.json`, which that test and `tests/repo-conventions.test.ts` read, and the v0.1 manifest schema in `deployment-v1.ts` (ruling R8 in [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md)), which still has callers.
+
 [spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts
 [scripts/evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts
