@@ -8,12 +8,17 @@ import { waitFor } from "../../../scripts/alpha/platform.ts";
 
 const repository = fileURLToPath(new URL("../../..", import.meta.url));
 
-export async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise<void>((resolve, reject) => probe.close((e) => (e ? reject(e) : resolve())));
-  return port;
+/** A free port that stays bound until `release`, which the site server's start calls. */
+export async function reservePort() {
+  const holder = createServer();
+  await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
+  const { port } = holder.address() as AddressInfo;
+  let released: Promise<void> | undefined;
+  return {
+    port,
+    release: () =>
+      (released ??= new Promise<void>((resolve, reject) => holder.close((e) => (e ? reject(e) : resolve())))),
+  };
 }
 
 /** A command in its own process group, so that stopping it stops everything it started. */
@@ -52,8 +57,9 @@ function startGroup(command: string, args: string[], cwd: string, env: NodeJS.Pr
   };
 }
 
-/** Builds the site for `apiUrl` (Next puts the address into the bundle) and serves it on `port`. */
-export async function startSite(apiUrl: string, port: number) {
+/** Builds the site for `apiUrl` (Next puts the address into the bundle) and serves it on the reserved port. */
+export async function startSite(apiUrl: string, reserved: Awaited<ReturnType<typeof reservePort>>) {
+  const { port } = reserved;
   const env: NodeJS.ProcessEnv = { ...process.env, NEXT_PUBLIC_BLINK_API_URL: apiUrl, NEXT_TELEMETRY_DISABLED: "1" };
   delete env["NEXT_PUBLIC_BASE_PATH"];
   delete env["BLINK_PAGES"];
@@ -61,6 +67,7 @@ export async function startSite(apiUrl: string, port: number) {
   if ((await build.exited) !== 0) throw new Error("the website build failed\n" + build.output());
 
   const url = `http://127.0.0.1:${port}`;
+  await reserved.release();
   // Started without pnpm in between, so that the server is this process's own child and is reaped here.
   const web = join(repository, "apps/web");
   const server = startGroup(

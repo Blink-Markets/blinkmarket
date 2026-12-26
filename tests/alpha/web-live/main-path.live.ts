@@ -1,10 +1,9 @@
 import { expect, test as base } from "@playwright/test";
 import { erc20Abi, keccak256, parseEventLogs, toBytes, type Abi, type Hex } from "viem";
-import { formatUnixUtc } from "../../../apps/web/content/market-view.ts";
 import { NO_CONTENT_HASH, createBlinkClient, forecastTypedData } from "../../../packages/client/src/index.ts";
 import { waitFor } from "../../../scripts/alpha/platform.ts";
 import { ROLE, protocolAbi, startLocalAlpha, type LocalAlpha } from "../../../scripts/local-alpha.ts";
-import { freePort, startSite } from "./site.ts";
+import { reservePort, startSite } from "./site.ts";
 
 // The main path of the website against the real local stack: Anvil with the deployed contracts, a
 // fresh PostgreSQL database, the API, indexer and worker as separate processes, and the real site
@@ -68,6 +67,8 @@ async function seedMarket(alpha: LocalAlpha) {
   await creatorApi.uploadContent(specBytes, "application/json");
   const createdAt = (await anvil.publicClient.getBlock()).timestamp;
   const closeAt = createdAt + BigInt(WINDOW_SECONDS + SCHEDULE.preCloseLeadSeconds);
+  const proposalDeadline = closeAt + 120n;
+  const hardDeadline = closeAt + 520n;
   const created = await write(creator, markets, protocolAbi.markets, "createMarket", [
     {
       templateId: events(template.logs, "TemplateRegistered")[0]!.args["templateId"] as Hex,
@@ -75,8 +76,8 @@ async function seedMarket(alpha: LocalAlpha) {
       specURI: alpha.apiUrl + "/v1/content/" + specHash,
       replay: false,
       closeAt,
-      proposalDeadline: closeAt + 120n,
-      hardDeadline: closeAt + 520n,
+      proposalDeadline,
+      hardDeadline,
       maxPairs: 10n,
     },
   ]);
@@ -115,13 +116,20 @@ async function seedMarket(alpha: LocalAlpha) {
     contentHash: NO_CONTENT_HASH,
     signature: await forecaster.signTypedData(forecastTypedData({ anchor: d.shared.anchor, message })),
   });
-  return ref.marketId;
+  return {
+    marketId: ref.marketId,
+    closeAt: Number(closeAt),
+    proposalDeadline: Number(proposalDeadline),
+    hardDeadline: Number(hardDeadline),
+    /** Names the window that holds the forecast: the platform can plan others for the market. */
+    windowScheduledAt: Number(window.scheduledAt),
+  };
 }
 
 interface Stack {
   apiUrl: string;
   siteUrl: string;
-  marketId: string;
+  seeded: Awaited<ReturnType<typeof seedMarket>>;
 }
 
 const test = base.extend<{ stack: Stack; requestLog: void }>({
@@ -144,25 +152,37 @@ const test = base.extend<{ stack: Stack; requestLog: void }>({
   ],
   stack: [
     async ({}, use, testInfo) => {
-      const sitePort = await freePort();
-      const alpha = await startLocalAlpha({
-        forecastSchedule: SCHEDULE,
-        corsOrigins: [`http://127.0.0.1:${sitePort}`],
-      });
+      // The API is started with the site's origin, so the port is chosen first. It stays bound, so that
+      // nothing else gets it, until the site server takes it over.
+      const sitePort = await reservePort();
+      let alpha: LocalAlpha | undefined;
       let site: Awaited<ReturnType<typeof startSite>> | undefined;
+      // Codes only: the processes print no secrets.
+      const printLogs = () => console.error(alpha?.failureLogs());
       try {
-        const marketId = await seedMarket(alpha);
-        // Built while the forecast window runs out.
-        site = await startSite(alpha.apiUrl, sitePort);
-        await use({ apiUrl: alpha.apiUrl, siteUrl: site.url, marketId });
-      } finally {
-        // A failed test does not throw here, so its status says whether to print the services' logs.
-        // Codes only: the processes print no secrets.
-        if (testInfo.status !== testInfo.expectedStatus) console.error(alpha.failureLogs());
+        alpha = await startLocalAlpha({
+          forecastSchedule: SCHEDULE,
+          corsOrigins: [`http://127.0.0.1:${sitePort.port}`],
+        });
+        let seeded: Stack["seeded"];
         try {
+          seeded = await seedMarket(alpha);
+          // Built while the forecast window runs out.
+          site = await startSite(alpha.apiUrl, sitePort);
+        } catch (error) {
+          // The test has no status yet while its fixture is still being set up.
+          printLogs();
+          throw error;
+        }
+        await use({ apiUrl: alpha.apiUrl, siteUrl: site.url, seeded });
+        // A failed test does not throw here, so its status says whether to print the services' logs.
+        if (testInfo.status !== testInfo.expectedStatus) printLogs();
+      } finally {
+        try {
+          await sitePort.release();
           await site?.stop();
         } finally {
-          await alpha.stop();
+          await alpha?.stop();
         }
       }
     },
@@ -187,29 +207,50 @@ type Market = {
 };
 type Spec = { ok: true; spec: { title: string; question: string } };
 
+/** A unix time as the site has to write it. Written here, so that the site's own formatter is under test. */
+function utcText(seconds: number) {
+  const iso = new Date(seconds * 1000).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}
+
 test("the site lists a market of the local stack and shows it as the API returns it", async ({ page, stack }) => {
-  const { apiUrl, siteUrl, marketId } = stack;
+  const { apiUrl, siteUrl, seeded } = stack;
+  const { marketId, windowScheduledAt } = seeded;
+  type Freshness = { windows: { scheduledAt: number; consensusBps: number | null }[] };
+  // By its time, never by its place: around 00:00 UTC the platform also plans a daily window.
+  const forecastWindow = async () =>
+    (await read<Freshness>(apiUrl, `/v1/markets/${marketId}/freshness`)).windows.find(
+      (window) => window.scheduledAt === windowScheduledAt,
+    );
 
   // The deadline of the forecast window passes on the database clock: wait for the API to report it.
   await waitFor(
-    "the consensus of the closed forecast window in the API",
-    async () => (await read<{ windows: unknown[] }>(apiUrl, `/v1/markets/${marketId}/freshness`)).windows.length > 0,
+    "the closed forecast window in the API",
+    forecastWindow,
     (WINDOW_SECONDS + 15) * 1000,
     POLL_MS,
   );
 
-  // What the API says, checked against what the test put into the stack.
+  // What the API says, checked against what the test put into the stack. The page is then checked
+  // against the same seeded values, which the API has been shown to return.
+  const seededMarket = {
+    state: "OPEN",
+    replay: false,
+    closeAt: seeded.closeAt,
+    proposalDeadline: seeded.proposalDeadline,
+    hardDeadline: seeded.hardDeadline,
+  };
   const list = await read<{ items: { market: Market; spec: Spec }[] }>(apiUrl, "/v1/markets?limit=100");
   const listed = list.items.find((item) => String(item.market.marketId) === marketId);
   expect(listed, "GET /v1/markets lists the market the test created").toBeDefined();
+  expect(listed!.market, "the market in GET /v1/markets").toMatchObject(seededMarket);
+  expect(listed!.spec.spec).toMatchObject({ title: TITLE, question: QUESTION });
   const detail = await read<{ market: Market; spec: Spec }>(apiUrl, `/v1/markets/${marketId}`);
+  expect(detail.market, "the market in GET /v1/markets/:id").toMatchObject(seededMarket);
   expect(detail.spec.spec).toMatchObject({ title: TITLE, question: QUESTION });
-  expect(detail.market.state).toBe("OPEN");
-  const freshness = await read<{ windows: { consensusBps: number | null }[] }>(apiUrl, `/v1/markets/${marketId}/freshness`);
   const batch = await read<{ items: { consensusBps: number | null }[] }>(apiUrl, `/v1/markets/freshness?ids=${marketId}&windows=4`);
-  const bps = freshness.windows.at(-1)!.consensusBps;
-  expect(bps, "the consensus of the only forecast is that forecast").toBe(PROBABILITY_BPS);
-  expect(batch.items[0]!.consensusBps, "the list's consensus").toBe(bps);
+  expect((await forecastWindow())!.consensusBps, "the consensus of the only forecast is that forecast").toBe(PROBABILITY_BPS);
+  expect(batch.items[0]!.consensusBps, "the list's consensus").toBe(PROBABILITY_BPS);
   const percent = `${(PROBABILITY_BPS / 100).toFixed(1)}%`;
 
   await page.goto(siteUrl + "/markets");
@@ -221,7 +262,7 @@ test("the site lists a market of the local stack and shows it as the API returns
   await expect(row).toHaveCount(1);
   await expect(row.getByTestId("live-row-consensus")).toContainText(percent);
   await expect(row.getByTestId("live-row-state")).toHaveText("State: Open");
-  await expect(row.getByTestId("live-row-mode")).toHaveText(`Mode: ${listed!.market.replay ? "REPLAY" : "LIVE"}`);
+  await expect(row.getByTestId("live-row-mode")).toHaveText("Mode: LIVE");
 
   await row.getByRole("link", { name: listed!.spec.spec.title }).click();
   await expect(page).toHaveURL(new RegExp(`/markets/live/?\\?id=${marketId}$`));
@@ -230,7 +271,7 @@ test("the site lists a market of the local stack and shows it as the API returns
   await expect(page.getByTestId("live-consensus")).toHaveText(percent);
   const fact = (label: string) => page.getByText(label, { exact: true }).locator("xpath=following-sibling::span[1]").first();
   await expect(fact("State")).toHaveText("Open");
-  await expect(fact("Close")).toHaveText(formatUnixUtc(detail.market.closeAt)!);
-  await expect(fact("Proposal deadline")).toHaveText(formatUnixUtc(detail.market.proposalDeadline)!);
-  await expect(fact("Hard deadline")).toHaveText(formatUnixUtc(detail.market.hardDeadline)!);
+  await expect(fact("Close")).toHaveText(utcText(seeded.closeAt));
+  await expect(fact("Proposal deadline")).toHaveText(utcText(seeded.proposalDeadline));
+  await expect(fact("Hard deadline")).toHaveText(utcText(seeded.hardDeadline));
 });
