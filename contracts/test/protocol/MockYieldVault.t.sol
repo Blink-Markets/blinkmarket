@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {Vm} from "./ProtocolBase.sol";
+import {Vm, Clock} from "./ProtocolBase.sol";
 import {MockUSDC} from "./MockUSDC.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {MockYieldVault} from "../../src/protocol/MockYieldVault.sol";
-
-// Reads the time through a call: a local copy of block.timestamp can go stale after vm.warp under viaIR.
-contract Clock {
-    function now_() external view returns (uint256) { return block.timestamp; }
-}
 
 contract DecimalsToken is ERC20("Other", "OTHER") {
     uint8 private immutable _digits;

@@ -783,7 +783,7 @@ test("BLINK_JUROR_MIN_CLAIM_BUSD is unset by default and must be a plain decimal
   const node = await stubNode(84532);
   try {
     const base = environment(node.url);
-    // Not set: createContext applies the default of one whole unit of the deployment's collateral.
+    // Not set: createContext applies the default, minRoleStake / 100 of the deployment served.
     assert.equal((await loadAgentEnv(base)).jurorMinClaimBusd, undefined);
     for (const unset of ["", "  "])
       assert.equal((await loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: unset })).jurorMinClaimBusd, undefined);

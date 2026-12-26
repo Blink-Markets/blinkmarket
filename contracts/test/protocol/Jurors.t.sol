@@ -90,7 +90,7 @@ contract JurorsTest is ProtocolBase {
             registry.register(who[i]);
             claimAs(who[i]);
             vm.prank(who[i]);
-            token.approve(address(jurors), type(uint256).max);
+            stakeToken.approve(address(jurors), type(uint256).max);
         }
     }
 
@@ -100,7 +100,7 @@ contract JurorsTest is ProtocolBase {
         a.markets = address(markets);
         a.resolution = resolution;
         a.collateral = address(shares);
-        a.token = address(token);
+        a.token = address(stakeToken);
         a.priceSource = address(priceSource);
         a.treasury = treasury;
     }
@@ -121,7 +121,7 @@ contract JurorsTest is ProtocolBase {
     // Task 10's solvency claims for this contract
     function assertSolvent() internal view {
         require(
-            token.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed(),
+            stakeToken.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed(),
             "token solvency"
         );
         require(shares.balanceOf(address(jurors)) >= jurors.rewardsOwed(), "collateral solvency");
@@ -140,18 +140,18 @@ contract JurorsTest is ProtocolBase {
         require(actual + tol >= expected && actual <= expected + tol, "not within tolerance");
     }
 
-    // faucet allows 1000 tokens a day, so a bigger stake needs several days
+    // a grant is 1000 tokens a day, so a bigger stake needs several days
     function fundTokens(address who, uint256 claims) internal {
         for (uint256 i = 0; i < claims; i++) {
-            if (i > 0) vm.warp(token.clock() + 1 days);
+            if (i > 0) vm.warp(clock.now_() + 1 days);
             claimAs(who);
         }
         vm.prank(who);
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
     }
 
     function test_stakeCheckpointsByTimestamp() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         stakeAs(alice, 100e18);
         vm.warp(t + 10);
         stakeAs(alice, 50e18);
@@ -164,12 +164,12 @@ contract JurorsTest is ProtocolBase {
         eq(jurors.totalStakeAt(t + 5), 100e18);
         eq(jurors.totalStakeAt(t + 10), 150e18);
         eq(jurors.totalStaked(), 150e18);
-        eq(token.balanceOf(address(jurors)), 150e18);
+        eq(stakeToken.balanceOf(address(jurors)), 150e18);
         assertSolvent();
     }
 
     function test_totalStakeAtSumsJurors() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         stakeAs(alice, 100e18);
         vm.warp(t + 10);
         stakeAs(bob, 300e18);
@@ -180,16 +180,16 @@ contract JurorsTest is ProtocolBase {
     }
 
     function test_unstakeCooldown() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         stakeAs(alice, 100e18);
         vm.warp(t + 10);
-        uint256 t1 = token.clock();
+        uint256 t1 = clock.now_();
         vm.prank(alice);
         jurors.requestUnstake(40e18);
         eq(jurors.stakeAt(alice, t1), 60e18);
         eq(jurors.totalStaked(), 60e18);
         eq(jurors.totalPending(), 40e18);
-        eq(token.balanceOf(alice), 900e18);
+        eq(stakeToken.balanceOf(alice), 900e18);
         assertSolvent();
 
         BlinkJurors j = jurors;
@@ -205,7 +205,7 @@ contract JurorsTest is ProtocolBase {
         vm.warp(t1 + COOLDOWN);
         vm.prank(alice);
         jurors.withdrawUnstaked();
-        eq(token.balanceOf(alice), 940e18);
+        eq(stakeToken.balanceOf(alice), 940e18);
         eq(jurors.totalPending(), 0);
         assertSolvent();
 
@@ -221,7 +221,7 @@ contract JurorsTest is ProtocolBase {
         vm.warp(block.timestamp + COOLDOWN - 1);
         vm.prank(alice);
         jurors.requestUnstake(10e18);
-        uint256 t1 = token.clock();
+        uint256 t1 = clock.now_();
         vm.warp(t1 + COOLDOWN - 1);
         BlinkJurors j = jurors;
         vm.expectRevert(BlinkJurors.CooldownActive.selector);
@@ -230,7 +230,7 @@ contract JurorsTest is ProtocolBase {
         vm.warp(t1 + COOLDOWN);
         vm.prank(alice);
         jurors.withdrawUnstaked();
-        eq(token.balanceOf(alice), 920e18);
+        eq(stakeToken.balanceOf(alice), 920e18);
     }
 
     function test_unstakeBadAmounts() public {
@@ -288,7 +288,7 @@ contract JurorsTest is ProtocolBase {
         priceSource = new FixedPriceSource(ONE / 10);
         jurors = new BlinkJurors(_addresses(vm.computeCreateAddress(address(this), vm.getNonce(address(this)))));
         vm.prank(alice);
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
         registry.setLevel0QuorumBps(3000);
         stakeAs(alice, 69);
         // 69 * (ONE / 10) * 3000 / 2e22 = 1.035, which rounds down to 1; flooring staked * price / 1e18 first (6.9 -> 6) would give 0
@@ -326,7 +326,7 @@ contract JurorsTest is ProtocolBase {
     function test_rewardsSplitByStakeAndTime() public {
         stakeAs(alice, 100e18);
         stakeAs(bob, 300e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, 400 * ONE);
         vm.warp(t0 + STREAM);
         // each claim is at most 1 base unit below exact (final floor); the 1e18-scaled rate truncation is below 1e-9
@@ -335,11 +335,11 @@ contract JurorsTest is ProtocolBase {
 
         // a juror staking after the stream ended gets none of it
         stakeAs(carol, 400e18);
-        vm.warp(token.clock() + STREAM);
+        vm.warp(clock.now_() + STREAM);
         eq(claimed(carol), 0);
 
         // second notify: all three stream by stake
-        t0 = token.clock();
+        t0 = clock.now_();
         notify(alice, 100 * ONE);
         vm.warp(t0 + STREAM);
         near(claimed(carol), 50 * ONE, 1);
@@ -347,7 +347,7 @@ contract JurorsTest is ProtocolBase {
 
     function test_rewardsAreNotPaidInstantly() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, R);
         eq(claimed(alice), 0); // nothing has streamed yet
         eq(jurors.unstreamedRewards(), R);
@@ -362,7 +362,7 @@ contract JurorsTest is ProtocolBase {
         fundTokens(whale, 10);
         stakeAs(alice, 100e18);
         stakeAs(whale, 9_900e18); // 99% of the pool, one second before the notify
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         vm.warp(t0 + 1);
         notify(carol, R);
         vm.warp(t0 + 2);
@@ -374,7 +374,7 @@ contract JurorsTest is ProtocolBase {
     function test_stakerJoiningHalfwayGetsOnlyTheRestOfTheStream() public {
         stakeAs(alice, 100e18);
         stakeAs(bob, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, R);
         vm.warp(t0 + STREAM / 2);
         eq(claimed(alice), 151_200_000 * MICRO); // half the stream split two ways
@@ -388,7 +388,7 @@ contract JurorsTest is ProtocolBase {
 
     function test_notifyMidStreamKeepsThePeriodAndRaisesTheRate() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, R);
         uint256 rateBefore = jurors.rewardRate();
         vm.warp(t0 + STREAM / 2);
@@ -411,14 +411,14 @@ contract JurorsTest is ProtocolBase {
         vm.stopPrank();
         stakeAs(alice, 1);
         notify(carol, reward);
-        vm.warp(token.clock() + STREAM);
+        vm.warp(clock.now_() + STREAM);
         near(claimed(alice), reward, 1);
         near(jurors.rewardsOwed(), 0, 1);
     }
 
     function test_smallTopUpDoesNotDelayTheEndOfTheStream() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, R);
         for (uint256 i = 1; i <= 5; ++i) {
             vm.warp(t0 + i * 1 days);
@@ -432,7 +432,7 @@ contract JurorsTest is ProtocolBase {
 
     function test_topUpWithAtLeastADayLeftKeepsThePeriod() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, R);
         vm.warp(t0 + STREAM - 1 days); // exactly one day left
         notify(bob, ONE);
@@ -441,10 +441,10 @@ contract JurorsTest is ProtocolBase {
 
     function test_topUpWithLessThanADayLeftExtendsToADay() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, R);
         vm.warp(t0 + STREAM - 1 hours);
-        uint256 now_ = token.clock();
+        uint256 now_ = clock.now_();
         notify(bob, 24 * ONE);
         eq(jurors.periodFinish(), now_ + 1 days);
         near(jurors.unstreamedRewards(), 24 * ONE + R / 168, 1); // the last hour's share of R is still unstreamed
@@ -482,7 +482,7 @@ contract JurorsTest is ProtocolBase {
 
     function test_rewardNotifiedCarriesATopUpInARunningStream() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         _notifyAndCheckEvent(carol, R);
         vm.warp(t0 + STREAM / 2);
         _notifyAndCheckEvent(bob, R);
@@ -491,41 +491,41 @@ contract JurorsTest is ProtocolBase {
 
     function test_rewardNotifiedCarriesATopUpWithLessThanADayLeft() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         _notifyAndCheckEvent(carol, R);
         vm.warp(t0 + STREAM - 1 hours);
-        uint256 now_ = token.clock();
+        uint256 now_ = clock.now_();
         _notifyAndCheckEvent(bob, 24 * ONE);
         eq(jurors.periodFinish(), now_ + 1 days);
     }
 
     function test_topUpAfterTheStreamEndedStartsAFullPeriod() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, R);
         vm.warp(t0 + STREAM + 3 days);
-        uint256 now_ = token.clock();
+        uint256 now_ = clock.now_();
         notify(bob, ONE);
         eq(jurors.periodFinish(), now_ + STREAM);
     }
 
     function test_topUpOnAnEndedStreamStillPaysTheEarlierRewards() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, R);
         vm.warp(t0 + STREAM + 3 days);
         notify(bob, 7 * ONE);
-        vm.warp(token.clock() + STREAM);
+        vm.warp(clock.now_() + STREAM);
         near(claimed(alice), R + 7 * ONE, 1);
     }
 
     function test_rewardAccruesAcrossStakeChanges() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(bob, 100 * ONE);
         vm.warp(t0 + STREAM);
         stakeAs(alice, 100e18); // settles the first stream before the stake doubles
-        t0 = token.clock();
+        t0 = clock.now_();
         notify(bob, 100 * ONE);
         vm.warp(t0 + STREAM);
         near(claimed(alice), 200 * ONE, 2);
@@ -536,7 +536,7 @@ contract JurorsTest is ProtocolBase {
         stakeAs(bob, 100e18);
         vm.prank(alice);
         jurors.requestUnstake(100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, 100 * ONE);
         vm.warp(t0 + STREAM);
         eq(claimed(alice), 0);
@@ -554,14 +554,14 @@ contract JurorsTest is ProtocolBase {
         eq(shares.balanceOf(address(jurors)), 0);
         eq(jurors.rewardsOwed(), 0);
         stakeAs(alice, 100e18);
-        vm.warp(token.clock() + STREAM);
+        vm.warp(clock.now_() + STREAM);
         eq(claimed(alice), 0); // the earlier notify is not carried to a later staker
         eq(shares.balanceOf(treasury), 60 * ONE);
     }
 
     function test_streamTimeWithNoStakeGoesToTheTreasury() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, R);
         vm.warp(t0 + STREAM / 2);
         vm.prank(alice);
@@ -582,7 +582,7 @@ contract JurorsTest is ProtocolBase {
 
     function test_streamEndingWithNoStakeGoesToTheTreasury() public {
         stakeAs(alice, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, R);
         vm.warp(t0 + STREAM / 2);
         vm.prank(alice);
@@ -590,7 +590,7 @@ contract JurorsTest is ProtocolBase {
         vm.warp(t0 + STREAM + 1 days);
         stakeAs(bob, 100e18); // joins after the stream is over
         eq(shares.balanceOf(treasury), R / 2);
-        vm.warp(token.clock() + STREAM);
+        vm.warp(clock.now_() + STREAM);
         eq(claimed(bob), 0);
         eq(claimed(alice), R / 2);
     }
@@ -632,7 +632,7 @@ contract JurorsTest is ProtocolBase {
         vm.prank(alice);
         j.reward(alice, 1);
 
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         vm.warp(t + 10);
         vm.prank(resolution);
         jurors.slash(alice, 30e18, address(jurors));
@@ -648,14 +648,14 @@ contract JurorsTest is ProtocolBase {
         stakeAs(bob, 100e18);
         vm.prank(resolution);
         jurors.slash(alice, 30e18, address(jurors));
-        eq(token.balanceOf(address(jurors)), 200e18); // nothing left the contract
+        eq(stakeToken.balanceOf(address(jurors)), 200e18); // nothing left the contract
         eq(jurors.undistributedSlashed(), 30e18);
         eq(jurors.totalStaked(), 170e18);
         assertSolvent();
 
         vm.prank(resolution);
         jurors.reward(bob, 20e18);
-        eq(token.balanceOf(bob), 920e18);
+        eq(stakeToken.balanceOf(bob), 920e18);
         eq(jurors.undistributedSlashed(), 10e18);
         eq(jurors.totalStaked(), 170e18); // reward is paid out, not restaked
         assertSolvent();
@@ -675,7 +675,7 @@ contract JurorsTest is ProtocolBase {
         address sink = actor("sink");
         vm.prank(resolution);
         jurors.slash(alice, 30e18, sink);
-        eq(token.balanceOf(sink), 30e18);
+        eq(stakeToken.balanceOf(sink), 30e18);
         eq(jurors.undistributedSlashed(), 0);
         eq(jurors.totalStaked(), 70e18);
         assertSolvent();
@@ -695,7 +695,7 @@ contract JurorsTest is ProtocolBase {
         vm.warp(block.timestamp + COOLDOWN);
         vm.prank(alice);
         jurors.withdrawUnstaked();
-        eq(token.balanceOf(alice), 950e18); // 900 + 50 left of the request
+        eq(stakeToken.balanceOf(alice), 950e18); // 900 + 50 left of the request
         assertSolvent();
     }
 
@@ -716,12 +716,12 @@ contract JurorsTest is ProtocolBase {
     function test_slashKeepsAccruedRewardsAndStopsFutureOnes() public {
         stakeAs(alice, 100e18);
         stakeAs(bob, 100e18);
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         notify(carol, 200 * ONE);
         vm.warp(t0 + STREAM);
         vm.prank(resolution);
         jurors.slash(alice, 100e18, address(jurors));
-        t0 = token.clock();
+        t0 = clock.now_();
         notify(carol, 100 * ONE);
         vm.warp(t0 + STREAM);
         near(claimed(alice), 100 * ONE, 1); // earned before the slash
@@ -736,7 +736,7 @@ contract JurorsTest is ProtocolBase {
 
         vm.prank(alice);
         jurors.requestUnstake(80e18); // still allowed
-        vm.warp(token.clock() + COOLDOWN + 1 days);
+        vm.warp(clock.now_() + COOLDOWN + 1 days);
         BlinkJurors j = jurors;
         vm.expectRevert(BlinkJurors.OpenVotes.selector);
         vm.prank(alice);
@@ -756,7 +756,7 @@ contract JurorsTest is ProtocolBase {
         jurors.unlockVote(alice);
         vm.prank(alice);
         jurors.withdrawUnstaked();
-        eq(token.balanceOf(alice), 950e18);
+        eq(stakeToken.balanceOf(alice), 950e18);
         assertSolvent();
     }
 
@@ -770,7 +770,7 @@ contract JurorsTest is ProtocolBase {
         jurors.unlockVote(alice);
         vm.stopPrank();
         eq(jurors.openVotes(alice), 1);
-        vm.warp(token.clock() + COOLDOWN);
+        vm.warp(clock.now_() + COOLDOWN);
         BlinkJurors j = jurors;
         vm.expectRevert(BlinkJurors.OpenVotes.selector);
         vm.prank(alice);
@@ -802,7 +802,7 @@ contract JurorsTest is ProtocolBase {
         address stranger = actor("stranger");
         claimAs(stranger);
         vm.prank(stranger);
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
         BlinkJurors j = jurors;
         vm.expectRevert(BlinkJurors.NotRegistered.selector);
         vm.prank(stranger);
@@ -838,10 +838,10 @@ contract JurorsTest is ProtocolBase {
         uint256 dt = bound(gap, 1, STREAM * 2);
         stakeAs(alice, a);
         notify(carol, r1);
-        vm.warp(token.clock() + dt);
+        vm.warp(clock.now_() + dt);
         stakeAs(bob, b);
         notify(carol, r2);
-        vm.warp(token.clock() + STREAM);
+        vm.warp(clock.now_() + STREAM);
         uint256 paid = claimed(alice) + claimed(bob);
         require(paid <= r1 + r2, "overpaid");
         require(r1 + r2 - paid <= 3, "dust beyond rounding"); // one base unit per claimant plus rate truncation
@@ -854,9 +854,9 @@ contract JurorsTest is ProtocolBase {
         stakeAs(alice, 100e18);
         notify(carol, 500 * ONE);
         uint256 end = jurors.periodFinish();
-        vm.warp(token.clock() + dt);
+        vm.warp(clock.now_() + dt);
         notify(carol, r2);
-        uint256 expected = end - token.clock() >= 1 days ? end : token.clock() + 1 days;
+        uint256 expected = end - clock.now_() >= 1 days ? end : clock.now_() + 1 days;
         eq(jurors.periodFinish(), expected);
         vm.warp(expected);
         uint256 paid = claimed(alice);
@@ -871,12 +871,12 @@ contract JurorsTest is ProtocolBase {
         uint256 idle = bound(idleFor, 0, STREAM);
         stakeAs(alice, 100e18);
         notify(carol, r);
-        vm.warp(token.clock() + stay);
+        vm.warp(clock.now_() + stay);
         vm.prank(alice);
         jurors.requestUnstake(100e18);
-        vm.warp(token.clock() + idle);
+        vm.warp(clock.now_() + idle);
         stakeAs(bob, 100e18);
-        vm.warp(token.clock() + STREAM);
+        vm.warp(clock.now_() + STREAM);
         uint256 total = claimed(alice) + claimed(bob) + shares.balanceOf(treasury);
         require(total <= r, "overpaid");
         require(r - total <= 6, "dust beyond rounding");
@@ -896,7 +896,7 @@ contract JurorsTest is ProtocolBase {
     }
 
     function test_stakeFlagsTheLevelsTheCreditMeets() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         _earn(alice, 10);
         stakeAs(alice, 100e18);
         stakeAs(bob, 40e18); // no credit
@@ -916,7 +916,7 @@ contract JurorsTest is ProtocolBase {
     }
 
     function test_creditGainedWithoutSyncDoesNotCount() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         stakeAs(alice, 100e18);
         registry.setCredit(alice, 10); // the jurors contract is not told
         vm.warp(t + 1);
@@ -931,7 +931,7 @@ contract JurorsTest is ProtocolBase {
     }
 
     function test_decayedCreditStaysCountedButNotEligibleUntilSynced() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         _earn(alice, 10);
         stakeAs(alice, 100e18);
         vm.warp(t + 2 * HALF_LIFE); // 10 halved twice: 2, below threshold 5; nothing told the jurors
@@ -940,14 +940,14 @@ contract JurorsTest is ProtocolBase {
         require(jurors.eligibleAt(alice, 1, t + HALF_LIFE), "credit 5 meets threshold 5");
         require(!jurors.eligibleAt(alice, 2, t + HALF_LIFE), "credit 5 is below threshold 10");
         jurors.syncEligibility(alice);
-        vm.warp(token.clock() + 1);
-        eq(jurors.eligibleStakeAt(1, token.clock()), 0);
+        vm.warp(clock.now_() + 1);
+        eq(jurors.eligibleStakeAt(1, clock.now_()), 0);
         eq(jurors.eligibleStakeAt(1, t + 2 * HALF_LIFE - 1), 100e18);
-        eq(jurors.totalStakeAt(token.clock()), 100e18);
+        eq(jurors.totalStakeAt(clock.now_()), 100e18);
     }
 
     function test_eligibilityFollowsTheDecayExactlyAtEveryHalfLife() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         _earn(alice, 40); // 40, 20, 10, 5, 2, 1, 0 after each half-life
         uint256[7] memory levelsMet = [uint256(3), 3, 2, 1, 0, 0, 0];
         for (uint256 step; step < 7; ++step) {
@@ -966,7 +966,7 @@ contract JurorsTest is ProtocolBase {
     }
 
     function test_decayReachesZeroAtTheMaximumShift() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         _earn(alice, type(uint256).max); // a value that does not fit the record saturates, and still meets every threshold
         require(jurors.eligibleAt(alice, 3, t), "huge credit");
         require(jurors.eligibleAt(alice, 3, t + 31 * HALF_LIFE), "31 halvings of a huge credit still meet 20");
@@ -974,14 +974,14 @@ contract JurorsTest is ProtocolBase {
     }
 
     function test_aRecordEachSyncKeepsTheCreditOfEveryTimepoint() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         _earn(alice, 10);
         vm.warp(t + HALF_LIFE + 3 days);
         // a gain of 10 after one half-life: the registry keeps the elapsed part of the period, so the record is 5 + 10 as of
         // t + HALF_LIFE
         registry.setRecord(alice, 5 + 10, uint64(t + HALF_LIFE));
         jurors.syncEligibility(alice);
-        uint256 gainAt = token.clock();
+        uint256 gainAt = clock.now_();
         require(jurors.eligibleAt(alice, 2, gainAt), "15 meets 10");
         require(!jurors.eligibleAt(alice, 3, gainAt), "15 is below 20");
         require(jurors.eligibleAt(alice, 2, t + HALF_LIFE - 1), "10 before the first halving");
@@ -997,29 +997,29 @@ contract JurorsTest is ProtocolBase {
     }
 
     function test_aRecordWrittenWhileUnstakedIsHonouredAfterStaking() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         _earn(alice, 10); // no stake yet: the record is kept, the mask has nothing to keep
         eq(jurors.eligibleStakeAt(1, t), 0);
         vm.warp(t + HALF_LIFE / 2);
         stakeAs(alice, 100e18);
-        uint256 staked = token.clock();
+        uint256 staked = clock.now_();
         vm.warp(staked + 1);
         require(jurors.eligibleAt(alice, 2, staked), "10 meets 10, from a record older than the stake");
         eq(jurors.eligibleStakeAt(2, staked), 100e18);
         // a record that decayed before the stake is not honoured past its decay, and the stake's mask is computed from it
         _earn(bob, 10);
-        uint256 earned = token.clock();
+        uint256 earned = clock.now_();
         vm.warp(earned + 2 * HALF_LIFE);
         stakeAs(bob, 100e18);
-        require(!jurors.eligibleAt(bob, 1, token.clock()), "credit 2");
+        require(!jurors.eligibleAt(bob, 1, clock.now_()), "credit 2");
         require(jurors.eligibleAt(bob, 1, earned), "credit 10 when it was earned");
-        vm.warp(token.clock() + 1);
+        vm.warp(clock.now_() + 1);
         // only alice's bit, which went stale as her credit decayed; bob's mask came from his decayed credit when he staked
-        eq(jurors.eligibleStakeAt(1, token.clock() - 1), 100e18);
+        eq(jurors.eligibleStakeAt(1, clock.now_() - 1), 100e18);
     }
 
     function test_syncingAnUnchangedRecordWritesNothingNew() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         _earn(alice, 10);
         vm.recordLogs();
         jurors.syncEligibility(alice);
@@ -1033,15 +1033,15 @@ contract JurorsTest is ProtocolBase {
     function test_syncIgnoresAJurorWithNoStake() public {
         registry.setCredit(alice, 10);
         jurors.syncEligibility(alice);
-        vm.warp(token.clock() + 1);
-        eq(jurors.eligibleStakeAt(1, token.clock()), 0);
+        vm.warp(clock.now_() + 1);
+        eq(jurors.eligibleStakeAt(1, clock.now_()), 0);
         stakeAs(alice, 10e18); // stake recomputes the mask
-        vm.warp(token.clock() + 1);
-        eq(jurors.eligibleStakeAt(1, token.clock()), 10e18);
+        vm.warp(clock.now_() + 1);
+        eq(jurors.eligibleStakeAt(1, clock.now_()), 10e18);
     }
 
     function test_stakeChangesMoveTheLevelTotals() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         _earn(alice, 10);
         _earn(bob, 5);
         stakeAs(alice, 100e18);
@@ -1065,7 +1065,7 @@ contract JurorsTest is ProtocolBase {
     }
 
     function test_levelTotalsFollowTheMaskWhenCreditFalls() public {
-        uint256 t = token.clock();
+        uint256 t = clock.now_();
         _earn(alice, 25);
         stakeAs(alice, 100e18);
         vm.warp(t + 1);

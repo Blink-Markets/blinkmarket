@@ -32,7 +32,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
 
     // The security bound now prices the stake that carries a level-0 round (quorumBps[0] of the stake), not the 51% that j1 holds here.
     function test_bribeAbove50PercentIsBoundedByPayout() public {
-        eq(jurors.stakeAt(j1, token.clock()) * 100 / jurors.totalStaked(), 51);
+        eq(jurors.stakeAt(j1, clock.now_()) * 100 / jurors.totalStaked(), 51);
         uint256 id = _create(100);
         uint256 payout = markets.maxPayout(id);
         require(jurors.attackCostMicros() * 10000 >= payout * p.securityMultipleBps, "creation security bound");
@@ -45,7 +45,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         eq(uint256(markets.getMarket(id).finalOutcome), uint256(Outcome.NO));
         markets.distributeFees(id);
         vm.prank(taker); markets.redeem(id);
-        vm.warp(token.clock() + 7 days);
+        vm.warp(clock.now_() + 7 days);
         vm.prank(j1); jurors.claimRewards();
         uint256 after_ = shares.balanceOf(taker) + shares.balanceOf(challenger) + shares.balanceOf(j1);
         require(after_ > before && after_ - before <= payout, "coalition net gain exceeds max payout");
@@ -59,7 +59,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         uint256 challengerBefore = shares.balanceOf(challenger);
         uint256 deadline = markets.getMarket(id).hardDeadline;
         uint256 attempts;
-        while (uint256(token.clock()) + p.commitSeconds + p.revealSeconds < deadline) {
+        while (uint256(clock.now_()) + p.commitSeconds + p.revealSeconds < deadline) {
             (IBlinkResolution.Dispute memory old,) = resolution.getDispute(dispute);
             _round(dispute, 0, 1);
             (IBlinkResolution.Dispute memory next,) = resolution.getDispute(dispute);
@@ -79,7 +79,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         eq(shares.balanceOf(address(resolution)), 0);
         eq(jurors.rewardsOwed(), 0); // a timeout sends nothing to the jurors
         eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
-        vm.warp(token.clock() + 7 days);
+        vm.warp(clock.now_() + 7 days);
         vm.prank(j1); jurors.claimRewards(); vm.prank(j2); jurors.claimRewards();
     }
 
@@ -88,7 +88,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         // Add enough nonparticipating snapshot stake that j2 alone is below the 20% quorum.
         // The extra stake is deliberately after this round's snapshot; restart takes a new snapshot.
         address reserve = actor("quorum reserve"); _identity(reserve);
-        vm.startPrank(reserve); token.approve(address(jurors), type(uint256).max); jurors.stake(1000e18); vm.stopPrank();
+        vm.startPrank(reserve); stakeToken.approve(address(jurors), type(uint256).max); jurors.stake(1000e18); vm.stopPrank();
         vm.prank(j1); jurors.stake(400e18);
         vm.prank(j2); jurors.requestUnstake(400e18);
         (, IBlinkResolution.Round memory r) = resolution.getDispute(dispute);
@@ -112,7 +112,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         (, IBlinkResolution.Round memory first) = resolution.getDispute(dispute);
         vm.warp(first.revealEnd);
         vm.prank(j2); jurors.stake(100e18);
-        uint64 at = token.clock() + 10 minutes;
+        uint64 at = clock.now_() + 10 minutes;
         vm.warp(at); resolution.settleRound(dispute);
         (, IBlinkResolution.Round memory next) = resolution.getDispute(dispute);
         eq(next.snapshotAt, at - 1);
@@ -173,7 +173,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         resolution.settleVote(dispute, 0, j1);
         eq(jurors.undistributedSlashed(), 49e18);
         eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
-        require(token.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.undistributedSlashed(), "slash residue funded");
+        require(stakeToken.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.undistributedSlashed(), "slash residue funded");
     }
 
     function test_slashesBeforeADecidedTimeoutPayTheCoherentVoter() public {
@@ -185,9 +185,9 @@ contract ProtocolAdversarialTest is ProtocolScenario {
         resolution.settleVote(dispute, 0, j2);
         eq(jurors.undistributedSlashed(), 49e18);
         vm.warp(markets.getMarket(id).hardDeadline); resolution.finalizeTimeout(id);
-        uint256 before = token.balanceOf(j1);
+        uint256 before = stakeToken.balanceOf(j1);
         resolution.settleVote(dispute, 0, j1);
-        eq(token.balanceOf(j1), before + 49e18);
+        eq(stakeToken.balanceOf(j1), before + 49e18);
         eq(jurors.undistributedSlashed(), 0);
         eq(jurors.openVotes(j1) + jurors.openVotes(j2), 0);
     }
@@ -268,13 +268,13 @@ contract ProtocolReentrancyTest is ProtocolScenario {
         markets.distributeFees(id); _guarded(); eq(markets.feePool(id), 0);
         hostile.configure(address(0), "", false);
         vm.prank(taker); registry.requestRoleExit(Role.TAKER);
-        vm.warp(token.clock() + p.roleExitCooldown);
+        vm.warp(clock.now_() + p.roleExitCooldown);
         hostile.configure(address(registry), abi.encodeCall(registry.withdrawRole, (Role.TAKER)), true);
         vm.expectRevert(); vm.prank(taker); registry.withdrawRole(Role.TAKER);
         eq(registry.roleStake(taker, Role.TAKER), p.minRoleStake);
         hostile.configure(address(registry), abi.encodeCall(registry.withdrawRole, (Role.TAKER)), false);
         vm.prank(taker); registry.withdrawRole(Role.TAKER); _guarded(); eq(registry.roleStake(taker, Role.TAKER), 0);
-        vm.warp(token.clock() + 7 days);
+        vm.warp(clock.now_() + 7 days);
         uint256 owed = jurors.rewardsOwed();
         hostile.configure(address(jurors), abi.encodeCall(jurors.claimRewards, ()), true);
         vm.expectRevert(); vm.prank(j1); jurors.claimRewards(); eq(jurors.rewardsOwed(), owed);

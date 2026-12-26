@@ -21,7 +21,7 @@ contract FaucetTest is ProtocolBase {
 
     function test_claimOncePerInterval() public {
         address alice = actor("alice");
-        uint256 t0 = token.clock();
+        uint256 t0 = clock.now_();
         claimAs(alice);
         eq(faucet.busd().balanceOf(alice), 1_000e6);
         eq(token.balanceOf(alice), 1_000e18);
@@ -50,7 +50,7 @@ contract FaucetTest is ProtocolBase {
         require(keccak256(bytes(token.CLOCK_MODE())) == keccak256("mode=timestamp"), "clock mode");
         faucet.claim();
         token.delegate(address(this));
-        uint256 t = token.clock(); // external call: viaIR would re-read block.timestamp after the warp
+        uint256 t = clock.now_(); // external call: viaIR would re-read block.timestamp after the warp
         vm.warp(t + 10);
         eq(token.getPastVotes(address(this), t), 1_000e18);
         eq(token.getPastVotes(address(this), t), token.balanceOf(address(this)));

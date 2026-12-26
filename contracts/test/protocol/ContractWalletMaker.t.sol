@@ -53,7 +53,7 @@ contract ContractWalletMakerTest is ProtocolBase {
         approveSharesAs(juror, address(registry));
         vm.startPrank(juror);
         registry.register();
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
         jurors.stake(1000e18);
         vm.stopPrank();
         bytes32 templateId = markets.registerTemplate(QuestionClass.A_COMPUTABLE, keccak256("parser"), "fixture://template");

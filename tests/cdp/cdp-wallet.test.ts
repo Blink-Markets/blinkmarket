@@ -105,7 +105,7 @@ async function startAgent(
     model: fixtureModel(world, who.name),
     fetcher: fixtureFetcher(world),
     heartbeatSeconds: 336 * 3600,
-    // One whole unit of the deployment's collateral, the default of the reference agents.
+    // One whole unit of the deployment's collateral. The reference agents' default is minRoleStake / 100.
     jurorMinClaim: collateralOf(deployment).unit,
     stateDir,
     state: { data, save: () => saveState(stateDir, data) },

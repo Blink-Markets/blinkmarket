@@ -140,24 +140,24 @@ abstract contract UnitHarness is ProtocolBase {
         return who;
     }
 
-    // The juror's token stake carries the security bound: 4,000 tokens, the faucet's 1,000 from four accounts.
+    // The juror's token stake carries the security bound: 4,000 tokens, 1,000 from each of four accounts.
     function _stakeJuror(address who) internal {
         juror = who;
-        // A second generation in one test finds the faucet's interval still running.
-        if (faucet.nextClaimAt(who) > token.clock()) vm.warp(faucet.nextClaimAt(who));
+        // A second generation in one test finds the grant's interval still running.
+        waitForStakeGrant(who);
         _give(who, p.registrationFee);
         vm.startPrank(who);
         col.approve(address(registry), type(uint256).max);
         registry.register();
-        faucet.claim();
-        token.approve(address(jurors), type(uint256).max);
         vm.stopPrank();
+        fundStake(who);
+        vm.prank(who);
+        stakeToken.approve(address(jurors), type(uint256).max);
         for (uint256 i; i < 3; ++i) {
             address donor = address(uint160(uint256(keccak256(abi.encode("donor", i)))));
-            vm.startPrank(donor);
-            faucet.claim();
-            token.transfer(who, 1000e18);
-            vm.stopPrank();
+            fundStake(donor);
+            vm.prank(donor);
+            stakeToken.transfer(who, 1000e18);
         }
         vm.prank(who);
         jurors.stake(4000e18);
@@ -166,7 +166,7 @@ abstract contract UnitHarness is ProtocolBase {
     function _args(uint64 pairs) internal returns (IBlinkMarkets.CreateArgs memory) {
         return IBlinkMarkets.CreateArgs(
             templateId, keccak256(abi.encode(++serial)), "fixture://spec", false,
-            token.clock() + 3 days, token.clock() + 4 days, token.clock() + 6 days, pairs
+            clock.now_() + 3 days, clock.now_() + 4 days, clock.now_() + 6 days, pairs
         );
     }
 
@@ -186,7 +186,7 @@ abstract contract UnitHarness is ProtocolBase {
     {
         return IBlinkMarkets.Quote(
             id, markets.getMarket(id).specHash, maker, who, side, quantity, price,
-            token.clock(), token.clock() + 30, ++serial, markets.makerEpoch(maker)
+            clock.now_(), clock.now_() + 30, ++serial, markets.makerEpoch(maker)
         );
     }
 
@@ -201,7 +201,7 @@ abstract contract UnitHarness is ProtocolBase {
         vm.warp(markets.getMarket(id).closeAt);
         vm.prank(proposer);
         resolution.propose(id, outcome, EVIDENCE, "fixture://evidence");
-        vm.warp(token.clock() + p.resultChallengeWindow[0]);
+        vm.warp(clock.now_() + p.resultChallengeWindow[0]);
         resolution.finalizeUnchallenged(id);
     }
 
