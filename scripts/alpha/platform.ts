@@ -57,6 +57,7 @@ import {
   createTxTrackingService,
   startChainIndexer,
 } from "../../packages/application/src/index.ts";
+import type { WindowSchedule } from "../../packages/domain/src/forecast-windows.ts";
 import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { collateralOf, presets, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
 import { startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
@@ -283,7 +284,7 @@ function platformEnvs(input: {
   apiPort: number;
   indexerPort: number;
   specDirectory: string;
-  schedule: typeof ALPHA_FORECAST_SCHEDULE;
+  schedule: WindowSchedule;
   publicReadLimit?: { capacity: number; refillPerSecond: number };
   corsOrigins?: readonly string[];
   databaseUrl: (login: "api" | "indexer" | "worker") => string;
@@ -329,7 +330,7 @@ function platformEnvs(input: {
 async function startPostgresPlatform(
   options: {
     adminUrl?: string;
-    forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+    forecastSchedule?: WindowSchedule;
     publicReadLimit?: { capacity: number; refillPerSecond: number };
     accountCount?: number;
     /** Browser origins the API answers cross-origin reads for; unset leaves the API's own default. */
@@ -514,7 +515,7 @@ async function deployAlphaGeneration(anvil: Anvil) {
  */
 async function startPglitePlatform(
   options: {
-    forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+    forecastSchedule?: WindowSchedule;
     /** The API's public read bucket per client IP; every agent of a test shares one loopback IP. */
     publicReadLimit?: { capacity: number; refillPerSecond: number };
     accountCount?: number;
@@ -715,14 +716,14 @@ export type PostgresPlatform = Awaited<ReturnType<typeof startPostgresPlatform>>
 export function startAlphaPlatform(options: {
   backend: "postgres";
   adminUrl?: string;
-  forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+  forecastSchedule?: WindowSchedule;
   publicReadLimit?: { capacity: number; refillPerSecond: number };
   accountCount?: number;
   corsOrigins?: readonly string[];
 }): Promise<PostgresPlatform>;
 export function startAlphaPlatform(options: {
   backend: "pglite";
-  forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+  forecastSchedule?: WindowSchedule;
   publicReadLimit?: { capacity: number; refillPerSecond: number };
   accountCount?: number;
 }): Promise<AlphaPlatform>;
@@ -732,10 +733,10 @@ export function startAlphaPlatform(options: {
  */
 export function startAlphaPlatform(
   options:
-    | { backend: "postgres"; adminUrl?: string; forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE; publicReadLimit?: { capacity: number; refillPerSecond: number }; accountCount?: number; corsOrigins?: readonly string[] }
+    | { backend: "postgres"; adminUrl?: string; forecastSchedule?: WindowSchedule; publicReadLimit?: { capacity: number; refillPerSecond: number }; accountCount?: number; corsOrigins?: readonly string[] }
     | {
         backend: "pglite";
-        forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+        forecastSchedule?: WindowSchedule;
         publicReadLimit?: { capacity: number; refillPerSecond: number };
         accountCount?: number;
       },

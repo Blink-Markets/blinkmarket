@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { erc20Abi, type Abi, type Address, type Hex, type LocalAccount } from "viem";
 import { collateralOf, createBlinkClient } from "../packages/client/src/index.ts";
 import { protocolAbi as typedAbi, type ProtocolContractName } from "../packages/adapters/src/protocol-abi.ts";
+import type { WindowSchedule } from "../packages/domain/src/forecast-windows.ts";
 import {
   ALPHA_FORECAST_SCHEDULE,
   runCleanup,
@@ -86,7 +87,7 @@ export async function waitForIndexedRoles(
 export async function startLocalAlpha(
   options: {
     adminUrl?: string;
-    forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+    forecastSchedule?: WindowSchedule;
     accountCount?: number;
     corsOrigins?: readonly string[];
   } = {},
