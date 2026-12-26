@@ -1,9 +1,14 @@
 import {
+  concatHex,
+  encodeFunctionData,
   hashTypedData,
   isAddress,
   isErc6492Signature,
   isErc8010Signature,
   isHex,
+  numberToHex,
+  padHex,
+  parseAbi,
   size,
   slice,
   hexToBigInt,
@@ -54,8 +59,11 @@ const HALF_CURVE_ORDER =
 const lower = (value: string) => value.toLowerCase();
 
 export type QuoteVerificationContext = {
-  /** The node the taker trusts (chain 84532). Reads the maker's code and checks the signature. */
-  publicClient: Pick<PublicClient, "getCode" | "verifyTypedData">;
+  /**
+   * The node the taker trusts (chain 84532). `getCode` reads the maker's code; the signature of a
+   * maker without code is checked with `verifyTypedData`, that of a maker with code with `call`.
+   */
+  publicClient: Pick<PublicClient, "getCode" | "verifyTypedData" | "call">;
   /** The generation the taker trusts: from `getDeployment()`, never from the quote itself. */
   deployment: Pick<ProtocolDeployment, "chainId" | "generation">;
   /**
@@ -139,6 +147,59 @@ function isCanonicalEcdsa(signature: Hex): boolean {
   );
 }
 
+const erc1271Abi = parseAbi([
+  "function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)",
+]);
+/**
+ * Creation code that puts to a maker with code what OpenZeppelin `SignatureChecker` puts to it in
+ * fillQuote, and returns the word 1 or 0. It is run by `eth_call` and never deployed. Appended to it:
+ * the maker as a word, then the calldata of `isValidSignature`.
+ *
+ * The answer is judged in the EVM as fillQuote judges it: the STATICCALL succeeds, at least 32 bytes
+ * come back and the first word is the selector, left-aligned. It copies that one word only and has
+ * no REVERT, so whatever a wallet does (revert, run out of gas, answer at any length) ends in 0.
+ */
+const WALLET_CHECK: Hex = `0x${[
+  "602060305f39", // CODECOPY(0, 0x30, 32): the maker word; 0x30 is the length of this program
+  "5f51", // maker
+  "605038038060505f39", // n = CODESIZE - 0x50; CODECOPY(0, 0x50, n): the calldata
+  "60205f825f855afa", // success = STATICCALL(GAS, maker, 0, n, 0, 32)
+  "3d601f1016", // success and RETURNDATASIZE > 31
+  "5f51631626ba7e60e01b1416", // and MLOAD(0) == 0x1626ba7e << 224
+  "5f5260205ff3", // return that as one word
+].join("")}`;
+/** EIP-3860: a node refuses to run longer creation code. */
+const MAX_INITCODE_BYTES = 49_152;
+
+/** Whether the code of `maker` takes `signature` for `digest`, as fillQuote would read its answer. */
+async function walletTakes(
+  publicClient: QuoteVerificationContext["publicClient"],
+  maker: Hex,
+  digest: Hex,
+  signature: Hex,
+): Promise<boolean> {
+  // Calldata carries whole bytes only.
+  if (!isHex(signature, { strict: true }) || signature.length % 2 !== 0)
+    return false;
+  const data = concatHex([
+    WALLET_CHECK,
+    padHex(maker),
+    encodeFunctionData({
+      abi: erc1271Abi,
+      functionName: "isValidSignature",
+      args: [digest, signature],
+    }),
+  ]);
+  // Some 48,900 bytes of signature: the relay stores at most 8,192.
+  if (size(data) > MAX_INITCODE_BYTES) return false;
+  // Nothing is caught: a wallet's refusal is the answer 0, so an error is the node's or the
+  // transport's.
+  const answer = (await publicClient.call({ data })).data;
+  if (answer === numberToHex(1, { size: 32 })) return true;
+  if (answer === numberToHex(0, { size: 32 })) return false;
+  throw new Error("The node did not run the wallet signature check");
+}
+
 /**
  * The EIP-712 typed data of a quote: what a maker signs and what BlinkMarkets hashes. The domain
  * is the deployment's BlinkMarkets on chain 84532; the one builder for both sides of a fill.
@@ -175,9 +236,10 @@ export function quoteTypedData(
 /**
  * Throws `QuoteVerificationError` with the first failed check, else returns the digest and what
  * the taker will pay. The domain and types come from this code and the trusted deployment, never
- * from the relay, and the signature is checked against chain state with viem `verifyTypedData`, so a
- * contract-wallet maker (ERC-1271) verifies like an EOA. It is async: a caller that forgets to
- * await gets a promise, not a quote it may use.
+ * from the relay, and the signature is checked against chain state: of a maker without code by
+ * recovery, of a maker with code (ERC-1271, EIP-7702) by asking that code alone, as fillQuote does.
+ * A node or transport failure propagates as it is. It is async: a caller that forgets to await gets
+ * a promise, not a quote it may use.
  */
 export async function verifySignedQuote(
   quote: QuoteFields,
@@ -222,24 +284,33 @@ export async function verifySignedQuote(
 
   const typed = quoteTypedData(quote, deployment);
   // BlinkMarkets takes ECDSA (no code) or ERC-1271 (code) over the signature bytes as they are.
-  // viem's validator unwraps an ERC-6492 or ERC-8010 wrapper before it asks, so neither is taken.
+  // A wrapper is meant to be unwrapped before the wallet is asked, which fillQuote does not do, so
+  // neither is taken, also from a wallet that would take the raw bytes.
   if (isErc6492Signature(signature) || isErc8010Signature(signature))
     return fail("SIGNATURE_INVALID");
   const code = await ctx.publicClient.getCode({
     address: quote.maker as Hex,
   });
-  // ecrecover answers zero for what it cannot recover, which viem's validator would take as a
-  // signature by the zero address.
-  if (
-    (!code || code === "0x") &&
-    (quote.maker === zeroAddress || !isCanonicalEcdsa(signature))
-  )
-    return fail("SIGNATURE_INVALID");
-  const valid = await ctx.publicClient.verifyTypedData({
-    address: quote.maker as Hex,
-    ...typed,
-    signature,
-  });
+  let valid: boolean;
+  if (!code || code === "0x") {
+    // ecrecover answers zero for what it cannot recover, which viem's validator would take as a
+    // signature by the zero address.
+    if (quote.maker === zeroAddress || !isCanonicalEcdsa(signature))
+      return fail("SIGNATURE_INVALID");
+    valid = await ctx.publicClient.verifyTypedData({
+      address: quote.maker as Hex,
+      ...typed,
+      signature,
+    });
+  } else
+    // Not `verifyTypedData`: it recovers the maker's key when the wallet refuses, and reads only the
+    // first four bytes of the answer.
+    valid = await walletTakes(
+      ctx.publicClient,
+      quote.maker as Hex,
+      hashTypedData(typed),
+      signature,
+    );
   if (!valid) return fail("SIGNATURE_INVALID");
 
   const takerCost = takerCostOf(quote, ctx.unit);
