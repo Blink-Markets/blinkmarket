@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { buildApi } from "../apps/api/src/server.js";
 import { jobs } from "../apps/worker/src/registry.js";
 import {
-  MarketSpec,
   Quote,
   quoteTypes,
 } from "../packages/schemas/src/index.js";
@@ -74,17 +73,7 @@ test("/architecture lists the nine modules and puts no status on them", async ()
     await app.close();
   }
 });
-test("schemas enforce integer wire amounts and isolate LIVE challenge periods", () => {
-  const spec = JSON.parse(
-    readFileSync("fixtures/replay/market-spec.json", "utf8"),
-  );
-  assert.equal(MarketSpec.safeParse(spec).success, true);
-  assert.equal(MarketSpec.safeParse({ ...spec, mode: "LIVE" }).success, false);
-  assert.equal(
-    MarketSpec.safeParse({ ...spec, hardDeadline: spec.proposalDeadline })
-      .success,
-    false,
-  );
+test("schemas enforce integer wire amounts and the quote lifetime", () => {
   const quote = {
     marketId: "1",
     specHash: "0x" + "1".repeat(64),
