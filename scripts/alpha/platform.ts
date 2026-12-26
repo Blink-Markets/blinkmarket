@@ -57,6 +57,7 @@ import {
   createTxTrackingService,
   startChainIndexer,
 } from "../../packages/application/src/index.ts";
+import type { WindowSchedule } from "../../packages/domain/src/forecast-windows.ts";
 import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { collateralOf, presets, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
 import { startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
@@ -79,11 +80,14 @@ import { createTestDatabase } from "../../tests/helpers/database.ts";
  * Time. The platform business clock is the database clock and the chain clock is Anvil's, and both
  * follow the wall clock: the alpha protocol periods (60 s windows) are short enough to wait out in
  * real time. A heartbeat mines one block per second so the chain head stays fresh for the indexer's
- * 30 second lag gate while Anvil would otherwise sit idle. Nothing sets the clock offset
- * (`blink.test_clock_offset_seconds`) or a chain timestamp: the offset is refused by the API and the
- * worker at startup, and shifting only one of the two clocks would make the index lag. A scenario
- * that must skip real time would have to move both by the same amount, and has no way to do that
- * against running services, so it waits with `waitForChainTime`.
+ * 30 second lag gate while Anvil would otherwise sit idle. The platform itself sets neither the clock
+ * offset (`blink.test_clock_offset_seconds`, which the API and the worker refuse at startup) nor a
+ * chain timestamp, and a scenario waits for chain time with `waitForChainTime`. The one exception a
+ * caller may make is a single forward jump of the chain clock (`anvil.setNextTimestamp`), as
+ * tests/alpha/web-live does to skip a market's creation window. The index stays fresh across it: the
+ * lag gate compares two chain timestamps, and the age of a sync two database times. Forecast windows
+ * open and close on the database clock. The chain stays ahead of that clock afterwards, so a caller
+ * that compares a chain time with a database time has to allow for the jump.
  */
 
 const repository = fileURLToPath(new URL("../..", import.meta.url));
@@ -283,8 +287,9 @@ function platformEnvs(input: {
   apiPort: number;
   indexerPort: number;
   specDirectory: string;
-  schedule: typeof ALPHA_FORECAST_SCHEDULE;
+  schedule: WindowSchedule;
   publicReadLimit?: { capacity: number; refillPerSecond: number };
+  corsOrigins?: readonly string[];
   databaseUrl: (login: "api" | "indexer" | "worker") => string;
 }): Record<PlatformName, Record<string, string>> {
   const common = { PATH: process.env.PATH ?? "", BASE_SEPOLIA_RPC_URL: input.rpcUrl };
@@ -302,6 +307,7 @@ function platformEnvs(input: {
       ...(input.publicReadLimit
         ? { API_PUBLIC_READ_LIMIT: `${input.publicReadLimit.capacity},${input.publicReadLimit.refillPerSecond}` }
         : {}),
+      ...(input.corsOrigins ? { API_CORS_ORIGINS: input.corsOrigins.join(",") } : {}),
     },
     indexer: {
       ...common,
@@ -327,9 +333,11 @@ function platformEnvs(input: {
 async function startPostgresPlatform(
   options: {
     adminUrl?: string;
-    forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+    forecastSchedule?: WindowSchedule;
     publicReadLimit?: { capacity: number; refillPerSecond: number };
     accountCount?: number;
+    /** Browser origins the API answers cross-origin reads for; unset leaves the API's own default. */
+    corsOrigins?: readonly string[];
   } = {},
 ) {
   const adminUrl = options.adminUrl ?? process.env.TEST_POSTGRES_ADMIN_URL;
@@ -432,6 +440,7 @@ async function startPostgresPlatform(
       specDirectory,
       schedule,
       ...(options.publicReadLimit === undefined ? {} : { publicReadLimit: options.publicReadLimit }),
+      ...(options.corsOrigins === undefined ? {} : { corsOrigins: options.corsOrigins }),
       databaseUrl,
     });
     const entries: Record<PlatformName, string> = {
@@ -509,7 +518,7 @@ async function deployAlphaGeneration(anvil: Anvil) {
  */
 async function startPglitePlatform(
   options: {
-    forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+    forecastSchedule?: WindowSchedule;
     /** The API's public read bucket per client IP; every agent of a test shares one loopback IP. */
     publicReadLimit?: { capacity: number; refillPerSecond: number };
     accountCount?: number;
@@ -710,13 +719,14 @@ export type PostgresPlatform = Awaited<ReturnType<typeof startPostgresPlatform>>
 export function startAlphaPlatform(options: {
   backend: "postgres";
   adminUrl?: string;
-  forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+  forecastSchedule?: WindowSchedule;
   publicReadLimit?: { capacity: number; refillPerSecond: number };
   accountCount?: number;
+  corsOrigins?: readonly string[];
 }): Promise<PostgresPlatform>;
 export function startAlphaPlatform(options: {
   backend: "pglite";
-  forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+  forecastSchedule?: WindowSchedule;
   publicReadLimit?: { capacity: number; refillPerSecond: number };
   accountCount?: number;
 }): Promise<AlphaPlatform>;
@@ -726,10 +736,10 @@ export function startAlphaPlatform(options: {
  */
 export function startAlphaPlatform(
   options:
-    | { backend: "postgres"; adminUrl?: string; forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE; publicReadLimit?: { capacity: number; refillPerSecond: number }; accountCount?: number }
+    | { backend: "postgres"; adminUrl?: string; forecastSchedule?: WindowSchedule; publicReadLimit?: { capacity: number; refillPerSecond: number }; accountCount?: number; corsOrigins?: readonly string[] }
     | {
         backend: "pglite";
-        forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE;
+        forecastSchedule?: WindowSchedule;
         publicReadLimit?: { capacity: number; refillPerSecond: number };
         accountCount?: number;
       },
