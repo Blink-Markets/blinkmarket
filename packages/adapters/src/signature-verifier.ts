@@ -13,6 +13,7 @@ import {
   isHex,
   size,
   slice,
+  zeroAddress,
   type Hex,
   type PublicClient,
 } from "viem";
@@ -66,7 +67,9 @@ export function viemSignatureVerifier(client: Client): SignatureVerifier {
       if (!isErc6492Signature(signature)) {
         const code = await client.getCode({ address, blockNumber });
         if (!code || code === "0x") {
-          if (!isCanonicalEcdsa(signature))
+          // ecrecover answers zero for what it cannot recover, which viem's validator would take
+          // as a signature by the zero address.
+          if (address === zeroAddress || !isCanonicalEcdsa(signature))
             return { valid: false, blockNumber };
         }
       }
