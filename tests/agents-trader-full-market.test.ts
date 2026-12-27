@@ -1354,6 +1354,22 @@ test("a market that never failed is asked before one that failed and is due agai
   assert.deepEqual(run.markets(), ["1", "2", "3", "1"]);
 });
 
+test("of two failed markets that are both due, the one with fewer failed passes is asked first", async () => {
+  const run = onMarkets(["1", "2"], () => [atBad, dear], (id, maker) => maker === addressOf(bad));
+  const client = run.bob.ctx.client as unknown as {
+    listMarkets: () => Promise<{ items: { market: { marketId: string } }[] }>;
+  };
+  const list = client.listMarkets;
+  // Market 2 opens after market 1 has failed twice, on ticks 1 and 3.
+  let open = ["1"];
+  client.listMarkets = async () => ({ items: (await list()).items.filter((i) => open.includes(i.market.marketId)) });
+  for (let i = 0; i < 3; i++) await run.tick();
+  open = ["1", "2"];
+  // Market 2 fails once, on tick 4. Both are due on tick 6.
+  for (let i = 0; i < 3; i++) await run.tick();
+  assert.deepEqual(run.markets(), ["1", "1", "2", "2"]);
+});
+
 test("a good market behind ten that always fail is filled on the eleventh tick", async () => {
   const ids = Array.from({ length: 11 }, (_, i) => String(i + 1));
   const run = onMarkets(ids, (id) => (id === "11" ? [atGood] : [atBad, dear]), (id, maker) => maker === addressOf(bad));
