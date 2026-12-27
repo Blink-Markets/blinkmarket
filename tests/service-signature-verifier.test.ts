@@ -1,0 +1,116 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer, type AddressInfo } from "node:net";
+import { createPublicClient, http, numberToHex, serializeErc6492Signature, type Hex } from "viem";
+import { viemSignatureVerifier } from "../packages/adapters/src/signature-verifier.ts";
+import { quoteTypedData, verifySignedQuote, type QuoteVerificationContext } from "../packages/client/src/index.ts";
+import { SignatureCheckUnavailable } from "../packages/ports/src/signature.ts";
+import { testAccounts } from "./helpers/protocol-fixture.js";
+import { hash, protocolManifest } from "./helpers/protocol-index.js";
+import { mockNode, WORDINGS, type Reply } from "./helpers/mock-node.ts";
+import { UNIT_6 } from "./helpers/units.ts";
+
+// The service's check of a maker with code against a mock node: a node's failure is never a verdict.
+
+const YES = numberToHex(1, { size: 32 });
+const NO = numberToHex(0, { size: 32 });
+const WALLET = `0x${"c0de".repeat(10)}`;
+const signature = `0x${"11".repeat(65)}` as Hex;
+const wrapped = serializeErc6492Signature({ address: testAccounts.admin.address, data: "0x", signature });
+const deployment = protocolManifest("service-verifier");
+const quote = {
+  marketId: "1",
+  specHash: hash(77),
+  maker: WALLET,
+  taker: testAccounts.taker.address.toLowerCase(),
+  side: "0" as const,
+  quantity: "10",
+  priceBps: "4000",
+  validAfter: "1000",
+  expiresAt: "1030",
+  nonce: "7",
+  epoch: "0",
+};
+const context = (publicClient: QuoteVerificationContext["publicClient"]): QuoteVerificationContext => ({
+  publicClient,
+  deployment,
+  unit: UNIT_6,
+  market: { marketId: "1", specHash: hash(77), closeAt: 2000 },
+  rfq: { marketId: "1", side: "YES", quantity: "10", taker: quote.taker },
+  now: 1010n,
+  feeBps: 100,
+});
+const ask = (publicClient: ReturnType<typeof createPublicClient>, sent: Hex) =>
+  viemSignatureVerifier(publicClient).verifyTypedData({
+    address: WALLET as Hex,
+    typedData: quoteTypedData(quote, deployment),
+    signature: sent,
+  });
+
+test("the service asks a maker with code what the client asks, with the same gas", async () => {
+  const node = await mockNode(() => ({ result: YES }));
+  try {
+    for (const bytes of [0, 1, 65, 8192]) {
+      const sent = `0x${"ab".repeat(bytes)}` as Hex;
+      node.calls.length = 0;
+      await verifySignedQuote(quote, sent, context(node.publicClient));
+      assert.equal((await ask(node.publicClient, sent)).valid, true);
+      const [client, service] = node.calls;
+      assert.equal(service!.data, client!.data, `${bytes} bytes: calldata`);
+      assert.equal(service!.gas, client!.gas, `${bytes} bytes: gas`);
+      assert.equal(service!.gas, numberToHex(16_777_216), `${bytes} bytes`);
+      assert.equal(service!.to, undefined);
+    }
+  } finally {
+    await node.close();
+  }
+});
+
+test("the word of the check is the verdict, and any other answer is unavailable", async () => {
+  for (const [result, valid] of [[YES, true], [NO, false]] as const) {
+    const node = await mockNode(() => ({ result }));
+    try {
+      for (const sent of [signature, wrapped]) assert.equal((await ask(node.publicClient, sent)).valid, valid);
+    } finally {
+      await node.close();
+    }
+  }
+  for (const result of ["0x", "0x01", numberToHex(2, { size: 32 }), `${YES}00`]) {
+    const node = await mockNode(() => ({ result }));
+    try {
+      for (const sent of [signature, wrapped])
+        await assert.rejects(ask(node.publicClient, sent), SignatureCheckUnavailable, `${result}, ${sent.length}`);
+    } finally {
+      await node.close();
+    }
+  }
+});
+
+test("a node or transport failure is unavailable, however it is worded, and never a verdict", async () => {
+  const failures: [string, Reply][] = [
+    ["HTTP 500", { status: 500 }],
+    ["HTTP 503", { status: 503 }],
+    ["HTTP 429", { status: 429 }],
+    ["timeout", "silence"],
+    ["internal error", { error: { code: -32603, message: "Internal error" } }],
+    ["header not found", { error: { code: -32000, message: "header not found" } }],
+    ["rate limited", { error: { code: -32005, message: "limit exceeded" } }],
+    // A wallet's failure is the check's zero word, so an error that speaks of one is the node's own.
+    ...WORDINGS.map((error): [string, Reply] => [`${error.code} ${error.message}`, { error }]),
+  ];
+  for (const [label, reply] of failures) {
+    const node = await mockNode(() => reply);
+    try {
+      for (const sent of [signature, wrapped])
+        await assert.rejects(ask(node.publicClient, sent), SignatureCheckUnavailable, `${label}, ${sent.length}`);
+    } finally {
+      await node.close();
+    }
+  }
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  const nobody = createPublicClient({ transport: http(`http://127.0.0.1:${port}`, { retryCount: 0 }) });
+  for (const sent of [signature, wrapped]) await assert.rejects(ask(nobody, sent), SignatureCheckUnavailable);
+});

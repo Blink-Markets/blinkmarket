@@ -219,3 +219,34 @@ test(
     }
   },
 );
+
+test(
+  "the relay stores no quote with the ERC-8010 suffix, although the maker's code would take it",
+  { timeout: 300_000 },
+  async () => {
+    const { stack, accounts, wallet, market, key, as } = await setup();
+    try {
+      // A wallet that takes any bytes: the chain fills this quote, and the reference client refuses it.
+      await stack.anvil.publicClient.request({
+        method: "anvil_setCode" as never,
+        params: [wallet, "0x631626ba7e60e01b5f5260205ff3"] as never,
+      });
+      await stack.anvil.mine();
+      const rfq = await as(key.taker).createRfq({ marketId: String(market.marketId), side: "YES", quantity: QUANTITY });
+      const quote = await stack.quoteFor(market, wallet, accounts.taker.address);
+      await assert.rejects(
+        as(key.wallet).postQuote(rfq.rfqId, { quote, signature: `0x01${"8010".repeat(16)}` }),
+        (error: unknown) =>
+          error instanceof BlinkApiError &&
+          error.body.code === "INVALID_QUOTE_SIGNATURE" &&
+          error.body.details?.reason === "ERC8010_UNSUPPORTED",
+      );
+      assert.deepEqual((await as(key.taker).listQuotes(rfq.rfqId)).items, []);
+      // A short signature that the wallet takes is stored, as fillQuote takes it.
+      await as(key.wallet).postQuote(rfq.rfqId, { quote, signature: "0x01" });
+      assert.deepEqual((await as(key.taker).listQuotes(rfq.rfqId)).items.map((q) => q.signature), ["0x01"]);
+    } finally {
+      await stack.close();
+    }
+  },
+);

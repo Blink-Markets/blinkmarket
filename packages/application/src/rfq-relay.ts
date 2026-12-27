@@ -1,4 +1,10 @@
-import { hashTypedData, isAddress, isErc6492Signature, type Hex } from "viem";
+import {
+  hashTypedData,
+  isAddress,
+  isErc6492Signature,
+  isErc8010Signature,
+  type Hex,
+} from "viem";
 import {
   MAX_OPEN_RFQS,
   MAX_QUOTE_LIFETIME_SECONDS,
@@ -205,9 +211,12 @@ export function createRfqService(deps: {
   }
 
   async function checkSignature(quote: SignedQuote["quote"], signature: string) {
-    // BlinkMarkets takes ECDSA or ERC-1271, never an ERC-6492 wrapper, so the relay must not either.
+    // BlinkMarkets takes ECDSA or ERC-1271 over the signature bytes as they are, never a wrapper that
+    // is meant to be unwrapped first (ERC-6492, ERC-8010), so the relay must not either.
     if (isErc6492Signature(signature as Hex))
       throw refuse(400, "INVALID_QUOTE_SIGNATURE", { reason: "ERC6492_UNSUPPORTED" });
+    if (isErc8010Signature(signature as Hex))
+      throw refuse(400, "INVALID_QUOTE_SIGNATURE", { reason: "ERC8010_UNSUPPORTED" });
     let valid: boolean;
     try {
       valid = (
