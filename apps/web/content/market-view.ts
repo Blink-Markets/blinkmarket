@@ -66,6 +66,16 @@ export type LiveRowView = {
   read: LiveRowRead | null;
 };
 
+/**
+ * What the answers' notes say about a window: "analysed" when an answer reported a new analysis,
+ * "carried" when every answer reported that it carried forward, else "unknown". An answer without a
+ * readable note says neither.
+ */
+export function windowStatus(w: Pick<WindowView, "analysed" | "carried" | "forecasters">): "analysed" | "carried" | "unknown" {
+  if (w.analysed > 0) return "analysed";
+  return w.carried > 0 && w.carried === w.forecasters ? "carried" : "unknown";
+}
+
 /** The consensus of a window in percent, or null when it has none. */
 export function consensusForecast(w: Pick<WindowView, "consensus">): number | null {
   return w.consensus;

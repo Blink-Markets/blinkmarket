@@ -63,6 +63,8 @@ export type WindowOptions = {
   answers?: number;
   analysed?: number;
   carried?: number;
+  noNote?: number;
+  unfetched?: number;
   evidence?: { url: string; since: number; observedAt: number; witnesses: number }[];
   evidenceOmitted?: number;
   firstChecked?: number;
@@ -75,8 +77,8 @@ export function freshnessWindow(o: WindowOptions) {
     answers,
     analysed: o.analysed ?? (answers > 0 ? 2 : 0),
     carried: o.carried ?? (answers > 0 ? answers - 2 : 0),
-    noNote: 0,
-    unfetched: 0,
+    noNote: o.noNote ?? 0,
+    unfetched: o.unfetched ?? 0,
     evidence: o.evidence ?? [],
     firstChecked: o.firstChecked ?? 0,
     consensusBps: o.consensusBps,
@@ -116,8 +118,8 @@ export function freshnessBody(windows: ReturnType<typeof freshnessWindow>[] = de
       answers: latest?.answers ?? 0,
       analysed: latest?.analysed ?? 0,
       carried: latest?.carried ?? 0,
-      noNote: 0,
-      unfetched: 0,
+      noNote: latest?.noNote ?? 0,
+      unfetched: latest?.unfetched ?? 0,
     },
     windows,
   };
