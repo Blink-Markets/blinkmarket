@@ -378,7 +378,13 @@ test("a delegated maker's own signature that its code refuses is skipped, and th
 const makerNo = (n: number) => privateKeyToAccount(numberToHex(1000 + n, { size: 32 }));
 
 type Listed = { quote: Record<string, string>; signature: string };
-type Quoting = { account: ReturnType<typeof makerNo>; priceBps: string; checksummed?: boolean };
+type Quoting = {
+  account: ReturnType<typeof makerNo>;
+  priceBps: string;
+  checksummed?: boolean;
+  /** Chain time the quote expires at; the chain starts at 1000. */
+  expiresAt?: string;
+};
 
 /**
  * Bob, with the quotes of the makers `listing` names for each RFQ (cheapest first, as the relay lists
@@ -410,9 +416,9 @@ function bobWithMakers(listing: (rfq: number) => Quoting[], reverted = false) {
     if (approved.length > 30) throw new Error("TOO_MANY_APPROVALS");
     const base = (await list(rfqId)).items[0]!.quote;
     const items: Listed[] = [];
-    for (const { account, priceBps, checksummed } of listing(Number(rfqId.slice(4)))) {
+    for (const { account, priceBps, checksummed, expiresAt } of listing(Number(rfqId.slice(4)))) {
       const maker = checksummed ? account.address : account.address.toLowerCase();
-      const quote: Record<string, string> = { ...base, maker, priceBps };
+      const quote: Record<string, string> = { ...base, maker, priceBps, ...(expiresAt ? { expiresAt } : {}) };
       const signature = await account.signTypedData({
         domain: { name: "Blink RFQ", version: "0.2", chainId: bob.ctx.deployment.chainId, verifyingContract: markets },
         types: quoteTypes,
@@ -741,34 +747,6 @@ test("a fill that lands after a refusal ends the pass, although the market has r
   assert.equal(run.chain.minted, 10n);
 });
 
-test("a next quote that is already consumed after its approval is not sent", async () => {
-  const run = bobWithMakers(() => [atBad, atGood]);
-  run.refusing.add(addressOf(bad));
-  consumedFrom(run, () => run.approved.length === 2);
-  await run.tick();
-  // A new RFQ instead: the second approval sent nothing.
-  assert.equal(run.rfqs.length, 2);
-  assert.equal(run.approved.length, 3);
-  assert.deepEqual(run.tried, [addressOf(bad), addressOf(good)]);
-});
-
-test("a next quote that no longer verifies after its approval is not sent", async () => {
-  const run = bobWithMakers(() => [atBad, atGood]);
-  run.refusing.add(addressOf(bad));
-  // The good maker is a wallet contract that stops accepting once the second approval is made.
-  const wallet = run.bob.ctx.publicClient as unknown as {
-    getCode: (args: { address: string }) => Promise<Hex | undefined>;
-    call: () => Promise<{ data: Hex }>;
-  };
-  wallet.getCode = async ({ address }) => (address.toLowerCase() === addressOf(good) ? "0x60016000" : undefined);
-  // Refusing on the first RFQ only, after its second approval.
-  wallet.call = async () => ({ data: numberToHex(run.rfqs.length === 1 && run.approved.length === 2 ? 0 : 1, { size: 32 }) });
-  await run.tick();
-  assert.equal(run.rfqs.length, 2);
-  assert.equal(run.approved.length, 3);
-  assert.deepEqual(run.tried, [addressOf(bad), addressOf(good)]);
-});
-
 test("the most approvals a pass sends is 22: 20 refused fills and two quotes lost to expiry", async () => {
   const run = behindRefusers(21);
   const write = run.walletClient.writeContract;
@@ -808,4 +786,253 @@ test("a fill refused because the market filled up sets no maker aside and tries 
   assert.deepEqual(run.tried, [addressOf(bad)]);
   assert.equal(run.events("maker_set_aside").length, 0);
   assert.equal(run.events("market_full").length, 1);
+});
+
+/**
+ * Makes `accounts` contract wallets that accept every signature until an approval lands and refuse the
+ * check that follows, as one that reads the taker's allowance does. With `once`, only that one check is
+ * refused: whatever keeps such a maker out afterwards is the trader's doing, not the wallet's.
+ */
+function walletsRefusingAfterApproval(
+  run: ReturnType<typeof bobWithMakers>,
+  quoting: Quoting[],
+  once = false,
+) {
+  // By price: each wallet knows its own quote's cost.
+  const wallets = new Map(quoting.map(({ account, priceBps }) => [addressOf(account), priceBps]));
+  /** Approvals each wallet has already refused after. */
+  const refusedAfter = new Map<string, number>();
+  const publicClient = run.bob.ctx.publicClient as unknown as {
+    getCode: (args: { address: string }) => Promise<Hex | undefined>;
+    call: (request: { data: Hex }) => Promise<{ data: Hex }>;
+  };
+  publicClient.getCode = async ({ address }) => (wallets.has(address.toLowerCase()) ? "0x60016000" : undefined);
+  publicClient.call = async ({ data }) => {
+    const [wallet, priceBps] = [...wallets].find(([address]) => data.toLowerCase().includes(address.slice(2)))!;
+    const allowance = run.approved.at(-1) ?? 0n;
+    // Its own quote's cost is approved: the taker is about to fill it.
+    const ownCost = costAt(run, priceBps) === allowance;
+    const refuses = ownCost && !(once && refusedAfter.has(wallet));
+    if (refuses) refusedAfter.set(wallet, run.approved.length);
+    return { data: numberToHex(refuses ? 0 : 1, { size: 32 }) };
+  };
+}
+const costAt = (run: ReturnType<typeof bobWithMakers>, priceBps: string) =>
+  approvalFor(
+    { quantity: "10", priceBps } as never,
+    collateralOf(run.bob.ctx.deployment).unit,
+    run.bob.ctx.deployment.params.feeBps,
+    minTakerFeeOf(run.bob.ctx.deployment.params),
+  );
+const setAsideLines = (run: ReturnType<typeof bobWithMakers>) =>
+  run.events("maker_set_aside").map((l) => [l.marketId, l.maker, l.reason]);
+const REFUSED = "SIGNATURE_INVALID_AFTER_APPROVAL";
+const passedOn = (run: ReturnType<typeof bobWithMakers>) => run.bob.ctx.state.data.acted["trader.passed"] ?? [];
+
+test("a wallet that stops accepting after the approval is set aside, and the next quote of the same RFQ is filled", async () => {
+  const run = bobWithMakers(() => [atBad, atGood]);
+  walletsRefusingAfterApproval(run, [atBad]);
+  await run.tick();
+  assert.equal(run.rfqs.length, 1);
+  assert.deepEqual(run.tried, [addressOf(good)]);
+  assert.equal(run.chain.minted, 10n);
+  assert.deepEqual(setAsideLines(run), [["1", addressOf(bad), REFUSED]]);
+  // Each approval is exactly one quote's cost and overwrites the one before it.
+  assert.deepEqual(run.approved, [costAt(run, "3000"), costAt(run, "4000")]);
+});
+
+test("a maker set aside after the approval stays out of the later RFQs of the pass, however its address is written", async () => {
+  const run = bobWithMakers((rfq) =>
+    rfq === 1 ? [atBad] : rfq === 2 ? [{ ...atBad, checksummed: true }] : [atBad, atGood],
+  );
+  walletsRefusingAfterApproval(run, [atBad], true);
+  await run.tick();
+  assert.equal(run.rfqs.length, 3);
+  assert.deepEqual(run.tried, [addressOf(good)]);
+  assert.equal(run.approved.length, 2);
+  assert.equal(setAsideLines(run).length, 1);
+});
+
+test("a maker whose quote is consumed by the time of the approval is set aside", async () => {
+  const run = bobWithMakers(() => [atBad, atGood]);
+  consumedFrom(run, () => run.approved.length === 1);
+  await run.tick();
+  assert.equal(run.rfqs.length, 1);
+  assert.deepEqual(run.tried, [addressOf(good)]);
+  assert.deepEqual(setAsideLines(run), [["1", addressOf(bad), "QUOTE_CONSUMED_AFTER_APPROVAL"]]);
+});
+
+test("a next quote that no longer verifies after its approval is set aside too", async () => {
+  const run = bobWithMakers(() => [atBad, atBad2, atGood]);
+  run.refusing.add(addressOf(bad));
+  walletsRefusingAfterApproval(run, [atBad2]);
+  await run.tick();
+  assert.equal(run.rfqs.length, 1);
+  assert.deepEqual(run.tried, [addressOf(bad), addressOf(good)]);
+  assert.deepEqual(setAsideLines(run), [
+    ["1", addressOf(bad), "FILL_REJECTED_BEFORE_SEND"],
+    ["1", addressOf(bad2), REFUSED],
+  ]);
+});
+
+test("two wallets that stop accepting after the approval, ahead of a good maker, do not end the pass", async () => {
+  const run = bobWithMakers(() => [atBad, atBad2, atGood]);
+  walletsRefusingAfterApproval(run, [atBad, atBad2]);
+  await run.tick();
+  assert.equal(run.rfqs.length, 1);
+  assert.deepEqual(run.tried, [addressOf(good)]);
+  assert.equal(run.approved.length, 3);
+  assert.equal(run.chain.minted, 10n);
+});
+
+test("when every wallet stops accepting after the approval, the pass ends after one approval each", async () => {
+  const run = bobWithMakers(() => [atBad, atBad2]);
+  walletsRefusingAfterApproval(run, [atBad, atBad2], true);
+  await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
+  assert.equal(run.rfqs.length, 3);
+  assert.equal(run.approved.length, 2);
+  assert.deepEqual(run.tried, []);
+});
+
+test("after a maker is set aside at the approval, a next quote with no edge leaves only that approval and passes on nothing", async () => {
+  const run = bobWithMakers(() => [atBad, dear]);
+  walletsRefusingAfterApproval(run, [atBad], true);
+  await run.tick();
+  // The allowance left standing is one quote's cost.
+  assert.deepEqual(run.approved, [costAt(run, "3000")]);
+  assert.equal(run.events("no_edge_after_refusal").length, 1);
+  assert.equal(run.events("no_edge").length, 0);
+  assert.deepEqual(passedOn(run), []);
+  // The next pass asks the maker again, and its fill lands.
+  await run.tick();
+  assert.deepEqual(run.tried, [addressOf(bad)]);
+  assert.equal(run.chain.minted, 10n);
+});
+
+for (const read of ["the signature check", "the block read", "the consumed read"] as const)
+  test(`a node failure in ${read} after the approval propagates and sets no maker aside`, async () => {
+    const run = bobWithMakers(() => [atBad, atGood]);
+    const down = new Error("NODE_DOWN");
+    // Wallets, so that the signature check is a node call.
+    const publicClient = run.bob.ctx.publicClient as unknown as {
+      getCode: () => Promise<Hex>;
+      call: () => Promise<{ data: Hex }>;
+      readContract: (r: Request) => Promise<unknown>;
+      getBlock: () => Promise<{ timestamp: bigint }>;
+    };
+    publicClient.getCode = async () => "0x60016000";
+    const failing = (what: typeof read) => read === what && run.approved.length === 1;
+    publicClient.call = async () => {
+      if (failing("the signature check")) throw down;
+      return { data: numberToHex(1, { size: 32 }) };
+    };
+    const getBlock = publicClient.getBlock;
+    publicClient.getBlock = async () => {
+      if (failing("the block read")) throw down;
+      return getBlock();
+    };
+    consumedFrom(run, () => {
+      if (failing("the consumed read")) throw down;
+      return false;
+    });
+    await assert.rejects(run.tick(), down);
+    assert.equal(run.approved.length, 1);
+    assert.deepEqual(run.tried, []);
+    assert.equal(run.events("maker_set_aside").length, 0);
+    assert.equal(run.rfqs.length, 1);
+  });
+
+/** Moves chain time to `at` while the first approval is mined. */
+function slowFirstApproval(run: ReturnType<typeof bobWithMakers>, at: bigint) {
+  const write = run.walletClient.writeContract;
+  run.walletClient.writeContract = async (request) => {
+    if (request.functionName === "approve" && run.approved.length === 0) run.time.now = at;
+    return write(request);
+  };
+}
+
+// 999: the node's latest block is behind the one the quote was first checked at.
+for (const [what, at] of [
+  ["ran out while the approval was mined", 1050n],
+  ["is not yet valid by an older block", 999n],
+] as const)
+  test(`a quote that ${what} sets no maker aside: the same maker is asked again`, async () => {
+    const run = bobWithMakers(() => [atBad, atGood]);
+    slowFirstApproval(run, at);
+    await run.tick();
+    assert.equal(run.events("maker_set_aside").length, 0);
+    assert.equal(run.rfqs.length, 2);
+    assert.deepEqual(run.tried, [addressOf(bad)]);
+    assert.equal(run.chain.minted, 10n);
+  });
+
+test("a quote with less than 6 seconds left is never approved, and the next one is taken", async () => {
+  const run = bobWithMakers(() => [{ ...atBad, expiresAt: "1005" }, atGood]);
+  await run.tick();
+  assert.deepEqual(run.tried, [addressOf(good)]);
+  assert.deepEqual(run.approved, [costAt(run, "4000")]);
+  assert.deepEqual([...new Set(run.events("quote_ignored").map((l) => l.code))], ["EXPIRED"]);
+});
+
+// The limit of that filter: a quote it lets through can still run out during a slow approval.
+test("a maker whose quotes just pass that filter, on a chain where approvals outlast them, is not set aside", async () => {
+  const run = bobWithMakers(() => [{ ...atBad, expiresAt: "1006" }, atGood]);
+  const write = run.walletClient.writeContract;
+  run.walletClient.writeContract = async (request) => {
+    if (request.functionName === "approve") run.time.now = 1006n;
+    return write(request);
+  };
+  await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
+  assert.equal(run.approved.length, 3);
+  assert.equal(run.events("maker_set_aside").length, 0);
+});
+
+/** `count` wallets that stop accepting after the approval, each cheaper than the good maker behind them. */
+function behindLateRefusers(count: number) {
+  const refusers = Array.from({ length: count }, (_, i) => ({ account: makerNo(100 + i), priceBps: String(3000 + i) }));
+  const run = bobWithMakers(() => [...refusers, atGood]);
+  walletsRefusingAfterApproval(run, refusers);
+  return run;
+}
+
+test("a pass stops at its 20th maker set aside after the approval", async () => {
+  const run = behindLateRefusers(21);
+  await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
+  assert.equal(run.approved.length, 20);
+  assert.equal(run.rfqs.length, 1);
+});
+
+test("the good quote behind 19 makers set aside after the approval is filled", async () => {
+  const run = behindLateRefusers(19);
+  await run.tick();
+  assert.equal(run.approved.length, 20);
+  assert.equal(run.chain.minted, 10n);
+});
+
+test("makers set aside after the approval and at the fill count toward one cap", async () => {
+  const late = Array.from({ length: 10 }, (_, i) => ({ account: makerNo(100 + i), priceBps: String(3000 + i) }));
+  const atFill = Array.from({ length: 10 }, (_, i) => makerNo(200 + i));
+  const run = bobWithMakers(() => [
+    ...late,
+    ...atFill.map((account) => ({ account, priceBps: "3200" })),
+    atGood,
+  ]);
+  walletsRefusingAfterApproval(run, late);
+  for (const account of atFill) run.refusing.add(addressOf(account));
+  await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
+  assert.equal(run.approved.length, 20);
+  assert.equal(run.tried.length, 10);
+});
+
+test("with makers set aside after the approval too, a pass sends at most 22 approvals", async () => {
+  const run = behindLateRefusers(21);
+  const write = run.walletClient.writeContract;
+  run.walletClient.writeContract = async (request) => {
+    // On the first two RFQs the quotes expire while the first approval is mined.
+    if (request.functionName === "approve" && run.rfqs.length < 3) run.time.now = 1050n;
+    return write(request);
+  };
+  await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
+  assert.equal(run.approved.length, 22);
+  assert.equal(run.rfqs.length, 3);
 });

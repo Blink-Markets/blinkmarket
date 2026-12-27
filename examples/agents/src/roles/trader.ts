@@ -34,10 +34,11 @@ import type { PendingFill } from "../lib/state.ts";
 const MIN_EDGE_BPS = 500;
 const MAX_RFQ_ATTEMPTS = 3;
 /**
- * Refused makers after which a pass gives up: as many as the quotes the relay lists on one RFQ, one
- * per maker. A pass sends at most 22 fill approvals: one for each refused fill, and at most one more
- * for each RFQ that a failed check after the approval ends (the twentieth refusal ends the pass
- * before all three RFQs can also lose one).
+ * Makers set aside after which a pass gives up: as many as the quotes the relay lists on one RFQ, one
+ * per maker. A pass sends at most 22 fill approvals: each one that does not fill either sets its
+ * maker aside (the fill is refused, or the quote is refused right after the approval) or ends its RFQ
+ * (the quote ran out of time). The twentieth maker ends the pass before all three RFQs can also end
+ * that way.
  */
 const MAX_REFUSED_MAKERS = 20;
 /** Market ids this trader has filled, redeemed, and passed on for lack of an edge (`state.acted`). */
@@ -339,8 +340,8 @@ export async function redeemFinal(ctx: AgentContext, filled = actedOn(ctx, FILLE
 
 /**
  * RFQ, verify, approve, fill, on the first OPEN market not traded yet, with at most three RFQs. A
- * maker whose fill the chain refuses is not taken again in this pass: its code can pass every check
- * off the chain and refuse in the fill.
+ * maker whose fill the chain refuses, or whose quote is refused right after the approval, is not
+ * taken again in this pass: its code can accept one check and refuse the next.
  */
 async function tradeOne(ctx: AgentContext, s: Settings) {
   const { client, publicClient } = ctx;
@@ -410,33 +411,43 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
       throw error;
     }
     ctx.log("rfq_posted", { rfqId: rfq.rfqId });
-    const verifyAll = async (minValiditySeconds?: bigint) => {
+    type Quote = Parameters<typeof verifySignedQuote>[0];
+    /** Checks one quote against chain time `now`; a refused one is logged and its code returned. */
+    const verify = async (quote: Quote, signature: Hex, now: bigint, minValiditySeconds?: bigint) => {
+      try {
+        const verified = await verifySignedQuote(quote, signature, {
+          publicClient,
+          deployment: ctx.deployment,
+          unit: collateralOf(ctx.deployment).unit,
+          market,
+          rfq: { marketId, side, quantity: s.quantity, taker: address },
+          now,
+          feeBps: params.feeBps,
+          minTakerFee: minTakerFeeOf(params),
+          minValiditySeconds,
+        });
+        return { quote, signature, ...verified };
+      } catch (error) {
+        if (!(error instanceof QuoteVerificationError)) throw error;
+        ctx.log("quote_ignored", { maker: quote.maker, code: error.code });
+        return error.code;
+      }
+    };
+    const verifyAll = async () => {
       const blockTime = await chainSeconds(ctx);
       const verified = [];
       for (const { quote, signature } of (await client.listQuotes(rfq.rfqId)).items) {
         if (setAside.has(quote.maker.toLowerCase())) continue;
-        try {
-          verified.push({
-            quote,
-            signature: signature as Hex,
-            ...(await verifySignedQuote(quote, signature as Hex, {
-              publicClient,
-              deployment: ctx.deployment,
-              unit: collateralOf(ctx.deployment).unit,
-              market,
-              rfq: { marketId, side, quantity: s.quantity, taker: address },
-              now: blockTime,
-              feeBps: params.feeBps,
-              minTakerFee: minTakerFeeOf(params),
-              minValiditySeconds,
-            })),
-          });
-        } catch (error) {
-          if (!(error instanceof QuoteVerificationError)) throw error;
-          ctx.log("quote_ignored", { maker: quote.maker, code: error.code });
-        }
+        const checked = await verify(quote, signature as Hex, blockTime);
+        if (typeof checked !== "string") verified.push(checked);
       }
       return verified;
+    };
+    /** Sets the maker aside for the pass; at the cap, the pass ends. */
+    const putAside = (maker: string, reason: string) => {
+      setAside.add(maker.toLowerCase());
+      ctx.log("maker_set_aside", { marketId, maker, reason });
+      if (setAside.size >= MAX_REFUSED_MAKERS) throw new Error("NO_USABLE_QUOTE");
     };
     // Quotes arrive while the RFQ is open (30 seconds); the API lists them cheapest first.
     // Only running out of time means "no quote": a refusal of the API (429, INDEX_STALE) or a node
@@ -451,9 +462,9 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     // Give the other makers a moment to undercut the first quote, then take the cheapest still good.
     await sleep(s.waits.grace);
     best = (await verifyAll())[0] ?? best;
-    // The quotes of this RFQ, cheapest first: a refused fill moves on to the next one. A new RFQ is
-    // posted when none is left, when the check after the approval fails, or when a sent fill
-    // expires unused.
+    // The quotes of this RFQ, cheapest first: a maker set aside moves the pass on to the next one. A
+    // new RFQ is posted when none is left, or when a quote runs out of time (after the approval, or
+    // as a sent fill).
     while (best) {
       if (worthBps - Number(best.quote.priceBps) < MIN_EDGE_BPS) {
         // With a maker set aside, this is not the best price the market offered: it is not passed on.
@@ -479,11 +490,19 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
         functionName: "approve",
         args: [markets, best.maxCost],
       });
-      // The quote must still be usable and unused now that the approval has landed.
-      const { digest } = best;
-      const stillGood = (await verifyAll(1n)).find((v) => v.digest === digest);
-      if (!stillGood || (await consumedNow(ctx, digest))) break;
+      // The quote must still be usable and unused now that the approval has landed. The approval of a
+      // quote that is not sent stays until the next one overwrites it.
       const q = best.quote;
+      const checked = await verify(q, best.signature, await chainSeconds(ctx), 1n);
+      // Time, not the maker: the approval was slow, or this block is older than the last one.
+      if (checked === "EXPIRED" || checked === "NOT_YET_VALID") break;
+      const refused =
+        typeof checked === "string" ? checked : (await consumedNow(ctx, best.digest)) ? "QUOTE_CONSUMED" : undefined;
+      if (refused !== undefined) {
+        putAside(q.maker, `${refused}_AFTER_APPROVAL`);
+        best = (await verifyAll())[0];
+        continue;
+      }
       ctx.log("fill_sent", { marketId, side, quantity: s.quantity, priceBps: q.priceBps });
       const fill = await sendFill(
         ctx,
@@ -514,9 +533,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
         await markFull(ctx, marketId, s.quantity);
         return;
       }
-      setAside.add(q.maker.toLowerCase());
-      ctx.log("maker_set_aside", { marketId, maker: q.maker, reason: fill.reason });
-      if (setAside.size >= MAX_REFUSED_MAKERS) throw new Error("NO_USABLE_QUOTE");
+      putAside(q.maker, fill.reason);
       best = (await verifyAll())[0];
     }
   }
