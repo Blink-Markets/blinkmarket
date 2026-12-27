@@ -126,6 +126,46 @@ test("the chart marks each window with changes and each all-carried window, and 
   }
 });
 
+test("answers whose notes could not be read show as unknown, not as carried forward", async ({ page }, info) => {
+  // What the public API answers for a market whose notes are not in the expected format.
+  const unread = [5500, 5880, 6240].map((consensusBps, day) => freshnessWindow({ scheduledAt: at(day), consensusBps, analysed: 0, carried: 0, noNote: 3 }));
+  const chart = await openMarket(page, "OPEN", unread);
+  const points = chart.getByTestId("chart-point");
+  await expect(points).toHaveCount(unread.length);
+  for (const point of await points.all()) {
+    await expect(point).toHaveAttribute("data-status", "unknown");
+    await expect(point).toHaveAttribute("data-carried", "false");
+    await expect(point).toHaveAttribute("fill", "#A6B6E3");
+  }
+  await expect(page.getByText("Analysis status unknown", { exact: true })).toBeVisible();
+  await expect(page.getByText("Unknown means that no note read for the answer states")).toBeVisible();
+  await expect(page.getByTestId("freshness-line")).toContainText("3 answers with unknown analysis status");
+
+  if (info.project.name.endsWith("-desktop")) {
+    await chart.scrollIntoViewIfNeeded();
+    const svg = (await chart.boundingBox())!;
+    const scale = svg.width / 1000;
+    // Over the first window: the plot starts at 52 of 1000 viewBox units.
+    await page.mouse.move(svg.x + 52 * scale, svg.y + 150 * scale);
+    await expect(page.getByTestId("chart-tip")).toContainText("New analysis 0, carried 0, unknown 3");
+    // At the latest window the tooltip is to the left of the line, not over the window's point.
+    await page.mouse.move(svg.x + 850 * scale, svg.y + 150 * scale);
+    await expect(page.getByTestId("chart-tip")).toContainText(dateOf(2));
+    const tip = (await page.getByTestId("chart-tip").boundingBox())!;
+    const latest = (await points.last().boundingBox())!;
+    expect(tip.x + tip.width).toBeLessThanOrEqual(latest.x);
+  }
+
+  await page.getByRole("button", { name: "Show table" }).click();
+  const table = page.getByRole("table");
+  await expect(table.getByRole("columnheader")).toHaveText(["Window", "Consensus", "Signed forecasts", "New analysis / carried / unknown", "Sources changed"]);
+  await expect(table.locator("tbody tr td:nth-child(4)")).toHaveText(unread.map(() => "0 / 0 / 3"));
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  const widths = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+  expect(widths.scrollWidth).toBeLessThanOrEqual(widths.innerWidth);
+});
+
 test("What changed lists the changes newest first, between the chart and How it resolves", async ({ page }) => {
   await openMarket(page);
   const items = page.locator('section[aria-labelledby="changes-h"]').getByTestId("change");

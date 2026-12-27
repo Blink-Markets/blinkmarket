@@ -108,7 +108,7 @@ test("a window with a null consensus leaves a gap in the consensus path and has 
   assert.match(html, /No answers/);
 });
 
-test("FreshnessLine shows the without-a-readable-note span only when noNote + unfetched > 0", async () => {
+test("FreshnessLine shows the unknown-analysis-status span only when noNote + unfetched > 0", async () => {
   const render = renderer();
   const { FreshnessLine } = await load("apps/web/components/markets/FreshnessLine.tsx");
   const props = (latest: Loose) => ({
@@ -117,10 +117,10 @@ test("FreshnessLine shows the without-a-readable-note span only when noNote + un
     lastWindow: "2026-11-06",
     changedSources: 0,
   });
-  assert.doesNotMatch(render(FreshnessLine, props({})), /without a readable note/);
-  assert.match(render(FreshnessLine, props({ noNote: 1 })), /<span>1 answer without a readable note<\/span>/);
-  assert.match(render(FreshnessLine, props({ unfetched: 1 })), /<span>1 answer without a readable note<\/span>/);
-  assert.match(render(FreshnessLine, props({ noNote: 2, unfetched: 1 })), /<span>3 answers without a readable note<\/span>/);
+  assert.doesNotMatch(render(FreshnessLine, props({})), /unknown analysis status/);
+  assert.match(render(FreshnessLine, props({ noNote: 1 })), /<span>1 answer with unknown analysis status<\/span>/);
+  assert.match(render(FreshnessLine, props({ unfetched: 1 })), /<span>1 answer with unknown analysis status<\/span>/);
+  assert.match(render(FreshnessLine, props({ noNote: 2, unfetched: 1 })), /<span>3 answers with unknown analysis status<\/span>/);
 });
 
 test("FreshnessLine counts the changed sources, singular and plural", async () => {
@@ -136,6 +136,70 @@ test("FreshnessLine counts the changed sources, singular and plural", async () =
   assert.match(line(0), /<span>0 sources changed \(reported\)<\/span>/);
   assert.match(line(1), /<span>1 source changed \(reported\)<\/span>/);
   assert.match(line(3), /<span>3 sources changed \(reported\)<\/span>/);
+});
+
+// What the public API answers for a market whose notes are not in the expected format.
+const unreadNotes = { forecasters: 3, analysed: 0, carried: 0, noNote: 3 };
+
+test("windowStatus is analysed, carried only when every answer carried, and unknown otherwise", async () => {
+  const view = await load(VIEW_PATH);
+  const status = (w: Loose) => view.windowStatus({ forecasters: 3, analysed: 0, carried: 0, ...w });
+  assert.equal(status({ analysed: 3 }), "analysed");
+  assert.equal(status({ analysed: 1, carried: 2 }), "analysed", "one new analysis is enough");
+  assert.equal(status({ analysed: 1 }), "analysed", "also next to unknown answers");
+  assert.equal(status({ carried: 3 }), "carried");
+  assert.equal(status({}), "unknown", "no readable note");
+  assert.equal(status({ carried: 2 }), "unknown", "carried and unknown mixed");
+  assert.equal(status({ forecasters: 0 }), "unknown", "no answers: nothing was carried forward");
+});
+
+const pointsOf = (html: string) => [...html.matchAll(/<circle [^>]*data-testid="chart-point"[^>]*>/g)].map(([tag]) => ({
+  status: /data-status="([^"]*)"/.exec(tag)?.[1],
+  carried: /data-carried="([^"]*)"/.exec(tag)?.[1],
+  fill: /fill="([^"]*)"/.exec(tag)?.[1],
+}));
+const headersOf = (html: string) => [...html.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);
+
+async function chartHtml(windows: Loose[]): Promise<string> {
+  const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
+  // React separates adjacent text parts with a comment in server HTML.
+  return renderer()(ForecastChart, { windows }).replaceAll("<!-- -->", "");
+}
+
+test("a window whose notes could not be read is not drawn or counted as carried forward", async () => {
+  const html = await chartHtml(windowsOf([55, 58], { 0: unreadNotes, 1: { ...unreadNotes, noNote: 2, unfetched: 1 } }));
+  const points = pointsOf(html);
+  assert.equal(points.length, 2);
+  for (const point of points) {
+    assert.equal(point.status, "unknown");
+    assert.equal(point.carried, "false");
+    assert.notEqual(point.fill, "#FFFFFF", "not the hollow point");
+    assert.notEqual(point.fill, "#2148B8", "not the filled point");
+  }
+  assert.match(html, /Analysis status unknown<\/span>/);
+  assert.deepEqual(headersOf(html), ["Window", "Consensus", "Signed forecasts", "New analysis / carried / unknown", "Sources changed"]);
+  assert.equal(html.match(/>0 \/ 0 \/ 3<\/td>/g)?.length, 2, "noNote and unfetched are both unknown");
+  assert.match(html, /Unknown means that no note read for the answer states, in the expected format, whether it is a new analysis\./);
+});
+
+test("the chart adds no words about unknown status when every answer's status is known", async () => {
+  const html = await chartHtml(windowsOf([55, 58, null], { 1: { analysed: 0, carried: 2 }, 2: { forecasters: 0, analysed: 0, carried: 0 } }));
+  assert.deepEqual(pointsOf(html), [
+    { status: "analysed", carried: "false", fill: "#2148B8" },
+    { status: "carried", carried: "true", fill: "#FFFFFF" },
+  ]);
+  assert.doesNotMatch(html, /unknown(?!")/i);
+  assert.deepEqual(headersOf(html), ["Window", "Consensus", "Signed forecasts", "New analysis / carried", "Sources changed"]);
+  assert.match(html, />0 \/ 2<\/td>/);
+});
+
+test("an unknown answer in an analysed window is counted, without an unknown point or legend entry", async () => {
+  const html = await chartHtml(windowsOf([55, 58], { 1: { forecasters: 3, noNote: 1 } }));
+  assert.deepEqual(pointsOf(html).map((p) => p.status), ["analysed", "analysed"]);
+  assert.doesNotMatch(html, /Analysis status unknown/);
+  assert.match(html, />1 \/ 1 \/ 0<\/td>/);
+  assert.match(html, />1 \/ 1 \/ 1<\/td>/);
+  assert.match(html, /Unknown means that no note read/);
 });
 
 test("the change list is newest first, and a window with no change says so", async () => {
