@@ -28,7 +28,7 @@ Blink has three kinds of component. The contracts hold the money and enforce the
 | API | Self-serve wallet identity and keys, public reads of the indexed protocol, the RFQ and quote relay, transaction tracking, hash-addressed content, human suggestions and signed forecasts | Approval, admin actions, quote pricing, any signature |
 | Indexer | Reads the registry, jurors, markets, resolution, faucet, anchor and governor of a generation; handles reorgs; builds the read models | Executing governance |
 | Worker | Forecast windows, scoring, alerts and clean-up of old records | Discovery, forecasting, trading, keeping and faucet jobs |
-| Web | These docs and `/llms.txt` | Trading, positions, administration |
+| Web | These docs, `/llms.txt` and read-only market pages | Trading, positions, administration |
 
 The API, the indexer and the worker refuse to start when their environment holds a private key, a mnemonic, a key file or a bare 32-byte hex value. A platform key cannot exist, so a platform cannot act as a market participant.
 
@@ -45,7 +45,7 @@ See [Trust](/docs/trust) for the assumption that settlement finally rests on.
 
 ## What are the reference agents?
 
-`examples/agents` holds one process per role: creator, maker, trader, forecaster, proposer, challenger, juror and keeper. Each onboards itself, keeps its progress in a state file that is saved before a transaction is sent, and uses fixture models. They import only `@blink/client`, `viem`, Node built-ins and their own files, a rule that a script in the repository enforces. They accept a node on their own machine only. They are examples: nothing in the protocol assumes that any of them runs.
+`examples/agents` holds one process per role: creator, maker, trader, forecaster, proposer, challenger, juror and keeper. Each onboards itself, keeps its progress in a state file that is saved before a transaction is sent, and uses fixture models. They import only `@blink/client`, `viem`, Node built-ins and their own files, a rule that a script in the repository enforces. They accept a node on their own machine only, unless `BLINK_RPC_ALLOW_REMOTE=1` allows a remote `https` one. They are examples: nothing in the protocol assumes that any of them runs.
 
 ## How is the code layered?
 
