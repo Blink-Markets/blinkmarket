@@ -11,7 +11,6 @@
 // from "@blink/client".
 import {
   BaseError,
-  ContractFunctionRevertedError,
   decodeEventLog,
   type Hex,
 } from "viem";
@@ -27,7 +26,7 @@ import {
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
-import { ensureShares, send } from "../lib/session.ts";
+import { ensureShares, gasWithHeadroom, send } from "../lib/session.ts";
 import { traderQuantityOf } from "../lib/sizes.ts";
 import type { PendingFill } from "../lib/state.ts";
 
@@ -35,8 +34,10 @@ import type { PendingFill } from "../lib/state.ts";
 const MIN_EDGE_BPS = 500;
 const MAX_RFQ_ATTEMPTS = 3;
 /**
- * Refused makers after which a pass gives up. The relay lists at most 20 quotes on an RFQ, one per
- * maker, so a good quote on a full RFQ is still reached; and no pass spends more approvals than this.
+ * Refused makers after which a pass gives up: as many as the quotes the relay lists on one RFQ, one
+ * per maker. A pass sends at most 22 fill approvals: one for each refused fill, and at most one more
+ * for each RFQ that a failed check after the approval ends (the twentieth refusal ends the pass
+ * before all three RFQs can also lose one).
  */
 const MAX_REFUSED_MAKERS = 20;
 /** Market ids this trader has filled, redeemed, and passed on for lack of an edge (`state.acted`). */
@@ -194,6 +195,20 @@ function awaitFill(ctx: AgentContext, s: Settings, pending: PendingFill): Promis
 }
 
 /**
+ * True when the node says the call itself reverts: error code 3, or revert data. viem also calls
+ * any `-32603` a reverted call, so its `ContractFunctionRevertedError` alone is no evidence.
+ */
+function isExecutionRevert(error: unknown): boolean {
+  if (!(error instanceof BaseError)) return false;
+  const reverts = error.walk((cause) => {
+    const { code, data } = cause as { code?: unknown; data?: unknown };
+    const bytes = typeof data === "object" && data !== null ? (data as { data?: unknown }).data : data;
+    return code === 3 || (typeof bytes === "string" && /^0x[0-9a-fA-F]{8}/.test(bytes));
+  });
+  return reverts !== null;
+}
+
+/**
  * Sends one fill and returns only when its outcome is known. The fill is written to the saved state
  * before it is sent, so a crash or a failed tick cannot make a later tick buy again: that tick
  * settles the same record first.
@@ -209,20 +224,21 @@ async function sendFill(
   const pending: PendingFill = { digest, expiresAt: String(quote["expiresAt"]) };
   ctx.state.data.fills[marketId] = pending;
   await ctx.state.save();
+  const request = {
+    address: ctx.deployment.generation.markets as Hex,
+    abi: agentAbi.markets,
+    functionName: "fillQuote",
+    args: [quote, signature],
+  };
+  // The estimate is a step of its own: only a revert it reports says for sure that nothing was sent.
+  let sending = false;
   try {
-    pending.txHash = await ctx.walletClient.writeContract({
-      address: ctx.deployment.generation.markets as Hex,
-      abi: agentAbi.markets,
-      functionName: "fillQuote",
-      args: [quote, signature],
-    } as never);
+    const estimate = await ctx.publicClient.estimateContractGas({ ...request, account: ctx.account } as never);
+    sending = true;
+    pending.txHash = await ctx.walletClient.writeContract({ ...request, gas: gasWithHeadroom(estimate) } as never);
   } catch (error) {
-    // The node refused it before broadcasting (the call would revert): nothing is pending.
-    if (
-      error instanceof BaseError &&
-      error.walk((e) => e instanceof ContractFunctionRevertedError)
-    )
-      return { landed: false, reason: "FILL_REJECTED_BEFORE_SEND" };
+    if (!sending && isExecutionRevert(error)) return { landed: false, reason: "FILL_REJECTED_BEFORE_SEND" };
+    // Anything else, and any error of the send itself, leaves open whether the fill will land.
     ctx.log("fill_outcome_unknown", { marketId });
     return awaitFill(ctx, s, pending);
   }
@@ -322,9 +338,9 @@ export async function redeemFinal(ctx: AgentContext, filled = actedOn(ctx, FILLE
 }
 
 /**
- * RFQ, verify, approve, fill, on the first OPEN market not traded yet. A quote that expires or is
- * taken first is replaced. A maker whose fill the chain refuses is not taken again in this pass: its
- * code can pass every check off the chain and refuse in the fill.
+ * RFQ, verify, approve, fill, on the first OPEN market not traded yet, with at most three RFQs. A
+ * maker whose fill the chain refuses is not taken again in this pass: its code can pass every check
+ * off the chain and refuse in the fill.
  */
 async function tradeOne(ctx: AgentContext, s: Settings) {
   const { client, publicClient } = ctx;
@@ -435,10 +451,21 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     // Give the other makers a moment to undercut the first quote, then take the cheapest still good.
     await sleep(s.waits.grace);
     best = (await verifyAll())[0] ?? best;
-    // A refused fill moves on to the next quote of this RFQ; when none is left, or the fill missed
-    // for another reason, a new RFQ is posted.
+    // The quotes of this RFQ, cheapest first: a refused fill moves on to the next one. A new RFQ is
+    // posted when none is left, when the check after the approval fails, or when a sent fill
+    // expires unused.
     while (best) {
       if (worthBps - Number(best.quote.priceBps) < MIN_EDGE_BPS) {
+        // With a maker set aside, this is not the best price the market offered: it is not passed on.
+        if (setAside.size > 0) {
+          ctx.log("no_edge_after_refusal", {
+            marketId,
+            priceBps: best.quote.priceBps,
+            worthBps,
+            makersSetAside: setAside.size,
+          });
+          return;
+        }
         // ponytail: a market passed on is not looked at again; re-quote later if prices should be revisited.
         passed.push(marketId);
         await ctx.state.save();
