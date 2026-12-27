@@ -672,18 +672,21 @@ test("-32603 at the estimate, without revert data, is not a refusal", async () =
   assert.equal(run.chain.minted, 10n);
 });
 
-test("-32603 at the estimate that carries revert data is a refusal", async () => {
-  const run = bobWithMakers(() => [atBad, atGood]);
-  const estimate = run.publicClient.estimateContractGas;
-  run.publicClient.estimateContractGas = async (request) => {
-    if ((request.args?.[0] as { maker?: string } | undefined)?.maker?.toLowerCase() === addressOf(bad))
-      throw nodeError(-32603, toFunctionSelector("InvalidSignature()"));
-    return estimate(request);
-  };
-  await run.tick();
-  assert.deepEqual(run.events("maker_set_aside").map((l) => l.reason), ["FILL_REJECTED_BEFORE_SEND"]);
-  assert.equal(run.chain.minted, 10n);
-});
+for (const [answer, error] of [
+  ["-32603 that carries revert data", nodeError(-32603, toFunctionSelector("InvalidSignature()"))],
+  ["error code 3 without revert data", nodeError(3)],
+] as const)
+  test(`${answer}, at the estimate, is a refusal`, async () => {
+    const run = bobWithMakers(() => [atBad, atGood]);
+    const estimate = run.publicClient.estimateContractGas;
+    run.publicClient.estimateContractGas = async (request) => {
+      if ((request.args?.[0] as { maker?: string } | undefined)?.maker?.toLowerCase() === addressOf(bad)) throw error;
+      return estimate(request);
+    };
+    await run.tick();
+    assert.deepEqual(run.events("maker_set_aside").map((l) => l.reason), ["FILL_REJECTED_BEFORE_SEND"]);
+    assert.equal(run.chain.minted, 10n);
+  });
 
 const dear: Quoting = { account: good, priceBps: "6800" };
 
