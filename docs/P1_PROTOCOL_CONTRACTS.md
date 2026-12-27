@@ -113,6 +113,7 @@ A reopened round can start too late to finish. `commitVote` reverts `DeadlineVio
 `fillQuote` accepts signatures from registered makers that hold the MAKER role, whether they are EOAs or ERC-1271 contract wallets. It verifies them with OpenZeppelin 5.6.1 `SignatureChecker.isValidSignatureNowCalldata`.
 - EOAs keep the 65-byte, low-s ECDSA rules.
 - For a maker with code, it staticcalls `isValidSignature(digest, signature)` and accepts only the ERC-1271 magic value `0x1626ba7e`. A rejection or a revert reports the existing `InvalidSignature()`.
+- A maker EOA with an EIP-7702 delegation has code, so it counts as a maker with code: the delegate must implement ERC-1271 `isValidSignature`. Without that, `fillQuote` reverts `InvalidSignature()` and the maker's quotes cannot be filled until it clears or changes the delegation. The client and the service judge such a maker by its code alone, with no fallback to ECDSA.
 - Taker binding, full collateral, fees, limits and digest-keyed replay protection keep their existing rules.
 
 Platform-token rewards and penalties for revealed votes in rounds that were not reopened are settled only after the dispute finalizes. Coherence is judged against the final option (R40).
