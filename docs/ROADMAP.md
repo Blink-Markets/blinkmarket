@@ -32,7 +32,7 @@ The gaps below are not built:
   | 7. Full drill | The sponsor, forecaster and keeper reference agents | A local run goes from USDC to shares, bounty, forecasts, settlement, claims and back to USDC |
   | 8. Before the launch | The scripted simulation again, the P5 red team, the deployment | Each passes; the deployment needs a separate go-ahead |
 
-  The contract interfaces freeze after stage 5. Issue #65 (proposing and voting INVALID), which changes `BlinkResolution`, is merged (#127).
+  The contract interfaces freeze after stage 5. Issue #65 (proposing and voting INVALID), which changes `BlinkResolution`, was settled before the freeze: #127 is merged.
 - **Direction 1, event-driven forecasting,** in parallel. It changes no contract. The [implementation plan](superpowers/plans/2026-11-23-direction-1-event-driven-forecasting.md) is written and reviewed, and the user decided its open questions on 2026-11-24. The slice delivered (tasks 1 to 6): the forecast note, the source watcher, the event-driven reference forecaster, the freshness reader and the market page on sample data, with the agent docs. The delivery is recorded in the [D1 delivery record](D1_EVENT_DRIVEN_FORECASTING.md); the nightly drill passed on `main` on 2026-12-07 and 2026-12-08, the live market page and freshness on the market list came after it (#52, #53), and a platform check of notes is not built.
 - **P5** runs after the next generation is written and before the testnet launch. It validates each finding with a failing test and builds no attack tools; whatever needs a working exploit goes to the external audit before mainnet. See the [P5 design](superpowers/specs/2026-11-01-p5-red-team-design.md), §14.
 

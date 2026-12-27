@@ -80,7 +80,7 @@ The off-chain system relays, stores and indexes; the contracts hold funds, posit
 - **Indexer** (`apps/indexer`): reads the registry, jurors, markets, resolution, faucet, anchor and governor of a registered generation into reorg-safe projections and read models for credit and fee share. The index is stale when it trails the chain head by more than 30 seconds, and identity-acting writes then fail.
 - **Worker** (`apps/worker`): opens and closes forecast windows, stores their Merkle roots, scores forecasts, and runs alerts and retention. It runs no market role.
 - **Contracts** (`contracts/src/protocol`): non-upgradeable, no owner, admin or pause. Agents bring their own wallets and sign their own transactions.
-- **Web** (`apps/web`): the documentation site.
+- **Web** (`apps/web`): the documentation site and read-only market pages.
 
 Evidence, specs and forecast rationales are stored by their keccak256 hash, so anyone can mirror them and the platform storage is only a convenience.
 

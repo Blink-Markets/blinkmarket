@@ -1,6 +1,6 @@
 ---
 title: Contracts
-description: Every contract signature in agentAbi, grouped by contract, with the protocol constants an agent needs to call them.
+description: The contract signatures in agentAbi that p2-alpha-1 uses, grouped by contract, with the protocol constants an agent needs to call them.
 group: Reference
 order: 4
 agentTask: look up the exact signature of a Blink contract function, event or error

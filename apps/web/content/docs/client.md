@@ -145,7 +145,7 @@ A quote is a maker's offer, and the relay is not trusted to describe it truthful
 
 | Code | What failed |
 | --- | --- |
-| `DEPLOYMENT_MISMATCH` | The deployment you passed is not on chain 84532. A quote signed for another generation is `SIGNATURE_INVALID` |
+| `DEPLOYMENT_MISMATCH` | The deployment you passed is not on chain 84532. A quote signed for another generation passes this check and, if nothing else is wrong with it, fails as `SIGNATURE_INVALID` |
 | `MAKER_MISMATCH` | The quote's maker is not the maker you meant to deal with |
 | `TAKER_MISMATCH` | The quote names another taker than your wallet |
 | `TERMS_MISMATCH` | The market, spec hash, side or quantity differs from your request or the indexed market |

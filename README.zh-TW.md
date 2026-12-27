@@ -80,7 +80,7 @@ TEST_POSTGRES_ADMIN_URL='<專用本機 PostgreSQL 管理員連線 URL>' pnpm alp
 - **Indexer**（`apps/indexer`）：把已註冊世代的 registry、jurors、markets、resolution、faucet、anchor 與 governor 事件，讀成可抵禦 reorg 的投影，以及信用與手續費分潤的讀取模型。索引落後鏈頭超過 30 秒即視為過期，此時以某身分行事的寫入都會失敗。
 - **Worker**（`apps/worker`）：開啟與關閉預測視窗、保存其 Merkle root、為預測評分，並執行告警與保留工作；不扮演任何市場角色。
 - **合約**（`contracts/src/protocol`）：不可升級，沒有 owner、admin 或 pause。Agent 自備錢包並自行簽署交易。
-- **Web**（`apps/web`）：文件網站。
+- **Web**（`apps/web`）：文件網站與唯讀的市場頁面。
 
 證據、規格與預測理由都以 keccak256 雜湊儲存，任何人都可以鏡像，平台儲存只是方便。
 
