@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CHANGED_URL, FIRST_DEADLINE, MARKET_TITLE, agentNote, batchBody, batchItem, freshnessBody, freshnessWindow, listItem, marketBody, marketsPageBody, noteHash, reasoningRoutes } from "./live-fixtures.ts";
 import { stubApi } from "./helpers.ts";
 
@@ -248,4 +248,140 @@ test("the market page does not overflow at 375 px, also with a long unbroken wor
     expect(overflow.out, `${state}: elements beyond the viewport`).toEqual([]);
     expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
   }
+});
+
+// The chart on a narrow screen. Sizes are read from the drawn boxes, in CSS pixels.
+
+/** Thirty windows with all three point styles and some changed sources. */
+const thirty = Array.from({ length: 30 }, (_, day) =>
+  freshnessWindow({
+    scheduledAt: at(day),
+    consensusBps: 5000 + (day % 7) * 150,
+    ...(day % 3 === 1 ? { analysed: 0, carried: 3 } : day % 3 === 2 ? { analysed: 0, carried: 0, noNote: 3 } : {}),
+    evidence: day % 5 === 0 && day > 0 ? [changed(day, CHANGED_URL)] : [],
+  }),
+);
+
+const drawn = (chart: Locator) =>
+  chart.evaluate((svg) => {
+    const box = svg.getBoundingClientRect();
+    const rect = (el: Element) => {
+      const { left, right, top, bottom, width, height } = el.getBoundingClientRect();
+      return { left, right, top, bottom, width, height };
+    };
+    const of = (selector: string) => Array.from(svg.querySelectorAll(selector));
+    return {
+      viewBox: svg.getAttribute("viewBox")!.split(" ").map(Number),
+      box: rect(svg),
+      points: of('[data-testid="chart-point"]').map(rect),
+      markers: of('[data-testid="chart-change-marker"]').map(rect),
+      labels: of("text").map((el) => ({
+        ...rect(el),
+        text: el.textContent!,
+        px: Number(el.getAttribute("font-size")) * (el as SVGTextElement).getScreenCTM()!.a,
+      })),
+    };
+  });
+
+/** Waits until one viewBox unit is one CSS pixel, then reads the chart. */
+async function drawnAtTrueSize(chart: Locator) {
+  await expect.poll(async () => {
+    const { viewBox, box } = await drawn(chart);
+    return Math.abs(viewBox[2]! - box.width);
+  }, { message: "the viewBox is as wide as the chart" }).toBeLessThan(1);
+  return drawn(chart);
+}
+
+const overflowOfPage = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
+for (const width of [375, 320]) {
+  test(`at ${width} px the chart draws points and labels at true size, with 1, 6 and 30 windows`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 640 });
+    for (const shown of [windows.slice(0, 1), windows, thirty]) {
+      const chart = await openMarket(page, "OPEN", shown);
+      const { box, points, markers, labels } = await drawnAtTrueSize(chart);
+      const where = `${shown.length} windows`;
+      expect(points).toHaveLength(shown.length);
+      for (const point of points) expect(point.width, `${where}: point diameter`).toBeGreaterThanOrEqual(7);
+      for (const marker of markers) expect(marker.width, `${where}: change marker width`).toBeGreaterThanOrEqual(7);
+      for (const label of labels) {
+        expect(label.px, `${where}: size of ${label.text}`).toBeGreaterThanOrEqual(11);
+        expect(label.px, `${where}: size of ${label.text}`).toBeLessThanOrEqual(12.5);
+        expect(label.left, `${where}: ${label.text} is cut on the left`).toBeGreaterThanOrEqual(box.left);
+        expect(label.right, `${where}: ${label.text} is cut on the right`).toBeLessThanOrEqual(box.right);
+        expect(label.bottom, `${where}: ${label.text} is cut below`).toBeLessThanOrEqual(box.bottom);
+      }
+      const collisions = labels.flatMap((a, i) =>
+        labels.slice(i + 1).filter((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom).map((b) => `${a.text} / ${b.text}`),
+      );
+      expect(collisions, `${where}: overlapping labels`).toEqual([]);
+      // The latest window is always labelled.
+      expect(labels.map((l) => l.text)).toContain(dateOf(shown.length - 1).slice(5));
+      expect(await overflowOfPage(page), `${where}: page overflow`).toBeLessThanOrEqual(0);
+    }
+  });
+
+  test(`at ${width} px the chart's tooltip stays inside the chart and clear of the pointed window`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 640 });
+    const chart = await openMarket(page, "OPEN", thirty);
+    await drawnAtTrueSize(chart);
+    await chart.scrollIntoViewIfNeeded();
+    const tip = page.getByTestId("chart-tip");
+    for (const i of [0, 7, 14, 22, 29]) {
+      const svg = (await chart.boundingBox())!;
+      const point = (await chart.getByTestId("chart-point").nth(i).boundingBox())!;
+      await page.mouse.move(point.x + point.width / 2, svg.y + svg.height / 2);
+      await expect(tip).toContainText(dateOf(i));
+      const box = (await tip.boundingBox())!;
+      expect(box.x, `window ${i}: left`).toBeGreaterThanOrEqual(svg.x - 0.5);
+      expect(box.x + box.width, `window ${i}: right`).toBeLessThanOrEqual(svg.x + svg.width + 0.5);
+      expect(box.y, `window ${i}: top`).toBeGreaterThanOrEqual(svg.y - 0.5);
+      expect(box.y + box.height, `window ${i}: bottom`).toBeLessThanOrEqual(svg.y + svg.height + 0.5);
+      const covered = box.x < point.x + point.width && point.x < box.x + box.width && box.y < point.y + point.height && point.y < box.y + box.height;
+      expect(covered, `window ${i}: the tooltip covers its point`).toBe(false);
+      expect(await overflowOfPage(page), `window ${i}: page overflow`).toBeLessThanOrEqual(0);
+    }
+    // A finger can still scroll the page from the chart.
+    await expect(chart.getByTestId("chart-hit")).toHaveCSS("touch-action", "pan-y");
+  });
+}
+
+test("the chart redraws when the window is resized and takes its wide shape back", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chart = await openMarket(page, "OPEN", thirty);
+  await expect(chart).toHaveAttribute("viewBox", "0 0 1000 340");
+  await page.setViewportSize({ width: 375, height: 812 });
+  const narrow = await drawnAtTrueSize(chart);
+  expect(narrow.viewBox[2]).toBeLessThan(400);
+  // Turned on its side: still narrow, and drawn to the new width.
+  await page.setViewportSize({ width: 640, height: 360 });
+  await expect.poll(async () => (await drawn(chart)).viewBox[2]).toBeGreaterThan(narrow.viewBox[2]!);
+  await drawnAtTrueSize(chart);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(chart).toHaveAttribute("viewBox", "0 0 1000 340");
+});
+
+test("leaving the market page disconnects the observer that measures the chart", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Native = window.ResizeObserver;
+    const watching = new Set<ResizeObserver>();
+    (window as unknown as { chartObservers: Set<ResizeObserver> }).chartObservers = watching;
+    window.ResizeObserver = class extends Native {
+      observe(target: Element, options?: ResizeObserverOptions) {
+        if (target.querySelector('svg[aria-label^="Line chart"]')) watching.add(this);
+        super.observe(target, options);
+      }
+      disconnect() {
+        watching.delete(this);
+        super.disconnect();
+      }
+    };
+  });
+  await openMarket(page);
+  const watching = () => page.evaluate(() => (window as unknown as { chartObservers: Set<unknown> }).chartObservers.size);
+  await expect.poll(watching).toBe(1);
+  // A client-side navigation, so the page's scripts stay and only the chart goes away.
+  await page.getByRole("main").getByRole("link", { name: /Markets/ }).first().click();
+  await expect(page.getByRole("img", { name: /Line chart/ })).toHaveCount(0);
+  await expect.poll(watching).toBe(0);
 });

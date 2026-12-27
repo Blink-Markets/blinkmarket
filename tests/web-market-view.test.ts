@@ -182,6 +182,12 @@ test("a window whose notes could not be read is not drawn or counted as carried 
   assert.match(html, /Unknown means that no note read for the answer states, in the expected format, whether it is a new analysis\./);
 });
 
+test("the server HTML draws the wide chart, 1000 units across", async () => {
+  const html = await chartHtml(windowsOf([55, 58]));
+  assert.match(html, /<svg viewBox="0 0 1000 340"/);
+  assert.match(html, /<circle [^>]*cx="850"[^>]*r="4"/, "the latest window, with the wide right margin");
+});
+
 test("the chart adds no words about unknown status when every answer's status is known", async () => {
   const html = await chartHtml(windowsOf([55, 58, null], { 1: { analysed: 0, carried: 2 }, 2: { forecasters: 0, analysed: 0, carried: 0 } }));
   assert.deepEqual(pointsOf(html), [

@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { chartAriaLabel, consensusForecast, linePath, windowStatus, yAxisBounds, type WindowView } from "../../content/market-view";
 import styles from "./ForecastChart.module.css";
 
-const W = 1000;
-const L = 52;
-const R = 150;
+// The wide drawing is 1000 units, scaled to its container. A container narrower than NARROW_BELOW CSS px
+// would scale points and labels too small to read, so there the drawing is as wide as the container: one
+// unit is one CSS pixel.
+const WIDE = { W: 1000, H: 340, L: 52, R: 150, B: 300 };
+/** R leaves room for half of the latest window's label. */
+const NARROW = { H: 260, L: 40, R: 22, B: 226 };
+const NARROW_BELOW = 700;
 const T = 16;
-const B = 300;
 const MONO = "var(--font-mono), ui-monospace, monospace";
 
 // The API caps the changed sources it lists per window and counts the rest in changesOmitted.
@@ -24,15 +27,33 @@ type Props = { windows: readonly WindowView[] };
 
 export function ForecastChart({ windows }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
-  const [hover, setHover] = useState<{ i: number; left: number; top: number } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<{ i: number; style: CSSProperties } | null>(null);
+  // The container's width while it is narrow; null draws the wide chart, also in the server HTML.
+  const [narrowWidth, setNarrowWidth] = useState<number | null>(null);
   // Visible in the server HTML so readers without JavaScript still get the data; hidden once mounted.
   const [showTable, setShowTable] = useState(true);
   useEffect(() => setShowTable(false), []);
+  const drawn = windows.length > 0;
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry!.contentRect.width;
+      setNarrowWidth(width > 0 && width < NARROW_BELOW ? width : null);
+      // The tooltip was placed for the old size.
+      setHover(null);
+    });
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, [drawn]);
 
   const { lo, hi, ticks } = yAxisBounds(windows);
   const last = windows.length - 1;
   const lastWindow = windows[last];
   if (!lastWindow) return null;
+  const narrow = narrowWidth !== null;
+  const { W, H, L, R, B } = narrow ? { ...NARROW, W: narrowWidth } : WIDE;
   const x = (i: number) => (last === 0 ? L : L + (i * (W - L - R)) / last);
   const y = (v: number) => T + ((hi - v) / (hi - lo)) * (B - T);
   const path = (vals: (number | null)[]) => linePath(vals, x, y);
@@ -42,6 +63,9 @@ export function ForecastChart({ windows }: Props) {
   const unknownAnswers = windows.some((w) => unknownCount(w) > 0);
   // Labels are thinned so that neighbours keep about 48 units apart; the latest window is always labelled.
   const step = last === 0 ? 1 : Math.max(1, Math.ceil(48 / ((W - L - R) / last)));
+  // Many windows on a narrow chart: smaller points, with a thinner outline, so that the styles can still be told apart.
+  const crowded = narrow && last > 0 && (W - L - R) / last < 10;
+  const markerHalf = narrow ? 5 : 6;
 
   function onMove(e: PointerEvent<SVGRectElement>) {
     const svg = svgRef.current;
@@ -55,9 +79,17 @@ export function ForecastChart({ windows }: Props) {
     if (!w) return;
     let left = x(i) * sx + 14;
     // The tooltip is wider when its last line also counts the unknown answers.
-    const tipWidth = unknownAnswers ? 250 : 200;
+    const tipWidth = Math.min(unknownAnswers ? 250 : 200, box.width);
     if (left + tipWidth > box.width) left = x(i) * sx - tipWidth - 14;
-    setHover({ i, left: Math.max(0, left), top: Math.max(0, y(consensusForecast(w) ?? lo) * sx - 20) });
+    const pointY = y(consensusForecast(w) ?? lo);
+    if (!narrow) {
+      setHover({ i, style: { left: Math.max(0, left), top: Math.max(0, pointY * sx - 20) } });
+      return;
+    }
+    // A narrow chart may have no room beside the line. The tooltip has a set width, so it stays inside,
+    // and takes the half of the chart that the window's point is not in.
+    if (left < 0) left = Math.max(0, Math.min(box.width - tipWidth, x(i) - tipWidth / 2));
+    setHover({ i, style: { left, width: tipWidth, ...(pointY < H / 2 ? { bottom: 0 } : { top: 0 }) } });
   }
 
   const hw = hover === null ? null : windows[hover.i];
@@ -88,12 +120,12 @@ export function ForecastChart({ windows }: Props) {
         {unknownPoint && <span><i className={`${styles.pt} ${styles.ptUnknown}`} aria-hidden="true" />Analysis status unknown</span>}
         <span><i className={styles.mk} aria-hidden="true" />Source changed (reported)</span>
       </div>
-      <div className={styles.wrap}>
-        <svg ref={svgRef} viewBox="0 0 1000 340" role="img" aria-label={chartAriaLabel(windows)}>
+      <div ref={wrapRef} className={styles.wrap}>
+        <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={chartAriaLabel(windows)}>
           {ticks.map((v) => (
             <g key={v}>
               <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="#24232126" strokeWidth={1} />
-              <text x={L - 10} y={y(v) + 4} textAnchor="end" fontSize={12} fill="#242321b3" fontFamily={MONO}>{v}%</text>
+              <text x={L - (narrow ? 8 : 10)} y={y(v) + 4} textAnchor="end" fontSize={12} fill="#242321b3" fontFamily={MONO}>{v}%</text>
             </g>
           ))}
           {windows.map((w, i) =>
@@ -116,10 +148,10 @@ export function ForecastChart({ windows }: Props) {
                 data-carried={status === "carried" ? "true" : "false"}
                 cx={x(i)}
                 cy={y(v)}
-                r={4}
+                r={crowded ? 3.5 : 4}
                 fill={pointFill[status]}
                 stroke="#2148B8"
-                strokeWidth={2}
+                strokeWidth={crowded ? 1.5 : 2}
                 pointerEvents="none"
               />
             );
@@ -130,7 +162,7 @@ export function ForecastChart({ windows }: Props) {
                 key={w.key}
                 data-testid="chart-change-marker"
                 data-window={w.date}
-                points={`${x(i)},${B - 12} ${x(i) - 6},${B} ${x(i) + 6},${B}`}
+                points={`${x(i)},${B - 2 * markerHalf} ${x(i) - markerHalf},${B} ${x(i) + markerHalf},${B}`}
                 fill="#C65F38"
                 pointerEvents="none"
               />
@@ -152,7 +184,7 @@ export function ForecastChart({ windows }: Props) {
           />
         </svg>
         {hw && hover && (
-          <div className={styles.tip} style={{ left: hover.left, top: hover.top }} data-testid="chart-tip">
+          <div className={styles.tip} style={hover.style} data-testid="chart-tip">
             <span className={`mono ${styles.when}`}>{hw.date}</span>
             <div><span>Consensus</span><b>{pctOrNone(consensusForecast(hw))}</b></div>
             <div><span>Sources changed: {changedCount(hw)} (reported)</span></div>
