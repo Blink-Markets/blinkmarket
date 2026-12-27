@@ -123,11 +123,114 @@ export function freshnessBody(windows: ReturnType<typeof freshnessWindow>[] = de
   };
 }
 
-/** The two routes of one market, answering normally. */
+/** The routes of one market, answering normally: the market, its freshness and its answers' reasoning. */
 export function liveRoutes(id = MARKET_ID) {
   return {
     [`/v1/markets/${id}`]: { body: marketBody() },
     [`/v1/markets/${id}/freshness`]: { body: freshnessBody() },
+    ...reasoningRoutes(id),
+  };
+}
+
+// ---- The answers of a closed window and their forecast notes ----
+
+export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+/** Three forecasters, as the API writes their addresses (lower case). */
+export const FORECASTERS = ["0xa729dc113d38e35d35f435e337a52f2edf89ab24", `0x${"1f".repeat(20)}`, `0x${"3e".repeat(20)}`] as const;
+/** The window ids of defaultWindows(), by day: day 3 is the latest window, day 2 the one before. */
+export const windowIdOfDay = (day: number) => uuid(100 + day);
+
+export function forecastWindowView(day: number, o: { id?: string; horizon?: 0 | 1; scheduledAt?: number; status?: "OPEN" | "CLOSED" } = {}) {
+  const scheduledAt = o.scheduledAt ?? FIRST_DEADLINE + day * DAY;
+  const horizon = o.horizon ?? 0;
+  return {
+    windowId: o.id ?? windowIdOfDay(day),
+    horizon,
+    horizonType: horizon === 0 ? "DAILY" : "PRE_CLOSE",
+    scheduledAt,
+    openAt: scheduledAt - HOUR,
+    deadline: scheduledAt,
+    status: o.status ?? "CLOSED",
+    root: null,
+    rootAt: null,
+  };
+}
+
+export function forecastView(o: {
+  n: number;
+  windowId?: string;
+  forecaster?: string;
+  probabilityBps?: number;
+  contentHash?: string;
+  receivedAt?: number;
+  withdrawnAt?: number | null;
+}) {
+  return {
+    submissionId: uuid(o.n),
+    windowId: o.windowId ?? windowIdOfDay(3),
+    forecaster: o.forecaster ?? FORECASTERS[0],
+    probabilityBps: o.probabilityBps ?? 9300,
+    contentHash: o.contentHash ?? hash(1000 + o.n),
+    digest: hash(2000 + o.n),
+    leaf: hash(3000 + o.n),
+    signature: `0x${"cd".repeat(65)}`,
+    verifiedBlock: 100,
+    receivedAt: o.receivedAt ?? FIRST_DEADLINE + 3 * DAY - 600,
+    withdrawnAt: o.withdrawnAt ?? null,
+  };
+}
+
+export const NO_CONTENT = hash(0);
+export const noteHash = (n: number) => hash(1000 + n);
+
+/** A forecast note in the shape agents publish: a number for the market, extra keys, none of the strict note's other keys. */
+export function agentNote(o: { summary: string; forecaster?: string; marketId?: number; horizon?: number; scheduledAt?: number; day?: number }) {
+  return {
+    schema: "blink.forecast-note/0.1",
+    marketId: o.marketId ?? Number(MARKET_ID),
+    // Notes write the address with capitals; the API answers in lower case.
+    forecaster: `0x${(o.forecaster ?? FORECASTERS[0]).slice(2).toUpperCase()}`,
+    wallet: "W1",
+    horizon: o.horizon ?? 0,
+    scheduledAt: o.scheduledAt ?? FIRST_DEADLINE + (o.day ?? 3) * DAY,
+    probabilityBps: 9300,
+    summary: o.summary,
+    marketTitle: MARKET_TITLE,
+    threshold: 41,
+    tradeTheses: { takerThesis: "A TRADE THESIS" },
+  };
+}
+
+export const SUMMARIES = [
+  "Margin guidance points below the line. The last two releases ran under it.",
+  "Freight costs eased, so I expect a figure close to the line.",
+  "An earlier quarter printed 40.2%, and nothing since has lifted it.",
+  "In the window before, the guidance was still open.",
+] as const;
+
+export const forecastsBody = (items: unknown[], nextCursor: string | null = null) => ({ items, nextCursor });
+
+/** GET forecasts answers by the window the query names. */
+export const forecastsByWindow =
+  (byWindow: Record<string, ReturnType<typeof forecastsBody>>) =>
+  (url: URL) => ({ body: byWindow[url.searchParams.get("windowId") ?? ""] ?? forecastsBody([]) });
+
+/** Three answers in the latest window, one in the window before, each with its note. */
+export function reasoningRoutes(id = MARKET_ID) {
+  const latest = FORECASTERS.map((forecaster, i) => forecastView({ n: i + 1, forecaster, probabilityBps: [9300, 6150, 800][i]! }));
+  const before = forecastView({ n: 4, windowId: windowIdOfDay(2), receivedAt: FIRST_DEADLINE + 2 * DAY - 600 });
+  return {
+    [`/v1/markets/${id}/forecast-windows`]: {
+      body: { items: [0, 1, 2, 3].map((day) => forecastWindowView(day)), nextCursor: null },
+    },
+    [`/v1/markets/${id}/forecasts`]: forecastsByWindow({
+      [windowIdOfDay(3)]: forecastsBody(latest),
+      [windowIdOfDay(2)]: forecastsBody([before]),
+    }),
+    ...Object.fromEntries(
+      FORECASTERS.map((forecaster, i) => [`/v1/content/${noteHash(i + 1)}`, { body: agentNote({ summary: SUMMARIES[i]!, forecaster, marketId: Number(id) }) }]),
+    ),
+    [`/v1/content/${noteHash(4)}`]: { body: agentNote({ summary: SUMMARIES[3], day: 2, marketId: Number(id) }) },
   };
 }
 

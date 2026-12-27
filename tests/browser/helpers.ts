@@ -71,14 +71,15 @@ export type StubResponse = {
   headers?: Record<string, string>;
   abort?: boolean;
 };
-type StubHandler = StubResponse | (() => StubResponse | Promise<StubResponse>);
+type StubHandler = StubResponse | ((url: URL) => StubResponse | Promise<StubResponse>);
 
 /** One request that reached the stubbed API. */
 export type ApiRequest = { method: string; path: string; search: string; headers: Record<string, string> };
 
 /**
- * Answers every request to the API origin from `routes` (keyed by path, query ignored) and records it,
- * so a test never reaches the network. A path with no entry is aborted and recorded in `unexpected`.
+ * Answers every request to the API origin from `routes` (keyed by path; a function reads the query from
+ * the URL it is given) and records it, so a test never reaches the network. A path with no entry is aborted
+ * and recorded in `unexpected`.
  * Responses carry a permissive CORS header, as the real API does for the site's origin.
  */
 export async function stubApi(
@@ -96,7 +97,7 @@ export async function stubApi(
       unexpected.push(`${request.method()} ${url.pathname}${url.search}`);
       return route.abort("failed");
     }
-    const response = typeof handler === "function" ? await handler() : handler;
+    const response = typeof handler === "function" ? await handler(url) : handler;
     if (response.abort) return route.abort("failed");
     return route.fulfill({
       status: response.status ?? 200,

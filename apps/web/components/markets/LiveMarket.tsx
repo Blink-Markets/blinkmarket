@@ -8,6 +8,7 @@ import { ReaderError, getFreshness, getMarket, isMarketId } from "../../lib/api/
 import { stateLabel, toWindowViews } from "../../lib/api/to-view.ts";
 import { EvidenceChanges } from "./EvidenceChanges";
 import { ForecastChart } from "./ForecastChart";
+import { ForecastReasoning } from "./ForecastReasoning";
 import { FreshnessLine } from "./FreshnessLine";
 import { failureMessage, type Failure } from "./read-failure.ts";
 import styles from "./LiveMarket.module.css";
@@ -15,7 +16,8 @@ import styles from "./LiveMarket.module.css";
 // A market read from the public API in the visitor's browser: the market, its spec and its closed
 // forecast windows. The pre-built page is a shell; this component fills it. Everything shown is what the
 // API returned, and what forecasters reported is marked "(reported)". No address from the API (a source
-// named by a forecaster or by the market's spec) is ever drawn as a link.
+// named by a forecaster or by the market's spec) is ever drawn as a link. ForecastReasoning reads the
+// answers of closed windows and their notes itself, after this component has read the two routes below.
 
 type Market = Awaited<ReturnType<typeof getMarket>>;
 type Freshness = Awaited<ReturnType<typeof getFreshness>>;
@@ -239,6 +241,10 @@ function Ready({ id, market, freshness, freshnessFailure, retry }: {
             ) : (
               <ForecastChart windows={windows} />
             )}
+          </section>
+          <section className={styles.section} aria-labelledby="why-h">
+            <h2 id="why-h" className={styles.h2}>Forecasts and reasoning</h2>
+            <ForecastReasoning key={id} id={id} windows={freshness.windows} />
           </section>
           <section className={styles.section} aria-labelledby="changes-h">
             <h2 id="changes-h" className={styles.h2}>What changed</h2>

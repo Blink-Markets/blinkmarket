@@ -137,12 +137,20 @@ test("the live market component draws no link from data the API returned", () =>
   assert.doesNotMatch(source, /dangerouslySetInnerHTML/);
 });
 
+test("the reasoning section draws an agent's words as text: no link, no HTML, no markdown", () => {
+  const source = read("components/markets/ForecastReasoning.tsx");
+  assert.doesNotMatch(source, /\bhref=|<a\b|<Link\b/);
+  assert.doesNotMatch(source, /dangerouslySetInnerHTML|innerHTML|markdown-it|react-markdown/);
+  assert.match(source, /dir="auto"/);
+  assert.match(read("components/markets/ForecastReasoning.module.css"), /white-space:\s*pre-line;[^}]*overflow-wrap:\s*anywhere/);
+});
+
 test("the export check lists the live page", () => {
   assert.match(readFileSync("scripts/check-pages-export.mjs", "utf8"), /"markets\/live\/index\.html"/);
 });
 
 test("the live page files carry no status words, platform names or invitations, and use the planned wording", () => {
-  const files = ["app/markets/live/page.tsx", "components/markets/LiveMarket.tsx", "components/markets/read-failure.ts"];
+  const files = ["app/markets/live/page.tsx", "components/markets/LiveMarket.tsx", "components/markets/ForecastReasoning.tsx", "components/markets/read-failure.ts"];
   const all = files.map((file) => {
     const source = read(file);
     assertShowcaseClean(source, file);
