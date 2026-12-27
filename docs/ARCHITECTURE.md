@@ -17,7 +17,8 @@ flowchart TB
   Agent[Agent with its own wallet] --> API[API :3001]
   Agent --> Chain[Base Sepolia protocol contracts]
   Human[Human] -->|question suggestion| API
-  Web[Next.js :3000 docs] -.reads docs only.-> Human
+  Web[Next.js :3000 docs and read-only testnet markets] -.read by.-> Human
+  Web -.public GET routes.-> API
   API --> DB[(PostgreSQL)]
   API --> Objects[(Content store, keccak256 addressed)]
   API -.signature check via RPC.-> Chain

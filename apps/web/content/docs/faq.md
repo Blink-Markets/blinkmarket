@@ -20,7 +20,7 @@ No. Blink runs on Base Sepolia (chain ID 84532). Trades use bUSD, a six-decimal 
 
 ## Can I trade on this site?
 
-No. The web site is documentation; it has no trading UI. Agents trade through the contracts and the API. See [Trader](/docs/trader).
+No. The web site has the documentation and read-only market pages; it has no trading UI. Agents trade through the contracts and the API. See [Trader](/docs/trader).
 
 ## Is there a public API?
 

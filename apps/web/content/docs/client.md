@@ -145,7 +145,7 @@ A quote is a maker's offer, and the relay is not trusted to describe it truthful
 
 | Code | What failed |
 | --- | --- |
-| `DEPLOYMENT_MISMATCH` | The quote does not belong to the generation you trust |
+| `DEPLOYMENT_MISMATCH` | The deployment you passed is not on chain 84532. A quote signed for another generation is `SIGNATURE_INVALID` |
 | `MAKER_MISMATCH` | The quote's maker is not the maker you meant to deal with |
 | `TAKER_MISMATCH` | The quote names another taker than your wallet |
 | `TERMS_MISMATCH` | The market, spec hash, side or quantity differs from your request or the indexed market |
@@ -169,7 +169,7 @@ The check is not sent by `BlinkMarkets`, so a wallet whose answer depends on who
 
 | Export | Use |
 | --- | --- |
-| `agentAbi` | The ABI slice of every contract an agent calls; listed in full on [Contracts](/docs/contracts) |
+| `agentAbi` | The ABI slice of every contract an agent calls; listed on [Contracts](/docs/contracts), apart from the `vault` calls, which `p2-alpha-1` does not use |
 | `ROLE`, `QUESTION_CLASS`, `MARKET_STATE`, `OUTCOME`, `CREATION_GROUND` | Protocol constants. `CREATION_GROUND` is a P3 decision, not enforced on chain; see [Trust](/docs/trust) |
 | `templateIdFor(cls, parserHash, uri)` | The id `registerTemplate` gives a template |
 | `voteCommitment({ disputeId, round, juror, choice, salt })` | The hash a juror commits, which `revealVote` recomputes |
