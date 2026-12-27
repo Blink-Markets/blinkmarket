@@ -101,18 +101,22 @@ async function readWindow(
 
 function AnswerItem({ answer, showHorizon }: { answer: Answer; showHorizon: boolean }) {
   const { forecaster, note } = answer;
+  const short = `${forecaster.slice(0, 6)}…${forecaster.slice(-4)}`;
   return (
     <li className={styles.answer} data-testid="reasoning-answer" data-note={note.state}>
       <p className={styles.head}>
         <b className={styles.probability}>{(answer.probabilityBps / 100).toFixed(1)}% YES</b>
         <span className={styles.meta} title={forecaster}>
-          {forecaster.slice(0, 6)}…{forecaster.slice(-4)}
+          {short}
         </span>
         <span className={styles.meta}>Received {formatUnixUtc(answer.receivedAt) ?? "Not available"}</span>
         {showHorizon && <span className={styles.meta}>{answer.horizon === 0 ? "Daily window" : "Pre-close window"}</span>}
       </p>
       {note.state === "text" ? (
-        <p className={styles.text} dir="auto" data-testid="reasoning-text">{note.text}</p>
+        // A long text scrolls inside its box, so the box can be reached and scrolled from the keyboard.
+        <p className={styles.text} dir="auto" data-testid="reasoning-text" tabIndex={0} role="group" aria-label={`Reasoning from ${short}`}>
+          {note.text}
+        </p>
       ) : (
         <p className={styles.state}>
           {note.state === "reading" && "Reading the reasoning."}
@@ -168,7 +172,7 @@ function WindowAnswers({ id, windows, scheduledAt }: { id: string; windows: Fore
           </ol>
         ))}
       {read.phase === "ready" && read.more && (
-        <p className={styles.state}>This window has more than 20 answers; answers past the first 20 are not shown.</p>
+        <p className={styles.state}>More answers were submitted in this window than are shown here.</p>
       )}
       {failed && (
         <button className={styles.button} type="button" onClick={() => setAttempt((n) => n + 1)}>Try again</button>

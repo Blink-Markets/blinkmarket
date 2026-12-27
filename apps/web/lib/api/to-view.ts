@@ -156,6 +156,8 @@ export function reasoningOf(body: unknown, subject: ReasoningSubject): string | 
     return null;
   if (typeof forecaster !== "string" || forecaster.toLowerCase() !== subject.forecaster.toLowerCase()) return null;
   if (horizon !== subject.horizon || scheduledAt !== subject.scheduledAt) return null;
+  // Only spaces, format and control characters: nothing a reader could see.
+  if (!/[^\p{White_Space}\p{Cf}\p{Cc}]/u.test(summary)) return "";
   const characters = Array.from(summary.trim());
   return characters.length <= FORECAST_NOTE_MAX_SUMMARY_CHARS
     ? characters.join("")

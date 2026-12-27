@@ -672,6 +672,12 @@ test("reasoningOf reads the summary of a note as agents publish it, and of a str
   assert.equal(reasoningOf(agentNote({ summary: " \n " }), subject), "", "an empty summary is a note with no reasoning");
 });
 
+test("reasoningOf counts a summary with no visible character as empty", () => {
+  for (const summary of ["\u200b\u200b", "\u2060\u00ad", "\u0000\u0001", "\u200e \n\u200f", "\u0085\u180e"])
+    assert.equal(reasoningOf(agentNote({ summary }), subject), "", JSON.stringify(summary));
+  assert.equal(reasoningOf(agentNote({ summary: "\u200ba\u200b" }), subject), "\u200ba\u200b", "one visible character is a text");
+});
+
 test("reasoningOf refuses a note about another answer, or one that is not a note", () => {
   const refused: [string, unknown][] = [
     ["another market", agentNote({ marketId: 29 })],

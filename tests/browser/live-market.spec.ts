@@ -388,7 +388,7 @@ test("a withdrawn answer is left out, and more than one page of answers is said"
   const api = await stubApi(page, withAnswers([forecastView({ n: 1 }), forecastView({ n: 2, withdrawnAt: FIRST_DEADLINE })], uuid(2)));
   await page.goto(live("7"));
   await expect(answers(page)).toHaveCount(1);
-  await expect(reasoning(page)).toContainText("This window has more than 20 answers; answers past the first 20 are not shown.");
+  await expect(reasoning(page)).toContainText("More answers were submitted in this window than are shown here.");
   expect(contentRequests(api.requests)).toEqual([`/v1/content/${noteHash(1)}`]);
 });
 
@@ -415,11 +415,16 @@ test("a market with no answer in a closed window asks for no answers", async ({ 
   }
 });
 
+// The next market's section mounts after the loading state, so this holds without the component's stale
+// guards too. It fails if the two markets' sections share what was read.
 test("a note that arrives after the id changed is not shown on the next market", async ({ page }) => {
   let release: () => void = () => undefined;
   const held = new Promise<void>((resolve) => (release = resolve));
   const other = marketBody({ spec: { ok: false, error: "INVALID_JSON" } });
   other.market.marketId = "8";
+  // Market 8 answered in a window of its own with the same deadline as market 7's latest, as daily windows do.
+  const window8 = uuid(300);
+  const at = FIRST_DEADLINE + 3 * DAY;
   await stubApi(page, {
     ...liveRoutes(),
     [`/v1/content/${noteHash(1)}`]: async () => {
@@ -427,17 +432,63 @@ test("a note that arrives after the id changed is not shown on the next market",
       return { body: agentNote({ summary: SUMMARIES[0] }) };
     },
     "/v1/markets/8": { body: other },
-    "/v1/markets/8/freshness": { body: { ...freshnessBody([]), marketId: "8" } },
+    "/v1/markets/8/freshness": { body: { ...freshnessBody([freshnessWindow({ scheduledAt: at, consensusBps: 4000, answers: 2 })]), marketId: "8" } },
+    "/v1/markets/8/forecast-windows": { body: { items: [forecastWindowView(3, { id: window8 })], nextCursor: null } },
+    "/v1/markets/8/forecasts": forecastsByWindow({
+      [window8]: forecastsBody([
+        forecastView({ n: 11, windowId: window8, probabilityBps: 4200 }),
+        forecastView({ n: 12, windowId: window8, probabilityBps: 3800, forecaster: FORECASTERS[1] }),
+      ]),
+    }),
+    [`/v1/content/${noteHash(11)}`]: { body: agentNote({ summary: "Market eight, first.", marketId: 8 }) },
+    [`/v1/content/${noteHash(12)}`]: { body: agentNote({ summary: "Market eight, second.", marketId: 8, forecaster: FORECASTERS[1] }) },
   });
   await page.goto(live("7"));
   await expect(reasoning(page).getByTestId("reasoning-text")).toHaveCount(2);
   await page.evaluate(() => window.history.pushState(null, "", `${window.location.pathname}?id=8`));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Market 8");
+  const eight = ["Market eight, first.", "Market eight, second."];
+  await expect(reasoning(page).getByTestId("reasoning-text")).toHaveText(eight);
+  // Market 7's held note answers now; wait for that response, then for the page to have drawn after it.
+  const late = page.waitForResponse((r) => r.url().endsWith(`/v1/content/${noteHash(1)}`));
   release();
-  await page.waitForTimeout(300);
-  await expect(reasoning(page)).toContainText("No closed forecast window has an answer yet.");
-  await expect(answers(page)).toHaveCount(0);
+  await (await late).finished();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(reasoning(page).getByTestId("reasoning-text")).toHaveText(eight);
+  await expect(answers(page)).toHaveCount(2);
+  await expect(answers(page).nth(0)).toContainText("42.0% YES");
+  await expect(answers(page).nth(1)).toContainText("38.0% YES");
+  await expect(page.locator("main")).not.toContainText(SUMMARIES[0]);
 });
+
+// Item 1: an agent's text cannot make its answer as tall as it likes.
+for (const size of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
+  test(`at ${size.width} px a reasoning of line breaks scrolls inside its box, and normal ones are not cut`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await stubApi(page, liveRoutes());
+    await page.goto(live("7"));
+    const texts = reasoning(page).getByTestId("reasoning-text");
+    await expect(texts).toHaveText([...SUMMARIES.slice(0, 3)]);
+    const cut = await texts.evaluateAll((els) => els.map((el) => el.scrollHeight - el.clientHeight));
+    expect(cut).toEqual([0, 0, 0]);
+
+    const summary = `a${"\n".repeat(1998)}b`;
+    await page.unrouteAll();
+    await stubApi(page, { ...withAnswers([forecastView({ n: 1 })]), [`/v1/content/${noteHash(1)}`]: { body: agentNote({ summary }) } });
+    await page.reload();
+    await expect(texts).toHaveCount(1);
+    expect((await answers(page).first().boundingBox())!.height).toBeLessThan(800);
+    const box = reasoning(page).getByRole("group", { name: "Reasoning from 0xa729…ab24" });
+    expect(await box.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(10_000);
+    // The keyboard reaches the box, shows where it is and scrolls it.
+    await expect(box).toHaveAttribute("tabindex", "0");
+    await box.focus();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveCSS("outline-style", "solid");
+    await page.keyboard.press("End");
+    await expect.poll(() => box.evaluate((el) => el.scrollTop)).toBeGreaterThan(10_000);
+  });
+}
 
 test.describe("without scripting", () => {
   test.use({ javaScriptEnabled: false });
