@@ -4,8 +4,8 @@
 // the best one leaves the model an edge of at least MIN_EDGE_BPS, approve exactly what it can cost
 // and fill it on chain. A market whose spec cannot be read, or that the model has no view on, is
 // never traded: there is no valuation to hold a price against. A market whose pass ends without a fill
-// for a reason that will probably repeat is left alone for a growing number of ticks, so that the other
-// markets get theirs. The wallet, registration and API key are the runtime's (`onboard`); the TAKER
+// for a reason that will probably repeat is left alone for a growing number of ticks, and waits behind
+// the markets that failed less, so that the others get theirs. The wallet, registration and API key are the runtime's (`onboard`); the TAKER
 // role is joined here, before the first trade.
 //
 // The platform only relays RFQs and quotes. It never quotes, signs or fills: this agent verifies a
@@ -45,9 +45,9 @@ const MAX_RFQ_ATTEMPTS = 3;
  */
 const MAX_REFUSED_MAKERS = 20;
 /**
- * A market is skipped for 1 tick after a pass that backs it off (`NO_USABLE_QUOTE`,
- * `no_edge_after_refusal`, a taker-side refusal), for twice as many after each further one in a row,
- * and for at most this many.
+ * A market is skipped for 1 tick after its first failed pass (`NO_USABLE_QUOTE`,
+ * `no_edge_after_refusal`, a taker-side refusal, the relay's RFQ limit once a maker has refused), for
+ * twice as many after each further one, and for at most this many.
  */
 const MAX_BACKOFF_TICKS = 64;
 /**
@@ -107,8 +107,10 @@ type Settings = {
 /** `revert`: the revert data of a refused estimate, when the node gave any. */
 type FillResult = { landed: true; txHash: string } | { landed: false; reason: string; revert?: string | undefined };
 /**
- * The back-off of each market, by id: how many passes in a row backed it off, and the first tick it
- * is looked at again. In this process's memory only, never saved: a restart starts fresh.
+ * The back-off of each market, by id: how many of its passes failed, and the first tick it is looked
+ * at again. The count is never lowered: a fill, a full market and a `no_edge` leave the market for
+ * good, and every other ending, an error included, says nothing for the market. In this process's
+ * memory only, never saved: a restart starts fresh.
  */
 type Backoffs = { tick: number; markets: Map<string, { failures: number; dueTick: number }> };
 
@@ -400,8 +402,8 @@ export async function redeemFinal(ctx: AgentContext, filled = actedOn(ctx, FILLE
 }
 
 /**
- * RFQ, verify, approve, fill, on the first OPEN market not traded yet and not backed off, with at
- * most three RFQs. A maker whose fill the chain refuses, or whose quote is refused right after the
+ * RFQ, verify, approve, fill, on one OPEN market not traded yet and not backed off, with at most
+ * three RFQs. A maker whose fill the chain refuses, or whose quote is refused right after the
  * approval, is not taken again in this pass: its code can accept one check and refuse the next.
  */
 async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs) {
@@ -415,12 +417,15 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs) {
   const full = actedOn(ctx, FULL);
   const page = await client.listMarkets({ state: "OPEN", limit: 100 });
   // The first open market that is not done with, whose spec can be read and that the model has a
-  // view on. Without a view there is no price to hold a quote against, so it is not traded. A
+  // view on, taking the ones with the fewest failed passes first (listing order among equals): a
+  // market that never failed is not kept waiting by ones that did. Without a view there is no price to hold a quote against, so it is not traded. A
   // market whose cap leaves less room than the quantity is skipped too: the fill would revert
   // `CapExceeded`, and pairs are never burned before FINAL, so the room never comes back. The
   // listing's `mintedPairs` can lag the chain, so a market it shows with room is confirmed on chain.
   let chosen: { marketId: string; probabilityBps: number } | undefined;
-  for (const { market: m, spec } of page.items) {
+  const failuresOf = (marketId: string) => backoffs.markets.get(marketId)?.failures ?? 0;
+  const items = [...page.items].sort((a, b) => failuresOf(a.market.marketId) - failuresOf(b.market.marketId));
+  for (const { market: m, spec } of items) {
     if (
       m.closeAt <= now ||
       filled.includes(m.marketId) ||
@@ -445,9 +450,7 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs) {
     break;
   }
   if (!chosen) return;
-  // Taken out before the pass starts: only an ending that calls `backOff` keeps the count going.
-  const failures = backoffs.markets.get(chosen.marketId)?.failures ?? 0;
-  backoffs.markets.delete(chosen.marketId);
+  const failures = failuresOf(chosen.marketId);
   await ensureTakerRole(ctx);
   await ensureFunds(ctx, s.quantity);
   const { market } = await client.getMarket({ marketId: chosen.marketId });
@@ -460,11 +463,13 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs) {
   // In lower case. Not saved: the next pass asks these makers again, as a wallet can be fixed.
   const setAside = new Set<string>();
   /** Leaves the market alone for a while; never for good. */
-  const backOff = (reason: string) => {
-    const skipTicks = Math.min(2 ** failures, MAX_BACKOFF_TICKS);
-    backoffs.markets.set(marketId, { failures: failures + 1, dueTick: backoffs.tick + skipTicks + 1 });
-    ctx.log("market_backoff", { marketId, reason, failures: failures + 1, skipTicks });
+  const leaveAlone = (reason: string, count: number, skipTicks: number) => {
+    backoffs.markets.set(marketId, { failures: count, dueTick: backoffs.tick + skipTicks + 1 });
+    ctx.log("market_backoff", { marketId, reason, failures: count, skipTicks });
   };
+  /** The pass failed: each further one leaves the market alone twice as long. */
+  const backOff = (reason: string) =>
+    leaveAlone(reason, failures + 1, Math.min(2 ** failures, MAX_BACKOFF_TICKS));
   const giveUp = () => {
     backOff("NO_USABLE_QUOTE");
     throw new Error("NO_USABLE_QUOTE");
@@ -483,6 +488,12 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs) {
     } catch (error) {
       // The TAKER role may not be indexed yet: the next tick tries again.
       if (isRefusal(error, "ROLE_REQUIRED")) return;
+      // The limit on open RFQs is the taker's, not this market's. A pass in which a maker refused has
+      // still failed; otherwise the next tick goes to another market and nothing is counted.
+      if (isRefusal(error, "RFQ_LIMIT_REACHED")) {
+        if (setAside.size > 0) backOff("RFQ_LIMIT_REACHED");
+        else leaveAlone("RFQ_LIMIT_REACHED", failures, 1);
+      }
       throw error;
     }
     ctx.log("rfq_posted", { rfqId: rfq.rfqId });

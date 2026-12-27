@@ -11,7 +11,7 @@ import {
   collateralOf,
   minTakerFeeOf,
 } from "../packages/client/src/index.ts";
-import { quoteTypes } from "../packages/schemas/src/index.ts";
+import { MAX_OPEN_RFQS, RFQ_TTL_SECONDS, quoteTypes } from "../packages/schemas/src/index.ts";
 import { testAccounts } from "./helpers/protocol-fixture.ts";
 import { protocolManifest } from "./helpers/protocol-index.ts";
 import type { AgentContext } from "../examples/agents/src/lib/env.ts";
@@ -398,6 +398,8 @@ type Write = (request: Request) => Promise<Hex>;
 function bobWithMakers(listing: (rfq: number) => Quoting[], reverted = false) {
   const { chain, rfqs, bob } = twoTraders();
   const refusing = new Set<string>();
+  /** A trader that does not stop asking fails the test instead of hanging it. */
+  const guard = { rfqs: 10 };
   /** The makers of the fills asked for, in order. */
   const tried: string[] = [];
   const markets = bob.ctx.deployment.generation.markets as Hex;
@@ -407,8 +409,7 @@ function bobWithMakers(listing: (rfq: number) => Quoting[], reverted = false) {
   };
   const post = client.createRfq;
   client.createRfq = async (request) => {
-    // A trader that does not stop asking fails the test instead of hanging it.
-    if (rfqs.length >= 10) throw new Error("TOO_MANY_RFQS");
+    if (rfqs.length >= guard.rfqs) throw new Error("TOO_MANY_RFQS");
     return post(request);
   };
   const list = client.listQuotes;
@@ -484,7 +485,7 @@ function bobWithMakers(listing: (rfq: number) => Quoting[], reverted = false) {
   const trade = createTrader({ pollMs: 1, waitMs: { quotes: 200, settle: 200 } });
   const events = (name: string) => bob.lines.filter((l) => l.event === name);
   return {
-    chain, rfqs, bob, tried, refusing, approved, time, events,
+    chain, rfqs, bob, tried, refusing, guard, approved, time, events,
     publicClient, walletClient, tick: () => trade(bob.ctx),
   };
 }
@@ -1194,27 +1195,226 @@ test("a restart forgets the back-off, which is not in the saved state", async ()
   assert.equal(run.chain.minted, 10n);
 });
 
-for (const ending of ["a node failure", "a role the index has not seen yet"] as const)
-  test(`a pass that ends for another reason (${ending}) starts the back-off over`, async () => {
+const limitReached = () => new BlinkApiError(409, { code: "RFQ_LIMIT_REACHED" } as never, undefined);
+/** What `createRfq` can answer that says nothing about the market. */
+const PASSING_FAILURES = {
+  "a node failure": () => new Error("NODE_DOWN"),
+  "a role the index has not seen yet": () => new BlinkApiError(403, { code: "ROLE_REQUIRED" } as never, undefined),
+  "a rate limit": () => new BlinkApiError(429, { code: "RATE_LIMITED" } as never, 30),
+};
+/** The next `createRfq` fails with `error`; the ones after it are answered again. */
+function nextRfqFails(run: ReturnType<typeof bobWithMakers>, error: Error) {
+  const client = run.bob.ctx.client as unknown as { createRfq: (request: unknown) => Promise<unknown> };
+  const post = client.createRfq;
+  client.createRfq = async () => {
+    client.createRfq = post;
+    throw error;
+  };
+}
+
+for (const [what, failure] of Object.entries(PASSING_FAILURES))
+  test(`a pass that ends on ${what} keeps the market's back-off count`, async () => {
     const run = bobWithMakers(() => [atBad]);
     run.refusing.add(addressOf(bad));
     // Fails on ticks 1 and 3: the next look is on tick 6.
     assert.deepEqual(await ticksWithRfqs(run, 5), [1, 3]);
-    const client = run.bob.ctx.client as unknown as { createRfq: (request: unknown) => Promise<unknown> };
-    const post = client.createRfq;
-    client.createRfq = async () => {
-      throw ending === "a node failure"
-        ? new Error("NODE_DOWN")
-        : new BlinkApiError(403, { code: "ROLE_REQUIRED" } as never, undefined);
-    };
+    nextRfqFails(run, failure());
     await tickError(run);
-    client.createRfq = post;
-    assert.equal(await tickError(run), "NO_USABLE_QUOTE", "a failure or a refusal of the API backs nothing off");
+    assert.equal(await tickError(run), "NO_USABLE_QUOTE", "it backs nothing off: the same market is next");
     assert.deepEqual(
       run.events("market_backoff").map((l) => l.skipTicks),
-      [1, 2, 1],
+      [1, 2, 4],
     );
   });
+
+test("an RFQ limit before any refusal leaves the next tick to another market and counts nothing", async () => {
+  const run = onMarkets(["1", "2"], () => [atGood], () => false);
+  nextRfqFails(run, limitReached());
+  assert.equal((await tickError(run)) !== undefined, true);
+  await run.tick();
+  assert.deepEqual(run.filledMarkets(), ["2"]);
+  assert.equal(run.events("maker_set_aside").length, 0);
+  assert.deepEqual(
+    run.events("market_backoff").map((l) => [l.marketId, l.reason, l.failures, l.skipTicks]),
+    [["1", "RFQ_LIMIT_REACHED", 0, 1]],
+  );
+  await run.tick();
+  assert.deepEqual(run.filledMarkets(), ["2", "1"]);
+});
+
+test("an RFQ limit on a market that failed before skips one tick and does not raise its count", async () => {
+  const run = bobWithMakers(() => [atBad]);
+  run.refusing.add(addressOf(bad));
+  assert.deepEqual(await ticksWithRfqs(run, 2), [1]);
+  nextRfqFails(run, limitReached());
+  // Tick 3 meets the limit, tick 4 is skipped, tick 5 fails as the second failed pass.
+  assert.deepEqual(await ticksWithRfqs(run, 3), [3]);
+  assert.deepEqual(
+    run.events("market_backoff").map((l) => [l.reason, l.failures, l.skipTicks]),
+    [
+      ["NO_USABLE_QUOTE", 1, 1],
+      ["RFQ_LIMIT_REACHED", 1, 1],
+      ["NO_USABLE_QUOTE", 2, 2],
+    ],
+  );
+});
+
+test("an RFQ limit after a maker refused in the pass counts as a failed pass", async () => {
+  const run = bobWithMakers(() => [atBad]);
+  run.refusing.add(addressOf(bad));
+  const client = run.bob.ctx.client as unknown as { createRfq: (request: unknown) => Promise<unknown> };
+  const post = client.createRfq;
+  let asked = 0;
+  // Every second RFQ is over the limit: the one that follows the refusal in its pass.
+  client.createRfq = async (request) => {
+    if (++asked % 2 === 0) throw limitReached();
+    return post(request);
+  };
+  assert.deepEqual(await ticksWithRfqs(run, 11), [1, 3, 6, 11]);
+  assert.deepEqual(
+    run.events("market_backoff").map((l) => [l.reason, l.skipTicks]),
+    [1, 2, 4, 8].map((skip) => ["RFQ_LIMIT_REACHED", skip]),
+  );
+});
+
+/**
+ * The relay's limit on a taker's RFQs, as `createRfqService` applies it: `MAX_OPEN_RFQS` open ones,
+ * each open for `RFQ_TTL_SECONDS`. Each tick takes `tickSeconds` of the relay's time, the loop's pause.
+ */
+function withRelayLimit(run: ReturnType<typeof bobWithMakers>, tickSeconds = 2) {
+  let now = 0;
+  const open: number[] = [];
+  const client = run.bob.ctx.client as unknown as { createRfq: (request: unknown) => Promise<unknown> };
+  const post = client.createRfq;
+  const refused = { count: 0 };
+  client.createRfq = async (request) => {
+    while (open.length > 0 && open[0]! <= now) open.shift();
+    if (open.length >= MAX_OPEN_RFQS) {
+      refused.count++;
+      throw limitReached();
+    }
+    open.push(now + RFQ_TTL_SECONDS);
+    return post(request);
+  };
+  /** Ticks until a fill in `marketId` or `ticks` are used up; the tick it was filled on. */
+  const fillsBy = async (filled: () => string[], marketId: string, ticks: number) => {
+    for (let tick = 1; tick <= ticks; tick++) {
+      await tickError(run);
+      run.approved.length = 0;
+      now += tickSeconds;
+      if (filled().includes(marketId)) return tick;
+    }
+    return undefined;
+  };
+  return { fillsBy, refused };
+}
+const skipsOf = (run: ReturnType<typeof bobWithMakers>, marketId: string) =>
+  run.events("market_backoff").filter((l) => l.marketId === marketId).map((l) => l.skipTicks as number);
+
+test("under the relay's RFQ limit, a good market behind two that three wallets refuse in turn is filled", async () => {
+  const wallets = [makerNo(100), makerNo(101), makerNo(102)];
+  let rfq = 0;
+  // Each RFQ of a refusing market gets the next wallet's quote, so a pass posts three at once.
+  const run = onMarkets(
+    ["1", "2", "3"],
+    (id) => (id === "3" ? [atGood] : [{ account: wallets[rfq++ % 3]!, priceBps: "3000" }]),
+    (id) => id !== "3",
+  );
+  run.guard.rfqs = 200;
+  const relay = withRelayLimit(run);
+  const tick = await relay.fillsBy(run.filledMarkets, "3", 20);
+  assert.ok(relay.refused.count > 0, "the limit was never reached");
+  assert.ok(tick !== undefined, "market 3 was not filled within 20 ticks");
+  // Ticks on: the hostile markets keep their counts through the limit.
+  await relay.fillsBy(run.filledMarkets, "none", 60);
+  assert.ok(Math.max(...skipsOf(run, "1")) > 1, "market 1's back-off did not grow");
+  assert.ok(Math.max(...skipsOf(run, "2")) > 1, "market 2's back-off did not grow");
+});
+
+test("under the relay's RFQ limit, a good market behind six with no edge after a refusal is filled", async () => {
+  const ids = ["1", "2", "3", "4", "5", "6", "7"];
+  const run = onMarkets(
+    ids,
+    (id) => (id === "7" ? [atGood] : [atBad, dear]),
+    (id, maker) => maker === addressOf(bad),
+  );
+  run.guard.rfqs = 200;
+  const relay = withRelayLimit(run);
+  const tick = await relay.fillsBy(run.filledMarkets, "7", 20);
+  assert.ok(relay.refused.count > 0, "the limit was never reached");
+  assert.ok(tick !== undefined, "market 7 was not filled within 20 ticks");
+  await relay.fillsBy(run.filledMarkets, "none", 60);
+  assert.ok(Math.max(...skipsOf(run, "1")) > 1, "market 1's back-off did not grow");
+});
+
+test("a market that never failed is asked before one that failed and is due again", async () => {
+  const run = onMarkets(["1", "2", "3"], (id) => (id === "3" ? [atGood] : [atBad, dear]), (id, maker) => maker === addressOf(bad));
+  for (let i = 0; i < 4; i++) await run.tick();
+  // Market 1 is due again on tick 3, but markets that never failed go first.
+  assert.deepEqual(run.markets(), ["1", "2", "3", "1"]);
+});
+
+test("a good market behind ten that always fail is filled on the eleventh tick", async () => {
+  const ids = Array.from({ length: 11 }, (_, i) => String(i + 1));
+  const run = onMarkets(ids, (id) => (id === "11" ? [atGood] : [atBad, dear]), (id, maker) => maker === addressOf(bad));
+  run.guard.rfqs = 100;
+  const relay = withRelayLimit(run, RFQ_TTL_SECONDS);
+  assert.equal(await relay.fillsBy(run.filledMarkets, "11", 60), 11);
+});
+
+test("a node failure at the RFQ that follows a refusal backs nothing off", async () => {
+  const run = bobWithMakers(() => [atBad]);
+  run.refusing.add(addressOf(bad));
+  const client = run.bob.ctx.client as unknown as { createRfq: (request: unknown) => Promise<unknown> };
+  const post = client.createRfq;
+  client.createRfq = async (request) => {
+    if (run.approved.length > 0) throw new Error("NODE_DOWN");
+    return post(request);
+  };
+  assert.equal(await tickError(run), "NODE_DOWN");
+  assert.equal(run.events("maker_set_aside").length, 1);
+  assert.deepEqual(backOffs(run), []);
+});
+
+for (const [read, signature] of [
+  ["the role read", "MissingRole()"],
+  ["the room read", "InvalidSignature()"],
+] as const)
+  test(`a node failure in ${read} after a refused estimate fails the tick: nobody set aside, nothing backed off`, async () => {
+    const run = bobWithMakers(() => [atBad, atGood]);
+    estimateReverts(run, signature, addressOf(bad));
+    const down = new Error("NODE_DOWN");
+    const chainClient = run.bob.ctx.publicClient as unknown as { readContract: (r: Request) => Promise<unknown> };
+    const reading = chainClient.readContract;
+    const failing = read === "the role read" ? "hasRole" : "getMarket";
+    chainClient.readContract = async (request) => {
+      if (request.functionName === failing && run.approved.length > 0) throw down;
+      return reading(request);
+    };
+    await assert.rejects(run.tick(), down);
+    assert.equal(run.events("fill_missed").length, 1);
+    assert.deepEqual(run.bob.ctx.state.data.fills, {}, "the fill record is closed first");
+    assert.equal(run.events("maker_set_aside").length, 0);
+    assert.equal(run.events("fill_blocked").length, 0);
+    assert.deepEqual(backOffs(run), []);
+  });
+
+test("a market that became FINAL is redeemed while another is backed off", async () => {
+  const run = bobWithMakers(() => [atBad]);
+  run.refusing.add(addressOf(bad));
+  await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
+  run.bob.ctx.state.data.acted["trader.filled"] = ["9"];
+  const client = run.bob.ctx.client as unknown as { getMarket: (r: { marketId: string }) => Promise<unknown> };
+  client.getMarket = async ({ marketId }) => ({ market: { marketId, state: "FINAL" } });
+  const chainClient = run.bob.ctx.publicClient as unknown as { readContract: (r: Request) => Promise<unknown> };
+  const read = chainClient.readContract;
+  // An empty position: the redemption is recorded without a send.
+  chainClient.readContract = async (request) =>
+    request.functionName === "getPosition" ? [0n, 0n] : read(request);
+  await run.tick();
+  assert.equal(run.rfqs.length, 3, "the backed-off market was not asked");
+  assert.deepEqual(run.bob.ctx.state.data.acted["trader.redeemed"], ["9"]);
+});
 
 test("a node failure backs no market off: the same one is tried on the next tick", async () => {
   const run = onMarkets(["1", "2"], () => [atGood], () => false);
