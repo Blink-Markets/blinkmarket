@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
-import type { LiveRowRead, LiveRowView } from "../../content/market-view";
+import { analysisWords, type LiveRowRead, type LiveRowView } from "../../content/market-view";
 import { failureMessage, type Failure } from "./read-failure.ts";
 import styles from "./LiveMarkets.module.css";
 
@@ -209,9 +209,7 @@ function Row({ row }: { row: LiveRowView }) {
           <>
             <span className={styles.level} data-level={read.level}>{levelNames[read.level]}</span>
             <span className={styles.sub}>{count(read.windowsBehind, "window", "windows")} behind</span>
-            <span className={styles.sub}>
-              {read.analysed} of {count(read.answers, "answer", "answers")} analysed (reported)
-            </span>
+            <span className={styles.sub}>{analysisWords(read)}</span>
           </>
         )}
       </span>

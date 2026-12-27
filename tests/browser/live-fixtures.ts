@@ -250,7 +250,7 @@ export function marketsPageBody(items: ReturnType<typeof listItem>[], next: stri
 /** One entry of the batch route: the level of a market and the consensus of its latest answered window. */
 export function batchItem(
   id: string,
-  o: { level?: "CURRENT" | "AGING" | "STALE" | "NONE"; consensusBps?: number | null; answers?: number; analysed?: number; windowsBehind?: number } = {},
+  o: { level?: "CURRENT" | "AGING" | "STALE" | "NONE"; consensusBps?: number | null; answers?: number; analysed?: number; noNote?: number; unfetched?: number; windowsBehind?: number } = {},
 ) {
   const { marketId: _id, windows: _windows, ...freshness } = freshnessBody();
   const answers = o.answers ?? 3;
@@ -260,7 +260,7 @@ export function batchItem(
       ...freshness,
       level: o.level ?? "CURRENT",
       windowsBehind: o.windowsBehind ?? 0,
-      latestWindow: { answers, analysed: o.analysed ?? 2, carried: 0, noNote: 0, unfetched: 0 },
+      latestWindow: { answers, analysed: o.analysed ?? 2, carried: 0, noNote: o.noNote ?? 0, unfetched: o.unfetched ?? 0 },
     },
     consensusBps: o.consensusBps === undefined ? 6150 : o.consensusBps,
   };

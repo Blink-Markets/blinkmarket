@@ -49,6 +49,8 @@ export type LiveRowRead = {
   /** The latest window's answers, and how many of them reported a new analysis (note-derived). */
   answers: number;
   analysed: number;
+  /** Answers without a readable note or whose note was not fetched: nothing says whether they analysed. */
+  unknown: number;
 };
 
 /** One row of the testnet markets list, read from the public API. */
@@ -74,6 +76,17 @@ export type LiveRowView = {
 export function windowStatus(w: Pick<WindowView, "analysed" | "carried" | "forecasters">): "analysed" | "carried" | "unknown" {
   if (w.analysed > 0) return "analysed";
   return w.carried > 0 && w.carried === w.forecasters ? "carried" : "unknown";
+}
+
+/**
+ * What a row of the markets list says about the analysis of its latest window's answers. An answer of
+ * unknown status is never counted as not analysed: the words name it, or give no count at all.
+ */
+export function analysisWords({ answers, analysed, unknown }: Pick<LiveRowRead, "answers" | "analysed" | "unknown">): string {
+  const all = `${answers} ${answers === 1 ? "answer" : "answers"}`;
+  if (unknown === 0) return `${analysed} of ${all} analysed (reported)`;
+  if (unknown >= answers) return `${all}, analysis status unknown`;
+  return `${analysed} of ${all} analysed, ${unknown} unknown (reported)`;
 }
 
 /** The consensus of a window in percent, or null when it has none. */

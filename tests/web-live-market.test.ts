@@ -246,7 +246,7 @@ test("batch items are matched to rows by id; an item with an error, or none at a
     batchEntry("1", null, "NONE"),
   ]);
   const byId = Object.fromEntries(merged.map((r: Loose) => [r.id, r]));
-  assert.deepEqual(byId["3"].read, { consensus: 61.5, level: "CURRENT", windowsBehind: 1, answers: 3, analysed: 2 });
+  assert.deepEqual(byId["3"].read, { consensus: 61.5, level: "CURRENT", windowsBehind: 1, answers: 3, analysed: 2, unknown: 0 });
   assert.equal(byId["2"].read, null);
   assert.equal(byId["4"].read, null);
   assert.equal(byId["1"].read.consensus, null);
@@ -254,6 +254,36 @@ test("batch items are matched to rows by id; an item with an error, or none at a
   assert.equal(merged.length, 4);
   // A failed batch call leaves every row as it was.
   assert.deepEqual(view.withFreshness(rows, null), rows);
+});
+
+test("a row counts the answers without a note and the answers whose note was not read as unknown", async () => {
+  const view = await load(TO_VIEW);
+  const rows = view.toLiveRows([marketItem("1"), marketItem("2"), marketItem("3")]);
+  const entry = (id: string, latestWindow: Loose): Loose => ({ marketId: id, freshness: { level: "CURRENT", windowsBehind: 0, latestWindow }, consensusBps: 5000 });
+  const merged = view.withFreshness(rows, [
+    entry("1", { answers: 3, analysed: 0, carried: 0, noNote: 3, unfetched: 0 }),
+    entry("2", { answers: 3, analysed: 1, carried: 0, noNote: 1, unfetched: 1 }),
+    // More answers than the route reads notes of: the rest are unfetched.
+    entry("3", { answers: 8, analysed: 4, carried: 1, noNote: 0, unfetched: 3 }),
+  ]);
+  const byId = Object.fromEntries(merged.map((r: Loose) => [r.id, [r.read.answers, r.read.analysed, r.read.unknown]]));
+  assert.deepEqual(byId, { 1: [3, 0, 3], 2: [3, 1, 2], 3: [8, 4, 3] });
+});
+
+test("a row's words do not count an answer of unknown status as not analysed", async () => {
+  const { analysisWords } = await load(VIEW_PATH);
+  // Nothing unknown: the words as before.
+  assert.equal(analysisWords({ answers: 3, analysed: 2, unknown: 0 }), "2 of 3 answers analysed (reported)");
+  assert.equal(analysisWords({ answers: 3, analysed: 0, unknown: 0 }), "0 of 3 answers analysed (reported)");
+  assert.equal(analysisWords({ answers: 1, analysed: 1, unknown: 0 }), "1 of 1 answer analysed (reported)");
+  assert.equal(analysisWords({ answers: 0, analysed: 0, unknown: 0 }), "0 of 0 answers analysed (reported)");
+  // Every answer unknown.
+  assert.equal(analysisWords({ answers: 3, analysed: 0, unknown: 3 }), "3 answers, analysis status unknown");
+  assert.equal(analysisWords({ answers: 1, analysed: 0, unknown: 1 }), "1 answer, analysis status unknown");
+  // Some unknown, also when they are the answers past the notes the route reads.
+  assert.equal(analysisWords({ answers: 3, analysed: 1, unknown: 2 }), "1 of 3 answers analysed, 2 unknown (reported)");
+  assert.equal(analysisWords({ answers: 3, analysed: 0, unknown: 2 }), "0 of 3 answers analysed, 2 unknown (reported)");
+  assert.equal(analysisWords({ answers: 8, analysed: 4, unknown: 3 }), "4 of 8 answers analysed, 3 unknown (reported)");
 });
 
 test("the markets page reads the API only through a dynamic import, inside the live section", () => {
