@@ -3,8 +3,10 @@
 // view on: post an RFQ for the side its model favours, verify the quotes makers send back, and, if
 // the best one leaves the model an edge of at least MIN_EDGE_BPS, approve exactly what it can cost
 // and fill it on chain. A market whose spec cannot be read, or that the model has no view on, is
-// never traded: there is no valuation to hold a price against. The wallet, registration and API key
-// are the runtime's (`onboard`); the TAKER role is joined here, before the first trade.
+// never traded: there is no valuation to hold a price against. A market whose pass ends without a fill
+// for a reason that will probably repeat is left alone for a growing number of ticks, so that the other
+// markets get theirs. The wallet, registration and API key are the runtime's (`onboard`); the TAKER
+// role is joined here, before the first trade.
 //
 // The platform only relays RFQs and quotes. It never quotes, signs or fills: this agent verifies a
 // quote itself and sends the fill itself. An agent outside this repository imports the same names
@@ -12,6 +14,7 @@
 import {
   BaseError,
   decodeEventLog,
+  toFunctionSelector,
   type Hex,
 } from "viem";
 import {
@@ -41,6 +44,42 @@ const MAX_RFQ_ATTEMPTS = 3;
  * that way.
  */
 const MAX_REFUSED_MAKERS = 20;
+/**
+ * A market is skipped for 1 tick after a pass that backs it off (`NO_USABLE_QUOTE`,
+ * `no_edge_after_refusal`, a taker-side refusal), for twice as many after each further one in a row,
+ * and for at most this many.
+ */
+const MAX_BACKOFF_TICKS = 64;
+/**
+ * The errors of a refused fill estimate whose cause every quote on the market shares, by selector
+ * (`agentAbi` does not declare them). The pass stops on one; every other revert sets its maker aside.
+ *
+ * | `fillQuote` reverts | Cause | The trader |
+ * | --- | --- | --- |
+ * | CapExceeded (with room left on chain: the taker's share cap) | taker | stops |
+ * | CapExceeded (no room left) | market | remembers the market as full |
+ * | MarketNotFound, MarketNotOpen, MarketClosed | market | stops |
+ * | InvalidQuantity (the quantity is the RFQ's) | taker | stops |
+ * | ERC20InsufficientAllowance, ERC20InsufficientBalance (only the taker pays in) | taker | stops |
+ * | MissingRole, the taker no longer holding TAKER | taker | stops |
+ * | MissingRole, the taker holding TAKER | maker | sets the maker aside |
+ * | InvalidTaker, InvalidSpec, InvalidSide, InvalidPrice, InvalidQuoteTime | quote | sets the maker aside |
+ * | EpochMismatch, QuoteAlreadyConsumed, QuoteAlreadyCancelled, InvalidSignature | maker | sets the maker aside |
+ * | InsufficientMakerBalance | maker | sets the maker aside |
+ * | anything else, or no revert data | unknown | sets the maker aside |
+ */
+const TAKER_SIDE_ERRORS = new Map<string, string>(
+  [
+    "CapExceeded()",
+    "MarketNotFound()",
+    "MarketNotOpen()",
+    "MarketClosed()",
+    "InvalidQuantity()",
+    "ERC20InsufficientAllowance(address,uint256,uint256)",
+    "ERC20InsufficientBalance(address,uint256,uint256)",
+  ].map((signature) => [toFunctionSelector(signature), signature.slice(0, signature.indexOf("("))]),
+);
+const MISSING_ROLE = toFunctionSelector("MissingRole()");
 /** Market ids this trader has filled, redeemed, and passed on for lack of an edge (`state.acted`). */
 const FILLED = "trader.filled";
 const REDEEMED = "trader.redeemed";
@@ -65,7 +104,13 @@ type Settings = {
   /** `grace`: how long to keep collecting after the first quote, so that a second maker can undercut it. */
   waits: { quotes: number; receipt: number; settle: number; grace: number };
 };
-type FillResult = { landed: true; txHash: string } | { landed: false; reason: string };
+/** `revert`: the revert data of a refused estimate, when the node gave any. */
+type FillResult = { landed: true; txHash: string } | { landed: false; reason: string; revert?: string | undefined };
+/**
+ * The back-off of each market, by id: how many passes in a row backed it off, and the first tick it
+ * is looked at again. In this process's memory only, never saved: a restart starts fresh.
+ */
+type Backoffs = { tick: number; markets: Map<string, { failures: number; dueTick: number }> };
 
 /** `until` ran out of time; the only failure of a poll that means "nothing yet". */
 class PollTimeout extends Error {
@@ -129,17 +174,27 @@ const consumedNow = (ctx: AgentContext, digest: Hex) =>
     args: [digest],
   });
 
-/** Joins TAKER once; the stake is approved exactly. */
-async function ensureTakerRole(ctx: AgentContext) {
-  const { generation, params } = ctx.deployment;
-  const registry = generation.registry as Hex;
-  const held = await ctx.publicClient.readContract({
-    address: registry,
+const holdsTakerRole = (ctx: AgentContext) =>
+  ctx.publicClient.readContract({
+    address: ctx.deployment.generation.registry as Hex,
     abi: agentAbi.registry,
     functionName: "hasRole",
     args: [ctx.account.address, ROLE.TAKER],
   } as never);
-  if (held) return;
+
+/** The name of the error when the revert's cause is the taker's or the market's (`TAKER_SIDE_ERRORS`). */
+async function takerSideError(ctx: AgentContext, revert: string | undefined): Promise<string | undefined> {
+  const selector = revert?.slice(0, 10).toLowerCase() ?? "";
+  // `fillQuote` raises it for either party: the chain says which one lacks the role.
+  if (selector === MISSING_ROLE) return (await holdsTakerRole(ctx)) ? undefined : "MissingRole";
+  return TAKER_SIDE_ERRORS.get(selector);
+}
+
+/** Joins TAKER once; the stake is approved exactly. */
+async function ensureTakerRole(ctx: AgentContext) {
+  const { generation, params } = ctx.deployment;
+  const registry = generation.registry as Hex;
+  if (await holdsTakerRole(ctx)) return;
   const stake = BigInt(params.minRoleStake);
   await send(ctx, "APPROVE_STAKE", {
     address: collateralOf(ctx.deployment).address as Hex,
@@ -195,18 +250,23 @@ function awaitFill(ctx: AgentContext, s: Settings, pending: PendingFill): Promis
   });
 }
 
+/** The revert data one cause of an error carries, if any. */
+function revertBytes(cause: unknown): string | undefined {
+  const { data } = cause as { data?: unknown };
+  const bytes = typeof data === "object" && data !== null ? (data as { data?: unknown }).data : data;
+  return typeof bytes === "string" && /^0x[0-9a-fA-F]{8}/.test(bytes) ? bytes : undefined;
+}
+
 /**
- * True when the node says the call itself reverts: error code 3, or revert data. viem also calls
- * any `-32603` a reverted call, so its `ContractFunctionRevertedError` alone is no evidence.
+ * The refusal the node reports when it says the call itself reverts (error code 3, or revert data),
+ * with the data if any; undefined otherwise. viem also calls any `-32603` a reverted call, so its
+ * `ContractFunctionRevertedError` alone is no evidence.
  */
-function isExecutionRevert(error: unknown): boolean {
-  if (!(error instanceof BaseError)) return false;
-  const reverts = error.walk((cause) => {
-    const { code, data } = cause as { code?: unknown; data?: unknown };
-    const bytes = typeof data === "object" && data !== null ? (data as { data?: unknown }).data : data;
-    return code === 3 || (typeof bytes === "string" && /^0x[0-9a-fA-F]{8}/.test(bytes));
-  });
-  return reverts !== null;
+function executionRevert(error: unknown): { data: string | undefined } | undefined {
+  if (!(error instanceof BaseError)) return undefined;
+  const withData = error.walk((cause) => revertBytes(cause) !== undefined);
+  if (withData) return { data: revertBytes(withData) };
+  return error.walk((cause) => (cause as { code?: unknown }).code === 3) ? { data: undefined } : undefined;
 }
 
 /**
@@ -238,7 +298,8 @@ async function sendFill(
     sending = true;
     pending.txHash = await ctx.walletClient.writeContract({ ...request, gas: gasWithHeadroom(estimate) } as never);
   } catch (error) {
-    if (!sending && isExecutionRevert(error)) return { landed: false, reason: "FILL_REJECTED_BEFORE_SEND" };
+    const revert = sending ? undefined : executionRevert(error);
+    if (revert) return { landed: false, reason: "FILL_REJECTED_BEFORE_SEND", revert: revert.data };
     // Anything else, and any error of the send itself, leaves open whether the fill will land.
     ctx.log("fill_outcome_unknown", { marketId });
     return awaitFill(ctx, s, pending);
@@ -339,11 +400,11 @@ export async function redeemFinal(ctx: AgentContext, filled = actedOn(ctx, FILLE
 }
 
 /**
- * RFQ, verify, approve, fill, on the first OPEN market not traded yet, with at most three RFQs. A
- * maker whose fill the chain refuses, or whose quote is refused right after the approval, is not
- * taken again in this pass: its code can accept one check and refuse the next.
+ * RFQ, verify, approve, fill, on the first OPEN market not traded yet and not backed off, with at
+ * most three RFQs. A maker whose fill the chain refuses, or whose quote is refused right after the
+ * approval, is not taken again in this pass: its code can accept one check and refuse the next.
  */
-async function tradeOne(ctx: AgentContext, s: Settings) {
+async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs) {
   const { client, publicClient } = ctx;
   const { params } = ctx.deployment;
   const markets = ctx.deployment.generation.markets as Hex;
@@ -364,7 +425,8 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
       m.closeAt <= now ||
       filled.includes(m.marketId) ||
       passed.includes(m.marketId) ||
-      full.includes(m.marketId)
+      full.includes(m.marketId) ||
+      (backoffs.markets.get(m.marketId)?.dueTick ?? 0) > backoffs.tick
     )
       continue;
     if (!spec.ok) continue;
@@ -383,6 +445,9 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     break;
   }
   if (!chosen) return;
+  // Taken out before the pass starts: only an ending that calls `backOff` keeps the count going.
+  const failures = backoffs.markets.get(chosen.marketId)?.failures ?? 0;
+  backoffs.markets.delete(chosen.marketId);
   await ensureTakerRole(ctx);
   await ensureFunds(ctx, s.quantity);
   const { market } = await client.getMarket({ marketId: chosen.marketId });
@@ -394,9 +459,19 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
   ctx.log("trading", { marketId, side });
   // In lower case. Not saved: the next pass asks these makers again, as a wallet can be fixed.
   const setAside = new Set<string>();
+  /** Leaves the market alone for a while; never for good. */
+  const backOff = (reason: string) => {
+    const skipTicks = Math.min(2 ** failures, MAX_BACKOFF_TICKS);
+    backoffs.markets.set(marketId, { failures: failures + 1, dueTick: backoffs.tick + skipTicks + 1 });
+    ctx.log("market_backoff", { marketId, reason, failures: failures + 1, skipTicks });
+  };
+  const giveUp = () => {
+    backOff("NO_USABLE_QUOTE");
+    throw new Error("NO_USABLE_QUOTE");
+  };
 
   for (let attempt = 1; ; attempt++) {
-    if (attempt > MAX_RFQ_ATTEMPTS) throw new Error("NO_USABLE_QUOTE");
+    if (attempt > MAX_RFQ_ATTEMPTS) giveUp();
     // A fill the node refused, or a quote that went stale, can mean another trader took the room.
     if (attempt > 1 && (await lacksRoom(ctx, marketId, s.quantity))) {
       await markFull(ctx, marketId, s.quantity);
@@ -447,7 +522,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     const putAside = (maker: string, reason: string) => {
       setAside.add(maker.toLowerCase());
       ctx.log("maker_set_aside", { marketId, maker, reason });
-      if (setAside.size >= MAX_REFUSED_MAKERS) throw new Error("NO_USABLE_QUOTE");
+      if (setAside.size >= MAX_REFUSED_MAKERS) giveUp();
     };
     // Quotes arrive while the RFQ is open (30 seconds); the API lists them cheapest first.
     // Only running out of time means "no quote": a refusal of the API (429, INDEX_STALE) or a node
@@ -475,6 +550,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
             worthBps,
             makersSetAside: setAside.size,
           });
+          backOff("no_edge_after_refusal");
           return;
         }
         // ponytail: a market passed on is not looked at again; re-quote later if prices should be revisited.
@@ -533,6 +609,14 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
         await markFull(ctx, marketId, s.quantity);
         return;
       }
+      // Nor does the taker's or the market's own state spare any maker. Only a refused estimate
+      // says which it is: the cause of a mined revert is not read, and sets the maker aside.
+      const blocked = await takerSideError(ctx, fill.revert);
+      if (blocked !== undefined) {
+        ctx.log("fill_blocked", { marketId, error: blocked });
+        backOff(blocked);
+        return;
+      }
       putAside(q.maker, fill.reason);
       best = (await verifyAll())[0];
     }
@@ -552,11 +636,13 @@ export function createTrader(options: TraderOptions = {}): RoleTick {
       grace: options.waitMs?.grace ?? 2 * (options.pollMs ?? 1000),
     },
   };
+  const backoffs: Backoffs = { tick: 0, markets: new Map() };
   return async (ctx) => {
+    backoffs.tick++;
     s.quantity = options.quantity ?? traderQuantityOf(ctx.deployment.params).toString();
     await settlePending(ctx, s);
     await redeemFinal(ctx);
-    await tradeOne(ctx, s);
+    await tradeOne(ctx, s, backoffs);
   };
 }
 

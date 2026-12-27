@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { RpcRequestError, numberToHex, toFunctionSelector, verifyTypedData, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -708,8 +709,10 @@ test("after a refusal, a next quote with no edge is declined without passing on 
   );
   assert.equal(run.events("no_edge").length, 0);
   assert.equal(run.bob.ctx.state.data.acted["trader.passed"]?.length ?? 0, 0);
-  // The next pass asks the maker again, and its fill now lands.
+  // The next pass asks the maker again, and its fill now lands. The market is backed off for one tick.
   run.refusing.clear();
+  await run.tick();
+  assert.equal(run.rfqs.length, 1);
   await run.tick();
   assert.deepEqual(run.tried, [addressOf(bad), addressOf(bad)]);
   assert.equal(run.chain.minted, 10n);
@@ -765,8 +768,10 @@ test("a maker set aside in one pass is asked again in the next", async () => {
   const run = bobWithMakers(() => [atBad]);
   run.refusing.add(addressOf(bad));
   await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
-  // Its wallet is fixed; the same trader takes its quote on the next pass.
+  // Its wallet is fixed; the same trader takes its quote on the next pass, after one tick of back-off.
   run.refusing.clear();
+  await run.tick();
+  assert.equal(run.rfqs.length, 3);
   await run.tick();
   assert.deepEqual(run.tried, [addressOf(bad), addressOf(bad)]);
   assert.equal(run.chain.minted, 10n);
@@ -903,7 +908,9 @@ test("after a maker is set aside at the approval, a next quote with no edge leav
   assert.equal(run.events("no_edge_after_refusal").length, 1);
   assert.equal(run.events("no_edge").length, 0);
   assert.deepEqual(passedOn(run), []);
-  // The next pass asks the maker again, and its fill lands.
+  // The next pass asks the maker again, and its fill lands, after one tick of back-off.
+  await run.tick();
+  assert.equal(run.rfqs.length, 1);
   await run.tick();
   assert.deepEqual(run.tried, [addressOf(bad)]);
   assert.equal(run.chain.minted, 10n);
@@ -1036,3 +1043,321 @@ test("with makers set aside after the approval too, a pass sends at most 22 appr
   assert.equal(run.approved.length, 22);
   assert.equal(run.rfqs.length, 3);
 });
+
+/**
+ * Lists the markets `ids` in that order, each OPEN with plenty of room. `quoting` gives the quotes of an
+ * RFQ by its market; `refuses` says which fills the estimate refuses, by market and maker.
+ */
+function onMarkets(
+  ids: string[],
+  quoting: (marketId: string) => Quoting[],
+  refuses: (marketId: string, maker: string) => boolean,
+) {
+  let marketOf: (rfq: number) => string;
+  const run = bobWithMakers((rfq) => quoting(marketOf(rfq)));
+  marketOf = (rfq) => run.rfqs[rfq - 1]!.marketId;
+  run.chain.maxPairs = 1000n;
+  const specHash = "0x" + "77".repeat(32);
+  const client = run.bob.ctx.client as unknown as {
+    listMarkets: () => Promise<unknown>;
+    getMarket: (request: { marketId: string }) => Promise<unknown>;
+  };
+  client.listMarkets = async () => ({
+    items: ids.map((marketId) => ({
+      market: { marketId, closeAt: 5000, maxPairs: "1000", mintedPairs: "0", specHash },
+      spec: { ok: true, spec: { title: "t" } },
+    })),
+  });
+  client.getMarket = async ({ marketId }) => ({ market: { marketId, state: "OPEN", specHash, closeAt: 5000 } });
+  const estimate = run.publicClient.estimateContractGas;
+  run.publicClient.estimateContractGas = async (request) => {
+    if (request.functionName === "fillQuote") {
+      const quote = request.args![0] as { marketId: bigint; maker: string };
+      if (refuses(String(quote.marketId), quote.maker.toLowerCase())) throw revert();
+    }
+    return estimate(request);
+  };
+  const markets = () => run.rfqs.map((r) => r.marketId);
+  const filledMarkets = () => run.bob.ctx.state.data.acted["trader.filled"] ?? [];
+  return { ...run, markets, filledMarkets };
+}
+
+/** Runs one tick; the error it failed with, or undefined. */
+const tickError = (run: { tick: () => Promise<void> }) =>
+  run.tick().then(
+    () => undefined,
+    (error: Error) => error.message,
+  );
+const backOffs = (run: ReturnType<typeof bobWithMakers>) =>
+  run.events("market_backoff").map((l) => [l.marketId, l.reason, l.skipTicks]);
+
+test("a market whose every quoter refuses does not keep the next market from being traded", async () => {
+  const run = onMarkets(["1", "2"], (id) => (id === "1" ? [atBad] : [atGood]), (id) => id === "1");
+  // The tick of the refusing market still fails as before; the next one goes to the next market.
+  assert.equal(await tickError(run), "NO_USABLE_QUOTE");
+  assert.equal(await tickError(run), undefined);
+  assert.deepEqual(run.markets(), ["1", "1", "1", "2"]);
+  assert.deepEqual(run.filledMarkets(), ["2"]);
+  assert.deepEqual(backOffs(run), [["1", "NO_USABLE_QUOTE", 1]]);
+  assert.deepEqual(passedOn(run), []);
+});
+
+test("a market left with no edge after a refusal does not keep the next market from being traded", async () => {
+  const run = onMarkets(["1", "2"], (id) => (id === "1" ? [atBad, dear] : [atGood]), (id, maker) => maker === addressOf(bad));
+  await run.tick();
+  await run.tick();
+  assert.deepEqual(run.markets(), ["1", "2"]);
+  assert.deepEqual(run.filledMarkets(), ["2"]);
+  assert.deepEqual(backOffs(run), [["1", "no_edge_after_refusal", 1]]);
+  assert.deepEqual(passedOn(run), []);
+});
+
+test("behind two refusing markets, the third is traded too", async () => {
+  // One RFQ a pass on each refusing market: the harness stops a trader at ten.
+  const run = onMarkets(
+    ["1", "2", "3"],
+    (id) => (id === "3" ? [atGood] : [atBad, dear]),
+    (id, maker) => maker === addressOf(bad),
+  );
+  for (let i = 0; i < 5; i++) await tickError(run);
+  assert.deepEqual(run.filledMarkets(), ["3"]);
+});
+
+/** The ticks, of `count`, on which the trader posted an RFQ. */
+async function ticksWithRfqs(run: ReturnType<typeof bobWithMakers>, count: number) {
+  const ticks: number[] = [];
+  for (let tick = 1; tick <= count; tick++) {
+    const before = run.rfqs.length;
+    await tickError(run);
+    if (run.rfqs.length > before) ticks.push(tick);
+  }
+  return ticks;
+}
+
+test("over 20 ticks, a cheap maker that always refuses costs 5 approvals, not 20", async () => {
+  const run = bobWithMakers(() => [atBad, dear]);
+  run.refusing.add(addressOf(bad));
+  assert.deepEqual(await ticksWithRfqs(run, 20), [1, 3, 6, 11, 20]);
+  assert.equal(run.approved.length, 5);
+  assert.deepEqual(
+    backOffs(run),
+    [1, 2, 4, 8, 16].map((skip) => ["1", "no_edge_after_refusal", skip]),
+  );
+  assert.deepEqual(passedOn(run), []);
+});
+
+test("a back-off doubles up to 64 ticks and stays there", async () => {
+  const run = bobWithMakers(() => [atBad, dear]);
+  run.refusing.add(addressOf(bad));
+  assert.deepEqual(await ticksWithRfqs(run, 200), [1, 3, 6, 11, 20, 37, 70, 135, 200]);
+  assert.deepEqual(
+    run.events("market_backoff").map((l) => l.skipTicks),
+    [1, 2, 4, 8, 16, 32, 64, 64, 64],
+  );
+});
+
+test("over 20 ticks, 20 refusing makers cost 100 approvals, not 400", async () => {
+  const refusers = Array.from({ length: 20 }, (_, i) => makerNo(100 + i));
+  const run = bobWithMakers(() => refusers.map((account) => ({ account, priceBps: "3000" })));
+  for (const account of refusers) run.refusing.add(addressOf(account));
+  // The harness stops a trader that approves more than 30 times; this one is counted over many ticks.
+  const approvals: number[] = [];
+  for (let tick = 1; tick <= 20; tick++) {
+    const before = run.approved.length;
+    await tickError(run);
+    if (run.approved.length > before) approvals.push(run.approved.length - before);
+    run.approved.length = 0;
+  }
+  assert.deepEqual(approvals, [20, 20, 20, 20, 20]);
+});
+
+test("a backed-off market is looked at again when due, and filled if its maker now accepts", async () => {
+  const run = bobWithMakers(() => [atBad]);
+  run.refusing.add(addressOf(bad));
+  assert.equal(await tickError(run), "NO_USABLE_QUOTE");
+  run.refusing.clear();
+  await run.tick();
+  assert.equal(run.rfqs.length, 3, "no RFQ on the skipped tick");
+  assert.equal(run.chain.minted, 0n);
+  await run.tick();
+  assert.equal(run.chain.minted, 10n);
+  assert.deepEqual(passedOn(run), []);
+});
+
+test("a restart forgets the back-off, which is not in the saved state", async () => {
+  const run = bobWithMakers(() => [atBad]);
+  run.refusing.add(addressOf(bad));
+  await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
+  assert.deepEqual(Object.values(run.bob.ctx.state.data.acted).flat(), []);
+  run.refusing.clear();
+  await createTrader({ pollMs: 1, waitMs: { quotes: 200 } })(run.bob.ctx);
+  assert.equal(run.chain.minted, 10n);
+});
+
+for (const ending of ["a node failure", "a role the index has not seen yet"] as const)
+  test(`a pass that ends for another reason (${ending}) starts the back-off over`, async () => {
+    const run = bobWithMakers(() => [atBad]);
+    run.refusing.add(addressOf(bad));
+    // Fails on ticks 1 and 3: the next look is on tick 6.
+    assert.deepEqual(await ticksWithRfqs(run, 5), [1, 3]);
+    const client = run.bob.ctx.client as unknown as { createRfq: (request: unknown) => Promise<unknown> };
+    const post = client.createRfq;
+    client.createRfq = async () => {
+      throw ending === "a node failure"
+        ? new Error("NODE_DOWN")
+        : new BlinkApiError(403, { code: "ROLE_REQUIRED" } as never, undefined);
+    };
+    await tickError(run);
+    client.createRfq = post;
+    assert.equal(await tickError(run), "NO_USABLE_QUOTE", "a failure or a refusal of the API backs nothing off");
+    assert.deepEqual(
+      run.events("market_backoff").map((l) => l.skipTicks),
+      [1, 2, 1],
+    );
+  });
+
+test("a node failure backs no market off: the same one is tried on the next tick", async () => {
+  const run = onMarkets(["1", "2"], () => [atGood], () => false);
+  const list = run.bob.ctx.client.listQuotes;
+  run.bob.ctx.client.listQuotes = async () => {
+    throw new Error("NODE_DOWN");
+  };
+  assert.equal(await tickError(run), "NODE_DOWN");
+  assert.equal(await tickError(run), "NODE_DOWN");
+  run.bob.ctx.client.listQuotes = list;
+  await run.tick();
+  assert.deepEqual(run.markets(), ["1", "1", "1"]);
+  assert.deepEqual(backOffs(run), []);
+});
+
+test("a pending fill backs no market off and is settled before another market is looked at", async () => {
+  const run = onMarkets(["1", "2"], () => [atGood], () => false);
+  const sent = sendAnswers(run, nodeError(-32603), false);
+  await assert.rejects(run.tick(), /TIMEOUT waiting for the fill's outcome/);
+  await assert.rejects(run.tick(), /TIMEOUT waiting for the fill's outcome/);
+  assert.deepEqual(run.markets(), ["1"]);
+  assert.equal(sent.fills, 1);
+  assert.deepEqual(backOffs(run), []);
+});
+
+/** The estimate of every fill of `maker` (of any maker without one) reverts with the error `signature`. */
+function estimateReverts(run: ReturnType<typeof bobWithMakers>, signature: string, maker?: string) {
+  const estimate = run.publicClient.estimateContractGas;
+  const selector = toFunctionSelector(signature);
+  // An error with arguments carries them after the selector.
+  const data = (selector + "0".repeat(signature.endsWith("()") ? 0 : 192)) as Hex;
+  run.publicClient.estimateContractGas = async (request) => {
+    const filling = (request.args?.[0] as { maker?: string } | undefined)?.maker?.toLowerCase();
+    if (request.functionName === "fillQuote" && (maker === undefined || filling === maker))
+      throw nodeError(3, data);
+    return estimate(request);
+  };
+}
+const errorName = (signature: string) => signature.slice(0, signature.indexOf("("));
+
+/** Every error `fillQuote` can revert with whose cause every quote on the market shares. */
+const TAKER_SIDE = [
+  "CapExceeded()",
+  "MarketNotFound()",
+  "MarketNotOpen()",
+  "MarketClosed()",
+  "InvalidQuantity()",
+  "ERC20InsufficientAllowance(address,uint256,uint256)",
+  "ERC20InsufficientBalance(address,uint256,uint256)",
+];
+/** Those that come from one quote or its maker. */
+const MAKER_SIDE = [
+  "InvalidTaker()",
+  "InvalidSpec()",
+  "InvalidSide()",
+  "InvalidPrice()",
+  "InvalidQuoteTime()",
+  "EpochMismatch()",
+  "QuoteAlreadyConsumed()",
+  "QuoteAlreadyCancelled()",
+  "InvalidSignature()",
+  "InsufficientMakerBalance()",
+];
+
+test("the errors the tests name are the ones fillQuote reverts with", () => {
+  const source = readFileSync("contracts/src/protocol/BlinkMarkets.sol", "utf8");
+  const from = source.indexOf("function fillQuote(");
+  const body = source.slice(from, source.indexOf("function cancelQuote(", from));
+  // `MarketNotFound` is reverted by `_market`; `MissingRole` has tests of its own; the ERC-20 errors are the token's.
+  const reverted = [...body.matchAll(/revert (\w+)\(\)/g)].map((m) => m[1]!).concat("MarketNotFound");
+  const named = [...TAKER_SIDE, ...MAKER_SIDE].map(errorName).filter((n) => !n.startsWith("ERC20"));
+  assert.deepEqual([...new Set(reverted)].sort(), [...named, "MissingRole"].sort());
+});
+
+for (const signature of TAKER_SIDE)
+  test(`${errorName(signature)} at the estimate sets nobody aside, ends the pass and backs the market off`, async () => {
+    const run = bobWithMakers(() => [atBad, atGood]);
+    estimateReverts(run, signature);
+    await run.tick();
+    assert.equal(run.approved.length, 1);
+    assert.equal(run.rfqs.length, 1);
+    assert.equal(run.events("maker_set_aside").length, 0);
+    assert.deepEqual(
+      run.events("fill_blocked").map((l) => [l.marketId, l.error]),
+      [["1", errorName(signature)]],
+    );
+    assert.deepEqual(backOffs(run), [["1", errorName(signature), 1]]);
+    assert.deepEqual(passedOn(run), []);
+    assert.deepEqual(run.bob.ctx.state.data.fills, {});
+    await run.tick();
+    assert.equal(run.rfqs.length, 1, "no RFQ on the skipped tick");
+  });
+
+for (const signature of [...MAKER_SIDE, "SomethingElse()"])
+  test(`${errorName(signature)} at the estimate sets the maker aside`, async () => {
+    const run = bobWithMakers(() => [atBad, atGood]);
+    estimateReverts(run, signature, addressOf(bad));
+    await run.tick();
+    assert.deepEqual(run.events("maker_set_aside").map((l) => l.maker), [addressOf(bad)]);
+    assert.equal(run.events("fill_blocked").length, 0);
+    assert.equal(run.chain.minted, 10n);
+  });
+
+test("a taker-side cause found after a maker was set aside stops the pass there", async () => {
+  const run = bobWithMakers(() => [atBad, atBad2, atGood]);
+  estimateReverts(run, "CapExceeded()", addressOf(bad2));
+  run.refusing.add(addressOf(bad));
+  await run.tick();
+  assert.equal(run.approved.length, 2);
+  assert.deepEqual(run.events("maker_set_aside").map((l) => l.maker), [addressOf(bad)]);
+  assert.deepEqual(backOffs(run), [["1", "CapExceeded", 1]]);
+});
+
+test("CapExceeded on a full market is still remembered as full, not backed off", async () => {
+  const run = bobWithMakers(() => [atBad]);
+  estimateReverts(run, "CapExceeded()");
+  const client = run.bob.ctx.client as unknown as { createRfq: (request: unknown) => Promise<unknown> };
+  const post = client.createRfq;
+  client.createRfq = async (request) => {
+    const rfq = await post(request);
+    run.chain.minted = 10n;
+    return rfq;
+  };
+  await run.tick();
+  assert.equal(run.events("market_full").length, 1);
+  assert.equal(run.events("fill_blocked").length, 0);
+  assert.deepEqual(backOffs(run), []);
+});
+
+for (const [who, holds] of [
+  ["the maker", true],
+  ["the trader", false],
+] as const)
+  test(`MissingRole when ${who} lacks the role`, async () => {
+    const run = bobWithMakers(() => [atBad, atGood]);
+    estimateReverts(run, "MissingRole()", addressOf(bad));
+    const chainClient = run.bob.ctx.publicClient as unknown as { readContract: (r: Request) => Promise<unknown> };
+    const read = chainClient.readContract;
+    // The trader held TAKER when the pass began; `holds` says whether it still does.
+    chainClient.readContract = async (request) =>
+      request.functionName === "hasRole" && run.approved.length > 0 ? holds : read(request);
+    await run.tick();
+    assert.equal(run.events("maker_set_aside").length, holds ? 1 : 0);
+    assert.equal(run.events("fill_blocked").length, holds ? 0 : 1);
+    assert.equal(run.chain.minted, holds ? 10n : 0n);
+  });
