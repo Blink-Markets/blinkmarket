@@ -19,6 +19,7 @@ import { slowLoop } from "../helpers/slow-loop.ts";
 const WRAPPED_6492 = ["6492 of own", "6492 of owner"];
 const WANTS_UNPADDED = "wants calldata as fillQuote sends it";
 const CALLER_ONLY = "accepts only BlinkMarkets as caller";
+const REFUSED_BY_RULE = ["48973 bytes", "bare 8010", "8010 wrapper"];
 
 test(
   "the service verifier, the client and fillQuote on every maker code and signature form",
@@ -63,7 +64,12 @@ test(
           // proofs and forecasts (the relay refuses it before asking). viem's validator unwraps it
           // and asks the wallet with the ABI encoder's calldata, padded to a whole word. It never
           // recovers a key for a wrapper, so a maker without code takes none.
-          let expected = client;
+          // Against the chain, apart from what is refused by rule for a maker with code (an ERC-8010
+          // suffix, a signature too long to run the check with, a code that tells callers apart),
+          // so that a fault in the check the two share is noticed here too.
+          const refusedByRule =
+            code !== undefined && (REFUSED_BY_RULE.includes(name) || label === CALLER_ONLY);
+          let expected = chain && !refusedByRule ? "accepted" : "SIGNATURE_INVALID";
           if (WRAPPED_6492.includes(name)) {
             const taken =
               code !== undefined &&
