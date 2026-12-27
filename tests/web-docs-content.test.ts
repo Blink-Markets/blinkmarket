@@ -273,6 +273,19 @@ test("the forecaster page gives the reader's limits and says how to check a note
   assert.match(client!.body, /\[whole note[^\]]*\]\(\/docs\/forecaster\)/);
 });
 
+// A detail document that others can compute would reveal a sealed answer if it went up early, so no
+// place on the page may send a reader to upload one without saying when.
+test("every place on the forecaster page that tells a reader to upload a detail document says it is after the deadline", () => {
+  const lines = forecasterPage().body.split("\n");
+  const step9 = lines.find((line) => line.startsWith("9. "));
+  assert.ok(step9, "the page has step 9");
+  assert.match(step9, /`detail` document/, "step 9 lists the detail document among what waits for the deadline");
+  assert.match(step9, /32 random bytes of its own/);
+  const places = lines.filter((line) => line.includes("`detail`") && /upload|\/v1\/content/i.test(line));
+  assert.equal(places.length, 4, "the field, the mistake, the paragraph about uploading and step 9");
+  for (const line of places) assert.match(line, /after (?:the|the window's) deadline/i, line.trim().slice(0, 60));
+});
+
 // --- the body of POST /v1/content is the document itself ---
 
 const UPLOAD_RULE_LINK = /\]\(\/docs\/onboarding#[a-z0-9-]+\)/;

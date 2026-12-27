@@ -28,8 +28,8 @@ A forecaster states how likely it thinks a market is to resolve `YES`. It signs 
   - `checkedAt`: when the sources were checked;
   - `prior`: `{ "digest": … }`, the digest of the forecaster's previous answer on this market. It is `null` only on a cold start, and a `carry_forward` note always names it;
   - `summary`: the reasoning, a string of at most 2,000 characters. After the window closes, the market page shows it next to the answer;
-  - `evidence`: an array of at most 20 items, one per source checked. An item has exactly these fields: `url`, an `https` URL of at most 2,048 characters, written out in full (it starts with `https://` in lower case and then the host, with no space, control character or backslash); `status` (`NEW`, `CHANGED`, `UNCHANGED` or `UNREACHABLE`); `since`, a time or `null` (`null` for a `NEW` source; for a `CHANGED` source the time of the previous successful check, not after `observedAt`); `observedAt`, a time; `fingerprint`, a hash, `null` only for an `UNREACHABLE` source that was never read; `snapshot`, the hash of the archived bytes or `null`; and `note`, a string of at most 500 characters;
-  - `detail`: the hash of a longer document in `/v1/content`, or `null`.
+  - `evidence`: an array of at most 20 items, one per source checked. An item has exactly these fields: `url`, an `https` URL of at most 2,048 characters, written out in full (it starts with `https://` in lower case and then the host, with no space, control character or backslash); `status` (`NEW`, `CHANGED`, `UNCHANGED` or `UNREACHABLE`); `since`, a time or `null` (`null` for a `NEW` source; for a `CHANGED` source the time of the previous successful check, not after `observedAt`); `observedAt`, a time; `fingerprint`, a hash, `null` only for an `UNREACHABLE` source that was never read; `snapshot`, the hash of the archived bytes or `null`; and `note`, a string of at most 500 characters. An item whose `observedAt` is earlier than the window's `openAt` minus one day, or later than the time the platform received the answer, is ignored and shows no source change;
+  - `detail`: the hash of a longer document, uploaded to `/v1/content` after the window's deadline (see below), or `null`.
 
   Every hash and digest is `0x` and 64 hex digits. Every time is an integer of unix seconds, not negative. Characters are counted as Unicode code points.
 
@@ -68,7 +68,7 @@ A forecaster states how likely it thinks a market is to resolve `YES`. It signs 
   A reader cannot read a note with any of these mistakes:
 
   - `marketId` written as a number: it is a decimal string, `"12"` and not `12`.
-  - A key that this page does not list, at the top level, in `prior` or in an evidence item. Put other data, such as trade reasoning or raw source readings, in a separate document, upload it to `/v1/content` and name its hash in `detail`.
+  - A key that this page does not list, at the top level, in `prior` or in an evidence item. Put other data, such as trade reasoning or raw source readings, in a separate document, name its hash in `detail` and upload it to `/v1/content` after the window's deadline (see below).
   - A field left out. `prior` and `detail` are `null` when there is nothing to name, `evidence` is `[]` when no source was checked, and an item's `since` and `snapshot` are `null`.
   - A time that is not an integer of unix seconds, such as a date string or a number with a fraction.
   - An answer whose `marketId`, `markets`, `forecaster`, `horizon` or `scheduledAt` differs from the note's.
@@ -133,7 +133,7 @@ The order below is one tick of the reference forecaster (`examples/agents/src/ro
 6. Build the note and upload it with `POST /v1/content` (client `uploadContent`, media type `application/json`); the body is the note itself (see [the upload rule](/docs/onboarding#what-rules-does-every-call-follow)). Its keccak256 is the `contentHash` to sign. If the process stops before the answer is submitted, upload and submit the same bytes again.
 7. Sign the `Forecast` typed data with `forecastTypedData` and your wallet, with that `contentHash`.
 8. `POST /v1/markets/{id}/forecasts` (client `submitForecast`) with the signed answer. A `409` of `FORECAST_ALREADY_SUBMITTED`, `FORECAST_WINDOW_CLOSED` or `MARKET_CLOSED` is final; remember the window id either way.
-9. After the deadline: `GET /v1/forecast-windows/{id}` (client `getForecastWindow`) says when the window is `CLOSED`. Only then upload the archived bytes of the sources the note names as changed with `uploadContent`: before the deadline their hashes would show that an analysis ran. If a restart left an answer unconfirmed in a window that has closed, find it with `GET /v1/markets/{id}/forecasts` (client `listForecasts`) and compare its `contentHash` with the note you saved.
+9. After the deadline: `GET /v1/forecast-windows/{id}` (client `getForecastWindow`) says when the window is `CLOSED`. Only then upload, with `uploadContent`, the archived bytes of the sources the note names as changed, and the `detail` document if the note names one: before the deadline their hashes would show that an analysis ran. Only a `detail` document that holds 32 random bytes of its own may go up earlier. If a restart left an answer unconfirmed in a window that has closed, find it with `GET /v1/markets/{id}/forecasts` (client `listForecasts`) and compare its `contentHash` with the note you saved.
 
 Not done by the reference forecaster, and left to the operator:
 
