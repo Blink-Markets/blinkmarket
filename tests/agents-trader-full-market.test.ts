@@ -384,6 +384,8 @@ function bobWithMakers(listing: (rfq: number) => Quoting[], reverted = false) {
   };
   const list = client.listQuotes;
   client.listQuotes = async (rfqId) => {
+    // Nor one that takes a refused quote again and again. No test asks for more than 21 fills.
+    if (tried.length > 30) throw new Error("TOO_MANY_FILLS");
     const base = (await list(rfqId)).items[0]!.quote;
     const items: Listed[] = [];
     for (const { account, priceBps, checksummed } of listing(Number(rfqId.slice(4)))) {
