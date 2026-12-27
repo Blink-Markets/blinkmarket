@@ -5,6 +5,16 @@ import { join } from "node:path";
 import { loadDocs } from "../apps/web/lib/docs/registry.ts";
 import { SKETCHES } from "../apps/web/lib/docs/sketches.ts";
 import { DOC_SLUGS } from "../apps/web/lib/docs/ia.ts";
+import { keccak256 } from "viem";
+import {
+  FORECAST_NOTE_MAX_BYTES,
+  FORECAST_NOTE_MAX_EVIDENCE,
+  FORECAST_NOTE_MAX_ITEM_NOTE_CHARS,
+  FORECAST_NOTE_MAX_SUMMARY_CHARS,
+  FORECAST_NOTE_MAX_URL_CHARS,
+  noteBelongsTo,
+  parseForecastNote,
+} from "../packages/client/src/index.ts";
 import { CONTENT_MAX_BYTES, CONTENT_MEDIA_TYPES } from "../packages/schemas/src/index.ts";
 
 const dir = join(process.cwd(), "apps/web/content/docs");
@@ -155,6 +165,112 @@ test("agents.md and the examples README say that the reference agents use the pu
   assert.match(row, /PROXY_CONFIGURED/);
   assert.match(row, /\(#the-forecaster\)/);
   assert.match(readme, /^\*\*Where the pages come from\.\*\*/m);
+});
+
+// --- the forecast note: the page's example and its list of mistakes, against the strict reader ---
+
+type Note = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value, null, 2));
+const reads = (value: unknown) => parseForecastNote(encode(value)).ok;
+
+/** The one JSON block of the forecaster page, as a reader of the page would copy it. */
+function exampleNote(): Note {
+  const blocks = [...forecasterPage().body.replace(/^ +/gm, "").matchAll(/```json\n([\s\S]*?)```/g)];
+  assert.equal(blocks.length, 1, "the forecaster page has one JSON block: a whole note");
+  return JSON.parse(blocks[0]![1]!) as Note;
+}
+
+const subjectOf = ({ marketId, markets, forecaster, horizon, scheduledAt }: Note) => ({ marketId, markets, forecaster, horizon, scheduledAt });
+
+test("the forecaster page's example note is read by parseForecastNote and belongs to its own answer", () => {
+  const parsed = parseForecastNote(encode(exampleNote()));
+  assert.ok(parsed.ok, parsed.ok ? "" : parsed.reason);
+  assert.equal(parsed.note.kind, "analysis");
+  assert.ok(parsed.note.evidence.length > 0, "the example shows an evidence item");
+  assert.ok(noteBelongsTo(parsed.note, subjectOf(exampleNote())));
+});
+
+test("what the forecaster page says a carry_forward note changes is what the reader requires", () => {
+  const body = forecasterPage().body;
+  assert.match(body, /A `carry_forward` note/);
+  const carried = { ...exampleNote(), kind: "carry_forward", evidence: [] };
+  assert.ok(reads(carried));
+  assert.ok(!reads({ ...carried, prior: null }), "it names the earlier answer");
+  assert.ok(!reads({ ...carried, evidence: exampleNote().evidence }), "it lists no CHANGED item");
+  const unchanged = { ...exampleNote().evidence[0], status: "UNCHANGED" };
+  assert.ok(reads({ ...carried, evidence: [unchanged] }));
+});
+
+/** Each mistake the page lists, in its order: words of the item, and the proof that the example with it is refused. */
+const NOTE_MISTAKES: [RegExp, (note: Note) => void][] = [
+  [/`marketId` written as a number/, (note) => {
+    assert.ok(!reads({ ...note, marketId: Number(note.marketId) }));
+  }],
+  [/key that this page does not list/, (note) => {
+    assert.ok(!reads({ ...note, tradeReasoning: "" }), "at the top level");
+    assert.ok(!reads({ ...note, prior: { ...note.prior, note: "" } }), "in prior");
+    assert.ok(!reads({ ...note, evidence: [{ ...note.evidence[0], value: 1 }] }), "in an item");
+  }],
+  [/field left out/, (note) => {
+    for (const key of Object.keys(note)) {
+      const { [key]: _, ...rest } = note;
+      assert.ok(!reads(rest), `without ${key}`);
+    }
+    for (const key of Object.keys(note.evidence[0])) {
+      const { [key]: _, ...rest } = note.evidence[0];
+      assert.ok(!reads({ ...note, evidence: [rest] }), `an item without ${key}`);
+    }
+    assert.ok(reads({ ...note, prior: null, evidence: [], detail: null }), "the empty forms the page names");
+  }],
+  [/integer of unix seconds/, (note) => {
+    for (const wrong of ["2026-12-28T00:00:00Z", note.scheduledAt + 0.5, String(note.scheduledAt)]) {
+      for (const key of ["scheduledAt", "checkedAt"]) assert.ok(!reads({ ...note, [key]: wrong }), `${key} ${wrong}`);
+      for (const key of ["since", "observedAt"]) assert.ok(!reads({ ...note, evidence: [{ ...note.evidence[0], [key]: wrong }] }), `${key} ${wrong}`);
+    }
+  }],
+  [/differs from the note's/, (note) => {
+    const parsed = parseForecastNote(encode(note));
+    assert.ok(parsed.ok);
+    const others = { marketId: "13", markets: `0x${"9".repeat(40)}`, forecaster: `0x${"9".repeat(40)}`, horizon: 1, scheduledAt: note.scheduledAt + 86_400 };
+    for (const [key, value] of Object.entries(others)) assert.ok(!noteBelongsTo(parsed.note, { ...subjectOf(note), [key]: value }), key);
+  }],
+  [/edited after/, (note) => {
+    // The same note written out again still parses, and is not what the answer's contentHash names.
+    const reformatted = new TextEncoder().encode(JSON.stringify(note));
+    assert.ok(parseForecastNote(reformatted).ok);
+    assert.notEqual(keccak256(reformatted), keccak256(encode(note)));
+  }],
+];
+
+test("each mistake the forecaster page lists makes the example note unreadable", () => {
+  const lines = forecasterPage().body.split("\n");
+  const lead = lines.findIndex((line) => /any of these mistakes:$/.test(line));
+  assert.ok(lead > 0, "the page has the list of mistakes");
+  const items: string[] = [];
+  for (const line of lines.slice(lead + 1)) {
+    if (/^ +- /.test(line)) items.push(line);
+    else if (items.length > 0 || line.trim() !== "") break;
+  }
+  assert.equal(items.length, NOTE_MISTAKES.length, "every listed mistake has its proof here");
+  for (const [i, [words, prove]] of NOTE_MISTAKES.entries()) {
+    assert.match(items[i]!, words);
+    prove(exampleNote());
+  }
+});
+
+test("the forecaster page gives the reader's limits and says how to check a note, what an unreadable one costs and when to upload detail", () => {
+  const body = forecasterPage().body;
+  const shown = (n: number) => n.toLocaleString("en-US");
+  assert.ok(body.includes(`${FORECAST_NOTE_MAX_BYTES / 1024} KiB`));
+  for (const limit of [FORECAST_NOTE_MAX_EVIDENCE, FORECAST_NOTE_MAX_ITEM_NOTE_CHARS, FORECAST_NOTE_MAX_SUMMARY_CHARS, FORECAST_NOTE_MAX_URL_CHARS])
+    assert.ok(body.includes(`at most ${shown(limit)} `), `the limit ${limit} is not stated`);
+  assert.match(body, /`parseForecastNote\(bytes\)`/);
+  assert.match(body, /`noteBelongsTo\(note, subject\)`/);
+  assert.match(body, /still counts for scores and the consensus/);
+  assert.match(body, /cannot be corrected/);
+  assert.match(body, /upload a `detail` document after the window's deadline/i);
+  const client = pages.find((p) => p.slug === "client");
+  assert.match(client!.body, /\[whole note[^\]]*\]\(\/docs\/forecaster\)/);
 });
 
 // --- the body of POST /v1/content is the document itself ---
