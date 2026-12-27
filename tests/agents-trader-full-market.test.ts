@@ -7,6 +7,7 @@ import {
   verifyTypedData,
   type Hex,
 } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { BlinkApiError, agentAbi } from "../packages/client/src/index.ts";
 import { quoteTypes } from "../packages/schemas/src/index.ts";
 import { testAccounts } from "./helpers/protocol-fixture.ts";
@@ -352,4 +353,255 @@ test("a delegated maker's own signature that its code refuses is skipped, and th
   assert.ok(ignored.length > 0);
   for (const line of ignored) assert.deepEqual([line.maker, line.code], [maker, "SIGNATURE_INVALID"]);
   assert.equal(bob.lines.filter((l) => l.event === "filled").length, 1);
+});
+
+/** A maker of its own, from a key made at run time. */
+const makerNo = (n: number) => privateKeyToAccount(numberToHex(1000 + n, { size: 32 }));
+
+type Listed = { quote: Record<string, string>; signature: string };
+type Quoting = { account: ReturnType<typeof makerNo>; priceBps: string; checksummed?: boolean };
+
+/**
+ * Bob, with the quotes of the makers `listing` names for each RFQ (cheapest first, as the relay lists
+ * them), and a chain on which a fill of a maker in `refusing` is refused: by the node's simulation
+ * before it is sent, or, with `reverted`, by a receipt. Every other fill lands.
+ */
+function bobWithMakers(listing: (rfq: number) => Quoting[], reverted = false) {
+  const { chain, rfqs, bob } = twoTraders();
+  const refusing = new Set<string>();
+  /** The makers of the fills asked for, in order. */
+  const tried: string[] = [];
+  const markets = bob.ctx.deployment.generation.markets as Hex;
+  const client = bob.ctx.client as unknown as {
+    createRfq: (request: unknown) => Promise<{ rfqId: string }>;
+    listQuotes: (rfqId: string) => Promise<{ items: Listed[] }>;
+  };
+  const post = client.createRfq;
+  client.createRfq = async (request) => {
+    // A trader that does not stop asking fails the test instead of hanging it.
+    if (rfqs.length >= 10) throw new Error("TOO_MANY_RFQS");
+    return post(request);
+  };
+  const list = client.listQuotes;
+  client.listQuotes = async (rfqId) => {
+    const base = (await list(rfqId)).items[0]!.quote;
+    const items: Listed[] = [];
+    for (const { account, priceBps, checksummed } of listing(Number(rfqId.slice(4)))) {
+      const maker = checksummed ? account.address : account.address.toLowerCase();
+      const quote: Record<string, string> = { ...base, maker, priceBps };
+      const signature = await account.signTypedData({
+        domain: { name: "Blink RFQ", version: "0.2", chainId: bob.ctx.deployment.chainId, verifyingContract: markets },
+        types: quoteTypes,
+        primaryType: "Quote",
+        message: {
+          marketId: BigInt(quote.marketId!),
+          specHash: quote.specHash as Hex,
+          maker: maker as Hex,
+          taker: quote.taker as Hex,
+          side: Number(quote.side),
+          quantity: BigInt(quote.quantity!),
+          priceBps: Number(priceBps),
+          validAfter: BigInt(quote.validAfter!),
+          expiresAt: BigInt(quote.expiresAt!),
+          nonce: BigInt(quote.nonce!),
+          epoch: BigInt(quote.epoch!),
+        },
+      });
+      items.push({ quote, signature });
+    }
+    return { items };
+  };
+  const walletClient = bob.ctx.walletClient as unknown as {
+    writeContract: (args: { functionName: string; args?: readonly unknown[] }) => Promise<Hex>;
+  };
+  const write = walletClient.writeContract;
+  const publicClient = bob.ctx.publicClient as unknown as {
+    waitForTransactionReceipt: () => Promise<{ status: string }>;
+  };
+  const receipt = publicClient.waitForTransactionReceipt;
+  let lastRefused = false;
+  publicClient.waitForTransactionReceipt = async () =>
+    lastRefused ? { ...(await receipt()), status: "reverted" } : receipt();
+  walletClient.writeContract = async (args) => {
+    lastRefused = false;
+    if (args.functionName !== "fillQuote") return write(args);
+    const maker = (args.args![0] as { maker: string }).maker.toLowerCase();
+    tried.push(maker);
+    if (!refusing.has(maker)) return write(args);
+    if (reverted) {
+      lastRefused = true;
+      return ("0x" + "ef".repeat(32)) as Hex;
+    }
+    throw new BaseError("execution reverted", {
+      cause: new ContractFunctionRevertedError({ abi: agentAbi.markets, functionName: "fillQuote" }),
+    });
+  };
+  const trade = createTrader({ pollMs: 1, waitMs: { quotes: 200 } });
+  const events = (name: string) => bob.lines.filter((l) => l.event === name);
+  return { chain, rfqs, bob, tried, refusing, events, tick: () => trade(bob.ctx) };
+}
+
+const addressOf = (account: ReturnType<typeof makerNo>) => account.address.toLowerCase();
+const good = makerNo(0);
+const bad = makerNo(1);
+const bad2 = makerNo(2);
+const atGood: Quoting = { account: good, priceBps: "4000" };
+const atBad: Quoting = { account: bad, priceBps: "3000" };
+const atBad2: Quoting = { account: bad2, priceBps: "3500" };
+
+test("a refused fill sets its maker aside, and the next quote of the same RFQ is filled", async () => {
+  const run = bobWithMakers(() => [atBad, atGood]);
+  run.refusing.add(addressOf(bad));
+  await run.tick();
+  assert.deepEqual(run.tried, [addressOf(bad), addressOf(good)]);
+  assert.equal(run.rfqs.length, 1);
+  assert.equal(run.chain.minted, 10n);
+  assert.deepEqual(
+    run.events("maker_set_aside").map((l) => [l.marketId, l.maker, l.reason]),
+    [["1", addressOf(bad), "FILL_REJECTED_BEFORE_SEND"]],
+  );
+  assert.equal(run.events("filled").length, 1);
+});
+
+test("a fill that was sent and reverted sets its maker aside too", async () => {
+  const run = bobWithMakers(() => [atBad, atGood], true);
+  run.refusing.add(addressOf(bad));
+  await run.tick();
+  assert.deepEqual(run.tried, [addressOf(bad), addressOf(good)]);
+  assert.deepEqual(run.events("maker_set_aside").map((l) => l.reason), ["FILL_REVERTED"]);
+  assert.equal(run.chain.minted, 10n);
+});
+
+test("a maker set aside is not taken again on a later RFQ of the pass, however its address is written", async () => {
+  // The second RFQ writes the same address with its checksum, then the first again in lower case.
+  const run = bobWithMakers((rfq) =>
+    rfq === 1 ? [atBad] : rfq === 2 ? [{ ...atBad, checksummed: true }, atGood] : [atBad, atGood],
+  );
+  run.refusing.add(addressOf(bad));
+  await run.tick();
+  assert.deepEqual(run.tried, [addressOf(bad), addressOf(good)]);
+  assert.equal(run.rfqs.length, 2);
+  assert.equal(run.chain.minted, 10n);
+  assert.equal(run.events("maker_set_aside").length, 1);
+});
+
+test("two refusing makers ahead of a good one do not end the pass", async () => {
+  const run = bobWithMakers(() => [atBad, atBad2, atGood]);
+  run.refusing.add(addressOf(bad)).add(addressOf(bad2));
+  await run.tick();
+  assert.deepEqual(run.tried, [addressOf(bad), addressOf(bad2), addressOf(good)]);
+  assert.equal(run.chain.minted, 10n);
+});
+
+test("when every maker refuses, the pass ends in NO_USABLE_QUOTE after three RFQs, one fill per maker", async () => {
+  const run = bobWithMakers(() => [atBad, atBad2]);
+  run.refusing.add(addressOf(bad)).add(addressOf(bad2));
+  await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
+  assert.deepEqual(run.tried, [addressOf(bad), addressOf(bad2)]);
+  assert.equal(run.rfqs.length, 3);
+});
+
+/** `count` refusing makers, each cheaper than the good one behind them. */
+function behindRefusers(count: number) {
+  const refusers = Array.from({ length: count }, (_, i) => makerNo(100 + i));
+  const run = bobWithMakers(() => [...refusers.map((account) => ({ account, priceBps: "3000" })), atGood]);
+  for (const account of refusers) run.refusing.add(addressOf(account));
+  return run;
+}
+
+test("the good quote behind 19 refusing makers, the last of a full RFQ, is filled", async () => {
+  const run = behindRefusers(19);
+  await run.tick();
+  assert.equal(run.tried.length, 20);
+  assert.equal(run.chain.minted, 10n);
+});
+
+for (const count of [20, 21])
+  test(`a pass stops at its 20th refused maker (${count} refusing)`, async () => {
+    const run = behindRefusers(count);
+    await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
+    assert.equal(run.tried.length, 20);
+    assert.equal(run.rfqs.length, 1);
+    assert.equal(run.chain.minted, 0n);
+  });
+
+test("a node failure during a fill propagates and sets no maker aside", async () => {
+  const run = bobWithMakers(() => [atBad, atGood]);
+  const down = new Error("NODE_DOWN");
+  const walletClient = run.bob.ctx.walletClient as unknown as {
+    writeContract: (args: { functionName: string }) => Promise<Hex>;
+  };
+  const publicClient = run.bob.ctx.publicClient as unknown as { getBlock: () => Promise<unknown> };
+  const write = walletClient.writeContract;
+  let fills = 0;
+  walletClient.writeContract = async (args) => {
+    if (args.functionName !== "fillQuote") return write(args);
+    fills++;
+    // The node goes away: neither the send nor the reads that follow are answered.
+    publicClient.getBlock = async () => {
+      throw down;
+    };
+    throw down;
+  };
+  await assert.rejects(run.tick(), down);
+  assert.equal(fills, 1);
+  assert.equal(run.events("maker_set_aside").length, 0);
+  assert.equal(run.events("fill_missed").length, 0);
+  assert.equal(Object.keys(run.bob.ctx.state.data.fills).length, 1, "the fill stays pending");
+});
+
+test("a send that is lost, and whose quote expires unused, sets no maker aside", async () => {
+  const run = bobWithMakers(() => [atBad]);
+  const walletClient = run.bob.ctx.walletClient as unknown as {
+    writeContract: (args: { functionName: string }) => Promise<Hex>;
+  };
+  const publicClient = run.bob.ctx.publicClient as unknown as { getBlock: () => Promise<{ timestamp: bigint }> };
+  const client = run.bob.ctx.client as unknown as { createRfq: (request: unknown) => Promise<unknown> };
+  let now = 1000n;
+  publicClient.getBlock = async () => ({ timestamp: now });
+  const post = client.createRfq;
+  client.createRfq = async (request) => {
+    now = 1000n;
+    return post(request);
+  };
+  const write = walletClient.writeContract;
+  let fills = 0;
+  walletClient.writeContract = async (args) => {
+    if (args.functionName !== "fillQuote" || fills++ > 0) return write(args);
+    now = 1050n;
+    throw new Error("ANSWER_LOST");
+  };
+  await run.tick();
+  assert.deepEqual(run.events("fill_missed").map((l) => l.reason), ["QUOTE_EXPIRED_UNUSED"]);
+  assert.equal(run.events("maker_set_aside").length, 0);
+  // The same maker's quote on the next RFQ is taken, and lands.
+  assert.equal(fills, 2);
+  assert.equal(run.chain.minted, 10n);
+});
+
+test("a maker set aside in one pass is asked again in the next", async () => {
+  const run = bobWithMakers(() => [atBad]);
+  run.refusing.add(addressOf(bad));
+  await assert.rejects(run.tick(), { message: "NO_USABLE_QUOTE" });
+  // Its wallet is fixed; the same trader takes its quote on the next pass.
+  run.refusing.clear();
+  await run.tick();
+  assert.deepEqual(run.tried, [addressOf(bad), addressOf(bad)]);
+  assert.equal(run.chain.minted, 10n);
+});
+
+test("a fill refused because the market filled up sets no maker aside and tries no other quote", async () => {
+  const run = bobWithMakers(() => [atBad, atGood]);
+  run.refusing.add(addressOf(bad)).add(addressOf(good));
+  const client = run.bob.ctx.client as unknown as { createRfq: (request: unknown) => Promise<unknown> };
+  const post = client.createRfq;
+  client.createRfq = async (request) => {
+    const rfq = await post(request);
+    run.chain.minted = 10n;
+    return rfq;
+  };
+  await run.tick();
+  assert.deepEqual(run.tried, [addressOf(bad)]);
+  assert.equal(run.events("maker_set_aside").length, 0);
+  assert.equal(run.events("market_full").length, 1);
 });

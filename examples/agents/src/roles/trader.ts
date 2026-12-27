@@ -34,6 +34,11 @@ import type { PendingFill } from "../lib/state.ts";
 /** The model's probability of the side it buys must beat the best quote's price by this much. */
 const MIN_EDGE_BPS = 500;
 const MAX_RFQ_ATTEMPTS = 3;
+/**
+ * Refused makers after which a pass gives up. The relay lists at most 20 quotes on an RFQ, one per
+ * maker, so a good quote on a full RFQ is still reached; and no pass spends more approvals than this.
+ */
+const MAX_REFUSED_MAKERS = 20;
 /** Market ids this trader has filled, redeemed, and passed on for lack of an edge (`state.acted`). */
 const FILLED = "trader.filled";
 const REDEEMED = "trader.redeemed";
@@ -316,7 +321,11 @@ export async function redeemFinal(ctx: AgentContext, filled = actedOn(ctx, FILLE
   }
 }
 
-/** RFQ, verify, approve, fill, on the first OPEN market not traded yet. A quote that expires or is taken first is replaced. */
+/**
+ * RFQ, verify, approve, fill, on the first OPEN market not traded yet. A quote that expires or is
+ * taken first is replaced. A maker whose fill the chain refuses is not taken again in this pass: its
+ * code can pass every check off the chain and refuse in the fill.
+ */
 async function tradeOne(ctx: AgentContext, s: Settings) {
   const { client, publicClient } = ctx;
   const { params } = ctx.deployment;
@@ -366,6 +375,8 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
   // What the model thinks the shares it buys are worth.
   const worthBps = side === "YES" ? view : 10_000 - view;
   ctx.log("trading", { marketId, side });
+  // In lower case. Not saved: the next pass asks these makers again, as a wallet can be fixed.
+  const setAside = new Set<string>();
 
   for (let attempt = 1; ; attempt++) {
     if (attempt > MAX_RFQ_ATTEMPTS) throw new Error("NO_USABLE_QUOTE");
@@ -387,6 +398,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
       const blockTime = await chainSeconds(ctx);
       const verified = [];
       for (const { quote, signature } of (await client.listQuotes(rfq.rfqId)).items) {
+        if (setAside.has(quote.maker.toLowerCase())) continue;
         try {
           verified.push({
             quote,
@@ -423,47 +435,63 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     // Give the other makers a moment to undercut the first quote, then take the cheapest still good.
     await sleep(s.waits.grace);
     best = (await verifyAll())[0] ?? best;
-    if (worthBps - Number(best.quote.priceBps) < MIN_EDGE_BPS) {
-      // ponytail: a market passed on is not looked at again; re-quote later if prices should be revisited.
-      passed.push(marketId);
-      await ctx.state.save();
-      ctx.log("no_edge", { marketId, priceBps: best.quote.priceBps, worthBps });
-      return;
+    // A refused fill moves on to the next quote of this RFQ; when none is left, or the fill missed
+    // for another reason, a new RFQ is posted.
+    while (best) {
+      if (worthBps - Number(best.quote.priceBps) < MIN_EDGE_BPS) {
+        // ponytail: a market passed on is not looked at again; re-quote later if prices should be revisited.
+        passed.push(marketId);
+        await ctx.state.save();
+        ctx.log("no_edge", { marketId, priceBps: best.quote.priceBps, worthBps });
+        return;
+      }
+      // The approval covers the cost and the fee, never more.
+      await send(ctx, "APPROVE_FILL", {
+        address: collateralOf(ctx.deployment).address as Hex,
+        abi: agentAbi.usd,
+        functionName: "approve",
+        args: [markets, best.maxCost],
+      });
+      // The quote must still be usable and unused now that the approval has landed.
+      const { digest } = best;
+      const stillGood = (await verifyAll(1n)).find((v) => v.digest === digest);
+      if (!stillGood || (await consumedNow(ctx, digest))) break;
+      const q = best.quote;
+      ctx.log("fill_sent", { marketId, side, quantity: s.quantity, priceBps: q.priceBps });
+      const fill = await sendFill(
+        ctx,
+        s,
+        marketId,
+        {
+          marketId: BigInt(q.marketId),
+          specHash: q.specHash as Hex,
+          maker: q.maker as Hex,
+          taker: q.taker as Hex,
+          side: Number(q.side),
+          quantity: BigInt(q.quantity),
+          priceBps: Number(q.priceBps),
+          validAfter: BigInt(q.validAfter),
+          expiresAt: BigInt(q.expiresAt),
+          nonce: BigInt(q.nonce),
+          epoch: BigInt(q.epoch),
+        },
+        best.signature,
+        best.digest,
+      );
+      await closeFill(ctx, marketId, ctx.state.data.fills[marketId]!, fill);
+      if (fill.landed) return;
+      // An expired, unused quote says nothing about the maker: the send may never have arrived.
+      if (fill.reason === "QUOTE_EXPIRED_UNUSED") break;
+      // A full market refuses every maker.
+      if (await lacksRoom(ctx, marketId, s.quantity)) {
+        await markFull(ctx, marketId, s.quantity);
+        return;
+      }
+      setAside.add(q.maker.toLowerCase());
+      ctx.log("maker_set_aside", { marketId, maker: q.maker, reason: fill.reason });
+      if (setAside.size >= MAX_REFUSED_MAKERS) throw new Error("NO_USABLE_QUOTE");
+      best = (await verifyAll())[0];
     }
-    // The approval covers the cost and the fee, never more.
-    await send(ctx, "APPROVE_FILL", {
-      address: collateralOf(ctx.deployment).address as Hex,
-      abi: agentAbi.usd,
-      functionName: "approve",
-      args: [markets, best.maxCost],
-    });
-    // The quote must still be usable and unused now that the approval has landed.
-    const stillGood = (await verifyAll(1n)).find((v) => v.digest === best.digest);
-    if (!stillGood || (await consumedNow(ctx, best.digest))) continue;
-    const q = best.quote;
-    ctx.log("fill_sent", { marketId, side, quantity: s.quantity, priceBps: q.priceBps });
-    const fill = await sendFill(
-      ctx,
-      s,
-      marketId,
-      {
-        marketId: BigInt(q.marketId),
-        specHash: q.specHash as Hex,
-        maker: q.maker as Hex,
-        taker: q.taker as Hex,
-        side: Number(q.side),
-        quantity: BigInt(q.quantity),
-        priceBps: Number(q.priceBps),
-        validAfter: BigInt(q.validAfter),
-        expiresAt: BigInt(q.expiresAt),
-        nonce: BigInt(q.nonce),
-        epoch: BigInt(q.epoch),
-      },
-      best.signature,
-      best.digest,
-    );
-    await closeFill(ctx, marketId, ctx.state.data.fills[marketId]!, fill);
-    if (fill.landed) return;
   }
 }
 
