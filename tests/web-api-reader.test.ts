@@ -7,14 +7,20 @@ import { DEFAULT_API_BASE, resolveApiBase } from "../apps/web/lib/api/config.ts"
 import {
   FETCH_TIMEOUT_MS,
   MAX_BODY_BYTES,
+  MAX_WINDOW_PAGES,
   ReaderError,
+  getContentJson,
   getFreshness,
   getFreshnessBatch,
   getMarket,
   isMarketId,
+  listForecastWindows,
+  listForecasts,
   listMarkets,
+  pageOf,
 } from "../apps/web/lib/api/reader.ts";
-import { toWindowViews } from "../apps/web/lib/api/to-view.ts";
+import { reasoningOf, toWindowViews } from "../apps/web/lib/api/to-view.ts";
+import { FORECAST_NOTE_MAX_BYTES, FORECAST_NOTE_MAX_SUMMARY_CHARS, FORECAST_NOTE_SCHEMA, parseForecastNote } from "../packages/schemas/src/index.ts";
 
 // The browser reader is tested with a stub fetch: no network, no API.
 
@@ -516,6 +522,187 @@ test("to-view never throws on an out-of-range unix time: a window with one is dr
       "a change with an unrepresentable time is dropped",
     );
   }
+});
+
+// ---- forecasts and their notes ----
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const hex32 = (n: number) => "0x" + n.toString(16).padStart(64, "0");
+const forecastWindow = (n: number, patch: Record<string, unknown> = {}) => ({
+  windowId: uuid(n),
+  horizon: 1,
+  horizonType: "PRE_CLOSE",
+  scheduledAt: 1_798_000_000 + n,
+  openAt: 1_797_990_000 + n,
+  deadline: 1_798_000_000 + n,
+  status: "CLOSED",
+  root: null,
+  rootAt: null,
+  ...patch,
+});
+const forecast = (n: number, patch: Record<string, unknown> = {}) => ({
+  submissionId: uuid(n),
+  windowId: uuid(1),
+  forecaster: "0x" + "ab".repeat(20),
+  probabilityBps: 9300,
+  contentHash: hex32(n),
+  digest: hex32(n + 100),
+  leaf: hex32(n + 200),
+  signature: "0x" + "cd".repeat(65),
+  verifiedBlock: 10,
+  receivedAt: 1_798_000_000,
+  withdrawnAt: null,
+  ...patch,
+});
+
+test("listForecastWindows follows nextCursor page by page, and stops at the page limit", async () => {
+  stubFetch((call) =>
+    json(
+      call.url.includes("cursor=")
+        ? { items: [forecastWindow(2)], nextCursor: null }
+        : { items: [forecastWindow(1)], nextCursor: "1798000001|PRE_CLOSE" },
+    ),
+  );
+  const windows = await listForecastWindows("7");
+  assert.deepEqual(windows.map((w) => w.windowId), [uuid(1), uuid(2)]);
+  assert.deepEqual(calls.map((c) => c.url), [
+    "https://api.blinkmarket.xyz/v1/markets/7/forecast-windows?limit=100",
+    "https://api.blinkmarket.xyz/v1/markets/7/forecast-windows?limit=100&cursor=1798000001%7CPRE_CLOSE",
+  ]);
+
+  // A list that never ends is cut after MAX_WINDOW_PAGES requests.
+  assert.equal(MAX_WINDOW_PAGES, 10);
+  stubFetch(() => json({ items: [forecastWindow(1)], nextCursor: "again" }));
+  assert.equal((await listForecastWindows("7")).length, 10);
+  assert.equal(calls.length, 10);
+});
+
+test("listForecasts reads one page of one window and says whether there are more", async () => {
+  stubFetch(() => json({ items: [forecast(1), forecast(2, { withdrawnAt: 1_798_000_001 })], nextCursor: uuid(2) }));
+  const page = await listForecasts("7", uuid(1));
+  assert.equal(page.items.length, 2);
+  assert.equal(page.more, true);
+  assert.deepEqual(calls.map((c) => c.url), [`https://api.blinkmarket.xyz/v1/markets/7/forecasts?limit=20&windowId=${uuid(1)}`]);
+  stubFetch(() => json({ items: [], nextCursor: null }));
+  assert.deepEqual(await listForecasts("7", uuid(1)), { items: [], more: false });
+  stubFetch(() => json({ items: [], nextCursor: null }));
+  for (const id of ["0", "abc"]) {
+    assert.equal((await rejection(listForecastWindows(id))).kind, "NOT_FOUND");
+    assert.equal((await rejection(listForecasts(id, uuid(1)))).kind, "NOT_FOUND");
+  }
+  assert.equal(calls.length, 0, "an id that is not a market id makes no request");
+});
+
+test("a page with an item the schema refuses, or of another shape, is INVALID", async () => {
+  const item = { safeParse: (v: unknown) => (typeof v === "number" ? { success: true as const, data: v } : { success: false as const, error: "no" }) };
+  const page = pageOf(item);
+  assert.deepEqual(page.safeParse({ items: [1, 2], nextCursor: "a" }), { success: true, data: { items: [1, 2], nextCursor: "a" } });
+  for (const bad of [null, [], "x", {}, { items: [1, "2"], nextCursor: null }, { items: {}, nextCursor: null }, { items: [] }, { items: [], nextCursor: 1 }, { items: [], nextCursor: null, extra: 1 }])
+    assert.equal(page.safeParse(bad).success, false, JSON.stringify(bad));
+
+  stubFetch(() => json({ items: [forecastWindow(1), forecastWindow(2, { status: "DONE" })], nextCursor: null }));
+  assert.equal((await rejection(listForecastWindows("7"))).kind, "INVALID");
+  stubFetch(() => json({ items: [forecast(1), forecast(2, { probabilityBps: 10_000 })], nextCursor: null }));
+  assert.equal((await rejection(listForecasts("7", uuid(1)))).kind, "INVALID");
+});
+
+test("getContentJson reads the JSON behind a hash and refuses more than a note may hold", async () => {
+  stubFetch(() => json({ a: 1 }));
+  assert.deepEqual(await getContentJson(hex32(5)), { a: 1 });
+  assert.deepEqual(calls.map((c) => c.url), [`https://api.blinkmarket.xyz/v1/content/${hex32(5)}`]);
+
+  stubFetch(() => json({}));
+  for (const bad of ["", "0x12", "latest", `${hex32(5)}/..`, "0x" + "g".repeat(64)])
+    assert.equal((await rejection(getContentJson(bad))).kind, "NOT_FOUND", bad);
+  assert.equal(calls.length, 0, "a text that is not a hash makes no request");
+
+  const atLimit = JSON.stringify({ a: 1 }).padEnd(FORECAST_NOTE_MAX_BYTES, " ");
+  stubFetch(() => new Response(atLimit, { status: 200 }));
+  assert.deepEqual(await getContentJson(hex32(5)), { a: 1 });
+  stubFetch(() => new Response(`${atLimit} `, { status: 200 }));
+  assert.equal((await rejection(getContentJson(hex32(5)))).kind, "INVALID");
+  stubFetch(() => new Response("{}", { status: 200, headers: { "content-length": String(FORECAST_NOTE_MAX_BYTES + 1) } }));
+  assert.equal((await rejection(getContentJson(hex32(5)))).kind, "INVALID");
+  stubFetch(() => new Response("not json", { status: 200 }));
+  assert.equal((await rejection(getContentJson(hex32(5)))).kind, "INVALID");
+  stubFetch(() => json({}, { status: 404 }));
+  assert.equal((await rejection(getContentJson(hex32(5)))).kind, "NOT_FOUND");
+});
+
+// The shape the notes on the public API have: a number for the market, keys the strict note does not have, and keys it requires missing.
+const subject = { marketId: "28", forecaster: "0xa729dc113d38e35d35f435e337a52f2edf89ab24", horizon: 1, scheduledAt: 1_798_316_111 };
+const agentNote = (patch: Record<string, unknown> = {}) => ({
+  schema: FORECAST_NOTE_SCHEMA,
+  marketId: 28,
+  forecaster: "0xa729DC113D38e35D35F435e337a52f2edf89AB24",
+  wallet: "W2",
+  horizon: 1,
+  scheduledAt: 1_798_316_111,
+  probabilityBps: 800,
+  summary: "  Overnight readings are falling.\nNo rebound is forecast.  ",
+  marketTitle: "Will the reading be at least 25 at close?",
+  threshold: 25,
+  liveValue: 22.9,
+  tradeTheses: { takerThesis: "not shown" },
+  ...patch,
+});
+
+test("reasoningOf reads the summary of a note as agents publish it, and of a strict note", () => {
+  const bytes = new TextEncoder().encode(JSON.stringify(agentNote()));
+  assert.equal(parseForecastNote(bytes).ok, false, "the strict parser refuses this shape, which is why the page has its own reader");
+  assert.equal(reasoningOf(agentNote(), subject), "Overnight readings are falling.\nNo rebound is forecast.");
+
+  const strict = {
+    schema: FORECAST_NOTE_SCHEMA,
+    kind: "analysis",
+    marketId: "28",
+    markets: "0x" + "11".repeat(20),
+    forecaster: subject.forecaster,
+    horizon: 1,
+    scheduledAt: subject.scheduledAt,
+    salt: hex32(1),
+    checkedAt: subject.scheduledAt - 60,
+    prior: null,
+    summary: "A strict note.",
+    evidence: [],
+    detail: null,
+  };
+  assert.equal(parseForecastNote(new TextEncoder().encode(JSON.stringify(strict))).ok, true);
+  assert.equal(reasoningOf(strict, subject), "A strict note.");
+  assert.equal(reasoningOf(agentNote({ summary: " \n " }), subject), "", "an empty summary is a note with no reasoning");
+});
+
+test("reasoningOf counts a summary with no visible character as empty", () => {
+  for (const summary of ["\u200b\u200b", "\u2060\u00ad", "\u0000\u0001", "\u200e \n\u200f", "\u0085\u180e"])
+    assert.equal(reasoningOf(agentNote({ summary }), subject), "", JSON.stringify(summary));
+  assert.equal(reasoningOf(agentNote({ summary: "\u200ba\u200b" }), subject), "\u200ba\u200b", "one visible character is a text");
+});
+
+test("reasoningOf refuses a note about another answer, or one that is not a note", () => {
+  const refused: [string, unknown][] = [
+    ["another market", agentNote({ marketId: 29 })],
+    ["another market as a string", agentNote({ marketId: "29" })],
+    ["a market that is not a safe integer", agentNote({ marketId: 28.5 })],
+    ["no market", agentNote({ marketId: undefined })],
+    ["another forecaster", agentNote({ forecaster: "0x" + "ab".repeat(20) })],
+    ["no forecaster", agentNote({ forecaster: 5 })],
+    ["another horizon", agentNote({ horizon: 0 })],
+    ["a horizon as text", agentNote({ horizon: "1" })],
+    ["another scheduledAt", agentNote({ scheduledAt: 1_798_316_112 })],
+    ["another schema", agentNote({ schema: "blink.forecast-note/0.2" })],
+    ["no summary", agentNote({ summary: undefined })],
+    ["a summary that is not text", agentNote({ summary: ["a"] })],
+    ["an array", [agentNote()]],
+    ["null", null],
+    ["text", "summary"],
+  ];
+  for (const [name, body] of refused) assert.equal(reasoningOf(body, subject), null, name);
+});
+
+test("reasoningOf cuts an over-long summary at the note's limit in code points", () => {
+  const exact = "😀".repeat(FORECAST_NOTE_MAX_SUMMARY_CHARS);
+  assert.equal(reasoningOf(agentNote({ summary: exact }), subject), exact);
+  assert.equal(reasoningOf(agentNote({ summary: `${exact}tail` }), subject), `${exact}…`);
 });
 
 // ---- import guards ----

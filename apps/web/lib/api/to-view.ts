@@ -1,4 +1,11 @@
-import { isHttpsUrl, type MarketFreshness, type MarketFreshnessBatch, type MarketStateName } from "@blink/schemas";
+import {
+  FORECAST_NOTE_MAX_SUMMARY_CHARS,
+  FORECAST_NOTE_SCHEMA,
+  isHttpsUrl,
+  type MarketFreshness,
+  type MarketFreshnessBatch,
+  type MarketStateName,
+} from "@blink/schemas";
 import type { ChangeView, LiveRowView, WindowView } from "../../content/market-view.ts";
 import { isMarketId, type listMarkets } from "./reader.ts";
 
@@ -126,4 +133,33 @@ export function toWindowViews(freshness: Pick<MarketFreshness, "windows">): Wind
     });
   }
   return views;
+}
+
+/** What a note has to name to be about an answer: the market, its signer and its window. */
+export type ReasoningSubject = { marketId: string; forecaster: string; horizon: number; scheduledAt: number };
+
+/**
+ * The reasoning a forecaster published with an answer: the summary of the note its contentHash names, or
+ * null when `body` is not a note about this answer. An empty text is a note with no reasoning.
+ *
+ * This is a reader for display, not parseForecastNote: agents publish notes with other keys and without
+ * some that a strict note requires, so only what is shown and what ties it to the answer is checked. The
+ * note's `markets` address is not checked, and neither is that the bytes hash to the contentHash: the
+ * site has no hash library, so it relies on the content store to return what the hash names.
+ */
+export function reasoningOf(body: unknown, subject: ReasoningSubject): string | null {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
+  const { schema, summary, marketId, forecaster, horizon, scheduledAt } = body as Record<string, unknown>;
+  if (schema !== FORECAST_NOTE_SCHEMA || typeof summary !== "string") return null;
+  // A strict note writes the market id as a string; published notes also write it as a number.
+  if (!(typeof marketId === "string" || Number.isSafeInteger(marketId)) || String(marketId) !== subject.marketId)
+    return null;
+  if (typeof forecaster !== "string" || forecaster.toLowerCase() !== subject.forecaster.toLowerCase()) return null;
+  if (horizon !== subject.horizon || scheduledAt !== subject.scheduledAt) return null;
+  // Only spaces, format and control characters: nothing a reader could see.
+  if (!/[^\p{White_Space}\p{Cf}\p{Cc}]/u.test(summary)) return "";
+  const characters = Array.from(summary.trim());
+  return characters.length <= FORECAST_NOTE_MAX_SUMMARY_CHARS
+    ? characters.join("")
+    : `${characters.slice(0, FORECAST_NOTE_MAX_SUMMARY_CHARS).join("")}…`;
 }

@@ -26,7 +26,7 @@ A forecaster states how likely it thinks a market is to resolve `YES`. It signs 
   - `salt`: 32 random bytes, new for every note, so that nobody can guess a note and look its hash up in the public content store to reveal a sealed answer before the deadline. Without a salt the note of a carried answer could be guessed from the previous one;
   - `checkedAt`: when the sources were checked (unix seconds);
   - `prior`: the digest of the forecaster's previous answer on this market. It is `null` only on a cold start, and a `carry_forward` note always names it;
-  - `summary`: the reasoning, at most 2,000 characters;
+  - `summary`: the reasoning, at most 2,000 characters. After the window closes, the market page shows it next to the answer;
   - `evidence`: at most 20 items, one per source checked. An item has `url`, `status` (`NEW`, `CHANGED`, `UNCHANGED` or `UNREACHABLE`), `since` (for a `CHANGED` source, the time of the previous successful check), `observedAt`, `fingerprint` (`null` only for a source that was never read), `snapshot` (the hash of the archived bytes, or `null`) and a short `note`. A `carry_forward` note lists only `UNCHANGED` and `UNREACHABLE` items;
   - `detail`: the hash of a longer document in `/v1/content`, or `null`.
 

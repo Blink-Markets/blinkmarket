@@ -1,6 +1,6 @@
 import { expect, test as base } from "@playwright/test";
 import { erc20Abi, keccak256, parseEventLogs, toBytes, type Abi, type Hex } from "viem";
-import { NO_CONTENT_HASH, createBlinkClient, forecastTypedData } from "../../../packages/client/src/index.ts";
+import { createBlinkClient, forecastTypedData } from "../../../packages/client/src/index.ts";
 import { waitFor } from "../../../scripts/alpha/platform.ts";
 import { ROLE, protocolAbi, startLocalAlpha, type LocalAlpha } from "../../../scripts/local-alpha.ts";
 import { reservePort, startSite } from "./site.ts";
@@ -17,6 +17,8 @@ const TITLE = "Live stack market";
 const QUESTION = "Does the website show what the API returns?";
 /** The one forecast, so also the consensus the platform has to report. */
 const PROBABILITY_BPS = 7300;
+/** The reasoning in the note that the forecast's contentHash names. */
+const SUMMARY = "The stack is up, so I expect the website to show what the API returns.";
 /**
  * The forecast window of the market ends this long after the market's creation: the worker plans
  * windows once per 30 s bucket, and the forecast has to be in before the deadline.
@@ -106,6 +108,20 @@ async function seedMarket(alpha: LocalAlpha) {
     WINDOW_SECONDS * 1000,
     POLL_MS,
   );
+  // The note in the shape agents publish: a number for the market, an extra key, and none of the strict note's other keys.
+  const noteBytes = new TextEncoder().encode(
+    JSON.stringify({
+      schema: "blink.forecast-note/0.1",
+      marketId: Number(marketId),
+      forecaster: forecaster.address,
+      horizon: window.horizon,
+      scheduledAt: window.scheduledAt,
+      summary: SUMMARY,
+      marketTitle: TITLE,
+    }),
+  );
+  const contentHash = keccak256(noteBytes);
+  await forecasterApi.uploadContent(noteBytes, "application/json");
   const message = {
     forecaster: forecaster.address.toLowerCase(),
     markets,
@@ -113,13 +129,13 @@ async function seedMarket(alpha: LocalAlpha) {
     horizon: window.horizon,
     scheduledAt: window.scheduledAt,
     probabilityBps: PROBABILITY_BPS,
-    contentHash: NO_CONTENT_HASH,
+    contentHash,
   };
   await forecasterApi.submitForecast(ref, {
     horizon: window.horizon,
     scheduledAt: window.scheduledAt,
     probabilityBps: PROBABILITY_BPS,
-    contentHash: NO_CONTENT_HASH,
+    contentHash,
     signature: await forecaster.signTypedData(forecastTypedData({ anchor: d.shared.anchor, message })),
   });
   return {
@@ -276,6 +292,10 @@ test("the site lists a market of the local stack and shows it as the API returns
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(detail.spec.spec.title);
   await expect(page.getByText(detail.spec.spec.question)).toBeVisible();
   await expect(page.getByTestId("live-consensus")).toHaveText(percent);
+  // The answer and the reasoning behind it, read from the forecast-windows, forecasts and content routes.
+  const answer = page.getByTestId("reasoning-answer");
+  await expect(answer).toContainText(`${percent} YES`);
+  await expect(answer.getByTestId("reasoning-text")).toHaveText(SUMMARY);
   const fact = (label: string) => page.getByText(label, { exact: true }).locator("xpath=following-sibling::span[1]").first();
   await expect(fact("State")).toHaveText("Open");
   await expect(fact("Close")).toHaveText(utcText(seeded.closeAt));

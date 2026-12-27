@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CHANGED_URL, FIRST_DEADLINE, MARKET_TITLE, freshnessBody, freshnessWindow, listItem, marketBody, marketsPageBody } from "./live-fixtures.ts";
+import { CHANGED_URL, FIRST_DEADLINE, MARKET_TITLE, agentNote, freshnessBody, freshnessWindow, listItem, marketBody, marketsPageBody, noteHash, reasoningRoutes } from "./live-fixtures.ts";
 import { stubApi } from "./helpers.ts";
 
 // The way from the markets list to a market, and the chart, the change list and the layout of its page,
@@ -27,6 +27,7 @@ const routes = (state = "OPEN") => ({
   "/v1/markets/freshness": { body: { items: [] } },
   "/v1/markets/7": { body: marketBody({ state }) },
   "/v1/markets/7/freshness": { body: freshnessBody(windows) },
+  ...reasoningRoutes(),
 });
 
 async function openMarket(page: Page, state = "OPEN", shown = windows) {
@@ -132,7 +133,7 @@ test("What changed lists the changes newest first, between the chart and How it 
   const observed = await items.evaluateAll((els) => els.map((el) => el.getAttribute("data-observed")!));
   expect(observed).toEqual([...observed].sort().reverse());
   await expect(items.first()).toContainText(/changed between \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC and \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(reported\)/);
-  expect(await page.locator("main h2").allTextContents()).toEqual(["Forecast history", "What changed", "How it resolves"]);
+  expect(await page.locator("main h2").allTextContents()).toEqual(["Forecast history", "Forecasts and reasoning", "What changed", "How it resolves"]);
 });
 
 test("the freshness line counts the latest window's changed sources, with the ones the API left out", async ({ page }) => {
@@ -148,10 +149,16 @@ test("the facts row fits at 900 px", async ({ page }) => {
   expect(tight).toEqual([]);
 });
 
-test("the market page does not overflow at 375 px", async ({ page }) => {
+test("the market page does not overflow at 375 px, also with a long unbroken word in a reasoning", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
+  const long = `Long${"unbroken".repeat(60)}`;
+  // Registered after openMarket's stub, so it answers first.
+  const note = (scheduledAt: number) => ({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(agentNote({ summary: long, scheduledAt })) });
   for (const state of ["OPEN", "FINAL"]) {
-    await openMarket(page, state);
+    await openMarket(page, state, windows.slice(0, 4));
+    await page.route(`**/v1/content/${noteHash(1)}`, (route) => route.fulfill(note(at(3))));
+    await page.reload();
+    await expect(page.getByTestId("reasoning-text").first()).toHaveText(long);
     const overflow = await page.evaluate(() => {
       const limit = window.innerWidth + 1;
       const out: string[] = [];
