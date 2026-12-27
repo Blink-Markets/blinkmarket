@@ -15,3 +15,4 @@ export * from "./evidence.ts";
 export * from "./health.ts";
 
 export * from "./operator-status.ts";
+export * from "./wallet-check.ts";
