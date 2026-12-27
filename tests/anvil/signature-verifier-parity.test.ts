@@ -457,16 +457,13 @@ test("intended differences: what is not a check at all", async () => {
   assert.equal(await outcome(fake.verifyMessage(notAnAddress)), false);
 });
 
-// For a wallet, the real one passes the signature on as it is, and some odd numbers of hex digits
-// make a call that the node refuses. Every request schema wants whole bytes, so none gets this far.
-test("intended difference: half a byte sent to a wallet", async () => {
+// Calldata carries whole bytes only, so half a byte is refused without asking the wallet. Every
+// request schema wants whole bytes, so none gets this far.
+test("half a byte sent to a wallet is refused by both", async () => {
   for (const content of contents)
     for (const digits of [63, 127]) {
       const signature = `0x${"1".repeat(digits)}`;
-      assert.equal(
-        await ask(real, content, wallet, signature),
-        "SignatureCheckUnavailable",
-      );
+      assert.equal(await ask(real, content, wallet, signature), false);
       assert.equal(await ask(fake, content, wallet, signature), false);
     }
 });

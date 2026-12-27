@@ -490,6 +490,33 @@ test("contract wallet maker quote accepted", async () => {
   }
 });
 
+test("an ERC-8010 suffix is refused by name, before the verifier is asked", async () => {
+  const f = await fixture();
+  try {
+    const { rfqId } = await f.openRfq();
+    // A verifier that would take anything: only the relay's own rule can keep the quote out.
+    let asked = 0;
+    f.verifier.verifyTypedData = async () => {
+      asked++;
+      return { valid: true, blockNumber: 1n };
+    };
+    const q = f.quoteFields(WALLET_MAKER);
+    const owned = await f.sign(trader, q);
+    for (const signature of [`0x${"8010".repeat(16)}`, `${owned}${"8010".repeat(16)}`]) {
+      const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.wallet, { quote: q, signature });
+      assert.deepEqual(
+        [res.statusCode, res.json().code, res.json().details?.reason],
+        [400, "INVALID_QUOTE_SIGNATURE", "ERC8010_UNSUPPORTED"],
+        res.body,
+      );
+    }
+    assert.equal(asked, 0);
+    await nothingStored(f);
+  } finally {
+    await f.close();
+  }
+});
+
 test("signature check outage fails closed", async () => {
   const f = await fixture();
   try {

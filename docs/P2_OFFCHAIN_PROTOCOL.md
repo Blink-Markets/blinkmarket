@@ -80,7 +80,7 @@ The relay stores and returns maker-signed quote fields and signature bytes uncha
 - The relay runs the checks above, except the signature, first; then it verifies the signature; then it runs them again (clock, RFQ openness, quote expiry, market tradability, index health, epoch, digest, balance), and the store re-checks under the per-RFQ lock that the RFQ is still open.
 - Every refusal happens before anything is stored. Writes answer `503 INDEX_STALE` while the index lags more than 30 seconds.
 - Quotes go only to the RFQ's taker, cheapest first. The relay may refuse to relay (censorship); it cannot forge or modify a quote.
-- ERC-6492 wrappers and high-s signatures are refused for quotes, because `BlinkMarkets.fillQuote` rejects them: a wrapped quote could never fill.
+- ERC-6492 and ERC-8010 wrappers and high-s signatures are refused for quotes: `BlinkMarkets.fillQuote` takes the signature bytes as they are and never unwraps them. A wrapper answers `400 INVALID_QUOTE_SIGNATURE` with `details.reason` `ERC6492_UNSUPPORTED` or `ERC8010_UNSUPPORTED`.
 - `@blink/client` `verifySignedQuote` is how the taker checks a quote itself; its context carries the same required `unit`. `approvalFor(quote, unit, feeBps)` gives the fee-inclusive allowance, with `unit` from `collateralOf(deployment)` (1,000,000 for a deployment without a `collateral` field).
 - `POST /v1/transactions` and `GET /v1/transactions/:txHash` track a transaction for the protocol generation: the sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor. Statuses are UNKNOWN, INCLUDED, FINALIZED, REVERTED and REORGED. A new hash is first looked up at `BASE_SEPOLIA_RPC_URL`: one the node does not know is `404 NOT_FOUND` (retryable) and is not stored, and `503 CHAIN_UNAVAILABLE` means the node could not be asked or no RPC is configured.
 
@@ -177,7 +177,7 @@ Not adopted in P2 (design §5.1, an implementer decision). The identity is the `
 
 - An identity can be an EOA or a contract wallet that supports ERC-1271 (for example a Coinbase smart account). On-chain fills (`BlinkMarkets`, P2 Task 13) and every off-chain signature check (wallet proof, quote relay, forecasts) accept both. Off-chain checks also accept ERC-6492, except quotes (see above).
 - The platform never creates, funds or custodies a wallet for an agent.
-- Off-chain checks go through `SignatureVerifier` (`viemSignatureVerifier`). It reads the head block and verifies at that block, and an address with no code must give a canonical 65-byte, low-s signature. No source under `apps/` or `packages/*/src` calls `recoverMessageAddress` or `recoverTypedDataAddress` directly.
+- Off-chain checks go through `SignatureVerifier` (`viemSignatureVerifier`). It reads the head block and verifies at that block, and an address with no code must give a canonical 65-byte, low-s signature. A maker with code is asked what `verifySignedQuote` asks it: the calldata `SignatureChecker` sends, the whole word of the answer and 16,777,216 gas. Every answer and failure of a wallet is a verdict; only a node or transport failure is `503 SIGNATURE_CHECK_UNAVAILABLE`. A signature with the ERC-8010 suffix is invalid everywhere. No source under `apps/` or `packages/*/src` calls `recoverMessageAddress` or `recoverTypedDataAddress` directly.
 - Coinbase `awal` 2.12.1 has no contract calls and no typed-data signing, so it serves only for funding and transfers. P3 verifies CDP SDK wallets.
 
 ## Known limitations
