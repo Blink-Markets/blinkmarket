@@ -77,6 +77,7 @@ export function withFreshness(rows: readonly LiveRowView[], batch: MarketFreshne
         windowsBehind: freshness.windowsBehind,
         answers: freshness.latestWindow.answers,
         analysed: freshness.latestWindow.analysed,
+        unknown: freshness.latestWindow.noNote + freshness.latestWindow.unfetched,
       },
     };
   });

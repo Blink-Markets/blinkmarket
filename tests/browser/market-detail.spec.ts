@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CHANGED_URL, FIRST_DEADLINE, MARKET_TITLE, agentNote, freshnessBody, freshnessWindow, listItem, marketBody, marketsPageBody, noteHash, reasoningRoutes } from "./live-fixtures.ts";
+import { CHANGED_URL, FIRST_DEADLINE, MARKET_TITLE, agentNote, batchBody, batchItem, freshnessBody, freshnessWindow, listItem, marketBody, marketsPageBody, noteHash, reasoningRoutes } from "./live-fixtures.ts";
 import { stubApi } from "./helpers.ts";
 
 // The way from the markets list to a market, and the chart, the change list and the layout of its page,
@@ -55,6 +55,41 @@ test("the markets list shows only what the API returned, and says so when there 
   await expect(page.getByTestId("live-markets-empty")).toHaveText("No testnet markets yet.");
   await expect(page.locator("main")).not.toContainText(/sample|fictional/i);
   await expect(page.locator('main a[href*="/markets/"]')).toHaveCount(0);
+});
+
+test("the markets list does not count an answer of unknown status as not analysed", async ({ page }) => {
+  await stubApi(page, {
+    "/v1/markets": { body: marketsPageBody([1, 2, 3, 4].map((id) => listItem(String(id)))) },
+    "/v1/markets/freshness": {
+      body: batchBody([
+        batchItem("4", { analysed: 0, noNote: 3 }),
+        batchItem("3", { analysed: 1, noNote: 1, unfetched: 1 }),
+        batchItem("2", { answers: 1, analysed: 0, noNote: 1 }),
+        batchItem("1"),
+      ]),
+    },
+  });
+  await page.goto("./markets");
+  // Newest first.
+  const words = [
+    "3 answers, analysis status unknown",
+    "1 of 3 answers analysed, 2 unknown (reported)",
+    "1 answer, analysis status unknown",
+    "2 of 3 answers analysed (reported)",
+  ];
+  const cells = page.getByTestId("live-row-freshness");
+  await expect(cells).toHaveCount(words.length);
+  const check = async () => {
+    for (const [i, text] of words.entries()) await expect(cells.nth(i).locator("span").last()).toHaveText(text);
+  };
+  await check();
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await check();
+  const widths = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+  expect(widths.scrollWidth).toBeLessThanOrEqual(widths.innerWidth);
+  const clipped = await cells.locator("span").evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().right > window.innerWidth).map((el) => el.textContent));
+  expect(clipped).toEqual([]);
 });
 
 test("the outcome of a finished market fits the State column on one line", async ({ page }) => {
