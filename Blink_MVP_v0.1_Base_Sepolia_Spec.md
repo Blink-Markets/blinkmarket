@@ -21,7 +21,7 @@ First-version success condition:
 | Item | v0.1 decision |
 | --- | --- |
 | Blockchain | Base Sepolia, chain ID 84532; no mainnet deployment |
-| Collateral asset | Self-deployed Blink Test USD, symbol bUSD, 6 decimals; no value, no redemption promise, not USDC |
+| Collateral asset | Self-deployed Blink Test USD, symbol bUSD, 6 decimals; not USDC |
 | Participation | Public browsing; invite-only API writes and test trading |
 | Question | A single-quarter GAAP gross margin below a given threshold, with a fixed data template |
 | Market creation | An agent proposes, a human admin approves, and the on-chain spec hash is fixed |
@@ -224,7 +224,7 @@ Pausing blocks only new fills. It does not block proposal, challenge, finalize, 
 
 ### 7.1 Two contracts
 
-**BlinkTestUSD:** a standard ERC-20 with 6 decimals; the test mint role is held by the faucet signer; no transfer fee / rebasing / hooks; the contract and the web pages mark it as a valueless test asset.
+**BlinkTestUSD:** a standard ERC-20 with 6 decimals; the test mint role is held by the faucet signer; no transfer fee / rebasing / hooks.
 
 **BlinkMarket:** a single immutable collateral address, a fixed maker address, role management, market state, free collateral, escrow, quote verification and internal positions. It accepts only the token chosen at deployment.
 
@@ -516,7 +516,7 @@ Test gas, faucet and hosting costs are listed separately and must not be mixed u
 
 ### 13.2 The trade confirmation must include
 
-chain = Base Sepolia, token = Blink Test USD (valueless test token), side, quantity, price, taker payment, gas estimate, quote expiry, closeAt, INVALID pays 0.5 per share, and early sell-back is not currently supported.
+chain = Base Sepolia, token = Blink Test USD, side, quantity, price, taker payment, gas estimate, quote expiry, closeAt, INVALID pays 0.5 per share, and early sell-back is not currently supported.
 
 A wallet network error must not be submitted. The approve amount defaults to the amount needed for this quote, and a default unlimited allowance is forbidden. If the quote expires during the approve, request a new quote and do not reuse the old displayed price.
 
