@@ -39,6 +39,10 @@ type Setup = {
   /** What the juror already has staked or waiting to leave. */
   staked?: bigint;
   platformTokens?: bigint;
+  /** The asset refuses to move (paused, or an amount the vault rejects): the approval of a deposit reverts. */
+  assetStuck?: boolean;
+  /** The send of this step of a juror's stake reverts in its estimate. */
+  stakeStuck?: "approve" | "stake";
 };
 
 // "shares" is a vault deployment, "busd" is p2-alpha-1.
@@ -76,9 +80,12 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
       if (functionName === "slashableStake") return setup.staked ?? 0n;
       throw new Error("unexpected read " + functionName);
     },
-    // The registry refuses `joinRole(JUROR)` (`JurorUsesToken`), so the estimate that comes before a send reverts.
-    estimateContractGas: async ({ functionName, args }: { functionName: string; args?: readonly unknown[] }) => {
+    estimateContractGas: async ({ address, functionName, args }: { address: string; functionName: string; args?: readonly unknown[] }) => {
+      // The registry refuses `joinRole(JUROR)` (`JurorUsesToken`), so the estimate that comes before a send reverts.
       if (functionName === "joinRole" && args![0] === ROLE.JUROR) throw new Error("JurorUsesToken");
+      if (functionName === setup.stakeStuck && (functionName === "stake" || args?.[0] === JURORS))
+        throw new Error("execution reverted");
+      if (setup.assetStuck && address === ASSET && functionName === "approve") throw new Error("execution reverted");
       return 100_000n;
     },
     waitForTransactionReceipt: async () => ({ status: "success" }),
@@ -372,6 +379,53 @@ test("a juror with stake that cannot fund a top-up logs it and goes on", async (
   await joinOnChain(trader.ctx);
   assert.deepEqual(trader.calls, []);
   assert.ok(trader.events.includes("juror_top_up_skipped"));
+});
+
+test("a juror with stake goes on when the asset it holds cannot be deposited", async () => {
+  // Fully staked, with one base unit of the asset.
+  const full = fakeAgent("shares", { ...joined, staked: 10n * SHARE, assets: 1n, assetStuck: true }, ["juror"]);
+  await joinOnChain(full.ctx);
+  assert.deepEqual(full.calls, []);
+  assert.ok(full.events.includes("deposit_failed"));
+  // Slashed, with the shares for the top-up already: it still stakes them.
+  const held = fakeAgent("shares", { ...joined, staked: 4n * SHARE, shares: 100n * SHARE, assets: 1n, assetStuck: true }, ["juror"]);
+  await joinOnChain(held.ctx);
+  assert.deepEqual(held.calls, stakeCalls(6n * SHARE));
+  // Slashed, and only the asset could pay: the top-up is skipped, whether or not a role is still to join.
+  for (const roles of [["juror"], ["juror", "proposer"]]) {
+    const poor = fakeAgent("shares", { registered: true, staked: 4n * SHARE, assets: refill, assetStuck: true }, roles);
+    await joinOnChain(poor.ctx);
+    assert.deepEqual(poor.calls, [], roles.join());
+    assert.ok(poor.events.includes("juror_top_up_skipped"), roles.join());
+    assert.ok(poor.events.includes("deposit_failed"), roles.join());
+  }
+});
+
+test("a juror with stake goes on when the approval or the stake of its top-up fails", async () => {
+  for (const [stakeStuck, sent] of [
+    ["approve", []],
+    ["stake", ["approve"]],
+  ] as const) {
+    const juror = fakeAgent("shares", { ...joined, shares: 100n * SHARE, staked: 4n * SHARE, stakeStuck }, ["juror"]);
+    await joinOnChain(juror.ctx);
+    assert.deepEqual(names(juror.calls), sent, stakeStuck);
+    assert.deepEqual(juror.logged["juror_top_up_skipped"], { staked: (4n * SHARE).toString(), code: "Error" }, stakeStuck);
+    assert.equal(juror.events.includes("juror_staked"), false, stakeStuck);
+    // Without a stake there is no vote to reveal: the start stops.
+    const fresh = fakeAgent("shares", { ...joined, shares: 100n * SHARE, stakeStuck }, ["juror"]);
+    await assert.rejects(joinOnChain(fresh.ctx), /execution reverted/, stakeStuck);
+  }
+});
+
+test("without a juror's stake a deposit that fails still stops the start", async () => {
+  for (const [setup, roles] of [
+    [{ ...joined, shares: SHARE, assets: refill }, ["maker"]],
+    [{ ...joined, shares: 100n * SHARE, assets: refill }, ["juror"]],
+  ] as const) {
+    const agent = fakeAgent("shares", { ...setup, assetStuck: true }, [...roles]);
+    await assert.rejects(joinOnChain(agent.ctx), /execution reverted/);
+    assert.deepEqual(agent.calls, [], roles.join());
+  }
 });
 
 test("a juror without stake and without funds stops with INSUFFICIENT_FUNDS", async () => {

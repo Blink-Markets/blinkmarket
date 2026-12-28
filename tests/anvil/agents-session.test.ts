@@ -216,6 +216,7 @@ async function onboarding(who: "maker" | "taker", roles: AgentContext["roles"]) 
   const mintTo = (to: Address, amount: bigint) =>
     write(asset, parseAbi(["function mint(address to, uint256 amount)"]), "mint", [to, amount]);
   const mint = (amount: bigint) => mintTo(account.address, amount);
+  const blacklist = () => write(asset, parseAbi(["function setBlacklisted(address who, bool on)"]), "setBlacklisted", [account.address, true]);
   const othersDeposit = async (amount: bigint) => {
     await mintTo(admin.address, amount);
     await write(asset, agentAbi.usd, "approve", [share, amount]);
@@ -223,7 +224,7 @@ async function onboarding(who: "maker" | "taker", roles: AgentContext["roles"]) 
   };
   const balanceOf = (token: Address) =>
     anvil.publicClient.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [account.address] }) as Promise<bigint>;
-  return { anvil, d, ctx, mint, othersDeposit, assets: () => balanceOf(asset), shares: () => balanceOf(share) };
+  return { anvil, d, ctx, mint, blacklist, othersDeposit, assets: () => balanceOf(asset), shares: () => balanceOf(share) };
 }
 
 test("a restart deposits the asset an onboarded maker was sent, so that it can fund its working balance", { timeout: 60_000 }, async () => {
@@ -306,6 +307,25 @@ test("a staked juror restarted without the funds for its maker role sends no dep
     // With the funds for the working balance too: depositMaker still reverts without the role.
     await mint(20n * 10n ** 6n);
     assert.deepEqual(await makerTicks(anvil, ctx), { sent: 0, thrown: Array(3).fill("MAKER_ROLE_NOT_HELD"), deposited: [] });
+  } finally {
+    await anvil.stop();
+  }
+});
+
+test("a staked juror that the asset blacklists starts, although the asset it was sent cannot be deposited", { timeout: 60_000 }, async () => {
+  const { anvil, ctx, mint, blacklist, assets, shares } = await onboarding("taker", ["juror"]);
+  try {
+    await mint(100n * 10n ** 6n);
+    await joinOnChain(ctx);
+    const spare = await shares();
+    assert.ok(spare > 89n * 10n ** 18n, "fully staked, with shares to spare");
+    await mint(10n ** 6n);
+    await blacklist();
+    const events: string[] = [];
+    Object.assign(ctx, { log: Object.assign((event: string) => void events.push(event), { redact: () => undefined }) });
+    await joinOnChain(ctx);
+    assert.deepEqual(events, ["deposit_failed"]);
+    assert.deepEqual([await assets(), await shares()], [10n ** 6n, spare]);
   } finally {
     await anvil.stop();
   }
