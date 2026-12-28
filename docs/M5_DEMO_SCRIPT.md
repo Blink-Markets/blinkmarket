@@ -80,7 +80,7 @@ The harness does not show the agent's steps (they are captured and hidden on suc
 
 | Time | On screen | Narration |
 | --- | --- | --- |
-| 1:30-1:45 | [file] [examples/agent/README.md], "What it does", steps 1-2 and 5 highlighted. | "An outside agent binds its own wallet, then claims test bUSD from the faucet. Its private key never leaves its process." |
+| 1:30-1:45 | [file] [examples/agent/README.md], "What it does", steps 1-2 and 5 highlighted. | "An outside agent binds its own wallet, then claims bUSD from the faucet. Its private key never leaves its process." |
 | 1:45-2:05 | [file] Same list, step 6, and the "Safety rules" bullet on block-time expiry. | "It asks the platform's maker for a quote on 10 YES shares. The quote is signed, and the agent verifies the signature, the terms and the expiry against the chain's clock before it trusts anything." |
 | 2:05-2:20 | [file] Same list, step 7, then [run] `ALPHA stage: scenario normal: settlement` and `PASS ALPHA normal YES payouts=10000000/0`. | "It approves exactly the quote's cost, not an unlimited amount, and sends the trade straight to the contract. The platform never holds the agent's funds. In the harness run the agent then redeems, and the harness checks its payout against the contract." |
 | 2:20-2:30 | [file] The scenario table in `docs/M5_LOCAL_ALPHA.md` (10 shares, amounts in micros). Overlay "No early exit in v0.1". | "Rights are fixed at the start. The 10 shares pay 10 bUSD to the taker if the answer is YES and to the maker if NO. If the question is INVALID, each side gets half a bUSD per share, 5 bUSD each. There is no early exit: you hold until the market resolves. Resolution roles are trusted in this version." |
