@@ -42,6 +42,9 @@
 .docs-article h2:hover .docs-anchor, .docs-article h3:hover .docs-anchor, .docs-anchor:focus-visible { opacity: 1; }
 .docs-article blockquote { margin: 0 0 18px; padding: 4px 16px; border-left: 3px solid var(--rule); color: var(--ink-soft); }
 
+/* The agent guide has this link where the other pages have the copy menu */
+.docs-raw { flex: none; padding-block: 8px; font-size: 14px; }
+
 /* Copy page split button */
 .docs-copypage { position: relative; display: inline-flex; flex: none; }
 .docs-copypage > button { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; background: var(--paper); color: var(--ink); border: 1px solid var(--ink); padding: 7px 12px; cursor: pointer; }

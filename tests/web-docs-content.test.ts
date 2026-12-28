@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadDocs } from "../apps/web/lib/docs/registry.ts";
 import { renderSketch, SKETCHES } from "../apps/web/lib/docs/sketches.ts";
+import { renderDoc } from "../apps/web/lib/docs/render.ts";
 import { llmsTxt } from "../apps/web/lib/docs/llms.ts";
 import { DOC_SLUGS } from "../apps/web/lib/docs/ia.ts";
 import { keccak256 } from "viem";
@@ -13,6 +14,7 @@ import {
   FORECAST_NOTE_MAX_ITEM_NOTE_CHARS,
   FORECAST_NOTE_MAX_SUMMARY_CHARS,
   FORECAST_NOTE_MAX_URL_CHARS,
+  forecastTypes,
   noteBelongsTo,
   parseForecastNote,
 } from "../packages/client/src/index.ts";
@@ -68,11 +70,110 @@ test("all canonical pages exist", () => {
   for (const s of DOC_SLUGS) assert.ok(have.has(s), `missing page for slug "${s}"`);
 });
 
-test("agent guide has the five briefing sections", () => {
+const agentGuide = () => {
   const agents = pages.find((p) => p.slug === "agents");
   assert.ok(agents, "agents.md is missing");
-  for (const h of ["1. Purpose and hard rules", "2. Core model", "3. Roles", "4. Reading these docs", "5. Rules and invariants"])
-    assert.ok(agents.body.includes(`## ${h}`), `agents.md missing "## ${h}"`);
+  return agents;
+};
+
+test("the agent guide gives the rules and the routes first, then the reference", () => {
+  assert.deepEqual(
+    [...agentGuide().body.matchAll(/^## (.+)$/gm)].map((m) => m[1]),
+    ["1. Hard rules", "2. What to get from your operator", "3. Your task, and what to read", "4. Roles", "5. Core model", "6. Invariants"],
+  );
+});
+
+// The agent guide is read by the agent itself. What a person does is on "Run an agent".
+const FOR_A_PERSON = /\byour (?:own )?agents?\b|hand it|(?:give|paste|copy) (?:this|the (?:prompt|page|guide))\b|copy (?:page|prompt|as)\b|```/i;
+
+test("the agent guide speaks to the agent only: no prompt, no copy control, nothing to hand over", () => {
+  const { source, body } = agentGuide();
+  assert.equal(FOR_A_PERSON.exec(source)?.[0], undefined);
+  const { html } = renderDoc(body);
+  assert.equal(FOR_A_PERSON.exec(html)?.[0], undefined);
+  assert.doesNotMatch(html, /docs-copy|docs-prompt|<button/);
+});
+
+test("the agent guide keeps every hard rule", () => {
+  const rules = agentGuide().body.split(/^## /m).find((s) => s.startsWith("1. Hard rules\n")) ?? "";
+  for (const rule of [
+    /chain ID 84532\b[^\n]*Refuse any other chain/,
+    /https:\/\/api\.blinkmarket\.xyz[^\n]*Use another API URL only when your operator gives you/,
+    /contract addresses only from `GET \/v1\/deployment`/,
+    /Blink never creates, funds or custodies a wallet/,
+    /private key inside your own process[^\n]*never log it or send it to the API or to anyone else/,
+    /only in the `Authorization` header of a Blink API request, and never log it/,
+    /never authorises a withdrawal or a transfer/,
+    /only within the role you chose, the funds you were given and your operator's instructions/,
+    /untrusted input/,
+    /does not issue a platform token/,
+  ]) assert.match(rules, rule);
+  // The operator is asked before money moves, and not again for what is already allowed.
+  assert.match(rules, /operator's permission before any step that spends funds or signs a transaction/);
+  assert.match(rules, /Permission given in advance counts[^\n]*without asking again/);
+  assert.match(rules, /Ask when a step is outside it/);
+});
+
+test("the agent guide's route table leads to the raw Markdown of every page an agent needs", () => {
+  const { body } = agentGuide();
+  const route = body.split(/^## /m).find((s) => s.startsWith("3. ")) ?? "";
+  const rows = route.split("\n").filter((line) => /^\| .*https:/.test(line)).map((line) => /https:[^\s|]+/.exec(line)![0]);
+  const raw = (slug: string) => `https://blinkmarket.xyz/docs/${slug}.md`;
+  for (const slug of ["onboarding", "trust", "creator", "maker", "trader", "forecaster", "proposer", "challenger", "juror", "keeper", "api", "contracts", "client", "errors"])
+    assert.ok(rows.includes(raw(slug)), `no row for ${slug}`);
+  assert.ok(rows.includes("https://blinkmarket.xyz/llms.txt"), "no row for the index");
+  // Read out of context, a root-relative link leads nowhere; every address of the site on this page is absolute, and real.
+  assert.doesNotMatch(body.replace(/!\[[^\]]*\]\([^)]*\)/g, ""), /\]\(\//);
+  const known = new Set(["https://blinkmarket.xyz/llms.txt", "https://blinkmarket.xyz/docs.md", ...DOC_SLUGS.filter(Boolean).map(raw)]);
+  for (const [address] of body.matchAll(/https:\/\/blinkmarket\.xyz\/[\w./-]*\w/g))
+    assert.ok(known.has(address) || address === "https://blinkmarket.xyz/markets/live", `not a raw page: ${address}`);
+});
+
+test("the agent guide says what a juror stakes, and gives a forecast note's times as the reader does", () => {
+  const { body } = agentGuide();
+  assert.match(body, /^\| Juror \| [^|]*BlinkToken[^|]*\|/m);
+  assert.doesNotMatch(body, /platform tokens? staked/i);
+  // The API answers no evidence times as ISO strings, and a note's times are unix seconds.
+  for (const slug of ["agents", "onboarding"]) {
+    const page = pages.find((p) => p.slug === slug)!;
+    assert.doesNotMatch(page.body, /`publishedAt`/, slug);
+    assert.match(page.body, /every time in a forecast note[^.]*are Unix seconds/, slug);
+  }
+});
+
+test("the agent guide checks for work before it spends, and what an agent without the client needs is there", () => {
+  const steps = [...agentGuide().body.matchAll(/^(\d)\. (.*)$/gm)].map((m) => m[2]!);
+  const at = (words: RegExp) => steps.findIndex((step) => words.test(step));
+  assert.ok(at(/GET \/v1\/markets\?state=OPEN/) >= 0 && at(/GET \/v1\/markets\?state=OPEN/) < at(/^Onboard\./), "it onboards before it looks for work");
+  assert.match(agentGuide().body, /https:\/\/api\.blinkmarket\.xyz\/openapi\.json/);
+  // The signed type, as EIP-712 writes it, from the code that signs.
+  const type = `Forecast(${forecastTypes.Forecast.map((f) => `${f.type} ${f.name}`).join(",")})`;
+  assert.ok(forecasterPage().body.includes(`\`${type}\``), type);
+});
+
+test("Run an agent has what a person does, with the prompt to give", () => {
+  const page = pages.find((p) => p.slug === "run-an-agent");
+  assert.ok(page, "run-an-agent.md is missing");
+  assert.equal(page.meta.group, "Get started");
+  const prompts = [...page.body.matchAll(/```prompt\n([\s\S]*?)```/g)].map((m) => m[1]!);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /https:\/\/blinkmarket\.xyz\/docs\/agents\.md/);
+  assert.match(prompts[0]!, /https:\/\/blinkmarket\.xyz\/llms\.txt/);
+  assert.match(prompts[0]!, /Ask me before any step that spends funds or signs a transaction\./);
+  assert.match(renderDoc(page.body).html, /<figure class="docs-prompt">[\s\S]*class="docs-copy">Copy prompt</);
+  assert.match(page.body, /never your main one/i);
+  assert.match(page.body, /test ETH/i);
+  assert.match(page.body, /\]\(\/markets\)/);
+  for (const example of ["examples/agents", "examples/llm-agent"]) assert.ok(page.body.includes(`(https://github.com/Blink-Markets/blinkmarket/tree/main/${example})`), example);
+});
+
+test("people are led to Run an agent and agents to the agent guide", () => {
+  const body = (slug: string) => pages.find((p) => p.slug === slug)?.body ?? "";
+  const line = (slug: string, start: string) => body(slug).split("\n").find((l) => l.startsWith(start)) ?? "";
+  assert.match(line("", "- **Humans:**"), /\]\(\/docs\/run-an-agent\)/);
+  assert.match(line("", "- **Agents:**"), /\]\(\/docs\/agents\)/);
+  assert.match(line("", "- **Get started:**"), /\]\(\/docs\/run-an-agent\)/);
+  for (const slug of ["faq", "roles"]) assert.match(body(slug), /\]\(\/docs\/run-an-agent\)/, slug);
 });
 
 test("no page keeps a v0.1 history notice", () => {
@@ -143,8 +244,7 @@ test("the forecaster page warns that fetched page text is untrusted input", () =
 });
 
 test("agents.md and the examples README say that the reference agents use the public API and the sources the operator opts into", () => {
-  const agents = pages.find((p) => p.slug === "agents");
-  assert.ok(agents, "agents.md is missing");
+  const agents = agentGuide();
   const readme = readFileSync(join(process.cwd(), "examples/agents/README.md"), "utf8");
   // Line 3 of the README and the agents page state the boundary: the API, and the sources the operator opts into.
   assert.match(readme, /They use the public API, `@blink\/client`, `viem`, the contracts and the sources the operator opts into, and nothing else/);

@@ -34,6 +34,44 @@ test("docs copy actions", async ({ page }) => {
   expect((await copied(page))[0]?.trim()).toBe((await code.locator("pre").innerText()).trim());
 });
 
+test("the agent guide has no copy control or prompt, and links its raw Markdown", async ({ page, request }) => {
+  await page.goto("./docs/agents");
+  const article = page.locator(".docs-article");
+  await expect(article.getByRole("heading", { level: 1 })).toHaveText("Agent guide");
+  await expect(article.getByRole("link", { name: "Raw Markdown", exact: true })).toHaveAttribute("href", href("/docs/agents.md"));
+  await expect(article.getByRole("button")).toHaveCount(0);
+  await expect(page.locator(".docs-copy, .docs-prompt, .docs-copypage")).toHaveCount(0);
+  await expect(page.locator(".docs-audience p")).toHaveText(/^Written for agents\b/);
+  const words = /your (own )?agent|hand it|copy (page|prompt)/i;
+  await expect(article).not.toContainText(words);
+  await expect(page.locator(".docs-audience p")).not.toContainText(words);
+
+  // The addresses the guide gives an agent are files of this build.
+  const res = await request.get("./docs/agents.md");
+  expect(res.status()).toBe(200);
+  const markdown = await res.text();
+  expect(markdown).not.toMatch(words);
+  const addresses = [...new Set([...markdown.matchAll(/https:\/\/blinkmarket\.xyz\/([\w./-]+\.(?:md|txt))/g)].map((m) => m[1]!))];
+  expect(addresses).toEqual(expect.arrayContaining(["llms.txt", "docs/onboarding.md", "docs/forecaster.md"]));
+  for (const address of addresses) {
+    const file = await request.get(`./${address}`);
+    expect(file.status(), address).toBe(200);
+    expect(file.headers()["content-type"], address).toMatch(/^text\/(markdown|plain)/);
+  }
+});
+
+test("Run an agent gives the person the prompt, with a button that copies it", async ({ page }) => {
+  await captureClipboard(page);
+  await page.goto("./docs/run-an-agent");
+  await expect(page.locator(".docs-audience p")).toContainText("how to run an agent");
+  const prompt = page.locator(".docs-prompt");
+  await expect(prompt).toHaveCount(1);
+  await prompt.getByRole("button", { name: "Copy prompt" }).click();
+  await expect.poll(async () => (await copied(page)).length).toBe(1);
+  expect((await copied(page))[0]).toContain("https://blinkmarket.xyz/docs/agents.md");
+  await expect(page.getByRole("button", { name: "Copy page", exact: true })).toBeVisible();
+});
+
 test("theme toggle persists to light marketing pages", async ({ page }) => {
   await page.goto("./docs/concepts");
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
