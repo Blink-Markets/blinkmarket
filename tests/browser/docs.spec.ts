@@ -129,3 +129,54 @@ for (const [name, link] of [
     await expect(page.locator("main h1")).toHaveText("The people behind Blink");
   });
 }
+
+/** Where the element is, against the bottom of the site header, which stays on screen. */
+const belowHeader = (page: Page, selector: string) =>
+  page.evaluate((target) => {
+    const header = document.querySelector("header")!.getBoundingClientRect();
+    const box = document.querySelector(target)!.getBoundingClientRect();
+    return { header: header.bottom, top: box.top, bottom: box.bottom, screen: window.innerHeight };
+  }, selector);
+
+async function expectClearOfHeader(page: Page, selector: string): Promise<void> {
+  await expect.poll(async () => {
+    const at = await belowHeader(page, selector);
+    // The header has stuck to the top, so the page has scrolled, and the whole element is between it and the bottom of the screen.
+    return at.header < 100 && at.top >= at.header && at.bottom <= at.screen ? "clear" : JSON.stringify(at);
+  }, { message: selector }).toBe("clear");
+}
+
+test("a jump to a heading shows the whole heading below the site header", async ({ page }) => {
+  await page.goto("./docs/trust");
+  await page.waitForLoadState("networkidle");
+  const jumps = [
+    page.locator(`h2#${PLACE} a.docs-anchor`),
+    page.locator(`.docs-article p a[href$="#${PLACE}"], .docs-article li a[href$="#${PLACE}"]`).first(),
+  ];
+  // The contents list is shown on wide screens only.
+  if (page.viewportSize()!.width >= 1100) jumps.push(page.locator(`.docs-toc a[href$="#${PLACE}"]`));
+  for (const jump of jumps) {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await jump.click();
+    await expect(page.locator(`h2#${PLACE}`)).toBeFocused();
+    await expectClearOfHeader(page, `h2#${PLACE}`);
+  }
+});
+
+for (const [path, heading] of [["trust", `h2#${PLACE}`], ["client", "h3#reading-how-fresh-a-market-is"]] as const) {
+  test(`opening /docs/${path} at a heading shows the whole ${heading.slice(0, 2)} below the site header`, async ({ page }) => {
+    await page.goto(`./docs/${path}#${heading.slice(3)}`);
+    await page.waitForLoadState("networkidle");
+    await expectClearOfHeader(page, heading);
+  });
+}
+
+test("the docs sidebar and the contents list stay below the site header while the page scrolls", async ({ page }) => {
+  // Both lists stand still on wide screens only; the lowest of these heights scrolls the sidebar inside itself.
+  for (const height of [900, 600]) {
+    await page.setViewportSize({ width: 1440, height });
+    await page.goto("./docs/trust");
+    await page.evaluate(() => window.scrollTo(0, 1500));
+    for (const list of [".docs-sidebar", ".docs-toc"]) await expectClearOfHeader(page, list);
+  }
+});
