@@ -29,20 +29,20 @@ test("prefetching the Team page does not download its photos", async ({ page }, 
   page.on("request", (request) => {
     if (/\/team\/[^/]+\.(png|jpg|webp)$/.test(new URL(request.url()).pathname)) photos.push(request.url());
   });
-  // The content of a page: the part that lists what to preload for it.
-  const content = (path: string) =>
-    page.waitForResponse((response) => {
-      const segment = response.request().headers()["next-router-segment-prefetch"] ?? "";
-      return segment.startsWith(`/${path}/`) && segment.endsWith("__PAGE__");
-    });
-  const team = content("team");
-  const docs = content("docs");
+  // The Team page's content lists what to preload for it. One more image is added at its end: once the browser asks for
+  // that one, it has acted on the whole list, and it still reads the list as this test writes it.
+  let content = "";
+  await page.route(/\/team[/?]/, async (route) => {
+    if (!route.request().headers()["next-router-segment-prefetch"]?.endsWith("__PAGE__")) return route.fallback();
+    const response = await route.fetch();
+    content = await response.text();
+    await route.fulfill({ response, body: `${content.trimEnd()}\n:HL["/listed-last.png","image"]\n` });
+  });
+  await page.route("**/listed-last.png", (route) => route.fulfill({ status: 204 }));
+  const last = page.waitForRequest("**/listed-last.png");
   await page.goto("./");
-  const payload = await (await team).text();
-  expect(payload).toContain("brian-huang");
-  expect([...payload.matchAll(/HL\[[^\]]*\]/g)].map((match) => match[0]).filter((hint) => hint.includes("image"))).toEqual([]);
-  // The Docs page is asked for after it, and by then the browser has acted on the Team page's payload.
-  await docs;
+  await last;
+  expect(content).toContain("brian-huang");
   expect(photos).toEqual([]);
 
   // The photos still load when the page is opened.

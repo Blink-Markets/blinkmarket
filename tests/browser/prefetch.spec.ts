@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { batchBody, batchItem, liveRoutes, listItem, marketsPageBody } from "./live-fixtures.ts";
 import { BASE_PATH, href, IS_EXPORT, scrollThrough, stubApi } from "./helpers.ts";
 
@@ -7,16 +7,23 @@ import { BASE_PATH, href, IS_EXPORT, scrollThrough, stubApi } from "./helpers.ts
 // payload of a page preloads its styles and fonts, and the browser warns about each one that the open page does not use,
 // so every page loads the same ones.
 
-type PagePart = { path: string; part: string | undefined; prefetch: boolean };
+type PagePart = { path: string; part: string | undefined; prefetch: boolean; answered: boolean };
 
 /** The parts of pages that the browser fetches for a link. (Before them, the static export is asked for the page's headers.) */
 function pageRequests(page: Page): PagePart[] {
   const requests: PagePart[] = [];
+  const parts = new Map<Request, PagePart>();
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (request.resourceType() !== "fetch" || request.method() === "HEAD" || url.origin !== new URL(page.url()).origin) return;
     const headers = request.headers();
-    requests.push({ path: url.pathname, part: headers["next-router-segment-prefetch"], prefetch: headers["next-router-prefetch"] !== undefined });
+    const part = { path: url.pathname, part: headers["next-router-segment-prefetch"], prefetch: headers["next-router-prefetch"] !== undefined, answered: false };
+    requests.push(part);
+    parts.set(request, part);
+  });
+  page.on("requestfinished", (request) => {
+    const part = parts.get(request);
+    if (part !== undefined) part.answered = true;
   });
   return requests;
 }
@@ -56,6 +63,9 @@ const HEADER = ["/docs", "/how-it-works", "/markets", "/team"];
 /** The pages whose content was fetched, one entry for each time. The content is asked for last, with the part all pages share. */
 const contents = (requests: PagePart[]) =>
   requests.filter((r) => r.part?.endsWith("__PAGE__")).map((r) => r.path.replace(BASE_PATH, "").replace(/\/(__next\..*)?$/, "")).sort();
+/** Waits until these pages are fetched and every answer is in: a click before that asks for the page itself. */
+const haveArrived = (requests: PagePart[], pages: readonly string[]) =>
+  expect.poll(() => ({ pages: contents(requests), open: requests.filter((r) => !r.answered).length })).toEqual({ pages: [...pages].sort(), open: 0 });
 const primary = (page: Page) => page.getByRole("navigation", { name: "Primary" });
 
 const LIVE = "/markets/live";
@@ -153,11 +163,10 @@ for (const [means, act] of Object.entries(reach)) {
   test(`${means} reaching a link fetches its page, once, and a click then fetches nothing more`, async ({ page }) => {
     const requests = pageRequests(page);
     await page.goto("./team");
-    await expect.poll(() => contents(requests)).toEqual(["/docs", "/how-it-works", "/markets"]);
+    await haveArrived(requests, early["./team"]);
     const link = page.locator("footer").getByRole("link", { name: "Architecture" });
-    const content = page.waitForResponse((response) => (response.request().headers()["next-router-segment-prefetch"] ?? "").endsWith("__PAGE__") && response.url().includes("/docs/architecture"));
     await act(link);
-    await content;
+    await haveArrived(requests, [...early["./team"], "/docs/architecture"]);
     // Left and reached again.
     await page.locator("footer").getByRole("link", { name: "GitHub" }).hover();
     await page.locator("footer").getByRole("link", { name: "GitHub" }).focus();
@@ -187,7 +196,7 @@ test("a tap in the phone menu finds its page fetched, and fetches nothing more",
   await stubMarkets(page);
   const requests = pageRequests(page);
   await page.goto("./docs/trust");
-  await expect.poll(() => contents(requests)).toEqual(HEADER);
+  await haveArrived(requests, HEADER);
   const menu = page.getByRole("button", { name: "Menu" });
   await menu.tap();
   await expect(primary(page)).toHaveAttribute("data-open", "true");
@@ -253,7 +262,7 @@ test("going through the header leaves no preload unused and fetches no page twic
   await stubMarkets(page);
   const requests = pageRequests(page);
   await page.goto("./");
-  await expect.poll(() => contents(requests)).toEqual(HEADER);
+  await haveArrived(requests, HEADER);
   const visits = [["Markets", "/markets"], ["How it works", "/how-it-works"], ["Team", "/team"], ["Docs", "/docs"]] as const;
   const at = (path: string) => expect(page).toHaveURL(new RegExp(`${href(path)}$`));
   for (const [name, path] of visits) {
@@ -261,9 +270,10 @@ test("going through the header leaves no preload unused and fetches no page twic
     await at(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.waitForLoadState("networkidle");
+    // The rows of the list add their page.
+    if (path === "/markets") await haveArrived(requests, [...HEADER, LIVE]);
     expect(await unusedPreloads(page), name).toEqual([]);
   }
-  // The rows of the list add their page.
   expect(contents(requests), "no page is fetched twice").toEqual([...HEADER, LIVE].sort());
   expect(requests.filter((r) => !r.prefetch)).toEqual([]);
   await page.goBack();
