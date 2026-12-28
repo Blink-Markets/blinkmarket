@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { FIRST_DEADLINE, MARKET_TITLE, liveRoutes, marketBody } from "./live-fixtures.ts";
+import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, agentNote, batchBody, batchItem, defaultWindows, freshnessBody, listItem, liveRoutes, marketBody, marketsPageBody, noteHash } from "./live-fixtures.ts";
 import { stubApi } from "./helpers.ts";
 
 // The top of a market's page: what stands under the title, the four facts, and the whole question and the
@@ -34,6 +34,23 @@ const full = (page: Page) => page.getByTestId("live-full-question");
 /** The value of the row of "How it resolves" with this name. */
 const row = (page: Page, name: string) => page.locator(`section[aria-labelledby="res-h"] dt:text-is("${name}") + dd`);
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+/** What reaches past the window or spills out of its box, widest first: what a failed overflow check says. */
+const widest = (page: Page) =>
+  page.evaluate(() => {
+    const scrolls = (el: Element | null): boolean => el !== null && el !== document.body && (getComputedStyle(el).overflowX !== "visible" || scrolls(el.parentElement));
+    return [...document.querySelectorAll("body *")]
+      .filter((el) => !scrolls(el.parentElement))
+      .map((el) => {
+        const past = el.getBoundingClientRect().right - window.innerWidth;
+        const spill = getComputedStyle(el).overflowX === "visible" && el.clientWidth > 1 ? el.scrollWidth - el.clientWidth : 0;
+        return { el, by: Math.round(Math.max(past, spill)) };
+      })
+      .filter(({ by }) => by > 1)
+      .sort((a, b) => b.by - a.by)
+      .slice(0, 8)
+      .map(({ el, by }) => `${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""} ${by}px too wide: ${el.textContent?.slice(0, 40)}`)
+      .join("\n");
+  });
 
 test("a short question with no address stands under the title, and whole under How it resolves", async ({ page }) => {
   await open(page, { question: SHORT });
@@ -146,7 +163,7 @@ for (const width of [1440, 1024, 768, 375, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await open(page, { question: HUGE, sources: [UNBROKEN, ADDRESS, "https://example.org/c"] });
       await expect(full(page)).toHaveText(HUGE);
-      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      expect(await overflow(page), await widest(page)).toBeLessThanOrEqual(0);
       const outside = await page.getByTestId("live-facts").locator("*").evaluateAll((els) =>
         els.filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1 || el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline").map((el) => el.outerHTML.slice(0, 80)),
       );
@@ -160,6 +177,50 @@ for (const width of [1440, 1024, 768, 375, 320]) {
       });
       expect(gap).toBeLessThan(10);
     });
+  });
+}
+
+// `overflow-wrap: anywhere` also lets a box be narrower than its longest word, and WebKit does not do that
+// everywhere. So the layout must not depend on it: with `break-word`, which only breaks the lines, nothing may
+// reach past the window either, whatever text of the API it holds.
+const WORD = "unbroken".repeat(40);
+const breakLinesOnly = (page: Page) => page.addStyleTag({ content: "*, *::before, *::after { overflow-wrap: break-word !important; word-break: normal !important; }" });
+
+for (const width of [1440, 768, 375, 320]) {
+  test(`at ${width} px no box of a market page needs a long word to break for its own width`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const resolution = { yes: `yes ${WORD}`, no: `no ${WORD}`, invalid: `invalid ${WORD}` };
+    const spec = { schema: "blink.market-spec/0.2", title: WORD.slice(0, 160), question: HUGE, class: "B", resolution, sources: [UNBROKEN, ADDRESS, UNBROKEN] };
+    const theses = { makerThesis: `maker ${WORD}`, takerThesis: `taker ${WORD}`, takerSide: "YES", fills: [{ n: 1, priceBps: 7800, txHash: `0x${"1".repeat(64)}` }] };
+    const windows = defaultWindows().map((w) => ({ ...w, evidence: w.evidence.map((e) => ({ ...e, url: UNBROKEN })) }));
+    await stubApi(page, {
+      ...liveRoutes(),
+      "/v1/markets/7": { body: marketBody({ spec: { ok: true, spec } }) },
+      "/v1/markets/7/freshness": { body: freshnessBody(windows) },
+      ...Object.fromEntries(FORECASTERS.map((forecaster, i) => [`/v1/content/${noteHash(i + 1)}`, { body: agentNote({ summary: WORD, forecaster, tradeTheses: theses }) }])),
+    });
+    await page.goto("./markets/live/?id=7");
+    await expect(page.getByTestId("thesis-text").first()).toBeVisible();
+    await expect(page.getByTestId("change").first()).toContainText("segmentsegment");
+    await breakLinesOnly(page);
+    expect(await overflow(page), await widest(page)).toBeLessThanOrEqual(0);
+    expect(await widest(page)).toBe("");
+  });
+
+  test(`at ${width} px no box of the list of markets needs a long word to break for its own width`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await stubApi(page, {
+      "/v1/markets": { body: marketsPageBody([listItem("1", { title: WORD.slice(0, 160) }), listItem("2", { title: WORD.slice(0, 160), state: "FINAL", finalOutcome: "YES" })]) },
+      "/v1/markets/freshness": { body: batchBody([batchItem("2"), batchItem("1")]) },
+    });
+    for (const path of ["./markets", "./"]) {
+      await page.goto(path);
+      await page.getByTestId("live-markets-source").scrollIntoViewIfNeeded();
+      await expect(page.getByTestId("live-market-row").first()).toBeVisible();
+      await breakLinesOnly(page);
+      const list = page.getByTestId("live-markets-source").locator("..");
+      expect(await list.evaluate((el) => [...el.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1).length), await widest(page)).toBe(0);
+    }
   });
 }
 
