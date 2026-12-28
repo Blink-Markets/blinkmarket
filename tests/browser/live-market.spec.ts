@@ -274,8 +274,8 @@ test("each answer of the newest answered window shows its probability, forecaste
   await expect(first.getByTitle(FORECASTERS[0])).toBeVisible();
   await expect(first).toContainText("Received 2026-12-04 15:50 UTC");
   await expect(answers(page).nth(2)).toContainText("8.0% YES");
-  // Only the summary of a note is shown.
-  await expect(page.locator("main")).not.toContainText("A TRADE THESIS");
+  // A key the page does not know is not shown.
+  await expect(page.locator("main")).not.toContainText("A KEY THE PAGE DOES NOT SHOW");
 });
 
 test("HTML, markdown and an address in a reasoning stay plain text", async ({ page }) => {

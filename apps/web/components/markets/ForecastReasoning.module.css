@@ -11,6 +11,13 @@
 .text { margin: 10px 0 0; max-width: 70ch; max-height: 640px; overflow-y: auto; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 .state { margin: 8px 0 0; font-size: 14px; color: var(--ink-soft); line-height: 1.55; }
 .problem { margin: 0; border-left: 3px solid var(--terracotta); padding-left: 14px; max-width: 64ch; line-height: 1.55; }
+/* The trade reasoning under a window's answers; its texts take the .text rules above. */
+.published { justify-self: stretch; min-width: 0; }
+.h4 { font-size: 15px; font-weight: 600; margin: 0; }
+.thesisGroup { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); min-width: 0; }
+.role { margin: 14px 0 0; font-size: 14px; font-weight: 600; }
+.role + .text { margin-top: 4px; }
+.fills { list-style: none; margin: 14px 0 0; padding: 0; font-size: 13px; font-family: var(--font-mono); line-height: 1.8; overflow-wrap: anywhere; }
 .button { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; background: none; border: 1px solid var(--ink); padding: 8px 12px; cursor: pointer; color: var(--ink); }
 .button:hover { background: var(--ink); color: var(--paper); }
 .earlier { margin-top: 24px; }

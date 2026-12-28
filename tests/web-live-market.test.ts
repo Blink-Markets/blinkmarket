@@ -145,16 +145,26 @@ test("the reasoning section draws an agent's words as text: no link, no HTML, no
   assert.match(read("components/markets/ForecastReasoning.module.css"), /white-space:\s*pre-line;[^}]*overflow-wrap:\s*anywhere/);
 });
 
+// The trade reasoning block is the one place with a link built from published data: a fill's transaction.
+test("the trade reasoning block draws text as text, and its one link has a constant host", () => {
+  const source = read("components/markets/TradeReasoning.tsx");
+  assert.deepEqual([...source.matchAll(/\bhref=\S+/g)].map((match) => match[0]), ["href={`${TRANSACTION_URL}${fill.tx}`}"]);
+  assert.match(source, /const TRANSACTION_URL = "https:\/\/sepolia\.basescan\.org\/tx\/";/);
+  assert.doesNotMatch(source, /<Link\b|dangerouslySetInnerHTML|innerHTML|markdown-it|react-markdown/);
+  assert.match(source, /dir="auto"/);
+});
+
 test("the export check lists the live page", () => {
   assert.match(readFileSync("scripts/check-pages-export.mjs", "utf8"), /"markets\/live\/index\.html"/);
 });
 
 test("the live page files carry no status words, platform names or invitations, and use the planned wording", () => {
-  const files = ["app/markets/live/page.tsx", "components/markets/LiveMarket.tsx", "components/markets/ForecastReasoning.tsx", "components/markets/read-failure.ts"];
+  const files = ["app/markets/live/page.tsx", "components/markets/LiveMarket.tsx", "components/markets/ForecastReasoning.tsx", "components/markets/TradeReasoning.tsx", "components/markets/read-failure.ts"];
   const all = files.map((file) => {
     const source = read(file);
     assertShowcaseClean(source, file);
-    assert.doesNotMatch(source, /\b(coming soon|sign in|connect|trade|trading)\b/i, file);
+    // "Trade reasoning" names what agents published about their own trades; no other use of the word is allowed.
+    assert.doesNotMatch(source.replace(/\btrade[ -]reasoning\b/gi, ""), /\b(coming soon|sign in|connect|trade|trading)\b/i, file);
     return source;
   }).join("\n");
   for (const text of [
@@ -166,6 +176,8 @@ test("the live page files carry no status words, platform names or invitations, 
     "Base Sepolia testnet",
     "Test assets have no value",
     "Testnet market",
+    "Trade reasoning",
+    "Blink checks neither them nor the fills",
   ]) assert.ok(all.includes(text), text);
   assert.ok(readdirSync("apps/web/app/markets").includes("live"));
 });

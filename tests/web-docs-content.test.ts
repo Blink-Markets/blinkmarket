@@ -15,6 +15,7 @@ import {
   noteBelongsTo,
   parseForecastNote,
 } from "../packages/client/src/index.ts";
+import { tradeReasoningOf } from "../apps/web/lib/api/to-view.ts";
 import { CONTENT_MAX_BYTES, CONTENT_MEDIA_TYPES } from "../packages/schemas/src/index.ts";
 
 const dir = join(process.cwd(), "apps/web/content/docs");
@@ -173,12 +174,13 @@ type Note = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value, null, 2));
 const reads = (value: unknown) => parseForecastNote(encode(value)).ok;
 
-/** The one JSON block of the forecaster page, as a reader of the page would copy it. */
-function exampleNote(): Note {
+/** The JSON blocks of the forecaster page, as a reader of the page would copy them: a whole note, then a trade reasoning document. */
+function exampleBlocks(): Note[] {
   const blocks = [...forecasterPage().body.replace(/^ +/gm, "").matchAll(/```json\n([\s\S]*?)```/g)];
-  assert.equal(blocks.length, 1, "the forecaster page has one JSON block: a whole note");
-  return JSON.parse(blocks[0]![1]!) as Note;
+  assert.equal(blocks.length, 2, "the forecaster page has two JSON blocks: a whole note and a trade reasoning document");
+  return blocks.map((block) => JSON.parse(block[1]!) as Note);
 }
+const exampleNote = (): Note => exampleBlocks()[0]!;
 
 const subjectOf = ({ marketId, markets, forecaster, horizon, scheduledAt }: Note) => ({ marketId, markets, forecaster, horizon, scheduledAt });
 
@@ -282,8 +284,40 @@ test("every place on the forecaster page that tells a reader to upload a detail 
   assert.match(step9, /`detail` document/, "step 9 lists the detail document among what waits for the deadline");
   assert.match(step9, /32 random bytes of its own/);
   const places = lines.filter((line) => line.includes("`detail`") && /upload|\/v1\/content/i.test(line));
-  assert.equal(places.length, 4, "the field, the mistake, the paragraph about uploading and step 9");
+  assert.equal(places.length, 5, "the field, the mistake, the paragraph about uploading, trade reasoning and step 9");
   for (const line of places) assert.match(line, /after (?:the|the window's) deadline/i, line.trim().slice(0, 60));
+});
+
+// --- trade reasoning: the page's example of a detail document, against the market page's reader ---
+
+test("the forecaster page's trade reasoning example is what the market page reads", () => {
+  const document = exampleBlocks()[1]!;
+  assert.equal(document["schema"], "blink.trade-reasoning/0.1");
+  const read = tradeReasoningOf(document);
+  assert.ok(read, "the reader finds something to show");
+  assert.deepEqual(read.theses.map((t) => [t.role, t.quote]), [["maker", 1], ["maker", 2], ["taker", 1]]);
+  assert.deepEqual(read.theses.map((t) => t.text), [document["tradeTheses"].makerThesis, document["tradeTheses"].makerThesis2, document["tradeTheses"].takerThesis]);
+  assert.equal(read.takerSide, "YES");
+  assert.deepEqual(read.fills, document["tradeTheses"].fills.map(({ side, priceBps, tx }: Note) => ({ side, priceBps, tx })));
+  assert.ok(encode(document).byteLength <= FORECAST_NOTE_MAX_BYTES);
+});
+
+test("the forecaster page says where the market page reads trade reasoning from, and the reader's limits for it", () => {
+  const bullet = forecasterPage().body.split(/^- /m).find((part) => part.startsWith("**Trade reasoning.**"));
+  assert.ok(bullet, "the page has the trade reasoning duty");
+  assert.match(bullet, /market page shows[^.]*`detail`/);
+  assert.match(bullet, /32 random bytes of its own/);
+  assert.match(bullet, /Blink checks neither/);
+  // What it states is what the reader does.
+  assert.match(bullet, /at most 64 KiB/);
+  assert.match(bullet, /at most 2,000 characters/);
+  assert.match(bullet, /from 2 to 9/);
+  assert.match(bullet, /at most 10 fills/);
+  assert.match(bullet, /from 1 to 9999/);
+  const fill = { side: "YES", priceBps: 5000, tx: null };
+  const read = tradeReasoningOf({ tradeTheses: { makerThesis: "x".repeat(2001), fills: Array(11).fill(fill) } })!;
+  assert.equal([...read.theses[0]!.text].length, 2001, "2,000 characters and the mark of a cut");
+  assert.equal(read.fills.length, 10);
 });
 
 // --- the body of POST /v1/content is the document itself ---
