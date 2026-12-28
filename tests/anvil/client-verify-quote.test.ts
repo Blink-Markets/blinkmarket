@@ -41,14 +41,14 @@ test("a real node's yes for the zero address is not a maker's signature", async 
     };
     // r = 0 and s = 1: nothing recovers it, and ecrecover answers zero.
     const signature = `0x${"00".repeat(32)}${"00".repeat(31)}011b` as Hex;
-    // The premise: viem against the node takes it as the zero address's signature.
+    // viem refuses the zero address by itself. The verifier must not depend on that.
     assert.equal(
       await anvil.publicClient.verifyTypedData({
         address: zeroAddress,
         ...quoteTypedData(quote, deployment),
         signature,
       }),
-      true,
+      false,
     );
     const context: QuoteVerificationContext = {
       publicClient: anvil.publicClient,
@@ -59,11 +59,17 @@ test("a real node's yes for the zero address is not a maker's signature", async 
       now: 1010n,
       feeBps: 100,
     };
-    await assert.rejects(
-      verifySignedQuote(quote, signature, context),
-      (error: unknown) =>
-        error instanceof QuoteVerificationError && error.code === "SIGNATURE_INVALID",
-    );
+    // The node as it is, and a client that answers yes, as viem did before it had its own check.
+    const yes: QuoteVerificationContext["publicClient"] = {
+      ...anvil.publicClient,
+      verifyTypedData: async () => true,
+    };
+    for (const publicClient of [anvil.publicClient, yes])
+      await assert.rejects(
+        verifySignedQuote(quote, signature, { ...context, publicClient }),
+        (error: unknown) =>
+          error instanceof QuoteVerificationError && error.code === "SIGNATURE_INVALID",
+      );
   } finally {
     await anvil.stop();
   }
