@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { createPublicClient, http, numberToHex, serializeErc6492Signature, type Hex } from "viem";
@@ -116,9 +117,17 @@ test("a node or transport failure is unavailable, however it is worded, and neve
   for (const sent of [signature, wrapped]) await assert.rejects(ask(nobody, sent), SignatureCheckUnavailable);
 });
 
-/** A JSON-RPC node for an EOA's check. The calls `fails` names get a 429 that asks for a long wait, or no answer. */
-async function limitedNode(fails: (method: string, seen: number) => boolean, how: "refuse" | "hang" = "refuse") {
+/**
+ * A JSON-RPC node for an EOA's check. The calls `fails` names get a 429 that asks for a long wait (`refuse`), no
+ * answer (`hang`), an answer that stops halfway (`stall`), or the right answer after four seconds (`slow`).
+ */
+async function limitedNode(
+  fails: (method: string, seen: number) => boolean,
+  how: "refuse" | "hang" | "stall" | "slow" = "refuse",
+) {
   const seen = new Map<string, number>();
+  /** One promise for each stalled answer: settled when the client gave its connection up. */
+  const abandoned: Promise<unknown>[] = [];
   const answers: Record<string, string> = { eth_blockNumber: "0x1", eth_getCode: "0x", eth_call: "0x01" };
   const server = createHttpServer((request, response) => {
     let body = "";
@@ -127,15 +136,23 @@ async function limitedNode(fails: (method: string, seen: number) => boolean, how
       const { id, method } = JSON.parse(body) as { id: number; method: string };
       const count = (seen.get(method) ?? 0) + 1;
       seen.set(method, count);
-      if (fails(method, count)) return void (how === "refuse" && response.writeHead(429, { "retry-after": "40" }).end());
-      response
-        .writeHead(200, { "content-type": "application/json" })
-        .end(JSON.stringify({ jsonrpc: "2.0", id, result: answers[method] }));
+      const answer = () =>
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ jsonrpc: "2.0", id, result: answers[method] }));
+      if (!fails(method, count)) return void answer();
+      if (how === "refuse") response.writeHead(429, { "retry-after": "11" }).end();
+      if (how === "slow") setTimeout(answer, 4_000);
+      if (how === "stall") {
+        abandoned.push(once(response, "close"));
+        response.writeHead(200, { "content-type": "application/json" }).write('{"jsonrpc":');
+      }
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     seen,
+    abandoned,
     verifier: rpcSignatureVerifier(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
     async close() {
       server.closeAllConnections();
@@ -176,5 +193,38 @@ test("a signature check outlives one call that gets no answer, within seconds", 
     assert.deepEqual(Object.fromEntries(node.seen), { eth_blockNumber: 2, eth_getCode: 1, eth_call: 1 });
   } finally {
     await node.close();
+  }
+});
+
+test("a signature check ends within its deadline when answers stop halfway or are slow, and leaves no request open", { timeout: 14_000 }, async () => {
+  const message = "blink";
+  const check = {
+    address: testAccounts.maker.address,
+    message,
+    signature: await testAccounts.maker.signMessage({ message }),
+  };
+  const stalledOnce = await limitedNode((method, count) => method === "eth_getCode" && count === 1, "stall");
+  const stalled = await limitedNode(() => true, "stall");
+  const slow = await limitedNode(() => true, "slow");
+  try {
+    const refused = async (node: typeof slow) => {
+      const start = Date.now();
+      await assert.rejects(node.verifier.verifyMessage(check), SignatureCheckUnavailable);
+      return Date.now() - start;
+    };
+    const [verdict, ...waited] = await Promise.all([
+      stalledOnce.verifier.verifyMessage(check),
+      refused(stalled),
+      refused(slow),
+    ]);
+    assert.equal(verdict.valid, true);
+    assert.deepEqual(Object.fromEntries(stalledOnce.seen), { eth_blockNumber: 1, eth_getCode: 2, eth_call: 1 });
+    for (const ms of waited) assert.ok(ms < 12_000, `took ${ms} ms`);
+    assert.deepEqual(Object.fromEntries(stalled.seen), { eth_blockNumber: 2 });
+    // The deadline falls in the third call, which is not repeated.
+    assert.deepEqual(Object.fromEntries(slow.seen), { eth_blockNumber: 1, eth_getCode: 1, eth_call: 1 });
+    await Promise.all([...stalledOnce.abandoned, ...stalled.abandoned]);
+  } finally {
+    await Promise.all([stalledOnce, stalled, slow].map((node) => node.close()));
   }
 });

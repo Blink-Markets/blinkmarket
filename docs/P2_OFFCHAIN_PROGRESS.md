@@ -833,6 +833,14 @@ With no repeats, a node that refuses only some calls fails many checks, because 
 - **Reference agents.** `issueApiKey` also retries `SIGNATURE_CHECK_UNAVAILABLE`, with a fresh challenge and the same growing pause as for a stale index. Before, an agent stopped at onboarding after the client's three tries.
 - **Limits.** The agent makes five rounds (seven before, but the last two could never succeed): each leaves a pending challenge, and a wallet may have five per IP for five minutes. An outage longer than the pauses (15 seconds, plus the client's own waits) still stops the agent with `SIGNATURE_CHECK_UNAVAILABLE`, and a restart is then refused with `429` until the oldest challenge expires. The hourly limits of wallet proofs per IP still apply to a fleet that retries.
 
+## A signature check has a deadline (2026-12-28)
+
+viem's timeout covers a call until its headers arrive, not its body. A node that stopped halfway through an answer kept the check, and the request that waited for it, open until the body timeout of Node's `fetch` (about five minutes in the failing test).
+
+- **Deadline.** Each call of a signature check may take five seconds with its body, and the whole check ten (`rpcSignatureVerifier`). Then it is `503 SIGNATURE_CHECK_UNAVAILABLE`, retryable, and the open request is aborted. Quotes, forecasts and wallet proofs share it.
+- **Lookups.** `rpcTxLookup` had the same gap: its ten seconds now cover the body too.
+- **Limits.** A node that needs more than ten seconds for the three calls together now fails the check. Each check has its own client, so simultaneous checks no longer share identical calls: a check is always two or three calls plus repeats (300 proofs of one wallet, 20 at a time, took 337 calls before and 900 now). The indexer's and the agents' own clients are not changed.
+
 [spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts
 [scripts/evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts
