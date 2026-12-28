@@ -294,7 +294,8 @@ test("a list older than 30 seconds is read again in the background, and stays wh
   const api = await stubApi(page, { ...listRoutes(), ...liveRoutes("20"), "/v1/markets": () => answer() });
   const { row, at } = await scrollToRow(page, "Testnet question 20");
   await row.click();
-  await expect(page.getByTestId("live-consensus")).toBeVisible();
+  // Read to the end: what is kept of this visit decides what the next one asks for.
+  await expect(page.getByTestId("reasoning-text")).toHaveCount(3);
   await page.clock.fastForward(31_000);
 
   answer = () => ({ abort: true });
@@ -306,8 +307,11 @@ test("a list older than 30 seconds is read again in the background, and stays wh
   await expectPlace(page, at);
 
   // The next visit tries again, and this time takes the new list without a jump.
+  const market = api.requests.length;
   await page.goForward();
-  await expect(page.getByTestId("live-consensus")).toBeVisible();
+  // The market is old too, and is read again behind its page: those requests are out before the list's are counted.
+  const reread = ["/v1/markets/20", "/v1/markets/20/forecast-windows", "/v1/markets/20/forecasts", "/v1/markets/20/freshness"];
+  await expect.poll(() => api.requests.slice(market).map((r) => r.path).sort()).toEqual(reread);
   answer = () => ({ body: marketsPageBody([...forty, listItem("41", { title: "Testnet question 41" })]) });
   const before = api.requests.length;
   await page.goBack();
