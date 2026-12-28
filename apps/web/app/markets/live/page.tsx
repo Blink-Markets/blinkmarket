@@ -19,7 +19,14 @@ export default function LiveMarketPage() {
       {/* The page reads the API as soon as its script runs, so the connection is opened with the HTML. In the markup, not
           with preconnect() of react-dom: that would also open it on every page that prefetches this one. */}
       <link rel="preconnect" href={API_BASE} crossOrigin="anonymous" />
-      <Suspense fallback={<MarketSkeleton id={null} status="Reading the market from the public API. This page needs JavaScript to show it." />}>
+      {/* data-reading: the market starts after the header, which must not take the time until then for idle (lib/when-idle.ts). */}
+      <Suspense
+        fallback={
+          <div data-reading="">
+            <MarketSkeleton id={null} status="Reading the market from the public API. This page needs JavaScript to show it." />
+          </div>
+        }
+      >
         <LiveMarket />
       </Suspense>
     </>

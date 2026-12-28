@@ -5,7 +5,9 @@ import { whenIdle } from "../apps/web/lib/when-idle.ts";
 // A browser as far as whenIdle sees it: the load event, and what is to run when idle (or, without that, after a while).
 let load: (() => void) | undefined;
 let queue: Map<number, () => void>;
-let page: { readyState: string };
+let page: { readyState: string; querySelector: (selector: string) => object | null };
+/** Whether the HTML shows a part whose script has not started. */
+let unstarted: boolean;
 
 function browser(idleCallback: boolean) {
   let id = 0;
@@ -29,7 +31,8 @@ const idle = () => {
 beforeEach(() => {
   load = undefined;
   queue = new Map();
-  page = { readyState: "interactive" };
+  unstarted = false;
+  page = { readyState: "interactive", querySelector: (selector) => (selector === "[data-reading]" && unstarted ? {} : null) };
 });
 afterEach(() => {
   Reflect.deleteProperty(globalThis, "window");
@@ -68,6 +71,16 @@ for (const [name, idleCallback] of [["with requestIdleCallback", true], ["withou
     // Cancelled on a page that had loaded already.
     page.readyState = "complete";
     whenIdle(task)();
+    idle();
+    assert.equal(runs, 0);
+  });
+
+  test(`a task waits for a part of the page whose script has not started, ${name}`, () => {
+    browser(idleCallback);
+    unstarted = true;
+    let runs = 0;
+    whenIdle(() => (runs += 1));
+    load!();
     idle();
     assert.equal(runs, 0);
   });

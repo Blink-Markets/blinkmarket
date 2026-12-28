@@ -153,6 +153,51 @@ for (const [group, pages] of Object.entries(visits)) {
   });
 }
 
+// The content of the market page starts later than the header, by up to a second on a busy machine. The moment that the
+// header waits for is made to come first here: it was then taken for idle, and the pages were fetched before the data.
+for (const [name, path, api] of [["a market", "./markets/live/?id=7", "/v1/markets/7/forecast-windows"], ["no market", "./markets/live/", undefined]] as const) {
+  test(`the page of ${name} fetches no other page before its content has started, and then the header's`, async ({ page }) => {
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(window, "requestIdleCallback");
+      Reflect.deleteProperty(Window.prototype, "requestIdleCallback");
+      // The wait begins as soon as the header starts, not at the load event, which on a busy machine can come after the content.
+      Object.defineProperty(document, "readyState", { configurable: true, get: () => "complete" });
+      const later = window.setTimeout.bind(window);
+      // The first wait of whenIdle ends at once, and says whether the content had started.
+      let first = true;
+      window.setTimeout = ((task: () => void, ms?: number) => {
+        if (ms !== 200 || !first) return later(task, ms);
+        first = false;
+        document.documentElement.dataset["early"] = String(document.querySelector("[role=status]")?.textContent?.includes("needs JavaScript") === true);
+        task();
+        return 0;
+      }) as typeof window.setTimeout;
+    });
+    await stubMarkets(page);
+    const requests = pageRequests(page);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    if (api !== undefined) {
+      await page.route((url) => url.pathname === api, async (route) => {
+        await held;
+        await route.fallback();
+      });
+    }
+    const asked = api === undefined ? undefined : page.waitForRequest((request) => new URL(request.url()).pathname === api);
+    await page.goto(path);
+    await asked;
+    await expect(page.locator("html")).toHaveAttribute("data-early", "true");
+    const before: string[] = [];
+    if (api !== undefined) {
+      await reachLast(page, "Roles");
+      before.push("/docs/roles");
+      await haveArrived(requests, before);
+      release();
+    }
+    await haveArrived(requests, [...before, ...HEADER]);
+  });
+}
+
 test("before the open page has loaded only a reached link fetches, and the rows of the list share one fetch", async ({ page }) => {
   await stubMarkets(page);
   let release = () => {};
