@@ -252,3 +252,75 @@ test("the only market pages are the list and the live page", () => {
 test("the home page sends the reader to the markets list", () => {
   assert.match(readFileSync("apps/web/components/home/Hero.tsx", "utf8"), /<Link href="\/markets"[^>]*>Browse markets<\/Link>/);
 });
+
+test("a question is for the top of a market's page only when it is short and names no address", async () => {
+  const { isShortQuestion } = await load(VIEW_PATH);
+  assert.equal(isShortQuestion("Will Base Sepolia remain operational above block 67467469 before market close?"), true);
+  assert.equal(isShortQuestion("x".repeat(200)), true);
+  assert.equal(isShortQuestion("x".repeat(201)), false);
+  // Characters, not UTF-16 units.
+  assert.equal(isShortQuestion("\u{1F600}".repeat(200)), true);
+  assert.equal(isShortQuestion("\u{1F600}".repeat(201)), false);
+  for (const address of ["http://example.com", "https://example.com/a", "HTTPS://EXAMPLE.COM"]) {
+    assert.equal(isShortQuestion(`Is ${address} up?`), false, address);
+  }
+  // A name without a scheme is not what the rule is about.
+  assert.equal(isShortQuestion("Will github.com/nodejs/node get 5 commits?"), true);
+});
+
+test("a time is written to the minute, or to the second where it decides the result", async () => {
+  const { formatUnixUtc } = await load(VIEW_PATH);
+  const at = Date.UTC(2026, 11, 27, 21, 22, 49) / 1000;
+  assert.equal(formatUnixUtc(at), "2026-12-27 21:22 UTC");
+  assert.equal(formatUnixUtc(at, true), "2026-12-27 21:22:49 UTC");
+  assert.equal(formatUnixUtc(-1, true), null);
+});
+
+/** Runs `read` with the process in the time zone `zone`: Node reads TZ again when it is set. */
+function inZone<T>(zone: string, read: () => T): T {
+  const before = process.env["TZ"];
+  process.env["TZ"] = zone;
+  try {
+    return read();
+  } finally {
+    if (before === undefined) delete process.env["TZ"];
+    else process.env["TZ"] = before;
+  }
+}
+
+test("the visitor's own time carries the offset of that date, and there is none on UTC", async () => {
+  const { formatUnixLocal } = await load(VIEW_PATH);
+  const winter = Date.UTC(2026, 11, 27, 21, 22, 49) / 1000;
+  const summer = Date.UTC(2026, 6, 1, 12, 0, 0) / 1000;
+  const cases: [string, number, string | null][] = [
+    ["Asia/Taipei", winter, "2026-12-28 05:22 your time (UTC+8)"],
+    ["Asia/Kolkata", winter, "2026-12-28 02:52 your time (UTC+5:30)"],
+    // Newfoundland: half an hour, and daylight saving in summer only.
+    ["America/St_Johns", winter, "2026-12-27 17:52 your time (UTC-3:30)"],
+    ["America/St_Johns", summer, "2026-07-01 09:30 your time (UTC-2:30)"],
+    ["America/New_York", winter, "2026-12-27 16:22 your time (UTC-5)"],
+    ["America/New_York", summer, "2026-07-01 08:00 your time (UTC-4)"],
+    ["Asia/Kathmandu", winter, "2026-12-28 03:07 your time (UTC+5:45)"],
+    // London is on UTC in winter and not in summer.
+    ["Europe/London", winter, null],
+    ["Europe/London", summer, "2026-07-01 13:00 your time (UTC+1)"],
+    ["UTC", winter, null],
+    ["UTC", summer, null],
+  ];
+  for (const [zone, at, text] of cases) assert.equal(inZone(zone, () => formatUnixLocal(at)), text, `${zone} ${at}`);
+  assert.equal(inZone("Asia/Taipei", () => formatUnixLocal(winter, true)), "2026-12-28 05:22:49 your time (UTC+8)");
+  // A time no date can write, here or on the visitor's clock.
+  assert.equal(inZone("Asia/Taipei", () => formatUnixLocal(Number.MAX_SAFE_INTEGER)), null);
+  assert.equal(inZone("Asia/Taipei", () => formatUnixLocal(Date.UTC(9999, 11, 31, 23) / 1000)), null);
+  assert.equal(inZone("America/New_York", () => formatUnixLocal(0)), null);
+});
+
+test("an address is its host and path as text, without query or fragment", async () => {
+  const { addressParts } = await load(VIEW_PATH);
+  assert.deepEqual(addressParts("https://www.ndbc.noaa.gov/data/realtime2/51001.txt"), { host: "www.ndbc.noaa.gov", path: "/data/realtime2/51001.txt" });
+  assert.deepEqual(addressParts("https://sepolia.basescan.org"), { host: "sepolia.basescan.org", path: "" });
+  assert.deepEqual(addressParts("https://user:secret@example.com:8443/a?token=SECRET#frag"), { host: "example.com:8443", path: "/a" });
+  // A look-alike host is written in the form that cannot be mistaken.
+  assert.equal(addressParts("https://аpple.com/x").host.startsWith("xn--"), true);
+  assert.equal(addressParts("not an address"), null);
+});

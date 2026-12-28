@@ -72,8 +72,11 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
     });
   }
 
+  const longQuestion = `Will the value at https://example.com/investors/q3-release be at least 3 at close? ${"It is read as a number. ".repeat(60)}`;
+  const long = marketBody({ spec: { ok: true, spec: { ...marketBody().spec.spec, question: longQuestion } } });
   const marketCases: { name: string; response: StubResponse; shown: string }[] = [
     { name: "the market", response: { body: marketBody() }, shown: "live-consensus" },
+    { name: "a market with a long question", response: { body: long }, shown: "live-consensus" },
     { name: "no such market", response: { status: 404, body: {} }, shown: "live-not-found" },
     { name: "an error", response: { abort: true }, shown: "live-error" },
   ];

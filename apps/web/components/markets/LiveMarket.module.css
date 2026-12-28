@@ -9,6 +9,8 @@
 .notice { display: inline-block; color: var(--ink); border-left: 3px solid var(--terracotta); padding-left: 10px; }
 .title { margin: 18px 0 0; font-size: clamp(30px, 4.4vw, 54px); line-height: 1.06; letter-spacing: -0.04em; font-weight: 800; max-width: 22ch; text-wrap: balance; overflow-wrap: anywhere; }
 .question { margin-top: 14px; max-width: 64ch; line-height: 1.6; color: var(--ink-soft); overflow-wrap: anywhere; }
+/* Where the link to the whole question lands: below the sticky header, which is under 96px at every width. */
+.target { scroll-margin-top: 96px; }
 .h2 { font-size: clamp(24px, 2.6vw, 32px); letter-spacing: -0.03em; line-height: 1.15; }
 .section { padding-block: clamp(40px, 6vw, 64px); border-top: 1px solid var(--rule); }
 .first { border-top: 0; }
@@ -17,7 +19,7 @@
 .bones { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .title + * > .bones:first-child { margin-top: 16px; }
 
-.facts { display: grid; grid-template-columns: 1.4fr repeat(4, minmax(0, 1fr)); margin-top: 40px; border-top: 2px solid var(--ink); }
+.facts { display: grid; grid-template-columns: 1.4fr minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.4fr); margin-top: 40px; border-top: 2px solid var(--ink); }
 .fact { padding: 18px 20px 20px 0; display: grid; gap: 8px; align-content: start; min-width: 0; }
 .fact + .fact { padding-left: 20px; border-left: 1px solid var(--rule); }
 .fact .label { color: var(--ink-soft); }
@@ -25,6 +27,7 @@
 .val { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .date { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .sub { font-size: 14px; color: var(--ink-soft); }
+.address { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .meter { position: relative; height: 10px; background: repeating-linear-gradient(-35deg, transparent 0 4px, #2148b833 4px 5px); margin-top: 6px; }
 .fill { position: absolute; inset: 0 auto 0 0; background: var(--cobalt); }
 .marker { position: absolute; top: -5px; bottom: -5px; width: 3px; left: clamp(0px, calc(var(--p) * 100% - 1.5px), calc(100% - 3px)); background: var(--terracotta); }
@@ -40,6 +43,7 @@
 .kv dt { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.04em; color: var(--ink-soft); padding-right: 16px; }
 .kv dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .kv code { font-size: 13px; }
+.local { display: block; color: var(--ink-soft); }
 .sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 
 @media (max-width: 860px) {
@@ -47,6 +51,8 @@
   .fact:nth-child(odd) { padding-left: 0; border-left: 0; }
 }
 @media (max-width: 560px) {
+  /* A time with its offset and an address take the whole width of a phone. */
+  .fact:nth-child(n + 3) { grid-column: 1 / -1; padding-left: 0; border-left: 0; border-top: 1px solid var(--rule); }
   .kv { grid-template-columns: minmax(0, 1fr); }
   .kv dt { border-bottom: 0; padding-bottom: 0; }
 }

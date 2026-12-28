@@ -141,11 +141,50 @@ export function formatUtc(iso: string): string {
 }
 
 /**
- * Unix seconds as "YYYY-MM-DD HH:MM UTC", or null when the value has no four-digit-year form (a time the
- * schemas accept but a date cannot write: negative, past the Date range or past the year 9999).
+ * Unix seconds as "YYYY-MM-DD HH:MM UTC" (with seconds when `toSeconds`), or null when the value has no
+ * four-digit-year form (a time the schemas accept but a date cannot write: negative, past the Date range or
+ * past the year 9999).
  */
-export function formatUnixUtc(seconds: number): string | null {
+export function formatUnixUtc(seconds: number, toSeconds = false): string | null {
   const date = new Date(seconds * 1000);
   if (!Number.isFinite(seconds) || Number.isNaN(date.getTime()) || date.getUTCFullYear() < 1970 || date.getUTCFullYear() > 9999) return null;
-  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return `${date.toISOString().slice(0, toSeconds ? 19 : 16).replace("T", " ")} UTC`;
+}
+
+/**
+ * The same moment on the clock of the time zone this runs in (the visitor's, in a browser) with the offset it
+ * has on that date, so daylight saving is right: "2026-12-28 05:22 your time (UTC+8)". Null when that clock
+ * reads UTC at that moment, or when either time cannot be written.
+ */
+export function formatUnixLocal(seconds: number, toSeconds = false): string | null {
+  if (formatUnixUtc(seconds) === null) return null;
+  /** Minutes east of UTC. */
+  const offset = -new Date(seconds * 1000).getTimezoneOffset();
+  const shifted = offset === 0 ? null : formatUnixUtc(seconds + offset * 60, toSeconds);
+  if (shifted === null) return null;
+  const hours = Math.floor(Math.abs(offset) / 60);
+  const minutes = Math.abs(offset) % 60;
+  const rest = minutes === 0 ? "" : `:${String(minutes).padStart(2, "0")}`;
+  return `${shifted.slice(0, -" UTC".length)} your time (UTC${offset > 0 ? "+" : "-"}${hours}${rest})`;
+}
+
+/** The longest question shown at the top of a market's page. */
+const SHORT_QUESTION_CHARS = 200;
+
+/**
+ * Whether a spec's question can stand under the market's title: it is short and names no address. A longer one
+ * is read under "How it resolves", where every question is shown whole.
+ */
+export function isShortQuestion(question: string): boolean {
+  return Array.from(question).length <= SHORT_QUESTION_CHARS && !/https?:\/\//i.test(question);
+}
+
+/** A source address as text: its host and its path, with no user, query or fragment; null when it is not an address. */
+export function addressParts(url: string): { host: string; path: string } | null {
+  try {
+    const u = new URL(url);
+    return { host: u.host, path: u.pathname === "/" ? "" : u.pathname };
+  } catch {
+    return null;
+  }
 }

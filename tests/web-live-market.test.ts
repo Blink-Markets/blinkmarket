@@ -131,9 +131,10 @@ test("the live page is a pre-built page that reads the id inside Suspense, is no
 
 test("the live market component draws no link from data the API returned", () => {
   const source = read("components/markets/LiveMarket.tsx");
-  // The only links are the site's own: every href is a literal path or the Link of a fixed route.
-  for (const match of source.matchAll(/\bhref=\{?([^\s>]+)/g)) assert.match(match[1]!, /^"\/markets\/?"\}?$|^\{?withBase\(/, match[0]);
-  assert.doesNotMatch(source, /<a\b/);
+  // The only links are the site's own: every href is a literal path or the Link of a fixed route, and the one
+  // plain anchor goes to a fixed place on this page.
+  for (const match of source.matchAll(/\bhref=\{?([^\s>]+)/g)) assert.match(match[1]!, /^"\/markets\/?"\}?$|^\{?withBase\(|^"#res-h"$/, match[0]);
+  assert.deepEqual([...source.matchAll(/<a\b[^>]*>/g)].map((match) => match[0]), ['<a href="#res-h">']);
   assert.doesNotMatch(source, /dangerouslySetInnerHTML/);
 });
 
