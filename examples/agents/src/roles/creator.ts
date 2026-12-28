@@ -9,6 +9,8 @@
 // logged once as `reference_past` and the tick continues with the others. The intent stays, and so
 // does a saved attempt. A stored reference the market spec would refuse is `reference_invalid`, and a
 // latest block without a number or timestamp is `reference_unchecked`: both leave the item unsent.
+// A new spec whose title, question and rules disagree about the threshold itself ("above" over ">=") is
+// logged once as `spec_inconsistent` and not saved, claimed or created; a corrected draft is taken later.
 //
 // What is to be created is written to the saved state, with its exact spec bytes and hash, before
 // anything is sent. A later tick (or a restarted process) reuses those bytes, looks for a market of
@@ -41,6 +43,7 @@ import {
   ROLE,
   agentAbi,
   collateralOf,
+  findThresholdConflicts,
   parseMarketReference,
   referenceIsPast,
   templateIdFor,
@@ -97,6 +100,25 @@ const reportedOf = (ctx: AgentContext) => {
 
 type Template = { cls: number; parserHash: Hex; uri: string; templateId: Hex };
 type Outcome = "created" | "exists" | "exhausted" | "waiting";
+
+/** The items (by intent id) whose spec was refused for its wording and already reported: said once per process. */
+const reportedWording = new WeakMap<AgentContext, Set<string>>();
+
+/**
+ * True when the title, the question and the rules agree on what happens at the threshold itself. Asked before
+ * the bytes are saved, so nothing is frozen and a draft the model corrects later is taken.
+ */
+function wordingAgrees(ctx: AgentContext, id: string, draft: QuestionDraft): boolean {
+  const conflicts = findThresholdConflicts(draft.spec);
+  if (conflicts.length === 0) return true;
+  const reported = reportedWording.get(ctx) ?? new Set<string>();
+  reportedWording.set(ctx, reported);
+  if (!reported.has(id)) {
+    reported.add(id);
+    ctx.log("spec_inconsistent", { key: draft.key, conflicts });
+  }
+  return false;
+}
 
 const intentsOf = (ctx: AgentContext) => (ctx.state.data.intents ??= {});
 const actedOn = (ctx: AgentContext, action: string) => (ctx.state.data.acted[action] ??= []);
@@ -485,7 +507,7 @@ async function createDrafts(ctx: AgentContext) {
     if (created.includes(key)) continue;
     const id = `draft:${key}`;
     const draft = listed.get(key);
-    const intent = await intentFor(ctx, id, async () => (draft ? intentOf(draft, draft.spec) : null));
+    const intent = await intentFor(ctx, id, async () => (draft && wordingAgrees(ctx, id, draft) ? intentOf(draft, draft.spec) : null));
     if (intent) await finish(ctx, id, intent, created, key);
   }
 }
@@ -502,7 +524,8 @@ async function claimSuggestions(ctx: AgentContext) {
   const page = await ctx.client.listSuggestions({ status: "OPEN", limit: SUGGESTION_PAGE });
   for (const item of page.items) {
     if (claimed.includes(item.id) || skipped.includes(item.id)) continue;
-    if ((await ctx.model.fromSuggestion(item.text)) === null) continue;
+    const draft = await ctx.model.fromSuggestion(item.text);
+    if (draft === null || !wordingAgrees(ctx, `suggestion:${item.id}`, draft)) continue;
     try {
       await ctx.client.claimSuggestion(item.id);
     } catch (error) {
@@ -525,7 +548,7 @@ async function createClaimed(ctx: AgentContext) {
     const id = `suggestion:${suggestionId}`;
     const intent = await intentFor(ctx, id, async () => {
       const draft = await ctx.model.fromSuggestion((await ctx.client.getSuggestion(suggestionId)).text);
-      return draft === null ? null : intentOf(draft, { ...draft.spec, suggestionId }, suggestionId);
+      return draft === null || !wordingAgrees(ctx, id, draft) ? null : intentOf(draft, { ...draft.spec, suggestionId }, suggestionId);
     });
     if (intent) await finish(ctx, id, intent, done, suggestionId);
   }
