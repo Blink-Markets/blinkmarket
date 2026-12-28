@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Address, PositiveUint256, Uint256 } from "./core.ts";
+import { Address, Hash, PositiveUint256, Uint256 } from "./core.ts";
 import {
   IndexHealth,
   JurorState,
@@ -46,6 +46,33 @@ export const PositionView = z.strictObject({
 });
 export const PositionsPage = z.strictObject({
   items: z.array(PositionView),
+  next: z.string().nullable(),
+  ...Index,
+});
+/** One fill as one of its two sides sees it. */
+export const AccountFillView = z.strictObject({
+  marketId: PositiveUint256,
+  /** The quote's digest; a quote is filled at most once. */
+  digest: Hash,
+  txHash: Hash,
+  /** Decimal text, as every block number of a fill is stored. */
+  blockNumber: Uint256,
+  /** Unix seconds of the fill's block. */
+  filledAt: z.number().int(),
+  role: z.enum(["TAKER", "MAKER"]),
+  counterparty: Address,
+  /** The shares the account got: a maker gets the side opposite to the taker's. */
+  side: z.enum(["YES", "NO"]),
+  quantity: PositiveUint256,
+  /** What the account paid for one share of its side, in hundredths of a percent of the unit it can pay. */
+  priceBps: z.number().int().min(1).max(9999),
+  /** Collateral paid for the shares, without the fee. */
+  costMicros: Uint256,
+  /** The fee this account paid: a maker pays none in a p2-alpha-1 deployment. */
+  feeMicros: Uint256,
+});
+export const AccountFillsPage = z.strictObject({
+  items: z.array(AccountFillView),
   next: z.string().nullable(),
   ...Index,
 });

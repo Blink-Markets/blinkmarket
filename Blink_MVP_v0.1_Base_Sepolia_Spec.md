@@ -410,6 +410,7 @@ The default test gas limit for the internal signer is 0.0002 ETH per transaction
 | POST /transactions | Wallet bound | Records txHash, quoteId, action; a tracking hint only, not proof of success |
 | GET /transactions/{txHash} | Public; sensitive data not returned | canonical receipt and finality stage |
 | GET /accounts/{address}/positions | Public | Unexpired / redeemable positions, projection block |
+| GET /accounts/{address}/fills | Public | Fills as taker or maker, newest first: shares, price, cost, fee, time and transaction |
 | POST /markets/{id}/resolution-reports | report:write | Evidence and a suggested outcome, entering the auditor work queue; does not change the on-chain outcome directly |
 | GET /markets/{id}/resolution | Public | proposal, challenge, adjudication evidence and on-chain events |
 | POST /faucet/claims | Approved bound address | A restricted mint job; returns claimId |

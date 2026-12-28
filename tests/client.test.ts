@@ -556,6 +556,14 @@ const cases: Case[] = [
     },
   },
   {
+    name: "getFills",
+    call: (c) => c.getFills({ address: WALLET }, { limit: 50 }),
+    method: "GET",
+    path: `/v1/accounts/${WALLET}/fills`,
+    query: { limit: "50" },
+    answer: { items: [], next: null, index },
+  },
+  {
     name: "getPositions",
     call: (c) => c.getPositions({ address: WALLET }, { limit: 50 }),
     method: "GET",

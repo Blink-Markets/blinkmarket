@@ -6,7 +6,11 @@ import {
 import { z } from "zod";
 import { AdminMetricsResponse, HealthResponse } from "./health.ts";
 import { PublicDeployment } from "./deployment-v1.ts";
-import { AccountResponse, PositionsPage } from "./read-api-accounts.ts";
+import {
+  AccountFillsPage,
+  AccountResponse,
+  PositionsPage,
+} from "./read-api-accounts.ts";
 import {
   DeploymentResponse,
   DisputeDetail,
@@ -339,6 +343,11 @@ const contracts = [
   operation("GET", "/v1/accounts/:address/positions", PositionsPage, {
     query: ReadPageQuery,
     description: "An account's positions in market-id order.",
+  }),
+  operation("GET", "/v1/accounts/:address/fills", AccountFillsPage, {
+    query: ReadPageQuery,
+    description:
+      "An account's fills, as taker or as maker, newest first: the shares it got, what it paid for them and its fee.",
   }),
   operation("GET", "/v1/templates", TemplatesPage, {
     query: ReadPageQuery,

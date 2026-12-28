@@ -48,7 +48,7 @@ There is no signer process. API modes are `scaffold` (no database), `identity` a
 | identity | Wallet challenges, API keys, scopes | `identity.*`, `SignatureVerifier` |
 | content | Hash-addressed bytes, human suggestions | `content.objects`, `suggestions.*` |
 | chain index | Events and projections of the protocol generation, health | `protocol.*`, `ProtocolReader` |
-| markets (read) | Markets, specs, disputes, fees, accounts, positions, templates | public read routes |
+| markets (read) | Markets, specs, disputes, fees, accounts, positions, fills, templates | public read routes |
 | rfq | RFQs and signed quotes, maker stats | `rfq.requests`, `rfq.quotes` |
 | tx tracking | Status of a transaction an agent reports | `chain.transactions` |
 | forecasts | Windows, signed submissions, roots, proofs, withdrawals | `forecasts.*` |

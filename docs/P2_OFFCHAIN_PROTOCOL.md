@@ -131,14 +131,14 @@ Forecaster credit, consensus and maker stats are read models. They affect no rul
 
 ## Public read model
 
-The protocol read routes (deployment, templates, markets, resolution, accounts) need no key and every JSON answer carries the index health in the body. Only the lists page, by `after`/`limit` (at most 100): `/v1/markets`, `/v1/templates`, `/v1/markets/:id/disputes`, the votes of `/v1/disputes/:id` and `/v1/accounts/:address/positions`. Deployment, market detail, fees and account detail take no query. The spec route is raw bytes, so it carries the health in `Blink-Index-*` headers, and the content route carries none. Votes show `choice: null` until revealed. The forecast, window-list and consensus routes and `/v1/forecasters` are paged differently: `cursor`/`limit` (at most 100), answering `{ items, nextCursor }` with no index field. The relay routes (`/v1/rfqs`) page with `after` and answer `{ items, next }`.
+The protocol read routes (deployment, templates, markets, resolution, accounts) need no key and every JSON answer carries the index health in the body. Only the lists page, by `after`/`limit` (at most 100): `/v1/markets`, `/v1/templates`, `/v1/markets/:id/disputes`, the votes of `/v1/disputes/:id`, `/v1/accounts/:address/positions` and `/v1/accounts/:address/fills` (newest first). Deployment, market detail, fees and account detail take no query. The spec route is raw bytes, so it carries the health in `Blink-Index-*` headers, and the content route carries none. Votes show `choice: null` until revealed. The forecast, window-list and consensus routes and `/v1/forecasters` are paged differently: `cursor`/`limit` (at most 100), answering `{ items, nextCursor }` with no index field. The relay routes (`/v1/rfqs`) page with `after` and answer `{ items, next }`.
 
 | Area | Routes |
 | --- | --- |
 | Deployment and templates | `/v1/deployment`, `/v1/templates` |
 | Markets | `/v1/markets?state=`, `/v1/markets/:id`, `/v1/markets/:id/spec`, `/v1/markets/:id/fees` |
 | Resolution | `/v1/markets/:id/disputes`, `/v1/disputes/:id` |
-| Accounts | `/v1/accounts/:address` (roles, credit decayed to the request time, juror state), `/v1/accounts/:address/positions` |
+| Accounts | `/v1/accounts/:address` (roles, credit decayed to the request time, juror state), `/v1/accounts/:address/positions`, `/v1/accounts/:address/fills` (each fill as the account's side of it: shares, price, cost and its own fee) |
 | Forecasts | `/v1/markets/:id/forecast-windows`, `/v1/markets/:id/forecasts`, `/v1/forecast-windows/:id` and `/proof`, `/v1/markets/:id/consensus`, `/v1/forecasters`, `/v1/forecasters/:address`, `/v1/metrics` |
 | Relay | `/v1/makers/:address/stats` |
 

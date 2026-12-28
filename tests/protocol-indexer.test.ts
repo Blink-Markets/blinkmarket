@@ -89,11 +89,21 @@ test("postgresProtocolReader passes the same contract as the fake", async () => 
       ["fees", state.fees!, "marketId"],
       ["templates", state.templates!, "templateId"],
       ["positions", state.positions!, (v: any) => `${v.marketId}:${v.account}`],
+      // The table has no time: the reader takes it from the fill's block.
+      ["fills", state.fills!.map(({ filledAt: _at, ...f }) => f), "digest"],
     ] as const)
       for (const v of values)
         await t.pool.query(
           `INSERT INTO protocol.${table}(deployment_id,key,data,as_of_block_hash) VALUES('d1',$1,$2,decode(repeat('11',32),'hex'))`,
           [typeof key === "string" ? (v as any)[key] : key(v), v],
+        );
+    // An orphaned block of the same height, with another time, comes first.
+    for (const { blockNumber, filledAt } of new Map(state.fills!.map((f) => [f.blockNumber, f])).values())
+      for (const [canonical, at] of [[false, filledAt + 1], [true, filledAt]] as const)
+        await t.pool.query(
+          `INSERT INTO chain.blocks(deployment_id,number,hash,parent_hash,timestamp,canonical)
+           VALUES('d1',$1::numeric,decode(md5($1::numeric::text||$2::numeric::text)||md5($1::numeric::text),'hex'),decode(repeat('00',32),'hex'),$2::numeric,$3)`,
+          [blockNumber, String(at), canonical],
         );
     for (const [key, data] of Object.entries(state.digests!))
       await t.pool.query(

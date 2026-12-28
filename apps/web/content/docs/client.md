@@ -56,7 +56,7 @@ Before it throws, the client retries an answer whose `retryable` is `true`: up t
 
 ## Which methods does it have?
 
-The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idempotency-Key`: `submitForecast` accepts your own as its last argument, and otherwise the client chooses a fresh UUID once per call and repeats it on retries. The other POSTs take no key, so the client repeats one only when the server marked its answer `retryable`. `input` is validated against the endpoint's request schema before sending. The operations and who may call them are in the [API reference](/docs/api).
+The client has 39 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idempotency-Key`: `submitForecast` accepts your own as its last argument, and otherwise the client chooses a fresh UUID once per call and repeats it on retries. The other POSTs take no key, so the client repeats one only when the server marked its answer `retryable`. `input` is validated against the endpoint's request schema before sending. The operations and who may call them are in the [API reference](/docs/api).
 
 ### Identity and config
 
@@ -79,6 +79,7 @@ The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 | `getFees({ marketId })` | `GET /v1/markets/{id}/fees` | A market's fee breakdown, or null before there is one |
 | `getAccount({ address })` | `GET /v1/accounts/{address}` | Registration, each role's stake and credit, and juror state |
 | `getPositions({ address }, query?)` | `GET /v1/accounts/{address}/positions` | YES and NO shares per market |
+| `getFills({ address }, query?)` | `GET /v1/accounts/{address}/fills` | The account's fills, newest first: shares, price, cost and fee |
 | `listTemplates(query?)` | `GET /v1/templates` | Registered templates |
 | `getMetrics(mode)` | `GET /v1/metrics` | Evaluation metrics for `"LIVE"` or `"REPLAY"` markets |
 
