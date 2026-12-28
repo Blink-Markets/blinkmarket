@@ -50,6 +50,25 @@ test("an equality said in any other form is never read as strict", () => {
     assert.deepEqual(findThresholdConflicts(spec(title, "Is it?", "> 10", "<= 10")), [{ threshold: 10, inclusive: ["title"], strict: ["resolution.yes", "resolution.no"] }], title);
 });
 
+test("a word that only ends in or, and a rate per day, hide no threshold", () => {
+  for (const title of ["Will the painting sell for more than $47,000?", "Will BTC trade for over $47,000?", "Will it earn over $47,000 per day?", "Will it earn over 47000 a day?"])
+    assert.deepEqual(
+      findThresholdConflicts(spec(title, "Is it?", "price >= 47000", "price < 47000")),
+      [{ threshold: 47000, inclusive: ["resolution.yes", "resolution.no"], strict: ["title"] }],
+      title,
+    );
+});
+
+test("a text with a strict and an inclusive bound on one number is left out, also when it names the number apart", () => {
+  for (const yes of [
+    "The outage lasts for more than 3 hours, confirmed by at least 3 sources.",
+    "More than 3 commits by at least 3 authors; exactly 3 commits is not enough.",
+    "It touches or exceeds 3 at 3 sites or more.",
+    "More than 3 launches at 3 sites or more.",
+  ])
+    assert.deepEqual(findThresholdConflicts(spec("More than 3?", "more than 3?", yes, "3 or less.")), [], yes);
+});
+
 test("each field can be the one that disagrees, in both directions", () => {
   const strictOf = (s: ReturnType<typeof spec>) => findThresholdConflicts(s).map((c) => [c.threshold, c.strict, c.inclusive]);
   assert.deepEqual(strictOf(spec("At least 5?", "at least 5?", "> 5", "< 5")), [[5, ["resolution.yes"], ["title", "question", "resolution.no"]]]);

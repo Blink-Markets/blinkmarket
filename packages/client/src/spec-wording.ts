@@ -20,7 +20,7 @@ const NUMBER =
 const BEFORE = new RegExp(
   "(?<not>\\b(?:no|not|never)\\s+(?:be\\s+)?|n['’]t\\s+(?:be\\s+)?)?(?:strictly\\s+)?" +
     "(?:(?<![-=])(?<symbol>>=|<=|≥|≤|>|<)|\\b(?<at>at least|at most)" +
-    `|\\b(?:(?<or>${EQUAL_OR})|(?<unread>[a-z]+\\s*(?:or|/)\\s*(?:is\\s+)?))?(?:(?<up>${UP})|(?<down>${DOWN}))\\b(?<equal>${OR_EQUAL})?)\\s*${NUMBER}(?<days>\\s*(?:[a-z]+\\s+)?(?:second|minute|hour|day|week|month|year|h|hr|d)s?\\b)?`,
+    `|\\b(?:(?<or>${EQUAL_OR})|(?<unread>[a-z]+(?:\\s+or|\\s*/)\\s*(?:is\\s+)?))?(?:(?<up>${UP})|(?<down>${DOWN}))\\b(?<equal>${OR_EQUAL})?)\\s*${NUMBER}(?<days>\\s*(?:(?!(?:per|an?|each|every)\\b)[a-z]+\\s+)?(?:second|minute|hour|day|week|month|year|h|hr|d)s?\\b)?`,
   "gi",
 );
 // "5 or more", "40 percent or less", "5 commits or more", "5 and above"; not the "5 or above" of "below 5 or above 10".
@@ -41,12 +41,16 @@ function thresholdOf(groups: Record<string, string | undefined>): number {
 
 function boundsOf(text: string): Bound[] {
   const bounds: Bound[] = [];
+  const unread = new Set<number>();
   for (const { groups } of text.matchAll(BEFORE)) {
     const g = groups!;
     // "over 3 days" is a period, not a threshold.
     if (g.days !== undefined && g.up?.toLowerCase() === "over") continue;
     // "<word> or exceeds 5": the word may include 5 itself, so the text is left out rather than guessed.
-    if (g.unread !== undefined) continue;
+    if (g.unread !== undefined) {
+      unread.add(thresholdOf(g));
+      continue;
+    }
     const at = g.at?.toLowerCase();
     const up = g.up !== undefined || at === "at least" || /[>≥]/.test(g.symbol ?? "");
     const inclusive = at !== undefined || g.or !== undefined || g.equal !== undefined || /[=≥≤]/.test(g.symbol ?? "");
@@ -56,9 +60,11 @@ function boundsOf(text: string): Bound[] {
   }
   for (const { groups } of text.matchAll(AFTER))
     bounds.push({ threshold: thresholdOf(groups!), up: groups!.up !== undefined, inclusive: true });
-  // "above 5 or equal to 5" is not strict: with the number itself named apart, only inclusive wordings count.
+  // "above 5 or equal to 5" is not strict: a strict wording next to the number itself named apart cannot be read
+  // for certain either, and then no bound on that number is.
   const exact = new Set([...text.matchAll(EXACT)].map(({ groups }) => thresholdOf(groups!)));
-  return bounds.filter((b) => b.inclusive || !exact.has(b.threshold));
+  for (const b of bounds) if (!b.inclusive && exact.has(b.threshold)) unread.add(b.threshold);
+  return bounds.filter((b) => !unread.has(b.threshold));
 }
 
 /**
