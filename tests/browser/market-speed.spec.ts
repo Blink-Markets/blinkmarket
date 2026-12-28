@@ -48,6 +48,42 @@ function held(response: () => StubResponse) {
   return { handler: async () => (await until, response()), release: () => release() };
 }
 
+type ReadEnds = { __readEnds: string[] };
+/**
+ * Records the path of every response whose body the page's own code has read to its end. The end of a response on the
+ * network says nothing about that: the page gets the body later. What the page does with the body follows without a
+ * pause, so a read of this record from the test already finds it done. The function it returns says how
+ * often each path was read.
+ */
+async function watchReads(page: Page) {
+  await page.addInitScript(() => {
+    const ends: string[] = ((window as unknown as ReadEnds).__readEnds = []);
+    const send = window.fetch.bind(window);
+    window.fetch = async (...request) => {
+      const response = await send(...request);
+      const body = response.body;
+      if (body === null) return response;
+      const open = body.getReader.bind(body) as () => ReadableStreamDefaultReader<Uint8Array>;
+      const getReader = () => {
+        const reader = open();
+        const read = reader.read.bind(reader);
+        reader.read = async () => {
+          const part = await read();
+          if (part.done) ends.push(new URL(response.url).pathname);
+          return part;
+        };
+        return reader;
+      };
+      Object.defineProperty(body, "getReader", { value: getReader });
+      return response;
+    };
+  });
+  return async (paths: readonly string[]) => {
+    const ends = await page.evaluate(() => (window as unknown as ReadEnds).__readEnds);
+    return paths.map((path) => ends.filter((end) => end === path).length);
+  };
+}
+
 for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as const) {
   const listCases: { name: string; response: StubResponse; shown: string }[] = [
     { name: "a list", response: { body: marketsPageBody(forty) }, shown: "live-market-row" },
@@ -549,6 +585,7 @@ test("a market opened again after a newer and shorter window has closed keeps no
 
 test("a height kept for other answers is not used, and room for the new ones is guessed", async ({ page }) => {
   await page.clock.install();
+  const reads = await watchReads(page);
   let later = false;
   const newer = [...defaultWindows(), freshnessWindow({ scheduledAt: FIRST_DEADLINE + 4 * DAY, consensusBps: 7000, answers: 1, analysed: 0, carried: 0, noNote: 1 })];
   const three = [1, 2, 3].map((n) => forecastView({ n, forecaster: FORECASTERS[n - 1]! }));
@@ -574,9 +611,9 @@ test("a height kept for other answers is not used, and room for the new ones is 
   await expect.poll(() => api.requests.filter((r) => r.path === "/v1/markets/20/freshness").length).toBe(2);
   await page.goBack();
   await expect(rows(page)).toHaveCount(40);
-  const ended = page.waitForResponse((r) => r.url().includes("/v1/markets/20/freshness"));
   refreshed.release();
-  await (await ended).finished();
+  // The refresh is kept once the page has read all three of its answers, each for the second time.
+  await expect.poll(() => reads(["/v1/markets/20", "/v1/markets/20/freshness", "/v1/markets/20/forecast-windows"])).toEqual([2, 2, 2]);
   await page.goForward();
   await expect(room(page).getByRole("status")).toBeVisible();
   expect(await room(page).evaluate((el) => el.style.minHeight)).toBe("160px");
