@@ -160,6 +160,8 @@ for (const [name, path, api] of [["a market", "./markets/live/?id=7", "/v1/marke
     await page.addInitScript(() => {
       Reflect.deleteProperty(window, "requestIdleCallback");
       Reflect.deleteProperty(Window.prototype, "requestIdleCallback");
+      // The wait begins as soon as the header starts, not at the load event, which on a busy machine can come after the content.
+      Object.defineProperty(document, "readyState", { configurable: true, get: () => "complete" });
       const later = window.setTimeout.bind(window);
       // The first wait of whenIdle ends at once, and says whether the content had started.
       let first = true;
