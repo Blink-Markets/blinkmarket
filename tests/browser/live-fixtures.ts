@@ -186,7 +186,16 @@ export const NO_CONTENT = hash(0);
 export const noteHash = (n: number) => hash(1000 + n);
 
 /** A forecast note in the shape agents publish: a number for the market, extra keys, none of the strict note's other keys. */
-export function agentNote(o: { summary: string; forecaster?: string; marketId?: number; horizon?: number; scheduledAt?: number; day?: number }) {
+export function agentNote(o: {
+  summary: string;
+  forecaster?: string;
+  marketId?: number;
+  horizon?: number;
+  scheduledAt?: number;
+  day?: number;
+  tradeTheses?: unknown;
+  detail?: string | null;
+}) {
   return {
     schema: "blink.forecast-note/0.1",
     marketId: o.marketId ?? Number(MARKET_ID),
@@ -199,7 +208,9 @@ export function agentNote(o: { summary: string; forecaster?: string; marketId?: 
     summary: o.summary,
     marketTitle: MARKET_TITLE,
     threshold: 41,
-    tradeTheses: { takerThesis: "A TRADE THESIS" },
+    liveValue: "A KEY THE PAGE DOES NOT SHOW",
+    ...(o.tradeTheses === undefined ? {} : { tradeTheses: o.tradeTheses }),
+    ...(o.detail === undefined ? {} : { detail: o.detail }),
   };
 }
 

@@ -157,10 +157,75 @@ export function reasoningOf(body: unknown, subject: ReasoningSubject): string | 
     return null;
   if (typeof forecaster !== "string" || forecaster.toLowerCase() !== subject.forecaster.toLowerCase()) return null;
   if (horizon !== subject.horizon || scheduledAt !== subject.scheduledAt) return null;
+  return shownText(summary);
+}
+
+/** A forecaster's text as it is shown: trimmed and cut, or empty when nobody could see any of it. */
+function shownText(text: string): string {
   // Only spaces, format and control characters: nothing a reader could see.
-  if (!/[^\p{White_Space}\p{Cf}\p{Cc}]/u.test(summary)) return "";
-  const characters = Array.from(summary.trim());
+  if (!/[^\p{White_Space}\p{Cf}\p{Cc}]/u.test(text)) return "";
+  const characters = Array.from(text.trim());
   return characters.length <= FORECAST_NOTE_MAX_SUMMARY_CHARS
     ? characters.join("")
     : `${characters.slice(0, FORECAST_NOTE_MAX_SUMMARY_CHARS).join("")}…`;
+}
+
+// The reasoning an agent published about its trade: the `tradeTheses` of its note, or of the document the
+// note names in `detail`. The same kind of reader as reasoningOf: what is shown is checked and the rest is
+// ignored, `schema` included.
+
+/** The most fills of one trade that are shown. */
+const MAX_FILLS = 10;
+
+export type TradeSide = "YES" | "NO";
+/** A maker's or a taker's text; `quote` is the number in its key (1 for a key without one). */
+export type TradeThesis = { role: "maker" | "taker"; quote: number; text: string };
+export type TradeFill = { side: TradeSide; priceBps: number; tx: string | null };
+export type TradeReasoning = { theses: TradeThesis[]; takerSide: TradeSide | null; fills: TradeFill[] };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const sideOf = (value: unknown): TradeSide | null => (value === "YES" || value === "NO" ? value : null);
+
+function fillOf(value: unknown): TradeFill | null {
+  if (!isRecord(value)) return null;
+  const side = sideOf(value["side"]);
+  const price = value["priceBps"];
+  const tx = value["tx"] ?? null;
+  if (side === null || typeof price !== "number" || !Number.isInteger(price) || price < 1 || price > 9999) return null;
+  if (tx !== null && !(typeof tx === "string" && /^0x[0-9a-fA-F]{64}$/.test(tx))) return null;
+  return { side, priceBps: price, tx };
+}
+
+/** The trade reasoning of `body.tradeTheses`, or null when it holds no text and no fill to show. */
+export function tradeReasoningOf(body: unknown): TradeReasoning | null {
+  if (!isRecord(body) || !isRecord(body["tradeTheses"])) return null;
+  const published = body["tradeTheses"];
+  const theses: TradeThesis[] = [];
+  for (const role of ["maker", "taker"] as const) {
+    for (let quote = 1; quote <= 9; quote++) {
+      const value = published[`${role}Thesis${quote === 1 ? "" : quote}`];
+      const text = typeof value === "string" ? shownText(value) : "";
+      if (text !== "") theses.push({ role, quote, text });
+    }
+  }
+  const listed: unknown[] = Array.isArray(published["fills"]) ? published["fills"] : [];
+  const fills = listed.flatMap((value) => fillOf(value) ?? []).slice(0, MAX_FILLS);
+  if (theses.length === 0 && fills.length === 0) return null;
+  return { theses, takerSide: sideOf(published["takerSide"]), fills };
+}
+
+/** Reasoning that several agents published alike, once, with each of them in the order they come. */
+export function groupTradeReasoning(
+  published: readonly { forecaster: string; reasoning: TradeReasoning }[],
+): { key: string; forecasters: string[]; reasoning: TradeReasoning }[] {
+  const groups = new Map<string, { key: string; forecasters: string[]; reasoning: TradeReasoning }>();
+  for (const { forecaster, reasoning } of published) {
+    // tradeReasoningOf builds every object with its keys in one order.
+    const key = JSON.stringify(reasoning);
+    const group = groups.get(key) ?? { key, forecasters: [], reasoning };
+    if (!group.forecasters.includes(forecaster)) group.forecasters.push(forecaster);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }

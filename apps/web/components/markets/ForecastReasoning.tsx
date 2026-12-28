@@ -4,11 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { NO_CONTENT_HASH } from "@blink/schemas";
 import { formatUnixUtc } from "../../content/market-view";
 import { ReaderError, getContentJson, listForecastWindows, listForecasts, type getFreshness } from "../../lib/api/reader.ts";
-import { reasoningOf } from "../../lib/api/to-view.ts";
+import { reasoningOf, tradeReasoningOf } from "../../lib/api/to-view.ts";
+import { TradeReasoning, shortHex, type TradeRead } from "./TradeReasoning";
 import { failureMessage, type Failure } from "./read-failure.ts";
 import styles from "./ForecastReasoning.module.css";
 
-// Each signed answer of a closed window with the reasoning its forecaster published. The text is untrusted:
+// Each signed answer of a closed window with the reasoning its forecaster published, and under them what the
+// agents published about their trades (TradeReasoning draws it). The text is untrusted:
 // it is drawn as React text only, with no link, no HTML and no markdown. Nothing is read for a market with
 // no answered window, and an older window only on a click: the public API limits how often it can be read.
 
@@ -24,7 +26,10 @@ type Note =
   | { state: "unreadable" }
   | ({ state: "failed" } & Failure);
 
-type Answer = Forecast & { horizon: number; scheduledAt: number; note: Note };
+type Answer = Forecast & { horizon: number; scheduledAt: number; note: Note; tradeRead: TradeRead };
+
+/** The reads of `detail` documents of one window, by hash: one for each, however many notes name it. */
+type Details = Map<string, Promise<TradeRead>>;
 
 type WindowRead =
   | { phase: "reading" }
@@ -40,28 +45,53 @@ function failure(reason: unknown): Failure {
 // failureMessage's words for a 404 name the freshness windows, which these reads are not.
 const listMessage = (f: Failure) => (f.kind === "NOT_FOUND" ? "The API did not return the answers." : failureMessage(f));
 
-async function readNote(marketId: string, answer: Answer): Promise<Note> {
-  if (answer.contentHash === NO_CONTENT_HASH) return { state: "none" };
+async function readNote(marketId: string, answer: Answer): Promise<{ note: Note; tradeRead: TradeRead }> {
+  const nothing: TradeRead = { state: "none" };
+  if (answer.contentHash === NO_CONTENT_HASH) return { note: { state: "none" }, tradeRead: nothing };
   try {
     const body = await getContentJson(answer.contentHash);
     const text = reasoningOf(body, { marketId, forecaster: answer.forecaster, horizon: answer.horizon, scheduledAt: answer.scheduledAt });
-    return text === null ? { state: "unreadable" } : text === "" ? { state: "none" } : { state: "text", text };
+    if (text === null) return { note: { state: "unreadable" }, tradeRead: nothing };
+    return { note: text === "" ? { state: "none" } : { state: "text", text }, tradeRead: tradeOfNote(body) };
   } catch (reason) {
     const f = failure(reason);
-    return f.kind === "NOT_FOUND" || f.kind === "INVALID" ? { state: "unreadable" } : { state: "failed", ...f };
+    const note: Note = f.kind === "NOT_FOUND" || f.kind === "INVALID" ? { state: "unreadable" } : { state: "failed", ...f };
+    return { note, tradeRead: nothing };
+  }
+}
+
+/** The trade reasoning of a note that belongs to its answer: its own, else the document its `detail` names. */
+function tradeOfNote(body: unknown): TradeRead {
+  const reasoning = tradeReasoningOf(body);
+  if (reasoning !== null) return { state: "shown", reasoning };
+  const { detail } = body as { detail?: unknown };
+  return typeof detail === "string" && /^0x[0-9a-fA-F]{64}$/.test(detail) && detail !== NO_CONTENT_HASH
+    ? { state: "reading", hash: detail.toLowerCase() }
+    : { state: "none" };
+}
+
+/** A document that is missing or cannot be read holds nothing to show; one that did not load can be tried again. */
+async function readDetail(hash: string): Promise<TradeRead> {
+  try {
+    const reasoning = tradeReasoningOf(await getContentJson(hash));
+    return reasoning === null ? { state: "none" } : { state: "shown", reasoning };
+  } catch (reason) {
+    const f = failure(reason);
+    return f.kind === "NOT_FOUND" || f.kind === "INVALID" ? { state: "none" } : { state: "failed", hash, ...f };
   }
 }
 
 /**
- * Reads the answers of the closed windows with this deadline, then each answer's note. `emit` gets every
- * step, so the probabilities show before the notes and one failed note hides nothing. With `kept` (a
- * retry) only the notes that did not load are read again.
+ * Reads the answers of the closed windows with this deadline, then each answer's note and the document the
+ * note names. `emit` gets every step, so the probabilities show before the notes and one failed read hides
+ * nothing. With `kept` (a retry) only what did not load is read again.
  */
 async function readWindow(
   marketId: string,
   windows: ForecastWindows,
   scheduledAt: number,
   kept: { answers: Answer[]; more: boolean } | null,
+  details: Details,
   emit: (read: WindowRead) => void,
 ): Promise<void> {
   let answers: Answer[];
@@ -76,7 +106,7 @@ async function readWindow(
       answers = pages.flatMap((page, i) =>
         page.items
           .filter((item) => item.withdrawnAt === null)
-          .map((item): Answer => ({ ...item, horizon: closed[i]!.horizon, scheduledAt, note: { state: "reading" } })),
+          .map((item): Answer => ({ ...item, horizon: closed[i]!.horizon, scheduledAt, note: { state: "reading" }, tradeRead: { state: "none" } })),
       );
       more = pages.some((page) => page.more);
     } catch (reason) {
@@ -85,23 +115,37 @@ async function readWindow(
     }
   } else {
     more = kept.more;
-    answers = kept.answers.map((a): Answer => (a.note.state === "failed" ? { ...a, note: { state: "reading" } } : a));
+    answers = kept.answers.map((a): Answer => {
+      if (a.note.state === "failed") return { ...a, note: { state: "reading" } };
+      if (a.tradeRead.state !== "failed") return a;
+      details.delete(a.tradeRead.hash);
+      return { ...a, tradeRead: { state: "reading", hash: a.tradeRead.hash } };
+    });
   }
   emit({ phase: "ready", answers, more });
+  const update = (submissionId: string, change: Partial<Answer>) => {
+    answers = answers.map((a) => (a.submissionId === submissionId ? { ...a, ...change } : a));
+    emit({ phase: "ready", answers, more });
+  };
   await Promise.all(
-    answers
-      .filter((a) => a.note.state === "reading")
-      .map(async (answer) => {
-        const note = await readNote(marketId, answer);
-        answers = answers.map((a) => (a.submissionId === answer.submissionId ? { ...a, note } : a));
-        emit({ phase: "ready", answers, more });
-      }),
+    answers.map(async (answer) => {
+      let { tradeRead } = answer;
+      if (answer.note.state === "reading") {
+        const read = await readNote(marketId, answer);
+        tradeRead = read.tradeRead;
+        update(answer.submissionId, read);
+      }
+      if (tradeRead.state !== "reading") return;
+      const detail = details.get(tradeRead.hash) ?? readDetail(tradeRead.hash);
+      details.set(tradeRead.hash, detail);
+      update(answer.submissionId, { tradeRead: await detail });
+    }),
   );
 }
 
 function AnswerItem({ answer, showHorizon }: { answer: Answer; showHorizon: boolean }) {
   const { forecaster, note } = answer;
-  const short = `${forecaster.slice(0, 6)}…${forecaster.slice(-4)}`;
+  const short = shortHex(forecaster);
   return (
     <li className={styles.answer} data-testid="reasoning-answer" data-note={note.state}>
       <p className={styles.head}>
@@ -134,11 +178,12 @@ function WindowAnswers({ id, windows, scheduledAt }: { id: string; windows: Fore
   const [attempt, setAttempt] = useState(0);
   // What was listed and read so far, so that a retry reads only what did not load.
   const kept = useRef<{ answers: Answer[]; more: boolean } | null>(null);
+  const details = useRef<Details>(new Map());
 
   useEffect(() => {
     // As in LiveMarket: a response that arrives after the component was left is dropped.
     let active = true;
-    void readWindow(id, windows, scheduledAt, kept.current, (next) => {
+    void readWindow(id, windows, scheduledAt, kept.current, details.current, (next) => {
       if (!active) return;
       if (next.phase === "ready") kept.current = next;
       setRead(next);
@@ -148,12 +193,12 @@ function WindowAnswers({ id, windows, scheduledAt }: { id: string; windows: Fore
     };
   }, [id, windows, scheduledAt, attempt]);
 
-  // Offered once nothing is still being read, so that a retry never asks for a note twice.
+  // Offered once nothing is still being read, so that a retry never asks for anything twice.
   const failed =
     read.phase === "failed" ||
     (read.phase === "ready" &&
-      read.answers.some((a) => a.note.state === "failed") &&
-      !read.answers.some((a) => a.note.state === "reading"));
+      read.answers.some((a) => a.note.state === "failed" || a.tradeRead.state === "failed") &&
+      !read.answers.some((a) => a.note.state === "reading" || a.tradeRead.state === "reading"));
   const horizons = read.phase === "ready" ? new Set(read.answers.map((a) => a.horizon)).size : 0;
 
   return (
@@ -174,6 +219,7 @@ function WindowAnswers({ id, windows, scheduledAt }: { id: string; windows: Fore
       {read.phase === "ready" && read.more && (
         <p className={styles.state}>More answers were submitted in this window than are shown here.</p>
       )}
+      {read.phase === "ready" && <TradeReasoning answers={read.answers} />}
       {failed && (
         <button className={styles.button} type="button" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
       )}

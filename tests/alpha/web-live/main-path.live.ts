@@ -19,6 +19,8 @@ const QUESTION = "Does the website show what the API returns?";
 const PROBABILITY_BPS = 7300;
 /** The reasoning in the note that the forecast's contentHash names. */
 const SUMMARY = "The stack is up, so I expect the website to show what the API returns.";
+/** The maker's text in the trade reasoning document that the note names in `detail`. */
+const THESIS = "My quote sits below my estimate, because the stack has just started.";
 /**
  * The forecast window of the market ends this long after the market's creation: the worker plans
  * windows once per 30 s bucket, and the forecast has to be in before the deadline.
@@ -108,7 +110,11 @@ async function seedMarket(alpha: LocalAlpha) {
     WINDOW_SECONDS * 1000,
     POLL_MS,
   );
-  // The note in the shape agents publish: a number for the market, an extra key, and none of the strict note's other keys.
+  // Uploaded once the window has closed, as the forecaster guide says of a `detail` document.
+  const detailBytes = new TextEncoder().encode(
+    JSON.stringify({ schema: "blink.trade-reasoning/0.1", tradeTheses: { makerThesis: THESIS } }),
+  );
+  // The note in the shape agents publish: a number for the market, an extra key, and none of the strict note's other keys but `detail`.
   const noteBytes = new TextEncoder().encode(
     JSON.stringify({
       schema: "blink.forecast-note/0.1",
@@ -118,6 +124,7 @@ async function seedMarket(alpha: LocalAlpha) {
       scheduledAt: window.scheduledAt,
       summary: SUMMARY,
       marketTitle: TITLE,
+      detail: keccak256(detailBytes),
     }),
   );
   const contentHash = keccak256(noteBytes);
@@ -140,6 +147,7 @@ async function seedMarket(alpha: LocalAlpha) {
   });
   return {
     marketId: ref.marketId,
+    publishDetail: () => forecasterApi.uploadContent(detailBytes, "application/json"),
     closeAt: Number(closeAt),
     proposalDeadline: Number(proposalDeadline),
     hardDeadline: Number(hardDeadline),
@@ -253,6 +261,7 @@ test("the site lists a market of the local stack and shows it as the API returns
     (WINDOW_SECONDS + 15) * 1000,
     POLL_MS,
   );
+  await seeded.publishDetail();
 
   // What the API says, checked against what the test put into the stack. The page is then checked
   // against the same seeded values, which the API has been shown to return.
@@ -296,6 +305,7 @@ test("the site lists a market of the local stack and shows it as the API returns
   const answer = page.getByTestId("reasoning-answer");
   await expect(answer).toContainText(`${percent} YES`);
   await expect(answer.getByTestId("reasoning-text")).toHaveText(SUMMARY);
+  await expect(page.getByTestId("thesis-text")).toHaveText(THESIS);
   const fact = (label: string) => page.getByText(label, { exact: true }).locator("xpath=following-sibling::span[1]").first();
   await expect(fact("State")).toHaveText("Open");
   await expect(fact("Close")).toHaveText(utcText(seeded.closeAt));
