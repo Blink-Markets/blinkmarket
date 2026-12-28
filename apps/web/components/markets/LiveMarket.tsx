@@ -26,7 +26,8 @@ type Market = Awaited<ReturnType<typeof getMarket>>;
 type Freshness = Awaited<ReturnType<typeof getFreshness>>;
 
 // A market whose windows could not be read is still shown: a freshness 404 does not say the market is missing.
-type Shown = { market: Market; freshness: Freshness | null; freshnessFailure: Failure | null; list: WindowList };
+// `readAt` is when the read of the market and its freshness began, in ms on the visitor's clock.
+type Shown = { market: Market; freshness: Freshness | null; freshnessFailure: Failure | null; list: WindowList; readAt: number };
 
 type Loaded = { phase: "notFound" } | ({ phase: "error" } & Failure) | ({ phase: "ready" } & Shown);
 
@@ -37,8 +38,8 @@ const readList = (id: string): Promise<NonNullable<WindowList>> =>
   listForecastWindows(id).then((windows) => ({ windows }), (reason: unknown) => ({ failure: failureOf(reason) }));
 
 /** Keeps what was read. A read in which something failed counts as old, so the next visit reads again. */
-function keep(id: string, shown: Shown, readAt: number) {
-  recent.keep(id, shown, shown.freshnessFailure === null && shown.list !== null && "windows" in shown.list ? readAt : 0);
+function keep(id: string, shown: Shown) {
+  recent.keep(id, shown, shown.freshnessFailure === null && shown.list !== null && "windows" in shown.list ? shown.readAt : 0);
 }
 
 /** Reads a market with its freshness and its window list, all at once. `emit` gets the page before the list, when the list is slower. */
@@ -53,11 +54,11 @@ async function load(id: string, emit: (loaded: Loaded) => void): Promise<void> {
   }
   const shown: Shown =
     freshness.status === "fulfilled"
-      ? { market: market.value, freshness: freshness.value, freshnessFailure: null, list: null }
-      : { market: market.value, freshness: null, freshnessFailure: failureOf(freshness.reason), list: null };
+      ? { market: market.value, freshness: freshness.value, freshnessFailure: null, list: null, readAt }
+      : { market: market.value, freshness: null, freshnessFailure: failureOf(freshness.reason), list: null, readAt };
   emit({ phase: "ready", ...shown });
   const list = await pending;
-  keep(id, { ...shown, list }, readAt);
+  keep(id, { ...shown, list });
   emit({ phase: "ready", ...shown, list });
 }
 
@@ -68,8 +69,8 @@ async function refresh(id: string, kept: Shown, emit: (loaded: Loaded) => void):
   if (market.status === "rejected" || freshness.status === "rejected" || list.status === "rejected") return;
   // The same list stays the same object, so the answers already drawn are not read again.
   const same = kept.list !== null && "windows" in kept.list && JSON.stringify(kept.list.windows) === JSON.stringify(list.value);
-  const shown: Shown = { market: market.value, freshness: freshness.value, freshnessFailure: null, list: same ? kept.list : { windows: list.value } };
-  keep(id, shown, readAt);
+  const shown: Shown = { market: market.value, freshness: freshness.value, freshnessFailure: null, list: same ? kept.list : { windows: list.value }, readAt };
+  keep(id, shown);
   emit({ phase: "ready", ...shown });
 }
 
@@ -138,12 +139,13 @@ export function LiveMarket() {
     );
   }
   const retryList = () => {
-    const readAt = Date.now();
     const { phase: _phase, ...shown } = loaded;
     setResult({ key, loaded: { ...loaded, list: null } });
     void readList(id).then((list) => {
-      keep(id, { ...shown, list }, readAt);
-      setResult((now) => (now !== null && now.key === key && now.loaded.phase === "ready" ? { key, loaded: { ...now.loaded, list } } : now));
+      // The market keeps the time of its own read, so a refresh that began later still replaces it.
+      keep(id, { ...shown, list });
+      // A refresh may have read the list in the meantime: then this one changes nothing.
+      setResult((now) => (now !== null && now.key === key && now.loaded.phase === "ready" && now.loaded.list === null ? { key, loaded: { ...now.loaded, list } } : now));
     });
   };
   return <Ready id={id} shown={loaded} retry={retry} retryList={retryList} />;
@@ -173,6 +175,8 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
   // A market stays OPEN after closeAt until a proposal arrives, but forecasting ends at close: the
   // freshness level shows only while the state is OPEN and the API's clock (unix seconds) is before closeAt.
   const open = m.state === "OPEN" && freshness !== null && freshness.asOf < m.closeAt;
+  // The API's clock, or the visitor's when the freshness did not load.
+  const readAt = freshness === null ? Math.floor(shown.readAt / 1000) : freshness.asOf;
   const asOf = freshness === null ? null : formatUnixUtc(freshness.asOf);
   const code = spec.ok ? null : reasonCode(spec.error);
   const sources = spec.ok ? spec.spec.sources.map(addressText).filter((s) => s !== "") : [];
@@ -227,7 +231,7 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
         </div>
         <div className={styles.fact}>
           <span className={`mono ${styles.label}`}>State</span>
-          <span className={styles.val}>{stateLabel(m)}</span>
+          <span className={styles.val} data-testid="live-state">{stateLabel(m, readAt)}</span>
         </div>
         <div className={styles.fact}>
           <span className={`mono ${styles.label}`}>Close</span>

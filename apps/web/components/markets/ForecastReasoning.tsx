@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NO_CONTENT_HASH } from "@blink/schemas";
 import { formatUnixUtc } from "../../content/market-view";
-import { ReaderError, type getFreshness, type listForecastWindows } from "../../lib/api/reader.ts";
+import { ANSWERS_PER_PAGE, ReaderError, type getFreshness, type listForecastWindows } from "../../lib/api/reader.ts";
 import { reasoningOf, tradeReasoningOf } from "../../lib/api/to-view.ts";
 import { TradeReasoning, shortHex, type TradeRead } from "./TradeReasoning";
 import { failureMessage, failureOf as failure, type Failure } from "./read-failure.ts";
@@ -171,7 +171,7 @@ function AnswerItem({ answer, showHorizon }: { answer: Answer; showHorizon: bool
   );
 }
 
-function WindowAnswers({ id, windows, scheduledAt }: { id: string; windows: ForecastWindows; scheduledAt: number }) {
+function WindowAnswers({ id, windows, scheduledAt, onSettled }: { id: string; windows: ForecastWindows; scheduledAt: number; onSettled: (scheduledAt: number) => void }) {
   const [read, setRead] = useState<WindowRead>({ phase: "reading" });
   const [attempt, setAttempt] = useState(0);
   // What was listed and read so far, so that a retry reads only what did not load.
@@ -191,12 +191,17 @@ function WindowAnswers({ id, windows, scheduledAt }: { id: string; windows: Fore
     };
   }, [id, windows, scheduledAt, attempt]);
 
-  // Offered once nothing is still being read, so that a retry never asks for anything twice.
-  const failed =
+  // Nothing is still being read: the notes and the documents about the trades have loaded or failed.
+  const settled =
     read.phase === "failed" ||
-    (read.phase === "ready" &&
-      read.answers.some((a) => a.note.state === "failed" || a.tradeRead.state === "failed") &&
-      !read.answers.some((a) => a.note.state === "reading" || a.tradeRead.state === "reading"));
+    (read.phase === "ready" && !read.answers.some((a) => a.note.state === "reading" || a.tradeRead.state === "reading"));
+  // Offered once settled, so that a retry never asks for anything twice.
+  const failed =
+    settled && (read.phase === "failed" || read.answers.some((a) => a.note.state === "failed" || a.tradeRead.state === "failed"));
+  // Before the paint that draws the last of it, so that the room kept for it is given back in the same frame.
+  useLayoutEffect(() => {
+    if (settled) onSettled(scheduledAt);
+  }, [settled, scheduledAt, onSettled]);
   const horizons = read.phase === "ready" ? new Set(read.answers.map((a) => a.horizon)).size : 0;
 
   return (
@@ -225,16 +230,27 @@ function WindowAnswers({ id, windows, scheduledAt }: { id: string; windows: Fore
   );
 }
 
-/** How the section was left on each market: the windows shown, and its size with their answers. */
-const left = new RecentReads<{ shown: number; width: number; height: number }>(10);
+/** How the section was left on each market: the windows shown, for which answers, and its size once they were all there. */
+const left = new RecentReads<{ shown: number; newest: number; answers: number; width: number; height: number | null }>(10);
 
 function AnsweredWindows({ id, deadlines, answers, list, retry }: { id: string; deadlines: readonly number[]; answers: number; list: WindowList; retry: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState(() => left.peek(id)?.shown ?? 1);
   // The answers are drawn after the page. Room is kept for them, so that they push little down: the height the
-  // section was left with, which lets the browser restore a scroll position below it, or a low guess.
-  const guess = 60 + 100 * answers;
-  const [height, setHeight] = useState<number | undefined>(() => left.peek(id)?.height ?? guess);
+  // section was left with for the same answers, which lets the browser restore a scroll position below it, or a low
+  // guess for the answers that are drawn. It is given back as soon as everything shown has loaded or failed.
+  const newest = deadlines[0]!;
+  const [height, setHeight] = useState<number | undefined>(() => {
+    const known = left.peek(id);
+    const same = known !== undefined && known.newest === newest && known.answers === answers;
+    return (same ? known.height : null) ?? 60 + 100 * Math.min(answers, ANSWERS_PER_PAGE);
+  });
+  const [settled, setSettled] = useState<ReadonlySet<number>>(new Set());
+  const onSettled = useCallback((scheduledAt: number) => setSettled((known) => new Set(known).add(scheduledAt)), []);
+  const allSettled = list !== null && ("failure" in list || deadlines.slice(0, shown).every((scheduledAt) => settled.has(scheduledAt)));
+  useLayoutEffect(() => {
+    if (allSettled) setHeight(undefined);
+  }, [allSettled]);
 
   useLayoutEffect(() => {
     const element = box.current!;
@@ -246,12 +262,15 @@ function AnsweredWindows({ id, deadlines, answers, list, retry }: { id: string; 
   }, [id]);
   useLayoutEffect(() => {
     const element = box.current!;
-    return () => left.keep(id, { shown, width: element.offsetWidth, height: element.offsetHeight }, Date.now());
-  }, [id, shown]);
+    return () => {
+      const { height: full } = element.getBoundingClientRect();
+      left.keep(id, { shown, newest, answers, width: element.offsetWidth, height: allSettled ? full : null }, Date.now());
+    };
+  }, [id, shown, newest, answers, allSettled]);
 
   return (
-    <div ref={box} className={styles.room} style={{ minHeight: height }}>
-      <WindowsOf id={id} deadlines={deadlines.slice(0, shown)} list={list} retry={retry} />
+    <div ref={box} className={styles.room} data-testid="reasoning-room" style={{ minHeight: height }}>
+      <WindowsOf id={id} deadlines={deadlines.slice(0, shown)} list={list} retry={retry} onSettled={onSettled} />
       {list !== null && "windows" in list && shown < deadlines.length && (
         <button className={`${styles.button} ${styles.earlier}`} type="button" onClick={() => setShown((n) => n + 1)}>
           Show an earlier window
@@ -261,7 +280,7 @@ function AnsweredWindows({ id, deadlines, answers, list, retry }: { id: string; 
   );
 }
 
-function WindowsOf({ id, deadlines, list, retry }: { id: string; deadlines: readonly number[]; list: WindowList; retry: () => void }) {
+function WindowsOf({ id, deadlines, list, retry, onSettled }: { id: string; deadlines: readonly number[]; list: WindowList; retry: () => void; onSettled: (scheduledAt: number) => void }) {
   if (list === null) return <p className={styles.state} role="status">Reading the answers from the public API.</p>;
   if ("failure" in list) {
     return (
@@ -272,7 +291,7 @@ function WindowsOf({ id, deadlines, list, retry }: { id: string; deadlines: read
     );
   }
   return deadlines.map((scheduledAt) => (
-    <WindowAnswers key={scheduledAt} id={id} windows={list.windows} scheduledAt={scheduledAt} />
+    <WindowAnswers key={scheduledAt} id={id} windows={list.windows} scheduledAt={scheduledAt} onSettled={onSettled} />
   ));
 }
 

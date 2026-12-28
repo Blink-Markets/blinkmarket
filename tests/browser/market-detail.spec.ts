@@ -35,7 +35,7 @@ async function openMarket(page: Page, state = "OPEN", shown = windows) {
   await page.goto("./markets/live/?id=7");
   const chart = page.getByRole("img", { name: /Line chart of the probability of YES/ });
   await expect(chart).toBeVisible();
-  // The table button reads "Show table" only after the client effect has run, so the pointer handlers are attached.
+  // The button is drawn with the chart, by the script that also handles the pointer.
   await expect(page.getByRole("button", { name: "Show table" })).toBeVisible();
   return chart;
 }

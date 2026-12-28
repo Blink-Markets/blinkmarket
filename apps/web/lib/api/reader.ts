@@ -23,7 +23,7 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 /** The most pages of forecast windows one read follows, at 100 windows to a page. */
 export const MAX_WINDOW_PAGES = 10;
 /** The answers of a window that one read returns. */
-const ANSWERS_PER_PAGE = 20;
+export const ANSWERS_PER_PAGE = 20;
 
 export type ReaderErrorKind =
   /** A network failure, a timeout or a CORS refusal: the browser reports all three alike. */

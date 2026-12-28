@@ -248,7 +248,7 @@ export function reasoningRoutes(id = MARKET_ID) {
 }
 
 /** One entry of GET /v1/markets: a market and its spec, as marketBody has them, without the proposal and the index. */
-export function listItem(id: string, overrides: { state?: string; finalOutcome?: string; replay?: boolean; title?: string; spec?: unknown } = {}) {
+export function listItem(id: string, overrides: { state?: string; finalOutcome?: string; replay?: boolean; title?: string; spec?: unknown; closeAt?: number } = {}) {
   const { market, spec } = marketBody({ ...overrides, id });
   return { market, spec };
 }

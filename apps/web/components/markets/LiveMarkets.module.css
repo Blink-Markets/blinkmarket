@@ -1,4 +1,6 @@
-.notice { display: inline-block; margin-top: 16px; color: var(--ink); border-left: 3px solid var(--terracotta); padding-left: 10px; overflow-wrap: anywhere; }
+.notice { display: inline-grid; margin-top: 16px; color: var(--ink); border-left: 3px solid var(--terracotta); padding-left: 10px; overflow-wrap: anywhere; }
+.notice::after { content: attr(data-room); visibility: hidden; }
+.notice > span, .notice::after { grid-area: 1 / 1; }
 .lede { color: var(--ink-soft); max-width: 64ch; line-height: 1.6; margin-top: 14px; }
 
 .error { margin-top: 24px; border-left: 3px solid var(--terracotta); padding-left: 14px; display: grid; gap: 10px; justify-items: start; max-width: 64ch; line-height: 1.55; }

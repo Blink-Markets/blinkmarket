@@ -20,8 +20,14 @@ const stateNames: Record<MarketStateName, string> = {
   CANCELLED: "Cancelled",
 };
 
-/** A market's state as shown: a finished market names its outcome. */
-export function stateLabel(market: Pick<MarketListItems[number]["market"], "state" | "finalOutcome">): string {
+type MarketState = Pick<MarketListItems[number]["market"], "state" | "finalOutcome" | "closeAt">;
+
+/** The contract keeps a market OPEN after its close until a result is proposed. `readAt` is in unix seconds, like closeAt. */
+const isPastClose = (market: MarketState, readAt: number) => market.state === "OPEN" && readAt >= market.closeAt;
+
+/** A market's state as shown: a finished market names its outcome, and an open one is closed once its close has passed. */
+export function stateLabel(market: MarketState, readAt: number): string {
+  if (isPastClose(market, readAt)) return "Closed";
   const name = stateNames[market.state];
   return market.state === "FINAL" && market.finalOutcome !== null ? `${name} · ${market.finalOutcome}` : name;
 }
@@ -43,8 +49,9 @@ export const LIVE_FRESHNESS_ROWS = 20;
  * The rows of the testnet markets list, newest first. The route lists oldest first by id, so this is the
  * reverse of one page. The title is the spec's, else "Market N" (nothing of a spec error is kept). The
  * link is built from the id only when it is a market id; an address from the API is never a link.
+ * `readAt` (unix seconds) is when the list was read.
  */
-export function toLiveRows(items: MarketListItems): LiveRowView[] {
+export function toLiveRows(items: MarketListItems, readAt: number): LiveRowView[] {
   return items
     .map((item): LiveRowView => {
       const id = String(item.market.marketId);
@@ -53,8 +60,8 @@ export function toLiveRows(items: MarketListItems): LiveRowView[] {
         href: isMarketId(id) ? `/markets/live/?id=${id}` : null,
         title: item.spec.ok ? item.spec.spec.title : `Market ${id}`,
         mode: item.market.replay ? "REPLAY" : "LIVE",
-        state: stateLabel(item.market),
-        group: groups[item.market.state],
+        state: stateLabel(item.market, readAt),
+        group: isPastClose(item.market, readAt) ? "resolving" : groups[item.market.state],
         read: null,
       };
     })
@@ -64,6 +71,12 @@ export function toLiveRows(items: MarketListItems): LiveRowView[] {
 /** The ids for the one batch request: the newest rows that can be linked, in any state, newest first. */
 export function idsToRead(rows: readonly LiveRowView[]): string[] {
   return rows.slice(0, LIVE_FRESHNESS_ROWS).filter((r) => r.href !== null).map((r) => r.id);
+}
+
+/** The API's clock when it answered the batch (unix seconds), or null when it computed no market. */
+export function batchReadAt(batch: MarketFreshnessBatch["items"]): number | null {
+  const times = batch.flatMap((item) => ("freshness" in item ? [item.freshness.asOf] : []));
+  return times.length === 0 ? null : Math.max(...times);
 }
 
 /**

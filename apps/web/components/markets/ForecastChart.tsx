@@ -10,7 +10,7 @@ import styles from "./ForecastChart.module.css";
 const WIDE = { W: 1000, H: 340, L: 52, R: 150, B: 300 };
 /** R leaves room for half of the latest window's label. */
 const NARROW = { H: 260, L: 40, R: 22, B: 226 };
-const NARROW_BELOW = 700;
+const NARROW_BELOW = 700; // also in ForecastChart.module.css, with the narrow height
 const T = 16;
 const MONO = "var(--font-mono), ui-monospace, monospace";
 
@@ -29,12 +29,10 @@ export function ForecastChart({ windows }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<{ i: number; style: CSSProperties } | null>(null);
-  // The container's width while it is narrow; null draws the wide chart, also in the server HTML.
+  // The container's width while it is narrow; null draws the wide chart. The stylesheet gives the narrow chart its
+  // height from the start, so that measuring the width here does not change the height of the page.
   const [narrowWidth, setNarrowWidth] = useState<number | null>(null);
-  // Visible in the server HTML so readers without JavaScript still get the data; hidden once mounted.
-  const [showTable, setShowTable] = useState(true);
-  // Before the first paint, like the measurement below: neither the table nor the wide chart flashes on a phone.
-  useLayoutEffect(() => setShowTable(false), []);
+  const [showTable, setShowTable] = useState(false);
   const drawn = windows.length > 0;
   useLayoutEffect(() => {
     const wrap = wrapRef.current;

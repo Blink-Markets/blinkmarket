@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { analysisWords, type LiveGroup, type LiveRowRead, type LiveRowView } from "../../content/market-view";
+import { analysisWords, formatUnixUtc, type LiveGroup, type LiveRowRead, type LiveRowView } from "../../content/market-view";
 import { failureMessage, failureOf, type Failure } from "./read-failure.ts";
 import { RecentReads } from "./recent-reads.ts";
 import { Bone, Placeholder } from "./Skeleton";
@@ -24,7 +24,8 @@ const MAX_ROWS = 100;
 /** How far below the screen the list starts to load. */
 const NEAR = "400px";
 
-type Done = { rows: LiveRowView[]; hasMore: boolean; freshnessFailure: Failure | null };
+/** `readAt` is when the list was read, in unix seconds: the API's clock, or the visitor's when the API gave none. */
+type Done = { readAt: number; rows: LiveRowView[]; hasMore: boolean; freshnessFailure: Failure | null };
 type Loaded = ({ phase: "error" } & Failure) | ({ phase: "ready" } & Done);
 type Filter = "all" | LiveGroup;
 
@@ -43,22 +44,25 @@ async function load(newest: number | undefined): Promise<Loaded> {
     return { phase: "error", kind: "UNREACHABLE" };
   }
 
+  const clock = Math.floor(Date.now() / 1000);
   let page: Awaited<ReturnType<typeof reader.listMarkets>>;
   try {
     page = await reader.listMarkets({ limit: MAX_ROWS });
   } catch (reason) {
     return { phase: "error", ...failureOf(reason) };
   }
-  const rows = view.toLiveRows(page.items).slice(0, newest);
+  const rowsAt = (readAt: number) => view.toLiveRows(page.items, readAt).slice(0, newest);
+  const rows = rowsAt(clock);
   const hasMore = page.next !== null;
   const ids = view.idsToRead(rows);
-  if (ids.length === 0) return { phase: "ready", rows, hasMore, freshnessFailure: null };
+  if (ids.length === 0) return { phase: "ready", readAt: clock, rows, hasMore, freshnessFailure: null };
   try {
     // One request for the newest 20 rows shown; no other freshness request is made.
     const batch = await reader.getFreshnessBatch(ids, { windows: 4 });
-    return { phase: "ready", rows: view.withFreshness(rows, batch.items), hasMore, freshnessFailure: null };
+    const readAt = view.batchReadAt(batch.items) ?? clock;
+    return { phase: "ready", readAt, rows: view.withFreshness(rowsAt(readAt), batch.items), hasMore, freshnessFailure: null };
   } catch (reason) {
-    return { phase: "ready", rows, hasMore, freshnessFailure: failureOf(reason) };
+    return { phase: "ready", readAt: clock, rows, hasMore, freshnessFailure: failureOf(reason) };
   }
 }
 
@@ -123,7 +127,10 @@ export function LiveMarkets({ newest }: Props) {
 
   return (
     <div ref={root}>
-      <p className={`mono ${styles.notice}`}>Read from the public API · Base Sepolia testnet · Test assets have no value</p>
+      {/* The stylesheet draws the longest form of the line unseen, so the time takes no new room when it arrives. */}
+      <p className={`mono ${styles.notice}`} data-room={source("0000-00-00 00:00 UTC")} data-testid="live-markets-source">
+        <span>{source(loaded?.phase === "ready" ? formatUnixUtc(loaded.readAt) : null)}</span>
+      </p>
       {loaded === null ? (
         <>
           <p className={styles.lede} role="status">Reading the testnet markets from the public API.</p>
@@ -141,6 +148,9 @@ export function LiveMarkets({ newest }: Props) {
     </div>
   );
 }
+
+const source = (readAt: string | null) =>
+  `Read from the public API${readAt === null ? "" : ` at ${readAt}`} · Base Sepolia testnet · Test assets have no value`;
 
 const groupNames: Record<Filter, string> = {
   all: "All",
@@ -261,7 +271,7 @@ function NotShown() {
 
 function Row({ row }: { row: LiveRowView }) {
   const read = row.read;
-  // Forecasting has ended on a market that is not open, so its answers have no freshness.
+  // Forecasting has ended on a market that is not open or whose close has passed, so its answers have no freshness.
   const fresh = row.group === "open" ? read : null;
   return (
     <li className={styles.row} data-testid="live-market-row">

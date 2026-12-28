@@ -226,7 +226,7 @@ test("a finished market's state names its outcome, in the list and on its page",
   ]).map((r: Loose) => r.state);
   assert.deepEqual(states, ["Proposed", "Final", "Final · INVALID", "Final · NO", "Final · YES"]);
   // The market page takes the same words from the same place.
-  assert.match(read("components/markets/LiveMarket.tsx"), /\{stateLabel\(m\)\}/);
+  assert.match(read("components/markets/LiveMarket.tsx"), /\{stateLabel\(m, readAt\)\}/);
 });
 
 test("the batch asks about the 20 newest markets in any state, newest first, and never about an invalid id", async () => {
@@ -248,6 +248,28 @@ test("every market state is in the group its label says", async () => {
     ["PENDING", "OPEN", "PROPOSED", "DISPUTED", "FINAL", "CANCELLED"].map((state) => [state, of(state)]),
     [["PENDING", "early"], ["OPEN", "open"], ["PROPOSED", "resolving"], ["DISPUTED", "resolving"], ["FINAL", "finished"], ["CANCELLED", "finished"]],
   );
+});
+
+test("an open market is Closed and in Resolving from its close on, by the time of the read", async () => {
+  const view = await load(TO_VIEW);
+  const at = (state: string, readAt: number) => {
+    const row = view.toLiveRows([marketItem("1", { state, closeAt: 1_000 })], readAt)[0];
+    return [row.state, row.group];
+  };
+  assert.deepEqual(at("OPEN", 999), ["Open", "open"]);
+  assert.deepEqual(at("OPEN", 1_000), ["Closed", "resolving"]);
+  assert.deepEqual(at("OPEN", 1_001), ["Closed", "resolving"]);
+  // The other states say more than the clock.
+  assert.deepEqual(at("PENDING", 2_000), ["Pending", "early"]);
+  assert.deepEqual(at("PROPOSED", 2_000), ["Proposed", "resolving"]);
+  assert.deepEqual(at("CANCELLED", 2_000), ["Cancelled", "finished"]);
+});
+
+test("the time of a batch is the latest clock among its items, and none when no market was computed", async () => {
+  const view = await load(TO_VIEW);
+  const item = (id: string, asOf: number): Loose => ({ marketId: id, freshness: { asOf }, consensusBps: null });
+  assert.equal(view.batchReadAt([item("1", 100), { marketId: "2", error: "UNAVAILABLE" }, item("3", 130), item("4", 90)]), 130);
+  assert.equal(view.batchReadAt([{ marketId: "2", error: "UNAVAILABLE" }]), null);
 });
 
 const batchEntry = (id: string, bps: number | null, level: string): Loose => ({
