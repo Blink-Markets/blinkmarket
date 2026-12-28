@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { amountWords, busd, formatUnits, holding, isAddress, tokens, type AgentView, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
+import { amountWords, formatUnits, holding, isAddress, money, tokens, type AgentView, type Asset, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
 import { formatUnixUtc } from "../../content/market-view.ts";
 import { withBase } from "../../lib/base-path.ts";
 import { useReading } from "../../lib/when-idle.ts";
@@ -26,8 +26,9 @@ async function load(address: string): Promise<Loaded> {
   try {
     const [reader, { toAgentView }] = await Promise.all([import("../../lib/api/reader.ts"), import("../../lib/api/to-agent.ts")]);
     const readAt = Math.floor(Date.now() / 1000);
-    const [account, positions, markets, forecaster] = await Promise.allSettled([
+    const [account, asset, positions, markets, forecaster] = await Promise.allSettled([
       reader.getAccount(address),
+      reader.getAsset(),
       reader.listPositions(address),
       reader.listEveryMarket(),
       reader.getForecaster(address),
@@ -37,9 +38,9 @@ async function load(address: string): Promise<Loaded> {
       return failure.kind === "NOT_FOUND" ? { phase: "unknown" } : { phase: "error", ...failure };
     }
     // A part that is missing would read as "none", so nothing is shown unless all of it was read.
-    for (const part of [positions, markets, forecaster]) if (part.status === "rejected") throw part.reason;
+    for (const part of [asset, positions, markets, forecaster]) if (part.status === "rejected") throw part.reason;
     const done = <T,>(part: PromiseSettledResult<T>) => (part as PromiseFulfilledResult<T>).value;
-    return { phase: "ready", view: toAgentView({ account: account.value, positions: done(positions), markets: done(markets), forecaster: done(forecaster) }, readAt) };
+    return { phase: "ready", view: toAgentView({ asset: done(asset), account: account.value, positions: done(positions), markets: done(markets), forecaster: done(forecaster) }, readAt) };
   } catch (reason) {
     // Also when the chunk could not be fetched: for the visitor that is an API that cannot be reached.
     const failure = failureOf(reason);
@@ -164,7 +165,7 @@ function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy
   const live = view.positions.filter((p) => p.status !== "finished");
   const finished = view.positions.filter((p) => p.status === "finished");
   const of = (status: PositionRow["status"]) => live.filter((p) => p.status === status).length;
-  const { juror, forecasts } = view;
+  const { asset, juror, forecasts } = view;
   const owed = juror !== null && juror.owed !== "0";
   return (
     <>
@@ -176,13 +177,13 @@ function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy
       {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads, so the lists and totals are not complete.</p>}
 
       <div className={styles.facts} data-testid="agent-facts">
-        <Fact label="Ready to claim" value={busd(view.claimable)} test="claimable">
-          {owed && <span>and {busd(juror.owed)} of juror rewards</span>}
+        <Fact label="Ready to claim" value={money(view.claimable, asset)} test="claimable">
+          {owed && <span>and {money(juror.owed, asset)} of juror rewards</span>}
         </Fact>
         <Fact label="Open positions" value={String(live.length)} test="positions">
           {of("waiting") > 0 && <span>{of("waiting")} waiting for a result</span>}
         </Fact>
-        <Fact label="Locked stakes" value={busd(view.stake)} test="stake">
+        <Fact label="Locked stakes" value={money(view.stake, asset)} test="stake">
           {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString())} as juror</span>}
         </Fact>
         <Fact label="Markets created" value={String(view.created.length)} test="created">
@@ -195,14 +196,14 @@ function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy
 
       <Section id="positions" title="Positions" empty="No open position." rows={live.length}>
         {of("claim") > 0 && <p className={styles.lede}>A payout goes only to the agent&apos;s own wallet. Tell the agent to redeem it.</p>}
-        <Positions rows={live} />
+        <Positions rows={live} asset={asset} />
       </Section>
       <Section id="roles" title="Roles and stakes" empty="No role stake is locked." rows={view.roles.length + (juror === null ? 0 : 1)}>
         <ul className={styles.list}>
           {view.roles.map((r) => (
             <li key={r.role} className={styles.row} data-testid="agent-role">
               <h3 className={styles.name}>{r.role}</h3>
-              <Cell label="Stake">{busd(r.stake)}</Cell>
+              <Cell label="Stake">{money(r.stake, asset)}</Cell>
               <Cell label="Status">{roleWords(r)}</Cell>
               <Cell label="Credit">{String(r.credit)}</Cell>
             </li>
@@ -214,7 +215,7 @@ function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy
               <Cell label="Status">
                 {juror.unstaking === "0" ? count(juror.openVotes, "open vote", "open votes") : `${tokens(juror.unstaking)} leaving, free from ${time(juror.unstakeReadyAt)}`}
               </Cell>
-              <Cell label="Rewards to claim">{busd(juror.owed)}</Cell>
+              <Cell label="Rewards to claim">{money(juror.owed, asset)}</Cell>
             </li>
           )}
         </ul>
@@ -233,7 +234,7 @@ function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy
       </Section>
       {finished.length > 0 && (
         <Section id="finished" title="Finished positions" empty="" rows={finished.length}>
-          <Positions rows={finished} />
+          <Positions rows={finished} asset={asset} />
         </Section>
       )}
     </>
@@ -295,7 +296,7 @@ function Cell({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Positions({ rows }: { rows: readonly PositionRow[] }) {
+function Positions({ rows, asset }: { rows: readonly PositionRow[]; asset: Asset }) {
   return (
     <Rows>
       {rows.map((p) => (
@@ -306,7 +307,7 @@ function Positions({ rows }: { rows: readonly PositionRow[] }) {
             {p.state}
             {p.status === "open" && p.closeAt !== null && `, closes ${time(p.closeAt)}`}
           </Cell>
-          <Cell label="Payout">{amountWords(p)}</Cell>
+          <Cell label="Payout">{amountWords(p, asset)}</Cell>
         </li>
       ))}
     </Rows>

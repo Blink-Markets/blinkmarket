@@ -1,9 +1,9 @@
 // What the agent dashboard draws from, and the words and numbers it writes. Like market-view.ts it imports
 // nothing from the schemas package or the validation library, so the page renders before they are loaded.
 
-/** The base units of one bUSD, and of one BlinkToken (tests/web-agent-dashboard.test.ts holds the first to the deployment). */
-export const BUSD_DECIMALS = 6;
-export const TOKEN_DECIMALS = 18;
+/** What the deployment counts in. It is read from the API: one deployment has 6 decimals and another 18. */
+export type Asset = { symbol: string; decimals: number };
+const BLINK_TOKEN: Asset = { symbol: "BlinkToken", decimals: 18 };
 
 /** A wallet address as a person may paste it: any letter case. */
 export const isAddress = (value: string): boolean => /^0x[0-9a-fA-F]{40}$/.test(value);
@@ -29,7 +29,7 @@ export type PositionRow = {
   /** Whole shares. Both are "0" once the position was redeemed. */
   yes: string;
   no: string;
-  /** In base units of bUSD: what redeeming pays now, what it paid, or, before the result, the most it can pay. */
+  /** In base units of the asset: what redeeming pays now, what it paid, or, before the result, the most it can pay. */
   amount: string;
   /** Unix seconds; null when the market was not read. */
   closeAt: number | null;
@@ -49,7 +49,7 @@ export type CreatedRow = {
 
 export type RoleRow = {
   role: string;
-  /** In base units of bUSD. */
+  /** In base units of the asset. */
   stake: string;
   /** Active; leaving; or staked too little for the role after a slash. */
   state: "active" | "leaving" | "short";
@@ -63,14 +63,15 @@ export type AgentView = {
   address: string;
   /** When the page read the API, in unix seconds on the visitor's clock. */
   readAt: number;
+  asset: Asset;
   /** The index was behind the chain when it answered. */
   stale: boolean;
   positions: PositionRow[];
   created: CreatedRow[];
   roles: RoleRow[];
-  /** Sum of the role stakes, in base units of bUSD. */
+  /** Sum of the role stakes, in base units of the asset. */
   stake: string;
-  /** Sum of what redeeming pays now, in base units of bUSD. */
+  /** Sum of what redeeming pays now, in base units of the asset. */
   claimable: string;
   /** Null for an address that never staked as a juror and is owed nothing. */
   juror: { staked: string; unstaking: string; unstakeReadyAt: number; openVotes: number; owed: string } | null;
@@ -93,8 +94,9 @@ export function formatUnits(value: string, decimals: number, places = decimals):
   return units !== 0n && whole === "0" ? `<0.${"0".repeat(places - 1)}1` : whole;
 }
 
-export const busd = (value: string): string => `${formatUnits(value, BUSD_DECIMALS)} bUSD`;
-export const tokens = (value: string): string => `${formatUnits(value, TOKEN_DECIMALS, 2)} BlinkToken`;
+/** An amount of the asset, to at most six places: all of them for bUSD. */
+export const money = (value: string, { symbol, decimals }: Asset): string => `${formatUnits(value, decimals, 6)} ${symbol}`;
+export const tokens = (value: string): string => `${formatUnits(value, BLINK_TOKEN.decimals, 2)} ${BLINK_TOKEN.symbol}`;
 
 /** The shares of a position: "4 YES", or both sides when it holds both. Redeeming takes them away. */
 export function holding({ yes, no }: Pick<PositionRow, "yes" | "no">): string {
@@ -103,16 +105,16 @@ export function holding({ yes, no }: Pick<PositionRow, "yes" | "no">): string {
 }
 
 /** What a position's amount means. */
-export function amountWords({ status, amount, yes, no }: Pick<PositionRow, "status" | "amount" | "yes" | "no">): string {
+export function amountWords({ status, amount, yes, no }: Pick<PositionRow, "status" | "amount" | "yes" | "no">, asset: Asset): string {
   switch (status) {
     case "claim":
-      return `${busd(amount)} ready to claim`;
+      return `${money(amount, asset)} ready to claim`;
     case "waiting":
     case "open":
-      return `Pays up to ${busd(amount)}`;
+      return `Pays up to ${money(amount, asset)}`;
     case "finished":
       // Shares of the losing side stay in the wallet: there is no reason to redeem them.
       if (yes !== "0" || no !== "0") return "Pays nothing";
-      return amount === "0" ? "Paid nothing" : `Paid ${busd(amount)}`;
+      return amount === "0" ? "Paid nothing" : `Paid ${money(amount, asset)}`;
   }
 }

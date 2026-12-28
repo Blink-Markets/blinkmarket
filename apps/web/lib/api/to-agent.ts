@@ -1,4 +1,4 @@
-import type { AgentView, PositionRow, PositionStatus, RoleRow } from "../../content/agent-view.ts";
+import type { AgentView, Asset, PositionRow, PositionStatus, RoleRow } from "../../content/agent-view.ts";
 import type { getAccount, getForecaster, listEveryMarket, listPositions } from "./reader.ts";
 import { isMarketId } from "./reader.ts";
 import { stateLabel, toLiveRows } from "./to-view.ts";
@@ -13,10 +13,7 @@ type Forecaster = Awaited<ReturnType<typeof getForecaster>>;
 const ORDER: Record<PositionStatus, number> = { claim: 0, waiting: 1, open: 2, finished: 3 };
 const sum = (values: readonly string[]) => values.reduce((total, value) => total + BigInt(value), 0n).toString();
 
-/** What a winning share pays: one bUSD, in base units. */
-const UNIT = 1_000_000n;
-
-function toPosition(p: Positions["items"][number], market: Markets["items"][number] | undefined, readAt: number): PositionRow {
+function toPosition(p: Positions["items"][number], market: Markets["items"][number] | undefined, unit: bigint, readAt: number): PositionRow {
   // The position and the list are two reads: the state comes from the position, the title and the close from the list.
   const closeAt = market?.market.closeAt ?? null;
   const yes = BigInt(p.yesShares);
@@ -33,7 +30,7 @@ function toPosition(p: Positions["items"][number], market: Markets["items"][numb
   } else {
     status = p.marketState === "OPEN" && (closeAt === null || readAt < closeAt) ? "open" : "waiting";
     // An INVALID market refunds what the shares cost, where the deployment keeps it: for both sides together that can be more.
-    const wins = (yes > no ? yes : no) * UNIT;
+    const wins = (yes > no ? yes : no) * unit;
     const cost = BigInt(p.costMicros ?? "0");
     amount = (wins > cost ? wins : cost).toString();
   }
@@ -77,18 +74,21 @@ function toJuror(juror: Account["juror"]): AgentView["juror"] {
 }
 
 /** `readAt` (unix seconds) is when the reads began. */
-export function toAgentView(read: { account: Account; positions: Positions; markets: Markets; forecaster: Forecaster }, readAt: number): AgentView {
-  const { account, positions, markets, forecaster } = read;
+export function toAgentView(read: { asset: Asset; account: Account; positions: Positions; markets: Markets; forecaster: Forecaster }, readAt: number): AgentView {
+  const { asset, account, positions, markets, forecaster } = read;
   const address = account.address.toLowerCase();
+  // What a winning share pays: one whole collateral token.
+  const unit = 10n ** BigInt(asset.decimals);
   const byId = new Map(markets.items.map((item) => [item.market.marketId, item]));
   const rows = positions.items
-    .map((p) => toPosition(p, byId.get(p.marketId), readAt))
+    .map((p) => toPosition(p, byId.get(p.marketId), unit, readAt))
     // Newest market first within a status.
     .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (BigInt(a.marketId) < BigInt(b.marketId) ? 1 : -1));
   const roles = toRoles(account.roles);
   return {
     address,
     readAt,
+    asset,
     stale: account.index.stale,
     positions: rows,
     created: toLiveRows(markets.items.filter((item) => item.market.creator.toLowerCase() === address), readAt).map((row) => ({

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { AGENT, MARKET_TITLE, accountBody, agentPosition, listItem, liveRoutes, marketsPageBody, positionsBody } from "./live-fixtures.ts";
+import { AGENT, MARKET_TITLE, accountBody, agentPosition, deploymentBody, listItem, liveRoutes, marketsPageBody, positionsBody } from "./live-fixtures.ts";
 import { stubApi, watchErrors, type StubResponse } from "./helpers.ts";
 
 const FAR = 4_000_000_000;
@@ -9,6 +9,7 @@ function agentRoutes(overrides: Record<string, StubResponse> = {}): Record<strin
   const markets = Array.from({ length: 10 }, (_, i) => listItem(String(i + 7), { closeAt: FAR, ...(i === 0 ? {} : { title: `Testnet question ${i + 7}` }) }));
   return {
     [account]: { body: accountBody() },
+    "/v1/deployment": { body: deploymentBody() },
     [`${account}/positions`]: {
       body: positionsBody([
         agentPosition("7", { yesShares: "4" }),
@@ -56,6 +57,14 @@ test("a pasted address shows the agent's payouts, positions, stakes, markets and
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   expect(unexpected).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("amounts are in the unit of the deployment the API serves", async ({ page }) => {
+  await stubApi(page, agentRoutes({ "/v1/deployment": { body: deploymentBody({ decimals: 18 }) }, [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "4" })]) } }));
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-position")).toContainText("Pays up to 4 tvUSDC");
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("0 tvUSDC");
+  await expect(page.getByRole("main")).not.toContainText("bUSD");
 });
 
 test("a market opens from the dashboard, and Back finds the agent as it was, without reading again", async ({ page }) => {

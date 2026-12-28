@@ -1,24 +1,27 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { BUSD_DECIMALS, amountWords, formatUnits, holding, isAddress, tokens } from "../apps/web/content/agent-view.ts";
-import { MAX_LIST_PAGES, ReaderError, getAccount, getForecaster, listEveryMarket, listPositions } from "../apps/web/lib/api/reader.ts";
+import { amountWords, formatUnits, holding, isAddress, money, tokens } from "../apps/web/content/agent-view.ts";
+import { MAX_LIST_PAGES, ReaderError, getAccount, getAsset, getForecaster, listEveryMarket, listPositions } from "../apps/web/lib/api/reader.ts";
 import { toAgentView } from "../apps/web/lib/api/to-agent.ts";
-import { AccountResponse, MarketsPage, PositionsPage, collateralOf, parseProtocolDeployment } from "../packages/schemas/src/index.ts";
-import { accountBody, agentPosition, listItem, marketsPageBody, positionsBody } from "./browser/live-fixtures.ts";
+import { AccountResponse, MarketsPage, PositionsPage, apiContracts } from "../packages/schemas/src/index.ts";
+import { configResponse } from "../apps/api/src/config-response.ts";
+import { corsPaths } from "../apps/api/src/cors.ts";
+import { accountBody, agentPosition, deploymentBody, listItem, marketsPageBody, positionsBody } from "./browser/live-fixtures.ts";
 
 // The agent dashboard: the reads and the mapping, on bodies checked with the API's own schemas. The page itself is
 // exercised in tests/browser/dashboard.spec.ts.
 
+const BUSD = { symbol: "bUSD", decimals: 6 };
+const VAULT_SHARE = { symbol: "tvUSDC", decimals: 18 };
 const AGENT = `0x${"ab".repeat(20)}`;
 const NOW = Date.UTC(2026, 11, 2) / 1000;
 const LATER = NOW + 86_400;
 
 type View = Parameters<typeof toAgentView>[0];
-function viewOf(o: { account?: object; positions?: ReturnType<typeof agentPosition>[]; markets?: ReturnType<typeof listItem>[]; forecaster?: View["forecaster"]; more?: boolean } = {}, now = NOW) {
+function viewOf(o: { asset?: typeof BUSD; account?: object; positions?: ReturnType<typeof agentPosition>[]; markets?: ReturnType<typeof listItem>[]; forecaster?: View["forecaster"]; more?: boolean } = {}, now = NOW) {
   return toAgentView(
     {
+      asset: o.asset ?? BUSD,
       account: AccountResponse.parse({ ...accountBody(), ...o.account }),
       positions: { items: PositionsPage.parse(positionsBody(o.positions ?? [])).items, more: o.more ?? false },
       markets: { items: MarketsPage.parse(marketsPageBody(o.markets ?? [])).items, more: false },
@@ -43,7 +46,7 @@ test("a position is claimable, waiting, open or finished by its market's state, 
     ],
   });
   assert.deepEqual(
-    view.positions.map((p) => [p.marketId, p.status, p.state, holding(p), amountWords(p)]),
+    view.positions.map((p) => [p.marketId, p.status, p.state, holding(p), amountWords(p, view.asset)]),
     [
       ["7", "claim", "Final · INVALID", "1 YES", "0.5 bUSD ready to claim"],
       ["4", "claim", "Final · YES", "3 YES", "3 bUSD ready to claim"],
@@ -126,15 +129,21 @@ test("amounts are exact, cut and never rounded up, and dust is not nothing", () 
   }
 });
 
-test("the page's unit of bUSD is the one of every deployment on record", () => {
-  let checked = 0;
-  for (const file of readdirSync("deployments/base-sepolia").filter((f) => f.endsWith(".manifest.json"))) {
-    const parsed = parseProtocolDeployment(JSON.parse(readFileSync(join("deployments/base-sepolia", file), "utf8")));
-    if (!parsed.ok) continue; // v0.1, served by no API
-    assert.equal(collateralOf(parsed.manifest).decimals, BUSD_DECIMALS, file);
-    checked++;
-  }
-  assert.ok(checked > 0);
+test("every amount is counted and named in the unit of the deployment, 6 decimals or 18", () => {
+  const share = 10n ** 18n;
+  const roles = structuredClone(accountBody().roles) as Record<string, object>;
+  roles["CREATOR"] = { hasRole: true, active: true, stakeMicros: String(5n * share), exitRequestedAt: null, openObligations: 0, credit: 0 };
+  roles["TAKER"] = { hasRole: true, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
+  const view = viewOf({
+    asset: VAULT_SHARE,
+    account: { roles },
+    positions: [agentPosition("1", { yesShares: "4" }), agentPosition("2", { yesShares: "3", marketState: "FINAL", finalOutcome: "YES", payoutMicros: String(3n * share) })],
+  });
+  assert.deepEqual(view.positions.map((p) => amountWords(p, view.asset)), ["3 tvUSDC ready to claim", "Pays up to 4 tvUSDC"]);
+  assert.deepEqual([money(view.stake, view.asset), money(view.claimable, view.asset)], ["5 tvUSDC", "3 tvUSDC"]);
+  assert.equal(money(String(share / 3n), view.asset), "0.333333 tvUSDC");
+  assert.equal(money("1", view.asset), "<0.000001 tvUSDC");
+  assert.equal(money("1", BUSD), "0.000001 bUSD");
 });
 
 const realFetch = globalThis.fetch;
@@ -162,6 +171,27 @@ test("an address is read in lower case, and a text that is none makes no request
   await assert.rejects(getAccount("../markets"), kind("NOT_FOUND"));
   await assert.rejects(listPositions("0x12"), kind("NOT_FOUND"));
   assert.equal(calls.length, 1);
+});
+
+test("the asset is the one the API names for that manifest, and an unknown collateral is refused", async () => {
+  for (const collateral of [undefined, { decimals: 18 }]) {
+    const calls = stub(() => ({ body: deploymentBody(collateral) }));
+    const { symbol, decimals } = configResponse("m2-markets", { decimals: collateral ? 18 : 6 }).asset;
+    assert.deepEqual(await getAsset(), { symbol, decimals });
+    assert.deepEqual(calls.map((u) => u.pathname), ["/v1/deployment"]);
+  }
+  for (const body of [null, {}, { deployment: null }, { deployment: { schema: "blink.deployment/3" } }, deploymentBody({ decimals: 6 })]) {
+    stub(() => ({ body }));
+    await assert.rejects(getAsset(), kind("INVALID"), JSON.stringify(body));
+  }
+});
+
+test("a browser on the site's origin may read every route the dashboard reads", async () => {
+  const calls = stub((url) => ({ body: url.pathname === "/v1/deployment" ? deploymentBody() : url.pathname === "/v1/markets" ? marketsPageBody([]) : url.pathname.endsWith("/positions") ? positionsBody([]) : accountBody() }));
+  await Promise.allSettled([getAccount(AGENT), getAsset(), listPositions(AGENT), listEveryMarket(), getForecaster(AGENT)]);
+  assert.equal(calls.length, 5);
+  const allowed = corsPaths(apiContracts);
+  for (const { pathname } of calls) assert.ok(allowed.has(pathname.replace(AGENT, ":address")), pathname);
 });
 
 test("the lists follow every page and stop at the limit, saying there is more", async () => {

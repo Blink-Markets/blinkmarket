@@ -10,7 +10,7 @@ import {
   MarketsPage,
   PositionsPage,
 } from "@blink/schemas";
-import { isAddress } from "../../content/agent-view.ts";
+import { isAddress, type Asset } from "../../content/agent-view.ts";
 import { API_BASE } from "./config.ts";
 
 // The browser's reader of the public API: GET requests only, no key, no cookie, no custom header (so
@@ -214,6 +214,28 @@ function addressOf(address: string): string {
 /** GET /v1/accounts/:address; an address that never registered is NOT_FOUND. */
 export async function getAccount(address: string) {
   return readJson(`/v1/accounts/${addressOf(address)}`, AccountResponse);
+}
+
+/**
+ * What the manifest of GET /v1/deployment says its amounts are in, as collateralOf reads it: 6-decimal bUSD, or the
+ * 18-decimal share of the testnet vault. Any other collateral is refused rather than counted in the wrong unit. The
+ * rest of the manifest is not checked, as nothing here uses it. GET /v1/config names the asset too, but it is no
+ * route a browser on another origin may read.
+ */
+const ManifestAsset: Schema<Asset> = {
+  safeParse(value) {
+    const manifest = (value as { deployment?: { schema?: unknown; collateral?: { decimals?: unknown } } } | null)?.deployment;
+    if (manifest?.schema === "blink.deployment/2") {
+      if (manifest.collateral === undefined) return { success: true, data: { symbol: "bUSD", decimals: 6 } };
+      if (manifest.collateral?.decimals === 18) return { success: true, data: { symbol: "tvUSDC", decimals: 18 } };
+    }
+    return { success: false, error: "not a deployment with a known collateral" };
+  },
+};
+
+/** The symbol and the decimals of every amount of collateral in the deployment the API serves. */
+export async function getAsset() {
+  return readJson("/v1/deployment", ManifestAsset);
 }
 
 /** Every page of GET /v1/accounts/:address/positions (in market order), up to MAX_LIST_PAGES. */

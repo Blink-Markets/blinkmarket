@@ -290,6 +290,11 @@ export const AGENT = address;
 const role = { hasRole: false, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
 const staked = { ...role, hasRole: true, active: true, stakeMicros: "100000000" };
 
+/** The part of GET /v1/deployment that says what the amounts are in: no `collateral` is 6-decimal bUSD. */
+export function deploymentBody(collateral?: { decimals: number }) {
+  return { deployment: { schema: "blink.deployment/2", ...(collateral && { collateral }) }, index };
+}
+
 export function accountBody(overrides: { index?: typeof index } = {}) {
   return {
     address,
