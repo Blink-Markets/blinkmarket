@@ -838,8 +838,9 @@ With no repeats, a node that refuses only some calls fails many checks, because 
 viem's timeout covers a call until its headers arrive, not its body. A node that stopped halfway through an answer kept the check, and the request that waited for it, open until the body timeout of Node's `fetch` (about five minutes in the failing test).
 
 - **Deadline.** Each call of a signature check may take five seconds with its body, and the whole check ten (`rpcSignatureVerifier`). Then it is `503 SIGNATURE_CHECK_UNAVAILABLE`, retryable, and the open request is aborted. Quotes, forecasts and wallet proofs share it.
+- **No growth.** Each check has its own client, because the deadline belongs to one check. viem's `getBlockNumber` keeps an entry per client for the life of the process, so the check asks `eth_blockNumber` directly.
 - **Lookups.** `rpcTxLookup` had the same gap: its ten seconds now cover the body too.
-- **Limits.** A node that needs more than ten seconds for the three calls together now fails the check. Each check has its own client, so simultaneous checks no longer share identical calls: a check is always two or three calls plus repeats (300 proofs of one wallet, 20 at a time, took 337 calls before and 900 now). The indexer's and the agents' own clients are not changed.
+- **Limits.** A node that needs more than ten seconds for the three calls together now fails the check. Simultaneous checks no longer share identical calls: a check is always two or three calls plus repeats (300 proofs of one wallet, 20 at a time, took 337 calls before and 900 now). The indexer's and the agents' own clients are not changed.
 
 [spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts

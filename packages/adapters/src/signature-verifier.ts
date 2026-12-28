@@ -171,17 +171,26 @@ function withoutRetryAfter(response: Response): Response {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-/** The client of one check: its calls end after five seconds each, and all of them at the check's deadline. */
-function checkClient(rpcUrl: string): PublicClient {
+/**
+ * The client of one check: its calls end after five seconds each, and all of them at the check's deadline.
+ * It asks for the block number itself: viem's `getBlockNumber` stores each client's answer for the life of the
+ * process, also with `cacheTime: 0`.
+ */
+function checkClient(rpcUrl: string): Client {
   const deadline = AbortSignal.timeout(CHECK_TIMEOUT_MS);
   const send = fetchUntil(() => AbortSignal.any([AbortSignal.timeout(CALL_TIMEOUT_MS), deadline]));
-  return createPublicClient({
+  const client = createPublicClient({
     transport: http(rpcUrl, {
       retryCount: 1,
       timeout: 0,
       fetchFn: async (input, init) => withoutRetryAfter(await send(input, init)),
     }),
   });
+  return {
+    getBlockNumber: async () => hexToBigInt(await client.request({ method: "eth_blockNumber" })),
+    getCode: client.getCode,
+    call: client.call,
+  };
 }
 
 /**

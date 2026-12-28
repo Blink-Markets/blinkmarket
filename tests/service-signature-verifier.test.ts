@@ -150,10 +150,12 @@ async function limitedNode(
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     seen,
     abandoned,
-    verifier: rpcSignatureVerifier(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
+    url,
+    verifier: rpcSignatureVerifier(url),
     async close() {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
@@ -226,5 +228,29 @@ test("a signature check ends within its deadline when answers stop halfway or ar
     await Promise.all([...stalledOnce.abandoned, ...stalled.abandoned]);
   } finally {
     await Promise.all([stalledOnce, stalled, slow].map((node) => node.close()));
+  }
+});
+
+test("a signature check leaves nothing in viem's response cache, which never evicts", async () => {
+  // The module is internal to viem, so it is found next to viem's entry: the same instance the verifier uses.
+  const { responseCache } = (await import(
+    new URL("utils/promise/withCache.js", import.meta.resolve("viem")).href
+  )) as { responseCache: Map<string, unknown> };
+  const message = "blink";
+  const check = {
+    address: testAccounts.maker.address,
+    message,
+    signature: await testAccounts.maker.signMessage({ message }),
+  };
+  const node = await limitedNode(() => false);
+  try {
+    // A client that asks for the block number does add an entry, so the count below means something.
+    const before = responseCache.size;
+    await createPublicClient({ transport: http(node.url) }).getBlockNumber({ cacheTime: 0 });
+    assert.equal(responseCache.size, before + 1);
+    for (let i = 0; i < 5; i++) assert.deepEqual(await node.verifier.verifyMessage(check), { valid: true, blockNumber: 1n });
+    assert.equal(responseCache.size, before + 1);
+  } finally {
+    await node.close();
   }
 });
