@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, SUMMARIES, agentNote, batchBody, batchItem, forecastView, freshnessBody, freshnessWindow, listItem, liveRoutes, marketBody, marketsPageBody, noteHash } from "./live-fixtures.ts";
+import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, SUMMARIES, agentNote, batchBody, batchItem, freshnessBody, freshnessWindow, listItem, liveRoutes, marketBody, marketsPageBody, noteHash } from "./live-fixtures.ts";
 import { stubApi, type StubResponse } from "./helpers.ts";
 
 // How the market pages load, against a stubbed API: nothing jumps, a visitor who comes back finds the page as it
@@ -94,6 +94,27 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
       expect(cls, moved.join("; ")).toBeLessThan(0.05);
     });
   }
+}
+
+for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as const) {
+  test(`on ${device} the market page does not jump when the notes and then the trade reasoning arrive`, async ({ page }) => {
+    await page.setViewportSize(size);
+    const shifts = await watchShifts(page);
+    const detail = `0x${"d".repeat(64)}`;
+    const long = "The readings have held for four reports, so YES is cheap at these quotes. ".repeat(8);
+    const document = held(() => ({ body: { tradeTheses: { makerThesis: long, takerThesis: long, takerSide: "YES", fills: [{ side: "YES", priceBps: 7800 }] } } }));
+    const notes = held(() => ({}));
+    const note = (n: number) => async () => (await notes.handler(), { body: agentNote({ summary: SUMMARIES[n - 1]!, forecaster: FORECASTERS[n - 1]!, detail }) });
+    await stubApi(page, { ...liveRoutes(), ...Object.fromEntries([1, 2, 3].map((n) => [`/v1/content/${noteHash(n)}`, note(n)])), [`/v1/content/${detail}`]: document.handler });
+    await page.goto("./markets/live/?id=7");
+    await expect(page.getByTestId("reasoning-answer")).toHaveCount(3);
+    notes.release();
+    await expect(page.getByTestId("reasoning-text")).toHaveCount(3);
+    document.release();
+    await expect(page.getByTestId("thesis-text")).toHaveCount(2);
+    const { cls, shifts: moved } = await shifts();
+    expect(cls, moved.join("; ")).toBeLessThan(0.05);
+  });
 }
 
 test("the placeholder is hidden from assistive technology and still under reduced motion", async ({ page }) => {
@@ -197,8 +218,9 @@ test("a market opened again is drawn at once with its reasoning, and survives a 
   await page.setViewportSize(PHONE);
   await page.clock.install();
   let broken = false;
+  const working: Parameters<typeof stubApi>[1] = { ...listRoutes(), ...liveRoutes("20") };
   const routes = Object.fromEntries(
-    Object.entries({ ...listRoutes(), ...liveRoutes("20") }).map(([path, handler]) => [path, (url: URL) => (broken ? { status: 503, body: {} } : typeof handler === "function" ? handler(url) : handler)]),
+    Object.entries(working).map(([path, handler]) => [path, (url: URL) => (broken ? { status: 503, body: {} } : typeof handler === "function" ? handler(url) : handler)]),
   );
   const api = await stubApi(page, routes);
   const { row } = await scrollToRow(page, "Testnet question 20");
