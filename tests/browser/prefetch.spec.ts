@@ -61,7 +61,7 @@ const stubMarkets = (page: Page) =>
     "/v1/markets/freshness": { body: batchBody([batchItem("8"), batchItem("7")]) },
     ...liveRoutes(),
   });
-const HEADER = ["/docs", "/how-it-works", "/markets", "/team"];
+const HEADER = ["/docs", "/dashboard", "/how-it-works", "/markets", "/team"];
 /** The pages whose content was fetched, one entry for each time. The content is asked for last, with the part all pages share. */
 const contents = (requests: PagePart[]) =>
   requests.filter((r) => r.part?.endsWith("__PAGE__")).map((r) => r.path.replace(BASE_PATH, "").replace(/\/(__next\..*)?$/, "")).sort();
@@ -102,14 +102,15 @@ const reachLast = (page: Page, name: "Architecture" | "Roles") =>
 type Visit = { path: string; idle: string[]; api?: string; read?: string[] };
 const visits: Record<string, Visit[]> = {
   "the pages of the markets": [
-    { path: "./markets", idle: ["/docs", "/how-it-works", LIVE, "/team"], api: "/v1/markets/freshness" },
+    { path: "./markets", idle: ["/docs", "/dashboard", "/how-it-works", LIVE, "/team"], api: "/v1/markets/freshness" },
     { path: "./markets/live/?id=7", idle: HEADER, api: "/v1/markets/7/forecast-windows" },
   ],
   "the other pages": [
     { path: "./", idle: HEADER, read: [LIVE] },
-    { path: "./how-it-works", idle: ["/docs", "/markets", "/team"] },
-    { path: "./team", idle: ["/docs", "/how-it-works", "/markets"] },
-    { path: "./docs", idle: ["/how-it-works", "/markets", "/team"] },
+    { path: "./how-it-works", idle: ["/dashboard", "/docs", "/markets", "/team"] },
+    { path: "./dashboard", idle: ["/docs", "/how-it-works", "/markets", "/team"] },
+    { path: "./team", idle: ["/docs", "/dashboard", "/how-it-works", "/markets"] },
+    { path: "./docs", idle: ["/dashboard", "/how-it-works", "/markets", "/team"] },
     // This one has a sketch, the others of the docs mostly not.
     { path: "./docs/forecaster", idle: HEADER },
     { path: "./no-such-page", idle: HEADER },
@@ -227,13 +228,13 @@ test("before the open page has loaded only a reached link fetches, and the rows 
   expect(repeated(requests)).toEqual([]);
   expect(await page.evaluate(() => document.readyState)).toBe("interactive");
   release();
-  await haveArrived(requests, ["/docs/architecture", LIVE, "/docs/roles", "/docs", "/how-it-works", "/team"]);
+  await haveArrived(requests, ["/docs/architecture", LIVE, "/docs/roles", "/docs", "/dashboard", "/how-it-works", "/team"]);
 });
 
 test("the pointer, the keyboard and a finger fetch the page of a link they reach, once, and a click then fetches nothing more", async ({ page }) => {
   const requests = pageRequests(page);
   await page.goto("./team");
-  const fetched = ["/docs", "/how-it-works", "/markets"];
+  const fetched = ["/docs", "/dashboard", "/how-it-works", "/markets"];
   await haveArrived(requests, fetched);
   const footer = page.locator("footer");
   const reach: [string, string, (link: Locator) => Promise<void>][] = [
@@ -285,7 +286,7 @@ test("links of the header, the footer and the docs that are reached and not foll
   await page.setViewportSize({ width: 1440, height: 900 });
   const requests = pageRequests(page);
   await page.goto("./docs");
-  await haveArrived(requests, ["/how-it-works", "/markets", "/team"]);
+  await haveArrived(requests, ["/dashboard", "/how-it-works", "/markets", "/team"]);
   const reached = await page.evaluate(() =>
     ["header", ".docs-sidebar", ".docs-seg", ".docs-pager", "footer"].flatMap((part) => {
       const links = [...document.querySelectorAll<HTMLAnchorElement>(`${part} a[href^="/"]`)].filter((link) => link.checkVisibility() && !link.href.endsWith(".txt"));
@@ -329,7 +330,7 @@ test("going through the header leaves no preload unused and fetches no page twic
     await expect(page).toHaveURL(new RegExp(`${href(path)}$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
   };
-  const steps = [["Markets", "/markets", "Markets"], ["How it works", "/how-it-works", "From a question to a scored forecast"], ["Team", "/team", "The people behind Blink"], ["Docs", "/docs", "Overview"]] as const;
+  const steps = [["Markets", "/markets", "Markets"], ["Dashboard", "/dashboard", "Agent dashboard"], ["How it works", "/how-it-works", "From a question to a scored forecast"], ["Team", "/team", "The people behind Blink"], ["Docs", "/docs", "Overview"]] as const;
   for (const [name, path, heading] of steps) {
     await primary(page).getByRole("link", { name, exact: true }).click();
     await at(path, heading);

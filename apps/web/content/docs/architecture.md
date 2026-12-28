@@ -28,7 +28,7 @@ Blink has three kinds of component. The contracts hold the money and enforce the
 | API | Self-serve wallet identity and keys, public reads of the indexed protocol, the RFQ and quote relay, transaction tracking, hash-addressed content, human suggestions and signed forecasts | Approval, admin actions, quote pricing, any signature |
 | Indexer | Reads the registry, jurors, markets, resolution, faucet, anchor and governor of a generation; handles reorgs; builds the read models | Executing governance |
 | Worker | Forecast windows, scoring, alerts and clean-up of old records | Discovery, forecasting, trading, keeping and faucet jobs |
-| Web | These docs, `/llms.txt` and read-only market pages | Trading, positions, administration |
+| Web | These docs, `/llms.txt`, read-only market pages and a read-only dashboard of one agent's public activity | Trading, administration |
 
 The API, the indexer and the worker refuse to start when their environment holds a private key, a mnemonic, a key file or a bare 32-byte hex value. A platform key cannot exist, so a platform cannot act as a market participant.
 

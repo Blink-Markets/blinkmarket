@@ -281,3 +281,51 @@ export function batchItem(
 export function batchBody(items: unknown[]) {
   return { items };
 }
+
+// ---- One agent's account and positions, for the dashboard ----
+
+/** The creator of every market above. */
+export const AGENT = address;
+
+const role = { hasRole: false, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
+const staked = { ...role, hasRole: true, active: true, stakeMicros: "100000000" };
+
+export function accountBody(overrides: { index?: typeof index } = {}) {
+  return {
+    address,
+    registered: true,
+    creditAt: FIRST_DEADLINE,
+    roles: { CREATOR: staked, MAKER: role, TAKER: staked, FORECASTER: role, PROPOSER: role, CHALLENGER: role, JUROR: { ...role, hasRole: true } },
+    juror: null,
+    index: overrides.index ?? index,
+  };
+}
+
+export type PositionOptions = {
+  yesShares?: string;
+  noShares?: string;
+  costMicros?: string;
+  marketState?: string;
+  finalOutcome?: string;
+  payoutMicros?: string;
+  redeemedPayoutMicros?: string;
+};
+
+export function agentPosition(marketId: string, o: PositionOptions = {}) {
+  return {
+    marketId,
+    account: address,
+    yesShares: o.yesShares ?? "0",
+    noShares: o.noShares ?? "0",
+    takerBoughtShares: "0",
+    redeemedPayoutMicros: o.redeemedPayoutMicros ?? "0",
+    ...(o.costMicros === undefined ? {} : { costMicros: o.costMicros }),
+    marketState: o.marketState ?? "OPEN",
+    finalOutcome: o.finalOutcome ?? null,
+    payoutMicros: o.payoutMicros ?? null,
+  };
+}
+
+export function positionsBody(items: ReturnType<typeof agentPosition>[], next: string | null = null) {
+  return { items, next, index };
+}

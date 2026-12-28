@@ -10,9 +10,25 @@ export function assertShowcaseClean(text: string, label: string): void {
   for (const pattern of [PLATFORM_NAMES, STATUS_PHRASES, INVITATIONS]) assert.doesNotMatch(text, pattern, label);
 }
 
+/**
+ * The one form of the site: the agent dashboard's address field (issue #259). It only opens a page of the site for a
+ * public address, so it sends nothing anywhere; assertAddressForm holds it to that.
+ */
+export const ADDRESS_FORM = "apps/web/components/dashboard/AgentDashboard.tsx";
+
+/** The form is a GET to the dashboard with one text field, the address, and no handler that could do anything else with it. */
+export function assertAddressForm(source: string): void {
+  assert.equal(source.match(/<form\b/g)?.length, 1, "one form");
+  assert.match(source, /<form className=\{styles\.form\} method="get" action=\{withBase\("\/dashboard\/"\)\}>/);
+  assert.equal(source.match(/<input\b/g)?.length, 1, "one field");
+  assert.match(source, /name="address"\s+type="text"/);
+  assert.doesNotMatch(source, /<textarea\b|<select\b|onSubmit|onChange|onInput|formAction/);
+}
+
 export function assertNoForms(dir: string): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
+    if (path === ADDRESS_FORM) continue;
     if (entry.isDirectory()) assertNoForms(path);
     else if (/\.tsx?$/.test(path)) assert.doesNotMatch(readFileSync(path, "utf8"), /<form\b|<input\b|<textarea\b|<select\b|onSubmit/, path);
   }
