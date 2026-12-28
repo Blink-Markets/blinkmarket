@@ -362,6 +362,24 @@ test("a Pages run that deploys nothing does not take the concurrency group of th
   }
 });
 
+// The website is not handed out as a package, so a deploy leaves a tag, the baseline of the next one, and no release.
+test("no workflow makes a GitHub Release, and the Pages tag job still pushes the site tag", () => {
+  // `gh release`, also with flags between the two words (`gh -R owner/repo release`), and the API path.
+  const release = /\bgh(?:\s+-[\w-]+(?:(?:=|\s+)[^\s;&|-][^\s;&|]*)?)*\s+release\b|\/releases\b/;
+  for (const { file, parsed } of workflowFiles()) {
+    for (const job of Object.values(parsed.jobs)) {
+      for (const step of job.steps ?? []) {
+        assert.doesNotMatch(step.run ?? "", release, file);
+        assert.doesNotMatch(step.uses ?? "", /release/i, file);
+      }
+    }
+  }
+  const pages = parse(readFileSync(".github/workflows/pages.yml", "utf8")) as Workflow;
+  const script = (pages.jobs.tag?.steps ?? []).map((step) => step.run ?? "").join("\n");
+  assert.match(script, /tag -a "\$tag" -F /, "the tag is annotated");
+  assert.match(script, /git push origin "refs\/tags\/\$tag"/);
+});
+
 // The image holds the browsers and their system packages for one Playwright version, so a version
 // bump has to move the image with it.
 test("the browsers and web-live jobs run in the Playwright image of the pinned version and install no browser", () => {
