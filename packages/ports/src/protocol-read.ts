@@ -39,6 +39,7 @@ export interface ProtocolReader {
     states?: MarketStateName[];
     after?: string;
     limit: number;
+    order?: "asc" | "desc";
   }): Promise<{ items: ProtocolMarket[]; next: string | null }>;
   maker(address: Address): Promise<MakerState>;
   digest(digest: Hash): Promise<DigestStatus>;
