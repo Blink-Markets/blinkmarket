@@ -626,6 +626,8 @@ function sendAnswers(run: ReturnType<typeof bobWithMakers>, error: Error, accept
   const sent = { fills: 0 };
   let landed = false;
   consumedFrom(run, () => landed);
+  // A trader that can pay for the gas ceiling: only for an estimate does "out of gas" blame the maker.
+  Object.assign(run.publicClient, { getBalance: async () => 10n ** 18n, getGasPrice: async () => 10n ** 9n });
   run.walletClient.writeContract = async (request) => {
     if (request.functionName !== "fillQuote" || sent.fills++ > 0) return write(request);
     if (accepted) {
@@ -640,6 +642,7 @@ function sendAnswers(run: ReturnType<typeof bobWithMakers>, error: Error, accept
 for (const [answer, error] of [
   ["-32603", nodeError(-32603)],
   ["a revert", revert()],
+  ["out of gas", nodeError(-32000, undefined, "out of gas")],
 ] as const) {
   test(`${answer} answered to a send that was accepted is not a refusal: one fill, no second send`, async () => {
     const run = bobWithMakers(() => [atBad, atGood]);
