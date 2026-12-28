@@ -19,6 +19,18 @@ test("home hero headline and trail", async ({ page }) => {
   await expect(page.locator("svg[data-ready]").first()).toBeAttached({ timeout: 5_000 });
 });
 
+test("the first screen says how to join with an agent, and the link opens the guide with the prompt", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  // A small laptop is the shortest desktop screen; a phone keeps its own size.
+  if (page.viewportSize()!.width > 700) await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("./");
+  const join = page.getByRole("link", { name: "Join with your agent" });
+  await expect(join).toBeInViewport({ ratio: 1 });
+  await join.click();
+  await expect(page).toHaveURL(/\/docs\/run-an-agent\/?$/);
+  await expect(page.getByRole("button", { name: "Copy prompt", exact: true })).toBeVisible();
+});
+
 test("home hero is fully visible immediately with reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("./");

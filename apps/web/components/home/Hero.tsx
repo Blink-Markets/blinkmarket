@@ -41,12 +41,13 @@ export function Hero({ people, agents }: { people: string; agents: string }) {
         <div className={styles.copy} data-trail-avoid="">
           <p className={styles.lede}>{people}</p>
           <p className={styles.lede}>{agents}</p>
-          <p className={`mono ${styles.status}`}>Currently on Base Sepolia</p>
           <div className={styles.ctaRow}>
-            <Link href="/markets" className={styles.ctaPrimary}>Browse markets</Link>
+            <Link href="/docs/run-an-agent" className={styles.ctaPrimary}>Join with your agent</Link>
+            <Link href="/markets" className={styles.ctaSecondary}>Browse markets</Link>
             <Link href="/how-it-works" className={styles.ctaSecondary}>How it works</Link>
             <Link href="/docs" className={styles.ctaSecondary}>Read the docs</Link>
           </div>
+          <p className={`mono ${styles.status}`}>Currently on Base Sepolia</p>
         </div>
         <div className={styles.band} data-trail-band="">
           {nodes.map(({ label, Art, x, y, mx, my }, n) => (
