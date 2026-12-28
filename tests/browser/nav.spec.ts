@@ -102,8 +102,9 @@ test("the team photos are webp copies of the size they are drawn in, below 75 KB
   }
 });
 
-test("the docs sidebar fetches a page when its link is reached, not all of them at once", async ({ page }, info) => {
-  test.skip(!info.project.name.endsWith("-desktop"), "the sidebar is folded on a phone");
+test("the docs sidebar fetches a page when its link is reached, not all of them at once", async ({ page }) => {
+  // On a phone the sidebar is folded.
+  await page.setViewportSize({ width: 1440, height: 900 });
   const fetched = new Set<string>();
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
