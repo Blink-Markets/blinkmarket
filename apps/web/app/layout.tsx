@@ -10,6 +10,7 @@ import { withBase } from "../lib/base-path.ts";
 import { SHARE_IMAGE, SITE_TITLE as TITLE } from "../lib/seo.ts";
 import "./globals.css";
 
+// These load the fonts; globals.css names them, with its own stand-ins.
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 

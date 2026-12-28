@@ -6,8 +6,12 @@
 .sw { width: 22px; height: 0; border-top: 2px solid var(--cobalt); }
 .toggle { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; background: none; border: 1px solid var(--ink); padding: 6px 10px; cursor: pointer; color: var(--ink); }
 .toggle:hover { background: var(--ink); color: var(--paper); }
-.wrap { position: relative; margin-top: 12px; }
+.wrap { position: relative; margin-top: 12px; container-type: inline-size; }
 .wrap svg { display: block; width: 100%; height: auto; overflow: visible; }
+/* The narrow drawing of ForecastChart.tsx, already before its width has been measured. */
+@container (width < 700px) {
+  .wrap svg { height: 260px; }
+}
 .tip { position: absolute; pointer-events: none; background: var(--paper); border: 1px solid var(--ink); padding: 8px 10px; font-size: 13px; line-height: 1.5; min-width: 180px; font-variant-numeric: tabular-nums; z-index: 1; }
 .when { color: var(--ink-soft); display: block; margin-bottom: 2px; }
 .tip div { display: flex; justify-content: space-between; gap: 16px; }

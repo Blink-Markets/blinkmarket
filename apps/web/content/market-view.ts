@@ -40,7 +40,7 @@ export type WindowView = {
   firstChecked: number;
 };
 
-/** What one batch freshness item says about an open market: the row shows it, with "(reported)" where a note is the source. */
+/** What one batch freshness item says about a market: the row shows it, with "(reported)" where a note is the source. */
 export type LiveRowRead = {
   /** The latest answered window's consensus (percent of YES), or null when no window read had an answer. */
   consensus: number | null;
@@ -53,6 +53,12 @@ export type LiveRowRead = {
   unknown: number;
 };
 
+/**
+ * What a visitor can expect of a market: "early" before it opens, "open" while it is open, "resolving" once a
+ * result is proposed or disputed, "finished" when it is final or was cancelled.
+ */
+export type LiveGroup = "early" | "open" | "resolving" | "finished";
+
 /** One row of the testnet markets list, read from the public API. */
 export type LiveRowView = {
   id: string;
@@ -63,8 +69,8 @@ export type LiveRowView = {
   mode: "REPLAY" | "LIVE";
   /** The state as shown; a finished market names its outcome. */
   state: string;
-  open: boolean;
-  /** Null when no freshness was read for this market (beyond the newest 20, not open, or its item had an error). */
+  group: LiveGroup;
+  /** Null when the batch gave nothing for this market (beyond the newest 20, or its item had an error). */
   read: LiveRowRead | null;
 };
 

@@ -47,7 +47,7 @@ test("the video sits inline under the hero: controls, poster, muted, no transcri
   await expect(video).toHaveAttribute("aria-label", /^Blink introduction, about one minute, with music/);
   await expect(video).toHaveAttribute("controls", "");
   await expect(video).toHaveAttribute("preload", "none");
-  await expect(video).toHaveAttribute("poster", /\/video\/blink-intro-poster\.png$/);
+  await expect(video).toHaveAttribute("poster", /\/video\/blink-intro-poster\.webp$/);
   for (const attr of ["autoplay", "loop"]) expect(await video.getAttribute(attr)).toBeNull();
   expect(await video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(true);
   const src = await video.evaluate((v: HTMLVideoElement) => v.querySelector("source")?.src ?? v.src);
@@ -150,7 +150,7 @@ test("on mobile the advantages start collapsed behind a show-all button and the 
 test("the home page lists the three newest testnet markets, read only when the section comes near, and links to all of them", async ({ page }) => {
   const api = await stubApi(page, {
     "/v1/markets": { body: marketsPageBody([1, 2, 3, 4, 5].map((id) => listItem(String(id), { title: `Testnet question ${id}`, ...(id === 4 ? { state: "FINAL", finalOutcome: "YES" } : {}) }))) },
-    "/v1/markets/freshness": { body: batchBody([batchItem("5"), batchItem("3")]) },
+    "/v1/markets/freshness": { body: batchBody([batchItem("5"), batchItem("4"), batchItem("3")]) },
   });
   await page.goto("./", { waitUntil: "load" });
   await expect(page.locator("svg[data-ready]").first()).toBeAttached();
@@ -168,10 +168,10 @@ test("the home page lists the three newest testnet markets, read only when the s
   await expect(rows.getByTestId("live-row-state")).toHaveText(["State: Open", "State: Final · YES", "State: Open"]);
   await expect(section).toContainText("Base Sepolia testnet");
   await expect(section.getByRole("link", { name: "All testnet markets →" })).toHaveAttribute("href", href("/markets"));
-  // One list request and one freshness request, for the open markets among the rows shown.
+  // One list request and one freshness request, for all the rows shown.
   expect(api.unexpected).toEqual([]);
   expect(api.requests.map((r) => r.path)).toEqual(["/v1/markets", "/v1/markets/freshness"]);
-  expect(new URLSearchParams(api.requests[1]!.search).get("ids")).toBe("5,3");
+  expect(new URLSearchParams(api.requests[1]!.search).get("ids")).toBe("5,4,3");
 });
 
 test("with more than one page of markets the home page says that it shows the newest of the first 100", async ({ page }) => {

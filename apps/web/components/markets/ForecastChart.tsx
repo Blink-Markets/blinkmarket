@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { chartAriaLabel, consensusForecast, linePath, windowStatus, yAxisBounds, type WindowView } from "../../content/market-view";
 import styles from "./ForecastChart.module.css";
 
@@ -10,7 +10,7 @@ import styles from "./ForecastChart.module.css";
 const WIDE = { W: 1000, H: 340, L: 52, R: 150, B: 300 };
 /** R leaves room for half of the latest window's label. */
 const NARROW = { H: 260, L: 40, R: 22, B: 226 };
-const NARROW_BELOW = 700;
+const NARROW_BELOW = 700; // also in ForecastChart.module.css, with the narrow height
 const T = 16;
 const MONO = "var(--font-mono), ui-monospace, monospace";
 
@@ -29,18 +29,18 @@ export function ForecastChart({ windows }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<{ i: number; style: CSSProperties } | null>(null);
-  // The container's width while it is narrow; null draws the wide chart, also in the server HTML.
+  // The container's width while it is narrow; null draws the wide chart. The stylesheet gives the narrow chart its
+  // height from the start, so that measuring the width here does not change the height of the page.
   const [narrowWidth, setNarrowWidth] = useState<number | null>(null);
-  // Visible in the server HTML so readers without JavaScript still get the data; hidden once mounted.
-  const [showTable, setShowTable] = useState(true);
-  useEffect(() => setShowTable(false), []);
+  const [showTable, setShowTable] = useState(false);
   const drawn = windows.length > 0;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
+    const measured = (width: number) => setNarrowWidth(width > 0 && width < NARROW_BELOW ? width : null);
+    measured(wrap.getBoundingClientRect().width);
     const observer = new ResizeObserver(([entry]) => {
-      const width = entry!.contentRect.width;
-      setNarrowWidth(width > 0 && width < NARROW_BELOW ? width : null);
+      measured(entry!.contentRect.width);
       // The tooltip was placed for the old size.
       setHover(null);
     });
@@ -54,7 +54,8 @@ export function ForecastChart({ windows }: Props) {
   if (!lastWindow) return null;
   const narrow = narrowWidth !== null;
   const { W, H, L, R, B } = narrow ? { ...NARROW, W: narrowWidth } : WIDE;
-  const x = (i: number) => (last === 0 ? L : L + (i * (W - L - R)) / last);
+  // One window alone is drawn in the middle of the plot.
+  const x = (i: number) => L + (last === 0 ? (W - L - R) / 2 : (i * (W - L - R)) / last);
   const y = (v: number) => T + ((hi - v) / (hi - lo)) * (B - T);
   const path = (vals: (number | null)[]) => linePath(vals, x, y);
   const consensus = windows.map(consensusForecast);

@@ -149,7 +149,7 @@ export function SiteFooter() {
       <div className={styles.land}>
         {/* Static engraving (cached file) keeps the heavy hatch paths out of every page's HTML. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className={styles.engraving} src={withBase("/footer-landscape.svg")} alt="" aria-hidden="true" width={1600} height={360} />
+        <img className={styles.engraving} src={withBase("/footer-landscape.svg")} alt="" aria-hidden="true" width={1600} height={360} loading="lazy" />
         <svg
           className={styles.overlay}
           viewBox={land.viewBox}

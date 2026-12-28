@@ -81,6 +81,15 @@ const members: Member[] = [
   },
 ];
 
+/** The drawn width of a photo: see .photo and .grid in page.module.css. */
+const PHOTO_SIZES = "(max-width: 420px) 104px, (max-width: 640px) 128px, (max-width: 1040px) 45vw, (max-width: 1344px) 22vw, 270px";
+
+/** The webp copies of a photo (name-<width>.webp), resized from the file in `image`, which stays as the fallback. */
+function webpSet({ image, imageWidth }: Member): string {
+  const name = image.replace(/\.\w+$/, "");
+  return [384, 560, imageWidth].map((width) => `${withBase(`${name}-${width}.webp`)} ${width}w`).join(", ");
+}
+
 function MailIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -129,15 +138,18 @@ export default function TeamPage() {
             {/* Plain img: the Pages build is a static export without an image optimizer. */}
             {/* Lazy: React lists an eager image as a preload in the page's payload, so every page that prefetches
                 the Team link would download all the photos. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              className={member.pixelArt ? `${styles.photo} ${styles.pixelArt}` : styles.photo}
-              src={withBase(member.image)}
-              alt={member.name}
-              loading="lazy"
-              width={member.imageWidth}
-              height={member.imageHeight}
-            />
+            <picture className={styles.picture}>
+              <source type="image/webp" srcSet={webpSet(member)} sizes={PHOTO_SIZES} />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                className={member.pixelArt ? `${styles.photo} ${styles.pixelArt}` : styles.photo}
+                src={withBase(member.image)}
+                alt={member.name}
+                loading="lazy"
+                width={member.imageWidth}
+                height={member.imageHeight}
+              />
+            </picture>
             <div className={styles.details}>
               <h2 className={styles.name}>{member.name}</h2>
               <div className={styles.links}>

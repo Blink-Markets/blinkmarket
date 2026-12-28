@@ -7,5 +7,4 @@ export const DOC_SLUGS = [
   "api", "errors", "client", "contracts", "deployment",
   "agents",
 ] as const;
-export type DocSlug = (typeof DOC_SLUGS)[number];
 export const API_INDEX_MARKER = "<!-- generated:api-index -->";

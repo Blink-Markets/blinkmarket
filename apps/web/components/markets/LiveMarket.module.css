@@ -1,4 +1,6 @@
-.page { padding-block: 40px 96px; }
+/* At least a screen high in every state, so the footer is never on screen while the page is read, or after a
+   short answer, and nothing pushes it. */
+.page { padding-block: 40px 96px; min-height: 100vh; }
 .crumb { color: var(--ink-soft); }
 .crumb a { color: var(--ink-soft); text-decoration: none; }
 .crumb a:hover { color: var(--cobalt); }
@@ -11,6 +13,9 @@
 .section { padding-block: clamp(40px, 6vw, 64px); border-top: 1px solid var(--rule); }
 .first { border-top: 0; }
 .lede { color: var(--ink-soft); max-width: 64ch; line-height: 1.6; margin-top: 10px; }
+.status { margin-top: 28px; }
+.bones { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.title + * > .bones:first-child { margin-top: 16px; }
 
 .facts { display: grid; grid-template-columns: 1.4fr repeat(4, minmax(0, 1fr)); margin-top: 40px; border-top: 2px solid var(--ink); }
 .fact { padding: 18px 20px 20px 0; display: grid; gap: 8px; align-content: start; min-width: 0; }

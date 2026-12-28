@@ -1,5 +1,7 @@
 .lede { color: var(--ink-soft); max-width: 64ch; line-height: 1.6; margin-top: 10px; }
 .none { margin-top: 24px; color: var(--ink-soft); }
+/* The box holds its own margins, so that its measured height is all the room it takes. */
+.room { display: flow-root; }
 .window { margin-top: 24px; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 12px; }
 .h3 { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 0; }
 .answers { list-style: none; margin: 0; padding: 0; justify-self: stretch; border-top: 2px solid var(--ink); }

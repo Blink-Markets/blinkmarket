@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { Address, Hash, PositiveUint256, Uint256 } from "./core.ts";
 import { ProtocolDeployment } from "./deployment.ts";
-import { MarketSpecV02 } from "./market-spec.ts";
 import {
   ClassName,
   FeeBreakdown,
@@ -10,8 +9,6 @@ import {
   MarketStateName,
   OutcomeName,
   ProtocolDispute,
-  ProtocolMarket,
-  ProtocolProposal,
   ProtocolRound,
   ProtocolVote,
   RoleName,
@@ -29,27 +26,6 @@ export const ReadPageQuery = z.strictObject({
 });
 export const PAGE_MAX = 100;
 
-/** What parseMarketSpec made of the stored bytes, or why there is none: never absent. */
-export const SpecResult = z.union([
-  z.strictObject({ ok: z.literal(true), spec: MarketSpecV02 }),
-  z.strictObject({ ok: z.literal(false), error: z.string() }),
-]);
-export type SpecResult = z.infer<typeof SpecResult>;
-export const MarketListItem = z.strictObject({
-  market: ProtocolMarket,
-  spec: SpecResult,
-});
-export const MarketDetail = z.strictObject({
-  market: ProtocolMarket,
-  spec: SpecResult,
-  proposal: ProtocolProposal.nullable(),
-  ...Index,
-});
-export const MarketsPage = z.strictObject({
-  items: z.array(MarketListItem),
-  next: Next,
-  ...Index,
-});
 export const DeploymentResponse = z.strictObject({
   deployment: ProtocolDeployment,
   ...Index,

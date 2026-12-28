@@ -6,7 +6,7 @@ import {
   type MarketFreshnessBatch,
   type MarketStateName,
 } from "@blink/schemas";
-import type { ChangeView, LiveRowView, WindowView } from "../../content/market-view.ts";
+import type { ChangeView, LiveGroup, LiveRowView, WindowView } from "../../content/market-view.ts";
 import { isMarketId, type listMarkets } from "./reader.ts";
 
 type MarketListItems = Awaited<ReturnType<typeof listMarkets>>["items"];
@@ -20,21 +20,38 @@ const stateNames: Record<MarketStateName, string> = {
   CANCELLED: "Cancelled",
 };
 
-/** A market's state as shown: a finished market names its outcome. */
-export function stateLabel(market: Pick<MarketListItems[number]["market"], "state" | "finalOutcome">): string {
+type MarketState = Pick<MarketListItems[number]["market"], "state" | "finalOutcome" | "closeAt">;
+
+/** The contract keeps a market OPEN after its close until a result is proposed. `readAt` is in unix seconds, like closeAt. */
+const isPastClose = (market: MarketState, readAt: number) => market.state === "OPEN" && readAt >= market.closeAt;
+
+/** A market's state as shown: a finished market names its outcome, and an open one is closed once its close has passed. */
+export function stateLabel(market: MarketState, readAt: number): string {
+  if (isPastClose(market, readAt)) return "Closed";
   const name = stateNames[market.state];
   return market.state === "FINAL" && market.finalOutcome !== null ? `${name} · ${market.finalOutcome}` : name;
 }
 
-/** The batch is asked about the open markets among this many of the newest. */
+/** Disputed is a disputed result: a challenged creation leaves the market pending. */
+const groups: Record<MarketStateName, LiveGroup> = {
+  PENDING: "early",
+  OPEN: "open",
+  PROPOSED: "resolving",
+  DISPUTED: "resolving",
+  FINAL: "finished",
+  CANCELLED: "finished",
+};
+
+/** The batch is asked about this many of the newest markets: the most one request takes. */
 export const LIVE_FRESHNESS_ROWS = 20;
 
 /**
  * The rows of the testnet markets list, newest first. The route lists oldest first by id, so this is the
  * reverse of one page. The title is the spec's, else "Market N" (nothing of a spec error is kept). The
  * link is built from the id only when it is a market id; an address from the API is never a link.
+ * `readAt` (unix seconds) is when the list was read.
  */
-export function toLiveRows(items: MarketListItems): LiveRowView[] {
+export function toLiveRows(items: MarketListItems, readAt: number): LiveRowView[] {
   return items
     .map((item): LiveRowView => {
       const id = String(item.market.marketId);
@@ -43,31 +60,35 @@ export function toLiveRows(items: MarketListItems): LiveRowView[] {
         href: isMarketId(id) ? `/markets/live/?id=${id}` : null,
         title: item.spec.ok ? item.spec.spec.title : `Market ${id}`,
         mode: item.market.replay ? "REPLAY" : "LIVE",
-        state: stateLabel(item.market),
-        open: item.market.state === "OPEN",
+        state: stateLabel(item.market, readAt),
+        group: isPastClose(item.market, readAt) ? "resolving" : groups[item.market.state],
         read: null,
       };
     })
     .reverse();
 }
 
-/** The ids for the one batch request: the open markets among the newest rows that can be linked, newest first. */
+/** The ids for the one batch request: the newest rows that can be linked, in any state, newest first. */
 export function idsToRead(rows: readonly LiveRowView[]): string[] {
-  return rows.slice(0, LIVE_FRESHNESS_ROWS).filter((r) => r.open && r.href !== null).map((r) => r.id);
+  return rows.slice(0, LIVE_FRESHNESS_ROWS).filter((r) => r.href !== null).map((r) => r.id);
+}
+
+/** The API's clock when it answered the batch (unix seconds), or null when it computed no market. */
+export function batchReadAt(batch: MarketFreshnessBatch["items"]): number | null {
+  const times = batch.flatMap((item) => ("freshness" in item ? [item.freshness.asOf] : []));
+  return times.length === 0 ? null : Math.max(...times);
 }
 
 /**
- * The rows with what the batch said about each open market. An item with an error, an id that is not a
- * row and a row that is not open leave the row as it was; with no batch (the call failed) every row is
- * as it was.
+ * The rows with what the batch said about each market. An item with an error and an id that is not a row
+ * leave the rows as they were.
  */
-export function withFreshness(rows: readonly LiveRowView[], batch: MarketFreshnessBatch["items"] | null): LiveRowView[] {
-  if (batch === null) return [...rows];
+export function withFreshness(rows: readonly LiveRowView[], batch: MarketFreshnessBatch["items"]): LiveRowView[] {
   const byId = new Map<string, MarketFreshnessBatch["items"][number]>();
   for (const item of batch) byId.set(String(item.marketId), item);
   return rows.map((row) => {
     const item = byId.get(row.id);
-    if (!row.open || item === undefined || !("freshness" in item)) return row;
+    if (item === undefined || !("freshness" in item)) return row;
     const { freshness, consensusBps } = item;
     return {
       ...row,
