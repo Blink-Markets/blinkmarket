@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { inZone } from "./helpers/time-zone.ts";
 
 // The view type that the market components draw from, its pure helpers, and the components that show a
 // market read from the public API. The website shows no invented market: the last tests pin that.
@@ -275,18 +276,6 @@ test("a time is written to the minute, or to the second where it decides the res
   assert.equal(formatUnixUtc(at, true), "2026-12-27 21:22:49 UTC");
   assert.equal(formatUnixUtc(-1, true), null);
 });
-
-/** Runs `read` with the process in the time zone `zone`: Node reads TZ again when it is set. */
-function inZone<T>(zone: string, read: () => T): T {
-  const before = process.env["TZ"];
-  process.env["TZ"] = zone;
-  try {
-    return read();
-  } finally {
-    if (before === undefined) delete process.env["TZ"];
-    else process.env["TZ"] = before;
-  }
-}
 
 test("the visitor's own time carries the offset of that date, and there is none on UTC", async () => {
   const { formatUnixLocal } = await load(VIEW_PATH);

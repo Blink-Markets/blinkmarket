@@ -73,7 +73,7 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
   }
 
   const longQuestion = `Will the value at https://example.com/investors/q3-release be at least 3 at close? ${"It is read as a number. ".repeat(60)}`;
-  const long = marketBody({ spec: { ok: true, spec: { ...marketBody().spec.spec, question: longQuestion } } });
+  const long = marketBody({ spec: { ok: true, spec: { ...(marketBody().spec as { spec: object }).spec, question: longQuestion } } });
   const marketCases: { name: string; response: StubResponse; shown: string }[] = [
     { name: "the market", response: { body: marketBody() }, shown: "live-consensus" },
     { name: "a market with a long question", response: { body: long }, shown: "live-consensus" },
@@ -158,11 +158,11 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
   }
 }
 
-// The sentence is drawn before the web font is there, so its lines must be the same in the stand-in.
+// The sentence is drawn before the web font is there, so its lines must be the same in the stand-in. Only it and
+// what is under it are measured: on the home page, text above the section may break differently in the stand-in.
 for (const width of [375, 1440]) {
   for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
-    test(`at ${width} px on ${name} the web font arriving moves nothing under the sentence about the list`, async ({ page, browserName }) => {
-      test.skip(browserName !== "chromium", "layout shift is reported by Chromium only, and the stand-in sizes were measured there");
+    test(`at ${width} px on ${name} the web font arriving moves nothing under the sentence about the list`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       let arrive: () => void = () => undefined;
       const until = new Promise<void>((resolve) => (arrive = resolve));
@@ -175,8 +175,12 @@ for (const width of [375, 1440]) {
       await expect(page.getByTestId("skeleton")).toBeAttached();
       const geist = () => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Geist" && f.status === "loaded"));
       expect(await geist(), "drawn in the stand-in").toBe(false);
+      // The sentence's height, and how far under its top the list starts.
       const places = () =>
-        lede.evaluate((el) => [el.getBoundingClientRect().height, el.parentElement!.querySelector('[class*="ledger"]')!.getBoundingClientRect().top + window.scrollY - el.getBoundingClientRect().top - window.scrollY].map(Math.round));
+        lede.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return [box.height, el.parentElement!.querySelector('[class*="ledger"]')!.getBoundingClientRect().top - box.top].map(Math.round);
+        });
       const before = await places();
       arrive();
       await expect.poll(geist).toBe(true);

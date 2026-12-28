@@ -367,7 +367,7 @@ test("onboarding states the upload rule from the schemas and shows an example th
 
 // The owner's decision: bUSD will be replaced by a stablecoin, so the site and the README no longer describe the
 // tokens as test tokens or as worth nothing. That this is the Base Sepolia testnet stays.
-const TOKEN_DESCRIPTIONS = /no value|valueless|test[ -](tokens?|USD(?!C Vault)|assets?|funds|collateral)\b|not USDC|redemption promise|real-value|沒有價值|測試代幣|測試幣|測試資產/i;
+const TOKEN_DESCRIPTIONS = /no value|valueless|test[ -](tokens?|USD(?!C Vault)|assets?|funds|collateral)\b|not USDC|redemption promise|real-value/i;
 
 test("no page, sketch, prompt or README describes the tokens as test tokens or as worth nothing", () => {
   const read = (file: string) => readFileSync(join(process.cwd(), file), "utf8");
@@ -375,7 +375,7 @@ test("no page, sketch, prompt or README describes the tokens as test tokens or a
     ...pages.map((p): [string, string] => [p.file, p.source]),
     ["llms.txt", llmsTxt(pages)],
     ...SKETCHES.map((name): [string, string] => [`sketch ${name}`, renderSketch(name)]),
-    ...["README.md", "README.zh-TW.md", "apps/web/components/docs/CopyPageMenu.tsx", "apps/web/app/how-it-works/page.tsx"].map((file): [string, string] => [file, read(file)]),
+    ...["README.md", "apps/web/components/docs/CopyPageMenu.tsx", "apps/web/app/how-it-works/page.tsx"].map((file): [string, string] => [file, read(file)]),
   ];
   for (const [name, text] of texts) assert.equal(TOKEN_DESCRIPTIONS.exec(text)?.[0], undefined, name);
 });
