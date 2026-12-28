@@ -63,6 +63,7 @@ The reasons, and the rules for flaky tests and new gates, are in [docs/VERIFICAT
 
 Pick a template when you open an issue: bug report, work item (a review finding, a backlog item or a sub-issue split from a larger issue) or design proposal.
 
+- Every issue has three kinds of label: what it is (`bug` or `enhancement`), one `priority:` (`high` blocks a launch or other work, or puts funds or a live service at risk; `medium` is planned work that nothing waits on yet; `low` is not urgent or deferred) and at least one `area:`. The templates ask for them and set them. An issue opened without a template, with `gh issue create` or the API, passes them itself (GitHub takes them only from someone who can label issues): `--label enhancement --label "priority: medium" --label "area: backend"`. A maintainer may change the priority: change the label, not the answer in the body.
 - The issue body holds the current status. Update it in place (the body, or your own earlier comment) instead of adding status comments.
 - Once a comment's content is folded into the body, hide the comment as outdated rather than deleting it. Keep comments the body links to, and other people's comments.
 
