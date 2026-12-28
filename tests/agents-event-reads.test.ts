@@ -1659,3 +1659,23 @@ test("a suggestion the model can only write up inconsistently is not claimed", a
   assert.equal(events(agent, "spec_inconsistent").length, 1);
   assert.deepEqual(createsOf(agent), []);
 });
+
+test("a suggestion claimed earlier is not created while its write-up is inconsistent, and is once it is corrected", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  withClient(agent, {
+    listSuggestions: async () => ({ items: [] }),
+    getSuggestion: async () => ({ text: "BTC above 47000?" }),
+    uploadContent: async () => ({ hash: "0x" + "ee".repeat(32) }),
+  });
+  agent.ctx.state.data.acted["creator.claimed"] = ["s1"];
+  let title = "Will the price be above $47,000?";
+  Object.assign(agent.ctx as object, { model: { questions: async () => [], fromSuggestion: async () => thresholdQuestion("price", title) } });
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), []);
+  assert.equal(events(agent, "spec_inconsistent").length, 1);
+  title = "Will the price be at least $47,000?";
+  await creator(agent.ctx);
+  assert.equal(createsOf(agent).length, 1);
+});

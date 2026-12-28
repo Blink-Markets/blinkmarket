@@ -32,6 +32,24 @@ test("the same boundary in other words is no conflict", () => {
     assert.deepEqual(findThresholdConflicts(s), [], JSON.stringify(s));
 });
 
+test("an equality said in any other form is never read as strict", () => {
+  const yes = (text: string) => spec("At least $47,000?", "greater than or equal to 47000?", text, "below 47000");
+  const no = (text: string) => spec("Above 5?", "above 5?", "above 5", text);
+  for (const s of [
+    ...["The price meets or exceeds 47000.", "It equals or exceeds 47000.", "It ties or exceeds 47000.", "It is equal or greater than 47000.", "At/above 47000.",
+      "value > 47000 or value = 47000", "greater than 47000 or equal to 47000", "above $47,000 (or exactly $47,000)", "It touches or exceeds 47000."].map(yes),
+    ...["equal to 5 or below 5", "It equals or is below 5.", "below 5 or exactly 5", "It matches or is under 5."].map(no),
+    spec("Will ETH reach or exceed $3,000?", ">= 3000?", ">= 3000", "< 3000"),
+    spec("Will BTC drop to $40,000 or below?", "at or below 40000?", "The price is at $40,000 or falls below $40,000.", "> 40000"),
+    spec("At least 5 commits in 5 days?", "at least 5?", "5 commits or more over 5 consecutive days", "fewer than 5"),
+    spec("At least 24 commits?", "at least 24?", "24 commits or more land over 24h", "fewer than 24"),
+  ])
+    assert.deepEqual(findThresholdConflicts(s), [], JSON.stringify(s));
+  // Read as inclusive, not only left out: a real conflict over a strict rule is still found.
+  for (const title of ["Meets or exceeds 10?", "Equal or greater than 10?", "At/above 10?", "10 commits or more?", "10 and above?"])
+    assert.deepEqual(findThresholdConflicts(spec(title, "Is it?", "> 10", "<= 10")), [{ threshold: 10, inclusive: ["title"], strict: ["resolution.yes", "resolution.no"] }], title);
+});
+
 test("each field can be the one that disagrees, in both directions", () => {
   const strictOf = (s: ReturnType<typeof spec>) => findThresholdConflicts(s).map((c) => [c.threshold, c.strict, c.inclusive]);
   assert.deepEqual(strictOf(spec("At least 5?", "at least 5?", "> 5", "< 5")), [[5, ["resolution.yes"], ["title", "question", "resolution.no"]]]);

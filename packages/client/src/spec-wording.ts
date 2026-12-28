@@ -7,8 +7,10 @@ export type ThresholdConflict = { threshold: number; inclusive: SpecTextField[];
 
 type Bound = { threshold: number; up: boolean; inclusive: boolean };
 
-const UP = "greater than|more than|higher than|larger than|above|over|exceed(?:s|ed|ing)?";
+const UP = "greater than|more than|higher than|larger than|above|over|(?:exceed|surpass)(?:e?s|ed|ing)?";
 const DOWN = "less than|fewer than|lower than|smaller than|below|under";
+/** What makes the comparison after it inclusive: "at or above", "equal to or above", "meets or exceeds". */
+const EQUAL_OR = "(?:at|equal(?:s|\\s+to)?|(?:meet|hit|match|reach|tie)(?:e?s)?)\\s*(?:or|/)\\s*(?:is\\s+)?";
 const OR_EQUAL = "\\s*(?:or|/)\\s*equal(?:\\s+to)?";
 /** 47000, 47,000.5, 7.3e-7, each with an optional currency before it and an optional scale after it. */
 const NUMBER =
@@ -18,14 +20,16 @@ const NUMBER =
 const BEFORE = new RegExp(
   "(?<not>\\b(?:no|not|never)\\s+(?:be\\s+)?|n['’]t\\s+(?:be\\s+)?)?(?:strictly\\s+)?" +
     "(?:(?<![-=])(?<symbol>>=|<=|≥|≤|>|<)|\\b(?<at>at least|at most)" +
-    `|\\b(?<or>at or\\s+|equal to or\\s+)?(?:(?<up>${UP})|(?<down>${DOWN}))\\b(?<equal>${OR_EQUAL})?)\\s*${NUMBER}(?<days>\\s*(?:second|minute|hour|day|week|month|year)s?\\b)?`,
+    `|\\b(?:(?<or>${EQUAL_OR})|(?<unread>[a-z]+\\s*(?:or|/)\\s*(?:is\\s+)?))?(?:(?<up>${UP})|(?<down>${DOWN}))\\b(?<equal>${OR_EQUAL})?)\\s*${NUMBER}(?<days>\\s*(?:[a-z]+\\s+)?(?:second|minute|hour|day|week|month|year|h|hr|d)s?\\b)?`,
   "gi",
 );
-// "5 or more", "40 percent or less"; not the "5 or above" of "below 5 or above 10".
+// "5 or more", "40 percent or less", "5 commits or more", "5 and above"; not the "5 or above" of "below 5 or above 10".
 const AFTER = new RegExp(
-  `${NUMBER}\\s*(?:%|percent\\b)?\\s+or\\s+(?:(?<up>more|greater|higher|above)|(?<down>less|fewer|lower|below))\\b(?!\\s*(?:than\\s*)?[$€£¥]?\\d)`,
+  `${NUMBER}\\s*(?:%|[a-z]+)?\\s+(?:or|and)\\s+(?:(?<up>more|greater|higher|above)|(?<down>less|fewer|lower|below))\\b(?!\\s*(?:than\\s*)?[$€£¥]?\\d)`,
   "gi",
 );
+// "= 5", "equal to 5", "exactly 5", "at 5": a text that also says what happens at the number itself.
+const EXACT = new RegExp(`(?:(?<![<>!=])=|\\b(?:equals?(?:\\s+to)?|exactly|precisely|at|is))\\s*${NUMBER}`, "gi");
 const EXPONENT: Record<string, string> = { thousand: "e3", million: "e6", billion: "e9", trillion: "e12", k: "e3", m: "e6", b: "e9", t: "e12" };
 
 function thresholdOf(groups: Record<string, string | undefined>): number {
@@ -41,6 +45,8 @@ function boundsOf(text: string): Bound[] {
     const g = groups!;
     // "over 3 days" is a period, not a threshold.
     if (g.days !== undefined && g.up?.toLowerCase() === "over") continue;
+    // "<word> or exceeds 5": the word may include 5 itself, so the text is left out rather than guessed.
+    if (g.unread !== undefined) continue;
     const at = g.at?.toLowerCase();
     const up = g.up !== undefined || at === "at least" || /[>≥]/.test(g.symbol ?? "");
     const inclusive = at !== undefined || g.or !== undefined || g.equal !== undefined || /[=≥≤]/.test(g.symbol ?? "");
@@ -50,7 +56,9 @@ function boundsOf(text: string): Bound[] {
   }
   for (const { groups } of text.matchAll(AFTER))
     bounds.push({ threshold: thresholdOf(groups!), up: groups!.up !== undefined, inclusive: true });
-  return bounds;
+  // "above 5 or equal to 5" is not strict: with the number itself named apart, only inclusive wordings count.
+  const exact = new Set([...text.matchAll(EXACT)].map(({ groups }) => thresholdOf(groups!)));
+  return bounds.filter((b) => b.inclusive || !exact.has(b.threshold));
 }
 
 /**
@@ -59,7 +67,7 @@ function boundsOf(text: string): Bound[] {
  * rule is read as the complement of YES. Empty when the texts agree or state no threshold.
  *
  * It reads common English phrasings and symbols only, compares only texts that name the same number in
- * the same direction, and leaves out a text that says both. So a conflict is worth fixing before the
+ * the same direction, and leaves out a text that says both or that it cannot read for certain. So a conflict is worth fixing before the
  * market exists (a spec cannot be changed after), but an empty answer is not proof of a clear spec.
  */
 export function findThresholdConflicts(
