@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
+import { HashLinks } from "../components/HashLinks";
 import { HalftoneDefs } from "../components/illustrations/HalftoneDefs";
 import { RevealObserver } from "../components/motion/Reveal";
 import { SiteFooter } from "../components/SiteFooter";
@@ -45,6 +46,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <main id="main">{children}</main>
         <SiteFooter />
         <RevealObserver />
+        <HashLinks />
       </body>
     </html>
   );

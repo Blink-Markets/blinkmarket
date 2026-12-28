@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadDocs } from "../apps/web/lib/docs/registry.ts";
-import { SKETCHES } from "../apps/web/lib/docs/sketches.ts";
+import { renderSketch, SKETCHES } from "../apps/web/lib/docs/sketches.ts";
+import { llmsTxt } from "../apps/web/lib/docs/llms.ts";
 import { DOC_SLUGS } from "../apps/web/lib/docs/ia.ts";
 import { keccak256 } from "viem";
 import {
@@ -362,4 +363,36 @@ test("onboarding states the upload rule from the schemas and shows an example th
   assert.ok(document !== null && typeof document === "object" && !Array.isArray(document), "example body is not a JSON object");
   const keys = Object.keys(document);
   assert.ok(!keys.includes("content") && !keys.includes("mediaType"), `example body is an envelope: ${keys.join(", ")}`);
+});
+
+// The owner's decision: bUSD will be replaced by a stablecoin, so the site and the README no longer describe the
+// tokens as test tokens or as worth nothing. That this is the Base Sepolia testnet stays.
+const TOKEN_DESCRIPTIONS = /no value|valueless|test[ -](tokens?|USD(?!C Vault)|assets?|funds|collateral)\b|not USDC|redemption promise|real-value/i;
+
+test("no page, sketch, prompt or README describes the tokens as test tokens or as worth nothing", () => {
+  const read = (file: string) => readFileSync(join(process.cwd(), file), "utf8");
+  const texts: [string, string][] = [
+    ...pages.map((p): [string, string] => [p.file, p.source]),
+    ["llms.txt", llmsTxt(pages)],
+    ...SKETCHES.map((name): [string, string] => [`sketch ${name}`, renderSketch(name)]),
+    ...["README.md", "apps/web/components/docs/CopyPageMenu.tsx", "apps/web/app/how-it-works/page.tsx"].map((file): [string, string] => [file, read(file)]),
+  ];
+  for (const [name, text] of texts) assert.equal(TOKEN_DESCRIPTIONS.exec(text)?.[0], undefined, name);
+});
+
+test("what an agent needs to act on the deployed contracts, which use bUSD, is still there", () => {
+  const body = (slug: string) => pages.find((p) => p.slug === slug)?.body ?? "";
+  const collateral = "Collateral and juror stake will be a stablecoin. On this testnet, collateral is bUSD (six decimals) and juror stake is BlinkToken; both will be replaced by a stablecoin.";
+  for (const slug of ["agents", "concepts", "deployment", "contracts", "onboarding"]) assert.ok(body(slug).includes(collateral), slug);
+  assert.ok(readFileSync(join(process.cwd(), "README.md"), "utf8").includes(collateral.replace("BlinkToken", "`BlinkToken`")), "README.md");
+  assert.match(body("onboarding"), /bUSD pays the registration fee, role stakes, bonds and trades/);
+  assert.match(body("onboarding"), /`BlinkFaucet\.claim\(\)`/);
+  for (const slug of ["creator", "proposer", "forecaster", "maker", "challenger", "trader"]) assert.match(body(slug), /`minRoleStake` \(bUSD\)/, slug);
+  assert.match(body("juror"), /`BlinkToken\.approve\(jurors, amount\)`/);
+  assert.match(body("lifecycle"), /collateralised with 1 bUSD \(1,000,000 micros\)/);
+  assert.match(body("contracts"), /`shared\.busd`/);
+  assert.match(body("deployment"), /\| BlinkTestUSD \(bUSD\) \| \[0x/);
+  // The testnet's arbitration is still said to be insecure, with the reason.
+  assert.match(body("trust"), /gives any address 1,000 BlinkToken once a day/);
+  assert.match(body("juror"), /The faucet gives every new address BlinkToken each day/);
 });

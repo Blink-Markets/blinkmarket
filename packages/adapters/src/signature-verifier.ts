@@ -156,10 +156,14 @@ const noRpc = async (): Promise<never> => {
   throw new SignatureCheckUnavailable("RPC_NOT_CONFIGURED");
 };
 
-/** The verifier over a plain JSON-RPC endpoint. Without an endpoint every check is unavailable. */
+/**
+ * The verifier over a plain JSON-RPC endpoint. Without an endpoint every check is unavailable. A
+ * failed call is not repeated: the caller gets a retryable answer, and a node that limits us must not
+ * be asked four times.
+ */
 export const rpcSignatureVerifier = (
   rpcUrl: string | undefined,
 ): SignatureVerifier =>
   rpcUrl
-    ? viemSignatureVerifier(createPublicClient({ transport: http(rpcUrl) }))
+    ? viemSignatureVerifier(createPublicClient({ transport: http(rpcUrl, { retryCount: 0 }) }))
     : { verifyMessage: noRpc, verifyTypedData: noRpc };

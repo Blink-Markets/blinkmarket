@@ -78,6 +78,7 @@ The relay stores and returns maker-signed quote fields and signature bytes uncha
 - `GET /v1/rfqs` and `POST /v1/rfqs/:id/quotes` need `rfq:write` and the MAKER role.
 - A quote is accepted only if: the RFQ is open; taker, market, side and quantity equal the RFQ's; the spec hash equals the indexed market's; the quote names the caller as maker and is signed (ECDSA for a maker without code, ERC-1271 for a contract wallet, the same rule as `BlinkMarkets.fillQuote`); `0 < priceBps < 10000`; the lifetime is at most 60 seconds; expiry is after now and not after the market closes; the epoch is the maker's current one; the digest is UNUSED; the maker's free balance covers `quantity x unit - takerCost`, where `unit` is the base units of one whole collateral token of the deployment (`collateralOf(deployment).unit`, 1,000,000 for a deployment without a `collateral` field).
 - The relay runs the checks above, except the signature, first; then it verifies the signature; then it runs them again (clock, RFQ openness, quote expiry, market tradability, index health, epoch, digest, balance), and the store re-checks under the per-RFQ lock that the RFQ is still open.
+- Signature checks of quotes and forecasts together are limited to 60 a minute per key and 240 a minute per client IP, each with a burst of that size: over it the answer is `429 RATE_LIMITED` (retryable) with `Retry-After`, and the node is not asked. A quote refused by the checks before the signature, and a retry of a stored forecast with its stored signature, need no check and are not limited.
 - Every refusal happens before anything is stored. Writes answer `503 INDEX_STALE` while the index lags more than 30 seconds.
 - Quotes go only to the RFQ's taker, cheapest first. The relay may refuse to relay (censorship); it cannot forge or modify a quote.
 - ERC-6492 and ERC-8010 wrappers and high-s signatures are refused for quotes: `BlinkMarkets.fillQuote` takes the signature bytes as they are and never unwraps them. A wrapper answers `400 INVALID_QUOTE_SIGNATURE` with `details.reason` `ERC6492_UNSUPPORTED` or `ERC8010_UNSUPPORTED`.
@@ -190,7 +191,7 @@ Signatures and wallets
 
 Identity and rate limits
 - A lost issue response leaves an unrevocable key that counts toward the five until it expires. Progress, Task 6.
-- The hourly and daily ceilings (wallet challenges, verifications, suggestions), the public read limit and the transaction lookup limit are in process, so they assume one API instance. Progress, Tasks 6 and 8.
+- The hourly and daily ceilings (wallet challenges, verifications, suggestions), the public read limit, the transaction lookup limit and the signature check limit are in process, so they assume one API instance. Progress, Tasks 6 and 8.
 - The legacy `admin` scope is not an `ApiScope` and nothing can issue it. The admin read routes (`/v1/admin/*`) and `pnpm ops:status` still ask for it, so they cannot be used. Progress, Task 6.
 
 Index and read models

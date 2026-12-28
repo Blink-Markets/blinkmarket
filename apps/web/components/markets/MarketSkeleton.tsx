@@ -13,8 +13,6 @@ export function Crumb({ id }: { id: string | null }) {
   );
 }
 
-const FACTS = ["State", "Close", "Proposal deadline", "Hard deadline"];
-
 export function MarketSkeleton({ id, status }: { id: string | null; status: string }) {
   return (
     <div className={`container ${styles.page}`}>
@@ -23,8 +21,8 @@ export function MarketSkeleton({ id, status }: { id: string | null; status: stri
       <h1 className={styles.title}>{id === null ? "Testnet market" : `Testnet market ${id}`}</h1>
       <Placeholder>
         <div className={styles.bones}>
-          <Bone width="64ch" />
-          <Bone width="48ch" />
+          {/* A short question, or the link to the whole one. */}
+          <Bone width="24ch" />
         </div>
         <div className={styles.facts}>
           <div className={styles.fact}>
@@ -34,12 +32,20 @@ export function MarketSkeleton({ id, status }: { id: string | null; status: stri
             <Bone height={40} />
             <Bone height={64} />
           </div>
-          {FACTS.map((label) => (
-            <div key={label} className={styles.fact}>
-              <span className={`mono ${styles.label}`}>{label}</span>
-              <Bone width="80%" height={24} />
-            </div>
-          ))}
+          <div className={styles.fact}>
+            <span className={`mono ${styles.label}`}>State</span>
+            <Bone width="80%" height={24} />
+          </div>
+          <div className={styles.fact}>
+            <span className={`mono ${styles.label}`}>Close</span>
+            <Bone width="80%" height={24} />
+            <Bone width="90%" height={20} />
+          </div>
+          <div className={styles.fact}>
+            <span className={`mono ${styles.label}`}>Source</span>
+            <Bone width="80%" height={24} />
+            <Bone width="90%" height={20} />
+          </div>
         </div>
         <div className={`${styles.section} ${styles.first} ${styles.bones}`}>
           <Bone width={240} height={32} />

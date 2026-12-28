@@ -98,7 +98,7 @@ The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 | Method | Calls | Notes |
 | --- | --- | --- |
 | `listForecastWindows({ marketId }, page?)` | `GET /v1/markets/{id}/forecast-windows` | Windows with their schedule and, once closed, their Merkle roots |
-| `submitForecast({ marketId }, input, key?)` | `POST /v1/markets/{id}/forecasts` | Needs `forecast:write` and the FORECASTER role; `{ horizon, scheduledAt, probabilityBps, contentHash, signature }`; answers `digest` and `leaf` |
+| `submitForecast({ marketId }, input, key?)` | `POST /v1/markets/{id}/forecasts` | Needs `forecast:write` and the FORECASTER role; `{ horizon, scheduledAt, probabilityBps, contentHash, signature }`; answers `digest` and `leaf`. Shares the signature-check limit of `postQuote` |
 | `listForecasts({ marketId }, query)` | `GET /v1/markets/{id}/forecasts` | `windowId` is required; before the deadline only your own answer is visible |
 | `withdrawForecast({ submissionId })` | `POST /v1/forecasts/{id}/withdrawal` | Before the window's deadline; the answer is still kept |
 | `getForecastWindow({ windowId })` | `GET /v1/forecast-windows/{id}` | Root, sorted leaves and `BlinkAnchor` record; empty until the deadline |
@@ -133,10 +133,10 @@ console.log(view.level, view.windowsBehind, view.lastAnsweredWindow, view.eviden
 | --- | --- | --- |
 | `createRfq(input)` | `POST /v1/rfqs` | Taker: `{ marketId, side, quantity }`; open for 30 seconds; the relay never prices or fills |
 | `listRfqs(query?)` | `GET /v1/rfqs` | Maker: the open RFQs |
-| `postQuote(rfqId, input)` | `POST /v1/rfqs/{id}/quotes` | Maker: `{ quote, signature }` |
+| `postQuote(rfqId, input)` | `POST /v1/rfqs/{id}/quotes` | Maker: `{ quote, signature }`. Signature checks of quotes and forecasts together are limited to 60 a minute per key and 240 per client IP; over that the answer is `429 RATE_LIMITED`, which the client also retries |
 | `listQuotes(rfqId)` | `GET /v1/rfqs/{id}/quotes` | Taker: quotes cheapest first, exactly as the makers posted them; verify each one |
 | `getMakerStats(address)` | `GET /v1/makers/{address}/stats` | Informational counts of relayed, filled and cancelled-before-expiry quotes |
-| `trackTransaction({ txHash })` | `POST /v1/transactions` | A hash your wallet sent to the generation, the faucet or the anchor. A hash the node does not know is `404 NOT_FOUND`, which the client retries because a new transaction can take a moment to arrive. New hashes are limited to 30 a minute per key and 120 per client IP; over that the answer is `429 RATE_LIMITED`, which the client also retries |
+| `trackTransaction({ txHash })` | `POST /v1/transactions` | A hash your wallet sent to the generation, the faucet or the anchor. A hash the node does not know is `404 NOT_FOUND`, which the client retries because a new transaction can take a moment to arrive. Lookups are limited to 30 a minute per key and 120 per client IP, and each try for a hash the node does not know yet counts; over that the answer is `429 RATE_LIMITED`, which the client also retries |
 | `getTransaction({ deploymentId, txHash })` | `GET /v1/transactions/{txHash}` | `UNKNOWN`, `INCLUDED`, `FINALIZED`, `REVERTED` or `REORGED` |
 
 ## How is a signed quote checked?
@@ -210,7 +210,7 @@ Read https://blinkmarket.xyz/docs/client.md and explain how @blink/client (packa
 2. How it sends the API key, and why it refuses redirects.
 3. What BlinkApiError contains, and which failures throw a plain error instead.
 4. For a given method, which endpoint it calls and which scope and role it needs.
-Hard rules: Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
+Hard rules: Base Sepolia testnet only (chain ID 84532). Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
 ```
 
 ## Next steps

@@ -115,7 +115,7 @@ Read https://blinkmarket.xyz/docs/errors.md and describe how a Blink client shou
 2. Retry only if retryable is true or the network failed with no response. Reuse the same Idempotency-Key and body where the operation takes one. Back off between tries and give up after a small fixed number of attempts.
 3. For 429 and 503 INDEX_STALE, wait for Retry-After seconds (it can be absent) and act on no stale read.
 4. If the outcome of a write is unknown, read the current state first. Never submit a duplicate action.
-Never print API keys. Hard rules: Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
+Never print API keys. Hard rules: Base Sepolia testnet only (chain ID 84532). Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
 ```
 
 ## Next steps

@@ -192,3 +192,22 @@ test("when the API cannot be read the home page says so in the section and keeps
   await expect(section.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(section.getByRole("link", { name: "All testnet markets →" })).toBeVisible();
 });
+
+test("the last section says what an agent does here and leads to the agent guide, then the API reference", async ({ page }) => {
+  for (const width of [1440, 375, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("./");
+    const section = page.locator("section", { has: page.getByRole("heading", { name: "Build an agent that forecasts." }) });
+    await expect(section.locator("h2 + p")).toHaveText("List the markets, find an open forecast window, and submit a signed probability. Start from an example agent for any role.");
+    const links = section.getByRole("link");
+    await expect(links).toHaveText(["Agent guide →", "API reference →"]);
+    await expect(links.nth(0)).toHaveAttribute("href", /\/docs\/agents\/?$/);
+    await expect(links.nth(1)).toHaveAttribute("href", /\/docs\/api\/?$/);
+    const [guide, api] = await Promise.all([links.nth(0).boundingBox(), links.nth(1).boundingBox()]);
+    // One row where there is room; else the second under the first, apart from it, and neither broken in two.
+    if (width > 320) expect(api!.y, `${width} px`).toBeCloseTo(guide!.y, 0);
+    if (api!.y > guide!.y + 1) expect(api!.y - (guide!.y + guide!.height), `${width} px`).toBeGreaterThanOrEqual(8);
+    expect(Math.max(guide!.height, api!.height), `${width} px`).toBeLessThan(30);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${width} px`).toBeLessThanOrEqual(0);
+  }
+});

@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { formatUnixUtc, type WindowView } from "../../content/market-view";
+import { addressParts, formatUnixLocal, formatUnixUtc, isShortQuestion, type WindowView } from "../../content/market-view";
 import { getFreshness, getMarket, isMarketId, listForecastWindows } from "../../lib/api/reader.ts";
 import { stateLabel, toWindowViews } from "../../lib/api/to-view.ts";
 import { EvidenceChanges } from "./EvidenceChanges";
@@ -37,9 +37,10 @@ const recent = new RecentReads<Shown>(10);
 const readList = (id: string): Promise<NonNullable<WindowList>> =>
   listForecastWindows(id).then((windows) => ({ windows }), (reason: unknown) => ({ failure: failureOf(reason) }));
 
-/** Keeps what was read. A read in which something failed counts as old, so the next visit reads again. */
+/** Keeps what was read. A read in which something failed is incomplete, so the next visit reads again. */
 function keep(id: string, shown: Shown) {
-  recent.keep(id, shown, shown.freshnessFailure === null && shown.list !== null && "windows" in shown.list ? shown.readAt : 0);
+  const complete = shown.freshnessFailure === null && shown.list !== null && "windows" in shown.list;
+  recent.keep(id, shown, shown.readAt, !complete);
 }
 
 /** Reads a market with its freshness and its window list, all at once. `emit` gets the page before the list, when the list is slower. */
@@ -74,17 +75,35 @@ async function refresh(id: string, kept: Shown, emit: (loaded: Loaded) => void):
   emit({ phase: "ready", ...shown });
 }
 
-const time = (seconds: number) => formatUnixUtc(seconds) ?? "Not available";
+const time = (seconds: number, toSeconds = false) => formatUnixUtc(seconds, toSeconds) ?? "Not available";
 const pct = (v: number) => `${v.toFixed(1)}%`;
 
-/** A source address as host and path text (no query, no fragment); never a link. */
-function addressText(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.host}${u.pathname === "/" ? "" : u.pathname}`;
-  } catch {
-    return "";
+// A market opened or reloaded at "#res-h" has no such section until the API has answered, after the browser
+// has looked for it. So the page goes there itself, once for the load of the document, and not
+// once the visitor has done anything (leaving the market takes a click or a key, so Back never jumps).
+let toRules = false;
+let reloaded = false;
+if (typeof window !== "undefined") {
+  const type = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
+  toRules = type !== "back_forward";
+  reloaded = type === "reload";
+  for (const event of ["wheel", "touchstart", "keydown", "pointerdown"]) {
+    window.addEventListener(event, () => (toRules = false), { once: true, passive: true });
   }
+}
+
+/** The sources shown with the facts; "How it resolves" lists them all. */
+const FACT_SOURCES = 2;
+
+/** A source's path, which may break before each slash but the first: a break there would leave an empty line. */
+function Path({ path }: { path: string }) {
+  return path.split("/").map((part, i) => (
+    <Fragment key={i}>
+      {i > 1 && <wbr />}
+      {i > 0 && "/"}
+      {part}
+    </Fragment>
+  ));
 }
 
 /** The short code at the front of a spec error ("INVALID_SPEC: title: ..." gives "INVALID_SPEC"), or null. */
@@ -102,6 +121,9 @@ export function LiveMarket() {
   // A result belongs to the id and the attempt it was requested for; one for another pair is stale.
   const [result, setResult] = useState<{ key: string; loaded: Loaded } | null>(null);
   const key = `${id}#${attempt}`;
+  // A result is dropped once its id is left: on the way back the memory is drawn, which may hold a read that
+  // ended in the meantime.
+  if (result !== null && result.key !== key) setResult(null);
 
   useEffect(() => {
     if (!valid) return;
@@ -179,7 +201,16 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
   const readAt = freshness === null ? Math.floor(shown.readAt / 1000) : freshness.asOf;
   const asOf = freshness === null ? null : formatUnixUtc(freshness.asOf);
   const code = spec.ok ? null : reasonCode(spec.error);
-  const sources = spec.ok ? spec.spec.sources.map(addressText).filter((s) => s !== "") : [];
+  const sources = spec.ok ? spec.spec.sources.flatMap((url) => addressParts(url) ?? []) : [];
+  const closeLocal = formatUnixLocal(m.closeAt);
+  const closeLocalToSeconds = formatUnixLocal(m.closeAt, true);
+  useEffect(() => {
+    if (!toRules) return;
+    toRules = false;
+    // A page scrolled meanwhile (by the scrollbar, say) stays. After a reload it is the browser that scrolls:
+    // it puts back what it can of the old position in a page that is still short.
+    if (window.location.hash === "#res-h" && (reloaded || window.scrollY === 0)) document.getElementById("res-h")?.scrollIntoView();
+  }, []);
 
   return (
     <div className={`container ${styles.page}`}>
@@ -187,19 +218,23 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
       <div className={styles.tags}>
         <span className="tag">{m.replay ? "REPLAY" : "LIVE"}</span>
         <span className={`mono ${styles.notice}`} data-testid="live-source">
-          {asOf === null ? "Read from the public API" : `Read from the public API at ${asOf}`} · Base Sepolia testnet · Test assets have no value
+          {asOf === null ? "Read from the public API" : `Read from the public API at ${asOf}`} · Base Sepolia testnet
         </span>
       </div>
       <h1 className={styles.title}>{spec.ok ? spec.spec.title : `Market ${id}`}</h1>
-      {spec.ok ? (
-        <p className={styles.question}>{spec.spec.question}</p>
-      ) : (
+      {!spec.ok ? (
         <p className={styles.question} data-testid="live-spec-error">
           The market spec could not be read{code === null ? "" : ` (${code})`}.
         </p>
+      ) : isShortQuestion(spec.spec.question) ? (
+        <p className={styles.question} data-testid="live-question">{spec.spec.question}</p>
+      ) : (
+        <p className={styles.question}>
+          <a href="#res-h">Full question and rules</a>
+        </p>
       )}
 
-      <div className={styles.facts}>
+      <div className={styles.facts} data-testid="live-facts">
         <div className={styles.fact}>
           <span className={`mono ${styles.label}`}>Agent consensus · YES</span>
           {freshness === null ? (
@@ -233,18 +268,23 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
           <span className={`mono ${styles.label}`}>State</span>
           <span className={styles.val} data-testid="live-state">{stateLabel(m, readAt)}</span>
         </div>
-        <div className={styles.fact}>
+        <div className={styles.fact} data-testid="live-fact-close">
           <span className={`mono ${styles.label}`}>Close</span>
           <span className={styles.date}>{time(m.closeAt)}</span>
+          {closeLocal !== null && <span className={styles.sub} data-testid="live-close-local">{closeLocal}</span>}
         </div>
-        <div className={styles.fact}>
-          <span className={`mono ${styles.label}`}>Proposal deadline</span>
-          <span className={styles.date}>{time(m.proposalDeadline)}</span>
-        </div>
-        <div className={styles.fact}>
-          <span className={`mono ${styles.label}`}>Hard deadline</span>
-          <span className={styles.date}>{time(m.hardDeadline)}</span>
-        </div>
+        {sources.length > 0 && (
+          <div className={styles.fact} data-testid="live-fact-source">
+            <span className={`mono ${styles.label}`}>Source</span>
+            {sources.slice(0, FACT_SOURCES).map((source, i) => (
+              <span key={i} className={styles.address}>
+                <span className={styles.date} data-testid="live-source-host">{source.host}</span>
+                {source.path !== "" && <span className={styles.sub} data-testid="live-source-path"><Path path={source.path} /></span>}
+              </span>
+            ))}
+            {sources.length > FACT_SOURCES && <span className={styles.sub}>and {sources.length - FACT_SOURCES} more</span>}
+          </div>
+        )}
       </div>
 
       {freshnessFailure !== null && (
@@ -281,11 +321,13 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
       )}
 
       <section className={styles.section} aria-labelledby="res-h">
-        <h2 id="res-h" className={styles.h2}>How it resolves</h2>
+        {/* The link at the top of the page lands here, and the focus moves with it. */}
+        <h2 id="res-h" className={`${styles.h2} ${styles.target}`} tabIndex={-1}>How it resolves</h2>
         <p className={styles.lede}>A proposer posts a bond with its result. A challenger can dispute it; jurors vote by commit and reveal, and a keeper can settle and finalize after the relevant deadlines.</p>
         <dl className={styles.kv}>
           {spec.ok && (
             <>
+              <dt>Full question</dt><dd data-testid="live-full-question">{spec.spec.question}</dd>
               <dt>Resolves YES</dt><dd>{spec.spec.resolution.yes}</dd>
               <dt>Resolves NO</dt><dd>{spec.spec.resolution.no}</dd>
               {spec.spec.resolution.invalid !== undefined && <><dt>Resolves INVALID</dt><dd>{spec.spec.resolution.invalid}</dd></>}
@@ -296,14 +338,19 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
               <dt>Sources named</dt>
               <dd>
                 <ul className={styles.sources}>
-                  {sources.map((s) => <li key={s}><code>{s}</code></li>)}
+                  {sources.map((source, i) => <li key={i}><code>{source.host}{source.path}</code></li>)}
                 </ul>
               </dd>
             </>
           )}
-          <dt>Close</dt><dd>{time(m.closeAt)}</dd>
-          <dt>Proposal deadline</dt><dd>{time(m.proposalDeadline)}</dd>
-          <dt>Hard deadline</dt><dd>{time(m.hardDeadline)}</dd>
+          {/* To the second: these decide the result. */}
+          <dt>Close</dt>
+          <dd>
+            {time(m.closeAt, true)}
+            {closeLocalToSeconds !== null && <span className={styles.local} data-testid="live-close-local">{closeLocalToSeconds}</span>}
+          </dd>
+          <dt>Proposal deadline</dt><dd>{time(m.proposalDeadline, true)}</dd>
+          <dt>Hard deadline</dt><dd>{time(m.hardDeadline, true)}</dd>
         </dl>
       </section>
     </div>

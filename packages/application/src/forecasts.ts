@@ -33,6 +33,7 @@ import {
 } from "@blink/ports";
 import { createFreshnessReader, type FreshnessReaderOptions } from "./freshness.js";
 import { IdentityError, invalidRequest, readFreshIndex } from "./identity.js";
+import { requireAllowance, type NodeLimits } from "./node-limits.js";
 import type { RouteService, ServiceRequest } from "./route-service.js";
 import { windowConsensus } from "./window-consensus.js";
 
@@ -91,6 +92,8 @@ export function createForecastService(deps: {
     "health" | "hasRole" | "market" | "proposal" | "anchor"
   >;
   verifier: SignatureVerifier;
+  /** How often a submitted answer may have its signature checked, which asks the node. */
+  signatureLimits: NodeLimits;
   /** The generation's BlinkMarkets and the shared BlinkAnchor (the EIP-712 verifying contract). */
   deployment: { markets: string; anchor: string };
   /** Where the freshness route reads the forecast notes that answers name. */
@@ -216,6 +219,8 @@ export function createForecastService(deps: {
     if (first.replay && lower(first.signature!) === lower(input.signature))
       return { status: 201, body: receipt };
 
+    // A refused signature leaves nothing behind, so only this bounds how often it is sent again.
+    requireAllowance(deps.signatureLimits, { keyId: principal.keyId, ip: req.ip });
     let check;
     try {
       check = await deps.verifier.verifyTypedData({

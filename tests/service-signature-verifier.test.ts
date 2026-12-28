@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { createPublicClient, http, numberToHex, serializeErc6492Signature, type Hex } from "viem";
-import { viemSignatureVerifier } from "../packages/adapters/src/signature-verifier.ts";
+import { rpcSignatureVerifier, viemSignatureVerifier } from "../packages/adapters/src/signature-verifier.ts";
 import { quoteTypedData, verifySignedQuote, type QuoteVerificationContext } from "../packages/client/src/index.ts";
 import { SignatureCheckUnavailable } from "../packages/ports/src/signature.ts";
 import { testAccounts } from "./helpers/protocol-fixture.js";
@@ -113,4 +114,25 @@ test("a node or transport failure is unavailable, however it is worded, and neve
   await new Promise<void>((resolve) => probe.close(() => resolve()));
   const nobody = createPublicClient({ transport: http(`http://127.0.0.1:${port}`, { retryCount: 0 }) });
   for (const sent of [signature, wrapped]) await assert.rejects(ask(nobody, sent), SignatureCheckUnavailable);
+});
+
+test("a node that refuses a signature check is asked once, not again", async () => {
+  let requests = 0;
+  const node = createHttpServer((request, response) => {
+    requests++;
+    request.resume();
+    response.writeHead(429).end();
+  });
+  await new Promise<void>((resolve) => node.listen(0, "127.0.0.1", resolve));
+  try {
+    const verifier = rpcSignatureVerifier(`http://127.0.0.1:${(node.address() as AddressInfo).port}`);
+    await assert.rejects(
+      verifier.verifyMessage({ address: testAccounts.maker.address, message: "blink", signature }),
+      SignatureCheckUnavailable,
+    );
+    assert.equal(requests, 1);
+  } finally {
+    node.closeAllConnections();
+    await new Promise((resolve) => node.close(resolve));
+  }
 });
