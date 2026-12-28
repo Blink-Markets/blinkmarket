@@ -24,10 +24,13 @@ export function viemTxLookup(
   };
 }
 
-/** The lookup over a plain JSON-RPC endpoint. Without an endpoint every lookup fails. */
+/**
+ * The lookup over a plain JSON-RPC endpoint. Without an endpoint every lookup fails. One lookup is one
+ * call: the caller gets a retryable answer, and a node that limits us must not be asked four times.
+ */
 export const rpcTxLookup = (rpcUrl: string | undefined): TxLookup =>
   rpcUrl
-    ? viemTxLookup(createPublicClient({ transport: http(rpcUrl) }))
+    ? viemTxLookup(createPublicClient({ transport: http(rpcUrl, { retryCount: 0 }) }))
     : {
         exists: async () => {
           throw new Error("RPC_NOT_CONFIGURED");

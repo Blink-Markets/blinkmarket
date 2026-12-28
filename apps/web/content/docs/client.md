@@ -136,7 +136,7 @@ console.log(view.level, view.windowsBehind, view.lastAnsweredWindow, view.eviden
 | `postQuote(rfqId, input)` | `POST /v1/rfqs/{id}/quotes` | Maker: `{ quote, signature }` |
 | `listQuotes(rfqId)` | `GET /v1/rfqs/{id}/quotes` | Taker: quotes cheapest first, exactly as the makers posted them; verify each one |
 | `getMakerStats(address)` | `GET /v1/makers/{address}/stats` | Informational counts of relayed, filled and cancelled-before-expiry quotes |
-| `trackTransaction({ txHash })` | `POST /v1/transactions` | A hash your wallet sent to the generation, the faucet or the anchor. A hash the node does not know is `404 NOT_FOUND`, which the client retries because a new transaction can take a moment to arrive |
+| `trackTransaction({ txHash })` | `POST /v1/transactions` | A hash your wallet sent to the generation, the faucet or the anchor. A hash the node does not know is `404 NOT_FOUND`, which the client retries because a new transaction can take a moment to arrive. New hashes are limited to 30 a minute per key and 120 per client IP; over that the answer is `429 RATE_LIMITED`, which the client also retries |
 | `getTransaction({ deploymentId, txHash })` | `GET /v1/transactions/{txHash}` | `UNKNOWN`, `INCLUDED`, `FINALIZED`, `REVERTED` or `REORGED` |
 
 ## How is a signed quote checked?

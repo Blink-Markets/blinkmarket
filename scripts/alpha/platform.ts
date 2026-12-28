@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { type PublicClient } from "viem";
+import { transactionLookupLimits } from "../../apps/api/src/rate-limit.ts";
 import { buildApi } from "../../apps/api/src/server.ts";
 import {
   buildResearch,
@@ -768,6 +769,7 @@ async function startPglitePlatform(
         createTxTrackingService({
           store: postgresTxTrackingStore(pool),
           chain: viemTxLookup(anvil.publicClient),
+          lookupLimits: transactionLookupLimits(),
           identity,
           reader,
           deploymentId: DEPLOYMENT_ID,

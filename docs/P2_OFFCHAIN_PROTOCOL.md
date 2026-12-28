@@ -82,7 +82,7 @@ The relay stores and returns maker-signed quote fields and signature bytes uncha
 - Quotes go only to the RFQ's taker, cheapest first. The relay may refuse to relay (censorship); it cannot forge or modify a quote.
 - ERC-6492 and ERC-8010 wrappers and high-s signatures are refused for quotes: `BlinkMarkets.fillQuote` takes the signature bytes as they are and never unwraps them. A wrapper answers `400 INVALID_QUOTE_SIGNATURE` with `details.reason` `ERC6492_UNSUPPORTED` or `ERC8010_UNSUPPORTED`.
 - `@blink/client` `verifySignedQuote` is how the taker checks a quote itself; its context carries the same required `unit`. `approvalFor(quote, unit, feeBps)` gives the fee-inclusive allowance, with `unit` from `collateralOf(deployment)` (1,000,000 for a deployment without a `collateral` field).
-- `POST /v1/transactions` and `GET /v1/transactions/:txHash` track a transaction for the protocol generation: the sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor. Statuses are UNKNOWN, INCLUDED, FINALIZED, REVERTED and REORGED. A new hash is first looked up at `BASE_SEPOLIA_RPC_URL`: one the node does not know is `404 NOT_FOUND` (retryable) and is not stored, and `503 CHAIN_UNAVAILABLE` means the node could not be asked or no RPC is configured.
+- `POST /v1/transactions` and `GET /v1/transactions/:txHash` track a transaction for the protocol generation: the sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor. Statuses are UNKNOWN, INCLUDED, FINALIZED, REVERTED and REORGED. A new hash is first looked up at `BASE_SEPOLIA_RPC_URL`: one the node does not know is `404 NOT_FOUND` (retryable) and is not stored, and `503 CHAIN_UNAVAILABLE` means the node could not be asked or no RPC is configured. These lookups are limited to 30 a minute per key and 120 a minute per client IP, each with a burst of that size: over it the answer is `429 RATE_LIMITED` (retryable) with `Retry-After`, and the node is not asked. A tracked hash needs no lookup and is not limited.
 
 ### Maker-stats decision
 
@@ -190,7 +190,7 @@ Signatures and wallets
 
 Identity and rate limits
 - A lost issue response leaves an unrevocable key that counts toward the five until it expires. Progress, Task 6.
-- The hourly and daily ceilings (wallet challenges, verifications, suggestions) and the public read limit are in process, so they assume one API instance. Progress, Tasks 6 and 8.
+- The hourly and daily ceilings (wallet challenges, verifications, suggestions), the public read limit and the transaction lookup limit are in process, so they assume one API instance. Progress, Tasks 6 and 8.
 - The legacy `admin` scope is not an `ApiScope` and nothing can issue it. The admin read routes (`/v1/admin/*`) and `pnpm ops:status` still ask for it, so they cannot be used. Progress, Task 6.
 
 Index and read models

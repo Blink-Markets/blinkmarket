@@ -807,6 +807,15 @@ Property tests now feed generated input to every request schema and route (`test
 - **Unchanged.** `parseMarketSpec` and `MarketSpecV02`, so every route and `@blink/client` answer as before. A test now holds that a v0.1 spec is refused.
 - **Kept.** `fixtures/replay/market-spec.json`, which that test and `tests/repo-conventions.test.ts` read, and the v0.1 manifest schema in `deployment-v1.ts` (ruling R8 in [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md)), which still has callers.
 
+## Transaction lookups are limited (2026-12-28)
+
+Since #147, `POST /v1/transactions` asks the node about every hash it does not track yet, without a limit. Any key could use up the RPC quota, which the signature checks of quotes, forecasts and wallet proofs share.
+
+- **Limit.** A lookup costs one token of the API key and then one of the client IP: 30 a minute per key and 120 per IP, each a token bucket with a burst of that size (`transactionLookupLimits` in `apps/api/src/rate-limit.ts`). Over it the answer is `429 RATE_LIMITED`, retryable, with `Retry-After`, and the node is not asked. A key over its own limit does not spend the IP's allowance. A tracked hash is replayed without a lookup and without a token.
+- **Why a bucket.** A trailing window can ask for a wait of up to a minute, and `@blink/client` waits at most 10 seconds between its three tries. The bucket's wait is a second or two.
+- **One call per lookup.** `rpcTxLookup` sets `retryCount: 0`. With viem's default of three retries, a node that limited us got four calls for each lookup.
+- **Limits.** The numbers are estimates; no traffic data supports them. The buckets are in process (one API instance). The signature checks of quotes and forecasts have no such limit yet.
+
 [spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts
 [scripts/evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts

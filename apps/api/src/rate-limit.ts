@@ -97,3 +97,16 @@ export function createWindowLimiter(options: {
     },
   };
 }
+
+// Every hash that POST /v1/transactions does not track yet costs a call to the node, whose quota the
+// signature checks share: 30 a minute per key and 120 per client IP, each with a burst of that size.
+// A bucket, not a window: its Retry-After is a second or two, which the client's own retries wait out.
+export const transactionLookupLimits = (now?: () => number) => {
+  const perMinute = (capacity: number) =>
+    createTokenBucket({
+      capacity,
+      refillPerSecond: capacity / 60,
+      ...(now ? { now } : {}),
+    });
+  return { perKey: perMinute(30), perIp: perMinute(120) };
+};
