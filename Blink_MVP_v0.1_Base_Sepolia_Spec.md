@@ -644,7 +644,7 @@ Wrong contract / asset, a token transfer revert, integer upper bounds and reentr
 - [ ] At least 1 LIVE question has completed approval, market creation and timestamped forecasts. If there is no qualifying upcoming event yet, mark it as a limited preview first, and do not claim a forward-looking record exists.
 - [ ] One non-team operator can submit forecasts using the documentation and examples, and complete an invited test trade. Before formal recruitment, a person who did not take part in the implementation can do the usability acceptance, but the two metrics are kept separate.
 - [ ] The §17.1 invariant / security-blocking cases and the §17.2 core failure cases pass, with re-runnable commands and results attached.
-- [ ] The UI clearly states the test asset, no early exit, trusted adjudication, the INVALID rule and the current confirmation status.
+- [ ] The UI clearly states no early exit, trusted adjudication, the INVALID rule and the current confirmation status.
 - [ ] Budget, pause, RPC failure and keeper timeout alerts can be drilled; backup restore succeeds.
 - [ ] Release a demo video under 3 minutes, a README, OpenAPI, an external client example and a feedback channel.
 

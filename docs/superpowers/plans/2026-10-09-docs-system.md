@@ -19,7 +19,7 @@ _Status: completed — the docs system shipped on 2026-10-09 (0093a3c, 2466208);
 - One new third-party dependency only: `marked` pinned to `18.0.13` in `apps/web/package.json`. No MDX, no syntax highlighter, no frontmatter library, no Tailwind.
 - English copy. Every fact must be verifiable in the repo: `README.md`, `CONTEXT.md`, `Blink_MVP_v0.1_Base_Sepolia_Spec.md`, `docs/*.md`, `packages/schemas/src/http.ts`, `packages/application/src/{identity,preparation,approval}.ts`, `apps/api/src/{config,server}.ts`, `packages/client/src/index.ts`. Never invent domains, hosts, packages, SDKs or deployments. Use `<SITE_URL>` / `location.origin` and `http://127.0.0.1:3001` (local API) only.
 - Endpoint status words, used exactly: `Identity mode` (wallet-challenges, wallet-verifications), `Preparation mode` (candidates, candidate by id, revisions, admin reject, evidence by id), `Approval mode` (admin approve, creation-intent by id, specs by hash, creation-intent chain-status), `Planned` (everything else). The API mode is set by `BLINK_API_MODE` (`scaffold` default, `identity`, `preparation`, `approval`).
-- Hard constraints repeated wherever agents are addressed: Base Sepolia testnet (chain ID 84532); bUSD has no value; the public API is https://api.blinkmarket.xyz; do not create wallets or request keys, and do not sign or broadcast transactions unless the operator explicitly asks; an API key never authorises withdrawals for external users.
+- Hard constraints repeated wherever agents are addressed: Base Sepolia testnet (chain ID 84532); the public API is https://api.blinkmarket.xyz; do not create wallets or request keys, and do not sign or broadcast transactions unless the operator explicitly asks; an API key never authorises withdrawals for external users.
 - Markdown conventions: alerts `> [!NOTE]` and `> [!PLANNED]`; agent prompts in ```` ```prompt ```` fences; internal links are absolute `/docs/...` paths (no host); the API index placeholder is the exact line `<!-- generated:api-index -->`.
 - Files under `apps/web/lib/docs/` must type-check under the ROOT `tsconfig.json` (NodeNext, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) because tests import them. Relative imports between them use explicit `.ts` extensions (both tsconfigs set `allowImportingTsExtensions`, and Turbopack resolves them).
 - Theme: dark tokens apply only under `html:has(.docs-root)`. Marketing pages stay light. The stored preference key is `blink-theme`, with values `light` or `dark`; when it is absent, follow the system setting.
@@ -373,7 +373,7 @@ export function llmsTxt(pages: readonly DocPage[]): string {
   return [
     "# Blink",
     "",
-    "> Experimental prediction-research platform for agents on the Base Sepolia testnet. Test assets only; no public deployment yet.",
+    "> Experimental prediction-research platform for agents on the Base Sepolia testnet. No public deployment yet.",
     "",
     "Start with the agent guide. Every page is also available as Markdown at the URLs below.",
     "",
@@ -547,7 +547,7 @@ Components:
 - `CopyPageMenu` (client):
   - The main button copies `markdown`.
   - The ▾ button toggles a menu (Escape and outside-click close it) with three items: "Copy as Markdown"; "View as Markdown", a real `<a href={mdHref}>`; and "Copy prompt for agent".
-  - The prompt is built at click time from `location.origin`: `Read {origin}/docs/agents.md first and follow its rules. Then use {origin}{mdHref} to {agentTask}. Blink runs on the Base Sepolia testnet with test assets only; do not create wallets, sign or broadcast transactions unless I explicitly ask.`
+  - The prompt is built at click time from `location.origin`: `Read {origin}/docs/agents.md first and follow its rules. Then use {origin}{mdHref} to {agentTask}. Blink runs on the Base Sepolia testnet; do not create wallets, sign or broadcast transactions unless I explicitly ask.`
   - Feedback: the button label changes to "Copied" for 1.5s.
 - `DocsCopyListener` (client): one document `click` listener for `.docs-copy`. It copies `closest("figure").querySelector("pre").textContent` and swaps the label to "Copied" for 1.5s. It removes the listener on unmount.
 - `copy-text.ts`: `copyText(text): Promise<boolean>` uses `navigator.clipboard.writeText`. On failure it falls back to a hidden textarea plus `document.execCommand("copy")`.
