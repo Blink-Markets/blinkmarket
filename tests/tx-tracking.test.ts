@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
@@ -362,6 +363,24 @@ test("a node that refuses a lookup is asked once, not again", async () => {
     const url = `http://127.0.0.1:${(node.address() as AddressInfo).port}`;
     await assert.rejects(rpcTxLookup(url).exists(hash(1)));
     assert.equal(requests, 1);
+  } finally {
+    node.closeAllConnections();
+    await new Promise((resolve) => node.close(resolve));
+  }
+});
+
+test("a lookup whose answer stops halfway fails within seconds and leaves no request open", { timeout: 14_000 }, async () => {
+  let abandoned: Promise<unknown> | undefined;
+  const node = createServer((request, response) => {
+    request.resume();
+    abandoned = once(response, "close");
+    response.writeHead(200, { "content-type": "application/json" }).write('{"jsonrpc":');
+  });
+  await new Promise<void>((resolve) => node.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${(node.address() as AddressInfo).port}`;
+    await assert.rejects(rpcTxLookup(url).exists(hash(1)));
+    await abandoned;
   } finally {
     node.closeAllConnections();
     await new Promise((resolve) => node.close(resolve));

@@ -31,6 +31,7 @@ import {
   WALLET_CHECK_GAS,
   walletTakes,
 } from "@blink/schemas";
+import { fetchUntil } from "./rpc-fetch.js";
 
 // secp256k1 n / 2: OpenZeppelin ECDSA.tryRecover rejects any larger s.
 const HALF_CURVE_ORDER =
@@ -156,29 +157,52 @@ const noRpc = async (): Promise<never> => {
   throw new SignatureCheckUnavailable("RPC_NOT_CONFIGURED");
 };
 
-const RPC_TIMEOUT_MS = 5_000;
+const CALL_TIMEOUT_MS = 5_000;
+const CHECK_TIMEOUT_MS = 10_000;
 
 /**
- * `fetch` without the node's `Retry-After`: viem would wait that long before its repeat, for as long as the
+ * An answer without the node's `Retry-After`: viem would wait that long before its repeat, for as long as the
  * node says, while the request that needs the check stays open.
  */
-const fetchNow: typeof fetch = async (input, init) => {
-  const response = await fetch(input, init);
+function withoutRetryAfter(response: Response): Response {
   if (!response.headers.has("retry-after")) return response;
   const headers = new Headers(response.headers);
   headers.delete("retry-after");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
-};
+}
+
+/**
+ * The client of one check: its calls end after five seconds each, and all of them at the check's deadline.
+ * It asks for the block number itself: viem's `getBlockNumber` stores each client's answer for the life of the
+ * process, also with `cacheTime: 0`.
+ */
+function checkClient(rpcUrl: string): Client {
+  const deadline = AbortSignal.timeout(CHECK_TIMEOUT_MS);
+  const send = fetchUntil(() => AbortSignal.any([AbortSignal.timeout(CALL_TIMEOUT_MS), deadline]));
+  const client = createPublicClient({
+    transport: http(rpcUrl, {
+      retryCount: 1,
+      timeout: 0,
+      fetchFn: async (input, init) => withoutRetryAfter(await send(input, init)),
+    }),
+  });
+  return {
+    getBlockNumber: async () => hexToBigInt(await client.request({ method: "eth_blockNumber" })),
+    getCode: client.getCode,
+    call: client.call,
+  };
+}
 
 /**
  * The verifier over a plain JSON-RPC endpoint. Without an endpoint every check is unavailable. A
  * failed call is repeated once: a check is two or three calls, so with none a node that refuses a few
- * calls fails many checks, and with viem's three a node that limits us is asked four times. A node that
- * never answers fails the check in about ten seconds.
+ * calls fails many checks, and with viem's three a node that limits us is asked four times. Whatever
+ * the node does, a check ends within about ten seconds, and its open request with it.
  */
-export const rpcSignatureVerifier = (
-  rpcUrl: string | undefined,
-): SignatureVerifier =>
+export const rpcSignatureVerifier = (rpcUrl: string | undefined): SignatureVerifier =>
   rpcUrl
-    ? viemSignatureVerifier(createPublicClient({ transport: http(rpcUrl, { retryCount: 1, timeout: RPC_TIMEOUT_MS, fetchFn: fetchNow }) }))
+    ? {
+        verifyMessage: (input) => viemSignatureVerifier(checkClient(rpcUrl)).verifyMessage(input),
+        verifyTypedData: (input) => viemSignatureVerifier(checkClient(rpcUrl)).verifyTypedData(input),
+      }
     : { verifyMessage: noRpc, verifyTypedData: noRpc };
