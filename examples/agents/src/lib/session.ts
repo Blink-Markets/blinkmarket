@@ -14,6 +14,8 @@ export const ROLE_ID: Record<RoleName, number | null> = {
   keeper: null,
 };
 
+/** Refusals of a wallet proof that pass: the index has not caught up, or the node did not check the signature. */
+const KEY_RETRYABLE = ["NOT_REGISTERED", "INDEX_STALE", "SIGNATURE_CHECK_UNAVAILABLE"];
 const KEY_ATTEMPTS = 7;
 const KEY_PAUSE_MS = 1000;
 const KEY_PAUSE_MAX_MS = 30_000;
@@ -249,8 +251,8 @@ async function walletProof(
 }
 
 /**
- * The API issues a key only once its index has seen the registration, so a refusal for that reason
- * is retried with a fresh challenge and a growing pause. Then the previous key, whose id is in the
+ * The API issues a key only once its index has seen the registration and its node has checked the
+ * signature, so a refusal for either reason is retried with a fresh challenge and a growing pause. Then the previous key, whose id is in the
  * saved state, is revoked: an account may hold only a few keys, and a restart must not use them up.
  */
 async function issueApiKey(ctx: AgentContext) {
@@ -261,8 +263,7 @@ async function issueApiKey(ctx: AgentContext) {
       issued = await walletProof(ctx, anonymous, { action: "issue" });
       break;
     } catch (error) {
-      const retryable =
-        error instanceof BlinkApiError && ["NOT_REGISTERED", "INDEX_STALE"].includes(error.body.code);
+      const retryable = error instanceof BlinkApiError && KEY_RETRYABLE.includes(error.body.code);
       if (!retryable || attempt + 1 >= KEY_ATTEMPTS) throw error;
       await sleep(Math.min(pause, KEY_PAUSE_MAX_MS));
     }

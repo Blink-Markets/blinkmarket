@@ -158,12 +158,12 @@ const noRpc = async (): Promise<never> => {
 
 /**
  * The verifier over a plain JSON-RPC endpoint. Without an endpoint every check is unavailable. A
- * failed call is not repeated: the caller gets a retryable answer, and a node that limits us must not
- * be asked four times.
+ * failed call is repeated once: a check is two or three calls, so with none a node that refuses a few
+ * calls fails many checks, and with viem's three a node that limits us is asked four times.
  */
 export const rpcSignatureVerifier = (
   rpcUrl: string | undefined,
 ): SignatureVerifier =>
   rpcUrl
-    ? viemSignatureVerifier(createPublicClient({ transport: http(rpcUrl, { retryCount: 0 }) }))
+    ? viemSignatureVerifier(createPublicClient({ transport: http(rpcUrl, { retryCount: 1 }) }))
     : { verifyMessage: noRpc, verifyTypedData: noRpc };

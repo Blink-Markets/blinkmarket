@@ -821,8 +821,16 @@ Since #147, `POST /v1/transactions` asks the node about every hash it does not t
 A quote or a forecast with valid terms and a wrong signature is refused after the check and stores nothing, so a MAKER or FORECASTER key could repeat it without a limit. Each check is two or three calls to the node, from the quota that every other check shares.
 
 - **Limit.** One check costs one token of the API key and then one of the client IP: 60 a minute per key and 240 per IP, for quotes and forecasts together (`signatureCheckLimits` in `apps/api/src/rate-limit.ts`; `requireAllowance` in `packages/application/src/node-limits.ts`, which transaction lookups use too). Over it: `429 RATE_LIMITED`, retryable, with `Retry-After`. The token is spent right before the check, so a request refused earlier keeps its own answer and costs nothing.
-- **One call, no repeats.** `rpcSignatureVerifier` sets `retryCount: 0`, as the lookup does. Wallet proofs use the same verifier: a node failure is a `503` at once, and the client's repeat spends one of the five attempts of its challenge, as before.
+- **Repeats.** `rpcSignatureVerifier` no longer uses viem's three repeats of a failed call. This change set none; the next section sets one.
 - **Limits.** The numbers are estimates; no traffic data supports them. The buckets are in process (one API instance). Wallet proofs keep their own hourly limits.
+
+## A signature check repeats a failed node call once (2026-12-28)
+
+With no repeats, a node that refuses only some calls fails many checks, because one check is two or three calls. The review of the limit above measured it against a node that refuses calls at random: with 10% refused, 43 of 60 checks passed at the first try, and all 60 with viem's three repeats.
+
+- **One repeat.** `rpcSignatureVerifier` sets `retryCount: 1` for quotes, forecasts and wallet proofs. Measured on Anvil behind a proxy that refuses calls at random, 300 wallet proofs, 20 at a time: with 10% refused, 286 pass at the first try and all within three; with 30%, 219 and 289. A node that refuses everything gets two calls for a check instead of one; the limits above bound the checks. The transaction lookup keeps none: it is one call.
+- **Reference agents.** `issueApiKey` also retries `SIGNATURE_CHECK_UNAVAILABLE`, with a fresh challenge and the same growing pause as for a stale index. Before, an agent stopped at onboarding after the client's three tries.
+- **Limits.** An outage longer than those pauses (about a minute) still stops the agent, and the hourly limits of wallet proofs per IP still apply to a fleet that retries.
 
 [spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts
