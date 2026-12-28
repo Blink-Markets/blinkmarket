@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import Link from "next/link";
+import { Link } from "../Link";
 import { Evidence } from "../illustrations/Evidence";
 import { Forecast } from "../illustrations/Forecast";
 import { Quote } from "../illustrations/Quote";

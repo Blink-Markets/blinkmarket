@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { whenIdle } from "../lib/when-idle.ts";
+import { Link } from "./Link";
 import styles from "./SiteHeader.module.css";
 
 const links = [
@@ -22,6 +24,18 @@ export function SiteHeader() {
   const menuButton = useRef<HTMLButtonElement>(null);
   const nav = useRef<HTMLElement>(null);
   const unmount = useRef<number | undefined>(undefined);
+  const router = useRouter();
+  // The static export has a slash at the end of a path.
+  const pathname = usePathname().replace(/(.)\/$/, "$1");
+  // One of these is likely opened next, and reaching a link leaves too little time to fetch its page on a slow line. The
+  // router keeps what it has, so moving on to another page adds only the first one.
+  useEffect(
+    () =>
+      whenIdle(() => {
+        for (const link of links) if (link.href !== pathname) router.prefetch(link.href);
+      }),
+    [pathname, router],
+  );
   const openMenu = () => {
     // Opened again while it was still sliding away: it must not be taken down a moment later.
     window.clearTimeout(unmount.current);

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { Link } from "../../components/Link";
 import { Architecture } from "../../components/illustrations/Architecture";
 import { Evaluation } from "../../components/illustrations/Evaluation";
 import { Evidence } from "../../components/illustrations/Evidence";
