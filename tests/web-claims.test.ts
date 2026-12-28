@@ -67,6 +67,11 @@ test("the website has no form controls but the dashboard's address field", () =>
     ["<input", '<input type="password" /><input'],
     ['name="address"', 'name="key"'],
     ["<form ", "<form onSubmit={send} "],
+    ["<input", "<input onKeyDown={send}"],
+    ["<input", "<input onBlur={keep}"],
+    ["<input", "<input {...more}"],
+    ["<button", '<button formMethod="post"'],
+    ["<button", "<button onClick={send}"],
   ] as const) {
     assert.ok(source.includes(found));
     assert.throws(() => assertAddressForm(source.replace(found, planted)), planted);

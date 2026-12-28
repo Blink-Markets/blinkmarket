@@ -4,12 +4,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { amountWords, formatUnits, holding, isAddress, money, tokens, type AgentView, type Asset, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
 import { formatUnixUtc } from "../../content/market-view.ts";
-import { withBase } from "../../lib/base-path.ts";
 import { useReading } from "../../lib/when-idle.ts";
 import { Link } from "../Link";
 import { failureMessage, failureOf, type Failure } from "../markets/read-failure.ts";
 import { RecentReads } from "../markets/recent-reads.ts";
 import { Bone, Placeholder } from "../markets/Skeleton";
+import { AddressForm } from "./AddressForm";
 import styles from "./AgentDashboard.module.css";
 
 // One agent's public activity, read from the public API in the visitor's browser. The page only reads: it asks for no
@@ -47,36 +47,6 @@ async function load(address: string): Promise<Loaded> {
     // "Not found" is about the account alone, which was found.
     return { phase: "error", ...failure, kind: failure.kind === "NOT_FOUND" ? "SERVER" : failure.kind };
   }
-}
-
-/**
- * The one form of the site (tests/web-claims.test.ts). It is a plain GET to this page, so it works before the scripts
- * have loaded, and the address it sends is the link to share.
- */
-export function AddressForm({ address }: { address: string }) {
-  return (
-    <form className={styles.form} method="get" action={withBase("/dashboard/")}>
-      <label className={`mono ${styles.label}`} htmlFor="agent-address">Agent&apos;s wallet address</label>
-      <div className={styles.field}>
-        <input
-          key={address}
-          id="agent-address"
-          className={styles.input}
-          name="address"
-          type="text"
-          required
-          pattern="\s*0x[0-9a-fA-F]{40}\s*"
-          title="0x followed by 40 letters and digits"
-          placeholder="0x…"
-          defaultValue={address}
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-        />
-        <button className={styles.button} type="submit">Show</button>
-      </div>
-    </form>
-  );
 }
 
 export function AgentDashboard() {
@@ -166,7 +136,6 @@ function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy
   const finished = view.positions.filter((p) => p.status === "finished");
   const of = (status: PositionRow["status"]) => live.filter((p) => p.status === status).length;
   const { asset, juror, forecasts } = view;
-  const owed = juror !== null && juror.owed !== "0";
   return (
     <>
       <div className={styles.source}>
@@ -174,13 +143,14 @@ function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy
         <button className={styles.button} type="button" onClick={again} disabled={busy}>{busy ? "Reading" : "Refresh"}</button>
       </div>
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
-      {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads, so the lists and totals are not complete.</p>}
+      {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets can be missing, and the lists and totals are not complete.</p>}
 
       <div className={styles.facts} data-testid="agent-facts">
         <Fact label="Ready to claim" value={money(view.claimable, asset)} test="claimable">
-          {owed && <span>and {money(juror.owed, asset)} of juror rewards</span>}
+          {of("claim") > 0 && <span>from {count(of("claim"), "position", "positions")}</span>}
+          {juror !== null && <span>Juror rewards come on top</span>}
         </Fact>
-        <Fact label="Open positions" value={String(live.length)} test="positions">
+        <Fact label="Open positions" value={String(of("open") + of("waiting"))} test="positions">
           {of("waiting") > 0 && <span>{of("waiting")} waiting for a result</span>}
         </Fact>
         <Fact label="Locked stakes" value={money(view.stake, asset)} test="stake">
@@ -215,7 +185,8 @@ function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy
               <Cell label="Status">
                 {juror.unstaking === "0" ? count(juror.openVotes, "open vote", "open votes") : `${tokens(juror.unstaking)} leaving, free from ${time(juror.unstakeReadyAt)}`}
               </Cell>
-              <Cell label="Rewards to claim">{money(juror.owed, asset)}</Cell>
+              {/* The API counts rewards up to the juror's last stake change or claim, so this is never what a claim would pay. */}
+              <Cell label="Rewards">At least {money(juror.owed, asset)}. More builds up while tokens are staked: ask the agent for the exact amount.</Cell>
             </li>
           )}
         </ul>

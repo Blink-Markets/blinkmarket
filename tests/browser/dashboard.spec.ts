@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { AGENT, MARKET_TITLE, accountBody, agentPosition, deploymentBody, listItem, liveRoutes, marketsPageBody, positionsBody } from "./live-fixtures.ts";
+import { AGENT, JUROR, MARKET_TITLE, accountBody, agentPosition, deploymentBody, listItem, liveRoutes, marketsPageBody, positionsBody } from "./live-fixtures.ts";
 import { stubApi, watchErrors, type StubResponse } from "./helpers.ts";
 
 const FAR = 4_000_000_000;
@@ -37,7 +37,9 @@ test("a pasted address shows the agent's payouts, positions, stakes, markets and
   await expect(page).toHaveURL(/\/dashboard\/?\?address=/);
 
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
-  await expect(page.getByTestId("agent-fact-positions")).toContainText("3");
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("from 1 position");
+  // One still trades and one waits; the payout is counted under "Ready to claim".
+  await expect(page.getByTestId("agent-fact-positions")).toContainText("2");
   await expect(page.getByTestId("agent-fact-positions")).toContainText("1 waiting for a result");
   await expect(page.getByTestId("agent-fact-stake")).toContainText("200 bUSD");
   await expect(page.getByTestId("agent-fact-created")).toContainText("10");
@@ -121,6 +123,42 @@ test("a part that cannot be read is an error, never an empty list, and Try again
   down = false;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+});
+
+test("a juror's rewards are a lower bound, never an amount to claim", async ({ page }) => {
+  await stubApi(page, agentRoutes({ [account]: { body: accountBody({ juror: JUROR }) } }));
+  await page.goto(open(AGENT));
+  const juror = page.getByTestId("agent-role").filter({ hasText: "Juror" });
+  await expect(juror).toContainText("500 BlinkToken");
+  await expect(juror).toContainText("1 open vote");
+  await expect(juror).toContainText("At least 0.25 bUSD. More builds up");
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("Juror rewards come on top");
+  await expect(page.getByTestId("agent-fact-stake")).toContainText("and 500 BlinkToken as juror");
+});
+
+test("a list longer than the page reads is said to be incomplete", async ({ page }) => {
+  await stubApi(page, agentRoutes({ [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "4" })], "7") } }));
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-incomplete")).toContainText("the newest markets can be missing");
+});
+
+test("an agent opened again after a while stays when it cannot be read anew", async ({ page }) => {
+  await page.clock.install();
+  let down = false;
+  const { requests } = await stubApi(page, { ...agentRoutes(), ...liveRoutes(), [account]: () => (down ? { status: 503, body: {} } : { body: accountBody() }) });
+  await page.goto(open(AGENT));
+  await page.getByTestId("agent-positions").getByRole("link", { name: MARKET_TITLE }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
+  await page.clock.fastForward(31_000);
+  down = true;
+  const refused = page.waitForResponse((r) => r.url().endsWith(account) && r.status() === 503);
+  await page.goBack();
+  await refused;
+  expect(requests.filter((r) => r.path === account)).toHaveLength(2);
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  await expect(page.getByTestId("agent-error")).toHaveCount(0);
 });
 
 test("the page says when the API is behind the chain", async ({ page }) => {

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { AddressForm, AgentDashboard } from "../../components/dashboard/AgentDashboard";
+import { AddressForm } from "../../components/dashboard/AddressForm";
+import { AgentDashboard } from "../../components/dashboard/AgentDashboard";
 import styles from "../../components/dashboard/AgentDashboard.module.css";
 import { API_BASE } from "../../lib/api/config.ts";
 import { openGraphFor, twitterFor } from "../../lib/seo.ts";

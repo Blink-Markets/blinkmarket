@@ -295,13 +295,16 @@ export function deploymentBody(collateral?: { decimals: number }) {
   return { deployment: { schema: "blink.deployment/2", ...(collateral && { collateral }) }, index };
 }
 
-export function accountBody(overrides: { index?: typeof index } = {}) {
+/** A juror whose rewards were last counted at 0.25 of a 6-decimal token. */
+export const JUROR = { address, staked: `500${"0".repeat(18)}`, pendingUnstake: "0", unstakeReadyAt: 0, openVotes: 1, rewardsOwed: "250000" };
+
+export function accountBody(overrides: { index?: typeof index; juror?: typeof JUROR } = {}) {
   return {
     address,
     registered: true,
     creditAt: FIRST_DEADLINE,
     roles: { CREATOR: staked, MAKER: role, TAKER: staked, FORECASTER: role, PROPOSER: role, CHALLENGER: role, JUROR: { ...role, hasRole: true } },
-    juror: null,
+    juror: overrides.juror ?? null,
     index: overrides.index ?? index,
   };
 }
