@@ -407,11 +407,12 @@ test("a window list that cannot be read says so and can be read again", async ({
 test("a market with no answer in a closed window asks for no answers", async ({ page }) => {
   for (const windows of [[], [freshnessWindow({ scheduledAt: FIRST_DEADLINE, consensusBps: null })]]) {
     await page.unrouteAll();
-    const api = await stubApi(page, { "/v1/markets/7": { body: marketBody() }, "/v1/markets/7/freshness": { body: freshnessBody(windows) } });
+    const api = await stubApi(page, { "/v1/markets/7": { body: marketBody() }, "/v1/markets/7/freshness": { body: freshnessBody(windows) }, "/v1/markets/7/forecast-windows": liveRoutes()["/v1/markets/7/forecast-windows"]! });
     await page.goto(live("7"));
     await expect(reasoning(page)).toContainText("No closed forecast window has an answer yet.");
     await expect(reasoning(page).getByRole("button")).toHaveCount(0);
-    expect(api.requests.map((r) => r.path).sort()).toEqual(["/v1/markets/7", "/v1/markets/7/freshness"]);
+    // The window list is read together with the market, before it is known whether any window has an answer.
+    expect(api.requests.map((r) => r.path).sort()).toEqual(["/v1/markets/7", "/v1/markets/7/forecast-windows", "/v1/markets/7/freshness"]);
   }
 });
 

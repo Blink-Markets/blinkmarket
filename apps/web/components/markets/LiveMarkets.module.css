@@ -6,6 +6,13 @@
 .button { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; background: none; border: 1px solid var(--ink); padding: 8px 12px; cursor: pointer; color: var(--ink); }
 .button:hover { background: var(--ink); color: var(--paper); }
 
+.filter { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; min-height: 44px; }
+.filter button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--rule); background: none; color: var(--ink); font-family: var(--font-mono); font-size: 13px; cursor: pointer; }
+.filter button:hover { border-color: var(--ink); }
+.filter button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.count { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.introBones { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 64ch; margin-top: 14px; }
+
 .ledger { border-top: 2px solid var(--ink); margin-top: 28px; }
 .list { list-style: none; margin: 0; padding: 0; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) 72px 180px 128px 220px; gap: 16px 24px; align-items: center; padding-block: 22px; border-bottom: 1px solid var(--rule); }

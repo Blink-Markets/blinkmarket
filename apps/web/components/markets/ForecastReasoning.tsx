@@ -1,21 +1,25 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NO_CONTENT_HASH } from "@blink/schemas";
 import { formatUnixUtc } from "../../content/market-view";
-import { ReaderError, getContentJson, listForecastWindows, listForecasts, type getFreshness } from "../../lib/api/reader.ts";
+import { ReaderError, type getFreshness, type listForecastWindows } from "../../lib/api/reader.ts";
 import { reasoningOf, tradeReasoningOf } from "../../lib/api/to-view.ts";
 import { TradeReasoning, shortHex, type TradeRead } from "./TradeReasoning";
-import { failureMessage, type Failure } from "./read-failure.ts";
+import { failureMessage, failureOf as failure, type Failure } from "./read-failure.ts";
+import { getContentJson, listForecasts } from "./recent-answers.ts";
+import { RecentReads } from "./recent-reads.ts";
 import styles from "./ForecastReasoning.module.css";
 
 // Each signed answer of a closed window with the reasoning its forecaster published, and under them what the
 // agents published about their trades (TradeReasoning draws it). The text is untrusted:
-// it is drawn as React text only, with no link, no HTML and no markdown. Nothing is read for a market with
-// no answered window, and an older window only on a click: the public API limits how often it can be read.
+// it is drawn as React text only, with no link, no HTML and no markdown. No answer is read for a market
+// with no answered window, and an older window only on a click: the public API limits how often it can be read.
 
 type FreshnessWindows = Awaited<ReturnType<typeof getFreshness>>["windows"];
 type ForecastWindows = Awaited<ReturnType<typeof listForecastWindows>>;
+/** What the read of a market's window list came to; null while it is being read. */
+export type WindowList = { windows: ForecastWindows } | { failure: Failure } | null;
 type Forecast = Awaited<ReturnType<typeof listForecasts>>["items"][number];
 
 type Note =
@@ -35,12 +39,6 @@ type WindowRead =
   | { phase: "reading" }
   | ({ phase: "failed" } & Failure)
   | { phase: "ready"; answers: Answer[]; more: boolean };
-
-function failure(reason: unknown): Failure {
-  return reason instanceof ReaderError
-    ? { kind: reason.kind, retryAfterSeconds: reason.retryAfterSeconds }
-    : { kind: "UNREACHABLE" };
-}
 
 // failureMessage's words for a 404 name the freshness windows, which these reads are not.
 const listMessage = (f: Failure) => (f.kind === "NOT_FOUND" ? "The API did not return the answers." : failureMessage(f));
@@ -227,71 +225,74 @@ function WindowAnswers({ id, windows, scheduledAt }: { id: string; windows: Fore
   );
 }
 
-function AnsweredWindows({ id, deadlines }: { id: string; deadlines: readonly number[] }) {
-  const [list, setList] = useState<{ windows: ForecastWindows } | { failure: Failure } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [shown, setShown] = useState(1);
+/** How the section was left on each market: the windows shown, and its size with their answers. */
+const left = new RecentReads<{ shown: number; width: number; height: number }>(10);
 
-  useEffect(() => {
-    let active = true;
-    void listForecastWindows(id).then(
-      (windows) => active && setList({ windows }),
-      (reason: unknown) => active && setList({ failure: failure(reason) }),
-    );
-    return () => {
-      active = false;
-    };
-  }, [id, attempt]);
+function AnsweredWindows({ id, deadlines, answers, list, retry }: { id: string; deadlines: readonly number[]; answers: number; list: WindowList; retry: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(() => left.peek(id)?.shown ?? 1);
+  // The answers are drawn after the page. Room is kept for them, so that they push little down: the height the
+  // section was left with, which lets the browser restore a scroll position below it, or a low guess.
+  const guess = 60 + 100 * answers;
+  const [height, setHeight] = useState<number | undefined>(() => left.peek(id)?.height ?? guess);
 
+  useLayoutEffect(() => {
+    const element = box.current!;
+    const known = left.peek(id);
+    if (known !== undefined && known.width !== element.offsetWidth) setHeight(undefined);
+    const release = () => setHeight(undefined);
+    window.addEventListener("resize", release);
+    return () => window.removeEventListener("resize", release);
+  }, [id]);
+  useLayoutEffect(() => {
+    const element = box.current!;
+    return () => left.keep(id, { shown, width: element.offsetWidth, height: element.offsetHeight }, Date.now());
+  }, [id, shown]);
+
+  return (
+    <div ref={box} className={styles.room} style={{ minHeight: height }}>
+      <WindowsOf id={id} deadlines={deadlines.slice(0, shown)} list={list} retry={retry} />
+      {list !== null && "windows" in list && shown < deadlines.length && (
+        <button className={`${styles.button} ${styles.earlier}`} type="button" onClick={() => setShown((n) => n + 1)}>
+          Show an earlier window
+        </button>
+      )}
+    </div>
+  );
+}
+
+function WindowsOf({ id, deadlines, list, retry }: { id: string; deadlines: readonly number[]; list: WindowList; retry: () => void }) {
   if (list === null) return <p className={styles.state} role="status">Reading the answers from the public API.</p>;
   if ("failure" in list) {
     return (
       <div className={styles.window}>
         <p className={styles.problem}>{listMessage(list.failure)}</p>
-        <button
-          className={styles.button}
-          type="button"
-          onClick={() => {
-            setList(null);
-            setAttempt((n) => n + 1);
-          }}
-        >
-          Try again
-        </button>
+        <button className={styles.button} type="button" onClick={retry}>Try again</button>
       </div>
     );
   }
-  return (
-    <>
-      {deadlines.slice(0, shown).map((scheduledAt) => (
-        <WindowAnswers key={scheduledAt} id={id} windows={list.windows} scheduledAt={scheduledAt} />
-      ))}
-      {shown < deadlines.length && (
-        <button className={`${styles.button} ${styles.earlier}`} type="button" onClick={() => setShown((n) => n + 1)}>
-          Show an earlier window
-        </button>
-      )}
-    </>
-  );
+  return deadlines.map((scheduledAt) => (
+    <WindowAnswers key={scheduledAt} id={id} windows={list.windows} scheduledAt={scheduledAt} />
+  ));
 }
 
-/** `windows` are the closed windows of the freshness response. */
-export function ForecastReasoning({ id, windows }: { id: string; windows: FreshnessWindows }) {
+/** `windows` are the closed windows of the freshness response; `list` is read together with it, and `retry` reads it again. */
+export function ForecastReasoning({ id, windows, list, retry }: { id: string; windows: FreshnessWindows; list: WindowList; retry: () => void }) {
   // Newest first.
-  const deadlines = windows
+  const answered = windows
     .filter((w) => w.answers > 0 && formatUnixUtc(w.scheduledAt) !== null)
-    .map((w) => w.scheduledAt)
-    .sort((a, b) => b - a);
+    .sort((a, b) => b.scheduledAt - a.scheduledAt);
+  const newest = answered[0];
   return (
     <>
       <p className={styles.lede}>
         Each agent&apos;s signed probability of YES, with the reasoning it published. The reasoning is in the
         agent&apos;s own words and is not checked by Blink. Answers stay sealed until their window closes.
       </p>
-      {deadlines.length === 0 ? (
+      {newest === undefined ? (
         <p className={styles.none}>No closed forecast window has an answer yet.</p>
       ) : (
-        <AnsweredWindows id={id} deadlines={deadlines} />
+        <AnsweredWindows id={id} deadlines={answered.map((w) => w.scheduledAt)} answers={newest.answers} list={list} retry={retry} />
       )}
     </>
   );

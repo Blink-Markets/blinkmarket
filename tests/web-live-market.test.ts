@@ -229,17 +229,25 @@ test("a finished market's state names its outcome, in the list and on its page",
   assert.match(read("components/markets/LiveMarket.tsx"), /\{stateLabel\(m\)\}/);
 });
 
-test("the batch asks about the open markets among the 20 newest, newest first, and never about an invalid id", async () => {
+test("the batch asks about the 20 newest markets in any state, newest first, and never about an invalid id", async () => {
   const view = await load(TO_VIEW);
-  const items = Array.from({ length: 25 }, (_, i) => marketItem(String(i + 1), { state: i + 1 === 22 || i + 1 === 3 ? "FINAL" : "OPEN" }));
-  // The 20 newest are 25 to 6; 22 is final.
-  assert.deepEqual(view.idsToRead(view.toLiveRows(items)), [25, 24, 23, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6].map(String));
-  assert.deepEqual(view.idsToRead(view.toLiveRows([marketItem("1", { state: "FINAL" })])), []);
+  const states = ["OPEN", "FINAL", "CANCELLED", "DISPUTED", "PROPOSED", "PENDING"];
+  const items = Array.from({ length: 25 }, (_, i) => marketItem(String(i + 1), { state: states[i % states.length] }));
+  assert.deepEqual(view.idsToRead(view.toLiveRows(items)), Array.from({ length: 20 }, (_, i) => String(25 - i)));
   // An invalid id among the newest is skipped and not replaced by an older market.
   const bad = view.toLiveRows([marketItem("5"), ...Array.from({ length: 19 }, (_, i) => marketItem(String(i + 10))), marketItem("007")]);
   const asked: string[] = view.idsToRead(bad);
   assert.ok(!asked.includes("007") && !asked.includes("5"));
   assert.equal(asked.length, 19);
+});
+
+test("every market state is in the group its label says", async () => {
+  const view = await load(TO_VIEW);
+  const of = (state: string) => view.toLiveRows([marketItem("1", { state })])[0].group;
+  assert.deepEqual(
+    ["PENDING", "OPEN", "PROPOSED", "DISPUTED", "FINAL", "CANCELLED"].map((state) => [state, of(state)]),
+    [["PENDING", "early"], ["OPEN", "open"], ["PROPOSED", "resolving"], ["DISPUTED", "resolving"], ["FINAL", "finished"], ["CANCELLED", "finished"]],
+  );
 });
 
 const batchEntry = (id: string, bps: number | null, level: string): Loose => ({
@@ -248,14 +256,15 @@ const batchEntry = (id: string, bps: number | null, level: string): Loose => ({
   consensusBps: bps,
 });
 
-test("batch items are matched to rows by id; an item with an error, or none at all, leaves the row without freshness", async () => {
+test("batch items are matched to rows by id; one with an error, or none at all, leaves the row as it was", async () => {
   const view = await load(TO_VIEW);
-  const rows = view.toLiveRows([marketItem("1"), marketItem("2"), marketItem("3"), marketItem("4", { state: "FINAL" })]);
+  const rows = view.toLiveRows([marketItem("1"), marketItem("2"), marketItem("3"), marketItem("4", { state: "FINAL" }), marketItem("5", { state: "FINAL" })]);
   const merged = view.withFreshness(rows, [
     batchEntry("3", 6150, "CURRENT"),
     { marketId: "2", error: "UNAVAILABLE" },
     batchEntry("9", 5000, "STALE"),
     batchEntry("1", null, "NONE"),
+    batchEntry("5", 7000, "STALE"),
   ]);
   const byId = Object.fromEntries(merged.map((r: Loose) => [r.id, r]));
   assert.deepEqual(byId["3"].read, { consensus: 61.5, level: "CURRENT", windowsBehind: 1, answers: 3, analysed: 2, unknown: 0 });
@@ -263,9 +272,9 @@ test("batch items are matched to rows by id; an item with an error, or none at a
   assert.equal(byId["4"].read, null);
   assert.equal(byId["1"].read.consensus, null);
   assert.equal(byId["1"].read.level, "NONE");
-  assert.equal(merged.length, 4);
-  // A failed batch call leaves every row as it was.
-  assert.deepEqual(view.withFreshness(rows, null), rows);
+  // A finished market has its last consensus.
+  assert.equal(byId["5"].read.consensus, 70);
+  assert.equal(merged.length, 5);
 });
 
 test("a row counts the answers without a note and the answers whose note was not read as unknown", async () => {
@@ -304,9 +313,11 @@ test("the markets page reads the API only through a dynamic import, inside the l
   // The reader and the mapper (and so zod and the schemas) are loaded with import(), never statically.
   assert.match(section, /import\(\s*["']\.\.\/\.\.\/lib\/api\/reader\.ts["']\s*\)/);
   assert.match(section, /import\(\s*["']\.\.\/\.\.\/lib\/api\/to-view\.ts["']\s*\)/);
-  for (const file of ["components/markets/LiveMarkets.tsx", "components/markets/read-failure.ts", "app/markets/page.tsx", "app/page.tsx"]) {
+  for (const file of ["components/markets/LiveMarkets.tsx", "components/markets/read-failure.ts", "components/markets/recent-reads.ts", "components/markets/Skeleton.tsx", "app/markets/page.tsx", "app/page.tsx"]) {
     const source = read(file);
     for (const m of source.matchAll(/^\s*import\s+(?!type\b)[^;]*?from\s*["']([^"']+)["']/gms)) {
+      // The page opens the connection to the API's origin, which the config names: it imports nothing itself.
+      if (file === "app/markets/page.tsx" && m[1] === "../../lib/api/config.ts") continue;
       assert.doesNotMatch(m[1]!, /lib\/api\/|@blink\/schemas|["']zod["']/, `${file}: ${m[0]}`);
     }
   }
@@ -332,4 +343,29 @@ test("the markets page is the testnet markets list", () => {
   assert.match(page, /<LiveMarkets \/>/);
   assert.match(page, /Testnet markets/);
   assert.match(read("components/markets/LiveMarkets.tsx"), /No testnet markets yet\./);
+});
+
+test("a kept read is old after 30 seconds, is not replaced by an earlier one, and only so many are kept", async () => {
+  const { RecentReads, FRESH_MS } = await load("apps/web/components/markets/recent-reads.ts");
+  assert.equal(FRESH_MS, 30_000);
+  const reads = new RecentReads(2);
+  assert.equal(reads.peek("a"), undefined);
+  assert.equal(reads.isOld("a", 0), true, "nothing kept has to be read");
+  reads.keep("a", "first", 1_000);
+  assert.equal(reads.isOld("a", 31_000), false);
+  assert.equal(reads.isOld("a", 31_001), true);
+  reads.keep("a", "late answer of an earlier read", 500);
+  assert.equal(reads.peek("a"), "first");
+  reads.keep("b", "b", 2_000);
+  reads.keep("a", "second", 3_000);
+  // "b" is now the one kept longest ago.
+  reads.keep("c", "c", 4_000);
+  assert.deepEqual(["a", "b", "c"].map((key) => reads.peek(key)), ["second", undefined, "c"]);
+});
+
+test("a failure that is not the reader's own is told as an API that cannot be reached", async () => {
+  const { failureOf } = await load("apps/web/components/markets/read-failure.ts");
+  const { ReaderError } = await load("apps/web/lib/api/reader.ts");
+  assert.deepEqual(failureOf(new ReaderError("RATE_LIMITED", { retryAfterSeconds: 7 })), { kind: "RATE_LIMITED", retryAfterSeconds: 7 });
+  assert.equal(failureOf(new TypeError("Failed to fetch")).kind, "UNREACHABLE");
 });
