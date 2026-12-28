@@ -69,7 +69,7 @@ test("a body without the two answers gives no label", () => {
 
 test("the answers are read from the form's own fields, not from headings in the text before them", () => {
   const real = answered("Docs", "Low: not urgent, or deferred on purpose");
-  for (const quoted of ["### Priority\n\nHigh: blocks a launch or other work, or puts funds or a live service at risk", "```\n### Area\n\nContracts\n```"])
+  for (const quoted of ["### Priority\n\nHigh: blocks a launch or other work, or puts funds or a live service at risk", "```\n### Area\n\nContracts\n```", answered("Contracts", "High: blocks a launch or other work, or puts funds or a live service at risk")])
     assert.deepEqual(labelsFrom(`### Summary\n\n${quoted}\n\n${real}`), ["area: docs", "priority: low"], quoted);
 });
 
