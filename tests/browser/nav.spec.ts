@@ -77,6 +77,24 @@ test("the phone menu takes the keyboard focus, keeps Tab inside, and gives the f
   await expect(close).toBeHidden();
 });
 
+test("the phone menu closes when the window grows past its width, and Tab works on the page again", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 700 });
+  await page.goto("./team");
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  await page.getByRole("button", { name: "Menu" }).click();
+  await expect(nav.getByRole("button", { name: "Close" })).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.locator("header button[aria-controls=primary-nav]")).toHaveAttribute("aria-expanded", "false");
+  // From the last link of the header, Tab goes on into the page.
+  await nav.getByRole("link", { name: "Docs" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(nav.locator(":focus")).toHaveCount(0);
+  await expect(page.locator(":focus")).toHaveCount(1);
+  // Back at the narrow width the menu is closed.
+  await page.setViewportSize({ width: 640, height: 700 });
+  await expect(nav.getByRole("button", { name: "Close" })).toBeHidden();
+});
+
 test("the team photos are webp copies of the size they are drawn in, below 75 KB each", async ({ page }, info) => {
   await page.goto("./team");
   const images = page.locator("article img");

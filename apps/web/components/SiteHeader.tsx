@@ -11,6 +11,9 @@ const links = [
   { href: "/docs", label: "Docs" },
 ];
 
+/** Below this width the links are in the menu; the same width as in SiteHeader.module.css. */
+const PHONE = "(max-width: 700px)";
+
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
   // The drawer is only mounted while open or animating closed, so the closed
@@ -34,6 +37,13 @@ export function SiteHeader() {
   }, []);
   useEffect(() => {
     if (!open) return;
+    // A wider window (a turned phone, a smaller zoom) has no menu, so nothing may hold the focus there.
+    const phone = window.matchMedia(PHONE);
+    const onWidth = () => {
+      if (!phone.matches) closeMenu();
+    };
+    phone.addEventListener("change", onWidth);
+    onWidth();
     const items = () => [...nav.current!.querySelectorAll<HTMLElement>("button, a")];
     items()[0]!.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
@@ -48,7 +58,10 @@ export function SiteHeader() {
       all.at(event.shiftKey ? -1 : 0)!.focus();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      phone.removeEventListener("change", onWidth);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open, closeMenu]);
   return (
     <header className={`container ${styles.header}`}>
