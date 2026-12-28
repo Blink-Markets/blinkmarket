@@ -1,3 +1,5 @@
+import { createServer, request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { batchBody, batchItem, liveRoutes, listItem, marketsPageBody } from "./live-fixtures.ts";
 import { BASE_PATH, href, IS_EXPORT, stubApi } from "./helpers.ts";
@@ -344,12 +346,32 @@ test("going through the header leaves no preload unused and fetches no page twic
   await at("/team", "The people behind Blink");
 });
 
-test("a click with the new-tab key opens the page in a new tab and leaves this one", async ({ page, context }) => {
-  await page.goto("./team");
-  const [tab] = await Promise.all([context.waitForEvent("page"), page.locator("footer").getByRole("link", { name: "How it works" }).click({ modifiers: ["ControlOrMeta"] })]);
-  await expect(tab).toHaveURL(new RegExp(`${href("/how-it-works")}$`));
-  await expect(tab.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`${href("/team")}$`));
+test("a click with the new-tab key opens the page in a new tab and leaves this one", async ({ page, baseURL }) => {
+  // What a server in front of the site answers, because Playwright can miss a tab that has opened (no "page" event), and
+  // mostly attaches to it too late to see its document. Only a document is asked for with "text/html" first.
+  const documents: string[] = [];
+  const server = createServer((asked, answer) => {
+    const site = httpRequest(new URL(asked.url!, baseURL), { method: asked.method, headers: asked.headers }, (got) => {
+      if (asked.headers.accept?.startsWith("text/html")) documents.push(`${got.statusCode} ${asked.url}`);
+      got.pipe(answer.writeHead(got.statusCode!, got.headers));
+    });
+    asked.pipe(site.on("error", () => answer.destroy()));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}${href("/team")}`);
+    const left: string[] = [];
+    page.on("request", (request) => request.isNavigationRequest() && left.push(request.url()));
+    await page.locator("footer").getByRole("link", { name: "How it works" }).click({ modifiers: ["ControlOrMeta"] });
+    await expect.poll(() => documents).toEqual([`200 ${href("/team")}`, `200 ${href("/how-it-works")}`]);
+    // It was another tab that asked: this one still shows its page, and has not begun to leave it.
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("The people behind Blink");
+    await expect(page).toHaveURL(new RegExp(`${href("/team")}$`));
+    expect(left).toEqual([]);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
 });
 
 test("without JavaScript the links open their pages", async ({ browser }) => {
