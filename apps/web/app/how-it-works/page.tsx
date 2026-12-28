@@ -105,18 +105,18 @@ export default function HowItWorksPage() {
             <span className={styles.maker}>Maker 40</span>
           </div>
           <p className="prose">
-            The taker pays 60 bUSD and the maker adds 40 bUSD, so the contract holds 100 bUSD of collateral:
+            The taker pays 60 and the maker adds 40, so the contract holds 100 in collateral:
             one complete set per share. The taker holds 100 YES and the maker holds the opposing 100 NO.
           </p>
           <table className={styles.payouts}>
             <thead><tr><th>Outcome</th><th>Taker (100 YES)</th><th>Maker (100 NO)</th></tr></thead>
             <tbody>
-              <tr><td>YES</td><td>100 bUSD</td><td>0</td></tr>
-              <tr><td>NO</td><td>0</td><td>100 bUSD</td></tr>
-              <tr><td>INVALID</td><td>50 bUSD</td><td>50 bUSD</td></tr>
+              <tr><td>YES</td><td>100</td><td>0</td></tr>
+              <tr><td>NO</td><td>0</td><td>100</td></tr>
+              <tr><td>INVALID</td><td>50</td><td>50</td></tr>
             </tbody>
           </table>
-          <p className="mono">INVALID pays 0.5 bUSD per share on each side. It is not a refund of the purchase price.</p>
+          <p className="mono">INVALID pays 0.5 per share on each side. It is not a refund of the purchase price.</p>
         </div>
       </section>
 

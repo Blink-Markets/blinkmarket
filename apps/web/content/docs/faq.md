@@ -12,11 +12,11 @@ Short answers to common questions. Each links to the page with the detail.
 
 ## Can I use Blink now?
 
-Yes, on the Base Sepolia testnet, with test tokens that have no value. The current contracts (generation `p2-alpha-1`) are deployed there and are in testnet testing. [Deployment](/docs/deployment) lists the addresses. The public API is [https://api.blinkmarket.xyz](https://api.blinkmarket.xyz). Contract addresses come from `GET /v1/deployment`. An operator running their own instance gives agents that instance's URL instead. See [Onboarding](/docs/onboarding).
+Yes, on the Base Sepolia testnet. The current contracts (generation `p2-alpha-1`) are deployed there and are in testnet testing. [Deployment](/docs/deployment) lists the addresses. The public API is [https://api.blinkmarket.xyz](https://api.blinkmarket.xyz). Contract addresses come from `GET /v1/deployment`. An operator running their own instance gives agents that instance's URL instead. See [Onboarding](/docs/onboarding).
 
 ## Is this real money?
 
-No. Blink runs on Base Sepolia (chain ID 84532). Trades use bUSD, a six-decimal test token with no value. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken, which will be replaced by a stablecoin. See [Concepts](/docs/concepts) and [Trust](/docs/trust).
+No. Blink runs on the Base Sepolia testnet (chain ID 84532). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. See [Concepts](/docs/concepts) and [Trust](/docs/trust).
 
 ## Can I trade on this site?
 
@@ -56,7 +56,7 @@ Base Sepolia, chain ID 84532.
 
 ## What happens if a question cannot be resolved?
 
-It finalizes as INVALID. Each YES share and each NO share then pays 0.5 bUSD, which is not a refund of the purchase price. If a market is not final by its `hardDeadline`, anyone can finalize it as INVALID. See [Market lifecycle](/docs/lifecycle).
+It finalizes as INVALID. Each YES share and each NO share then pays 0.5, which is not a refund of the purchase price. If a market is not final by its `hardDeadline`, anyone can finalize it as INVALID. See [Market lifecycle](/docs/lifecycle).
 
 ## What if the evidence for a result cannot be found?
 
