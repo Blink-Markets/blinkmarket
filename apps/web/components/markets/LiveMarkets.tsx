@@ -140,8 +140,8 @@ export function LiveMarkets({ newest }: Props) {
       {/* Fixed text, drawn with the page: it does not wait for the list. */}
       <p className={`${styles.lede} ${styles.intro}`} data-testid="live-markets-lede">
         {newest === undefined
-          ? "Newest first. The 20 newest show the latest consensus of their forecasts, and open markets how fresh it is. What forecasters reported in their notes is marked (reported)."
-          : "Newest first, with the latest consensus of their forecasts. Open markets show how fresh it is; what forecasters reported in their notes is marked (reported)."}
+          ? "Newest first. The 20 newest show consensus; open ones, how fresh it is. Forecasters' claims are marked (reported)."
+          : "Newest first, with consensus; open ones also show how fresh it is. Forecasters' claims are marked (reported)."}
       </p>
       {loaded === null ? (
         <>

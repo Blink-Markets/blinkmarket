@@ -190,6 +190,29 @@ for (const width of [375, 1440]) {
   }
 }
 
+// Engines and fonts measure text a little differently, and a line more or less moves the whole list. So the
+// sentence has to keep its number of lines with room to spare: its box is made 8% narrower and wider here, which
+// is what a font 8% wider or narrower would do.
+for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
+  test(`on ${name} the sentence about the list keeps its number of lines in a font 8% wider or narrower`, async ({ page }) => {
+    await page.route("https://api.blinkmarket.xyz/**", () => {});
+    await page.goto(path);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [320, 360, 375, 390, 412, 430, 640, 768, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      const heights = await page.getByTestId("live-markets-lede").evaluate((el) => {
+        el.style.maxWidth = "";
+        const box = el.getBoundingClientRect().width;
+        return [1, 0.92, 1.08].map((scale) => {
+          el.style.maxWidth = `${box * scale}px`;
+          return Math.round(el.getBoundingClientRect().height);
+        });
+      });
+      expect(heights, `${width} px`).toEqual([heights[0], heights[0], heights[0]]);
+    }
+  });
+}
+
 test("the placeholder is hidden from assistive technology and still under reduced motion", async ({ page }) => {
   await stubApi(page, { ...listRoutes(), "/v1/markets": held(() => ({})).handler });
   await page.goto("./markets");

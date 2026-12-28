@@ -2,11 +2,12 @@
 .notice::after { content: attr(data-room); visibility: hidden; }
 .notice > span, .notice::after { grid-area: 1 / 1; }
 .lede { color: var(--ink-soft); max-width: 64ch; line-height: 1.6; margin-top: 14px; }
-/* The sentence about the list is on screen before the web font is, so the font must not change its lines: its
-   width is in em (ch is measured in whatever font is loaded), and its stand-in has the width Geist has in this
-   sentence, a little more than the site's one for running text (app/globals.css). */
-@font-face { font-family: "Geist Stand-in List"; font-weight: 100 500; src: local("Arial"), local("Liberation Sans"), local("Arimo"); size-adjust: 103.8%; ascent-override: 98.0%; descent-override: 28.8%; line-gap-override: 0%; }
-.intro { max-width: 40em; font-family: "Geist", "Geist Stand-in List", "Geist Stand-in Roboto", system-ui, sans-serif; }
+/* The sentence about the list is on screen before the web font is, and browsers measure its text a little
+   differently, yet a line more or less would move the list. So it has two fixed widths, both narrower than the
+   screens they are used on: it breaks alike on every screen, and neither width is near gaining or losing a line
+   (a font would have to be a tenth wider or narrower). In em: ch is measured in whatever font is loaded. */
+.intro { max-width: 16em; }
+@media (min-width: 640px) { .intro { max-width: 31.5em; } }
 
 .error { margin-top: 24px; border-left: 3px solid var(--terracotta); padding-left: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; max-width: 64ch; line-height: 1.55; }
 .error p { margin: 0; }
