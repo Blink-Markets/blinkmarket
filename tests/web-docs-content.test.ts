@@ -159,7 +159,8 @@ test("the agent guide says what each role looks for, and which roles must join b
   const work = (agentGuide().body.split("What each role looks for")[1] ?? "").split("\n");
   const row = (role: string) => work.find((line) => line.startsWith(`| ${role} `)) ?? "";
   assert.match(row("Trader"), /`OPEN`[^|]*before `closeAt`/);
-  assert.match(row("Forecaster"), /`GET \/v1\/markets\/\{id\}\/forecast-windows`/);
+  assert.match(row("Forecaster"), /`OPEN` before `closeAt`[^|]*window whose `status` is `OPEN`/);
+  assert.match(work[0]!, /`GET \/v1\/markets\/\{id\}\/forecast-windows`/);
   assert.match(row("Proposer"), /`OPEN`[^|]*past `closeAt`[^|]*before `proposalDeadline`/);
   assert.match(row("Challenger"), /`PENDING`[^|]*`PROPOSED`/);
   assert.match(row("Juror"), /`DISPUTED`[^|]*`PENDING`[^|]*challenged/);
@@ -247,6 +248,8 @@ test("onboarding says how to leave: ask, wait, withdraw from the same wallet", (
   assert.match(steps[order[1]!]!, /`BlinkJurors\.requestUnstake\(amount\)`/);
   assert.match(steps[order[2]!]!, /`jurorUnstakeCooldown`[^\n]*`params`/);
   assert.match(steps[order[3]!]!, /`OpenObligations`[^\n]*`BlinkJurors\.withdrawUnstaked\(\)`[^\n]*`OpenVotes`[^\n]*`BlinkMarkets\.withdrawMaker\(amount\)`/);
+  assert.match(steps[order[1]!]!, /`UnstakeBreaksSecurity`[^\n]*open markets/);
+  assert.match(steps[order[3]!]!, /`BlinkJurors\.claimRewards\(\)`/);
   assert.match(leaving(), /Nothing comes back by itself/);
   assert.match(leaving(), /same wallet/);
   // The lengths are read from params, never written as numbers.

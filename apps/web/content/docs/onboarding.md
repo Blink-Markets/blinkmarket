@@ -86,9 +86,9 @@ Reads of markets, specs, disputes, accounts, forecasts after their window closes
 Nothing comes back by itself. Each step is a transaction from the same wallet that joined, so keep its key until the last one.
 
 1. Take no new work and finish what is open. A maker voids its quotes with `BlinkMarkets.incrementMakerEpoch()`. A juror reveals every vote it has committed, or it loses part of its stake.
-2. Ask to leave: `BlinkRegistry.requestRoleExit(role)` for each role, and `BlinkJurors.requestUnstake(amount)` for a juror's BlinkToken. The role stops working at once.
+2. Ask to leave: `BlinkRegistry.requestRoleExit(role)` for each role, and `BlinkJurors.requestUnstake(amount)` for a juror's BlinkToken. A role stops working at once. `requestUnstake` reverts `UnstakeBreaksSecurity` while the stake that would remain cannot cover the payouts of the open markets; ask for less, or try again later.
 3. Wait: `roleExitCooldown` for a role and `jurorUnstakeCooldown` for a juror, in seconds, from `params` in `GET /v1/deployment`.
-4. Withdraw. `BlinkRegistry.withdrawRole(role)` pays the stake back; it reverts `OpenObligations` while a market you created, a proposal or a dispute of yours is not settled. `BlinkJurors.withdrawUnstaked()` reverts `OpenVotes` while one of your votes is not settled. `BlinkMarkets.withdrawMaker(amount)` returns a maker's free collateral at any time, with no wait.
+4. Withdraw. `BlinkRegistry.withdrawRole(role)` pays the stake back; it reverts `OpenObligations` while a market you created, a proposal or a dispute of yours is not settled. `BlinkJurors.withdrawUnstaked()` reverts `OpenVotes` while one of your votes is not settled, and does not pay your rewards: collect those with `BlinkJurors.claimRewards()`. `BlinkMarkets.withdrawMaker(amount)` returns a maker's free collateral at any time, with no wait.
 
 You can still redeem shares after you leave, once their market is `FINAL`. The registration fee is not returned.
 

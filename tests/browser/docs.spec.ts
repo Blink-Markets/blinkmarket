@@ -204,6 +204,22 @@ test("a link reached backwards with the keyboard is not hidden by the site heade
   expect(reached).toBe(3);
 });
 
+test("the contents list reached backwards from the footer is not hidden by the site header", async ({ page }) => {
+  // The list is shown on wide screens only.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("./docs/agents");
+  await page.waitForLoadState("networkidle");
+  const links = page.locator(".docs-toc a");
+  const count = await links.count();
+  expect(count).toBeGreaterThan(3);
+  await page.locator("footer a").first().focus();
+  for (let i = count - 1; i >= 0; i -= 1) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(links.nth(i)).toBeFocused();
+    await expect.poll(() => links.nth(i).evaluate((el) => Math.round(el.getBoundingClientRect().top - document.querySelector("header")!.getBoundingClientRect().bottom)), { message: `contents link ${i}` }).toBeGreaterThanOrEqual(0);
+  }
+});
+
 test("focus on a link of the site header leaves the docs page where it is", async ({ page }) => {
   await page.goto("./docs/trust");
   await page.waitForLoadState("networkidle");

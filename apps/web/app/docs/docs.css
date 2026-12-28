@@ -18,7 +18,7 @@
    jumped to or takes the focus stays below it. */
 .docs-root { --header: 83px; }
 /* Not scroll-padding on the page: the header is inside that padding, so focus on one of its links would move the page. */
-.docs-article :is(h2, h3, a, button, [tabindex]), .docs-audience :is(a, button) { scroll-margin-top: calc(var(--header) + 14px); }
+.docs-article :is(h2, h3, a, button, [tabindex]), .docs-audience :is(a, button), .docs-toc a { scroll-margin-top: calc(var(--header) + 14px); }
 .docs-shell { display: grid; grid-template-columns: 248px minmax(0, 1fr) 208px; gap: 48px; padding-inline: var(--gutter); max-width: 1440px; margin-inline: auto; }
 .docs-sidebar { position: sticky; top: var(--header); align-self: start; max-height: calc(100vh - var(--header)); overflow-y: auto; padding-block: 32px; }
 .docs-nav summary { display: none; }
