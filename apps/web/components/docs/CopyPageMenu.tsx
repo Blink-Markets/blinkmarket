@@ -44,7 +44,6 @@ export function CopyPageMenu({ markdown, mdHref, agentTask }: { markdown: string
   function prompt() {
     const o = location.origin + BASE_PATH;
     const rules = "Blink runs on the Base Sepolia testnet; do not create wallets, sign or broadcast transactions unless I explicitly ask.";
-    if (mdHref === "/docs/agents.md") return `Read ${o}${mdHref} and follow its rules to ${agentTask}. ${rules}`;
     return `Read ${o}/docs/agents.md first and follow its rules. Then use ${o}${mdHref} to ${agentTask}. ${rules}`;
   }
 

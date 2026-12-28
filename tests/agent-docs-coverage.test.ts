@@ -215,6 +215,9 @@ test("llms.txt links every docs page and only existing pages", () => {
   assert.deepEqual(sections.get("Start here"), href(["agents", "onboarding", "trust"]));
   assert.deepEqual(sections.get("Roles"), href(ROLE_PAGES));
   assert.deepEqual(sections.get("Reference"), href(["contracts", "api", "errors", "client"]));
+  // The page for the person who runs an agent is listed last, and says whom it is for.
+  assert.ok(sections.get("Optional")?.includes("/docs/run-an-agent.md"), "Run an agent is not under Optional");
+  assert.match(text, /^- \[Run an agent\]\([^)]*\): For operators\b/m);
   const known = new Set(pages.map((p) => p.mdHref));
   const linked = [...sections.values()].flat();
   for (const link of linked) assert.ok(known.has(link), `llms.txt links a page that does not exist: ${link}`);
