@@ -116,23 +116,65 @@ test("a node or transport failure is unavailable, however it is worded, and neve
   for (const sent of [signature, wrapped]) await assert.rejects(ask(nobody, sent), SignatureCheckUnavailable);
 });
 
-test("a node that refuses a signature check is asked once, not again", async () => {
-  let requests = 0;
-  const node = createHttpServer((request, response) => {
-    requests++;
-    request.resume();
-    response.writeHead(429).end();
+/** A JSON-RPC node for an EOA's check. The calls `fails` names get a 429 that asks for a long wait, or no answer. */
+async function limitedNode(fails: (method: string, seen: number) => boolean, how: "refuse" | "hang" = "refuse") {
+  const seen = new Map<string, number>();
+  const answers: Record<string, string> = { eth_blockNumber: "0x1", eth_getCode: "0x", eth_call: "0x01" };
+  const server = createHttpServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk));
+    request.on("end", () => {
+      const { id, method } = JSON.parse(body) as { id: number; method: string };
+      const count = (seen.get(method) ?? 0) + 1;
+      seen.set(method, count);
+      if (fails(method, count)) return void (how === "refuse" && response.writeHead(429, { "retry-after": "40" }).end());
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ jsonrpc: "2.0", id, result: answers[method] }));
+    });
   });
-  await new Promise<void>((resolve) => node.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    seen,
+    verifier: rpcSignatureVerifier(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
+    async close() {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+test("a signature check outlives one refusal of each call, and asks a node that keeps refusing twice", { timeout: 10_000 }, async () => {
+  const message = "blink";
+  const check = {
+    address: testAccounts.maker.address,
+    message,
+    signature: await testAccounts.maker.signMessage({ message }),
+  };
+  const flaky = await limitedNode((_method, count) => count === 1);
   try {
-    const verifier = rpcSignatureVerifier(`http://127.0.0.1:${(node.address() as AddressInfo).port}`);
-    await assert.rejects(
-      verifier.verifyMessage({ address: testAccounts.maker.address, message: "blink", signature }),
-      SignatureCheckUnavailable,
-    );
-    assert.equal(requests, 1);
+    assert.equal((await flaky.verifier.verifyMessage(check)).valid, true);
+    assert.deepEqual(Object.fromEntries(flaky.seen), { eth_blockNumber: 2, eth_getCode: 2, eth_call: 2 });
   } finally {
-    node.closeAllConnections();
-    await new Promise((resolve) => node.close(resolve));
+    await flaky.close();
+  }
+  const down = await limitedNode(() => true);
+  try {
+    await assert.rejects(down.verifier.verifyMessage(check), SignatureCheckUnavailable);
+    assert.deepEqual(Object.fromEntries(down.seen), { eth_blockNumber: 2 });
+  } finally {
+    await down.close();
+  }
+});
+
+test("a signature check outlives one call that gets no answer, within seconds", { timeout: 9_000 }, async () => {
+  const message = "blink";
+  const signature = await testAccounts.maker.signMessage({ message });
+  const node = await limitedNode((method, count) => method === "eth_blockNumber" && count === 1, "hang");
+  try {
+    assert.equal((await node.verifier.verifyMessage({ address: testAccounts.maker.address, message, signature })).valid, true);
+    assert.deepEqual(Object.fromEntries(node.seen), { eth_blockNumber: 2, eth_getCode: 1, eth_call: 1 });
+  } finally {
+    await node.close();
   }
 });

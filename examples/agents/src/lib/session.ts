@@ -14,9 +14,11 @@ export const ROLE_ID: Record<RoleName, number | null> = {
   keeper: null,
 };
 
-const KEY_ATTEMPTS = 7;
+/** Refusals of a wallet proof that pass: the index has not caught up, or the node did not check the signature. */
+const KEY_RETRYABLE = ["NOT_REGISTERED", "INDEX_STALE", "SIGNATURE_CHECK_UNAVAILABLE"];
+// Each refused round leaves a pending challenge for five minutes, and the platform allows a wallet five.
+const KEY_ATTEMPTS = 5;
 const KEY_PAUSE_MS = 1000;
-const KEY_PAUSE_MAX_MS = 30_000;
 const RECEIPT_TIMEOUT_MS = 180_000;
 // An estimate in one second may mine in the next, appending a token supply checkpoint during a faucet claim.
 const GAS_HEADROOM_PERCENT = 25n;
@@ -225,9 +227,9 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
  * the chain and does only what is missing (see `joinOnChain`). Then it gets an API key by proving
  * the wallet. A key from an earlier run is revoked once the new one works.
  */
-export async function onboard(ctx: AgentContext): Promise<void> {
+export async function onboard(ctx: AgentContext, options: { sleep?: (ms: number) => Promise<void> } = {}): Promise<void> {
   await joinOnChain(ctx);
-  await issueApiKey(ctx);
+  await issueApiKey(ctx, options.sleep ?? sleep);
 }
 
 /** A juror stakes the whole platform-token balance; once it has, the balance is zero and this does nothing. */
@@ -273,22 +275,22 @@ async function walletProof(
 }
 
 /**
- * The API issues a key only once its index has seen the registration, so a refusal for that reason
- * is retried with a fresh challenge and a growing pause. Then the previous key, whose id is in the
- * saved state, is revoked: an account may hold only a few keys, and a restart must not use them up.
+ * The API issues a key only once its index has seen the registration and its node has checked the
+ * signature, so a refusal for either reason is retried with a fresh challenge and a growing pause.
+ * Then the previous key, whose id is in the saved state, is revoked: an account may hold only a few keys,
+ * and a restart must not use them up.
  */
-async function issueApiKey(ctx: AgentContext) {
-  const anonymous = createBlinkClient(ctx.apiUrl);
+async function issueApiKey(ctx: AgentContext, wait: (ms: number) => Promise<void>) {
+  const anonymous = createBlinkClient(ctx.apiUrl, undefined, { sleep: wait });
   let issued: Awaited<ReturnType<typeof walletProof>>;
   for (let attempt = 0, pause = KEY_PAUSE_MS; ; attempt++, pause *= 2) {
     try {
       issued = await walletProof(ctx, anonymous, { action: "issue" });
       break;
     } catch (error) {
-      const retryable =
-        error instanceof BlinkApiError && ["NOT_REGISTERED", "INDEX_STALE"].includes(error.body.code);
+      const retryable = error instanceof BlinkApiError && KEY_RETRYABLE.includes(error.body.code);
       if (!retryable || attempt + 1 >= KEY_ATTEMPTS) throw error;
-      await sleep(Math.min(pause, KEY_PAUSE_MAX_MS));
+      await wait(pause);
     }
   }
   if (!("apiKey" in issued)) throw new Error("NO_API_KEY_ISSUED");
