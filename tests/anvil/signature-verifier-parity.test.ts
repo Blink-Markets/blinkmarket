@@ -434,7 +434,10 @@ test("intended differences: what is not a check at all", async () => {
     await outcome(real.verifyTypedData(unhashable)),
     "SignatureCheckUnavailable",
   );
-  assert.equal(await outcome(fake.verifyTypedData(unhashable)), "BaseError");
+  assert.equal(
+    await outcome(fake.verifyTypedData(unhashable)),
+    "InvalidPrimaryTypeError",
+  );
 
   const nothing = {
     address: owner.address,
