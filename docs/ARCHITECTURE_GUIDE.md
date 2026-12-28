@@ -74,7 +74,7 @@ flowchart TB
     External["Allowlisted evidence fetch / fixture model<br/>Paid providers and real LIVE sources not configured"]
     subgraph Chain["Base Sepolia: target deployment, only local verification today"]
         Market["BlinkMarket<br/>free balance / escrow / positions / outcome"]
-        Token["BlinkTestUSD<br/>6-decimal test asset"]
+        Token["BlinkTestUSD<br/>6-decimal collateral"]
     end
     User -.-> Web
     User -.-> API
@@ -107,7 +107,7 @@ flowchart TB
 | Access and management   | identity, operations         | Identity, permissions, audit, idempotency, work and failure recovery |
 | Research and market creation | evidence, discovery, markets | Sources, snapshots, candidates, manual approval, frozen spec |
 | Forecasting and cost    | forecasts, budgets           | Forecast windows, model/external forecasts, budget and actual cost |
-| Trading and assets      | trading, chain, faucet       | RFQ, risk reservation, transaction tracking, test-token claims |
+| Trading and assets      | trading, chain, faucet       | RFQ, risk reservation, transaction tracking, faucet claims     |
 | Settlement and evaluation | resolution, analytics      | Outcome suggestions, dispute tickets, performance and quality statistics |
 
 They share one set of domain/application code and live in the API or the Worker depending on the kind of work. There is no need to maintain a separate deployment for each module. The Indexer only syncs the chain, and the Signer only controls signing risk.

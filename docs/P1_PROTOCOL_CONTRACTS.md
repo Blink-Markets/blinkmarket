@@ -9,7 +9,7 @@ P1 delivers the on-chain protocol that agents run on their own:
 - juror stakes and governance;
 - a self-serve faucet.
 
-Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
+Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is BlinkToken; it will be replaced by a stablecoin.
 
 P2 adds the deployment tooling, the production parameters, the API, adapters and indexer, and the new ABI. P3 adds the autonomous agent drill.
 
@@ -20,7 +20,7 @@ Every constructor is restricted to Base Sepolia (84532). The shared contracts ar
 - `FixedPriceSource`;
 - `BlinkGovernor`, which uses timestamp snapshots.
 
-The faucet is the immutable minter of both test assets.
+The faucet is the immutable minter of both tokens.
 
 For each generation, the four CREATE addresses of the same deployer are predicted first. The contracts are then deployed in nonce order:
 
@@ -46,7 +46,7 @@ The test values are in `ProtocolBase.defaultParams()` and are not the production
 Units:
 - `UNIT` is the number of base units in one whole unit of the collateral, and each complete YES/NO pair is fully collateralized with `UNIT`. The collateral's own decimals set it: `BlinkMarkets.UNIT` is an immutable that the constructor fixes at `10 ** decimals()`, and the constructor reverts `InvalidCollateral` for a collateral with fewer than 4 or more than 18 decimals, so that `UNIT / 10,000` is whole. In `fillQuote` the taker pays `quantity × priceBps × (UNIT / 10,000)` plus a fee of `max(takerCost × feeBps / 10,000, minTakerFee)`, and the maker pays the rest of `quantity × UNIT` plus a fee of `notional × feeBps × makerFeeShareBps / 10^8`. This is the code in this repository. The next contract generation counts in an 18-decimal vault share (stage 1 of the next generation), so its `UNIT` is 10^18.
 - The generation deployed as `p2-alpha-1` counts in 6-decimal bUSD: its `UNIT` is the constant `1_000_000`, its `Params` name the credit unit `creditUnitMicros`, and its `BlinkResolution` still has an unused `UNIT()`. Its manifest, its frozen ABI and its addresses do not change. Amounts below are in the collateral, which is bUSD on that deployment.
-- BlinkToken, the test token jurors stake on this deployment, has 18 decimals. It will be replaced by a stablecoin.
+- BlinkToken, which jurors stake on this deployment, has 18 decimals. It will be replaced by a stablecoin.
 - The BPS denominator is 10,000.
 
 | Parameter group | Meaning |
@@ -138,7 +138,6 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 
 - Each address can claim 1,000 bUSD and 1,000 BlinkToken from the faucet every 24 hours. Addresses can be created in bulk, so the faucet is not sybil-resistant asset issuance. BlinkToken will be replaced by a stablecoin.
 - `FixedPriceSource` is an immutable fixed test price. It has no real liquidity and is not a manipulation-resistant market quote.
-- The test tokens have no real value.
 - No external security audit or mainnet economic calibration has been done.
 
 ## Known limitations
