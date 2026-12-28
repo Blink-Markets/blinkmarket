@@ -126,3 +126,30 @@ test("the text is set in Geist, with this site's own stand-in next in line", asy
   expect(families.sans.replace(/"/g, "")).toMatch(/^Geist, Geist Stand-in, /);
   expect(families.loaded).toEqual(expect.arrayContaining(["Geist", "Geist Mono"]));
 });
+
+for (const width of [320, 390, 600, 768, 1024, 1440]) {
+  const beside = width <= 640;
+  test(`at ${width} px each team photo is ${beside ? "left of the details, which take the rest of the row" : "above the details, as wide as they are"}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("./team");
+    const members = page.locator("article");
+    await expect(members).toHaveCount(4);
+    for (const member of await members.all()) {
+      const [row, photo, details] = await Promise.all(
+        [member, member.locator("img"), member.locator("div:has(> h2)")].map(async (part) => (await part.boundingBox())!),
+      );
+      expect(photo!.x).toBeCloseTo(row!.x, 0);
+      expect(details!.x + details!.width).toBeCloseTo(row!.x + row!.width, 0);
+      expect(photo!.height).toBeCloseTo(photo!.width, 0);
+      if (beside) {
+        const gap = details!.x - (photo!.x + photo!.width);
+        expect(gap).toBeGreaterThanOrEqual(12);
+        expect(gap).toBeLessThanOrEqual(24);
+        expect(details!.y).toBeCloseTo(photo!.y, 0);
+      } else {
+        expect(photo!.width).toBeCloseTo(details!.width, 0);
+        expect(details!.y).toBeGreaterThanOrEqual(photo!.y + photo!.height - 1);
+      }
+    }
+  });
+}

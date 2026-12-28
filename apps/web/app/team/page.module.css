@@ -21,7 +21,8 @@
   letter-spacing: 0.06em;
   color: var(--cobalt);
 }
-.picture { display: contents; }
+/* One box for the photo: with display: contents its <source> would be a grid item too, and take the photo's cell. */
+.picture { display: block; min-width: 0; }
 .photo {
   display: block;
   align-self: start;
