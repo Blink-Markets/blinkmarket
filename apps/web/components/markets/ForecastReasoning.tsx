@@ -245,12 +245,19 @@ function AnsweredWindows({ id, deadlines, answers, list, retry }: { id: string; 
     const same = known !== undefined && known.newest === newest && known.answers === answers;
     return (same ? known.height : null) ?? 60 + 100 * Math.min(answers, ANSWERS_PER_PAGE);
   });
+  // A refresh can bring a newer window while the section is on screen. Its answers are not read yet, so the
+  // section keeps the height it has (the old answers are still drawn here) until they are.
+  const [drawn, setDrawn] = useState(newest);
+  if (drawn !== newest) {
+    setDrawn(newest);
+    setHeight(box.current?.getBoundingClientRect().height);
+  }
   const [settled, setSettled] = useState<ReadonlySet<number>>(new Set());
   const onSettled = useCallback((scheduledAt: number) => setSettled((known) => new Set(known).add(scheduledAt)), []);
   const allSettled = list !== null && ("failure" in list || deadlines.slice(0, shown).every((scheduledAt) => settled.has(scheduledAt)));
   useLayoutEffect(() => {
     if (allSettled) setHeight(undefined);
-  }, [allSettled]);
+  }, [allSettled, newest]);
 
   useLayoutEffect(() => {
     const element = box.current!;

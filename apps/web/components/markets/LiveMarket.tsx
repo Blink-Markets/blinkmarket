@@ -37,9 +37,10 @@ const recent = new RecentReads<Shown>(10);
 const readList = (id: string): Promise<NonNullable<WindowList>> =>
   listForecastWindows(id).then((windows) => ({ windows }), (reason: unknown) => ({ failure: failureOf(reason) }));
 
-/** Keeps what was read. A read in which something failed counts as old, so the next visit reads again. */
+/** Keeps what was read. A read in which something failed is incomplete, so the next visit reads again. */
 function keep(id: string, shown: Shown) {
-  recent.keep(id, shown, shown.freshnessFailure === null && shown.list !== null && "windows" in shown.list ? shown.readAt : 0);
+  const complete = shown.freshnessFailure === null && shown.list !== null && "windows" in shown.list;
+  recent.keep(id, shown, shown.readAt, !complete);
 }
 
 /** Reads a market with its freshness and its window list, all at once. `emit` gets the page before the list, when the list is slower. */
@@ -106,6 +107,9 @@ export function LiveMarket() {
   // A result belongs to the id and the attempt it was requested for; one for another pair is stale.
   const [result, setResult] = useState<{ key: string; loaded: Loaded } | null>(null);
   const key = `${id}#${attempt}`;
+  // A result is dropped once its id is left: on the way back the memory is drawn, which may hold a read that
+  // ended in the meantime.
+  if (result !== null && result.key !== key) setResult(null);
 
   useEffect(() => {
     if (!valid) return;

@@ -386,6 +386,21 @@ test("a kept read is old after 30 seconds, is not replaced by an earlier one, an
   assert.deepEqual(["a", "b", "c"].map((key) => reads.peek(key)), ["second", undefined, "c"]);
 });
 
+test("an incomplete read is always old, and is kept in the order the reads began", async () => {
+  const { RecentReads } = await load("apps/web/components/markets/recent-reads.ts");
+  const reads = new RecentReads(2);
+  reads.keep("a", "the later read", 2_000, true);
+  assert.equal(reads.isOld("a", 2_000), true);
+  reads.keep("a", "the earlier read", 1_000, true);
+  assert.equal(reads.peek("a"), "the later read");
+  // A read that began before it does not replace it, complete or not.
+  reads.keep("a", "an earlier complete read", 1_500);
+  assert.equal(reads.peek("a"), "the later read");
+  reads.keep("a", "a complete read", 3_000);
+  assert.equal(reads.peek("a"), "a complete read");
+  assert.equal(reads.isOld("a", 3_000), false);
+});
+
 test("a failure that is not the reader's own is told as an API that cannot be reached", async () => {
   const { failureOf } = await load("apps/web/components/markets/read-failure.ts");
   const { ReaderError } = await load("apps/web/lib/api/reader.ts");

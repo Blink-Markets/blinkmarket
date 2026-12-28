@@ -24,8 +24,11 @@ const MAX_ROWS = 100;
 /** How far below the screen the list starts to load. */
 const NEAR = "400px";
 
-/** `readAt` is when the list was read, in unix seconds: the API's clock, or the visitor's when the API gave none. */
-type Done = { readAt: number; rows: LiveRowView[]; hasMore: boolean; freshnessFailure: Failure | null };
+/**
+ * `readAt` is when the list was read, in unix seconds: the API's clock, or the visitor's when the API gave none.
+ * `incomplete` says that the forecasts of a row, or of all, could not be read.
+ */
+type Done = { readAt: number; rows: LiveRowView[]; hasMore: boolean; freshnessFailure: Failure | null; incomplete: boolean };
 type Loaded = ({ phase: "error" } & Failure) | ({ phase: "ready" } & Done);
 type Filter = "all" | LiveGroup;
 
@@ -55,14 +58,16 @@ async function load(newest: number | undefined): Promise<Loaded> {
   const rows = rowsAt(clock);
   const hasMore = page.next !== null;
   const ids = view.idsToRead(rows);
-  if (ids.length === 0) return { phase: "ready", readAt: clock, rows, hasMore, freshnessFailure: null };
+  if (ids.length === 0) return { phase: "ready", readAt: clock, rows, hasMore, freshnessFailure: null, incomplete: false };
   try {
     // One request for the newest 20 rows shown; no other freshness request is made.
     const batch = await reader.getFreshnessBatch(ids, { windows: 4 });
     const readAt = view.batchReadAt(batch.items) ?? clock;
-    return { phase: "ready", readAt, rows: view.withFreshness(rowsAt(readAt), batch.items), hasMore, freshnessFailure: null };
+    // A market the API could not compute keeps its row, with nothing in the columns of its forecasts.
+    const incomplete = batch.items.some((item) => "error" in item);
+    return { phase: "ready", readAt, rows: view.withFreshness(rowsAt(readAt), batch.items), hasMore, freshnessFailure: null, incomplete };
   } catch (reason) {
-    return { phase: "ready", readAt: clock, rows, hasMore, freshnessFailure: failureOf(reason) };
+    return { phase: "ready", readAt: clock, rows, hasMore, freshnessFailure: failureOf(reason), incomplete: true };
   }
 }
 
@@ -110,10 +115,11 @@ export function LiveMarkets({ newest }: Props) {
     const readAt = Date.now();
     void load(newest).then((loaded) => {
       const failed = loaded.phase === "error" || loaded.freshnessFailure !== null;
-      // A list without its freshness counts as old, so the next visit reads again.
-      if (loaded.phase === "ready") recent.keep(name, loaded, failed ? 0 : readAt);
-      // A list on screen is better than the news that it could not be read again.
-      if (active && !(failed && kept !== undefined)) setResult({ attempt, loaded });
+      // A list the visitor has is better than the news that it could not be read again: it stays.
+      if (failed && kept !== undefined) return;
+      // An incomplete list is read again on the next visit.
+      if (loaded.phase === "ready") recent.keep(name, loaded, readAt, loaded.incomplete);
+      if (active) setResult({ attempt, loaded });
     });
     return () => {
       active = false;

@@ -55,7 +55,8 @@ export type LiveRowRead = {
 
 /**
  * What a visitor can expect of a market: "early" before it opens, "open" while it is open, "resolving" once a
- * result is proposed or disputed, "finished" when it is final or was cancelled.
+ * result is proposed or disputed, or once the close of an open market has passed, "finished" when it is final
+ * or was cancelled.
  */
 export type LiveGroup = "early" | "open" | "resolving" | "finished";
 
