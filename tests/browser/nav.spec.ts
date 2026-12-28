@@ -9,6 +9,28 @@ test("docs sidebar details is collapsible on mobile", async ({ page }, info) => 
   await expect(details).toHaveJSProperty("open", true);
 });
 
+test("the docs menu that was opened before the scripts have run stays open, and closes when a page is chosen", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/*.js", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto("./docs/concepts", { waitUntil: "domcontentloaded" });
+  const menu = page.locator("details.docs-nav");
+  await menu.locator("summary").click();
+  await expect(menu).toHaveJSProperty("open", true);
+  // The page fetches the likely next ones once its scripts have run.
+  const drawn = page.waitForRequest((request) => request.headers()["next-router-prefetch"] !== undefined);
+  release();
+  await drawn;
+  await expect(menu).toHaveJSProperty("open", true);
+  await menu.getByRole("link", { name: "Roles", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Roles");
+  await expect(menu).toHaveJSProperty("open", false);
+});
+
 test("nav links visible at desktop and mobile widths", async ({ page }, info) => {
   await page.goto("./");
   const nav = page.getByRole("navigation", { name: "Primary" });
