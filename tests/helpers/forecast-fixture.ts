@@ -1,5 +1,7 @@
+import type { NodeLimits } from "../../packages/application/src/node-limits.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { LocalAccount } from "viem";
+import { signatureCheckLimits } from "../../apps/api/src/rate-limit.ts";
 import { buildApi } from "../../apps/api/src/server.ts";
 import { identityCrypto } from "../../packages/adapters/src/identity-crypto.ts";
 import { postgresIdentityStore } from "../../packages/adapters/src/identity-store.ts";
@@ -119,6 +121,8 @@ export async function forecastFixture(
     wrapStore?: (store: ForecastStore) => ForecastStore;
     /** The market ids the index knows. Default: market 1. */
     markets?: number[];
+    /** Default: the limits the API serves. */
+    signatureLimits?: NodeLimits;
     /** Start from a copy of an already migrated database (see `createTestDatabase`). */
     fromSnapshot?: boolean;
   } = {},
@@ -187,6 +191,7 @@ export async function forecastFixture(
         ),
         reader,
         verifier: slowVerifier,
+        signatureLimits: options.signatureLimits ?? signatureCheckLimits(),
         deployment: { markets: MARKETS, anchor: ANCHOR },
         content: options.content ?? { getUpTo: async () => null },
         ...(options.freshness ? { freshness: options.freshness } : {}),

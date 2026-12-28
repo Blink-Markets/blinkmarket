@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getAddress, hashTypedData, serializeErc6492Signature, type Hex } from "viem";
+import { createTokenBucket, signatureCheckLimits } from "../apps/api/src/rate-limit.js";
 import { buildApi } from "../apps/api/src/server.js";
 import { identityCrypto } from "../packages/adapters/src/identity-crypto.js";
 import { postgresIdentityStore } from "../packages/adapters/src/identity-store.js";
@@ -16,6 +17,7 @@ import {
   type RoleName,
 } from "../packages/schemas/src/index.js";
 import { bindWallet, createTestDatabase, inviteAgent } from "./helpers/database.js";
+import { identityFixture } from "./helpers/identity-fixture.js";
 import { fakeProtocolReader } from "./helpers/protocol-reader.js";
 import { testAccounts } from "./helpers/protocol-fixture.js";
 import { hash, seedProtocolDeployment } from "./helpers/protocol-index.js";
@@ -71,6 +73,7 @@ const market = (patch: Partial<ProtocolMarket> = {}): ProtocolMarket => ({
 async function fixture(
   unit: bigint = UNIT_6,
   feeRules: { feeBps?: number; makerFeeShareBps?: number } = {},
+  signatureLimits = signatureCheckLimits(),
 ) {
   const t = await createTestDatabase();
   const { taker, taker2, maker, proposer, trader } = testAccounts;
@@ -112,9 +115,11 @@ async function fixture(
   let clock = NOW;
   // The signature check is the slow step: this runs while it is pending, as time and the index move on.
   const hooks: { whileVerifying?: () => void; storeSkew: number } = { storeSkew: 0 };
+  const checks = { asked: 0 };
   const slowVerifier = {
     ...verifier,
     verifyTypedData: async (args: Parameters<typeof verifier.verifyTypedData>[0]) => {
+      checks.asked++;
       const result = await verifier.verifyTypedData(args);
       hooks.whileVerifying?.();
       return result;
@@ -131,6 +136,7 @@ async function fixture(
         ),
         reader,
         verifier: slowVerifier,
+        signatureLimits,
         deployment: { markets: MARKETS, maxFillShares: 100, unit, ...feeRules },
         now: () => clock,
       }),
@@ -240,6 +246,7 @@ async function fixture(
     post,
     stored,
     hooks,
+    checks,
     setClock: (seconds: number) => {
       clock = seconds;
     },
@@ -532,6 +539,69 @@ test("signature check outage fails closed", async () => {
     assert.equal((await f.post(rfqId, f.agents.maker, q, maker)).statusCode, 201);
   } finally {
     await f.close();
+  }
+});
+
+test("a key over its signature-check limit is 429 with Retry-After and the node is not asked", async () => {
+  let clock = 0;
+  const now = () => clock;
+  const f = await fixture(UNIT_6, {}, {
+    perKey: createTokenBucket({ capacity: 2, refillPerSecond: 0.5, now }),
+    perIp: createTokenBucket({ capacity: 4, refillPerSecond: 0.25, now }),
+  });
+  try {
+    const { rfqId } = await f.openRfq();
+    const q = f.quoteFields(maker.address);
+    // Signed by someone else: refused after the check, and nothing remembers it.
+    const forge = (agent: { apiKey: string } = f.agents.maker) => f.post(rfqId, agent, q, trader);
+    for (let i = 0; i < 2; i++) assert.equal((await forge()).json().code, "INVALID_QUOTE_SIGNATURE");
+    assert.equal(f.checks.asked, 2);
+    for (const signer of [trader, maker]) {
+      const limited = await f.post(rfqId, f.agents.maker, q, signer);
+      assert.deepEqual(
+        [limited.statusCode, limited.json().code, limited.json().retryable],
+        [429, "RATE_LIMITED", true],
+      );
+      assert.equal(limited.headers["retry-after"], "2");
+    }
+    // A quote that is refused before the check costs nothing and keeps its own answer.
+    const early = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address, { priceBps: "0" }), maker);
+    assert.equal(early.json().code, "INVALID_QUOTE_TERMS");
+    assert.equal(f.checks.asked, 2);
+    await nothingStored(f);
+    // The limit is the key's: a second key of the same agent has its own.
+    await f.t.setRole(null);
+    const second = await identityFixture(f.t.pool).issue(f.agents.maker.agentId, { scopes: ["rfq:write"], reason: "test" });
+    await f.t.setRole("blink_api");
+    assert.equal((await forge(second)).statusCode, 400);
+    // Another maker still posts; that was the IP's fourth check, so the next key is refused.
+    const other = f.quoteFields(proposer.address);
+    assert.equal((await f.post(rfqId, f.agents.maker2, other, proposer)).statusCode, 201);
+    const byIp = await f.post(rfqId, f.agents.wallet, f.quoteFields(WALLET_MAKER), trader);
+    assert.deepEqual([byIp.statusCode, byIp.headers["retry-after"]], [429, "4"]);
+    assert.equal(f.checks.asked, 4);
+    clock += 4000;
+    assert.equal((await f.post(rfqId, f.agents.maker, q, maker)).statusCode, 201);
+  } finally {
+    await f.close();
+  }
+});
+
+test("the served limits are 60 signature checks a minute per key and 240 per IP, each with that burst", () => {
+  let clock = 0;
+  const limits = signatureCheckLimits(() => clock);
+  for (const [limiter, perMinute] of [
+    [limits.perKey, 60],
+    [limits.perIp, 240],
+  ] as const) {
+    const accepted = () => {
+      let n = 0;
+      while (limiter.take("one").allowed) n++;
+      return n;
+    };
+    assert.equal(accepted(), perMinute);
+    clock += 60_000;
+    assert.equal(accepted(), perMinute);
   }
 });
 

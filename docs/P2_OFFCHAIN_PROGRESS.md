@@ -814,7 +814,15 @@ Since #147, `POST /v1/transactions` asks the node about every hash it does not t
 - **Limit.** A lookup costs one token of the API key and then one of the client IP: 30 a minute per key and 120 per IP, each a token bucket with a burst of that size (`transactionLookupLimits` in `apps/api/src/rate-limit.ts`). Over it the answer is `429 RATE_LIMITED`, retryable, with `Retry-After`, and the node is not asked. A key over its own limit does not spend the IP's allowance. A tracked hash is replayed without a lookup and without a token.
 - **Why a bucket.** A trailing window can ask for a wait of up to a minute, and `@blink/client` waits at most 10 seconds between its three tries. The bucket's wait is a second or two.
 - **One call per lookup.** `rpcTxLookup` sets `retryCount: 0`. With viem's default of three retries, a node that limited us got four calls for each lookup.
-- **Limits.** The numbers are estimates; no traffic data supports them. The buckets are in process (one API instance). The signature checks of quotes and forecasts have no such limit yet.
+- **Limits.** The numbers are estimates; no traffic data supports them. The buckets are in process (one API instance). The signature checks of quotes and forecasts got theirs in the next section.
+
+## Signature checks of quotes and forecasts are limited (2026-12-28)
+
+A quote or a forecast with valid terms and a wrong signature is refused after the check and stores nothing, so a MAKER or FORECASTER key could repeat it without a limit. Each check is two or three calls to the node, from the quota that every other check shares.
+
+- **Limit.** One check costs one token of the API key and then one of the client IP: 60 a minute per key and 240 per IP, for quotes and forecasts together (`signatureCheckLimits` in `apps/api/src/rate-limit.ts`; `requireAllowance` in `packages/application/src/node-limits.ts`, which transaction lookups use too). Over it: `429 RATE_LIMITED`, retryable, with `Retry-After`. The token is spent right before the check, so a request refused earlier keeps its own answer and costs nothing.
+- **One call, no repeats.** `rpcSignatureVerifier` sets `retryCount: 0`, as the lookup does. Wallet proofs use the same verifier: a node failure is a `503` at once, and the client's repeat spends one of the five attempts of its challenge, as before.
+- **Limits.** The numbers are estimates; no traffic data supports them. The buckets are in process (one API instance). Wallet proofs keep their own hourly limits.
 
 [spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts

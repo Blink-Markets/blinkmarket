@@ -10,6 +10,7 @@ import {
   forecastTypes,
   type ForecastMessage,
 } from "../packages/schemas/src/index.ts";
+import { createTokenBucket } from "../apps/api/src/rate-limit.ts";
 import { testAccounts } from "./helpers/protocol-fixture.ts";
 import {
   ANCHOR,
@@ -530,4 +531,43 @@ test("the platform holds no signing key: services import no key-to-account helpe
   assert.ok(sources.length > 50);
   for (const file of sources)
     assert.doesNotMatch(readFileSync(file, "utf8"), /privateKeyToAccount|mnemonicToAccount/, file);
+});
+
+test("a key over its signature-check limit is 429 and the node is not asked; a stored answer still replays", async () => {
+  let clock = 0;
+  const now = () => clock;
+  const f = await forecastFixture({
+    signatureLimits: {
+      perKey: createTokenBucket({ capacity: 2, refillPerSecond: 0.5, now }),
+      perIp: createTokenBucket({ capacity: 3, refillPerSecond: 0.25, now }),
+    },
+  });
+  try {
+    const window = await f.addWindow(600);
+    let asked = 0;
+    f.hooks.whileVerifying = () => void asked++;
+    const answer = f.message(a, window);
+    const signed = f.body(answer, await f.sign(a, answer));
+    const forged = f.body(answer, await f.sign(stranger, answer));
+    assert.equal((await f.post(1, f.agents.a, forged)).json().code, "INVALID_FORECAST_SIGNATURE");
+    assert.equal((await f.post(1, f.agents.a, signed)).statusCode, 201);
+    // Over the limit: a forged retry is refused without a check, the stored signature needs none.
+    const limited = await f.post(1, f.agents.a, forged);
+    assert.deepEqual(
+      [limited.statusCode, limited.json().code, limited.json().retryable],
+      [429, "RATE_LIMITED", true],
+    );
+    assert.equal(limited.headers["retry-after"], "2");
+    assert.equal((await f.post(1, f.agents.a, signed)).statusCode, 201);
+    assert.equal(asked, 2);
+    // Another key has its own allowance, until the IP's is used up.
+    assert.equal((await f.submit(f.agents.b, b, window)).statusCode, 201);
+    const byIp = await f.submit(f.agents.c, c, window);
+    assert.deepEqual([byIp.statusCode, byIp.headers["retry-after"]], [429, "4"]);
+    assert.equal(asked, 3);
+    clock += 4000;
+    assert.equal((await f.submit(f.agents.c, c, window)).statusCode, 201);
+  } finally {
+    await f.close();
+  }
 });

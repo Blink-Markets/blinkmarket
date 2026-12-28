@@ -10,6 +10,7 @@ import type {
   TxReceiptReader,
 } from "@blink/ports";
 import { IdentityError, invalidRequest, readFreshIndex } from "./identity.js";
+import { requireAllowance, type NodeLimits } from "./node-limits.js";
 import type { RouteService } from "./route-service.js";
 const same = (a: string | null | undefined, b: string | null | undefined) =>
   typeof a === "string" &&
@@ -97,13 +98,6 @@ export function createTxTracker(deps: {
   };
 }
 
-/** Counts one use of `key`; a refusal says when the next one can be accepted. */
-export interface RequestLimiter {
-  take(
-    key: string,
-  ): { allowed: true } | { allowed: false; retryAfterSeconds: number };
-}
-
 export const txTrackingPaths = ["/v1/transactions"] as const;
 const hintBody = apiContracts.find(
   (c) => c.method === "POST" && c.path === "/v1/transactions",
@@ -127,22 +121,11 @@ export function createTxTrackingService(deps: {
   /** A hint is written for an identity, so it is refused (503 INDEX_STALE) while the index lags. */
   reader: Pick<ProtocolReader, "health">;
   /** How often the node may be asked: per API key and per client IP. */
-  lookupLimits: { perKey: RequestLimiter; perIp: RequestLimiter };
+  lookupLimits: NodeLimits;
   /** The registered protocol generation hints belong to. */
   deploymentId: string;
   newId?: () => string;
 }): RouteService {
-  // The key is charged first and stops the request, so one key over its limit cannot use up the
-  // allowance of the other clients behind its IP.
-  function requireAllowance(keyId: string, ip: string) {
-    const byKey = deps.lookupLimits.perKey.take(keyId);
-    const taken = byKey.allowed ? deps.lookupLimits.perIp.take(ip) : byKey;
-    if (!taken.allowed)
-      throw new IdentityError(429, "RATE_LIMITED", {
-        retryable: true,
-        retryAfterSeconds: taken.retryAfterSeconds,
-      });
-  }
   async function requireKnown(txHash: string) {
     let known: boolean;
     try {
@@ -173,7 +156,7 @@ export function createTxTrackingService(deps: {
       // A hash that is tracked already was seen before; its row answers even if the node forgot it.
       let row = await deps.store.tracked(deps.deploymentId, txHash);
       if (!row) {
-        requireAllowance(principal.keyId, req.ip);
+        requireAllowance(deps.lookupLimits, { keyId: principal.keyId, ip: req.ip });
         await requireKnown(txHash);
         row = await deps.store.track({
           id: (deps.newId ?? (() => crypto.randomUUID()))(),

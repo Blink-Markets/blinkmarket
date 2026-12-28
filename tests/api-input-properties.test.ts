@@ -488,6 +488,10 @@ const scaffoldStatuses = (contract: HttpContract) => [
   ...(contract.rawRequest ? [401] : []),
 ];
 const unlimited = { limit: 1_000_000, windowSeconds: 60 };
+const unlimitedNode = () => ({
+  perKey: createWindowLimiter(unlimited),
+  perIp: createWindowLimiter(unlimited),
+});
 
 async function refusedByScaffold(
   contracts: readonly HttpContract[],
@@ -847,7 +851,7 @@ const forecastRows = async (
 });
 
 test("the forecast service answers cleanly and writes nothing when it refuses", async () => {
-  const f = await forecastFixture();
+  const f = await forecastFixture({ signatureLimits: unlimitedNode() });
   try {
     const open = await f.addWindow(600);
     const closed = await f.addWindow(60);
@@ -1036,10 +1040,7 @@ async function txFixture() {
       createTxTrackingService({
         store: postgresTxTrackingStore(t.pool),
         chain: { exists: async () => true },
-        lookupLimits: {
-          perKey: createWindowLimiter(unlimited),
-          perIp: createWindowLimiter(unlimited),
-        },
+        lookupLimits: unlimitedNode(),
         identity: createIdentityService(
           postgresIdentityStore(t.pool),
           identityCrypto,
@@ -1167,7 +1168,7 @@ async function repeatsItself(
 // The forecast submission is the one POST that takes an Idempotency-Key. Its withdrawal is
 // documented as repeatable without one.
 test("repeating a forecast submission or its withdrawal changes nothing", async () => {
-  const f = await forecastFixture();
+  const f = await forecastFixture({ signatureLimits: unlimitedNode() });
   try {
     let windows = 0;
     await fc.assert(
