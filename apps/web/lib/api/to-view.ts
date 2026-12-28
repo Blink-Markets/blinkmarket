@@ -197,6 +197,9 @@ function fillOf(value: unknown): TradeFill | null {
   return { side, priceBps: price, tx };
 }
 
+/** A fill's price, which is exact: up to two decimals and at least one. */
+export const fillPrice = (priceBps: number): string => `${(priceBps / 100).toFixed(2).replace(/0$/, "")}%`;
+
 /** The trade reasoning of `body.tradeTheses`, or null when it holds no text and no fill to show. */
 export function tradeReasoningOf(body: unknown): TradeReasoning | null {
   if (!isRecord(body) || !isRecord(body["tradeTheses"])) return null;

@@ -159,6 +159,36 @@ test("a detail that did not load says so, and one Try again reads only what fail
   expect(contentPaths(api.requests.slice(before))).toEqual(paths(detailHash(0xa), noteHash(3)));
 });
 
+test("Try again waits while a document is still being read, though another has already failed", async ({ page }) => {
+  let broken = true;
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const api = await stubApi(page, {
+    ...liveRoutes(),
+    ...note(1, { detail: detailHash(0xa) }),
+    ...note(2, { detail: detailHash(0xb) }),
+    [`/v1/content/${detailHash(0xa)}`]: async () => {
+      await held;
+      return document(trade("Held, then loaded."));
+    },
+    [`/v1/content/${detailHash(0xb)}`]: (): StubResponse => (broken ? { status: 503, body: {} } : document(trade("Loaded at the second try."))),
+  });
+  await page.goto(live);
+  // Every note has been read and one document has failed; only the held document is still being read.
+  await expect(reasoning(page).getByTestId("reasoning-text")).toHaveText([...SUMMARIES.slice(0, 3)]);
+  await expect(block(page)).toContainText(`The trade reasoning from ${SHORT[1]} did not load. The API returned an error.`);
+  const retry = reasoning(page).getByRole("button", { name: "Try again" });
+  await expect(retry).toHaveCount(0);
+  release();
+  await expect(texts(page)).toHaveText(["Held, then loaded."]);
+  await expect(retry).toHaveCount(1);
+  const before = api.requests.length;
+  broken = false;
+  await retry.click();
+  await expect(texts(page)).toHaveText(["Held, then loaded.", "Loaded at the second try."]);
+  expect(contentPaths(api.requests.slice(before))).toEqual(paths(detailHash(0xb)));
+});
+
 test("when every detail fails, the block says who it was from and Try again brings it", async ({ page }) => {
   let broken = true;
   const api = await stubApi(page, {
@@ -183,13 +213,15 @@ test("markup in trade reasoning stays plain text, and only a valid transaction b
       { side: "YES", priceBps: 5000, tx: "javascript:alert(1)" },
       { side: "NO", priceBps: 4000 },
       { side: "<b>", priceBps: 4000 },
+      { side: "YES", priceBps: 1 },
+      { side: "YES", priceBps: 7825 },
     ],
   };
   await stubApi(page, { ...liveRoutes(), ...note(1, { tradeTheses }) });
   await page.goto(live);
   await expect(texts(page)).toHaveText(text, { useInnerText: true });
   await expect(texts(page).locator("*")).toHaveCount(0);
-  await expect(block(page).getByRole("listitem")).toHaveText(["NO at 40.0%"]);
+  await expect(block(page).getByRole("listitem")).toHaveText(["NO at 40.0%", "YES at 0.01%", "YES at 78.25%"]);
   await expect(reasoning(page).locator("a, img")).toHaveCount(0);
   await expect(page.locator('a[href*="evil.example"], a[href^="javascript:"]')).toHaveCount(0);
   expect(await page.evaluate(() => "pwned" in window)).toBe(false);
@@ -231,7 +263,8 @@ for (const size of [{ width: 375, height: 812 }, { width: 320, height: 640 }]) {
     expect(overflow).toEqual({ out: [], page: 0 });
     for (const box of await texts(page).all()) await expect(box).toHaveAttribute("dir", "auto");
     const tall = block(page).getByRole("group", { name: `Trade reasoning: Taker, bought YES, published by ${SHORT.join(", ")}` });
-    expect((await tall.boundingBox())!.height).toBeLessThanOrEqual(640);
+    // In whole layout pixels: a measured box carries float noise in some engines.
+    expect(await tall.evaluate((el) => (el as HTMLElement).offsetHeight)).toBeLessThanOrEqual(640);
     expect(await tall.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(10_000);
     // The keyboard reaches the box, shows where it is and scrolls it.
     await expect(tall).toHaveAttribute("tabindex", "0");

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groupTradeReasoning, tradeReasoningOf } from "../apps/web/lib/api/to-view.ts";
+import { fillPrice, groupTradeReasoning, tradeReasoningOf } from "../apps/web/lib/api/to-view.ts";
 import { FORECAST_NOTE_MAX_SUMMARY_CHARS } from "../packages/schemas/src/index.ts";
 
 // The reader of the trade reasoning agents publish: a note's `tradeTheses` key, or a separate JSON document
@@ -68,6 +68,11 @@ test("a bad fill is dropped, a fill without a transaction is kept, and at most 1
   assert.equal(read({ fills: bad }), null);
   const many = Array.from({ length: 12 }, (_, i) => fill({ priceBps: i + 1 }));
   assert.deepEqual(read({ fills: many })!.fills.map((f) => f.priceBps), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+});
+
+test("a fill's price is written exactly, with at least one decimal", () => {
+  for (const [priceBps, shown] of [[5800, "58.0%"], [7825, "78.25%"], [1, "0.01%"], [10, "0.1%"], [9999, "99.99%"], [5000, "50.0%"]] as const)
+    assert.equal(fillPrice(priceBps), shown, String(priceBps));
 });
 
 test("takerSide is YES or NO, and on its own is nothing to show", () => {

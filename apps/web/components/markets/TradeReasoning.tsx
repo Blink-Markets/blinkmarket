@@ -1,4 +1,4 @@
-import { groupTradeReasoning, type TradeReasoning as Reasoning, type TradeThesis, type TradeSide } from "../../lib/api/to-view.ts";
+import { fillPrice, groupTradeReasoning, type TradeReasoning as Reasoning, type TradeThesis, type TradeSide } from "../../lib/api/to-view.ts";
 import { failureMessage, type Failure } from "./read-failure.ts";
 import styles from "./ForecastReasoning.module.css";
 
@@ -56,7 +56,7 @@ function Group({ forecasters, reasoning }: { forecasters: string[]; reasoning: R
         <ul className={styles.fills} aria-label="Fills">
           {reasoning.fills.map((fill, i) => (
             <li key={i}>
-              {fill.side} at {(fill.priceBps / 100).toFixed(1)}%
+              {fill.side} at {fillPrice(fill.priceBps)}
               {fill.tx !== null && (
                 <>
                   {" "}
