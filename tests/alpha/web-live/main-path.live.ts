@@ -244,6 +244,8 @@ function utcText(seconds: number) {
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 }
 
+const utcSecondsText = (seconds: number) => `${new Date(seconds * 1000).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+
 test("the site lists a market of the local stack and shows it as the API returns it", async ({ page, stack }) => {
   const { apiUrl, siteUrl, seeded } = stack;
   const { marketId, windowScheduledAt } = seeded;
@@ -299,7 +301,10 @@ test("the site lists a market of the local stack and shows it as the API returns
   await row.getByRole("link", { name: listed!.spec.spec.title }).click();
   await expect(page).toHaveURL(new RegExp(`/markets/live/?\\?id=${marketId}$`));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(detail.spec.spec.title);
-  await expect(page.getByText(detail.spec.spec.question)).toBeVisible();
+  // A short question with no address stands under the title, and whole under "How it resolves".
+  await expect(page.getByTestId("live-question")).toHaveText(detail.spec.spec.question);
+  await expect(page.getByTestId("live-question")).toBeVisible();
+  await expect(page.getByTestId("live-full-question")).toHaveText(detail.spec.spec.question);
   await expect(page.getByTestId("live-consensus")).toHaveText(percent);
   // The answer and the reasoning behind it, read from the forecast-windows, forecasts and content routes.
   const answer = page.getByTestId("reasoning-answer");
@@ -309,6 +314,9 @@ test("the site lists a market of the local stack and shows it as the API returns
   const fact = (label: string) => page.getByText(label, { exact: true }).locator("xpath=following-sibling::span[1]").first();
   await expect(fact("State")).toHaveText("Open");
   await expect(fact("Close")).toHaveText(utcText(seeded.closeAt));
-  await expect(fact("Proposal deadline")).toHaveText(utcText(seeded.proposalDeadline));
-  await expect(fact("Hard deadline")).toHaveText(utcText(seeded.hardDeadline));
+  // Under "How it resolves" the times are to the second. A time zone off UTC adds the visitor's time after Close.
+  const rule = (label: string) => page.locator(`dt:text-is("${label}") + dd`);
+  await expect(rule("Close")).toContainText(utcSecondsText(seeded.closeAt));
+  await expect(rule("Proposal deadline")).toHaveText(utcSecondsText(seeded.proposalDeadline));
+  await expect(rule("Hard deadline")).toHaveText(utcSecondsText(seeded.hardDeadline));
 });

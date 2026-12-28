@@ -72,8 +72,11 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
     });
   }
 
+  const longQuestion = `Will the value at https://example.com/investors/q3-release be at least 3 at close? ${"It is read as a number. ".repeat(60)}`;
+  const long = marketBody({ spec: { ok: true, spec: { ...(marketBody().spec as { spec: object }).spec, question: longQuestion } } });
   const marketCases: { name: string; response: StubResponse; shown: string }[] = [
     { name: "the market", response: { body: marketBody() }, shown: "live-consensus" },
+    { name: "a market with a long question", response: { body: long }, shown: "live-consensus" },
     { name: "no such market", response: { status: 404, body: {} }, shown: "live-not-found" },
     { name: "an error", response: { abort: true }, shown: "live-error" },
   ];
@@ -114,6 +117,99 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
     await expect(page.getByTestId("thesis-text")).toHaveCount(2);
     const { cls, shifts: moved } = await shifts();
     expect(cls, moved.join("; ")).toBeLessThan(0.05);
+  });
+}
+
+// The sentence about the list is fixed text: it does not wait for the API. The markets are open or finished, so
+// the groups take one row on a phone too: how many groups there are is not known before the list is.
+const openOrFinished = forty.map((item) => (item.market.marketId === "40" ? item : listItem(item.market.marketId, { title: `Testnet question ${item.market.marketId}`, state: "FINAL", finalOutcome: "YES" })));
+for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as const) {
+  for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
+    test(`on ${device} ${name} draws the sentence about its list at once, and nothing moves when the list arrives`, async ({ page, request }) => {
+      expect(await (await request.get(path)).text()).toContain("Newest first");
+      await page.setViewportSize(size);
+      const shifts = await watchShifts(page);
+      const list = held(() => ({ body: marketsPageBody(openOrFinished) }));
+      await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
+      await page.goto(path);
+      const lede = page.getByTestId("live-markets-lede");
+      await expect(lede).toContainText("Newest first");
+      // The list is read once it is near the screen.
+      await lede.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(lede).toBeVisible();
+      await expect(page.getByRole("status")).toHaveText("Reading the testnet markets from the public API.");
+      await expect(page.getByTestId("skeleton").getByText("Reading the testnet markets from the public API.")).toBeVisible();
+      /** Where the sentence and the top of the table under it are on the page. */
+      const places = () =>
+        lede.evaluate((el) => {
+          const table = el.parentElement!.querySelector('[class*="ledger"]')!;
+          return [el.getBoundingClientRect().top, el.getBoundingClientRect().height, table.getBoundingClientRect().top].map((y) => Math.round(y + window.scrollY));
+        });
+      const before = await places();
+      list.release();
+      await expect(rows(page).first()).toBeVisible();
+      await expect(page.getByRole("status")).toHaveCount(0);
+      expect(await places()).toEqual(before);
+      const { cls, shifts: moved } = await shifts();
+      // On the home page more content follows the list, and it moves by what real rows differ from the placeholder's.
+      if (path === "./markets") expect(cls, moved.join("; ")).toBe(0);
+      else expect(cls, moved.join("; ")).toBeLessThan(0.05);
+    });
+  }
+}
+
+// The sentence is drawn before the web font is there, so its lines must be the same in the stand-in. Only it and
+// what is under it are measured: on the home page, text above the section may break differently in the stand-in.
+for (const width of [375, 1440]) {
+  for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
+    test(`at ${width} px on ${name} the web font arriving moves nothing under the sentence about the list`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      let arrive: () => void = () => undefined;
+      const until = new Promise<void>((resolve) => (arrive = resolve));
+      await page.route("**/*.woff2", async (route) => (await until, route.continue()));
+      const list = held(() => ({ body: marketsPageBody(forty) }));
+      await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
+      await page.goto(path, { waitUntil: "domcontentloaded" });
+      const lede = page.getByTestId("live-markets-lede");
+      await lede.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(page.getByTestId("skeleton")).toBeAttached();
+      const geist = () => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Geist" && f.status === "loaded"));
+      expect(await geist(), "drawn in the stand-in").toBe(false);
+      // The sentence's height, and how far under its top the list starts.
+      const places = () =>
+        lede.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return [box.height, el.parentElement!.querySelector('[class*="ledger"]')!.getBoundingClientRect().top - box.top].map(Math.round);
+        });
+      const before = await places();
+      arrive();
+      await expect.poll(geist).toBe(true);
+      await drawnFrames(page);
+      expect(await places()).toEqual(before);
+    });
+  }
+}
+
+// Engines and fonts measure text a little differently, and a line more or less moves the whole list. So the
+// sentence has to keep its number of lines with room to spare: its box is made 8% narrower and wider here, which
+// is what a font 8% wider or narrower would do.
+for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
+  test(`on ${name} the sentence about the list keeps its number of lines in a font 8% wider or narrower`, async ({ page }) => {
+    await page.route("https://api.blinkmarket.xyz/**", () => {});
+    await page.goto(path);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [320, 360, 375, 390, 412, 430, 640, 768, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      const heights = await page.getByTestId("live-markets-lede").evaluate((el) => {
+        el.style.maxWidth = "";
+        const box = el.getBoundingClientRect().width;
+        return [1, 0.92, 1.08].map((scale) => {
+          el.style.maxWidth = `${box * scale}px`;
+          return Math.round(el.getBoundingClientRect().height);
+        });
+      });
+      expect(heights, `${width} px`).toEqual([heights[0], heights[0], heights[0]]);
+    }
   });
 }
 
@@ -225,7 +321,8 @@ test("a list older than 30 seconds is read again in the background, and stays wh
   const api = await stubApi(page, { ...listRoutes(), ...liveRoutes("20"), "/v1/markets": () => answer() });
   const { row, at } = await scrollToRow(page, "Testnet question 20");
   await row.click();
-  await expect(page.getByTestId("live-consensus")).toBeVisible();
+  // Read to the end: what is kept of this visit decides what the next one asks for.
+  await expect(page.getByTestId("reasoning-text")).toHaveCount(3);
   await page.clock.fastForward(31_000);
 
   answer = () => ({ abort: true });
@@ -237,8 +334,11 @@ test("a list older than 30 seconds is read again in the background, and stays wh
   await expectPlace(page, at);
 
   // The next visit tries again, and this time takes the new list without a jump.
+  const market = api.requests.length;
   await page.goForward();
-  await expect(page.getByTestId("live-consensus")).toBeVisible();
+  // The market is old too, and is read again behind its page: those requests are out before the list's are counted.
+  const reread = ["/v1/markets/20", "/v1/markets/20/forecast-windows", "/v1/markets/20/forecasts", "/v1/markets/20/freshness"];
+  await expect.poll(() => api.requests.slice(market).map((r) => r.path).sort()).toEqual(reread);
   answer = () => ({ body: marketsPageBody([...forty, listItem("41", { title: "Testnet question 41" })]) });
   const before = api.requests.length;
   await page.goBack();
@@ -485,6 +585,163 @@ test("a height kept for other answers is not used, and room for the new ones is 
   await expect.poll(() => blank(page)).toBeLessThanOrEqual(1);
 });
 
+// A refresh can bring a newer window to the market on screen.
+for (const [name, fails] of [["its answers are there", false], ["its answers fail to load", true]] as const) {
+  test(`a newer window that arrives while the market is on screen keeps the section's height until ${name}`, async ({ page }) => {
+    await page.clock.install();
+    let later = false;
+    const long = "The readings have held for four reports, so YES is cheap at these quotes. ".repeat(12);
+    const newer = [...defaultWindows(), freshnessWindow({ scheduledAt: FIRST_DEADLINE + 4 * DAY, consensusBps: 7000 })];
+    const answersOf = (first: number, day: number) => forecastsBody([0, 1, 2].map((i) => forecastView({ n: first + i, forecaster: FORECASTERS[i]!, windowId: windowIdOfDay(day) })));
+    const refreshed = held(() => ({ body: freshnessBody(newer) }));
+    const latest = held(() => (fails ? { status: 503, body: {} } : { body: answersOf(11, 4) }));
+    const note = (n: number, day: number) => [`/v1/content/${noteHash(n)}`, { body: agentNote({ summary: long, forecaster: FORECASTERS[(n - 1) % 10]!, marketId: 20, day }) }] as const;
+    await stubApi(page, {
+      ...listRoutes(),
+      ...liveRoutes("20"),
+      "/v1/markets/20/freshness": () => (later ? refreshed.handler() : { body: freshnessBody() }),
+      "/v1/markets/20/forecast-windows": () => ({ body: { items: (later ? [0, 1, 2, 3, 4] : [0, 1, 2, 3]).map((day) => forecastWindowView(day)), nextCursor: null } }),
+      "/v1/markets/20/forecasts": (url) => (url.searchParams.get("windowId") === windowIdOfDay(4) ? latest.handler() : { body: answersOf(1, 3) }),
+      ...Object.fromEntries([...[1, 2, 3].map((n) => note(n, 3)), ...[11, 12, 13].map((n) => note(n, 4))]),
+    });
+    await page.goto("./markets");
+    await page.getByRole("link", { name: "Testnet question 20", exact: true }).click();
+    await expect(page.getByTestId("reasoning-text")).toHaveCount(3);
+    await page.goBack();
+    await expect(rows(page)).toHaveCount(40);
+    later = true;
+    await page.clock.fastForward(31_000);
+    await page.goForward();
+    await expect(page.getByTestId("reasoning-text")).toHaveCount(3);
+    const height = () => room(page).evaluate((el) => el.getBoundingClientRect().height);
+    const before = await height();
+    refreshed.release();
+    await expect(room(page).getByRole("heading", { level: 3 })).toHaveText("Window of 2026-12-05 16:00 UTC");
+    await expect(room(page).getByRole("status")).toBeVisible();
+    expect(Math.abs((await height()) - before), "the section keeps its height").toBeLessThanOrEqual(1);
+    latest.release();
+    if (fails) await expect(room(page).getByRole("button", { name: "Try again" })).toBeVisible();
+    else await expect(page.getByTestId("reasoning-text")).toHaveCount(3);
+    await expect.poll(() => room(page).evaluate((el) => el.style.minHeight)).toBe("");
+    await expect.poll(() => blank(page)).toBeLessThanOrEqual(1);
+  });
+}
+
+// ---- What the memory draws ----
+
+/** Two frames, so that the page has drawn what it made of an answer. */
+const drawnFrames = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+const marketsLink = (page: Page) => page.getByRole("main").getByRole("link", { name: "Markets", exact: true });
+const marketLink = (page: Page, id: number) => page.getByRole("link", { name: `Testnet question ${id}`, exact: true });
+const crumbOf = (page: Page, id: number) => expect(page.getByRole("main")).toContainText(`Testnet market ${id}`);
+
+for (const other of ["drawn from memory", "still being read"] as const) {
+  test(`a window list that arrives while another market (${other}) is on screen is drawn on the way back`, async ({ page }) => {
+    const list = held(() => windowList);
+    const never = held(() => ({ body: marketBody({ id: "19" }) }));
+    await stubApi(page, {
+      ...listRoutes(),
+      ...liveRoutes("20"),
+      ...liveRoutes("19"),
+      ...(other === "still being read" ? { "/v1/markets/19": never.handler } : {}),
+      "/v1/markets/20/forecast-windows": list.handler,
+    });
+    await page.goto("./markets");
+    await marketLink(page, 19).click();
+    if (other === "drawn from memory") await expect(page.getByTestId("reasoning-text")).toHaveCount(3);
+    else await crumbOf(page, 19);
+    await marketsLink(page).click();
+    await marketLink(page, 20).click();
+    await expect(room(page).getByRole("status")).toBeVisible();
+    // Two entries back in the history is the other market: the page stays and is given its id.
+    await page.evaluate(() => history.go(-2));
+    await crumbOf(page, 19);
+    const landed = page.waitForResponse((r) => r.url().includes("/v1/markets/20/forecast-windows"));
+    list.release();
+    await (await landed).finished();
+    await drawnFrames(page);
+    await page.evaluate(() => history.go(2));
+    await crumbOf(page, 20);
+    await expect(page.getByTestId("reasoning-answer")).toHaveCount(3);
+    await expect(room(page).getByRole("status")).toHaveCount(0);
+  });
+}
+
+test("of two reads without a window list, the one that began later is the one kept", async ({ page }) => {
+  const first = held(() => ({ status: 503, body: {} }));
+  const never = held(() => ({ body: marketBody({ id: "20" }) }));
+  let visit = 1;
+  await stubApi(page, {
+    ...listRoutes(),
+    ...liveRoutes("20"),
+    "/v1/markets/20": () =>
+      visit === 1 ? { body: marketBody({ id: "20" }) } : visit === 2 ? { body: marketBody({ id: "20", state: "FINAL", finalOutcome: "NO" }) } : never.handler(),
+    "/v1/markets/20/forecast-windows": () => (visit === 1 ? first.handler() : { status: 503, body: {} }),
+  });
+  await page.goto("./markets");
+  await marketLink(page, 20).click();
+  await expect(page.getByTestId("live-state")).toHaveText("Open");
+  await marketsLink(page).click();
+  visit = 2;
+  await marketLink(page, 20).click();
+  await expect(page.getByTestId("live-state")).toHaveText("Final · NO");
+  await expect(room(page).getByRole("button", { name: "Try again" })).toBeVisible();
+  const late = page.waitForResponse((r) => r.url().includes("/v1/markets/20/forecast-windows"));
+  first.release();
+  // The reader cancels the body of an error, so the response is waited for and not its end.
+  await late;
+  await drawnFrames(page);
+  await marketsLink(page).click();
+  visit = 3;
+  await marketLink(page, 20).click();
+  await expect(page.getByTestId("live-state")).toHaveText("Final · NO");
+});
+
+test("a list with a market the batch could not compute is drawn, with no error, and read again on the next visit", async ({ page }) => {
+  let calls = 0;
+  await stubApi(page, {
+    ...listRoutes(),
+    ...liveRoutes("39"),
+    "/v1/markets/freshness": () => ({ body: batchBody(++calls === 1 ? [{ marketId: "40", error: "UNAVAILABLE" }, ...twenty.slice(1)] : twenty) }),
+  });
+  await page.goto("./markets");
+  const consensus = rows(page).first().getByTestId("live-row-consensus");
+  await expect(rows(page)).toHaveCount(40);
+  await expect(consensus).toContainText("Not shown");
+  await expect(page.getByTestId("live-markets-freshness-error")).toHaveCount(0);
+  await marketLink(page, 39).click();
+  await expect(page.getByTestId("live-state")).toBeVisible();
+  await page.goBack();
+  await expect(consensus).toContainText("61.5%");
+  expect(calls).toBe(2);
+});
+
+test("a list whose forecasts cannot be read again does not replace the one that had them", async ({ page }) => {
+  await page.clock.install();
+  let fails = false;
+  await stubApi(page, {
+    ...listRoutes(),
+    ...liveRoutes("39"),
+    "/v1/markets/freshness": () => (fails ? { status: 503, body: {} } : { body: batchBody(twenty) }),
+  });
+  await page.goto("./markets");
+  const consensus = rows(page).first().getByTestId("live-row-consensus");
+  await expect(consensus).toContainText("61.5%");
+  await marketLink(page, 39).click();
+  await expect(page.getByTestId("live-state")).toBeVisible();
+  fails = true;
+  await page.clock.fastForward(31_000);
+  const again = page.waitForResponse((r) => r.url().includes("/v1/markets/freshness"));
+  await page.goBack();
+  await again;
+  await drawnFrames(page);
+  await marketLink(page, 39).click();
+  await expect(page.getByTestId("live-state")).toBeVisible();
+  await page.goBack();
+  await expect(consensus).toContainText("61.5%");
+  await expect(page.getByTestId("live-markets-freshness-error")).toHaveCount(0);
+});
+
 // ---- The window list read again during a refresh ----
 
 /** Opens market 20 while its window list fails, leaves it, and comes back when it is old. */
@@ -564,8 +821,9 @@ for (const [name, path] of [["the markets page", "./markets"], ["the home page",
     const source = page.getByTestId("live-markets-source");
     await source.scrollIntoViewIfNeeded();
     // The API's own clock, as on the market page.
-    const text = "Read from the public API at 2026-12-04 16:05 UTC · Base Sepolia testnet · Test assets have no value";
+    const text = "Read from the public API at 2026-12-04 16:05 UTC · Base Sepolia testnet";
     await expect(source).toHaveText(text);
+    await expect(page.locator("main")).not.toContainText("Test assets have no value");
     await page.getByRole("link", { name: "Testnet question 40", exact: true }).click();
     await expect(page.getByTestId("live-consensus")).toBeVisible();
     down = true;

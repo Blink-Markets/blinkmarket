@@ -2,8 +2,14 @@
 .notice::after { content: attr(data-room); visibility: hidden; }
 .notice > span, .notice::after { grid-area: 1 / 1; }
 .lede { color: var(--ink-soft); max-width: 64ch; line-height: 1.6; margin-top: 14px; }
+/* The sentence about the list is on screen before the web font is, and browsers measure its text a little
+   differently, yet a line more or less would move the list. So it has two fixed widths, both narrower than the
+   screens they are used on: it breaks alike on every screen, and neither width is near gaining or losing a line
+   (a font would have to be a tenth wider or narrower). In em: ch is measured in whatever font is loaded. */
+.intro { max-width: 16em; }
+@media (min-width: 640px) { .intro { max-width: 31.5em; } }
 
-.error { margin-top: 24px; border-left: 3px solid var(--terracotta); padding-left: 14px; display: grid; gap: 10px; justify-items: start; max-width: 64ch; line-height: 1.55; }
+.error { margin-top: 24px; border-left: 3px solid var(--terracotta); padding-left: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; max-width: 64ch; line-height: 1.55; }
 .error p { margin: 0; }
 .button { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; background: none; border: 1px solid var(--ink); padding: 8px 12px; cursor: pointer; color: var(--ink); }
 .button:hover { background: var(--ink); color: var(--paper); }
@@ -13,7 +19,8 @@
 .filter button:hover { border-color: var(--ink); }
 .filter button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .count { opacity: 0.7; font-variant-numeric: tabular-nums; }
-.introBones { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 64ch; margin-top: 14px; }
+/* The words in the first row of the placeholder, as high as the two bars of the other rows. */
+.reading { margin: 0; min-height: 2.6em; font-weight: 400; color: var(--ink-soft); }
 
 .ledger { border-top: 2px solid var(--ink); margin-top: 28px; }
 .list { list-style: none; margin: 0; padding: 0; }
@@ -30,7 +37,7 @@
 .marker { position: absolute; top: -5px; bottom: -5px; width: 3px; left: clamp(0px, calc(var(--p) * 100% - 1.5px), calc(100% - 3px)); background: var(--terracotta); }
 .pct { font-family: var(--font-mono); font-size: 14px; font-variant-numeric: tabular-nums; min-width: 6ch; text-align: right; color: var(--ink); }
 .state { color: var(--ink-soft); }
-.freshness { display: grid; gap: 2px; font-size: 14px; color: var(--ink-soft); line-height: 1.4; overflow-wrap: anywhere; }
+.freshness { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; font-size: 14px; color: var(--ink-soft); line-height: 1.4; overflow-wrap: anywhere; }
 .level { font-weight: 600; color: var(--ink); }
 .level[data-level="CURRENT"] { color: var(--cobalt); }
 .level[data-level="AGING"] { color: color-mix(in srgb, var(--terracotta) 70%, var(--ink)); }
@@ -39,7 +46,7 @@
 
 @media (max-width: 1024px) {
   .head { display: none; }
-  .row { grid-template-columns: 1fr auto; grid-template-areas: "q q" "c c" "m s" "f f"; gap: 12px; }
+  .row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "q q" "c c" "m s" "f f"; gap: 12px; }
   .question { grid-area: q; }
   .consensus { grid-area: c; }
   .mode { grid-area: m; }

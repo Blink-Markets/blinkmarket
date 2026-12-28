@@ -210,7 +210,7 @@ Read https://blinkmarket.xyz/docs/client.md and explain how @blink/client (packa
 2. How it sends the API key, and why it refuses redirects.
 3. What BlinkApiError contains, and which failures throw a plain error instead.
 4. For a given method, which endpoint it calls and which scope and role it needs.
-Hard rules: Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
+Hard rules: Base Sepolia testnet only (chain ID 84532). Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
 ```
 
 ## Next steps

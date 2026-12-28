@@ -5,7 +5,7 @@
 /** A result older than this is read again when a page that shows it is opened. */
 export const FRESH_MS = 30_000;
 
-type Entry<T> = { value: T; readAt: number };
+type Entry<T> = { value: T; readAt: number; incomplete: boolean };
 
 /** The last `limit` results; the one kept longest ago is dropped first. */
 export class RecentReads<T> {
@@ -18,17 +18,20 @@ export class RecentReads<T> {
   peek(key: string): T | undefined {
     return this.#entries.get(key)?.value;
   }
-  /** Whether there is no result, or one that should be read again. */
+  /** Whether there is no result, or one that should be read again: an incomplete one, or one older than FRESH_MS. */
   isOld(key: string, now = Date.now()): boolean {
     const entry = this.#entries.get(key);
-    return entry === undefined || now - entry.readAt > FRESH_MS;
+    return entry === undefined || entry.incomplete || now - entry.readAt > FRESH_MS;
   }
-  /** Keeps a result by the time its read began; a result of an earlier read never replaces a later one. */
-  keep(key: string, value: T, readAt: number): void {
+  /**
+   * Keeps a result by the time its read began; a result of an earlier read never replaces a later one.
+   * `incomplete` says that part of it could not be read.
+   */
+  keep(key: string, value: T, readAt: number, incomplete = false): void {
     const known = this.#entries.get(key);
     if (known !== undefined && known.readAt > readAt) return;
     this.#entries.delete(key);
-    this.#entries.set(key, { value, readAt });
+    this.#entries.set(key, { value, readAt, incomplete });
     if (this.#entries.size > this.#limit) this.#entries.delete(this.#entries.keys().next().value!);
   }
 }

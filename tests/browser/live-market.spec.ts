@@ -45,9 +45,8 @@ test("the page draws the title, the consensus, the freshness line, the chart and
   await expect(page.getByRole("heading", { name: "What changed" })).toBeVisible();
   await expect(page.getByTestId("change")).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "How it resolves" })).toBeVisible();
-  await expect(page.getByTestId("live-source")).toContainText("Read from the public API at 2026-12-04 16:05 UTC");
-  await expect(page.getByTestId("live-source")).toContainText("Base Sepolia testnet");
-  await expect(page.getByTestId("live-source")).toContainText("Test assets have no value");
+  await expect(page.getByTestId("live-source")).toHaveText("Read from the public API at 2026-12-04 16:05 UTC · Base Sepolia testnet");
+  await expect(page.locator("main")).not.toContainText("Test assets have no value");
   await expect(page.locator("#fc-h + p")).toContainText("each closed forecast window");
   const table = await showTable(page);
   await expect(table.locator("tbody tr")).toHaveCount(4);

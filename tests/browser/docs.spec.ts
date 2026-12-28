@@ -65,3 +65,29 @@ test("raw Markdown: View as Markdown link and the .md file", async ({ page, requ
   expect(res.headers()["content-type"]).toContain("text/markdown");
   expect(await res.text()).toMatch(/^---\ntitle: Concepts/);
 });
+
+// Links to a place on the page itself: the contents list, a heading's "#" and a link in the text.
+const PLACE = "is-arbitration-secure-on-this-testnet";
+for (const [name, link] of [
+  ["an entry of the contents list", (page: Page) => page.locator(".docs-toc").getByRole("link", { name: "Is arbitration secure on this testnet?" })],
+  ["a heading's # mark", (page: Page) => page.locator(`h2#${PLACE} a.docs-anchor`)],
+  ["a link in the text to its own page", (page: Page) => page.locator(`.docs-article p a[href$="#${PLACE}"], .docs-article li a[href$="#${PLACE}"]`).first()],
+] as const) {
+  test(`after ${name}, a visitor who leaves by the header gets the page with Back and Team with Forward`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto("./docs/trust");
+    await page.waitForLoadState("networkidle");
+    await link(page).click();
+    await expect(page).toHaveURL(new RegExp(`#${PLACE}$`));
+    const heading = page.locator(`h2#${PLACE}`);
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+    await page.locator("header").first().getByRole("link", { name: "Team" }).click();
+    await expect(page.locator("main h1")).toHaveText("The people behind Blink");
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`docs/trust/?#${PLACE}$`));
+    await expect(page.locator("main h1")).toHaveText("Trust");
+    await page.goForward();
+    await expect(page.locator("main h1")).toHaveText("The people behind Blink");
+  });
+}

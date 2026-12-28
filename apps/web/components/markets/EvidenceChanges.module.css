@@ -1,8 +1,9 @@
 .lede { color: var(--ink-soft); max-width: 64ch; line-height: 1.6; margin-top: 10px; }
 .none { margin-top: 24px; color: var(--ink-soft); }
 .list { list-style: none; margin: 24px 0 0; padding: 0; border-top: 2px solid var(--ink); }
-.item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; padding: 16px 0; border-bottom: 1px solid var(--rule); align-items: baseline; }
-.item b { font-weight: 600; }
+/* The host takes what it needs, up to half; its minimum is 0, so that a long one breaks instead of stretching the page. */
+.item { display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr); gap: 6px 10px; padding: 16px 0; border-bottom: 1px solid var(--rule); align-items: baseline; }
+.item b { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .path { font-family: var(--font-mono); font-size: 13px; color: var(--ink-soft); overflow-wrap: anywhere; }
 .meta { grid-column: 1 / -1; min-width: 0; color: var(--ink-soft); font-size: 13px; font-family: var(--font-mono); overflow-wrap: anywhere; }
 .first { margin-top: 16px; font-size: 14px; color: var(--ink-soft); max-width: 70ch; line-height: 1.55; }

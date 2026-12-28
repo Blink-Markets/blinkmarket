@@ -131,9 +131,10 @@ test("the live page is a pre-built page that reads the id inside Suspense, is no
 
 test("the live market component draws no link from data the API returned", () => {
   const source = read("components/markets/LiveMarket.tsx");
-  // The only links are the site's own: every href is a literal path or the Link of a fixed route.
-  for (const match of source.matchAll(/\bhref=\{?([^\s>]+)/g)) assert.match(match[1]!, /^"\/markets\/?"\}?$|^\{?withBase\(/, match[0]);
-  assert.doesNotMatch(source, /<a\b/);
+  // The only links are the site's own: every href is a literal path or the Link of a fixed route, and the one
+  // plain anchor goes to a fixed place on this page.
+  for (const match of source.matchAll(/\bhref=\{?([^\s>]+)/g)) assert.match(match[1]!, /^"\/markets\/?"\}?$|^\{?withBase\(|^"#res-h"$/, match[0]);
+  assert.deepEqual([...source.matchAll(/<a\b[^>]*>/g)].map((match) => match[0]), ['<a href="#res-h">']);
   assert.doesNotMatch(source, /dangerouslySetInnerHTML/);
 });
 
@@ -174,11 +175,12 @@ test("the live page files carry no status words, platform names or invitations, 
     "Try again",
     "Read from the public API at",
     "Base Sepolia testnet",
-    "Test assets have no value",
     "Testnet market",
     "Trade reasoning",
     "Blink checks neither them nor the fills",
   ]) assert.ok(all.includes(text), text);
+  // The notice lines of the market page and of the list no longer say it.
+  for (const source of [all, read("components/markets/LiveMarkets.tsx")]) assert.doesNotMatch(source, /Test assets have no value/);
   assert.ok(readdirSync("apps/web/app/markets").includes("live"));
 });
 
@@ -383,6 +385,21 @@ test("a kept read is old after 30 seconds, is not replaced by an earlier one, an
   // "b" is now the one kept longest ago.
   reads.keep("c", "c", 4_000);
   assert.deepEqual(["a", "b", "c"].map((key) => reads.peek(key)), ["second", undefined, "c"]);
+});
+
+test("an incomplete read is always old, and is kept in the order the reads began", async () => {
+  const { RecentReads } = await load("apps/web/components/markets/recent-reads.ts");
+  const reads = new RecentReads(2);
+  reads.keep("a", "the later read", 2_000, true);
+  assert.equal(reads.isOld("a", 2_000), true);
+  reads.keep("a", "the earlier read", 1_000, true);
+  assert.equal(reads.peek("a"), "the later read");
+  // A read that began before it does not replace it, complete or not.
+  reads.keep("a", "an earlier complete read", 1_500);
+  assert.equal(reads.peek("a"), "the later read");
+  reads.keep("a", "a complete read", 3_000);
+  assert.equal(reads.peek("a"), "a complete read");
+  assert.equal(reads.isOld("a", 3_000), false);
 });
 
 test("a failure that is not the reader's own is told as an API that cannot be reached", async () => {
