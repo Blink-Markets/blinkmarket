@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { type PublicClient } from "viem";
-import { transactionLookupLimits } from "../../apps/api/src/rate-limit.ts";
+import { signatureCheckLimits, transactionLookupLimits } from "../../apps/api/src/rate-limit.ts";
 import { buildApi } from "../../apps/api/src/server.ts";
 import {
   buildResearch,
@@ -740,6 +740,7 @@ async function startPglitePlatform(
     void run(() => research.tick(), "WORKER_SCHEDULE_FAILED");
 
     const verifier = viemSignatureVerifier(anvil.publicClient);
+    const signatureLimits = signatureCheckLimits();
     const identity = createIdentityService(postgresIdentityStore(pool), identityCrypto, apiUrl, {
       verifier,
       reader,
@@ -758,6 +759,7 @@ async function startPglitePlatform(
           identity,
           reader,
           verifier,
+          signatureLimits,
           deployment: {
             markets: deployment.generation.markets,
             maxFillShares: deployment.params.maxFillShares,
@@ -779,6 +781,7 @@ async function startPglitePlatform(
           identity,
           reader,
           verifier,
+          signatureLimits,
           deployment: { markets: deployment.generation.markets, anchor: deployment.shared.anchor },
           content,
         }),
