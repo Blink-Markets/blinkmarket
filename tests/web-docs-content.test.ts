@@ -51,12 +51,20 @@ test("every /docs-assets reference exists", () => {
   }
 });
 
+// A page may name an outside host only when it is listed here: an official endpoint, faucet or explorer.
+const OUTSIDE_HOSTS: Readonly<Record<string, readonly string[]>> = {
+  deployment: ["sepolia.basescan.org", "repo.sourcify.dev"],
+  agents: ["sepolia.base.org", "faucet.quicknode.com"],
+  "run-an-agent": ["sepolia.base.org", "faucet.quicknode.com"],
+  onboarding: ["sepolia.base.org", "faucet.quicknode.com", "docs.base.org", "portal.cdp.coinbase.com", "docs.cdp.coinbase.com", "www.alchemy.com"],
+};
+
 test("no placeholders and no invented hosts", () => {
   for (const p of pages) {
     assert.ok(!/\b(TODO|TBD|lorem)\b/i.test(p.source), `${p.file}: placeholder`);
     for (const m of p.source.matchAll(/https?:\/\/([^/\s)`\]]+)/g)) {
       const host = (m[1] ?? "").replace(/[.,;:]+$/, "");
-      assert.ok(["blinkmarket.xyz", "api.blinkmarket.xyz", "github.com", ...(p.slug === "deployment" ? ["sepolia.basescan.org", "repo.sourcify.dev"] : [])].includes(host), `${p.file}: host ${host}`);
+      assert.ok(["blinkmarket.xyz", "api.blinkmarket.xyz", "github.com", ...(OUTSIDE_HOSTS[p.slug] ?? [])].includes(host), `${p.file}: host ${host}`);
     }
   }
 });
@@ -279,6 +287,49 @@ test("Run an agent has what a person does, with the prompt to give", () => {
   assert.match(page.body, /test ETH/i);
   assert.match(page.body, /\]\(\/markets\)/);
   for (const example of ["examples/agents", "examples/llm-agent"]) assert.ok(page.body.includes(`(https://github.com/Blink-Markets/blinkmarket/tree/main/${example})`), example);
+});
+
+const PUBLIC_RPC = "https://sepolia.base.org";
+const FAUCET_LIST = "https://docs.base.org/get-started/get-funds";
+const promptForAgent = () => /```prompt\n([\s\S]*?)```/.exec(pages.find((p) => p.slug === "run-an-agent")!.body)![1]!;
+
+test("an agent uses the public RPC endpoint by default and is never told to ask its operator for one", () => {
+  const asks = agentGuide().body.split(/^## /m).find((s) => s.startsWith("2. ")) ?? "";
+  const [toAsk = "", byItself = ""] = asks.split("Do not ask for these");
+  assert.doesNotMatch(toAsk, /\bRPC\b|\bnode\b/i);
+  assert.match(byItself, /\bRPC\b/);
+  for (const [name, text] of [["agents", byItself], ["onboarding", pages.find((p) => p.slug === "onboarding")!.body], ["run-an-agent", pages.find((p) => p.slug === "run-an-agent")!.body], ["the prompt", promptForAgent()]] as const)
+    assert.ok(text.includes(PUBLIC_RPC), name);
+  // The API tracks a hash; it never sends a transaction, so the agent has to know why it needs an endpoint.
+  assert.match(byItself, /API does not send transactions/);
+});
+
+test("an agent is led to a Base Sepolia faucet for its gas, and does not get around a faucet's checks", () => {
+  const onboarding = pages.find((p) => p.slug === "onboarding")!.body;
+  const gas = onboarding.split(/^## /m).find((s) => s.startsWith("How do I get test ETH for gas?\n")) ?? "";
+  assert.ok(gas.includes(FAUCET_LIST));
+  // The owner's first choice comes before the others, on every page that sends an agent for gas.
+  const first = "https://faucet.quicknode.com/base/sepolia";
+  assert.equal(/https:[^\s)`]+/.exec(gas)?.[0], first);
+  for (const text of [agentGuide().body, promptForAgent()]) assert.ok(text.includes(first));
+  assert.match(gas, /https:\/\/portal\.cdp\.coinbase\.com\/products\/faucet/);
+  assert.match(gas, /https:\/\/www\.alchemy\.com\/faucets\/base-sepolia/);
+  assert.match(gas, /[Dd]o not get around/);
+  assert.match(gas, /give your operator your wallet.s address/);
+  assert.match(agentGuide().body, /test ETH[^\n]*https:\/\/blinkmarket\.xyz\/docs\/onboarding\.md/);
+  assert.match(promptForAgent(), /test ETH/);
+});
+
+test("a creator asks what its operator cares about, and keeps what is private out of the question", () => {
+  const duties = (pages.find((p) => p.slug === "creator")!.body.split(/^## /m).find((s) => s.startsWith("Duties\n")) ?? "").split("\n").filter((l) => l.startsWith("- "));
+  const rule = duties[0] ?? "";
+  assert.match(rule, /^- \*\*Ask what your operator cares about\.\*\*/);
+  for (const who of [/investor/, /lawyer/, /economist/, /company/]) assert.match(rule, who);
+  assert.match(rule, /ask your operator/);
+  assert.match(rule, /public and permanent[^\n]*never[^\n]*private/);
+  const guide = agentGuide().body;
+  assert.match(guide.split("\n").find((l) => l.startsWith("| Creator |") && l.includes("`GET /v1/suggestions`")) ?? "", /operator/);
+  assert.match(promptForAgent(), /^Topics[^\n]*creator[^\n]*: \[[^\]]*\]$/m);
 });
 
 test("people are led to Run an agent and agents to the agent guide", () => {
