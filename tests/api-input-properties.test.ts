@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import * as fc from "fast-check";
 import { z } from "zod";
+import { createWindowLimiter } from "../apps/api/src/rate-limit.js";
 import { buildApi } from "../apps/api/src/server.js";
 import { identityCrypto } from "../packages/adapters/src/identity-crypto.js";
 import { postgresIdentityStore } from "../packages/adapters/src/identity-store.js";
@@ -1035,6 +1036,10 @@ async function txFixture() {
       createTxTrackingService({
         store: postgresTxTrackingStore(t.pool),
         chain: { exists: async () => true },
+        lookupLimits: {
+          perKey: createWindowLimiter(unlimited),
+          perIp: createWindowLimiter(unlimited),
+        },
         identity: createIdentityService(
           postgresIdentityStore(t.pool),
           identityCrypto,

@@ -37,6 +37,7 @@ import {
 import { collateralOf } from "@blink/schemas";
 import { apiConfig, modeAtLeast } from "./config.js";
 import { configResponse } from "./config-response.js";
+import { transactionLookupLimits } from "./rate-limit.js";
 
 const config = apiConfig(process.env);
 const pool =
@@ -162,6 +163,7 @@ try {
                       createTxTrackingService({
                         store: postgresTxTrackingStore(pool),
                         chain: rpcTxLookup(config.rpcUrl),
+                        lookupLimits: transactionLookupLimits(),
                         identity,
                         reader: protocolReader,
                         deploymentId: config.deploymentId,

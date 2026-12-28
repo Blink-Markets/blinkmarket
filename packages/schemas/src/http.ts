@@ -512,7 +512,7 @@ const contracts = [
       access: "key",
       idempotencyKey: false,
       description:
-        "Any API key. Registers the hash of a transaction the node knows, a pending one included, for tracking; an unknown hash is 404 NOT_FOUND and stores nothing (retryable, because a transaction sent a moment ago may not have reached the node), and 503 CHAIN_UNAVAILABLE means the node could not be asked. The sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor, otherwise the tracked row carries a rejectReason. Posting a hash the same key already tracks returns the same trackingId; a hash tracked by another key answers 409 TX_ALREADY_TRACKED.",
+        "Any API key. Registers the hash of a transaction the node knows, a pending one included, for tracking; an unknown hash is 404 NOT_FOUND and stores nothing (retryable, because a transaction sent a moment ago may not have reached the node), and 503 CHAIN_UNAVAILABLE means the node could not be asked. Asking the node is limited per key and per client IP: 429 RATE_LIMITED (retryable) with Retry-After; a hash that is tracked already is not limited. The sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor, otherwise the tracked row carries a rejectReason. Posting a hash the same key already tracks returns the same trackingId; a hash tracked by another key answers 409 TX_ALREADY_TRACKED.",
     },
   ),
   operation(
