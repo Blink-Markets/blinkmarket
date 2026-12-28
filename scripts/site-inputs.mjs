@@ -1,5 +1,5 @@
 // The inputs of `pnpm build:pages`, the one list the Pages workflow (.github/workflows/pages.yml) uses to decide whether
-// the site changed since its last release. Usage: git diff --name-only <baseline> <sha> | node scripts/site-inputs.mjs
+// the site changed since its last deploy tag. Usage: git diff --name-only <baseline> <sha> | node scripts/site-inputs.mjs
 // prints "true" when any changed path is a site input, else "false". Keep it conservative: an extra path costs one
 // redundant deploy and tag, a missing one ships a stale site.
 import { readFileSync } from "node:fs";
