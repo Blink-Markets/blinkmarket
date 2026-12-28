@@ -97,6 +97,118 @@ for (const width of [1440, 768, 320]) {
   }
 }
 
+// Back from another page to the place the link went to: the page shown must be the market again.
+for (const [way, away, heading] of [
+  ["the crumb", (page: Page) => main(page).getByRole("link", { name: "Markets", exact: true }), "Markets"],
+  ["the header", (page: Page) => page.locator("header").getByRole("link", { name: "Team" }), "The people behind Blink"],
+] as const) {
+  test(`after the link, a visitor who leaves by ${way} gets the market with Back and that page with Forward`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await open(page, { question: HUGE });
+    await jump(page).click();
+    await expect(rules(page)).toBeFocused();
+    await away(page).click();
+    await expect(page.locator("main h1")).toHaveText(heading);
+    await page.goBack();
+    await expect(page).toHaveURL(/id=7#res-h$/);
+    await expect(page.locator("main h1")).toHaveText(MARKET_TITLE);
+    await page.goForward();
+    await expect(page.locator("main h1")).toHaveText(heading);
+  });
+}
+
+test("a second click on the link goes there again and adds no entry: one Back leaves the hash", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await open(page, { question: HUGE });
+  await jump(page).click();
+  await expect(rules(page)).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await jump(page).click();
+  await expect(rules(page)).toBeFocused();
+  await expect(rules(page)).toBeInViewport({ ratio: 1 });
+  await page.goBack();
+  await expect(page).toHaveURL(/id=7$/);
+  await expect(page.locator("main h1")).toHaveText(MARKET_TITLE);
+});
+
+test("a click that asks for a new tab or window is left to the browser", async ({ page }) => {
+  await open(page, { question: HUGE });
+  // Says whether the page took the click for itself, then stops the tab from opening.
+  await page.evaluate(() => window.addEventListener("click", (e) => { document.body.dataset.taken = String(e.defaultPrevented); e.preventDefault(); }));
+  for (const key of ["ControlOrMeta", "Shift"] as const) {
+    await page.evaluate(() => delete document.body.dataset.taken);
+    await jump(page).click({ modifiers: [key] });
+    await expect(page.locator("body")).toHaveAttribute("data-taken", "false");
+  }
+  await expect(page).toHaveURL(/id=7$/);
+});
+
+// The section the hash names is there only once the API has answered, after the browser has looked for it.
+test("a market opened or reloaded at #res-h lands on How it resolves below the header", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await stubApi(page, { ...liveRoutes(), "/v1/markets/7": { body: body({ question: HUGE }) } });
+  await page.goto("./markets/live/?id=7#res-h");
+  for (const how of ["opened", "reloaded"]) {
+    if (how === "reloaded") await page.reload();
+    await expect(rules(page), how).toBeInViewport({ ratio: 1 });
+    const header = (await page.locator("header").first().boundingBox())!;
+    await expect.poll(async () => (await rules(page).boundingBox())!.y, { message: how }).toBeGreaterThanOrEqual(header.height);
+    expect((await rules(page).boundingBox())!.y, how).toBeLessThan(header.height + 100);
+  }
+});
+
+/** Market 7 whose answer waits until `release` is called; each call of `hold` makes the next reads wait again. */
+async function heldMarket(page: Page) {
+  let release = () => {};
+  let held = Promise.resolve();
+  const hold = () => {
+    held = new Promise<void>((resolve) => (release = resolve));
+  };
+  hold();
+  await stubApi(page, { ...liveRoutes(), "/v1/markets/7": { body: body({ question: HUGE }) } });
+  await page.route("**/v1/markets/7", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  return { hold, release: () => release() };
+}
+
+test("a visitor who scrolls before the market arrives is not moved to #res-h, opened or reloaded", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 300 });
+  const market = await heldMarket(page);
+  await page.goto("./markets/live/?id=7#res-h");
+  for (const how of ["opened", "reloaded"]) {
+    if (how === "reloaded") {
+      market.hold();
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+      await page.reload();
+    }
+    await expect(page.getByTestId("live-state"), how).toHaveCount(0);
+    // Scripts are in: the held read is what the page waits for.
+    await page.waitForLoadState("load");
+    await expect(page.locator("main h1"), how).toBeVisible();
+    await page.mouse.move(700, 150);
+    await page.mouse.wheel(0, 40);
+    await expect.poll(() => page.evaluate(() => window.scrollY), { message: how }).toBeGreaterThan(0);
+    market.release();
+    await expect(page.getByTestId("live-state"), how).toBeVisible();
+    await expect(rules(page), how).not.toBeInViewport();
+  }
+});
+
+test("a market left before it arrived and reached again with Back does not jump to #res-h", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  const market = await heldMarket(page);
+  await page.goto("./markets/live/?id=7#res-h");
+  await page.locator("header").getByRole("link", { name: "Team" }).click();
+  await expect(page.locator("main h1")).toHaveText("The people behind Blink");
+  await page.goBack();
+  await expect(page).toHaveURL(/id=7#res-h$/);
+  market.release();
+  await expect(page.getByTestId("live-state")).toBeVisible();
+  await expect(rules(page)).not.toBeInViewport();
+});
+
 test("the facts are consensus, state, close and source; the deadlines are under How it resolves, to the second", async ({ page }) => {
   await open(page);
   expect(await factLabels(page)).toEqual(["Agent consensus · YES", "State", "Close", "Source"]);

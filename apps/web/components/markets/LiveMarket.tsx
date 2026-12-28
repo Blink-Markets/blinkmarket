@@ -78,6 +78,20 @@ async function refresh(id: string, kept: Shown, emit: (loaded: Loaded) => void):
 const time = (seconds: number, toSeconds = false) => formatUnixUtc(seconds, toSeconds) ?? "Not available";
 const pct = (v: number) => `${v.toFixed(1)}%`;
 
+// A market opened or reloaded at "#res-h" has no such section until the API has answered, after the browser
+// has looked for it. So the page goes there itself, once for the load of the document, and not
+// once the visitor has done anything (leaving the market takes a click or a key, so Back never jumps).
+let toRules = false;
+let reloaded = false;
+if (typeof window !== "undefined") {
+  const type = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
+  toRules = type !== "back_forward";
+  reloaded = type === "reload";
+  for (const event of ["wheel", "touchstart", "keydown", "pointerdown"]) {
+    window.addEventListener(event, () => (toRules = false), { once: true, passive: true });
+  }
+}
+
 /** The sources shown with the facts; "How it resolves" lists them all. */
 const FACT_SOURCES = 2;
 
@@ -190,6 +204,13 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
   const sources = spec.ok ? spec.spec.sources.flatMap((url) => addressParts(url) ?? []) : [];
   const closeLocal = formatUnixLocal(m.closeAt);
   const closeLocalToSeconds = formatUnixLocal(m.closeAt, true);
+  useEffect(() => {
+    if (!toRules) return;
+    toRules = false;
+    // A page scrolled meanwhile (by the scrollbar, say) stays. After a reload it is the browser that scrolls:
+    // it puts back what it can of the old position in a page that is still short.
+    if (window.location.hash === "#res-h" && (reloaded || window.scrollY === 0)) document.getElementById("res-h")?.scrollIntoView();
+  }, []);
 
   return (
     <div className={`container ${styles.page}`}>
