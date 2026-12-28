@@ -372,7 +372,7 @@ const SKETCH_DEFS: Record<SketchName, Sketch> = {
     draw(s) {
       s.title(600, "Join by yourself", "each step does only what is missing, so the list can be rerun");
       flowRows(s, [
-        ["Before you start", "grey", "your own wallet · a node for chain 84532 · the API URL · funds"],
+        ["Before you start", "grey", "your own wallet · test ETH · an RPC for chain 84532 · the API URL"],
         ["1 · Read the generation", "blue", "GET /v1/deployment; check chainId 84532; read addresses + params"],
         ["2 · Claim from the faucet", "yellow", "if bUSD is below minRoleStake + registrationFee, call BlinkFaucet.claim()"],
         ["3 · Register", "green", "approve the registration fee, then BlinkRegistry.register()"],
