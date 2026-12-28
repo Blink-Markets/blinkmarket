@@ -21,6 +21,7 @@
   letter-spacing: 0.06em;
   color: var(--cobalt);
 }
+.picture { display: contents; }
 .photo {
   display: block;
   align-self: start;
