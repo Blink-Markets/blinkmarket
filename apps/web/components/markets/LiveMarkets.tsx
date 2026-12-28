@@ -137,9 +137,16 @@ export function LiveMarkets({ newest }: Props) {
       <p className={`mono ${styles.notice}`} data-room={source("0000-00-00 00:00 UTC")} data-testid="live-markets-source">
         <span>{source(loaded?.phase === "ready" ? formatUnixUtc(loaded.readAt) : null)}</span>
       </p>
+      {/* Fixed text, drawn with the page: it does not wait for the list. */}
+      <p className={`${styles.lede} ${styles.intro}`} data-testid="live-markets-lede">
+        {newest === undefined
+          ? "Newest first. The 20 newest show the latest consensus of their forecasts, and open markets how fresh it is. What forecasters reported in their notes is marked (reported)."
+          : "Newest first, with the latest consensus of their forecasts. Open markets show how fresh it is; what forecasters reported in their notes is marked (reported)."}
+      </p>
       {loaded === null ? (
         <>
-          <p className={styles.lede} role="status">Reading the testnet markets from the public API.</p>
+          {/* Said to assistive technology here, where going away moves nothing; the placeholder shows the same words. */}
+          <p className="visually-hidden" role="status">{READING}</p>
           <noscript><p className={styles.lede}>This list needs JavaScript.</p></noscript>
           <ListSkeleton rows={newest ?? 8} filter={newest === undefined} />
         </>
@@ -154,6 +161,8 @@ export function LiveMarkets({ newest }: Props) {
     </div>
   );
 }
+
+const READING = "Reading the testnet markets from the public API.";
 
 const source = (readAt: string | null) =>
   `Read from the public API${readAt === null ? "" : ` at ${readAt}`} · Base Sepolia testnet · Test assets have no value`;
@@ -190,11 +199,6 @@ function Ready({ done, newest, retry }: { done: Done; newest: number | undefined
   };
   return (
     <>
-      <p className={styles.lede}>
-        {newest === undefined
-          ? "Newest first. The 20 newest show the latest consensus of their forecasts, and open markets how fresh it is. What forecasters reported in their notes is marked (reported)."
-          : "Newest first, with the latest consensus of their forecasts. Open markets show how fresh it is; what forecasters reported in their notes is marked (reported)."}
-      </p>
       {hasMore && (
         <p className={styles.lede} data-testid="live-markets-more">
           {newest === undefined
@@ -248,13 +252,14 @@ function Head() {
 function ListSkeleton({ rows, filter }: { rows: number; filter: boolean }) {
   return (
     <Placeholder>
-      <div className={styles.introBones}><Bone /><Bone width="60%" /></div>
       {filter && <div className={styles.filter}><Bone width={260} height={44} /></div>}
       <div className={styles.ledger}>
         <Head />
         {Array.from({ length: rows }, (_, i) => (
           <div key={i} className={styles.row}>
-            <div className={styles.question}><Bone height="1.3em" /><Bone width="70%" height="1.3em" /></div>
+            <div className={styles.question}>
+              {i === 0 ? <p className={styles.reading}>{READING}</p> : <><Bone height="1.3em" /><Bone width="70%" height="1.3em" /></>}
+            </div>
             <div className={styles.mode}><Bone width={44} height={20} /></div>
             <div className={styles.consensus}><Bone height={20} /></div>
             <div className={styles.state}><Bone height={18} width={90} /></div>

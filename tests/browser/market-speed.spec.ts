@@ -120,6 +120,72 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
   });
 }
 
+// The sentence about the list is fixed text: it does not wait for the API. The markets are open or finished, so
+// the groups take one row on a phone too: how many groups there are is not known before the list is.
+const openOrFinished = forty.map((item) => (item.market.marketId === "40" ? item : listItem(item.market.marketId, { title: `Testnet question ${item.market.marketId}`, state: "FINAL", finalOutcome: "YES" })));
+for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as const) {
+  for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
+    test(`on ${device} ${name} draws the sentence about its list at once, and nothing moves when the list arrives`, async ({ page, request }) => {
+      expect(await (await request.get(path)).text()).toContain("Newest first");
+      await page.setViewportSize(size);
+      const shifts = await watchShifts(page);
+      const list = held(() => ({ body: marketsPageBody(openOrFinished) }));
+      await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
+      await page.goto(path);
+      const lede = page.getByTestId("live-markets-lede");
+      await expect(lede).toContainText("Newest first");
+      // The list is read once it is near the screen.
+      await lede.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(lede).toBeVisible();
+      await expect(page.getByRole("status")).toHaveText("Reading the testnet markets from the public API.");
+      await expect(page.getByTestId("skeleton").getByText("Reading the testnet markets from the public API.")).toBeVisible();
+      /** Where the sentence and the top of the table under it are on the page. */
+      const places = () =>
+        lede.evaluate((el) => {
+          const table = el.parentElement!.querySelector('[class*="ledger"]')!;
+          return [el.getBoundingClientRect().top, el.getBoundingClientRect().height, table.getBoundingClientRect().top].map((y) => Math.round(y + window.scrollY));
+        });
+      const before = await places();
+      list.release();
+      await expect(rows(page).first()).toBeVisible();
+      await expect(page.getByRole("status")).toHaveCount(0);
+      expect(await places()).toEqual(before);
+      const { cls, shifts: moved } = await shifts();
+      // On the home page more content follows the list, and it moves by what real rows differ from the placeholder's.
+      if (path === "./markets") expect(cls, moved.join("; ")).toBe(0);
+      else expect(cls, moved.join("; ")).toBeLessThan(0.05);
+    });
+  }
+}
+
+// The sentence is drawn before the web font is there, so its lines must be the same in the stand-in.
+for (const width of [375, 1440]) {
+  for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
+    test(`at ${width} px on ${name} the web font arriving moves nothing under the sentence about the list`, async ({ page, browserName }) => {
+      test.skip(browserName !== "chromium", "layout shift is reported by Chromium only, and the stand-in sizes were measured there");
+      await page.setViewportSize({ width, height: 900 });
+      let arrive: () => void = () => undefined;
+      const until = new Promise<void>((resolve) => (arrive = resolve));
+      await page.route("**/*.woff2", async (route) => (await until, route.continue()));
+      const list = held(() => ({ body: marketsPageBody(forty) }));
+      await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
+      await page.goto(path, { waitUntil: "domcontentloaded" });
+      const lede = page.getByTestId("live-markets-lede");
+      await lede.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(page.getByTestId("skeleton")).toBeAttached();
+      const geist = () => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Geist" && f.status === "loaded"));
+      expect(await geist(), "drawn in the stand-in").toBe(false);
+      const places = () =>
+        lede.evaluate((el) => [el.getBoundingClientRect().height, el.parentElement!.querySelector('[class*="ledger"]')!.getBoundingClientRect().top + window.scrollY - el.getBoundingClientRect().top - window.scrollY].map(Math.round));
+      const before = await places();
+      arrive();
+      await expect.poll(geist).toBe(true);
+      await drawnFrames(page);
+      expect(await places()).toEqual(before);
+    });
+  }
+}
+
 test("the placeholder is hidden from assistive technology and still under reduced motion", async ({ page }) => {
   await stubApi(page, { ...listRoutes(), "/v1/markets": held(() => ({})).handler });
   await page.goto("./markets");
