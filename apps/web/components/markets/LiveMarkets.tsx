@@ -165,7 +165,7 @@ export function LiveMarkets({ newest }: Props) {
 const READING = "Reading the testnet markets from the public API.";
 
 const source = (readAt: string | null) =>
-  `Read from the public API${readAt === null ? "" : ` at ${readAt}`} · Base Sepolia testnet · Test assets have no value`;
+  `Read from the public API${readAt === null ? "" : ` at ${readAt}`} · Base Sepolia testnet`;
 
 const groupNames: Record<Filter, string> = {
   all: "All",

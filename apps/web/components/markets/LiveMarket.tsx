@@ -197,7 +197,7 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
       <div className={styles.tags}>
         <span className="tag">{m.replay ? "REPLAY" : "LIVE"}</span>
         <span className={`mono ${styles.notice}`} data-testid="live-source">
-          {asOf === null ? "Read from the public API" : `Read from the public API at ${asOf}`} · Base Sepolia testnet · Test assets have no value
+          {asOf === null ? "Read from the public API" : `Read from the public API at ${asOf}`} · Base Sepolia testnet
         </span>
       </div>
       <h1 className={styles.title}>{spec.ok ? spec.spec.title : `Market ${id}`}</h1>

@@ -175,11 +175,12 @@ test("the live page files carry no status words, platform names or invitations, 
     "Try again",
     "Read from the public API at",
     "Base Sepolia testnet",
-    "Test assets have no value",
     "Testnet market",
     "Trade reasoning",
     "Blink checks neither them nor the fills",
   ]) assert.ok(all.includes(text), text);
+  // The notice lines of the market page and of the list no longer say it.
+  for (const source of [all, read("components/markets/LiveMarkets.tsx")]) assert.doesNotMatch(source, /Test assets have no value/);
   assert.ok(readdirSync("apps/web/app/markets").includes("live"));
 });
 

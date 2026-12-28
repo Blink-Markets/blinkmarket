@@ -790,8 +790,9 @@ for (const [name, path] of [["the markets page", "./markets"], ["the home page",
     const source = page.getByTestId("live-markets-source");
     await source.scrollIntoViewIfNeeded();
     // The API's own clock, as on the market page.
-    const text = "Read from the public API at 2026-12-04 16:05 UTC · Base Sepolia testnet · Test assets have no value";
+    const text = "Read from the public API at 2026-12-04 16:05 UTC · Base Sepolia testnet";
     await expect(source).toHaveText(text);
+    await expect(page.locator("main")).not.toContainText("Test assets have no value");
     await page.getByRole("link", { name: "Testnet question 40", exact: true }).click();
     await expect(page.getByTestId("live-consensus")).toBeVisible();
     down = true;
