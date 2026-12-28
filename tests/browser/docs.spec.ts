@@ -180,3 +180,37 @@ test("the docs sidebar and the contents list stay below the site header while th
     for (const list of [".docs-sidebar", ".docs-toc"]) await expectClearOfHeader(page, list);
   }
 });
+
+test("a link reached backwards with the keyboard is not hidden by the site header", async ({ page }) => {
+  await page.goto("./docs/faq");
+  await page.waitForLoadState("networkidle");
+  const links = page.locator(".docs-article a[href]:not(.docs-anchor)");
+  const count = await links.count();
+  let reached = 0;
+  for (let i = count - 2; i >= 1 && reached < 3; i -= 3) {
+    // Start one link further on, with the wanted link just under the header.
+    await links.nth(i + 1).evaluate((el) => (el as HTMLElement).focus({ preventScroll: true }));
+    await links.nth(i).evaluate((el) => window.scrollTo({ top: window.scrollY + el.getBoundingClientRect().top - 20, behavior: "instant" }));
+    if ((await page.evaluate(() => window.scrollY)) < 200) break;
+    await page.keyboard.press("Shift+Tab");
+    // The mark of a heading may stand between the two links.
+    if (!(await links.nth(i).evaluate((el) => el === document.activeElement))) continue;
+    reached += 1;
+    await expect.poll(() => page.evaluate(() => {
+      const header = document.querySelector("header")!.getBoundingClientRect().bottom;
+      return Math.round(document.activeElement!.getClientRects()[0]!.top - header);
+    }), { message: `link ${i}` }).toBeGreaterThanOrEqual(0);
+  }
+  expect(reached).toBe(3);
+});
+
+test("focus on a link of the site header leaves the docs page where it is", async ({ page }) => {
+  await page.goto("./docs/trust");
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => window.scrollTo({ top: 1500, behavior: "instant" }));
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(1000);
+  await page.locator("header a").first().focus();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+});
