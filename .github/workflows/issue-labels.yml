@@ -16,18 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-      # Anyone can open an issue. Its text reaches the script only as an environment value, never through ${{ }} in the
-      # command, and the script prints nothing but labels from its own list.
+      # The script reads the issue from the event file: no text of an issue is put into a command.
       - env:
-          ISSUE_BODY: ${{ github.event.issue.body }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          labels=()
-          while IFS= read -r label; do labels+=(-f "labels[]=$label"); done < <(node scripts/issue-labels.ts)
-          if [ "${#labels[@]}" -eq 0 ]; then
-            echo "::warning::No priority or area in the issue: add the labels by hand (CONTRIBUTING.md, Issues)."
-            exit 0
-          fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/labels" "${labels[@]}" --silent
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/issue-labels.ts
