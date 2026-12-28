@@ -12,12 +12,11 @@ import {
   DisputeDetail,
   DisputesPage,
   FeesResponse,
-  MarketDetail,
-  MarketsPage,
   PositionsPage,
   ReadPageQuery,
   TemplatesPage,
 } from "./read-api.ts";
+import { MarketDetail, MarketsPage } from "./read-api-markets.ts";
 import { MarketStateName } from "./protocol.ts";
 import {
   FreshnessBatchQuery,
