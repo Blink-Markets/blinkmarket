@@ -73,6 +73,30 @@ export async function send(
 const read = (ctx: AgentContext, request: Record<string, unknown>) =>
   ctx.publicClient.readContract(request as never) as Promise<never>;
 
+/** The registry refuses to join this role (`RoleAlreadyJoined`), although the agent does not hold it. */
+type Unjoinable = { code: "ROLE_EXITING" | "ROLE_STAKE_TOO_LOW"; stake: bigint };
+
+/**
+ * Whether the agent holds a role, can join it, or neither. `hasRole` alone does not tell the last two apart: it
+ * also denies a role that is exiting or was slashed below the minimum, which the registry still has on record. Such
+ * a role keeps a stake above zero (a slash takes a part of it, rounded down), and one never joined, or withdrawn,
+ * has none. A stake that still reaches the minimum is one that is exiting; a smaller one was slashed, and may be
+ * exiting as well.
+ */
+export async function roleState(ctx: AgentContext, role: number): Promise<"held" | "joinable" | Unjoinable> {
+  const of = (functionName: "hasRole" | "roleStake") =>
+    read(ctx, {
+      address: ctx.deployment.generation.registry as Hex,
+      abi: agentAbi.registry,
+      functionName,
+      args: [ctx.account.address, role],
+    });
+  if ((await of("hasRole")) as boolean) return "held";
+  const stake = (await of("roleStake")) as bigint;
+  if (stake === 0n) return "joinable";
+  return { code: stake >= BigInt(ctx.deployment.params.minRoleStake) ? "ROLE_EXITING" : "ROLE_STAKE_TOO_LOW", stake };
+}
+
 /**
  * Makes sure the agent holds `needed` base units of the deployment's collateral. A deployment that counts in
  * a vault's shares: when the agent is short of shares, it claims from the faucet if it is also short of the
