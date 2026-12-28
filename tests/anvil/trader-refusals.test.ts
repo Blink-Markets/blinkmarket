@@ -16,6 +16,8 @@ import { UNIT_18 } from "../helpers/units.ts";
 const POLL_MS = 100;
 /** A wallet that takes every signature after a loop of 77,000 turns, about 2,000,000 gas. */
 const BURNING_WALLET: Hex = "0x62012cc85b6001900380600457631626ba7e60e01b5f5260205ff3";
+/** A wallet that takes every signature once it has burned all but 4,096 of the gas it is given. */
+const BURN_ALL_WALLET: Hex = "0x5b6110005a11600057631626ba7e60e01b5f5260205ff3";
 
 test(
   "on a real chain the trader sends no fill above its gas ceiling, and nothing while its role is slashed or exiting",
@@ -29,7 +31,7 @@ test(
       const { anvil } = stack;
       const { accounts } = anvil;
       await stack.onboard("admin", ROLE.CREATOR);
-      for (const maker of ["maker", "taker2"] as const) {
+      for (const maker of ["maker", "trader", "taker2"] as const) {
         await stack.onboard(maker, ROLE.MAKER);
         await stack.depositMaker(maker, 100n * UNIT_18);
       }
@@ -39,10 +41,16 @@ test(
       await stack.sync();
       const quoting = [
         { account: accounts.maker, priceBps: "3000", client: createBlinkClient(stack.apiUrl, await stack.keyFor(accounts.maker)) },
+        { account: accounts.trader, priceBps: "3500", client: createBlinkClient(stack.apiUrl, await stack.keyFor(accounts.trader)) },
         { account: accounts.taker2, priceBps: "4000", client: createBlinkClient(stack.apiUrl, await stack.keyFor(accounts.taker2)) },
       ];
-      // The cheaper maker's account now has code, as with an EIP-7702 delegation.
-      await anvil.publicClient.request({ method: "anvil_setCode" as never, params: [accounts.maker.address, BURNING_WALLET] as never });
+      const rpc = (method: string, params: unknown[]) => anvil.publicClient.request({ method: method as never, params: params as never });
+      // The two cheaper makers' accounts now have code, as with an EIP-7702 delegation. The estimate of the first is a
+      // number above the ceiling. The second leaves too little gas for the fill at any limit, so with the gas limit of
+      // the target chain's node (16,777,216) the estimate is an error, not a number.
+      await rpc("anvil_setCode", [accounts.maker.address, BURNING_WALLET]);
+      await rpc("anvil_setCode", [accounts.trader.address, BURN_ALL_WALLET]);
+      await rpc("evm_setBlockGasLimit", ["0x1000000"]);
       const answered = new Set<string>();
       bots = (async () => {
         while (running) {
@@ -89,8 +97,9 @@ test(
       if (events("filled").length === 0) await trade(ctx);
       assert.deepEqual(
         events("maker_set_aside").map((l) => [String(l.maker).toLowerCase(), l.reason]),
-        [[accounts.maker.address.toLowerCase(), "FILL_GAS_TOO_HIGH"]],
+        [accounts.maker, accounts.trader].map((a) => [a.address.toLowerCase(), "FILL_GAS_TOO_HIGH"]),
       );
+      assert.equal(events("fill_outcome_unknown").length, 0);
       assert.equal(events("filled").length, 1);
       const fill = await anvil.publicClient.getTransaction({ hash: events("filled")[0]!.txHash as Hex });
       assert.ok(fill.gas <= MAX_FILL_GAS);
@@ -100,7 +109,6 @@ test(
       // topped up, and then given up: `joinRole` reverts in both states, and the trader sends nothing.
       await stack.createOpenMarket(600n, true, 10n);
       const { registry, resolution } = stack.d.generation as Record<"registry" | "resolution", Hex>;
-      const rpc = (method: string, params: unknown[]) => anvil.publicClient.request({ method: method as never, params: params as never });
       const joining = () =>
         anvil.publicClient.simulateContract({
           address: registry,

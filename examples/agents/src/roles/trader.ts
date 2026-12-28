@@ -299,6 +299,23 @@ function executionRevert(error: unknown): { data: string | undefined } | undefin
 }
 
 /**
+ * Whether the node says that no gas up to its own limit is enough for an estimated fill (geth: "gas required exceeds
+ * allowance", Base: "out of gas: gas required exceeds"; neither has revert data). The node also lowers that limit to
+ * what the taker's balance pays for: only a taker that can pay for the ceiling, at twice the gas price, learns from it
+ * that the fill needs more.
+ */
+async function needsMoreThanCeiling(ctx: AgentContext, error: unknown): Promise<boolean> {
+  if (!(error instanceof BaseError)) return false;
+  const ranOutOfGas = (cause: unknown) => /gas required exceeds|out of gas/i.test(String((cause as { details?: unknown }).details));
+  if (!error.walk(ranOutOfGas)) return false;
+  const [balance, gasPrice] = await Promise.all([
+    ctx.publicClient.getBalance({ address: ctx.account.address }),
+    ctx.publicClient.getGasPrice(),
+  ]);
+  return balance >= MAX_FILL_GAS * gasPrice * 2n;
+}
+
+/**
  * Sends one fill and returns only when its outcome is known. The fill is written to the saved state
  * before it is sent, so a crash or a failed tick cannot make a later tick buy again: that tick
  * settles the same record first.
@@ -320,7 +337,7 @@ async function sendFill(
     functionName: "fillQuote",
     args: [quote, signature],
   };
-  // The estimate is a step of its own: only a revert it reports says for sure that nothing was sent.
+  // The estimate is a step of its own: a refusal it reports says for sure that nothing was sent.
   let sending = false;
   try {
     const estimate = await ctx.publicClient.estimateContractGas({ ...request, account: ctx.account } as never);
@@ -331,6 +348,7 @@ async function sendFill(
   } catch (error) {
     const revert = sending ? undefined : executionRevert(error);
     if (revert) return { landed: false, reason: "FILL_REJECTED_BEFORE_SEND", revert: revert.data };
+    if (!sending && (await needsMoreThanCeiling(ctx, error))) return { landed: false, reason: "FILL_GAS_TOO_HIGH" };
     // Anything else, and any error of the send itself, leaves open whether the fill will land.
     ctx.log("fill_outcome_unknown", { marketId });
     return awaitFill(ctx, s, pending);
@@ -570,18 +588,16 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memo
      * The quote to take: the cheapest, until one ran out of time under its approval or its fill. From then on it
      * is the cheapest that outlasts another wait as long, with the usual time to fill on top; when none does, the one
      * that lasts longest. So makers of short quotes cannot keep a usable one from being taken, and nobody is set
-     * aside for a slow approval. `cheapest` says whether a cheaper quote was passed over.
+     * aside for a slow approval.
      */
     const pick = (quotes: Awaited<ReturnType<typeof verifyAll>>) => {
       const slow = slowSeconds;
-      let best = quotes[0];
-      if (slow !== undefined) {
-        const lasts = (q: (typeof quotes)[number]) => BigInt(q.quote.expiresAt) - q.checkedAt;
-        best =
-          quotes.find((q) => lasts(q) >= slow + DEFAULT_MIN_VALIDITY_SECONDS) ??
-          quotes.reduce<typeof best>((a, b) => (a && lasts(a) >= lasts(b) ? a : b), undefined);
-      }
-      return best && { ...best, cheapest: best === quotes[0] };
+      if (slow === undefined) return quotes[0];
+      const lasts = (q: (typeof quotes)[number]) => BigInt(q.quote.expiresAt) - q.checkedAt;
+      return (
+        quotes.find((q) => lasts(q) >= slow + DEFAULT_MIN_VALIDITY_SECONDS) ??
+        quotes.reduce<(typeof quotes)[number] | undefined>((a, b) => (a && lasts(a) >= lasts(b) ? a : b), undefined)
+      );
     };
     /** Sets the maker aside for the pass; at the cap, the pass ends. */
     const putAside = (maker: string, reason: string) => {
@@ -607,9 +623,9 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memo
     // as a sent fill).
     while (best) {
       if (worthBps - Number(best.quote.priceBps) < MIN_EDGE_BPS) {
-        // With a maker set aside, or a cheaper quote passed over for its time, this is not the best price the
-        // market offered: it is not passed on.
-        if (setAside.size > 0 || !best.cheapest) {
+        // With a maker set aside, or a quote lost to time, this is not the best price the market offered: it is
+        // not passed on.
+        if (setAside.size > 0 || slowSeconds !== undefined) {
           const reason = setAside.size > 0 ? "no_edge_after_refusal" : "no_edge_after_expiry";
           ctx.log(reason, {
             marketId,
@@ -676,7 +692,7 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memo
       if (fill.landed) return;
       // An expired, unused quote says nothing about the maker: the send may never have arrived.
       if (fill.reason === "QUOTE_EXPIRED_UNUSED") {
-        ranOut(BigInt(q.expiresAt) - best.checkedAt);
+        ranOut((await chainSeconds(ctx)) - best.checkedAt);
         break;
       }
       // A full market refuses every maker.

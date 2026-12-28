@@ -23,12 +23,12 @@ import { MAX_FILL_GAS, createTrader } from "../examples/agents/src/roles/trader.
  * The error viem raises when the node answers a `fillQuote` call with `code`: its own wrapping, which
  * calls a `-32603` a revert too. `data` is the revert data, when the answer has any.
  */
-const nodeError = (code: number, data?: Hex) =>
+const nodeError = (code: number, data?: Hex, message = code === 3 ? "execution reverted" : "Internal error") =>
   getContractError(
     new RpcRequestError({
       body: {},
       url: "http://node.test",
-      error: { code, message: code === 3 ? "execution reverted" : "Internal error", data },
+      error: { code, message, data },
     }),
     { abi: agentAbi.markets, functionName: "fillQuote", args: [] },
   );
@@ -1060,6 +1060,44 @@ test("a maker whose new quote lasts is taken again after a slow approval of its 
   assert.deepEqual(run.tried, [addressOf(bad)]);
 });
 
+test("the longest wait of the pass counts, not the last one", async () => {
+  // The first approval takes 20 seconds, the second 6: the third RFQ asks for 26, not for 12.
+  const run = bobWithMakers((rfq) => [
+    { ...atBad, expiresAt: rfq === 1 ? "1020" : rfq === 2 ? "1006" : "1015" },
+    ...(rfq === 3 ? [atGood] : []),
+  ]);
+  const write = run.walletClient.writeContract;
+  run.walletClient.writeContract = async (request) => {
+    if (request.functionName === "approve" && run.rfqs.length < 3) run.time.now += run.rfqs.length === 1 ? 20n : 6n;
+    return write(request);
+  };
+  await run.tick();
+  assert.deepEqual(run.tried, [addressOf(good)]);
+});
+
+test("a sent fill counts the whole wait for its outcome, not the life of its quote", async () => {
+  const lives = ["1010", "1020", "1030", "1050"];
+  const run = bobWithMakers(() =>
+    lives.map((expiresAt, i) => ({ account: makerNo(300 + i), priceBps: String(3000 + i), expiresAt })),
+  );
+  const write = run.walletClient.writeContract;
+  run.walletClient.writeContract = async (request) => {
+    if (request.functionName !== "fillQuote" || run.rfqs.length > 1) return write(request);
+    run.time.now = 1040n;
+    throw new Error("ANSWER_LOST");
+  };
+  await run.tick();
+  assert.deepEqual(run.tried, [addressOf(makerNo(300)), addressOf(makerNo(303))]);
+});
+
+test("no edge after an expiry backs the market off, also when the only quote left is the cheapest", async () => {
+  const run = bobWithMakers((rfq) => (rfq === 1 ? [{ ...atBad, expiresAt: "1006" }] : [dear]));
+  slowApprovals(run, 6n);
+  await run.tick();
+  assert.deepEqual(backOffs(run), [["1", "no_edge_after_expiry", 1]]);
+  assert.deepEqual(passedOn(run), []);
+});
+
 test("a dearer quote without the edge, taken for its time, backs the market off and passes on nothing", async () => {
   const run = bobWithMakers(() => [{ ...atBad, expiresAt: "1006" }, dear]);
   slowApprovals(run, 6n);
@@ -1724,6 +1762,59 @@ test("a market past the first page of the listing is traded", async () => {
   assert.deepEqual(asked, [{ state: "OPEN", limit: 100 }, { state: "OPEN", limit: 100, after: "100" }]);
 });
 
+/** The estimate of a fill of `maker` fails as the node says `error`; the trader holds `balance` wei at 1 gwei a gas. */
+function gasRunsOut(run: ReturnType<typeof bobWithMakers>, maker: string, error: Error, balance: bigint) {
+  Object.assign(run.publicClient, { getBalance: async () => balance, getGasPrice: async () => 10n ** 9n });
+  const estimate = run.publicClient.estimateContractGas;
+  run.publicClient.estimateContractGas = async (request) => {
+    if (request.functionName === "fillQuote" && (request.args![0] as { maker: string }).maker.toLowerCase() === maker) {
+      run.tried.push(maker);
+      throw error;
+    }
+    return estimate(request);
+  };
+}
+
+// What Base's node and geth answer to an estimate that no gas up to their own limit is enough for.
+for (const [code, message] of [
+  [-32003, "out of gas: gas required exceeds: 16777216"],
+  [-32000, "gas required exceeds allowance (50000000)"],
+] as const)
+  test(`a wallet that uses up all the gas of an estimate (${code}) is set aside without a wait`, async () => {
+    const run = bobWithMakers(() => [atBad, atGood]);
+    gasRunsOut(run, addressOf(bad), nodeError(code, undefined, message), 10n ** 18n);
+    await run.tick();
+    assert.deepEqual(run.tried, [addressOf(bad), addressOf(good)]);
+    assert.deepEqual(run.events("maker_set_aside").map((l) => [l.maker, l.reason]), [[addressOf(bad), "FILL_GAS_TOO_HIGH"]]);
+    assert.equal(run.events("fill_outcome_unknown").length, 0);
+    assert.equal(run.rfqs.length, 1);
+    assert.equal(run.chain.minted, 10n);
+  });
+
+test("a node limit that the trader's own balance can have set blames no maker", async () => {
+  const run = bobWithMakers(() => [atBad]);
+  // 1,500,000 gas at twice 1 gwei is 0.003 ETH; the trader holds one wei less.
+  gasRunsOut(run, addressOf(bad), nodeError(-32000, undefined, "gas required exceeds allowance (900000)"), 3n * 10n ** 15n - 1n);
+  await assert.rejects(run.tick(), /TIMEOUT waiting for the fill's outcome/);
+  assert.equal(run.events("maker_set_aside").length, 0);
+});
+
+test("the last market of the tenth page is traded, and no eleventh page is asked for", async () => {
+  const { ctx, rfqMarkets } = traderOn([]);
+  let pages = 0;
+  (ctx.client as unknown as { listMarkets: () => Promise<unknown> }).listMarkets = async () => {
+    pages++;
+    const items = Array.from({ length: 100 }, (_, i) => {
+      const id = (pages - 1) * 100 + i + 1;
+      return open(String(id), id < 1000 ? "5" : "100", "0");
+    });
+    return { items, next: String(pages * 100) };
+  };
+  await assert.rejects(createTrader({ pollMs: 1, waitMs: { quotes: 50 } })(ctx), BlinkApiError);
+  assert.deepEqual(rfqMarkets, ["1000"]);
+  assert.equal(pages, 10);
+});
+
 /** The registry's record of this trader's TAKER role, which a test changes, and what the trader sends for it. */
 function withRole(run: ReturnType<typeof bobWithMakers>, role: { held: boolean; stake: bigint }) {
   const chainClient = run.bob.ctx.publicClient as unknown as { readContract: (r: Request) => Promise<unknown> };
@@ -1763,6 +1854,18 @@ for (const [what, code, stakeOf] of [
     await run.tick();
     assert.deepEqual(sent, [...(exiting ? ["approve", "joinRole"] : []), "approve", "fillQuote"]);
   });
+
+test("a role lost a second time is logged a second time", async () => {
+  const run = bobWithMakers(() => [atBad, dear]);
+  const role = { held: false, stake: minStake(run) };
+  withRole(run, role);
+  run.refusing.add(addressOf(bad));
+  for (const held of [false, true, false, false]) {
+    role.held = held;
+    await run.tick();
+  }
+  assert.deepEqual(run.events("role_not_joinable").map((l) => l.code), ["ROLE_EXITING", "ROLE_EXITING"]);
+});
 
 test("a trader that never joined joins once, before its first trade", async () => {
   const run = bobWithMakers(() => [atGood]);

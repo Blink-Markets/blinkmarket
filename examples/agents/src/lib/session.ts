@@ -80,7 +80,7 @@ type Unjoinable = { code: "ROLE_EXITING" | "ROLE_STAKE_TOO_LOW"; stake: bigint }
  * Whether the agent holds a role, can join it, or neither. `hasRole` alone does not tell the last two apart: it
  * also denies a role that is exiting or was slashed below the minimum, which the registry still has on record. Such
  * a role keeps a stake above zero (a slash takes a part of it, rounded down), and one never joined, or withdrawn,
- * has none. A stake that still reaches the minimum is one that is exiting; a smaller one was slashed, and may be
+ * has none (this holds while `roleSlashBps` is below 10,000, a whole stake). A stake that still reaches the minimum is one that is exiting; a smaller one was slashed, and may be
  * exiting as well.
  */
 export async function roleState(ctx: AgentContext, role: number): Promise<"held" | "joinable" | Unjoinable> {
