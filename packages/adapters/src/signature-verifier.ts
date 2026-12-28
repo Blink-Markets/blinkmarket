@@ -156,14 +156,29 @@ const noRpc = async (): Promise<never> => {
   throw new SignatureCheckUnavailable("RPC_NOT_CONFIGURED");
 };
 
+const RPC_TIMEOUT_MS = 5_000;
+
+/**
+ * `fetch` without the node's `Retry-After`: viem would wait that long before its repeat, for as long as the
+ * node says, while the request that needs the check stays open.
+ */
+const fetchNow: typeof fetch = async (input, init) => {
+  const response = await fetch(input, init);
+  if (!response.headers.has("retry-after")) return response;
+  const headers = new Headers(response.headers);
+  headers.delete("retry-after");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+};
+
 /**
  * The verifier over a plain JSON-RPC endpoint. Without an endpoint every check is unavailable. A
  * failed call is repeated once: a check is two or three calls, so with none a node that refuses a few
- * calls fails many checks, and with viem's three a node that limits us is asked four times.
+ * calls fails many checks, and with viem's three a node that limits us is asked four times. A node that
+ * never answers fails the check in about ten seconds.
  */
 export const rpcSignatureVerifier = (
   rpcUrl: string | undefined,
 ): SignatureVerifier =>
   rpcUrl
-    ? viemSignatureVerifier(createPublicClient({ transport: http(rpcUrl, { retryCount: 1 }) }))
+    ? viemSignatureVerifier(createPublicClient({ transport: http(rpcUrl, { retryCount: 1, timeout: RPC_TIMEOUT_MS, fetchFn: fetchNow }) }))
     : { verifyMessage: noRpc, verifyTypedData: noRpc };

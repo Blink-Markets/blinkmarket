@@ -116,8 +116,8 @@ test("a node or transport failure is unavailable, however it is worded, and neve
   for (const sent of [signature, wrapped]) await assert.rejects(ask(nobody, sent), SignatureCheckUnavailable);
 });
 
-/** A JSON-RPC node for an EOA's check, which answers 429 to the calls `refuses` names. */
-async function limitedNode(refuses: (method: string, seen: number) => boolean) {
+/** A JSON-RPC node for an EOA's check. The calls `fails` names get a 429 that asks for a long wait, or no answer. */
+async function limitedNode(fails: (method: string, seen: number) => boolean, how: "refuse" | "hang" = "refuse") {
   const seen = new Map<string, number>();
   const answers: Record<string, string> = { eth_blockNumber: "0x1", eth_getCode: "0x", eth_call: "0x01" };
   const server = createHttpServer((request, response) => {
@@ -127,7 +127,7 @@ async function limitedNode(refuses: (method: string, seen: number) => boolean) {
       const { id, method } = JSON.parse(body) as { id: number; method: string };
       const count = (seen.get(method) ?? 0) + 1;
       seen.set(method, count);
-      if (refuses(method, count)) return void response.writeHead(429).end();
+      if (fails(method, count)) return void (how === "refuse" && response.writeHead(429, { "retry-after": "40" }).end());
       response
         .writeHead(200, { "content-type": "application/json" })
         .end(JSON.stringify({ jsonrpc: "2.0", id, result: answers[method] }));
@@ -144,7 +144,7 @@ async function limitedNode(refuses: (method: string, seen: number) => boolean) {
   };
 }
 
-test("a signature check outlives one refusal of each call, and asks a node that keeps refusing twice", async () => {
+test("a signature check outlives one refusal of each call, and asks a node that keeps refusing twice", { timeout: 10_000 }, async () => {
   const message = "blink";
   const check = {
     address: testAccounts.maker.address,
@@ -164,5 +164,17 @@ test("a signature check outlives one refusal of each call, and asks a node that 
     assert.deepEqual(Object.fromEntries(down.seen), { eth_blockNumber: 2 });
   } finally {
     await down.close();
+  }
+});
+
+test("a signature check outlives one call that gets no answer, within seconds", { timeout: 9_000 }, async () => {
+  const message = "blink";
+  const signature = await testAccounts.maker.signMessage({ message });
+  const node = await limitedNode((method, count) => method === "eth_blockNumber" && count === 1, "hang");
+  try {
+    assert.equal((await node.verifier.verifyMessage({ address: testAccounts.maker.address, message, signature })).valid, true);
+    assert.deepEqual(Object.fromEntries(node.seen), { eth_blockNumber: 2, eth_getCode: 1, eth_call: 1 });
+  } finally {
+    await node.close();
   }
 });
