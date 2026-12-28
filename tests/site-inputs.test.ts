@@ -137,8 +137,14 @@ test("the tag job pushes the annotated site tag with its notes, makes no GitHub 
     const calls = join(root, "gh-calls");
     mkdirSync(bin);
     writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${calls}"\nexit 1\n`, { mode: 0o755 });
+    // Committed early on a UTC day, and run in a zone 12 hours behind, where it is still the day before: a tag dated in
+    // the local zone instead of UTC differs.
+    const committed = "2026-03-01T05:00:00Z";
     const env = {
       ...process.env,
+      TZ: "Etc/GMT+12",
+      GIT_AUTHOR_DATE: committed,
+      GIT_COMMITTER_DATE: committed,
       PATH: `${bin}${delimiter}${process.env.PATH}`,
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
@@ -158,8 +164,7 @@ test("the tag job pushes the annotated site tag with its notes, makes no GitHub 
     };
     const tagStep = (sha: string, baseline: string) =>
       spawnSync("bash", ["-c", step.run!], { cwd: work, env: { ...env, SHA: sha, BASELINE: baseline }, encoding: "utf8" });
-    const tagOf = (sha: string) =>
-      `site-${git(work, "-c", "core.abbrev=7", "show", "-s", "--format=%cd", "--date=format-local:%F", sha)}-${sha.slice(0, 7)}`;
+    const tagOf = (sha: string) => `site-${new Date(committed).toISOString().slice(0, 10)}-${sha.slice(0, 7)}`;
     const annotation = (tag: string) => git(origin, "tag", "-l", "--format=%(objecttype)%0a%(contents)", tag);
 
     git(root, "init", "-q", "--bare", origin);

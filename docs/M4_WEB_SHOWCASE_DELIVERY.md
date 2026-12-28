@@ -297,10 +297,10 @@ The market pages jumped when their data arrived, lost the list and the scroll po
 
 The releases of the website came too often, and the site is not handed out as a package.
 
-- **Scope.** The tag job of `.github/workflows/pages.yml` no longer creates a GitHub Release and takes no token. It still pushes the annotated `site-*` tag, the baseline of the next deploy decision, with the list of site commits; the message now starts `Site deploy <tag>`. A tag that exists ends the job successfully with nothing changed. What is deployed, and when, is unchanged. Releases and tags already on GitHub stay as they are.
+- **Scope.** The tag job of `.github/workflows/pages.yml` no longer creates a GitHub Release and takes no token. It still pushes the annotated `site-*` tag, the baseline of the next deploy decision, with the list of site commits; the message now starts `Site deploy <tag>`. A tag that exists ends the job successfully with nothing changed. What is deployed, and when, is unchanged. This change deletes no release or tag.
 - **Tests.** `tests/site-inputs.test.ts` runs the tag step against a scratch repository with a bare origin and a stand-in `gh`: the first tag, the notes of the next one, a tag that exists, and no `gh` call. `tests/ci-workflow.test.ts` holds that no workflow makes a release and that the tag is still pushed. Both failed before the change; six planted faults each turned a test red.
 - **Verification.** `pnpm check:changed` (the full `pnpm check`, 2822 tests), `pnpm build`, `pnpm build:services`, `pnpm test:service-build`, the Q13 invariants, `pnpm test:anvil`, `pnpm test:postgres`, `pnpm alpha:local`, `pnpm test:browsers:live`, `pnpm build:pages` with `check-pages-export` and the browser suite on Chromium, desktop and mobile (300 passed, 4 skipped) passed. The Forge suites and the restore drill were not run locally; CI runs them, as it does Firefox and WebKit.
-- **Limits.** The Pages workflow runs only on `main`, so the job itself is first exercised by the next deploy of a changed site.
+- **Limits.** The Pages workflow runs only on `main`, so the merge itself is the first real run of the job: `scripts/site-inputs.mjs` is a site input, so it deploys once with no visible change and makes one tag.
 
 [components/MarketLedger.tsx]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/components/MarketLedger.tsx
 [apps/web/content/sample-markets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/b3c27a8/apps/web/content/sample-markets.ts
