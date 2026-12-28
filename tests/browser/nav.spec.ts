@@ -29,22 +29,24 @@ test("prefetching the Team page does not download its photos", async ({ page }, 
   page.on("request", (request) => {
     if (/\/team\/[^/]+\.(png|jpg|webp)$/.test(new URL(request.url()).pathname)) photos.push(request.url());
   });
-  // The payload of the Team page itself: the one that lists what to preload for it.
-  const prefetch = page.waitForResponse((response) => {
-    const segment = response.request().headers()["next-router-segment-prefetch"] ?? "";
-    return segment.startsWith("/team/") && segment.endsWith("__PAGE__");
+  // The Team page's content lists what to preload for it. One more image is added at its end: once the browser asks for
+  // that one, it has acted on the whole list, and it still reads the list as this test writes it.
+  let content = "";
+  await page.route(/\/team[/?]/, async (route) => {
+    if (!route.request().headers()["next-router-segment-prefetch"]?.endsWith("__PAGE__")) return route.fallback();
+    const response = await route.fetch();
+    content = await response.text();
+    await route.fulfill({ response, body: `${content.trimEnd()}\n:HL["/listed-last.png","image"]\n` });
   });
+  await page.route("**/listed-last.png", (route) => route.fulfill({ status: 204 }));
+  const last = page.waitForRequest("**/listed-last.png");
   await page.goto("./");
-  // On mobile the Team link is only on screen, and so only prefetched, once the menu is open.
-  if (info.project.name.endsWith("-mobile")) await page.getByRole("button", { name: "Menu" }).click();
-  const payload = await (await prefetch).text();
-  // The browser has acted on the payload once the preload of the Team page's own stylesheet is in the document.
-  const stylesheets = [...payload.matchAll(/HL\["([^"]+\.css[^"]*)","style"/g)].map((match) => match[1]!);
-  expect(stylesheets.length).toBeGreaterThan(0);
-  for (const stylesheet of stylesheets) await expect(page.locator(`link[href="${stylesheet}"]`).first()).toBeAttached();
+  await last;
+  expect(content).toContain("brian-huang");
   expect(photos).toEqual([]);
 
   // The photos still load when the page is opened.
+  if (info.project.name.endsWith("-mobile")) await page.getByRole("button", { name: "Menu" }).click();
   await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Team" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("The people behind Blink");
   const images = page.locator("article img");

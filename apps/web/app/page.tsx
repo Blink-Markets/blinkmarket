@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { Link } from "../components/Link";
 import { Aperture } from "../components/home/Aperture";
 import { AdvantagesToggle } from "../components/home/AdvantagesToggle";
 import { IntroVideo } from "../components/home/IntroVideo";

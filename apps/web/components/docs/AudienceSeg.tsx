@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Link } from "../Link";
 
 export function AudienceSeg() {
   // The static export uses trailingSlash, where usePathname() returns "/docs/agents/"; compare without it.

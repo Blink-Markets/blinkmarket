@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { Link } from "../components/Link";
 import styles from "./not-found.module.css";
 
 export const metadata: Metadata = { title: "Page not found" };

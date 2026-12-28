@@ -1,8 +1,9 @@
 "use client";
 
 import { Fragment, useEffect, useState, type CSSProperties } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useReading } from "../../lib/when-idle.ts";
+import { Link } from "../Link";
 import { addressParts, formatUnixLocal, formatUnixUtc, isShortQuestion, type WindowView } from "../../content/market-view";
 import { getFreshness, getMarket, isMarketId, listForecastWindows } from "../../lib/api/reader.ts";
 import { stateLabel, toWindowViews } from "../../lib/api/to-view.ts";
@@ -140,12 +141,13 @@ export function LiveMarket() {
     };
   }, [id, valid, key, attempt]);
 
-  if (!valid) return <NotFound />;
   // The first page of a session starts with an empty memory, so the server HTML and the first render agree.
-  const kept = attempt === 0 ? recent.peek(id) : undefined;
+  const kept = valid && attempt === 0 ? recent.peek(id) : undefined;
   const loaded: Loaded | null = result !== null && result.key === key ? result.loaded : kept !== undefined ? { phase: "ready", ...kept } : null;
   const retry = () => setRetried({ id, times: attempt + 1 });
+  useReading(valid && (loaded === null || (loaded.phase === "ready" && loaded.list === null)));
 
+  if (!valid) return <NotFound />;
   if (loaded === null) return <MarketSkeleton id={id} status="Reading the market from the public API." />;
   if (loaded.phase === "notFound") return <NotFound />;
   if (loaded.phase === "error") {

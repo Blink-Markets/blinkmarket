@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { Link } from "../Link";
 
 type Group = { group: string; pages: { href: string; title: string }[] };
 
@@ -36,7 +36,7 @@ export function Sidebar({ groups }: { groups: Group[] }) {
               <ul>
                 {g.pages.map((p) => (
                   <li key={p.href}>
-                    <PageLink href={p.href} current={pathname === p.href} title={p.title} />
+                    <Link href={p.href} aria-current={pathname === p.href ? "page" : undefined}>{p.title}</Link>
                   </li>
                 ))}
               </ul>
@@ -46,17 +46,5 @@ export function Sidebar({ groups }: { groups: Group[] }) {
       </details>
       </nav>
     </aside>
-  );
-}
-
-// Every page of the docs is on screen in the sidebar, and prefetching them all is about 270 KB. One is fetched
-// when the pointer or the keyboard reaches its link.
-function PageLink({ href, current, title }: { href: string; current: boolean; title: string }) {
-  const [reached, setReached] = useState(false);
-  const reach = () => setReached(true);
-  return (
-    <Link href={href} prefetch={reached ? null : false} onPointerEnter={reach} onFocus={reach} aria-current={current ? "page" : undefined}>
-      {title}
-    </Link>
   );
 }

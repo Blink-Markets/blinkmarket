@@ -1,5 +1,5 @@
-import Link from "next/link";
 import type { CSSProperties } from "react";
+import { Link } from "./Link";
 import { withBase } from "../lib/base-path.ts";
 import { buildLandscape, buildStarField, type Sparkle } from "../lib/landscape";
 import styles from "./SiteFooter.module.css";

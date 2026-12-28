@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useReading, whenIdle } from "../../lib/when-idle.ts";
+import { Link } from "../Link";
 import { analysisWords, formatUnixUtc, type LiveGroup, type LiveRowRead, type LiveRowView } from "../../content/market-view";
 import { failureMessage, failureOf, type Failure } from "./read-failure.ts";
 import { RecentReads } from "./recent-reads.ts";
@@ -130,6 +131,8 @@ export function LiveMarkets({ newest }: Props) {
   const kept = attempt === 0 ? recent.peek(name) : undefined;
   const loaded: Loaded | null = result !== null && result.attempt === attempt ? result.loaded : kept !== undefined ? { phase: "ready", ...kept } : null;
   const retry = () => setAttempt((n) => n + 1);
+  // The whole list is at the top of its page, so it is read at once.
+  useReading(loaded === null && (near || newest === undefined));
 
   return (
     <div ref={root}>
@@ -186,10 +189,11 @@ const nothingIn: Record<Filter, string> = {
 
 function Ready({ done, newest, retry }: { done: Done; newest: number | undefined; retry: () => void }) {
   const { rows, hasMore, freshnessFailure } = done;
-  const router = useRouter();
   const [filter, setFilter] = useState<Filter>(newest === undefined ? lastFilter : "all");
-  // Every row links to one page, which reads the id itself: it is fetched once here, not once for each row.
-  useEffect(() => router.prefetch("/markets/live"), [router]);
+  const router = useRouter();
+  const linked = rows.some((row) => row.href !== null);
+  // Every row links to one page, which reads the id itself.
+  useEffect(() => (linked ? whenIdle(() => router.prefetch("/markets/live")) : undefined), [linked, router]);
 
   if (rows.length === 0) return <p className={styles.lede} data-testid="live-markets-empty">{nothingIn.all}</p>;
   const shown = filter === "all" ? rows : rows.filter((row) => row.group === filter);
@@ -287,7 +291,7 @@ function Row({ row }: { row: LiveRowView }) {
   return (
     <li className={styles.row} data-testid="live-market-row">
       <p className={styles.question}>
-        {row.href === null ? row.title : <Link className={styles.link} href={row.href} prefetch={false}>{row.title}</Link>}
+        {row.href === null ? row.title : <Link className={styles.link} href={row.href}>{row.title}</Link>}
       </p>
       <span className={styles.mode} data-testid="live-row-mode">
         <span className="visually-hidden">Mode: </span>

@@ -881,19 +881,23 @@ test("the pages that read the API at once open its connection with the HTML", as
   }
 });
 
-test("the rows of the list share one prefetch of the market page, and a click then needs no page request", async ({ page }) => {
+test("the rows of the list share one fetch of the market page, made when the page is idle, and a click then needs no page request", async ({ page }) => {
   await stubApi(page, { ...listRoutes(), ...liveRoutes("20"), ...liveRoutes("12") });
   const live: string[] = [];
   page.on("request", (r) => {
     const url = new URL(r.url());
-    if (/\/markets\/live/.test(url.pathname) && r.resourceType() !== "document") live.push(`${url.pathname}${url.search}`);
+    if (/\/markets\/live/.test(url.pathname) && r.resourceType() !== "document" && r.method() !== "HEAD") live.push(`${url.pathname}${url.search}`);
   });
+  // The page's content is asked for last, together with the site's shared part.
+  const content = page.waitForResponse((r) => new URL(r.url()).pathname.includes("/markets/live") && (r.request().headers()["next-router-segment-prefetch"] ?? "").endsWith("__PAGE__"));
   await page.goto("./markets");
   await expect(rows(page)).toHaveCount(40);
-  await expect.poll(() => live.length).toBeGreaterThan(0);
+  await content;
   await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
+  for (const id of ["20", "12"]) await page.getByRole("link", { name: `Testnet question ${id}`, exact: true }).hover();
   await page.waitForLoadState("networkidle");
-  // The page's parts (its tree and its content), each once, and none for a single market.
+  // The page's parts (its tree, the site's shared part and its content), each once, and none for a single market. The
+  // static export is asked for the page's headers before them, with HEAD.
   expect(new Set(live).size, live.join("\n")).toBe(live.length);
   expect(live.length, live.join("\n")).toBeLessThanOrEqual(3);
   expect(live.filter((url) => /[?&]id=/.test(url))).toEqual([]);

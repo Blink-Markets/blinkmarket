@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Kalam } from "next/font/google";
 import { HashLinks } from "../components/HashLinks";
 import { HalftoneDefs } from "../components/illustrations/HalftoneDefs";
 import { RevealObserver } from "../components/motion/Reveal";
@@ -9,11 +9,14 @@ import { SiteHeader } from "../components/SiteHeader";
 import { TestnetStrip } from "../components/TestnetStrip";
 import { withBase } from "../lib/base-path.ts";
 import { SHARE_IMAGE, SITE_TITLE as TITLE } from "../lib/seo.ts";
-import "./globals.css";
+import "./styles.ts";
 
 // These load the fonts; globals.css names them, with its own stand-ins.
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
+// The hand of the docs sketches, which are far down a page or not on it: the browser fetches it where one is drawn. It is
+// here, not in the docs layout, because a font brings a stylesheet of its own.
+const kalam = Kalam({ subsets: ["latin"], weight: ["400", "700"], variable: "--font-hand", preload: false });
 
 const DESCRIPTION = "An experimental prediction-research platform for agents, currently on Base Sepolia.";
 
@@ -35,7 +38,7 @@ const THEME_SCRIPT = "try{var t=localStorage.getItem('blink-theme');if(t==='ligh
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${geist.variable} ${geistMono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${geist.variable} ${geistMono.variable} ${kalam.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
