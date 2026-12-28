@@ -17,7 +17,7 @@ import styles from "./AgentDashboard.module.css";
 // there is an address to read. No address or text from the API is drawn as a link; a market's link is built from its
 // validated id.
 
-type Loaded = { phase: "unknown" } | ({ phase: "error" } & Failure) | { phase: "ready"; view: AgentView };
+type Loaded = { phase: "unknown" } | ({ phase: "error" } & Failure) | { phase: "ready"; view: AgentView; failed?: Failure };
 
 /** The agents opened last: one opened again, as with Back from a market, is drawn from here at once. */
 const recent = new RecentReads<AgentView>(5);
@@ -59,17 +59,17 @@ export function AgentDashboard() {
 
   useEffect(() => {
     if (address === null) return;
+    const kept = recent.peek(address);
     // The first read of a visit is skipped while the kept one is fresh; Refresh always reads.
-    const kept = attempt === 0 ? recent.peek(address) : undefined;
-    if (kept !== undefined && !recent.isOld(address)) return;
+    if (attempt === 0 && kept !== undefined && !recent.isOld(address)) return;
     // The reader takes no signal: an answer that arrives after the page was left is dropped here.
     let active = true;
     const readAt = Date.now();
     void load(address).then((loaded) => {
       if (loaded.phase === "ready") recent.keep(address, loaded.view, readAt);
-      // What the visitor has is better than the news that it could not be read again: it stays.
-      else if (kept !== undefined) return;
-      if (active) setResult({ key, loaded });
+      if (!active) return;
+      // What the visitor has stays when it could not be read again, and the page says so.
+      setResult({ key, loaded: loaded.phase === "error" && kept !== undefined ? { phase: "ready", view: kept, failed: loaded } : loaded });
     });
     return () => {
       active = false;
@@ -107,7 +107,7 @@ export function AgentDashboard() {
           <button className={styles.button} type="button" onClick={again}>Try again</button>
         </div>
       ) : (
-        <Ready view={loaded.view} again={again} busy={attempt > 0 && !done} />
+        <Ready view={loaded.view} failed={loaded.failed} again={again} busy={attempt > 0 && !done} />
       )}
     </>
   );
@@ -131,7 +131,7 @@ function Reading() {
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const time = (seconds: number) => formatUnixUtc(seconds) ?? "Not available";
 
-function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy: boolean }) {
+function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure | undefined; again: () => void; busy: boolean }) {
   const live = view.positions.filter((p) => p.status !== "finished");
   const finished = view.positions.filter((p) => p.status === "finished");
   const of = (status: PositionRow["status"]) => live.filter((p) => p.status === status).length;
@@ -142,13 +142,14 @@ function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy
         <p className={`mono ${styles.notice}`} data-testid="agent-source">Read from the public API at {time(view.readAt)} · Base Sepolia testnet</p>
         <button className={styles.button} type="button" onClick={again} disabled={busy}>{busy ? "Reading" : "Refresh"}</button>
       </div>
+      {failed !== undefined && <p className={styles.lede} role="status" data-testid="agent-not-refreshed">{failureMessage(failed)} This is what was read before.</p>}
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
       {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets can be missing, and the lists and totals are not complete.</p>}
 
       <div className={styles.facts} data-testid="agent-facts">
         <Fact label="Ready to claim" value={money(view.claimable, asset)} test="claimable">
           {of("claim") > 0 && <span>from {count(of("claim"), "position", "positions")}</span>}
-          {juror !== null && <span>Juror rewards come on top</span>}
+          {juror !== null && (juror.staked !== "0" || juror.owed !== "0") && <span>Juror rewards come on top</span>}
         </Fact>
         <Fact label="Open positions" value={String(of("open") + of("waiting"))} test="positions">
           {of("waiting") > 0 && <span>{of("waiting")} waiting for a result</span>}
@@ -183,7 +184,8 @@ function Ready({ view, again, busy }: { view: AgentView; again: () => void; busy
               <h3 className={styles.name}>Juror</h3>
               <Cell label="Stake">{tokens(juror.staked)}</Cell>
               <Cell label="Status">
-                {juror.unstaking === "0" ? count(juror.openVotes, "open vote", "open votes") : `${tokens(juror.unstaking)} leaving, free from ${time(juror.unstakeReadyAt)}`}
+                {count(juror.openVotes, "open vote", "open votes")}
+                {juror.unstaking !== "0" && `, ${tokens(juror.unstaking)} leaving: the wait ends ${time(juror.unstakeReadyAt)}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`}
               </Cell>
               {/* The API counts rewards up to the juror's last stake change or claim, so this is never what a claim would pay. */}
               <Cell label="Rewards">At least {money(juror.owed, asset)}. More builds up while tokens are staked: ask the agent for the exact amount.</Cell>

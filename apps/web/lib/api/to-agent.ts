@@ -38,7 +38,8 @@ function toPosition(p: Positions["items"][number], market: Markets["items"][numb
     marketId: p.marketId,
     href: isMarketId(p.marketId) ? `/markets/live/?id=${p.marketId}` : null,
     title: market?.spec.ok ? market.spec.spec.title : `Market ${p.marketId}`,
-    state: stateLabel({ state: p.marketState, finalOutcome: p.finalOutcome, closeAt: closeAt ?? Infinity }, readAt),
+    // A market that was not read may have reached its close: the contract calls it OPEN until a result is proposed.
+    state: closeAt === null && p.marketState === "OPEN" ? "Open or closed: its close was not read" : stateLabel({ state: p.marketState, finalOutcome: p.finalOutcome, closeAt: closeAt ?? Infinity }, readAt),
     status,
     yes: p.yesShares,
     no: p.noShares,
@@ -63,7 +64,7 @@ function toRoles(roles: Account["roles"]): RoleRow[] {
 }
 
 function toJuror(juror: Account["juror"]): AgentView["juror"] {
-  if (juror === null || (juror.staked === "0" && juror.pendingUnstake === "0" && juror.rewardsOwed === "0")) return null;
+  if (juror === null || (juror.staked === "0" && juror.pendingUnstake === "0" && juror.openVotes === 0 && juror.rewardsOwed === "0")) return null;
   return {
     staked: juror.staked,
     unstaking: juror.pendingUnstake,
@@ -89,7 +90,7 @@ export function toAgentView(read: { asset: Asset; account: Account; positions: P
     address,
     readAt,
     asset,
-    stale: account.index.stale,
+    stale: account.index.stale || positions.stale || markets.stale,
     positions: rows,
     created: toLiveRows(markets.items.filter((item) => item.market.creator.toLowerCase() === address), readAt).map((row) => ({
       marketId: row.id,

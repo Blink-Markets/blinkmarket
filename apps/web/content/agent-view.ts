@@ -74,7 +74,7 @@ export type AgentView = {
   /** Sum of what redeeming pays now, in base units of the asset. */
   claimable: string;
   /**
-   * Null for an address that never staked as a juror and is owed nothing. `owed` counts up to the juror's last stake
+   * Null for an address with no juror stake, open vote or settled reward. `owed` counts up to the juror's last stake
    * change or claim: what has built up since is not in it.
    */
   juror: { staked: string; unstaking: string; unstakeReadyAt: number; openVotes: number; owed: string } | null;
