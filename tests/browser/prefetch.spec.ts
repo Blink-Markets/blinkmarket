@@ -89,8 +89,12 @@ const showAll = (page: Page) =>
     }
   });
 
-/** Reaches a link that nothing else fetches: its page is asked for after anything that was asked for before. */
-const reachLast = (page: Page, name: "Architecture" | "Roles") => page.locator("footer").getByRole("link", { name, exact: true }).focus();
+/**
+ * Reaches a link that nothing else fetches: its page is asked for after anything that was asked for before. The page
+ * stays where it is, because a browser may tell a link that scrolls under the last tap that it was reached.
+ */
+const reachLast = (page: Page, name: "Architecture" | "Roles") =>
+  page.locator("footer").getByRole("link", { name, exact: true }).evaluate((link) => link.focus({ preventScroll: true }));
 
 /** What is fetched when the page is idle, the last answer of the API it waits for, and what is fetched once it was read to its end. */
 type Visit = { path: string; idle: string[]; api?: string; read?: string[] };
@@ -168,13 +172,15 @@ test("before the open page has loaded only a reached link fetches, and the rows 
   // Drawn by the scripts, so the header has had its chance too.
   const rows = page.getByTestId("live-market-row").getByRole("link");
   await expect(rows).toHaveCount(2);
-  for (const row of await rows.all()) await row.focus();
   await reachLast(page, "Architecture");
-  await haveArrived(requests, [LIVE, "/docs/architecture"]);
+  await haveArrived(requests, ["/docs/architecture"]);
+  for (const row of await rows.all()) await row.focus();
+  await reachLast(page, "Roles");
+  await haveArrived(requests, ["/docs/architecture", LIVE, "/docs/roles"]);
   expect(repeated(requests)).toEqual([]);
   expect(await page.evaluate(() => document.readyState)).toBe("interactive");
   release();
-  await haveArrived(requests, [LIVE, "/docs/architecture", "/docs", "/how-it-works", "/team"]);
+  await haveArrived(requests, ["/docs/architecture", LIVE, "/docs/roles", "/docs", "/how-it-works", "/team"]);
 });
 
 test("the pointer, the keyboard and a finger fetch the page of a link they reach, once, and a click then fetches nothing more", async ({ page }) => {
@@ -202,7 +208,7 @@ test("the pointer, the keyboard and a finger fetch the page of a link they reach
   for (const [name, path] of reach) {
     await footer.getByRole("link", { name, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${href(path)}$`));
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
     // The page that was open first is one of the header's too, and is fetched once it is left.
     await haveArrived(requests, [...fetched, "/team"]);
   }
