@@ -97,6 +97,14 @@ export type VerifiedQuote = {
   fee: bigint;
   /** takerCost + fee: what the taker's allowance must cover. */
   maxCost: bigint;
+  /** quantity x unit: what the shares pay if the taker's side wins, and the most they can ever pay. */
+  maxPayout: bigint;
+  /**
+   * True when `maxCost` is at or above `maxPayout`, so that no outcome returns more than the fill costs (at a 1%
+   * fee: any price above 9900 bps). The quote is genuine and the contract takes it, so it is not refused here;
+   * a trader should not fill it.
+   */
+  cannotProfit: boolean;
 };
 
 /**
@@ -258,10 +266,14 @@ export async function verifySignedQuote(
 
   const takerCost = takerCostOf(quote, ctx.unit);
   const fee = feeOf(takerCost, ctx.feeBps, ctx.minTakerFee);
+  const maxCost = takerCost + fee;
+  const maxPayout = BigInt(quote.quantity) * ctx.unit;
   return {
     digest: hashTypedData(typed),
     takerCost,
     fee,
-    maxCost: takerCost + fee,
+    maxCost,
+    maxPayout,
+    cannotProfit: maxCost >= maxPayout,
   };
 }

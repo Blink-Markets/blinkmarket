@@ -550,6 +550,34 @@ for (const [label, unit] of [
   });
 }
 
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`a quote whose cost and fee reach the most it can pay out is marked cannotProfit, with ${label}`, async () => {
+    const check = async (quantity: string, priceBps: string, patch: Partial<QuoteVerificationContext> = {}) => {
+      const quote = { ...baseQuote, quantity, priceBps };
+      const rfq = { marketId: "1", side: "YES" as const, quantity, taker };
+      return verifySignedQuote(quote, await sign(quote), ctx({ unit, rfq, ...patch }));
+    };
+    // The tester's quote: 0.9999 a share plus the 1% fee costs 1.009899 for a payout of at most 1.
+    const tester = await check("1", "9999");
+    assert.equal(tester.maxCost, (1_009_899n * unit) / UNIT_6);
+    assert.equal(tester.maxPayout, unit);
+    assert.equal(tester.cannotProfit, true);
+    // At a 1% fee the boundary lies between 9900 and 9901 bps, at any size.
+    for (const quantity of ["1", "10", "100"]) {
+      assert.equal((await check(quantity, "9900")).cannotProfit, false);
+      assert.equal((await check(quantity, "9901")).cannotProfit, true);
+      assert.equal((await check(quantity, "9901")).maxPayout, BigInt(quantity) * unit);
+    }
+    // Without a fee every valid price leaves something; a cost equal to the payout leaves nothing.
+    assert.equal((await check("1", "9999", { feeBps: 0 })).cannotProfit, false);
+    assert.equal((await check("1", "9999", { feeBps: 0, minTakerFee: unit / 10_000n })).cannotProfit, true);
+    // The per-fill floor counts too.
+    assert.equal((await check("1", "9000", { minTakerFee: unit / 5n })).cannotProfit, true);
+  });
+
 test("a generation without minTakerFee (p2-alpha-1) keeps the rate-only fee", () => {
   // Its contract charges 1 base unit here; a floor would make fee and maxCost too high for live quotes.
   assert.equal(minTakerFeeOf({}), 0n);
