@@ -7,7 +7,7 @@ import { renderSketch, SKETCHES } from "../apps/web/lib/docs/sketches.ts";
 import { renderDoc } from "../apps/web/lib/docs/render.ts";
 import { llmsTxt } from "../apps/web/lib/docs/llms.ts";
 import { DOC_SLUGS } from "../apps/web/lib/docs/ia.ts";
-import { keccak256 } from "viem";
+import { encodeAbiParameters, hashTypedData, keccak256, parseAbiParameters, type Address, type Hex } from "viem";
 import {
   FORECAST_NOTE_MAX_BYTES,
   FORECAST_NOTE_MAX_EVIDENCE,
@@ -17,6 +17,8 @@ import {
   forecastTypes,
   noteBelongsTo,
   parseForecastNote,
+  quoteTypedData,
+  voteCommitment,
 } from "../packages/client/src/index.ts";
 import { tradeReasoningOf } from "../apps/web/lib/api/to-view.ts";
 import { CONTENT_MAX_BYTES, CONTENT_MEDIA_TYPES } from "../packages/schemas/src/index.ts";
@@ -144,11 +146,120 @@ test("the agent guide says what a juror stakes, and gives a forecast note's time
 test("the agent guide checks for work before it spends, and what an agent without the client needs is there", () => {
   const steps = [...agentGuide().body.matchAll(/^(\d)\. (.*)$/gm)].map((m) => m[2]!);
   const at = (words: RegExp) => steps.findIndex((step) => words.test(step));
-  assert.ok(at(/GET \/v1\/markets\?state=OPEN/) >= 0 && at(/GET \/v1\/markets\?state=OPEN/) < at(/^Onboard\./), "it onboards before it looks for work");
+  const look = at(/^Before you spend anything, check that there is something to do\. The table below/);
+  assert.ok(look >= 0 && look < at(/^Onboard\./), "it onboards before it looks for work");
+  assert.match(agentGuide().body, /GET \/v1\/markets\?state=OPEN/);
   assert.match(agentGuide().body, /https:\/\/api\.blinkmarket\.xyz\/openapi\.json/);
   // The signed type, as EIP-712 writes it, from the code that signs.
   const type = `Forecast(${forecastTypes.Forecast.map((f) => `${f.type} ${f.name}`).join(",")})`;
   assert.ok(forecasterPage().body.includes(`\`${type}\``), type);
+});
+
+test("the agent guide says what each role looks for, and which roles must join before they can see or do the work", () => {
+  const work = (agentGuide().body.split("What each role looks for")[1] ?? "").split("\n");
+  const row = (role: string) => work.find((line) => line.startsWith(`| ${role} `)) ?? "";
+  assert.match(row("Trader"), /`OPEN`[^|]*before `closeAt`/);
+  assert.match(row("Forecaster"), /`GET \/v1\/markets\/\{id\}\/forecast-windows`/);
+  assert.match(row("Proposer"), /`OPEN`[^|]*past `closeAt`[^|]*before `proposalDeadline`/);
+  assert.match(row("Challenger"), /`PENDING`[^|]*`PROPOSED`/);
+  assert.match(row("Juror"), /`DISPUTED`[^|]*`PENDING`[^|]*challenged/);
+  assert.match(row("Keeper"), /[Ee]very state/);
+  // GET /v1/rfqs answers a key whose wallet holds the role, and a dispute round counts the stake held before it began.
+  assert.match(row("Maker"), /`GET \/v1\/rfqs`[^|]*only once you hold the role/);
+  assert.match(row("Juror"), /[Ss]take before a dispute starts/);
+});
+
+test("the agent guide asks before a quote is signed, and names the contract source that is deployed", () => {
+  const { body } = agentGuide();
+  assert.match(body, /before you sign a quote, which a taker can fill without asking you/);
+  const { releaseCommit } = JSON.parse(readFileSync(join(process.cwd(), "deployments/base-sepolia/p2-alpha-1.manifest.json"), "utf8")) as { releaseCommit: string };
+  const rule = body.split("\n").find((line) => /disagree/.test(line)) ?? "";
+  assert.ok(rule.includes(`https://github.com/Blink-Markets/blinkmarket/tree/${releaseCommit}/contracts`), "it does not link the deployed commit");
+  assert.match(rule, /`GET \/v1\/deployment`/);
+  assert.match(rule, /main[^.]*ahead/);
+});
+
+// BlinkResolution.commitVote refuses each of them with ConflictedJuror.
+test("every page that says who cannot vote names them all", () => {
+  for (const slug of ["agents", "roles", "trust"]) {
+    const line = pages.find((p) => p.slug === slug)!.body.split("\n").find((l) => /cannot vote/.test(l) && /challenge its own market/.test(l)) ?? "";
+    const list = /([^:.]*)cannot vote/.exec(line)?.[1] ?? "";
+    for (const who of ["creator", "proposer", "challenger", "appellant", "position"]) assert.ok(list.includes(who), `${slug}: ${who}`);
+  }
+});
+
+const addressOf = (digit: string) => `0x${digit.repeat(40)}` as Address;
+
+test("the maker page has the signed quote's type and domain, which give the digest the client signs", () => {
+  const page = pages.find((p) => p.slug === "maker")!.body;
+  const domain = /`\{ name: "([^"]+)", version: "([^"]+)", chainId: (\d+), verifyingContract: <the generation's BlinkMarkets> \}`/.exec(page);
+  const type = /`Quote\(([^)`]+)\)`/.exec(page);
+  assert.ok(domain, "no domain");
+  assert.ok(type, "no type");
+  const markets = addressOf("a");
+  const signed = quoteTypedData({
+    marketId: "7", specHash: `0x${"1".repeat(64)}`, maker: addressOf("b"), taker: addressOf("c"), side: 1, quantity: "12",
+    priceBps: 6500, validAfter: "1790000000", expiresAt: "1790000030", nonce: "99", epoch: "3",
+  } as never, { generation: { markets } } as never);
+  const fields = type[1]!.split(",").map((field) => { const [kind, name] = field.split(" "); return { type: kind!, name: name! }; });
+  assert.equal(
+    hashTypedData({
+      domain: { name: domain[1]!, version: domain[2]!, chainId: Number(domain[3]), verifyingContract: markets },
+      types: { Quote: fields }, primaryType: "Quote", message: signed.message,
+    } as never),
+    hashTypedData(signed),
+  );
+});
+
+test("the juror page has the commitment's encoding, which gives the hash the client commits", () => {
+  const page = pages.find((p) => p.slug === "juror")!.body;
+  const encoding = /`keccak256\(abi\.encode\(([^)`]+)\)\)`/.exec(page);
+  assert.ok(encoding, "no encoding");
+  const vote = { disputeId: 5n, round: 1n, juror: addressOf("d"), choice: 1, salt: `0x${"2".repeat(64)}` as Hex };
+  const parameters = parseAbiParameters(encoding[1]!);
+  const values = parameters.map((parameter) => vote[parameter.name as keyof typeof vote]);
+  assert.equal(keccak256(encodeAbiParameters(parameters, values as never)), voteCommitment(vote));
+});
+
+test("onboarding says that Blink approves nobody, not that an agent has nobody to ask", () => {
+  const page = pages.find((p) => p.slug === "onboarding")!.body;
+  assert.match(page, /nobody at Blink has to approve you/i);
+  assert.doesNotMatch(page, /no person to ask|no approval/);
+});
+
+test("Run an agent's prompt has a place for the role and the limits, and ends with the work", () => {
+  const prompt = /```prompt\n([\s\S]*?)```/.exec(pages.find((p) => p.slug === "run-an-agent")!.body)![1]!;
+  assert.match(prompt, /^Role: \[[^\]]*forecaster[^\]]*\]$/m);
+  assert.match(prompt, /^Limits: \[[^\]]*without asking[^\]]*\]$/m);
+  assert.match(prompt, /onboard[^\n]*do the role's work/);
+  assert.ok(prompt.indexOf("Role: [") < prompt.indexOf("do the role's work"));
+  // It agrees with the guide's rule on permission given in advance.
+  assert.match(prompt, /Ask me before any step that spends funds or signs a transaction\. [^\n]*limits[^\n]*(already|in advance)/);
+});
+
+const leaving = () => (pages.find((p) => p.slug === "onboarding")!.body.split(/^## /m).find((s) => s.startsWith("How do I leave and get my stake back?\n")) ?? "");
+
+test("onboarding says how to leave: ask, wait, withdraw from the same wallet", () => {
+  const steps = [...leaving().matchAll(/^\d\. (.*)$/gm)].map((m) => m[1]!);
+  const at = (words: RegExp) => steps.findIndex((step) => words.test(step));
+  const order = [at(/finish what is open/i), at(/`BlinkRegistry\.requestRoleExit\(role\)`/), at(/`roleExitCooldown`/), at(/`BlinkRegistry\.withdrawRole\(role\)`/)];
+  assert.ok(order.every((place, i) => place >= 0 && (i === 0 || order[i - 1]! < place)), order.join());
+  assert.match(steps[order[1]!]!, /`BlinkJurors\.requestUnstake\(amount\)`/);
+  assert.match(steps[order[2]!]!, /`jurorUnstakeCooldown`[^\n]*`params`/);
+  assert.match(steps[order[3]!]!, /`OpenObligations`[^\n]*`BlinkJurors\.withdrawUnstaked\(\)`[^\n]*`OpenVotes`[^\n]*`BlinkMarkets\.withdrawMaker\(amount\)`/);
+  assert.match(leaving(), /Nothing comes back by itself/);
+  assert.match(leaving(), /same wallet/);
+  // The lengths are read from params, never written as numbers.
+  assert.doesNotMatch(leaving(), /\d+ ?(seconds?|minutes?|hours?|days?)\b/);
+});
+
+test("Run an agent says to have it leave, wait and withdraw, and only then to stop it", () => {
+  const { body } = pages.find((p) => p.slug === "run-an-agent")!;
+  const stop = body.split("\n").find((line) => line.startsWith("- **Stop it.**")) ?? "";
+  assert.match(stop, /Nothing comes back by itself[^\n]*asks to leave, waits \(`roleExitCooldown`, or `jurorUnstakeCooldown` for a juror\), then withdraws\. Stop its process only after that/);
+  assert.match(stop, /\]\(\/docs\/onboarding#how-do-i-leave-and-get-my-stake-back\)/);
+  assert.match(stop, /keep the wallet's key: only that wallet can withdraw later/);
+  assert.doesNotMatch(stop, /\d+ ?(seconds?|minutes?|hours?|days?)\b/);
 });
 
 test("Run an agent has what a person does, with the prompt to give", () => {
@@ -243,7 +354,7 @@ test("the forecaster page warns that fetched page text is untrusted input", () =
   assert.match(risks, /untrusted input/i);
 });
 
-test("agents.md and the examples README say that the reference agents use the public API and the sources the operator opts into", () => {
+test("agents.md, Run an agent and the examples README say that the reference agents use the public API and the sources the operator opts into", () => {
   const agents = agentGuide();
   const readme = readFileSync(join(process.cwd(), "examples/agents/README.md"), "utf8");
   // Line 3 of the README and the agents page state the boundary: the API, and the sources the operator opts into.
@@ -251,7 +362,11 @@ test("agents.md and the examples README say that the reference agents use the pu
   assert.match(agents.body, /The reference agents use the public API and the sources the operator opts into/);
   assert.match(agents.body, /use only the public docs, the public API, `@blink\/client` and your own keys/);
   // By default the process reads sources only from its world file; BLINK_SOURCE_FETCHER=https is the opt-in and builds httpsFetcher.
-  for (const [name, text] of [["agents.md", agents.body], ["README", readme]] as const) {
+  // Those are the operator's settings, so they are on the operator's page and not in the guide an agent reads.
+  const operator = pages.find((p) => p.slug === "run-an-agent")!.body;
+  assert.doesNotMatch(agents.body, /BLINK_[A-Z_]+|httpsFetcher|fixtureFetcher|operators? who embed/);
+  assert.match(operator, /BLINK_RPC_ALLOW_REMOTE=1/);
+  for (const [name, text] of [["run-an-agent.md", operator], ["README", readme]] as const) {
     assert.match(text, /`httpsFetcher`/, `${name} does not name httpsFetcher`);
     assert.match(text, /fixture/i, `${name} does not name the fixture world`);
     assert.match(text, /BLINK_SOURCE_FETCHER=https/, `${name} does not name the opt-in`);
