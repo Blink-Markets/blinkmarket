@@ -10,7 +10,7 @@ P1 delivers the on-chain protocol that agents run on their own:
 
 P1 also delivered an on-chain governor and a self-serve faucet. `p2-alpha-1` has both; the next generation has neither (see [What differs on p2-alpha-1](#what-differs-on-p2-alpha-1)). The source holds the next generation's contracts, which are not deployed.
 
-Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
+Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is BlinkToken; it will be replaced by a stablecoin.
 
 P2 adds the deployment tooling, the production parameters, the API, adapters and indexer, and the new ABI. P3 adds the autonomous agent drill.
 
@@ -64,7 +64,7 @@ The test values are in `ProtocolBase.defaultParams()` and are not the production
 Units:
 - `UNIT` is the number of base units in one whole unit of the collateral, and each complete YES/NO pair is fully collateralized with `UNIT`. The collateral's own decimals set it: `BlinkMarkets.UNIT` is an immutable that the constructor fixes at `10 ** decimals()`, and the constructor reverts `InvalidCollateral` for a collateral with fewer than 4 or more than 18 decimals, so that `UNIT / 10,000` is whole. In `fillQuote` the taker pays `quantity × priceBps × (UNIT / 10,000)` plus a fee of `max(takerCost × feeBps / 10,000, minTakerFee)`, and the maker pays the rest of `quantity × UNIT` plus a fee of `notional × feeBps × makerFeeShareBps / 10^8`. This is the code in this repository. The next contract generation counts in an 18-decimal vault share (stage 1 of the next generation), so its `UNIT` is 10^18.
 - The generation deployed as `p2-alpha-1` counts in 6-decimal bUSD: its `UNIT` is the constant `1_000_000`, its `Params` name the credit unit `creditUnitMicros`, and its `BlinkResolution` still has an unused `UNIT()`. Its manifest, its frozen ABI and its addresses do not change. Amounts below are in the collateral, which is bUSD on that deployment.
-- BlinkToken, the test token jurors stake on `p2-alpha-1`, has 18 decimals. It will be replaced by a stablecoin.
+- BlinkToken, which jurors stake on `p2-alpha-1`, has 18 decimals. It will be replaced by a stablecoin.
 - In the next generation jurors stake the collateral itself, the vault's shares: stakes, withdrawals, slashes and rewards all move that one token.
 - The BPS denominator is 10,000.
 
@@ -134,6 +134,7 @@ A reopened round can start too late to finish. `commitVote` reverts `DeadlineVio
 `fillQuote` accepts signatures from registered makers that hold the MAKER role, whether they are EOAs or ERC-1271 contract wallets. It verifies them with OpenZeppelin 5.6.1 `SignatureChecker.isValidSignatureNowCalldata`.
 - EOAs keep the 65-byte, low-s ECDSA rules.
 - For a maker with code, it staticcalls `isValidSignature(digest, signature)` and accepts only the ERC-1271 magic value `0x1626ba7e`. A rejection or a revert reports the existing `InvalidSignature()`.
+- A maker EOA with an EIP-7702 delegation has code, so it counts as a maker with code: the delegate must implement ERC-1271 `isValidSignature`. Without that, `fillQuote` reverts `InvalidSignature()` and the maker's quotes cannot be filled until it clears or changes the delegation. The client and the service judge such a maker by its code alone, with no fallback to ECDSA.
 - Taker binding, full collateral, fees, limits and digest-keyed replay protection keep their existing rules.
 
 Stake rewards and penalties for revealed votes in rounds that were not reopened are settled only after the dispute finalizes. Coherence is judged against the final option (R40).
@@ -158,7 +159,6 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 - The next generation has no faucet of its own. Its asset on Base Sepolia is Circle's testnet USDC, which [Circle's faucet](https://faucet.circle.com) gives out in small amounts. That makes stake and fees scarce, and it is still not sybil-resistant. `MockYieldVault` is a testnet stand-in whose price only rises; locally anyone can mint `MockUSDC`.
 - On `p2-alpha-1` each address can claim 1,000 bUSD and 1,000 BlinkToken from the faucet every 24 hours. Addresses can be created in bulk, so the faucet is not sybil-resistant asset issuance. BlinkToken will be replaced by a stablecoin.
 - `FixedPriceSource`, on `p2-alpha-1` only, is an immutable fixed test price. It has no real liquidity and is not a manipulation-resistant market quote.
-- The test tokens have no real value.
 - No external security audit or mainnet economic calibration has been done.
 
 ## Known limitations

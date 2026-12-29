@@ -799,6 +799,58 @@ Property tests now feed generated input to every request schema and route (`test
 - **Tests.** The property for broken escapes failed before the change and passes now; one plain example is in `tests/api-route-services.test.ts`. Generated path parameters are no longer limited to 100 characters.
 - **Verification.** `pnpm check:changed` passed (2,418 tests, typechecks, boundaries); `pnpm build:services`, `pnpm test:service-build` (4), `pnpm build` and `pnpm build:pages` with the export check passed. `curl` against the scaffold API returned the envelope for `/v1/markets/%`. The other commands of `pnpm verify:plan` were not run locally; CI covers them. The change is not deployed.
 
+## The v0.1 market spec schemas are removed (2026-12-27)
+
+`packages/schemas` kept two generations of the market spec. MarketSpec 0.2 (`MarketSpecV02`, read by `parseMarketSpec`) was added in P2 Task 3 (2026-10-24) and replaced v0.1 and v0.1.1 in the read routes and the client in Task 7 (2026-10-25). The [P2 plan](superpowers/plans/2026-10-24-p2-offchain-protocol.md) (Task 7) says to delete the old schemas once nothing imports them, and no service, package, script or agent did any more.
+
+- **Removed.** `MarketSpecV01`, `MarketSpecV011`, their union `MarketSpec`, `ResolutionPolicy`, the type re-export in `packages/domain` and the assertions on the old union in `tests/architecture.test.ts`.
+- **Unchanged.** `parseMarketSpec` and `MarketSpecV02`, so every route and `@blink/client` answer as before. A test now holds that a v0.1 spec is refused.
+- **Kept.** `fixtures/replay/market-spec.json`, which that test and `tests/repo-conventions.test.ts` read, and the v0.1 manifest schema in `deployment-v1.ts` (ruling R8 in [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md)), which still has callers.
+
+## Transaction lookups are limited (2026-12-28)
+
+Since #147, `POST /v1/transactions` asks the node about every hash it does not track yet, without a limit. Any key could use up the RPC quota, which the signature checks of quotes, forecasts and wallet proofs share.
+
+- **Limit.** A lookup costs one token of the API key and then one of the client IP: 30 a minute per key and 120 per IP, each a token bucket with a burst of that size (`transactionLookupLimits` in `apps/api/src/rate-limit.ts`). Over it the answer is `429 RATE_LIMITED`, retryable, with `Retry-After`, and the node is not asked. A key over its own limit does not spend the IP's allowance. A tracked hash is replayed without a lookup and without a token.
+- **Why a bucket.** A trailing window can ask for a wait of up to a minute, and `@blink/client` waits at most 10 seconds between its three tries. The bucket's wait is a second or two.
+- **One call per lookup.** `rpcTxLookup` sets `retryCount: 0`. With viem's default of three retries, a node that limited us got four calls for each lookup.
+- **Limits.** The numbers are estimates; no traffic data supports them. The buckets are in process (one API instance). The signature checks of quotes and forecasts got theirs in the next section.
+
+## Signature checks of quotes and forecasts are limited (2026-12-28)
+
+A quote or a forecast with valid terms and a wrong signature is refused after the check and stores nothing, so a MAKER or FORECASTER key could repeat it without a limit. Each check is two or three calls to the node, from the quota that every other check shares.
+
+- **Limit.** One check costs one token of the API key and then one of the client IP: 60 a minute per key and 240 per IP, for quotes and forecasts together (`signatureCheckLimits` in `apps/api/src/rate-limit.ts`; `requireAllowance` in `packages/application/src/node-limits.ts`, which transaction lookups use too). Over it: `429 RATE_LIMITED`, retryable, with `Retry-After`. The token is spent right before the check, so a request refused earlier keeps its own answer and costs nothing.
+- **Repeats.** `rpcSignatureVerifier` no longer uses viem's three repeats of a failed call. This change set none; the next section sets one.
+- **Limits.** The numbers are estimates; no traffic data supports them. The buckets are in process (one API instance). Wallet proofs keep their own hourly limits.
+
+## A signature check repeats a failed node call once (2026-12-28)
+
+With no repeats, a node that refuses only some calls fails many checks, because one check is two or three calls. The review of the limit above measured it against a node that refuses calls at random: with 10% refused, 43 of 60 checks passed at the first try, and all 60 with viem's three repeats.
+
+- **One repeat.** `rpcSignatureVerifier` sets `retryCount: 1` for quotes, forecasts and wallet proofs. Measured on Anvil behind a proxy that refuses calls at random, 300 wallet proofs, 20 at a time: with 10% refused, 294 pass at the first try and all within three; with 30%, 207 and 291. A node that refuses everything gets two calls for a check instead of one; the limits above bound the checks. The transaction lookup keeps none: it is one call.
+- **No long waits.** viem waits for the node's `Retry-After` before a repeat, without a maximum: one of 40 seconds kept the request open that long. The verifier drops that header, so the repeat comes at once, and gives a call five seconds instead of ten: a node that never answers fails a check after about ten seconds, as before.
+- **Reference agents.** `issueApiKey` also retries `SIGNATURE_CHECK_UNAVAILABLE`, with a fresh challenge and the same growing pause as for a stale index. Before, an agent stopped at onboarding after the client's three tries.
+- **Limits.** The agent makes five rounds (seven before, but the last two could never succeed): each leaves a pending challenge, and a wallet may have five per IP for five minutes. An outage longer than the pauses (15 seconds, plus the client's own waits) still stops the agent with `SIGNATURE_CHECK_UNAVAILABLE`, and a restart is then refused with `429` until the oldest challenge expires. The hourly limits of wallet proofs per IP still apply to a fleet that retries.
+
+## A signature check has a deadline (2026-12-28)
+
+viem's timeout covers a call until its headers arrive, not its body. A node that stopped halfway through an answer kept the check, and the request that waited for it, open until the body timeout of Node's `fetch` (about five minutes in the failing test).
+
+- **Deadline.** Each call of a signature check may take five seconds with its body, and the whole check ten (`rpcSignatureVerifier`). Then it is `503 SIGNATURE_CHECK_UNAVAILABLE`, retryable, and the open request is aborted. Quotes, forecasts and wallet proofs share it.
+- **No growth.** Each check has its own client, because the deadline belongs to one check. viem's `getBlockNumber` keeps an entry per client for the life of the process, so the check asks `eth_blockNumber` directly.
+- **Lookups.** `rpcTxLookup` had the same gap: its ten seconds now cover the body too.
+- **Limits.** A node that needs more than ten seconds for the three calls together now fails the check. Simultaneous checks no longer share identical calls: a check is always two or three calls plus repeats (300 proofs of one wallet, 20 at a time, took 337 calls before and 900 now). The indexer's and the agents' own clients are not changed.
+
+## An account's fills have a route (2026-12-29)
+
+The indexer stored every fill, but no route returned them, so entry prices and trading history could only be read from the chain. `GET /v1/accounts/:address/fills` (and `getFills` in `@blink/client`) serves them, for the dashboard of #259.
+
+- **One side.** Each fill reads as the account's side of it: the shares it got, the price of one, the cost and the fee it paid itself. The maker's fee is computed from the deployment's parameters, as `BlinkMarkets.fillQuote` does; `p2-alpha-1` charges none.
+- **Time.** It is that of the canonical block. An index without that block is damaged, so the route fails instead of leaving the time out.
+- **Verified.** The local alpha reads the fills of the taker and both makers, and their fees add up to the market's fee pool on the chain. The reader contract runs against the test fake and PostgreSQL. No migration.
+- **Limits.** The fills of one block are ordered by digest, not by execution. `protocol.fills` has no index by account, so a read scans the deployment's fills: the review measured about 4 to 7 ms at 10,000 fills and 208 to 353 ms at 500,000. Add indexes by taker and by maker before the table gets there. As on `/v1/deployment`, a manifest that cannot be loaded answers 404. The deployed API has the route only after a rollout.
+
 [spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts
 [scripts/evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts

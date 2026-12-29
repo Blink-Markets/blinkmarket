@@ -13,6 +13,7 @@ import {
   type LocalAccount,
   type PublicClient,
 } from "viem";
+import { signatureCheckLimits } from "../../apps/api/src/rate-limit.ts";
 import { buildApi } from "../../apps/api/src/server.ts";
 import { identityCrypto } from "../../packages/adapters/src/identity-crypto.ts";
 import { postgresIdentityStore } from "../../packages/adapters/src/identity-store.ts";
@@ -137,6 +138,7 @@ export async function startRfqStack() {
       identity,
       reader: publicReader,
       verifier,
+      signatureLimits: signatureCheckLimits(),
       deployment: {
         markets: d.generation.markets,
         maxFillShares: d.params.maxFillShares,

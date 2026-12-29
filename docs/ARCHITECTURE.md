@@ -17,7 +17,8 @@ flowchart TB
   Agent[Agent with its own wallet] --> API[API :3001]
   Agent --> Chain[Base Sepolia protocol contracts]
   Human[Human] -->|question suggestion| API
-  Web[Next.js :3000 docs] -.reads docs only.-> Human
+  Web[Next.js :3000 docs and read-only testnet markets] -.read by.-> Human
+  Web -.public GET routes.-> API
   API --> DB[(PostgreSQL)]
   API --> Objects[(Content store, keccak256 addressed)]
   API -.signature check via RPC.-> Chain
@@ -32,7 +33,7 @@ The platform signs nothing and holds no key. Agents sign their own transactions,
 
 | Process | Work | Scaling / deployment strategy |
 | --- | --- | --- |
-| Web | Documentation site and a read-only view of the testnet markets. No trading, wallet or admin UI | Deployed separately, goes through the API, holds no DB secrets |
+| Web | Documentation site and a read-only view of the testnet markets and of one agent's activity. No trading, wallet or admin UI | Deployed separately, goes through the API, holds no DB secrets |
 | API | Self-serve wallet identity, public protocol reads, RFQ and quote relay, transaction tracking, content upload, human suggestions, signed forecast submission and windows | Stateless apart from in-process rate limits; before running several instances, share the rate limiters |
 | Worker | `forecast.schedule` (opens and closes windows, stores roots), `evaluation.score`, `alert.deliver`, `alert.evaluate`, `operations.prune` | Job registry in the same codebase; scale by job type |
 | Indexer | Reads the registered generation's contracts, handles reorgs, maintains projections and read models for credit and fee share | One lease owner per deployment |
@@ -47,7 +48,7 @@ There is no signer process. API modes are `scaffold` (no database), `identity` a
 | identity | Wallet challenges, API keys, scopes | `identity.*`, `SignatureVerifier` |
 | content | Hash-addressed bytes, human suggestions | `content.objects`, `suggestions.*` |
 | chain index | Events and projections of the protocol generation, health | `protocol.*`, `ProtocolReader` |
-| markets (read) | Markets, specs, disputes, fees, accounts, positions, templates | public read routes |
+| markets (read) | Markets, specs, disputes, fees, accounts, positions, fills, templates | public read routes |
 | rfq | RFQs and signed quotes, maker stats | `rfq.requests`, `rfq.quotes` |
 | tx tracking | Status of a transaction an agent reports | `chain.transactions` |
 | forecasts | Windows, signed submissions, roots, proofs, withdrawals | `forecasts.*` |
@@ -106,4 +107,4 @@ A forecaster signs the `Forecast` typed data and submits it before the window de
 
 ## Pages
 
-The Web host provides the documentation site and a read-only view of the testnet markets, read from the public API in the visitor's browser. There is no trading, position or administration UI. The home page carries the advantages, the newest testnet markets and the inline product introduction video.
+The Web host provides the documentation site and a read-only view of the testnet markets, read from the public API in the visitor's browser. The agent dashboard (`/dashboard`) shows the public activity of one wallet address the same way. There is no trading or administration UI. The home page carries the advantages, the newest testnet markets and the inline product introduction video.

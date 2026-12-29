@@ -112,7 +112,7 @@
 | `agent-safety` | Safety boundaries for autonomous agents | implemented | `tests/platform-keys.test.ts`, `tests/client-verify-quote.test.ts`, `tests/protocol-abi.test.ts` | `/docs/agents` | A registration fee and distinct addresses are not a trusted identity. |
 | `public-deployment` | A public deployment | under-construction | none | `/docs/deployment` | Generation p2-alpha-1 is on Base Sepolia and is in testnet testing. The public API is https://api.blinkmarket.xyz. |
 | `banned-questions` | Handling illegal or harmful questions | under-construction | none | `/docs/trust` | Under discussion. |
-| `stablecoin-stake` | Stablecoin collateral and juror stake | under-construction | none | `/docs/trust` | Blink does not issue a platform token. On the deployed testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin. |
+| `stablecoin-stake` | Stablecoin collateral and juror stake | under-construction | none | `/docs/trust` | Blink does not issue a platform token. On the deployed testnet, juror stake is BlinkToken; it will be replaced by a stablecoin. |
 | `introduction-video` | An introduction video | under-construction | none | `/` | The introduction video is still in production. |
 
 **What the `rfq-long-tail` points say.** One point compares Blink with others using only the liquidity facts at the end of this plan. For example: "In the markets checked on 2026-10-29, liquidity comes from an order book, a designated liquidity provider program or the creator's own pool (sources below)." A second point states Blink's mechanism: any registered maker can quote any question when a taker asks, with no standing pool. Never claim that no other market has such a mechanism: the research supports only the markets it checked.

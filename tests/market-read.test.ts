@@ -236,6 +236,8 @@ test("the real reader refuses a malformed cursor with INVALID_CURSOR", async () 
       "/v1/markets/1/disputes?after=abc",
       "/v1/disputes/10?after=abc",
       "/v1/accounts/" + address(1) + "/positions?after=abc",
+      "/v1/accounts/" + address(1) + "/fills?after=abc",
+      "/v1/accounts/" + address(1) + "/fills?after=10",
       "/v1/templates?after=abc",
     ]) {
       const r = await t.app.inject(url);
@@ -291,6 +293,57 @@ test("account and position read models decay credit and compute payouts at reque
     assert.equal(dep.deployment.params.commitSeconds, presets.alpha.commitSeconds);
   } finally {
     await app.close();
+  }
+});
+
+test("a taker asked for with capital letters is still the taker of its fill", async () => {
+  const state = seeded();
+  const taker = address(0xabc);
+  const app = api(fakeProtocolReader({ ...state, fills: [{ ...state.fills![0]!, taker }] }));
+  try {
+    const url = `/v1/accounts/${taker.replace("abc", "aBC")}/fills`;
+    const { items } = parse("/v1/accounts/:address/fills", (await app.inject(url)).json());
+    assert.deepEqual(items.map((f: any) => [f.role, f.side, f.costMicros]), [["TAKER", "YES", "3000000"]]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a fill reads from its account's side: the shares it got, their price, their cost and its own fee", async () => {
+  const reader = fakeProtocolReader(seeded());
+  const p2 = protocolManifest();
+  const { params } = p2;
+  // The next generation: 18-decimal shares, and a maker fee of a quarter of 1% of the notional.
+  const vault: ProtocolDeployment = {
+    ...vaultManifest(),
+    params: { ...params, feeBps: 100, makerFeeShareBps: 2500 },
+  };
+  const { makerFeeShareBps: _share, ...old } = params;
+  for (const [manifest, makerFee] of [
+    [{ ...p2, params: { ...old, feeBps: 100 } } as ProtocolDeployment, "0"],
+    [vault, String((5n * UNIT_18) / 400n)],
+  ] as const) {
+    const app = api(reader, {}, manifest);
+    try {
+      const url = `/v1/accounts/${address(1)}/fills`;
+      const { items, next } = parse("/v1/accounts/:address/fills", (await app.inject(url)).json());
+      assert.equal(next, null);
+      assert.deepEqual(
+        items.map((f: any) => [f.role, f.counterparty, f.side, f.quantity, f.priceBps, f.costMicros, f.feeMicros, f.filledAt]),
+        [
+          ["MAKER", address(2), "NO", "5", 4000, "2000000", makerFee, 20],
+          ["TAKER", address(3), "YES", "5", 6000, "3000000", "30000", 20],
+          ["TAKER", address(2), "YES", "5", 6000, "3000000", "30000", 18],
+        ],
+      );
+      const first = parse("/v1/accounts/:address/fills", (await app.inject(`${url}?limit=2`)).json());
+      const rest = parse("/v1/accounts/:address/fills", (await app.inject(`${url}?limit=2&after=${first.next}`)).json());
+      assert.deepEqual([...first.items, ...rest.items], items);
+      assert.deepEqual(parse("/v1/accounts/:address/fills", (await app.inject(`/v1/accounts/${address(99)}/fills`)).json()).items, []);
+      assert.equal((await app.inject("/v1/accounts/0x12/fills")).statusCode, 400);
+    } finally {
+      await app.close();
+    }
   }
 });
 
@@ -434,6 +487,6 @@ test("every read route is a public GET contract", () => {
   const read = apiContracts.filter(
     (c) => c.method === "GET" && /^\/v1\/(deployment|markets|disputes|accounts|templates)/.test(c.path) && !c.path.includes("forecast") && !c.path.includes("consensus") && !c.path.includes("freshness"),
   );
-  assert.equal(read.length, 10);
+  assert.equal(read.length, 11);
   for (const c of read) assert.match(c.access, /^public/, c.path);
 });

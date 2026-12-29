@@ -1,4 +1,4 @@
-# M3 keeper finalization and test-asset faucet
+# M3 keeper finalization and faucet
 
 > Historical (v0.1): the platform keeper and faucet worker were removed in P2 Task 1. The faucet is on chain (`BlinkFaucet`), and any agent may act as keeper. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 

@@ -119,7 +119,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 5. The local stack runs on vault shares
 
-**Status.** Implemented, in pull request #121.
+**Status.** Merged in #121 (`d8bdca1`).
 
 **Scope.**
 - **Deployer.** After the four shared contracts: claim bUSD from the faucet, approve the vault's predicted address, create `MockYieldVault` (4% a year, seed 1 bUSD, reserve 100 bUSD). The generation follows at nonce 7. Plan rows are `create` or `call`. The manifest records `collateral`.
@@ -145,7 +145,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 6. The testnet amounts
 
-**Status.** Implemented, in pull request #124.
+**Status.** Merged in #124 (`e637fe7`).
 
 **Scope.**
 - The presets: `maxMarketPairs` 500, `maxTakerShares` 25, `maxFillShares` 5, `creatorExposureMultiple` 5.
@@ -153,7 +153,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - Tests and the drill fit the caps. The drill's four 20-pair markets have 6 pairs. Its `creation` market still never opens: it is challenged and cancelled while PENDING, so no trader fills it.
 - The deposit gas bug of Task 5 was found and first fixed on this branch. The fix and its test are now part of Task 5, and this branch has them from there.
 
-**Verification.** `pnpm typecheck` passed; `pnpm test` 2,347 passed; `pnpm test:anvil` 92 passed; `pnpm test:contracts` 364 passed. On Anvil, 4,000 staked tokens leave room for exactly 200 open pairs. The autonomous drill with the PGlite backend passed all five scenarios, also after the gas fix. The PostgreSQL, browser and local-alpha commands were not run locally; CI runs them. The autonomous drill test with PostgreSQL stays pending until a nightly run after the merge.
+**Verification.** `pnpm typecheck` passed; `pnpm test` 2,347 passed; `pnpm test:anvil` 92 passed; `pnpm test:contracts` 364 passed. On Anvil, 4,000 staked tokens leave room for exactly 200 open pairs. The autonomous drill with the PGlite backend passed all five scenarios, also after the gas fix. The PostgreSQL, browser and local-alpha commands were not run locally; CI runs them. The autonomous drill test with PostgreSQL passed in the nightly run on `main` on 2026-12-25 (`ecd3698`), after the merge.
 
 **Update to `main`, 2026-12-20.** The figures above are from before the update. After it: `pnpm test` 2,441 passed, `pnpm test:anvil` 93, `pnpm test:contracts` 431, and the autonomous drill on the PGlite backend passed. The role-cost test now counts #109's fee floor and maker fee, and the maker is still the highest at 15.5 shares. An agent review of the update approved it, with no Critical, High or Medium finding.
 
@@ -170,7 +170,7 @@ Verification of the update: `check-changed` against the branch of Task 5 passed 
 
 ### Stage 1 as a whole
 
-All six tasks are implemented and reviewed, each in its own pull request of one stack: #112, #113, #114, #115, #121 and #124. The stage's criterion is tested in Foundry and on Anvil: one outcome share at 43% costs exactly 0.43 vault shares, plus the fee of 0.0043. The stage is complete once every pull request of the stack has taken `main`, passed its checks again and been merged.
+All six tasks are implemented and reviewed, each in its own pull request of one stack: #112, #113, #114, #115, #121 and #124. The stage's criterion is tested in Foundry and on Anvil: one outcome share at 43% costs exactly 0.43 vault shares, plus the fee of 0.0043. The stage is complete: all six are merged to `main`, the last (#124) on 2026-12-25.
 
 ## Stage 2. Stake and bound
 
@@ -178,7 +178,7 @@ Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/
 
 ### Task 1. The contract tests stop leaning on the platform token
 
-**Status.** Implemented, in pull request #132.
+**Status.** Merged in #132 (`ae130a1`).
 
 **Scope.** Tests only. The suites read the time from a `Clock` helper (326 calls), name the token a juror stakes `stakeToken`, and fund actors with `fundStake` and `fundCollateral`.
 
@@ -209,6 +209,8 @@ Verification of the update: all 441 contract tests passed (the branch of Task 6 
 
 Verification of the update: `check-changed` against the branch of Task 1 passed (1,131 tests), all 103 Anvil tests passed, and `pnpm build:services` and `pnpm test:service-build` (4 passed) passed. The PostgreSQL-backed commands, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.
 
+**Update to `main`, 2026-12-29.** The branch first took the final head of #132 (`fab595e`), so that the squash of stage 1 and #132 no longer conflicted with their own commits, and then `main` at `e94a4c8`. Only this record conflicted, and no source or test of this task had to change: the diff of the task is the one from before. The results are in the pull request.
+
 ### Task 3. The manifest's two shapes
 
 **Status.** Implemented, in pull request #148.
@@ -231,9 +233,11 @@ One test also had to change: the tracked-store stub in the shape tests answers `
 
 Verification of the update: `check-changed` against the branch of Task 2 passed (96 test files, with the contract compile, type checks, lint and boundaries), all 103 Anvil tests passed, and `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check passed. `pnpm test:postgres` (51 passed), `pnpm drill:restore:test`, `pnpm alpha:local` and the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped) passed. No contract differs from the base, so the Foundry suites were not run for this update. Firefox, WebKit and the autonomous drill test were not run locally; CI runs the first two, and the drill nightly.
 
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 2 with its update to `main` at `e94a4c8`. `packages/client/src/index.ts` conflicted, where both sides export one more function; both are kept. The results are in the pull request.
+
 ### Task 4. Jurors stake shares
 
-**Status.** Implemented, in pull request #149.
+**Status.** Merged into the branch of #148 in #149 (`a8f7ee8`), so #148 brings Tasks 3 and 4 to `main` together.
 
 **Scope.** `BlinkJurors` holds one token, the collateral: stakes, withdrawals, slashes and rewards all move it, and `notifyReward` requires the balance to cover all four sums. The attack cost is counted in shares, so the security bound needs no price. The deployer refuses a previous registry whose `addresses()` answer is not 7 words. A juror agent on a vault stakes `BLINK_JUROR_STAKE`.
 
@@ -259,6 +263,10 @@ Two tests from `main` took the platform token or a price source for granted and 
 The three Lows of the review still apply.
 
 Verification of the update: 447 Foundry tests and both invariant seeds passed; all 104 Anvil tests; the autonomous drill on PGlite; `pnpm q13:invariants` (10,000 scenarios, seed 1); `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check; `pnpm test:postgres` (51 passed), `pnpm drill:restore:test` and `pnpm alpha:local`; the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped); and `check-changed` against the branch of Task 3. Firefox, WebKit and `tests/cdp` were not run locally; CI runs the browsers, and `tests/cdp` needs credentials.
+
+**Review of the update, 2026-12-28.** The human review of `9d783bd` found that the default juror stake leaves almost no room for markets, and that neither the plan nor the agents' README said so. On a local Anvil deployment with the preset parameters, one, two and three jurors on the default of 10 shares leave room for 0.5, 1 and 1.5 shares of open payout: 0, 1 and 1 pairs. The default stays: a stake that opens one pair (20) and the registration fee cost 20.5, more than the one claim of 20 USDC that has to fund a role (O-34). The README now says that each open pair needs 20 staked shares, with a table and the setting for 25 pairs, and a test checks its figures against the presets. No source changed.
+
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 3 with its update to `main` at `e94a4c8`. Three documents conflicted in their wording. One test that `main` added had to change, although it did not conflict and still compiled: the website's live-stack test staked the platform token, and now stakes shares. The results are in the pull request.
 
 ### Task 5. The house contracts go
 
@@ -289,6 +297,10 @@ Verification of the fix: all 107 Anvil tests, and `check-changed` against the br
 
 Verification of the second fix: all 107 Anvil tests, and `check-changed` against the branch of Task 4 (1,786 tests). No contract changed, so the Foundry tests were not run again.
 
+**Review of the update, 2026-12-28.** The human review of `6e18e92` found that a failed deposit ends the start of a juror that owes nothing: at a restart `joinOnChain` deposits whatever asset the agent holds, and an error of the approval or the deposit was not caught, so an open vote stayed unrevealed. An Anvil test, in which the asset blacklists a fully staked juror that was sent 1 unit more, reproduced it. The fix already existed on the branch of Task 6 and moved here: a juror that has stake logs `deposit_failed` and goes on, and `juror_top_up_skipped` when the approval or the stake of a top-up fails. An agent without a juror's stake still stops. The branch also took the README and the test of the juror stake from Task 4 (`contracts/next-gen-stake-shares` at `b7dd8ca`). No contract changed.
+
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 4 with its update to `main` at `e94a4c8`. In the agents, `session.ts` keeps the functions of both sides, and the trader joins TAKER as `main` now does (a role that is exiting or was slashed is not joined again) after the check of this task that the stake can be paid. The faucet test of `agents-session.test.ts` has no subject here; its way of holding the gas estimate to one second of the chain moved to the test of a juror's top-up. Four tests from `main` or of this task followed the other side: the account fills test uses the vault manifest, the API key test names a `p2-alpha-1` deployment, the trader of the refusals test is given the asset, and the fake chain of `agents-short-funds.test.ts` has no stake for a role never joined. The results are in the pull request.
+
 ### Task 6. Close the stage
 
 **Status.** Implemented, in pull request #156.
@@ -309,6 +321,8 @@ Verification of the update: `pnpm check` (2,685 tests); all 432 Foundry tests an
 
 **The second fix of Task 5, 2026-12-25.** The branch took Task 5 again, with the fix from its second review, above. One sentence of "Getting shares" now says that a short role sends nothing for what it cannot pay, since its tick may still send something else. Verification: `pnpm check` (2,706 tests), all 108 Anvil tests, `check-changed` against the branch of Task 5 (1,649 tests) and the autonomous drill with the PGlite backend, all five scenarios. No contract changed, so the Foundry tests were not run again.
 
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 5 with its update to `main` at `e94a4c8`. Three documents conflicted in their wording. No source or test of this task had to change. The results are in the pull request.
+
 ### After Task 6. A role the registry refuses to join
 
 **Status.** Implemented on top of #156.
@@ -323,6 +337,8 @@ Verification of the update: `pnpm check` (2,685 tests); all 432 Foundry tests an
 
 **Review.** Two rounds, both approved with no Important finding. The Nits of the first are fixed. One of the second stays: a start whose earlier `joinRole` is still pending, and which deposits new asset meanwhile, can stop once; the next start goes on.
 
+**Update to `main`, 2026-12-29.** The branch took #156 at `11054b6`, with `main` at `e94a4c8`. `main` had meanwhile fixed the trader's half of this (#241) with the same `roleState`, so one definition stays and the trader keeps the behaviour of `main`: it logs `role_not_joinable` once and waits, and no longer fails its tick with `TRADER_ROLE_NOT_HELD`. What is left here is onboarding and the check before a spend on `p2-alpha-1`.
+
 ### After Task 6. A start on `p2-alpha-1` that the faucet refuses
 
 **Status.** Implemented on top of #193.
@@ -334,3 +350,5 @@ Verification of the update: `pnpm check` (2,685 tests); all 432 Foundry tests an
 **Verification.** On `e53d652`: all 110 Anvil tests and `check-changed` against the branch of #193 (1,483 tests). Onboarding and the maker's tick also ran against the contracts of the `p2-alpha-1` release commit on a local Anvil: a juror with 50 bUSD left restarted the same day and sent nothing, with and without a maker role it could not pay for, and a day later it claimed and joined the maker role. The other roles ran on the fake chain. The autonomous drill was not run; it stays pending until a nightly run after the merge.
 
 **Review.** Two rounds. The first requested changes: the public contracts page did not list the new `ClaimTooSoon` entry of the agent ABI. That and its Nits (a claim repeated while the first was not mined, the trader's log) are fixed, and the second round approved.
+
+**Update to `main`, 2026-12-29.** The branch took #193 with its update to `main` at `e94a4c8`. The conflicts were the text of the agents' README and the place of `roleState` in `session.ts`; what this task does is unchanged.

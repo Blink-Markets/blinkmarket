@@ -111,7 +111,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
     appeal: async () => true,
     creationObjection: async () => null,
     fromSuggestion: async () => null,
-    questions: async () => [{ key: "q1", spec: { class: "B", title: "Will it rain?" }, closeInSeconds: 60, maxPairs: 2 }],
+    questions: async () => [{ key: "q1", spec: { class: "B", title: "Will it rain?", question: "Will it rain?", resolution: { yes: "Rain", no: "No rain" } }, closeInSeconds: 60, maxPairs: 2 }],
   };
   const client = {
     listMarkets: async ({ state }: { state: keyof NonNullable<World["markets"]> }) => ({ items: world.markets?.[state] ?? [], next: null }),
@@ -471,7 +471,8 @@ for (const house of [false, true]) {
       const agent = await agentOn(["juror", "trader"], { house, shares: 1_000n * SHARE, staked: 10n * SHARE, roleStake, markets: openForTrade });
       await agent.rounds(trader, 3);
       assert.deepEqual(agent.writes, []);
-      assert.deepEqual(agent.errors(), thrice("TRADER_ROLE_NOT_HELD"));
+      assert.deepEqual(agent.errors(), []);
+      assert.equal(agent.events("role_not_joinable").length, 1, "logged once, not on every tick");
     }
   });
 }
