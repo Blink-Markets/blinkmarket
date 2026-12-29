@@ -301,23 +301,43 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-noble
       options: --user 1001 --ipc=host
+    # The suites in parts, each on a runner of its own, which builds and serves the site itself. In
+    # one job they took 13 to 20 minutes. The parts are Playwright's --shard: equal numbers of tests
+    # in the order of the projects, so three parts are about one browser each and a new test or
+    # project needs no edit here. tests/ci-workflow.test.ts holds the parts to the whole suite.
     # One hung run took 51 minutes on GitHub's 6-hour default.
     timeout-minutes: 20
+    strategy:
+      # A failed part does not cancel the others, so one run shows every failure.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      - run: pnpm test:browsers
-      - name: GitHub Pages export builds and links resolve
-        run: pnpm build:pages && node scripts/check-pages-export.mjs
+      - run: pnpm test:browsers --shard="$PART/$PARTS"
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: |
             tests/browser/playwright-report
             tests/browser/test-results
           retention-days: 7
+  pages-export:
+    needs: changes
+    if: needs.changes.outputs.web != 'false'
+    runs-on: ubuntu-latest
+    # The static export that GitHub Pages serves builds, and its links resolve. It needs no browser.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: pnpm build:pages && node scripts/check-pages-export.mjs
   web-live:
     needs: changes
     if: needs.changes.outputs.web-live != 'false'
@@ -362,7 +382,7 @@ jobs:
     # skipped, and a skipped job counts as passed. The exception is unit-tests in a full run: its
     # parts are the unit tests, so only success passes.
     if: always()
-    needs: [changes, conventions, check, unit-tests, q13-invariants, postgres, alpha-local, contracts, anvil, browsers, web-live]
+    needs: [changes, conventions, check, unit-tests, q13-invariants, postgres, alpha-local, contracts, anvil, browsers, pages-export, web-live]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

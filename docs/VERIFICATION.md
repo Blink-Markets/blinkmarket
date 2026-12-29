@@ -52,6 +52,8 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
   passes a full run only when every part passed. `tests/ci-workflow.test.ts` holds the parts to
   the whole suite and `tests/check-changed.test.ts` holds the two jobs to the `check` script.
   Locally `pnpm check` and `pnpm test` run in one piece.
+- The `browsers` job runs `pnpm test:browsers` in parallel parts the same way, with Playwright's
+  `--shard`, and the same test holds them to the whole suite. Locally it runs in one piece.
 
 The change is everything the pull request would bring to `main`: the diff from its merge base with
 `main`, whatever branch it is based on. A stacked pull request therefore runs what its whole stack

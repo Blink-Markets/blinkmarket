@@ -84,7 +84,7 @@ export const areas = [
       "pnpm test:browsers",
       "pnpm build:pages && node scripts/check-pages-export.mjs",
     ],
-    ciJob: "check, browsers",
+    ciJob: "check, browsers, pages-export",
     perPush: true,
     note: "",
   },

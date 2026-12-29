@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   mkdirSync,
@@ -14,10 +14,12 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { parse } from "yaml";
 import { outputNames } from "../scripts/ci-plan.mjs";
 import {
   actions,
+  browserPartCommand,
   ciText,
   commandsRun,
   conventionsCiRun,
@@ -54,6 +56,7 @@ const gates: Record<string, string> = {
   contracts: "needs.changes.outputs.solidity != 'false'",
   anvil: "needs.changes.outputs.contracts != 'false'",
   browsers: "needs.changes.outputs.web != 'false'",
+  "pages-export": "needs.changes.outputs.web != 'false'",
   "web-live": "needs.changes.outputs.web-live != 'false'",
 };
 
@@ -202,18 +205,20 @@ test("the check job runs the steps of pnpm check unless the plan says selected, 
   assert.deepEqual(selectedRun("false", "true"), [...run, "pnpm build:services", "pnpm test:service-build"]);
 });
 
-/** The matrix legs of the unit-tests job, each with the env GitHub would give its test step. */
-function unitParts(): { step: Step; env: Record<string, string> }[] {
-  const job = workflow.jobs["unit-tests"];
-  assert.ok(job, "a unit-tests job exists");
-  const parts = job.strategy?.matrix?.["part"] as number[];
-  const step = job.steps?.find((candidate) => candidate.run?.includes("--test "));
-  assert.ok(step, "the unit-tests job runs the tests");
+/** The matrix legs of a job in parts, each with the env GitHub would give the step that runs `command`. */
+function partsOf(jobName: string, command: string): { step: Step; env: Record<string, string> }[] {
+  const job = workflow.jobs[jobName];
+  assert.ok(job, `a ${jobName} job exists`);
+  const parts = job.strategy?.matrix?.["part"] as number[] | undefined;
+  assert.ok(parts, `the ${jobName} job has parts`);
+  const step = job.steps?.find((candidate) => candidate.run === command);
+  assert.ok(step, `the ${jobName} job runs ${command}`);
   return parts.map((part) => ({
     step,
     env: stepEnv(step, { "matrix.part": String(part), "strategy.job-total": String(parts.length) }),
   }));
 }
+const unitParts = () => partsOf("unit-tests", unitPartCommand);
 
 test("the unit-tests job splits pnpm test into parts numbered 1 to n, and runs every one to its end", () => {
   const job = workflow.jobs["unit-tests"];
@@ -316,6 +321,59 @@ test("the parts together run every unit test file once, a new one included", () 
   // Each name once: a file in no part is missing here, a file in two parts appears twice.
   assert.deepEqual(parts.flat().sort(), expected);
   for (const [index, files] of parts.entries()) assert.ok(files.length > 0, `part ${index + 1} runs nothing`);
+});
+
+test("the browsers job splits its suites into parts numbered 1 to n, and runs every one to its end", () => {
+  const job = workflow.jobs.browsers!;
+  const legs = partsOf("browsers", browserPartCommand);
+  assert.ok(legs.length >= 2, "more than one part");
+  // No `include` or `exclude`, which would change the legs, and no leg cancels another.
+  assert.deepEqual(job.strategy, { "fail-fast": false, matrix: { part: legs.map((_, index) => index + 1) } });
+  assert.deepEqual(
+    legs.map((leg) => leg.env),
+    legs.map((_, index) => ({ PART: String(index + 1), PARTS: String(legs.length) })),
+  );
+  // A second upload under one name fails, and the report of that part is lost.
+  const upload = job.steps?.find((step) => step.uses === actions.uploadArtifact);
+  assert.equal(upload?.with?.["name"], "playwright-report-${{ matrix.part }}", "a report name of its own for each part");
+});
+
+test("the parts of the browsers job together run every browser test once", async () => {
+  const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string> };
+  const dir = mkdtempSync(join(tmpdir(), "ci-browser-parts-"));
+  try {
+    // `pnpm test:browsers <options>` is its script with the options after it; here it lists the
+    // tests instead of running them, which needs no browser and no server.
+    writeFileSync(
+      join(dir, "pnpm"),
+      `#!/bin/sh\n[ "$1" = test:browsers ] || exit 64\nshift\nexec ${manifest.scripts["test:browsers"]} "$@" --list --reporter=json\n`,
+      { mode: 0o755 },
+    );
+    const path = [dir, realpathSync("node_modules/.bin"), dirname(process.execPath), process.env["PATH"]].join(delimiter);
+    type Suite = { suites?: Suite[]; specs?: { id: string; tests: { projectName: string }[] }[] };
+    const testsOf = (suite: Suite): string[] => [
+      ...(suite.specs ?? []).flatMap((spec) => spec.tests.map((entry) => `${entry.projectName} ${spec.id}`)),
+      ...(suite.suites ?? []).flatMap(testsOf),
+    ];
+    const list = async (command: string, env: Record<string, string>) => {
+      const { stdout } = await promisify(execFile)("bash", ["-e", "-c", command], {
+        env: { ...process.env, ...env, PATH: path },
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      return testsOf(JSON.parse(stdout) as Suite);
+    };
+    const [whole, ...parts] = await Promise.all([
+      list("pnpm test:browsers", {}),
+      ...partsOf("browsers", browserPartCommand).map((leg) => list(leg.step.run!, leg.env)),
+    ]);
+    assert.ok(whole.length > 1000, "the real suites");
+    assert.equal(new Set(whole).size, whole.length, "each test has a name of its own");
+    // Each test once: one in no part is missing here, one in two parts appears twice.
+    assert.deepEqual(parts.flat().sort(), whole.sort());
+    for (const [index, tests] of parts.entries()) assert.ok(tests.length > 0, `part ${index + 1} runs nothing`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a person can start the full set, and doing so cancels no push run", () => {
@@ -517,14 +575,17 @@ const table: Record<string, { job: string; steps: string[] }> = {
   },
   anvil: { job: planned, steps: [checkout, setup, "run | pnpm check:contracts", "run | pnpm test:anvil"] },
   browsers: {
-    job: "container if needs runs-on(ubuntu-latest) steps timeout-minutes",
+    job: "container if needs runs-on(ubuntu-latest) steps strategy timeout-minutes",
     steps: [
       checkout,
       setup,
-      "run | pnpm test:browsers",
-      "name run | pnpm build:pages && node scripts/check-pages-export.mjs",
+      `env(PART PARTS) run | ${browserPartCommand}`,
       `if name uses with(name path retention-days) | ${actions.uploadArtifact}`,
     ],
+  },
+  "pages-export": {
+    job: planned,
+    steps: [checkout, setup, "run | pnpm build:pages && node scripts/check-pages-export.mjs"],
   },
   "web-live": {
     job: "container env(TEST_POSTGRES_ADMIN_URL) if needs runs-on(ubuntu-latest) services steps timeout-minutes",
