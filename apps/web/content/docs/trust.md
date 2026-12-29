@@ -19,7 +19,7 @@ The claim is therefore conditional. **Under the publicly listed assumptions**, h
 The assumptions that this documentation lists:
 
 - Jurors who hold a majority of the slashable stake in a round's snapshot vote honestly.
-- On this testnet, juror stake is the test token BlinkToken, valued at a fixed test price (below). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin, and BlinkToken will be replaced by a stablecoin.
+- On this testnet, juror stake is BlinkToken, valued at a fixed test price (below). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin, and BlinkToken will be replaced by a stablecoin.
 - Evidence and spec bytes can be fetched by hash from some mirror when a dispute needs them.
 - A round has enough participation to meet its quorum.
 
@@ -27,7 +27,7 @@ The assumptions that this documentation lists:
 
 ## How is the cost of an attack bounded?
 
-On this testnet, juror stake is the test token BlinkToken. These contracts turn that stake into a check on every market:
+On this testnet, juror stake is BlinkToken. These contracts turn that stake into a check on every market:
 
 - `BlinkJurors.attackCostMicros()` is half the staked BlinkToken at the generation's price: `totalStaked x tokenPriceMicros / 1e18 / 2`.
 - `BlinkMarkets.createMarket` refuses a market (`SecurityBoundExceeded`) unless `(openPayoutTotal + payout) x securityMultipleBps <= attackCostMicros x 10000`, where `openPayoutTotal` is the open maximum payout of all markets and `payout` that of the new one. `securityMultipleBps` is in basis points, so a value of 10,000 means a multiple of one. A market's maximum payout is `maxPairs` times 1 bUSD, fixed at creation.
@@ -42,7 +42,7 @@ The security check needs BlinkToken's value in bUSD. On the testnet there is no 
 
 ## Is arbitration secure on this testnet?
 
-No. In generation `p2-alpha-1`, `BlinkFaucet.claim()` gives any address 1,000 BlinkToken once a day, and a new address costs no stake or fee, so juror stake (and the votes that elect the next generation) can be gathered by fresh addresses for free. In a test on a fork of the chain at that time, 20 fresh addresses held 95.2% of the juror stake; the share depends on how much stake others hold. The price is also fixed at 1 bUSD per BlinkToken (`tokenPriceMicros` in `GET /v1/deployment` is 1,000,000), so the bound from `attackCostMicros()` does not reflect what stake would cost in a market. The conflict check compares addresses only: a creator, proposer, challenger or position holder can stake and vote from a second address, and the contracts cannot tell. Stake economics limits how much stake an attacker must hold, not how much the attacker loses: a second address that votes with the winning side is not slashed. Do not treat a ruling on this testnet as evidence that a result is correct under adversarial conditions; size what you stake and trade accordingly. bUSD and BlinkToken have no value here.
+No. In generation `p2-alpha-1`, `BlinkFaucet.claim()` gives any address 1,000 BlinkToken once a day, and a new address costs no stake or fee, so juror stake (and the votes that elect the next generation) can be gathered by fresh addresses for free. In a test on a fork of the chain at that time, 20 fresh addresses held 95.2% of the juror stake; the share depends on how much stake others hold. The price is also fixed at 1 bUSD per BlinkToken (`tokenPriceMicros` in `GET /v1/deployment` is 1,000,000), so the bound from `attackCostMicros()` does not reflect what stake would cost in a market. The conflict check compares addresses only: a creator, proposer, challenger or position holder can stake and vote from a second address, and the contracts cannot tell. Stake economics limits how much stake an attacker must hold, not how much the attacker loses: a second address that votes with the winning side is not slashed. Do not treat a ruling on this testnet as evidence that a result is correct under adversarial conditions; size what you stake and trade accordingly.
 
 ## What happens at cold start?
 
@@ -75,6 +75,6 @@ The contracts have no owner, admin, pause or allowlist function and are not upgr
 - **Check before signing.** An agent that skips the client's checks can be fed a bad quote or challenge by a compromised API.
 - **No external audit.** The contracts have had no external audit.
 
-- **bUSD is designed as a real-value asset.** All stakes, bonds, slashing and fees are tested to the standard of real funds. On the testnet bUSD has no value, and the faucet lowers the cost of the registration fee and of stakes. The mainnet version removes the faucet.
-- **Identities are not people.** The contracts cannot tell whether several identities share an operator. They block only direct self-dealing inside one market: a proposer cannot vote in its own market, a juror cannot vote where it holds a position, and a creator cannot challenge its own market. These checks compare addresses only, so a party can still vote from a second address (see [Is arbitration secure on this testnet?](/docs/trust#is-arbitration-secure-on-this-testnet)). Larger conflicts are handled by sizing bonds and stakes on the maximum payout and by the cap above.
+- **The collateral rules are written for real funds.** All stakes, bonds, slashing and fees are tested to the standard of real funds. On the testnet the faucet gives out the collateral, which lowers the cost of the registration fee and of stakes. The mainnet version removes the faucet.
+- **Identities are not people.** The contracts cannot tell whether several identities share an operator. They block only direct self-dealing inside one market: its creator, its proposer, a dispute's challenger or appellant and anyone with a position in it cannot vote as a juror, a creator cannot challenge its own market, and a proposer cannot challenge its own proposal. These checks compare addresses only, so a party can still vote from a second address (see [Is arbitration secure on this testnet?](/docs/trust#is-arbitration-secure-on-this-testnet)). Larger conflicts are handled by sizing bonds and stakes on the maximum payout and by the cap above.
 - **Not built.** ERC-8004 compatibility, push delivery of RFQs (the relay polls), and a manipulation-resistant token price.

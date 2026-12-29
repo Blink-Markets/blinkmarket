@@ -14,7 +14,11 @@ failure: the input or state, and what goes wrong.
   (docs/VERIFICATION.md).
 - A change that weakens a check to pass it (a skipped or deleted test, a sleep, a retry, a looser
   assertion) is Important.
+- A new test with no sign that it fails without the change (its output on the code before the
+  fix, or a planted fault that turns it red) is Important.
 - In a second round, start from the first round's findings and their fixes, not from scratch.
+  Rerun the planted faults listed in the pull request: one that was red and is now green is
+  Important.
 
 ## Look for what is missing
 

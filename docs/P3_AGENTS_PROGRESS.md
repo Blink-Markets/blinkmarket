@@ -294,6 +294,15 @@ Issue #100 item 1. The trader already skipped a market whose listed `mintedPairs
 - **Docs.** `examples/agents/README.md` and `apps/web/content/docs/trader.md` describe the check and `market_full`.
 - **Known limits.** The check costs one `getMarket` read per candidate market per tick until the market is traded or marked. A quantity change between runs does not reopen a market saved as full.
 
+## Threshold wording and fee-aware quotes — 2026-12-28
+
+A tester of the public testnet reported three points on markets 39 and 40 and on a quote of 9,999 bps.
+
+- **Wording.** Both titles said "above" over rules of `>=`. `@blink/client` gained `findThresholdConflicts(spec)`, which compares the title, the question and the YES rule with the complement of the NO rule. The reference creator calls it before it saves the bytes of a draft or claims a suggestion; a conflict logs `spec_inconsistent` once per item and process, and a corrected draft is taken on a later tick. Run over the 42 readable specs of markets 1 to 45, it reports markets 39 and 40 and no other.
+- **Fee.** `verifySignedQuote` also returns `maxPayout` and `cannotProfit` (`maxCost >= maxPayout`). It still resolves for such a quote: the quote is genuine, and a new rejection would mix the price into the checks of the signature and the terms. The reference trader needs no change, since its edge of 500 bps stops at 9,500 bps.
+- **Settlement time.** Docs only: `creator.md` tells a creator to settle on one timestamped value of a source with history, and `proposer.md` to archive the source response itself. The evidence of market 39 holds the value and a hash of the response, and the response is not in the content store, so nobody can recompute it.
+- **Known limits.** The contract and `POST /v1/content` check none of this, so a market of another tool can still have such a spec, and markets that exist keep theirs. The wording check reads common English phrasings only, and leaves out a text whose equality it cannot read. An intent saved before this change is created as it is. There is no template for a timestamped price: class A of the reference agents is `GM_LT_V1` alone. The reference creator computes `closeAt` after the spec bytes are saved, so it cannot create a market whose rules name an absolute `closeAt`.
+
 ## Archive a changed feed served as an XML type (issue #100 item 5)
 
 When a source that is CHANGED was served as `application/atom+xml`, `application/rss+xml`, `application/xml` or `text/xml` (with or without a charset parameter), the reference forecaster logged `snapshot_skipped` (`MEDIA_TYPE`) and the note item had `snapshot: null`, because `/v1/content` does not store those types. The fix is in the agent and needs no API change: such a feed's exact bytes are uploaded as `text/plain`, a type the route already accepts, so the `snapshot` in the note is still the keccak256 of the bytes the forecaster read.
@@ -317,7 +326,7 @@ Issue #102, item "Kept settlement intents". The forecaster saves one intent per 
 
 The optional demo (`examples/llm-agent`) ran for the first time, against generation `p2-alpha-1` on Base Sepolia, the public API and the public docs. It used open models behind another Messages endpoint, not Claude, so the runs say nothing about a Claude model.
 
-- **Run 1 (60 turns, about 5.5 minutes).** The model read the docs, claimed test funds, registered, joined five roles and staked as a juror (10 transactions, all succeeded). It never got an API key: all 48 POST requests failed, and it then met the limit of 30 wallet challenges per hour and IP.
+- **Run 1 (60 turns, about 5.5 minutes).** The model read the docs, claimed funds from the faucet, registered, joined five roles and staked as a juror (10 transactions, all succeeded). It never got an API key: all 48 POST requests failed, and it then met the limit of 30 wallet challenges per hour and IP.
 - **Run 2, after the fixes (22 turns, about 75 seconds, ended by the model).** No tool threw, and four GET requests were refused (400, 401, 403, 404). It issued an API key on the first try, uploaded a spec and created market 10 (class B, `maxPairs` 20). It stopped there, because no other market was open.
 
 **Defects found in the demo, all fixed with a test that failed first.**

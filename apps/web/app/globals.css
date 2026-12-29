@@ -1,3 +1,12 @@
+/* What stands in for Geist until it arrives. size-adjust gives each weight the width that Geist has on this site's own
+   text (measured on the docs pages and the headings), so that few lines break elsewhere when the font arrives. Next's
+   own fallback has one width for all weights, 2% too wide for the running text. Arial is on Windows, macOS and iOS,
+   the two others match it on Linux, and Roboto is on Android. */
+@font-face { font-family: "Geist Stand-in"; font-weight: 100 500; src: local("Arial"), local("Liberation Sans"), local("Arimo"); size-adjust: 102.6%; ascent-override: 98.0%; descent-override: 28.8%; line-gap-override: 0%; }
+@font-face { font-family: "Geist Stand-in"; font-weight: 600 700; src: local("Arial Bold"), local("Liberation Sans Bold"), local("Arimo Bold"); size-adjust: 99.7%; ascent-override: 100.8%; descent-override: 29.6%; line-gap-override: 0%; }
+@font-face { font-family: "Geist Stand-in"; font-weight: 800 900; src: local("Arial Bold"), local("Liberation Sans Bold"), local("Arimo Bold"); size-adjust: 104.8%; ascent-override: 95.9%; descent-override: 28.1%; line-gap-override: 0%; }
+@font-face { font-family: "Geist Stand-in Roboto"; font-weight: 100 900; src: local("Roboto"); size-adjust: 102.6%; ascent-override: 98.0%; descent-override: 28.8%; line-gap-override: 0%; }
+
 :root {
   --paper: #fafaf7;
   --cobalt: #2148b8;
@@ -15,8 +24,10 @@
   --footer-sky: #2148b8;
   --footer-paper: #fafaf7;
   --footer-trail: #c65f38;
-  --font-sans: var(--font-geist), system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  /* By name, not through next's variables: those put next's fallbacks, made from Arial, before ours. A system monospace
+     font is as wide as Geist Mono (0.6em), which Arial is not. */
+  --font-sans: "Geist", "Geist Stand-in", "Geist Stand-in Roboto", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
 }
 
 /* Docs dark theme: only pages containing .docs-root; marketing pages stay light. */

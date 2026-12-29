@@ -249,7 +249,7 @@ The order below and the items marked *(my call)* were decided during the write-u
   - how-it-works: the old status sentence (line 66) and the old status caption (line 88), which keeps only "Read-only site";
   - markets list: the old status sentence. The sentence that follows, about what the REPLAY samples show, stays;
   - advantages content: "Implemented means …".
-- **What stays.** The network and safety facts stay *(my call)*: "Base Sepolia testnet", "Test assets have no value" and "No trading on this site". They are disclosures, not progress.
+- **What stays.** The network and safety facts stay *(my call)*: "Base Sepolia testnet" and "No trading on this site". They are disclosures, not progress.
 - **Docs pages.** `/docs` pages change only where they link to `/advantages` *(my call)*.
 - **Old links.** No redirect for `/advantages`. It was public for about a day, and the site's 404 page covers it.
 
@@ -323,7 +323,7 @@ The review covered `74c57e5..211f43f` and is held in the P4 SDD workspace.
 ## 9. Calls made in the write-up (for the user to check)
 
 1. The video does not autoplay on the home page. It is the next block after the hero, where `IntroVideo` is today, with a poster and controls.
-2. The hero keeps "Base Sepolia testnet · No trading here", and the footer keeps its testnet and test-asset disclosures. Every statement about deployment or local verification is removed, including those on how-it-works and the markets list.
+2. The hero keeps "Base Sepolia testnet · No trading here", and the footer keeps its testnet disclosure. Every statement about deployment or local verification is removed, including those on how-it-works and the markets list.
 3. The sample-market notices stay, as data honesty.
 4. Advantage limits move to the linked docs pages. The home page shows title, summary, at most two points and a docs link.
 5. Advantage evidence paths stay in the data, unrendered, so a test keeps every advantage backed by real files.

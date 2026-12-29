@@ -30,7 +30,7 @@ Each decision names the tasks it blocks. Recommendations are mine. None of the v
 
 | # | Decision | Options | Recommendation | Blocks |
 | --- | --- | --- | --- | --- |
-| D1 | Functional web UI (spec §13: trading area, positions, admin page) | (a) keep the site read-only; Alpha trading is agent-only through the SDK; (b) build it now; (c) after the first external feedback | (a) for this plan, then (c). The previous plan recorded the user's choice of a read-only explainer, and §17.3's requirement that the UI state that the assets are test assets can be met on read-only pages | Track C |
+| D1 | Functional web UI (spec §13: trading area, positions, admin page) | (a) keep the site read-only; Alpha trading is agent-only through the SDK; (b) build it now; (c) after the first external feedback | (a) for this plan, then (c). The previous plan recorded the user's choice of a read-only explainer | Track C |
 | D2 | If D1 = (b): how a human taker authenticates for RFQ | (a) wallet sign-in → HttpOnly/Secure/SameSite session cookie + CSRF (needs web and API on one site); (b) the invited user pastes their API key, kept in memory only | (a) if web and API share a site; otherwise (b) for Alpha only | Track C |
 | D3 | Hosting: app host (API/worker/indexer), private signer host, managed PostgreSQL, private S3-compatible bucket with versioning/retention, region | user's choice of providers | One region, no Kubernetes (`docs/OPERATIONS.md`); signer on a separate host/identity | B1, A6 values |
 | D4 | Base Sepolia RPC primary and backup | providers that serve historical state at `deploymentBlock − 1` and a `finalized` tag | two independent providers | B1, B3 |
@@ -62,7 +62,7 @@ Recorded 2026-10-23 (direction change; see the "Direction change (2026-10-23)" s
 - AGENTS.md: commits and pushes are authorized; deployment, paid services, signing and broadcasting are not. Every Track B step that provisions, deploys, signs, broadcasts or spends money stops for the user's explicit approval of that step.
 - No secret, key, RPC URL with credentials, or real provider endpoint goes into the repo, logs, the site bundle, a plan or an agent prompt. Config examples use `<TO BE PROVIDED: …>` markers, and a preflight check rejects them.
 - Container images: pinned base image (exact version, digest recorded in the runbook when built), non-root user, no dev dependencies, one service per image.
-- The public site records generation `p2-alpha-1` on Base Sepolia, test tokens with no value, and the public API https://api.blinkmarket.xyz. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin.
+- The public site records generation `p2-alpha-1` on Base Sepolia and the public API https://api.blinkmarket.xyz. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin.
 - Visual changes to the site need an approved mockup artifact first. Copy-only changes do not.
 - Each task writes its delivery record `docs/M5_<NAME>.md` (English with a one-line Chinese summary) and does not edit `docs/ROADMAP.md`. The controller owns the roadmap.
 

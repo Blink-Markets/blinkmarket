@@ -1,4 +1,4 @@
-.hero { padding-block: clamp(48px, 8vw, 112px) clamp(56px, 8vw, 120px); }
+.hero { padding-block: clamp(32px, 3vw, 56px) clamp(56px, 8vw, 120px); }
 .inner { position: relative; }
 .headline { position: relative; z-index: 1; font-size: clamp(52px, 11.5vw, 176px); font-weight: 800; letter-spacing: -0.055em; line-height: 0.92; }
 .line { display: block; }
@@ -14,9 +14,11 @@
   clip-path: inset(90% 0 0 0);
 }
 .copy { position: relative; z-index: 1; width: fit-content; max-width: 100%; }
-.lede { max-width: 36ch; margin-top: clamp(28px, 4vw, 48px); font-size: clamp(18px, 1.6vw, 21px); }
+/* No wider than the headline's second line, so that the trail falls clear of the text. */
+.lede { max-width: min(58ch, 61vw); text-wrap: balance; margin-top: clamp(16px, 2vw, 28px); font-size: clamp(18px, 1.6vw, 21px); }
+.lede + .lede { margin-top: 12px; }
 .status { margin-top: 16px; color: var(--cobalt); }
-.ctaRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 24px; }
+.ctaRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 20px; }
 .ctaPrimary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 11px 20px; background: var(--cobalt); color: var(--paper); font-weight: 600; text-decoration: none; }
 .ctaPrimary:hover { text-decoration: underline; text-underline-offset: 4px; }
 .ctaSecondary { display: inline-flex; align-items: center; min-height: 44px; padding: 11px 4px; color: var(--cobalt); font-weight: 600; text-underline-offset: 4px; }
@@ -33,7 +35,7 @@
 @media (max-width: 640px) {
   .hero { padding-block: 32px 40px; }
   .headline { font-size: clamp(44px, 11.5vw, 176px); }
-  .lede { margin-top: 20px; }
+  .lede { max-width: none; margin-top: 20px; text-wrap: wrap; }
   .band { aspect-ratio: 400 / 460; }
   .node { left: var(--mx); top: var(--my); width: 36%; }
 }

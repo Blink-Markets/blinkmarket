@@ -43,7 +43,7 @@ flowchart TB
     Replay --> Contracts
 ```
 
-The Web app does not call the API to trade. It is a static export that holds no key; a page that shows real testnet data reads the public API's keyless `GET` routes from the visitor's browser through the browser reader in `apps/web/lib/api` (which pages do so is in the [D1 progress record](D1_EVENT_DRIVEN_PROGRESS.md)) (the API lists the site's origin in `API_CORS_ORIGINS`, see [Operations](OPERATIONS.md#cors-caching-and-the-freshness-routes)). It shows no invented market. A fully configured trading API is wired to the signer. The Worker composes research, execution and trader with queue and outbox scheduling. The Indexer has continuous sync and reorg handling. In trading mode, the API's `/v1/health` and `/health/ready` use the same deployment readiness decision. Earlier modes still return 503. Readiness is not a fill guarantee for any single market or taker. See [Health and metrics](M5_HEALTH_METRICS.md). There is no official deployment address. Local verification does not mean a hosted service, external acceptance or a security audit is complete.
+The Web app does not call the API to trade. It is a static export that holds no key; a page that shows real testnet data reads the public API's keyless `GET` routes from the visitor's browser through the browser reader in `apps/web/lib/api` (which pages do so is in the [D1 progress record](D1_EVENT_DRIVEN_PROGRESS.md)) (the API lists the site's origin in `API_CORS_ORIGINS`, see [Operations](OPERATIONS.md#cors-caching-and-the-freshness-routes)). It shows no invented market. A fully configured trading API is wired to the signer. The Worker composes research, execution and trader with queue and outbox scheduling. The Indexer has continuous sync and reorg handling. In trading mode, the API's `/v1/health` and `/health/ready` use the same deployment readiness decision. Earlier modes still return 503. Readiness is not a fill guarantee for any single market or taker. See [Health and metrics](M5_HEALTH_METRICS.md). The addresses of the deployed generation are on the [deployment page](../apps/web/content/docs/deployment.md). Local verification does not mean a hosted service, external acceptance or a security audit is complete.
 
 For the identity flow and how to enable it, see [M2.1 delivery](M2_IDENTITY_DELIVERY.md). The default is still the scaffold. A shared DATABASE_URL being present does not make it connect to the business database by itself.
 
@@ -74,7 +74,7 @@ flowchart TB
     External["Allowlisted evidence fetch / fixture model<br/>Paid providers and real LIVE sources not configured"]
     subgraph Chain["Base Sepolia: target deployment, only local verification today"]
         Market["BlinkMarket<br/>free balance / escrow / positions / outcome"]
-        Token["BlinkTestUSD<br/>6-decimal test asset"]
+        Token["BlinkTestUSD<br/>6-decimal collateral"]
     end
     User -.-> Web
     User -.-> API
@@ -107,7 +107,7 @@ flowchart TB
 | Access and management   | identity, operations         | Identity, permissions, audit, idempotency, work and failure recovery |
 | Research and market creation | evidence, discovery, markets | Sources, snapshots, candidates, manual approval, frozen spec |
 | Forecasting and cost    | forecasts, budgets           | Forecast windows, model/external forecasts, budget and actual cost |
-| Trading and assets      | trading, chain, faucet       | RFQ, risk reservation, transaction tracking, test-token claims |
+| Trading and assets      | trading, chain, faucet       | RFQ, risk reservation, transaction tracking, faucet claims     |
 | Settlement and evaluation | resolution, analytics      | Outcome suggestions, dispute tickets, performance and quality statistics |
 
 They share one set of domain/application code and live in the API or the Worker depending on the kind of work. There is no need to maintain a separate deployment for each module. The Indexer only syncs the chain, and the Signer only controls signing risk.

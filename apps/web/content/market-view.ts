@@ -40,7 +40,7 @@ export type WindowView = {
   firstChecked: number;
 };
 
-/** What one batch freshness item says about an open market: the row shows it, with "(reported)" where a note is the source. */
+/** What one batch freshness item says about a market: the row shows it, with "(reported)" where a note is the source. */
 export type LiveRowRead = {
   /** The latest answered window's consensus (percent of YES), or null when no window read had an answer. */
   consensus: number | null;
@@ -49,7 +49,16 @@ export type LiveRowRead = {
   /** The latest window's answers, and how many of them reported a new analysis (note-derived). */
   answers: number;
   analysed: number;
+  /** Answers without a readable note or whose note was not fetched: nothing says whether they analysed. */
+  unknown: number;
 };
+
+/**
+ * What a visitor can expect of a market: "early" before it opens, "open" while it is open, "resolving" once a
+ * result is proposed or disputed, or once the close of an open market has passed, "finished" when it is final
+ * or was cancelled.
+ */
+export type LiveGroup = "early" | "open" | "resolving" | "finished";
 
 /** One row of the testnet markets list, read from the public API. */
 export type LiveRowView = {
@@ -61,10 +70,31 @@ export type LiveRowView = {
   mode: "REPLAY" | "LIVE";
   /** The state as shown; a finished market names its outcome. */
   state: string;
-  open: boolean;
-  /** Null when no freshness was read for this market (beyond the newest 20, not open, or its item had an error). */
+  group: LiveGroup;
+  /** Null when the batch gave nothing for this market (beyond the newest 20, or its item had an error). */
   read: LiveRowRead | null;
 };
+
+/**
+ * What the answers' notes say about a window: "analysed" when an answer reported a new analysis,
+ * "carried" when every answer reported that it carried forward, else "unknown". An answer without a
+ * readable note says neither.
+ */
+export function windowStatus(w: Pick<WindowView, "analysed" | "carried" | "forecasters">): "analysed" | "carried" | "unknown" {
+  if (w.analysed > 0) return "analysed";
+  return w.carried > 0 && w.carried === w.forecasters ? "carried" : "unknown";
+}
+
+/**
+ * What a row of the markets list says about the analysis of its latest window's answers. An answer of
+ * unknown status is never counted as not analysed: the words name it, or give no count at all.
+ */
+export function analysisWords({ answers, analysed, unknown }: Pick<LiveRowRead, "answers" | "analysed" | "unknown">): string {
+  const all = `${answers} ${answers === 1 ? "answer" : "answers"}`;
+  if (unknown === 0) return `${analysed} of ${all} analysed (reported)`;
+  if (unknown >= answers) return `${all}, analysis status unknown`;
+  return `${analysed} of ${all} analysed, ${unknown} unknown (reported)`;
+}
 
 /** The consensus of a window in percent, or null when it has none. */
 export function consensusForecast(w: Pick<WindowView, "consensus">): number | null {
@@ -112,11 +142,50 @@ export function formatUtc(iso: string): string {
 }
 
 /**
- * Unix seconds as "YYYY-MM-DD HH:MM UTC", or null when the value has no four-digit-year form (a time the
- * schemas accept but a date cannot write: negative, past the Date range or past the year 9999).
+ * Unix seconds as "YYYY-MM-DD HH:MM UTC" (with seconds when `toSeconds`), or null when the value has no
+ * four-digit-year form (a time the schemas accept but a date cannot write: negative, past the Date range or
+ * past the year 9999).
  */
-export function formatUnixUtc(seconds: number): string | null {
+export function formatUnixUtc(seconds: number, toSeconds = false): string | null {
   const date = new Date(seconds * 1000);
   if (!Number.isFinite(seconds) || Number.isNaN(date.getTime()) || date.getUTCFullYear() < 1970 || date.getUTCFullYear() > 9999) return null;
-  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return `${date.toISOString().slice(0, toSeconds ? 19 : 16).replace("T", " ")} UTC`;
+}
+
+/**
+ * The same moment on the clock of the time zone this runs in (the visitor's, in a browser) with the offset it
+ * has on that date, so daylight saving is right: "2026-12-28 05:22 your time (UTC+8)". Null when that clock
+ * reads UTC at that moment, or when either time cannot be written.
+ */
+export function formatUnixLocal(seconds: number, toSeconds = false): string | null {
+  if (formatUnixUtc(seconds) === null) return null;
+  /** Minutes east of UTC. */
+  const offset = -new Date(seconds * 1000).getTimezoneOffset();
+  const shifted = offset === 0 ? null : formatUnixUtc(seconds + offset * 60, toSeconds);
+  if (shifted === null) return null;
+  const hours = Math.floor(Math.abs(offset) / 60);
+  const minutes = Math.abs(offset) % 60;
+  const rest = minutes === 0 ? "" : `:${String(minutes).padStart(2, "0")}`;
+  return `${shifted.slice(0, -" UTC".length)} your time (UTC${offset > 0 ? "+" : "-"}${hours}${rest})`;
+}
+
+/** The longest question shown at the top of a market's page. */
+const SHORT_QUESTION_CHARS = 200;
+
+/**
+ * Whether a spec's question can stand under the market's title: it is short and names no address. A longer one
+ * is read under "How it resolves", where every question is shown whole.
+ */
+export function isShortQuestion(question: string): boolean {
+  return Array.from(question).length <= SHORT_QUESTION_CHARS && !/https?:\/\//i.test(question);
+}
+
+/** A source address as text: its host and its path, with no user, query or fragment; null when it is not an address. */
+export function addressParts(url: string): { host: string; path: string } | null {
+  try {
+    const u = new URL(url);
+    return { host: u.host, path: u.pathname === "/" ? "" : u.pathname };
+  } catch {
+    return null;
+  }
 }
