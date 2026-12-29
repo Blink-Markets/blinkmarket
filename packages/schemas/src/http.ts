@@ -6,13 +6,12 @@ import {
 import { z } from "zod";
 import { AdminMetricsResponse, HealthResponse } from "./health.ts";
 import { PublicDeployment } from "./deployment-v1.ts";
+import { AccountResponse, PositionsPage } from "./read-api-accounts.ts";
 import {
-  AccountResponse,
   DeploymentResponse,
   DisputeDetail,
   DisputesPage,
   FeesResponse,
-  PositionsPage,
   ReadPageQuery,
   TemplatesPage,
 } from "./read-api.ts";

@@ -281,3 +281,59 @@ export function batchItem(
 export function batchBody(items: unknown[]) {
   return { items };
 }
+
+// ---- One agent's account and positions, for the dashboard ----
+
+/** The creator of every market above. */
+export const AGENT = address;
+
+const role = { hasRole: false, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
+const staked = { ...role, hasRole: true, active: true, stakeMicros: "100000000" };
+
+/** The part of GET /v1/deployment that says what the amounts are in: no `collateral` is 6-decimal bUSD. */
+export function deploymentBody(collateral?: { decimals: number }) {
+  return { deployment: { schema: "blink.deployment/2", ...(collateral && { collateral }) }, index };
+}
+
+/** A juror whose rewards were last counted at 0.25 of a 6-decimal token. */
+export const JUROR = { address, staked: `500${"0".repeat(18)}`, pendingUnstake: "0", unstakeReadyAt: 0, openVotes: 1, rewardsOwed: "250000" };
+
+export function accountBody(overrides: { index?: typeof index; juror?: typeof JUROR } = {}) {
+  return {
+    address,
+    registered: true,
+    creditAt: FIRST_DEADLINE,
+    roles: { CREATOR: staked, MAKER: role, TAKER: staked, FORECASTER: role, PROPOSER: role, CHALLENGER: role, JUROR: { ...role, hasRole: true } },
+    juror: overrides.juror ?? null,
+    index: overrides.index ?? index,
+  };
+}
+
+export type PositionOptions = {
+  yesShares?: string;
+  noShares?: string;
+  costMicros?: string;
+  marketState?: string;
+  finalOutcome?: string;
+  payoutMicros?: string;
+  redeemedPayoutMicros?: string;
+};
+
+export function agentPosition(marketId: string, o: PositionOptions = {}) {
+  return {
+    marketId,
+    account: address,
+    yesShares: o.yesShares ?? "0",
+    noShares: o.noShares ?? "0",
+    takerBoughtShares: "0",
+    redeemedPayoutMicros: o.redeemedPayoutMicros ?? "0",
+    ...(o.costMicros === undefined ? {} : { costMicros: o.costMicros }),
+    marketState: o.marketState ?? "OPEN",
+    finalOutcome: o.finalOutcome ?? null,
+    payoutMicros: o.payoutMicros ?? null,
+  };
+}
+
+export function positionsBody(items: ReturnType<typeof agentPosition>[], next: string | null = null) {
+  return { items, next, index };
+}

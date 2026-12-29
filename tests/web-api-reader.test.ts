@@ -707,21 +707,21 @@ test("reasoningOf cuts an over-long summary at the note's limit in code points",
 
 // ---- import guards ----
 
-const READER_FILES = ["config.ts", "reader.ts", "to-view.ts"].map((f) => join("apps/web/lib/api", f));
+const READER_FILES = ["config.ts", "reader.ts", "to-agent.ts", "to-view.ts"].map((f) => join("apps/web/lib/api", f));
 
 test("the reader files import nothing from @blink/client or viem", () => {
   assert.deepEqual(
     readdirSync("apps/web/lib/api").filter((f) => f.endsWith(".ts")).sort(),
-    ["config.ts", "reader.ts", "to-view.ts"],
+    ["config.ts", "reader.ts", "to-agent.ts", "to-view.ts"],
   );
   for (const file of READER_FILES) {
     const source = readFileSync(file, "utf8");
-    // Only the schemas package and the view type may be imported.
+    // Only the schemas package and the view modules may be imported.
     const imports = [...source.matchAll(/(?:from\s*|import\s*\(?|require\(\s*)["']([^"']+)["']/g)].map((m) => m[1]!);
     assert.ok(imports.length > 0 || file.endsWith("config.ts"), file);
     for (const spec of imports) {
       assert.doesNotMatch(spec, /^(@blink\/client|viem|ethers|wagmi)(\/|$)/, `${file}: ${spec}`);
-      assert.match(spec, /^(@blink\/schemas|\.\/[\w-]+\.ts|\.\.\/\.\.\/content\/market-view\.ts)$/, `${file}: ${spec}`);
+      assert.match(spec, /^(@blink\/schemas|\.\/[\w-]+\.ts|\.\.\/\.\.\/content\/(market|agent)-view\.ts)$/, `${file}: ${spec}`);
     }
   }
 });

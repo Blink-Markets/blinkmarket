@@ -1,12 +1,16 @@
 import {
+  AccountResponse,
   FORECAST_NOTE_MAX_BYTES,
+  ForecasterView,
   ForecastView,
   ForecastWindowView,
   MarketDetail,
   MarketFreshness,
   MarketFreshnessBatch,
   MarketsPage,
+  PositionsPage,
 } from "@blink/schemas";
+import { isAddress, type Asset } from "../../content/agent-view.ts";
 import { API_BASE } from "./config.ts";
 
 // The browser's reader of the public API: GET requests only, no key, no cookie, no custom header (so
@@ -22,6 +26,8 @@ export const FETCH_TIMEOUT_MS = 10_000;
 export const MAX_BODY_BYTES = 1024 * 1024;
 /** The most pages of forecast windows one read follows, at 100 windows to a page. */
 export const MAX_WINDOW_PAGES = 10;
+/** The most pages of markets, or of an account's positions, one read follows, at 100 to a page. */
+export const MAX_LIST_PAGES = 10;
 /** The answers of a window that one read returns. */
 export const ANSWERS_PER_PAGE = 20;
 
@@ -179,6 +185,73 @@ export async function listMarkets(options: { limit?: number; after?: string } = 
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100))
     throw new RangeError("limit must be an integer from 1 to 100");
   return readJson(`/v1/markets${query({ limit, after })}`, MarketsPage);
+}
+
+/** Follows a list from its start, up to MAX_LIST_PAGES; `more` says that it goes on after that. */
+async function everyPage<T>(read: (after: string | undefined) => Promise<{ items: T[]; next: string | null }>) {
+  const items: T[] = [];
+  let after: string | undefined;
+  for (let page = 0; page < MAX_LIST_PAGES; page++) {
+    const body = await read(after);
+    items.push(...body.items);
+    if (body.next === null) return { items, more: false };
+    after = body.next;
+  }
+  return { items, more: true };
+}
+
+/** Every page of GET /v1/markets (oldest first), up to MAX_LIST_PAGES. */
+export async function listEveryMarket() {
+  return everyPage((after) => listMarkets({ limit: 100, ...(after === undefined ? {} : { after }) }));
+}
+
+/** A text that is not an address names no account: it is not found, with no request. */
+function addressOf(address: string): string {
+  if (!isAddress(address)) throw new ReaderError("NOT_FOUND");
+  return address.toLowerCase();
+}
+
+/** GET /v1/accounts/:address; an address that never registered is NOT_FOUND. */
+export async function getAccount(address: string) {
+  return readJson(`/v1/accounts/${addressOf(address)}`, AccountResponse);
+}
+
+/**
+ * What the manifest of GET /v1/deployment says its amounts are in, as collateralOf reads it: 6-decimal bUSD, or the
+ * 18-decimal share of the testnet vault. Any other collateral is refused rather than counted in the wrong unit. The
+ * rest of the manifest is not checked, as nothing here uses it. GET /v1/config names the asset too, but it is no
+ * route a browser on another origin may read.
+ */
+const ManifestAsset: Schema<Asset> = {
+  safeParse(value) {
+    const manifest = (value as { deployment?: { schema?: unknown; collateral?: { decimals?: unknown } } } | null)?.deployment;
+    if (manifest?.schema === "blink.deployment/2") {
+      if (manifest.collateral === undefined) return { success: true, data: { symbol: "bUSD", decimals: 6 } };
+      if (manifest.collateral?.decimals === 18) return { success: true, data: { symbol: "tvUSDC", decimals: 18 } };
+    }
+    return { success: false, error: "not a deployment with a known collateral" };
+  },
+};
+
+/** The symbol and the decimals of every amount of collateral in the deployment the API serves. */
+export async function getAsset() {
+  return readJson("/v1/deployment", ManifestAsset);
+}
+
+/** Every page of GET /v1/accounts/:address/positions (in market order), up to MAX_LIST_PAGES. */
+export async function listPositions(address: string) {
+  const path = `/v1/accounts/${addressOf(address)}/positions`;
+  return everyPage((after) => readJson(`${path}${query({ limit: 100, after })}`, PositionsPage));
+}
+
+/** GET /v1/forecasters/:address, or null for an address with no scored forecast. */
+export async function getForecaster(address: string) {
+  try {
+    return await readJson(`/v1/forecasters/${addressOf(address)}`, ForecasterView);
+  } catch (error) {
+    if (error instanceof ReaderError && error.kind === "NOT_FOUND") return null;
+    throw error;
+  }
 }
 
 /** GET /v1/markets/:id. */

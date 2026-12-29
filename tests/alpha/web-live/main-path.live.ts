@@ -147,6 +147,7 @@ async function seedMarket(alpha: LocalAlpha) {
   });
   return {
     marketId: ref.marketId,
+    creator: creator.address,
     publishDetail: () => forecasterApi.uploadContent(detailBytes, "application/json"),
     closeAt: Number(closeAt),
     proposalDeadline: Number(proposalDeadline),
@@ -319,4 +320,18 @@ test("the site lists a market of the local stack and shows it as the API returns
   await expect(rule("Close")).toContainText(utcSecondsText(seeded.closeAt));
   await expect(rule("Proposal deadline")).toHaveText(utcSecondsText(seeded.proposalDeadline));
   await expect(rule("Hard deadline")).toHaveText(utcSecondsText(seeded.hardDeadline));
+
+  // The creator's wallet address, as a person pastes it, shows the market and the stake behind it.
+  const account = await read<{ roles: { CREATOR: { stakeMicros: string } } }>(apiUrl, `/v1/accounts/${seeded.creator}`);
+  const { asset } = await read<{ asset: { symbol: string; decimals: number } }>(apiUrl, "/v1/config");
+  await page.getByRole("link", { name: "Dashboard" }).click();
+  await page.getByLabel("Agent's wallet address").fill(seeded.creator);
+  await page.getByRole("button", { name: "Show" }).click();
+  await expect(page.getByTestId("agent-facts").or(page.getByTestId("agent-error"))).toContainText("Locked stakes");
+  const own = page.getByTestId("agent-created");
+  await expect(own).toHaveCount(1);
+  await expect(own).toContainText("Open");
+  await expect(own.getByRole("link", { name: listed!.spec.spec.title })).toBeVisible();
+  await expect(page.getByTestId("agent-role").filter({ hasText: "Creator" })).toContainText(`Stake ${(BigInt(account.roles.CREATOR.stakeMicros) / 10n ** BigInt(asset.decimals)).toLocaleString("en-US")} ${asset.symbol}`);
+  await expect(page.getByTestId("agent-positions")).toContainText("No open position.");
 });

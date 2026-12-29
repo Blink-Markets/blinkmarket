@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { assertNoForms, assertShowcaseClean, showcaseSources } from "./showcase-claims.ts";
+import { ADDRESS_FORM, assertAddressForm, assertNoForms, assertShowcaseClean, showcaseSources } from "./showcase-claims.ts";
 
 const root = "apps/web";
 const banned = [
@@ -57,8 +57,25 @@ test("no showcase page names another platform, shows a status or invites people 
   assert.ok(files.length > 30, "the scan must see the showcase sources");
   for (const file of files) assertShowcaseClean(readFileSync(file, "utf8"), file);
 });
-test("the website has no form controls", () => {
+test("the website has no form controls but the dashboard's address field", () => {
   for (const dir of ["apps/web/app", "apps/web/components"]) assertNoForms(dir);
+  const source = readFileSync(ADDRESS_FORM, "utf8");
+  assertAddressForm(source);
+  for (const [found, planted] of [
+    ['method="get"', 'method="post"'],
+    ['withBase("/dashboard/")', '"https://example.com/"'],
+    ["<input", '<input type="password" /><input'],
+    ['name="address"', 'name="key"'],
+    ["<form ", "<form onSubmit={send} "],
+    ["<input", "<input onKeyDown={send}"],
+    ["<input", "<input onBlur={keep}"],
+    ["<input", "<input {...more}"],
+    ["<button", '<button formMethod="post"'],
+    ["<button", "<button onClick={send}"],
+  ] as const) {
+    assert.ok(source.includes(found));
+    assert.throws(() => assertAddressForm(source.replace(found, planted)), planted);
+  }
 });
 
 test("the form guard rejects a docs form", () => {

@@ -1,0 +1,168 @@
+import { expect, test } from "@playwright/test";
+import { AGENT, JUROR, MARKET_TITLE, accountBody, agentPosition, deploymentBody, listItem, liveRoutes, marketsPageBody, positionsBody } from "./live-fixtures.ts";
+import { stubApi, watchErrors, type StubResponse } from "./helpers.ts";
+
+const FAR = 4_000_000_000;
+const account = `/v1/accounts/${AGENT}`;
+/** An agent that created markets 7 to 16, can claim one payout, waits for one result and holds one open position. */
+function agentRoutes(overrides: Record<string, StubResponse> = {}): Record<string, StubResponse> {
+  const markets = Array.from({ length: 10 }, (_, i) => listItem(String(i + 7), { closeAt: FAR, ...(i === 0 ? {} : { title: `Testnet question ${i + 7}` }) }));
+  return {
+    [account]: { body: accountBody() },
+    "/v1/deployment": { body: deploymentBody() },
+    [`${account}/positions`]: {
+      body: positionsBody([
+        agentPosition("7", { yesShares: "4" }),
+        agentPosition("8", { noShares: "2", marketState: "PROPOSED" }),
+        agentPosition("9", { yesShares: "3", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "3000000" }),
+        agentPosition("10", { marketState: "FINAL", finalOutcome: "NO", payoutMicros: "0", redeemedPayoutMicros: "5000000" }),
+      ]),
+    },
+    "/v1/markets": { body: marketsPageBody(markets) },
+    [`/v1/forecasters/${AGENT}`]: { body: { address: AGENT, n: 18, meanBrier: 0.12555, weightNumerator: "2489", weightDenominator: "20000" } },
+    ...overrides,
+  };
+}
+const open = (address: string) => `./dashboard/?address=${address}`;
+
+test("a pasted address shows the agent's payouts, positions, stakes, markets and forecast record", async ({ page }) => {
+  const errors = watchErrors(page);
+  const { requests, unexpected } = await stubApi(page, agentRoutes());
+  await page.goto("./dashboard");
+  await expect(page.getByTestId("agent-hint")).toBeVisible();
+  expect(requests).toEqual([]);
+  // As copied from a wallet: with capitals and a space around it.
+  await page.getByLabel("Agent's wallet address").fill(` 0x${AGENT.slice(2).toUpperCase()} `);
+  await page.getByRole("button", { name: "Show" }).click();
+  await expect(page).toHaveURL(/\/dashboard\/?\?address=/);
+
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("from 1 position");
+  // One still trades and one waits; the payout is counted under "Ready to claim".
+  await expect(page.getByTestId("agent-fact-positions")).toContainText("2");
+  await expect(page.getByTestId("agent-fact-positions")).toContainText("1 waiting for a result");
+  await expect(page.getByTestId("agent-fact-stake")).toContainText("200 bUSD");
+  await expect(page.getByTestId("agent-fact-created")).toContainText("10");
+  await expect(page.getByTestId("agent-fact-forecasts")).toContainText("0.126");
+  const rows = page.getByTestId("agent-positions").getByTestId("agent-position");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("3 bUSD ready to claim");
+  await expect(rows.nth(1)).toContainText("Proposed");
+  await expect(rows.nth(2)).toContainText("Pays up to 4 bUSD");
+  await expect(page.getByTestId("agent-finished")).toContainText("Paid 5 bUSD");
+  await expect(page.getByTestId("agent-role")).toHaveCount(2);
+  // The newest eight are shown; the others open below them.
+  const last = page.getByTestId("agent-created").last();
+  await expect(last).toBeHidden();
+  await page.getByTestId("agent-created-list").locator("summary").click();
+  await expect(last).toContainText(MARKET_TITLE);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+  expect(unexpected).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("amounts are in the unit of the deployment the API serves", async ({ page }) => {
+  await stubApi(page, agentRoutes({ "/v1/deployment": { body: deploymentBody({ decimals: 18 }) }, [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "4" })]) } }));
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-position")).toContainText("Pays up to 4 tvUSDC");
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("0 tvUSDC");
+  await expect(page.getByRole("main")).not.toContainText("bUSD");
+});
+
+test("a market opens from the dashboard, and Back finds the agent as it was, without reading again", async ({ page }) => {
+  const { requests } = await stubApi(page, { ...agentRoutes(), ...liveRoutes() });
+  await page.goto(open(AGENT));
+  await page.getByTestId("agent-positions").getByRole("link", { name: MARKET_TITLE }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
+  await page.goBack();
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  expect(requests.filter((r) => r.path === account)).toHaveLength(1);
+});
+
+test("Refresh reads again and keeps the page meanwhile", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const routes = agentRoutes();
+  let reads = 0;
+  await stubApi(page, {
+    ...routes,
+    [`${account}/positions`]: async () => {
+      if (++reads === 1) return routes[`${account}/positions`]!;
+      await held;
+      return { body: positionsBody([]) };
+    },
+  });
+  await page.goto(open(AGENT));
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("button", { name: "Reading" })).toBeDisabled();
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  release();
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("0 bUSD");
+  await expect(page.getByTestId("agent-positions")).toContainText("No open position.");
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+});
+
+test("a text that is no address is refused without a request, and an address nobody registered is said", async ({ page }) => {
+  const missing = { status: 404, body: {} };
+  const { requests } = await stubApi(page, agentRoutes({ [account]: missing, [`/v1/forecasters/${AGENT}`]: missing, [`${account}/positions`]: { body: positionsBody([]) } }));
+  await page.goto(open("0x12"));
+  await expect(page.getByTestId("agent-invalid")).toBeVisible();
+  await expect(page.getByLabel("Agent's wallet address")).toHaveValue("0x12");
+  expect(requests).toEqual([]);
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-unknown")).toContainText("has not registered");
+});
+
+test("a part that cannot be read is an error, never an empty list, and Try again reads anew", async ({ page }) => {
+  const routes = agentRoutes();
+  let down = true;
+  await stubApi(page, { ...routes, [`${account}/positions`]: () => (down ? { status: 503, body: {} } : routes[`${account}/positions`]!) });
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-error")).toHaveText(/The API returned an error\./);
+  await expect(page.getByTestId("agent-facts")).toHaveCount(0);
+  down = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+});
+
+test("a juror's rewards are a lower bound, never an amount to claim", async ({ page }) => {
+  await stubApi(page, agentRoutes({ [account]: { body: accountBody({ juror: JUROR }) } }));
+  await page.goto(open(AGENT));
+  const juror = page.getByTestId("agent-role").filter({ hasText: "Juror" });
+  await expect(juror).toContainText("500 BlinkToken");
+  await expect(juror).toContainText("1 open vote");
+  await expect(juror).toContainText("At least 0.25 bUSD. More builds up");
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("Juror rewards come on top");
+  await expect(page.getByTestId("agent-fact-stake")).toContainText("and 500 BlinkToken as juror");
+});
+
+test("a list longer than the page reads is said to be incomplete", async ({ page }) => {
+  await stubApi(page, agentRoutes({ [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "4" })], "7") } }));
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-incomplete")).toContainText("the newest markets can be missing");
+});
+
+test("an agent opened again after a while stays when it cannot be read anew", async ({ page }) => {
+  await page.clock.install();
+  let down = false;
+  const { requests } = await stubApi(page, { ...agentRoutes(), ...liveRoutes(), [account]: () => (down ? { status: 503, body: {} } : { body: accountBody() }) });
+  await page.goto(open(AGENT));
+  await page.getByTestId("agent-positions").getByRole("link", { name: MARKET_TITLE }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
+  await page.clock.fastForward(31_000);
+  down = true;
+  const refused = page.waitForResponse((r) => r.url().endsWith(account) && r.status() === 503);
+  await page.goBack();
+  await refused;
+  expect(requests.filter((r) => r.path === account)).toHaveLength(2);
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  await expect(page.getByTestId("agent-error")).toHaveCount(0);
+});
+
+test("the page says when the API is behind the chain", async ({ page }) => {
+  await stubApi(page, agentRoutes({ [account]: { body: accountBody({ index: { headBlock: 100, indexedBlock: 10, lagSeconds: 180, stale: true } }) } }));
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-stale")).toBeVisible();
+});
