@@ -39,6 +39,7 @@ test("web paths map to the web commands", () => {
     "pnpm build",
     "pnpm test:browsers",
     "pnpm build:pages && node scripts/check-pages-export.mjs",
+    "pnpm test:browsers:live",
   ]);
 });
 
@@ -265,6 +266,25 @@ test("the runner pins and ignore files route to the jobs they affect", () => {
     [".github/workflows/autonomous.yml"],
     ["node --import tsx --test tests/alpha/autonomous.test.ts"],
   );
+});
+
+test("what the live website test builds, serves and deploys maps to it", () => {
+  assertRoutes(
+    [
+      "apps/web/app/page.tsx",
+      "apps/api/src/server.ts",
+      "packages/schemas/src/index.ts",
+      "deployments/base-sepolia/alpha-2.manifest.json",
+      "contracts/src/protocol/BlinkMarkets.sol",
+      "scripts/check-contracts.mjs",
+      "scripts/foundry.mjs",
+      "tests/alpha/web-live/main-path.live.ts",
+    ],
+    ["pnpm test:browsers:live"],
+  );
+  for (const path of ["docs/OPERATIONS.md", "README.md", "docs/ROADMAP.md", "tests/brier.test.ts", "tests/browser/footer.spec.ts"]) {
+    assert.ok(!commandsFor([path]).includes("pnpm test:browsers:live"), path);
+  }
 });
 
 // The web area follows the dependency graph: each @blink package the web depends on must route to
@@ -522,6 +542,15 @@ const suites: Record<string, { entries: string[]; known: string[] }> = {
     known: matching(/^packages\/adapters\/migrations\//),
   },
   q13: { entries: ["scripts/q13/run-invariants.ts"], known: ["scripts/q13/criteria.json"] },
+  "web-live": {
+    // The site is built by a command, not imported, so its files are entries of their own.
+    entries: [...matching(/^tests\/alpha\/web-live\//), ...matching(/^apps\/web\/.*\.(ts|tsx)$/)],
+    known: [
+      ...matching(/^packages\/adapters\/migrations\//),
+      "tests/helpers/test-clock-overlay.sql",
+      ...matching(/^deployments\/.*\.manifest\.json$/),
+    ],
+  },
   web: {
     entries: [...matching(/^apps\/web\/.*\.(ts|tsx)$/), ...matching(/^tests\/browser\//), "scripts/check-pages-export.mjs"],
     known: matching(/^deployments\/.*\.manifest\.json$/),

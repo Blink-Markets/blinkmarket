@@ -218,7 +218,7 @@ test("fakeSignatureVerifier fails on what it cannot check instead of answering i
       types: { Order: [{ name: "item", type: "Item" }] },
       message: { item: { id: 1n } },
     }),
-    { name: "InvalidAbiEncodingType" },
+    { name: "InvalidTypedDataTypeError" },
     "a type missing from types",
   );
   await assert.rejects(

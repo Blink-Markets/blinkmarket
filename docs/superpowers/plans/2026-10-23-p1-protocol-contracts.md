@@ -43,7 +43,7 @@
 | --- | --- |
 | `contracts/src/protocol/BlinkTypes.sol` | Shared enums (`Role`, `QuestionClass`, `MarketState`, `Outcome`, `DisputeKind`), `Params`, `GenerationAddresses` |
 | `contracts/src/protocol/interfaces/IBlinkRegistry.sol`, `IBlinkJurors.sol`, `IBlinkMarkets.sol`, `IBlinkResolution.sol`, `IBlinkPriceSource.sol` | External surfaces used across contracts and by P2 |
-| `contracts/src/protocol/BlinkToken.sol` | Platform test token: ERC20 + ERC20Votes (timestamp clock), immutable minter |
+| `contracts/src/protocol/BlinkToken.sol` | Platform token: ERC20 + ERC20Votes (timestamp clock), immutable minter |
 | `contracts/src/protocol/BlinkFaucet.sol` | Deploys bUSD and the token with itself as minter; per-address 24 h claim |
 | `contracts/src/protocol/FixedPriceSource.sol` | Testnet price of the token in bUSD micros, immutable |
 | `contracts/src/protocol/BlinkRegistry.sol` | Identities, registration fee, role stakes and exits, credit (decay, gain/loss, discount, multiplier, thresholds), import from the previous generation, `Params` storage |
@@ -404,7 +404,7 @@ Credit rules (decided here):
   - The contract set and its deployment order.
   - The `Params` meaning.
   - The trust assumption from spec §5.12 in its approved wording ("Under the publicly listed assumptions, honesty is the provably best strategy").
-  - Testnet limits: faucet, fixed price, no real token value.
+  - Testnet limits: faucet, fixed price.
   - Not deployed; P2 wires it.
   - Test commands and counts.
 

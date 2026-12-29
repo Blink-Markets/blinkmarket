@@ -14,7 +14,7 @@ import {
   pointsGrid,
   safeDepthShares,
 } from "../packages/mechanism-model/src/index.ts";
-import { DAY, MARKET, S, T0, cents, exactWorld, fixed, integerWorld, plain, truncated, units, xMin, type World } from "./mechanism-model-fixtures.ts";
+import { A, DAY, MARKET, S, T0, cents, closeTime, commitTime, exactWorld, fixed, integerWorld, plain, revealTime, saltOf, truncated, units, xMin, type World } from "./mechanism-model-fixtures.ts";
 
 // Q13 plan, section 2.7 and Task 4: the Q19 query of spec 4.10 and the makers' depth arithmetic of spec 5.4, checked against
 // round 3 of the reconfirmed decisions (the vector file) and the spec's worked numbers.
@@ -107,6 +107,20 @@ test("manipulationCost between two windows names the next window, and reports th
   assert.equal(fixed(between.allowanceNow, 1), R3.secondAllowance);
   assert.equal(manipulationCost(world.engine, MARKET, DRAG_10, STARTS[0]! + DAY - 1n, SPEC_HASH).window, 1n, "the last second of the commit phase still accepts commits");
   assert.equal(manipulationCost(world.engine, MARKET, DRAG_10, STARTS[0]! + DAY, SPEC_HASH).window, 2n, "commitEnd itself does not");
+  // E = min(R, B_t) of the revealed total R (spec 4.2.6 rule 1), and lastFilledWad = floor(E W / B_t) of the latest closed window (4.10).
+  const playWindow = (window: bigint, request: bigint) => {
+    const start = STARTS[Number(window) - 1]!;
+    const report = units("0.40");
+    const commitment = world.engine.commitmentOf(MARKET, window, A, report, saltOf(A, window));
+    world.engine.commit({ marketId: MARKET, sender: A, now: commitTime(start), window, request, bandWad: units("0.10"), commitment });
+    world.engine.reveal({ marketId: MARKET, now: revealTime(start), window, forecaster: A, reportWad: report, salt: saltOf(A, window) });
+    world.engine.closeWindow({ marketId: MARKET, now: closeTime(start), window });
+  };
+  playWindow(1n, units("250"));
+  assert.equal(manipulationCost(world.engine, MARKET, DRAG_10, STARTS[0]! + 2n * DAY + 5n, SPEC_HASH).lastFilledWad, units("0.25"), "250 revealed of B_1 = 1,000");
+  playWindow(2n, units("400"));
+  // B_2 = floor(1,000 x 17 / 18), so 400 / B_2 = 36 / 85 = 0.423529411764705882 35..., rounded down to 18 decimals.
+  assert.equal(manipulationCost(world.engine, MARKET, DRAG_10, STARTS[1]! + 2n * DAY + 5n, SPEC_HASH).lastFilledWad, 423_529_411_764_705_882n, "400 revealed of B_2: the latest closed window, not the first");
 });
 
 // ------------------------------------------------------------------------------------------------ the mover's gain and the safe depth (spec 4.10, 5.4)

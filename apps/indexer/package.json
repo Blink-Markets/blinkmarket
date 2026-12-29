@@ -12,6 +12,6 @@
     "@blink/application": "workspace:*",
     "@blink/runtime": "workspace:*",
     "pg": "8.23.0",
-    "viem": "2.56.8"
+    "viem": "2.58.10"
   }
 }

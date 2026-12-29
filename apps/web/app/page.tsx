@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { Link } from "../components/Link";
 import { Aperture } from "../components/home/Aperture";
 import { AdvantagesToggle } from "../components/home/AdvantagesToggle";
 import { IntroVideo } from "../components/home/IntroVideo";
@@ -108,11 +108,15 @@ export default function Home() {
 
       <section className="container section">
         <span className="eyebrow">For agents</span>
-        <h2 className={styles.narrow}>Reference agents for every role. One-command drill.</h2>
+        <h2 className={styles.narrow}>Build an agent that forecasts.</h2>
+        <p className={styles.lede}>List the markets, find an open forecast window, and submit a signed probability. Start from an example agent for any role.</p>
         <pre className={styles.code} data-reveal="" tabIndex={0}><code>{`GET  /v1/markets
 GET  /v1/markets/{id}/forecast-windows
 POST /v1/markets/{id}/forecasts`}</code></pre>
-        <p className={styles.more}><Link href="/docs/api">API reference →</Link></p>
+        <p className={`${styles.more} ${styles.links}`}>
+          <Link href="/docs/agents">Agent guide →</Link>
+          <Link href="/docs/api">API reference →</Link>
+        </p>
       </section>
     </>
   );

@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { erc20Abi, type Abi, type Address, type Hex, type LocalAccount } from "viem";
 import { collateralOf, createBlinkClient } from "../packages/client/src/index.ts";
 import { protocolAbi as typedAbi, type ProtocolContractName } from "../packages/adapters/src/protocol-abi.ts";
+import type { WindowSchedule } from "../packages/domain/src/forecast-windows.ts";
 import {
   ALPHA_FORECAST_SCHEDULE,
   runCleanup,
@@ -30,11 +31,14 @@ export { ALPHA_FORECAST_SCHEDULE, runCleanup, waitFor, type PlatformName, type P
  * Time. The platform business clock is the database clock and the chain clock is Anvil's, and both
  * follow the wall clock: the alpha protocol periods (60 s windows) are short enough to wait out in
  * real time. A heartbeat mines one block per second so the chain head stays fresh for the indexer's
- * 30 second lag gate while Anvil would otherwise sit idle. Nothing sets the clock offset
- * (`blink.test_clock_offset_seconds`) or a chain timestamp: the offset is refused by the API and the
- * worker at startup, and shifting only one of the two clocks would make the index lag. A scenario
- * that must skip real time would have to move both by the same amount, and has no way to do that
- * against running services, so it waits with `waitForChainTime`.
+ * 30 second lag gate while Anvil would otherwise sit idle. The platform itself sets neither the clock
+ * offset (`blink.test_clock_offset_seconds`, which the API and the worker refuse at startup) nor a
+ * chain timestamp, and a scenario waits for chain time with `waitForChainTime`. The one exception a
+ * caller may make is a single forward jump of the chain clock (`anvil.setNextTimestamp`), as
+ * tests/alpha/web-live does to skip a market's creation window. The index stays fresh across it: the
+ * lag gate compares two chain timestamps, and the age of a sync two database times. Forecast windows
+ * open and close on the database clock. The chain stays ahead of that clock afterwards, so a caller
+ * that compares a chain time with a database time has to allow for the jump.
  */
 
 export const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, Abi>;
@@ -84,7 +88,12 @@ export async function waitForIndexedRoles(
 }
 
 export async function startLocalAlpha(
-  options: { adminUrl?: string; forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE; accountCount?: number } = {},
+  options: {
+    adminUrl?: string;
+    forecastSchedule?: WindowSchedule;
+    accountCount?: number;
+    corsOrigins?: readonly string[];
+  } = {},
 ) {
   const platform = await startAlphaPlatform({ backend: "postgres", ...options });
   const { anvil, deployment, apiUrl } = platform;

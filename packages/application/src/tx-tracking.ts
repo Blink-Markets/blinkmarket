@@ -10,6 +10,7 @@ import type {
   TxReceiptReader,
 } from "@blink/ports";
 import { IdentityError, invalidRequest, readFreshIndex } from "./identity.js";
+import { requireAllowance, type NodeLimits } from "./node-limits.js";
 import type { RouteService } from "./route-service.js";
 const same = (a: string | null | undefined, b: string | null | undefined) =>
   typeof a === "string" &&
@@ -119,6 +120,8 @@ export function createTxTrackingService(deps: {
   };
   /** A hint is written for an identity, so it is refused (503 INDEX_STALE) while the index lags. */
   reader: Pick<ProtocolReader, "health">;
+  /** How often the node may be asked: per API key and per client IP. */
+  lookupLimits: NodeLimits;
   /** The registered protocol generation hints belong to. */
   deploymentId: string;
   newId?: () => string;
@@ -153,6 +156,7 @@ export function createTxTrackingService(deps: {
       // A hash that is tracked already was seen before; its row answers even if the node forgot it.
       let row = await deps.store.tracked(deps.deploymentId, txHash);
       if (!row) {
+        requireAllowance(deps.lookupLimits, { keyId: principal.keyId, ip: req.ip });
         await requireKnown(txHash);
         row = await deps.store.track({
           id: (deps.newId ?? (() => crypto.randomUUID()))(),

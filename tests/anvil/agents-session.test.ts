@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { createWalletClient, custom, encodeFunctionData, erc20Abi, http, maxUint256, numberToHex, parseAbi, type Abi, type Address } from "viem";
 import { agentAbi, collateralOf } from "../../packages/client/src/index.ts";
 import { loadProtocolArtifacts } from "../../packages/adapters/src/protocol-deployer.ts";
@@ -8,6 +7,25 @@ import type { AgentContext } from "../../examples/agents/src/lib/env.ts";
 import { send } from "../../examples/agents/src/lib/session.ts";
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
 import { claimAsSharesCalls } from "../helpers/shares.ts";
+
+type Call = { account: { address: Address }; address: Address; abi: Abi; functionName: string; args?: readonly unknown[]; value?: bigint };
+
+/** The node's estimate of an RPC transaction, as if the next block were mined at `time`. */
+const estimateTxAt = async (anvil: Awaited<ReturnType<typeof startAnvil>>, time: bigint, tx: unknown) =>
+  BigInt(await anvil.publicClient.request({ method: "eth_estimateGas" as never, params: [tx, "latest", {}, { time: numberToHex(time) }] as never }));
+
+/** The same, of exactly the call it is handed: a field it would not forward is an error, not dropped. */
+function estimateAt(anvil: Awaited<ReturnType<typeof startAnvil>>, time: bigint, call: Call) {
+  const { account, address, abi, functionName, args, value, ...rest } = call;
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new Error(`estimateAt does not forward: ${unknown.join(", ")}`);
+  return estimateTxAt(anvil, time, {
+    from: account?.address,
+    to: address,
+    data: encodeFunctionData({ abi, functionName, args }),
+    value: value === undefined ? undefined : numberToHex(value),
+  });
+}
 
 test("send funds a faucet checkpoint append when estimation and mining cross a second", { timeout: 30_000 }, async () => {
   const anvil = await startAnvil();
@@ -18,24 +36,31 @@ test("send funds a faucet checkpoint append when estimation and mining cross a s
     });
     assert.equal(deployed.status, "success");
     const request = { address: deployed.contractAddress as Address, abi: agentAbi.faucet, functionName: "claim" } as const;
-    // Start near a wall-clock second's beginning so the seed and estimate share its checkpoint.
-    await delay(1000 - Date.now() % 1000 + 20);
     const seeded = await anvil.publicClient.waitForTransactionReceipt({
       hash: await anvil.wallet(anvil.accounts.maker).writeContract({ ...request, gas: 300_000n }),
     });
     assert.equal(seeded.status, "success");
     const account = anvil.accounts.taker;
-    const estimate = await anvil.publicClient.estimateContractGas({ ...request, account });
+    // Both estimates, this one and send's, are taken in the second of the seed block: the claim only updates
+    // that second's checkpoint. In a later second it appends one, and the estimate already pays for that.
+    const seedBlock = await anvil.publicClient.getBlock({ blockHash: seeded.blockHash });
+    const estimateAtSeed = (call: Call) => estimateAt(anvil, seedBlock.timestamp, call);
+    const estimate = await estimateAtSeed({ ...request, account });
     assert.ok(estimate < 145_631n, `expected the checkpoint-update estimate, got ${estimate}`);
-    // Delay only the signed transaction's submission: viem's real gas estimation still runs.
+    // The signed transaction is mined in the next second. Were send to pass no gas limit, viem would have the
+    // node fill one in: that estimate is taken in the seed block's second too, not at the wall clock's.
     const walletClient = createWalletClient({ account, chain: anvil.publicClient.chain, transport: custom({
       async request(args) {
-        if (args.method === "eth_sendRawTransaction") await delay(1200);
+        if (args.method === "eth_fillTransaction") {
+          const [tx] = args.params as [{ gas?: string }];
+          tx.gas ??= numberToHex(await estimateTxAt(anvil, seedBlock.timestamp, tx));
+        }
+        if (args.method === "eth_sendRawTransaction") await anvil.setNextTimestamp(seedBlock.timestamp + 1n);
         return anvil.publicClient.request(args as never);
       },
     }) });
-    const receipt = await send({ account, publicClient: anvil.publicClient, walletClient } as unknown as AgentContext, "FAUCET_CLAIM", request);
-    const seedBlock = await anvil.publicClient.getBlock({ blockHash: seeded.blockHash });
+    const publicClient = { ...anvil.publicClient, estimateContractGas: estimateAtSeed };
+    const receipt = await send({ account, publicClient, walletClient } as unknown as AgentContext, "FAUCET_CLAIM", request);
     const claimBlock = await anvil.publicClient.getBlock({ blockHash: receipt.blockHash });
     assert.ok(claimBlock.timestamp > seedBlock.timestamp);
     assert.ok(receipt.gasUsed > estimate, "claim must exercise the more expensive checkpoint append");
@@ -84,18 +109,21 @@ test("send funds a juror claim that the reward clock makes more expensive after 
       args: [notified],
       gas: 1_000_000n,
     });
-    assert.equal((await anvil.publicClient.waitForTransactionReceipt({ hash: notifyHash })).status, "success");
+    const notification = await anvil.publicClient.waitForTransactionReceipt({ hash: notifyHash });
+    assert.equal(notification.status, "success");
+    const notifiedAt = (await anvil.publicClient.getBlock({ blockHash: notification.blockHash })).timestamp;
     const before = (await anvil.publicClient.readContract({ address: busd, abi: erc20Abi, functionName: "balanceOf", args: [juror.address] })) as bigint;
 
-    // The estimate sees the stream a moment after it started: nothing is owed yet. Right after it
-    // returns, the next block is moved an hour on, where the payout is above zero.
+    // The estimate is taken in the second the stream started: nothing is owed yet, and booking writes
+    // nothing new (a later second already costs far more). Right after it returns, the next block is
+    // moved an hour on, where the payout is above zero.
     let estimate = 0n;
     let jumpTo = 0n;
     const publicClient = {
       ...anvil.publicClient,
-      async estimateContractGas(args: never) {
-        estimate = await anvil.publicClient.estimateContractGas(args);
-        jumpTo = (await anvil.publicClient.getBlock()).timestamp + 3600n;
+      async estimateContractGas(args: Call) {
+        estimate = await estimateAt(anvil, notifiedAt, args);
+        jumpTo = notifiedAt + 3600n;
         await anvil.setNextTimestamp(jumpTo);
         return estimate;
       },
@@ -146,12 +174,8 @@ test("send funds a vault deposit that booking interest makes more expensive afte
     let estimate = 0n;
     const publicClient = {
       ...anvil.publicClient,
-      async estimateContractGas(args: { address: Address; abi: Abi; functionName: string; args: readonly unknown[] }) {
-        const data = encodeFunctionData({ abi: args.abi, functionName: args.functionName, args: args.args });
-        estimate = BigInt(await anvil.publicClient.request({
-          method: "eth_estimateGas" as never,
-          params: [{ from: taker.address, to: args.address, data }, "latest", {}, { time: numberToHex(seedTime) }] as never,
-        }));
+      async estimateContractGas(args: Call) {
+        estimate = await estimateAt(anvil, seedTime, args);
         await anvil.setNextTimestamp(seedTime + 30n);
         return estimate;
       },

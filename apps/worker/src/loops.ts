@@ -3,7 +3,7 @@ import type { JobHandler, JobQueue } from "@blink/ports";
 import { startWorker } from "@blink/application";
 
 /**
- * Alert delivery retries forever and may block on a slow sink, so it gets its own loop: the other
+ * Alert delivery retries for a day and may block on a slow sink, so it gets its own loop: the other
  * infrastructure and research jobs never wait behind a hung alert.
  * Each loop leases only the types it has handlers for.
  */

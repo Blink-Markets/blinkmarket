@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { keccak256 } from "viem";
 import { parseMarketSpec } from "../packages/schemas/src/index.ts";
@@ -60,6 +61,14 @@ test("non-JSON, unknown fields, http sources and long titles fail", () => {
     false,
   );
   assert.equal(parseMarketSpec(encode({ ...specB, title: "" })).ok, false);
+});
+
+test("a retired v0.1 spec is refused", () => {
+  const bytes = new Uint8Array(readFileSync("fixtures/replay/market-spec.json"));
+  assert.equal(JSON.parse(new TextDecoder().decode(bytes)).schemaVersion, "blink.market.v0.1");
+  const result = parseMarketSpec(bytes);
+  assert.ok(!result.ok);
+  assert.match(result.reason, /^INVALID_SPEC: schema:/);
 });
 
 test("suggestionId round-trips", () => {

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LiveMarkets } from "../../components/markets/LiveMarkets";
+import { API_BASE } from "../../lib/api/config.ts";
 import { openGraphFor, twitterFor } from "../../lib/seo.ts";
 import styles from "./page.module.css";
 
@@ -15,7 +16,9 @@ export const metadata: Metadata = {
 
 export default function MarketsPage() {
   return (
-    <section className="container section">
+    <section className={`container section ${styles.page}`}>
+      {/* The list is read as soon as its script runs: see app/markets/live/page.tsx. */}
+      <link rel="preconnect" href={API_BASE} crossOrigin="anonymous" />
       <span className="eyebrow">Markets</span>
       <h1 className={styles.title}>Markets</h1>
       <section className={styles.live} aria-labelledby="live-markets-h">
