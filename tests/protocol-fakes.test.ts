@@ -117,6 +117,32 @@ test("fakeProtocolReader pages markets and exposes settable health", async () =>
   assert.equal(await reader.digest("0x" + "a".repeat(64)), "UNUSED");
 });
 
+test("fakeProtocolReader pages markets in descending id order", async () => {
+  const reader = fakeProtocolReader({
+    markets: [market("3", "OPEN"), market("1", "FINAL"), market("2", "OPEN"), market("10", "FINAL")],
+  });
+  const first = await reader.markets({ limit: 2, order: "desc" });
+  assert.deepEqual(
+    first.items.map((m) => m.marketId),
+    ["10", "3"],
+  );
+  assert.equal(first.next, "3");
+  const rest = await reader.markets({ limit: 2, order: "desc", after: first.next! });
+  assert.deepEqual(
+    rest.items.map((m) => m.marketId),
+    ["2", "1"],
+  );
+  assert.equal(rest.next, null);
+  assert.deepEqual(
+    (await reader.markets({ states: ["FINAL"], limit: 5, order: "desc" })).items.map((m) => m.marketId),
+    ["10", "1"],
+  );
+  assert.deepEqual(
+    (await reader.markets({ limit: 2 })).items.map((m) => m.marketId),
+    ["1", "2"],
+  );
+});
+
 test("fakeSignatureVerifier recovers EOAs, honours listed wallets and can go unavailable", async () => {
   const owner = privateKeyToAccount(
     "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
