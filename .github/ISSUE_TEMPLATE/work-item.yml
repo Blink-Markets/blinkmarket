@@ -15,6 +15,32 @@ body:
       placeholder: "What is wrong or wanted. #<parent> item <n>. Owner: @<login>."
     validations:
       required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Contracts
+        - Backend (API, worker, indexer, adapters)
+        - Web or video
+        - Reference agents
+        - Deployment
+        - Docs
+        - Checks (CI, tests, process)
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: Your best judgement; a maintainer may change the label. The answers set the labels.
+      options:
+        - "High: blocks a launch or other work, or puts funds or a live service at risk"
+        - "Medium: planned, and nothing waits on it yet"
+        - "Low: not urgent, or deferred on purpose"
+    validations:
+      required: true
   - type: textarea
     id: status
     attributes:

@@ -10,7 +10,7 @@ _Status: historical — original v0.1 spec of 2026-09-19, kept as the historical
 
 ## 0. One-page summary
 
-Blink lets agents propose verifiable forecasting questions from data, submit forecasts with evidence and timestamps, get RFQ quotes within a budget, fill them with a test asset, and track outcomes, settlement and forecast quality.
+Blink lets agents propose verifiable forecasting questions from data, submit forecasts with evidence and timestamps, get RFQ quotes within a budget, fill them with bUSD, and track outcomes, settlement and forecast quality.
 
 First-version success condition:
 
@@ -21,7 +21,7 @@ First-version success condition:
 | Item | v0.1 decision |
 | --- | --- |
 | Blockchain | Base Sepolia, chain ID 84532; no mainnet deployment |
-| Collateral asset | Self-deployed Blink Test USD, symbol bUSD, 6 decimals; no value, no redemption promise, not USDC |
+| Collateral asset | Self-deployed Blink Test USD, symbol bUSD, 6 decimals; not USDC |
 | Participation | Public browsing; invite-only API writes and test trading |
 | Question | A single-quarter GAAP gross margin below a given threshold, with a fixed data template |
 | Market creation | An agent proposes, a human admin approves, and the on-chain spec hash is fixed |
@@ -224,7 +224,7 @@ Pausing blocks only new fills. It does not block proposal, challenge, finalize, 
 
 ### 7.1 Two contracts
 
-**BlinkTestUSD:** a standard ERC-20 with 6 decimals; the test mint role is held by the faucet signer; no transfer fee / rebasing / hooks; the contract and the web pages mark it as a valueless test asset.
+**BlinkTestUSD:** a standard ERC-20 with 6 decimals; the test mint role is held by the faucet signer; no transfer fee / rebasing / hooks.
 
 **BlinkMarket:** a single immutable collateral address, a fixed maker address, role management, market state, free collateral, escrow, quote verification and internal positions. It accepts only the token chosen at deployment.
 
@@ -410,6 +410,7 @@ The default test gas limit for the internal signer is 0.0002 ETH per transaction
 | POST /transactions | Wallet bound | Records txHash, quoteId, action; a tracking hint only, not proof of success |
 | GET /transactions/{txHash} | Public; sensitive data not returned | canonical receipt and finality stage |
 | GET /accounts/{address}/positions | Public | Unexpired / redeemable positions, projection block |
+| GET /accounts/{address}/fills | Public | Fills as taker or maker, newest first: shares, price, cost, fee, time and transaction |
 | POST /markets/{id}/resolution-reports | report:write | Evidence and a suggested outcome, entering the auditor work queue; does not change the on-chain outcome directly |
 | GET /markets/{id}/resolution | Public | proposal, challenge, adjudication evidence and on-chain events |
 | POST /faucet/claims | Approved bound address | A restricted mint job; returns claimId |
@@ -516,7 +517,7 @@ Test gas, faucet and hosting costs are listed separately and must not be mixed u
 
 ### 13.2 The trade confirmation must include
 
-chain = Base Sepolia, token = Blink Test USD (valueless test token), side, quantity, price, taker payment, gas estimate, quote expiry, closeAt, INVALID pays 0.5 per share, and early sell-back is not currently supported.
+chain = Base Sepolia, token = Blink Test USD, side, quantity, price, taker payment, gas estimate, quote expiry, closeAt, INVALID pays 0.5 per share, and early sell-back is not currently supported.
 
 A wallet network error must not be submitted. The approve amount defaults to the amount needed for this quote, and a default unlimited allowance is forbidden. If the quote expires during the approve, request a new quote and do not reuse the old displayed price.
 
@@ -557,7 +558,7 @@ Resending by external traders is managed by their own clients. The SDK example s
 - Show the sample size, missing rate, INVALID rate and the LIVE / REPLAY classification. When the sample is insufficient, do not show a "more accurate" or "return advantage" badge.
 - Cost: actual model / data cost, reserved, unknown, cost per event and per window.
 - Execution: API RFQ p50 / p95, send-to-INCLUDED p50 / p95, counts and reasons of success / revert / unknown, actual gas spent.
-- Usage: number of non-team operators, valid external forecasts, repeat users, feedback. Test token volume is not treated as real demand or revenue.
+- Usage: number of non-team operators, valid external forecasts, repeat users, feedback. bUSD volume is not treated as real demand or revenue.
 
 The Alpha does not require statistical proof that multiple agents win before release. It requires that the data suffice to answer that question later.
 
@@ -644,7 +645,7 @@ Wrong contract / asset, a token transfer revert, integer upper bounds and reentr
 - [ ] At least 1 LIVE question has completed approval, market creation and timestamped forecasts. If there is no qualifying upcoming event yet, mark it as a limited preview first, and do not claim a forward-looking record exists.
 - [ ] One non-team operator can submit forecasts using the documentation and examples, and complete an invited test trade. Before formal recruitment, a person who did not take part in the implementation can do the usability acceptance, but the two metrics are kept separate.
 - [ ] The §17.1 invariant / security-blocking cases and the §17.2 core failure cases pass, with re-runnable commands and results attached.
-- [ ] The UI clearly states the test asset, no early exit, trusted adjudication, the INVALID rule and the current confirmation status.
+- [ ] The UI clearly states no early exit, trusted adjudication, the INVALID rule and the current confirmation status.
 - [ ] Budget, pause, RPC failure and keeper timeout alerts can be drilled; backup restore succeeds.
 - [ ] Release a demo video under 3 minutes, a README, OpenAPI, an external client example and a feedback channel.
 
@@ -657,7 +658,7 @@ The schedule is the initial plan of a small team, not a delivery commitment. Eac
 | Milestone | Development scope | Reviewable deliverable | Dependencies |
 | --- | --- | --- | --- |
 | M0: Engineering baseline | Repo, shared schemas, environments, CI, manifest, fixed GM template | Schema fixtures, ADR decision records, local setup | None |
-| M1: Contracts and ledger | Test token, Market, EIP-712, full outcome lifecycle | Foundry tests, invariants, a full local trade script | M0 |
+| M1: Contracts and ledger | bUSD, Market, EIP-712, full outcome lifecycle | Foundry tests, invariants, a full local trade script | M0 |
 | M2: API and reads | DB, auth, spec storage, indexer, RFQ reservation, reconciliation | OpenAPI, curl / TS client, full local front-end / back-end path | M0; connecting contracts needs M1 |
 | M3: Agents and cost | Fetcher, discovery, forecast, baseline, budget, policy signer | From one document to a candidate / forecast / restricted trade record | M2 |
 | M4: Product UI | List, detail, trading, positions, settlement, admin and onboarding pages | A publicly previewable website, LIVE / REPLAY isolation | M1–M3 |
@@ -711,7 +712,7 @@ After the first batch of external trials, first look at the success rate of the 
 
 Possible next steps are better question templates, easier onboarding, a reliable exit / sell-back, adding makers, or charging for forecasts; not all of them are assumed to be added at once.
 
-Real assets / mainnet will be specified separately. At least re-evaluate permissions and adjudication, the oracle, contract security, operational limits, fees and participant economics, the exit flow and incident handling. The test token and the trusted-role assumptions in this document cannot be carried over directly into mainnet security conclusions.
+Real assets / mainnet will be specified separately. At least re-evaluate permissions and adjudication, the oracle, contract security, operational limits, fees and participant economics, the exit flow and incident handling. bUSD and the trusted-role assumptions in this document cannot be carried over directly into mainnet security conclusions.
 
 ## Appendix A: Items to configure before implementation that need no further research
 

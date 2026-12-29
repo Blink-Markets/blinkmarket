@@ -233,7 +233,7 @@ test("the tracker works on a vault manifest", async () => {
   };
   const updates: TrackedUpdate[] = [];
   const tracker = createTxTracker({
-    store: { pending: async () => [row], update: async (_row, next) => (updates.push(next), true), track: async () => row },
+    store: { pending: async () => [row], update: async (_row, next) => (updates.push(next), true), tracked: async () => null, track: async () => row },
     reader: txReceiptReader(client),
     manifest: async () => manifest,
   });

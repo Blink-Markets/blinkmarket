@@ -1,5 +1,5 @@
 import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge, forecastRoleIdOf, hasHouseContracts } from "@blink/client";
-import type { Hex } from "viem";
+import { BaseError, ContractFunctionRevertedError, type Hex } from "viem";
 import type { AgentContext, RoleName } from "./env.ts";
 import { failureCode } from "./events.ts";
 
@@ -17,9 +17,11 @@ const ROLE_ID: Record<Exclude<RoleName, "forecaster">, number | null> = {
 const roleIdOf = (ctx: AgentContext, name: RoleName) =>
   name === "forecaster" ? forecastRoleIdOf(ctx.deployment) : ROLE_ID[name];
 
-const KEY_ATTEMPTS = 7;
+/** Refusals of a wallet proof that pass: the index has not caught up, or the node did not check the signature. */
+const KEY_RETRYABLE = ["NOT_REGISTERED", "INDEX_STALE", "SIGNATURE_CHECK_UNAVAILABLE"];
+// Each refused round leaves a pending challenge for five minutes, and the platform allows a wallet five.
+const KEY_ATTEMPTS = 5;
 const KEY_PAUSE_MS = 1000;
-const KEY_PAUSE_MAX_MS = 30_000;
 const RECEIPT_TIMEOUT_MS = 180_000;
 // An estimate in one second may mine in the next, appending a token supply checkpoint during a faucet claim.
 const GAS_HEADROOM_PERCENT = 25n;
@@ -101,11 +103,72 @@ async function depositAssets(ctx: AgentContext, assets: bigint) {
   ctx.log("shares_deposited", { assets: assets.toString() });
 }
 
-/** The agent lacks the asset that would buy the shares it needs, and nothing was sent. */
+/** The agent lacks the asset that would buy the shares it needs, and nothing that spends shares is sent. */
 export class InsufficientFunds extends Error {
   constructor(lacking: bigint, asset: string, address: string) {
     super(`INSUFFICIENT_FUNDS: send ${lacking} base units of ${asset} to ${address}`);
   }
+}
+
+/** The name of the contract error a failed claim reverted with (`ClaimTooSoon`), otherwise its failure code. */
+const claimFailure = (error: unknown) => {
+  const revert = error instanceof BaseError ? error.walk((e) => e instanceof ContractFunctionRevertedError) : null;
+  return (revert as ContractFunctionRevertedError | null)?.data?.errorName ?? failureCode(error);
+};
+
+/** The agents on p2-alpha-1 whose last start went on although the faucet claim it wanted failed. */
+const unclaimed = new WeakSet<AgentContext>();
+
+/** Claims from the faucet of p2-alpha-1. */
+async function claimFaucet(ctx: AgentContext, faucet: string) {
+  await send(ctx, "FAUCET_CLAIM", { address: faucet as Hex, abi: agentAbi.faucet, functionName: "claim" });
+  ctx.log("faucet_claimed");
+}
+
+/**
+ * The claim of an agent that started without one, tried again because it is short of `needed`. While a transaction of
+ * its wallet is not mined it sends none: that may be the claim itself, and the faucet would refuse a second. An agent
+ * that is still short after it throws `InsufficientFunds`.
+ */
+async function claimAgain(ctx: AgentContext, faucet: string, needed: bigint) {
+  const address = ctx.account.address;
+  const count = (blockTag: "pending" | "latest") => ctx.publicClient.getTransactionCount({ address, blockTag });
+  let code: string | undefined;
+  try {
+    if ((await count("pending")) > (await count("latest"))) code = "CLAIM_PENDING";
+    else await claimFaucet(ctx, faucet);
+  } catch (error) {
+    code = claimFailure(error);
+  }
+  const { address: asset } = collateralOf(ctx.deployment);
+  const lacking = needed - (await balanceOf(ctx, asset));
+  if (lacking <= 0n) return;
+  ctx.log("insufficient_funds", { lacking: lacking.toString(), asset, address, ...(code ? { code } : {}) });
+  throw new InsufficientFunds(lacking, asset, address);
+}
+
+/** The registry refuses to join this role (`RoleAlreadyJoined`), although the agent does not hold it. */
+type Unjoinable = { code: "ROLE_EXITING" | "ROLE_STAKE_TOO_LOW"; stake: bigint };
+
+/**
+ * Whether the agent holds a role, can join it, or neither. `hasRole` alone does not tell the last two apart: it
+ * also denies a role that is exiting or was slashed below the minimum, which the registry still has on record. Such
+ * a role keeps a stake above zero (a slash takes a part of it, rounded down), and one never joined, or withdrawn,
+ * has none (this holds while `roleSlashBps` is below 10,000, a whole stake). A stake that still reaches the minimum is one that is exiting; a smaller one was slashed, and may be
+ * exiting as well.
+ */
+export async function roleState(ctx: AgentContext, role: number): Promise<"held" | "joinable" | Unjoinable> {
+  const of = (functionName: "hasRole" | "roleStake") =>
+    read(ctx, {
+      address: ctx.deployment.generation.registry as Hex,
+      abi: agentAbi.registry,
+      functionName,
+      args: [ctx.account.address, role],
+    });
+  if ((await of("hasRole")) as boolean) return "held";
+  const stake = (await of("roleStake")) as bigint;
+  if (stake === 0n) return "joinable";
+  return { code: stake >= BigInt(ctx.deployment.params.minRoleStake) ? "ROLE_EXITING" : "ROLE_STAKE_TOO_LOW", stake };
 }
 
 /**
@@ -113,8 +176,12 @@ export class InsufficientFunds extends Error {
  * a vault's shares has no faucet: an agent that is short of shares deposits its whole asset balance (no estimate
  * of the share price is needed, and the deposit can be redeemed at any time), and one whose asset would not buy
  * what is missing throws `InsufficientFunds`, naming the asset to send with 0.1% of the cost on top: the share
- * price rises while the money is on its way. On p2-alpha-1 the faucet pays the collateral itself, and the agent
- * claims when it is short.
+ * price rises while the money is on its way. It rises too between the preview and the deposit, as the vault books
+ * interest, so the balance is read again: an agent that the deposit left short throws the same error with what is
+ * still missing. A role asks for what it is about to spend, so the amount onboarding names leaves out the maker's
+ * working balance and the bonds: each comes on top, and the role names it itself when short. On p2-alpha-1 the
+ * faucet pays the collateral itself, and the agent claims when it is short (see `claimAgain` for one that started
+ * without its claim).
  */
 export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
   const { deployment } = ctx;
@@ -123,28 +190,71 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
   const held = await balanceOf(ctx, collateral.address);
   if (held >= needed) return;
   if (hasHouseContracts(deployment)) {
-    await send(ctx, "FAUCET_CLAIM", {
-      address: deployment.shared.faucet as Hex,
-      abi: agentAbi.faucet,
-      functionName: "claim",
-    });
-    ctx.log("faucet_claimed");
-    return;
+    const { faucet } = deployment.shared;
+    return unclaimed.has(ctx) ? claimAgain(ctx, faucet, needed) : claimFaucet(ctx, faucet);
   }
   const asset = collateral.asset as Hex;
+  const costOf = (shares: bigint) =>
+    read(ctx, {
+      address: collateral.address,
+      abi: agentAbi.vault,
+      functionName: "previewMint",
+      args: [shares],
+    }) as Promise<bigint>;
+  const short = (lacking: bigint, cost: bigint) => {
+    const amount = lacking + (cost + 999n) / 1000n;
+    ctx.log("insufficient_funds", { lacking: amount.toString(), asset, address: owner });
+    return new InsufficientFunds(amount, asset, owner);
+  };
   const assets = await balanceOf(ctx, asset);
-  const buys = (await read(ctx, {
-    address: collateral.address,
-    abi: agentAbi.vault,
-    functionName: "previewMint",
-    args: [needed - held],
-  })) as bigint;
-  if (assets < buys) {
-    const lacking = buys - assets + (buys + 999n) / 1000n;
-    ctx.log("insufficient_funds", { lacking: lacking.toString(), asset, address: owner });
-    throw new InsufficientFunds(lacking, asset, owner);
-  }
+  const buys = await costOf(needed - held);
+  if (assets < buys) throw short(buys - assets, buys);
   await depositAssets(ctx, assets);
+  const bought = await balanceOf(ctx, collateral.address);
+  if (bought >= needed) return;
+  // All the asset is deposited by now, so the whole cost of the rest is still missing.
+  const rest = await costOf(needed - bought);
+  throw short(rest, rest);
+}
+
+/**
+ * `ensureShares` on a vault deployment, before a role approves what it is about to spend: an agent that cannot pay
+ * throws and sends nothing, however often its tick runs. On p2-alpha-1 it does nothing, except for an agent that
+ * started without its faucet claim.
+ */
+export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Promise<void> {
+  if (!hasHouseContracts(ctx.deployment) || unclaimed.has(ctx)) await ensureShares(ctx, needed);
+}
+
+/**
+ * The roles the last onboarding of an agent went on without: the registry refuses to join them, or, on p2-alpha-1, a
+ * juror with stake could not pay for them.
+ */
+const leftOut = new WeakMap<AgentContext, Set<RoleName>>();
+
+const requireRole = async (ctx: AgentContext, role: RoleName) => {
+  if (!(await roleHeld(ctx, roleIdOf(ctx, role)!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_HELD`);
+};
+
+/**
+ * Throws `<ROLE>_ROLE_NOT_HELD` while a role that onboarding left out is still not held. For any other role it reads
+ * nothing.
+ */
+export async function refuseLeftOut(ctx: AgentContext, role: RoleName): Promise<void> {
+  if (leftOut.get(ctx)?.has(role)) await requireRole(ctx, role);
+}
+
+/**
+ * `ensureVaultShares` for a call that only a holder of the role may make. A role is not held when it was never
+ * joined (a juror with stake goes on without one it could not pay for), when it was slashed below the minimum,
+ * or when it is exiting. Its tick runs all the same: where it would make such a call, this sends nothing and
+ * throws `<ROLE>_ROLE_NOT_HELD`. On p2-alpha-1 it checks only a role that onboarding left out: there, any other
+ * role was joined at the start.
+ */
+export async function ensureRoleShares(ctx: AgentContext, role: RoleName, needed: bigint): Promise<void> {
+  if (hasHouseContracts(ctx.deployment)) await refuseLeftOut(ctx, role);
+  else await requireRole(ctx, role);
+  await ensureVaultShares(ctx, needed);
 }
 
 /**
@@ -164,7 +274,7 @@ const roleHeld = (ctx: AgentContext, role: number) =>
     args: [ctx.account.address, role],
   }) as Promise<boolean>;
 
-/** What a juror has staked in a vault deployment, a pending unstake included. */
+/** What a juror has staked, a pending unstake included. */
 const jurorStaked = (ctx: AgentContext) =>
   read(ctx, {
     address: ctx.deployment.generation.jurors as Hex,
@@ -175,26 +285,71 @@ const jurorStaked = (ctx: AgentContext) =>
 
 /**
  * The collateral onboarding has still to spend, the juror's stake aside: the fee if unregistered, and a stake for
- * every role not yet held (the trader's too, which it joins when it first trades). An agent that forecasts and
- * trades under one role stakes once.
+ * every role it can still join (the trader's too, which it joins when it first trades). An agent that
+ * forecasts and trades under one role stakes once. What a role spends after that
+ * (the maker's working balance, a bond) is not counted: the role asks for it itself (see `ensureShares`).
  */
-async function owedCollateral(ctx: AgentContext, registered: boolean): Promise<bigint> {
+function owedCollateral(ctx: AgentContext, registered: boolean, joinable: ReadonlySet<RoleName>): bigint {
   const { params } = ctx.deployment;
-  let owed = registered ? 0n : BigInt(params.registrationFee);
-  const roles = new Set(ctx.roles.filter((name) => name !== "juror").map((name) => roleIdOf(ctx, name)));
-  for (const role of roles) {
-    if (role === null || (registered && (await roleHeld(ctx, role)))) continue;
-    owed += BigInt(params.minRoleStake);
+  const owed = registered ? 0n : BigInt(params.registrationFee);
+  // Two names can stand for one role: it is staked once.
+  const roles = new Set([...joinable].map((name) => roleIdOf(ctx, name)));
+  return owed + BigInt(roles.size) * BigInt(params.minRoleStake);
+}
+
+/**
+ * The staked roles the agent can still join, the trader's included. Those the registry refuses to join are logged and
+ * remembered as left out (see `refuseLeftOut`).
+ */
+async function joinableRoles(ctx: AgentContext, registered: boolean): Promise<Set<RoleName>> {
+  const joinable = new Set<RoleName>();
+  const refused = new Set<RoleName>();
+  for (const name of ctx.roles) {
+    const role = roleIdOf(ctx, name);
+    // Registration alone holds the JUROR role, and without it no role was ever joined.
+    if (role === null || name === "juror") continue;
+    const state = registered ? await roleState(ctx, role) : "joinable";
+    if (state === "joinable") joinable.add(name);
+    else if (state !== "held") {
+      refused.add(name);
+      ctx.log("role_not_joinable", { role: name, code: state.code, stake: state.stake.toString() });
+    }
   }
-  return owed;
+  leftOut.set(ctx, refused);
+  return joinable;
+}
+
+/**
+ * What a start on p2-alpha-1 does when its faucet claim failed (the faucet refuses a second one within a day). The
+ * claim is asked for whenever the balance is below a stake and the fee, also when less is owed or nothing. An agent
+ * that can pay what it owes goes on. So does a juror with stake that cannot, without the roles it has not joined: an
+ * open vote must still be revealed. Any other agent stops, and so does a juror with neither stake nor tokens, which
+ * only the claim would bring. Returns whether the roles still to join can be paid for.
+ */
+async function goOnUnclaimed(ctx: AgentContext, owed: bigint, error: unknown): Promise<boolean> {
+  const { deployment } = ctx;
+  if (!hasHouseContracts(deployment)) throw error; // only p2-alpha-1 has a faucet
+  const funded = (await balanceOf(ctx, collateralOf(deployment).address)) >= owed;
+  if (ctx.roles.includes("juror") || !funded) {
+    const staked = ctx.roles.includes("juror") ? await jurorStaked(ctx) : 0n;
+    if (staked === 0n && (!funded || (await balanceOf(ctx, deployment.shared.token)) === 0n)) throw error;
+  }
+  unclaimed.add(ctx);
+  ctx.log("faucet_claim_failed", { owed: owed.toString(), code: claimFailure(error) });
+  return funded;
 }
 
 /**
  * The chain steps of `onboard`, each only when it is missing: hold enough collateral, register, join every role
  * except the trader (which joins its role when it first trades, unless it also forecasts under it), and stake a juror (see `stakeJuror`). On a vault
  * deployment the agent needs only what it has not yet spent, and nothing is sent when it cannot pay for all of
- * it; then any asset it still holds is deposited (see `depositHeld`). A juror that already has stake goes on
- * whatever it cannot pay or deposit: an open vote must still be revealed.
+ * it (when interest booked during its deposit leaves it short, the deposit is all that is sent); then any asset it
+ * still holds is deposited (see `depositHeld`). A juror that already has stake goes on whatever it cannot pay or
+ * deposit: an open vote must still be revealed. A role left unjoined that way waits for a start with enough funds,
+ * and its tick sends nothing meanwhile (`ensureRoleShares`); the trader joins its own role when it first trades.
+ * A role the registry refuses to join (see `roleState`) is logged as `role_not_joinable` and left out the same way,
+ * on every deployment and with no stake counted for it: a start never stops for it. On p2-alpha-1 a failed faucet
+ * claim stops only a start that needs it (see `goOnUnclaimed`).
  */
 export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const { generation, params } = ctx.deployment;
@@ -205,7 +360,14 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const fee = BigInt(params.registrationFee);
   const house = hasHouseContracts(ctx.deployment);
   // p2-alpha-1: one claim of the faucet covers every step.
-  if (house) await ensureShares(ctx, stake + fee);
+  let claimError: unknown;
+  unclaimed.delete(ctx);
+  if (house)
+    try {
+      await ensureShares(ctx, stake + fee);
+    } catch (error) {
+      claimError = error;
+    }
 
   const registered = (await read(ctx, {
     address: registry,
@@ -213,11 +375,16 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
     functionName: "isRegistered",
     args: [owner],
   })) as boolean;
+  const joinable = await joinableRoles(ctx, registered);
   const juror = ctx.roles.includes("juror");
+  if (claimError !== undefined && !(await goOnUnclaimed(ctx, owedCollateral(ctx, registered, joinable), claimError))) {
+    for (const name of joinable) leftOut.get(ctx)!.add(name);
+    joinable.clear();
+  }
   if (!house) {
     const staked = juror ? await jurorStaked(ctx) : 0n;
     const topUp = juror && staked < ctx.jurorStake ? ctx.jurorStake - staked : 0n;
-    const owed = await owedCollateral(ctx, registered);
+    const owed = owedCollateral(ctx, registered, joinable);
     let short = false;
     try {
       // A first stake is part of the start; a top-up is tried on its own, after the rest.
@@ -247,10 +414,9 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
     ctx.log("registered");
   }
 
-  for (const name of ctx.roles) {
+  for (const name of joinable) {
+    if (name === "trader") continue;
     const role = roleIdOf(ctx, name);
-    if (role === null || name === "trader") continue;
-    if (await roleHeld(ctx, role)) continue;
     await send(ctx, "APPROVE_STAKE", {
       address: collateral,
       abi: agentAbi.usd,
@@ -274,9 +440,9 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
  * the chain and does only what is missing (see `joinOnChain`). Then it gets an API key by proving
  * the wallet. A key from an earlier run is revoked once the new one works.
  */
-export async function onboard(ctx: AgentContext): Promise<void> {
+export async function onboard(ctx: AgentContext, options: { sleep?: (ms: number) => Promise<void> } = {}): Promise<void> {
   await joinOnChain(ctx);
-  await issueApiKey(ctx);
+  await issueApiKey(ctx, options.sleep ?? sleep);
 }
 
 /** A juror with stake that could not pay for more. Anything but a lack of funds also names its code. */
@@ -288,8 +454,9 @@ function skipTopUp(ctx: AgentContext, staked: bigint, error: unknown) {
 /**
  * Stakes a juror. On a vault deployment the stake is in the vault's shares: the agent tops what it has staked,
  * pending unstake included, up to `ctx.jurorStake` and never above it; one that already has stake and cannot
- * pay for the top-up, or whose approval or stake fails, goes on without it. On p2-alpha-1 it stakes its whole
- * BlinkToken balance; once it has, the balance is zero and this does nothing.
+ * pay for the top-up, or whose approval or stake fails, goes on without it. A top-up also leaves the stake of a
+ * trader role that can still be joined. On p2-alpha-1 it stakes its whole BlinkToken balance; once it has, the
+ * balance is zero and this does nothing.
  */
 async function stakeJuror(ctx: AgentContext) {
   const { deployment } = ctx;
@@ -313,7 +480,14 @@ async function stakeJuror(ctx: AgentContext) {
     amount = ctx.jurorStake - staked;
   }
   try {
-    if (!hasHouseContracts(deployment)) await ensureShares(ctx, amount);
+    if (!hasHouseContracts(deployment)) {
+      // A first stake was counted together with the trader's stake; a top-up must not spend it.
+      const reserved =
+        staked > 0n && ctx.roles.includes("trader") && (await roleState(ctx, ROLE.TRADER)) === "joinable"
+          ? BigInt(deployment.params.minRoleStake)
+          : 0n;
+      await ensureShares(ctx, amount + reserved);
+    }
     await send(ctx, "APPROVE_TOKEN", {
       address: token,
       abi: agentAbi.usd, // only approve: the same on the vault's shares and on BlinkToken
@@ -346,22 +520,22 @@ async function walletProof(
 }
 
 /**
- * The API issues a key only once its index has seen the registration, so a refusal for that reason
- * is retried with a fresh challenge and a growing pause. Then the previous key, whose id is in the
- * saved state, is revoked: an account may hold only a few keys, and a restart must not use them up.
+ * The API issues a key only once its index has seen the registration and its node has checked the
+ * signature, so a refusal for either reason is retried with a fresh challenge and a growing pause.
+ * Then the previous key, whose id is in the saved state, is revoked: an account may hold only a few keys,
+ * and a restart must not use them up.
  */
-async function issueApiKey(ctx: AgentContext) {
-  const anonymous = createBlinkClient(ctx.apiUrl);
+async function issueApiKey(ctx: AgentContext, wait: (ms: number) => Promise<void>) {
+  const anonymous = createBlinkClient(ctx.apiUrl, undefined, { sleep: wait });
   let issued: Awaited<ReturnType<typeof walletProof>>;
   for (let attempt = 0, pause = KEY_PAUSE_MS; ; attempt++, pause *= 2) {
     try {
       issued = await walletProof(ctx, anonymous, { action: "issue" });
       break;
     } catch (error) {
-      const retryable =
-        error instanceof BlinkApiError && ["NOT_REGISTERED", "INDEX_STALE"].includes(error.body.code);
+      const retryable = error instanceof BlinkApiError && KEY_RETRYABLE.includes(error.body.code);
       if (!retryable || attempt + 1 >= KEY_ATTEMPTS) throw error;
-      await sleep(Math.min(pause, KEY_PAUSE_MAX_MS));
+      await wait(pause);
     }
   }
   if (!("apiKey" in issued)) throw new Error("NO_API_KEY_ISSUED");

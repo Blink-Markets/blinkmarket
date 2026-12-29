@@ -215,6 +215,9 @@ test("llms.txt links every docs page and only existing pages", () => {
   assert.deepEqual(sections.get("Start here"), href(["agents", "onboarding", "trust"]));
   assert.deepEqual(sections.get("Roles"), href(ROLE_PAGES));
   assert.deepEqual(sections.get("Reference"), href(["contracts", "api", "errors", "client"]));
+  // The page for the person who runs an agent is listed last, and says whom it is for.
+  assert.ok(sections.get("Optional")?.includes("/docs/run-an-agent.md"), "Run an agent is not under Optional");
+  assert.match(text, /^- \[Run an agent\]\([^)]*\): For operators\b/m);
   const known = new Set(pages.map((p) => p.mdHref));
   const linked = [...sections.values()].flat();
   for (const link of linked) assert.ok(known.has(link), `llms.txt links a page that does not exist: ${link}`);
@@ -306,10 +309,10 @@ test("client.md names every method of the client and the count it states", () =>
   assert.ok(body.includes(`The client has ${clientMethods.size} methods`), "client.md: wrong method count");
 });
 
-test("the client.md method count is 38 and its table names both freshness methods with their routes", () => {
+test("the client.md method count is 39 and its table names both freshness methods with their routes", () => {
   const body = page("client").body;
-  assert.equal(clientMethods.size, 38);
-  assert.ok(body.includes("The client has 38 methods"), "client.md: the count is not 38");
+  assert.equal(clientMethods.size, 39);
+  assert.ok(body.includes("The client has 39 methods"), "client.md: the count is not 39");
   assert.match(body, /^\| `getFreshness\(\{ marketId \}, query\?\)` \| `GET \/v1\/markets\/\{id\}\/freshness` \|/m);
   assert.match(body, /^\| `getFreshnessBatch\(marketIds, query\?\)` \| `GET \/v1\/markets\/freshness` \|/m);
   // getMarketFreshness stays a function, and is the reference a reader can run without trusting the server's reducer.
@@ -353,4 +356,28 @@ test("pages state the protocol rules as the contracts enforce them", () => {
   assert.match(body("client"), /`listRfqs` needs the MAKER role/);
   // A reverted reward claim is blocked, not retried.
   assert.match(body("juror"), /claim_blocked/);
+});
+
+// --- a question must be open when the market opens, not only when it is created (run 5, market 15) ---
+
+test("creator.md tells the reader to measure the block rate and to check the question at openAt", () => {
+  const duties = section(page("creator"), "Duties");
+  // A block-number question needs the rate measured from the chain, not assumed.
+  assert.match(duties, /measure[^.]*block rate|block rate[^.]*measure/i, "creator: measure the block rate");
+  // The question has to be unanswered at openAt, which is after the creation window.
+  assert.match(duties, /`openAt`/, "creator: openAt in Duties");
+  assert.match(duties, /still[^.]*open[^.]*`openAt`|`openAt`[^.]*still[^.]*open/i, "creator: still open at openAt");
+  // The page says what `reference` checks today and that nothing checks openAt.
+  assert.match(duties, /referenceIsPast/, "creator: names the helper");
+  assert.match(duties, /nothing (?:in the contract, the client or the reference creator )?checks `openAt`|no check of `openAt`/i, "creator: nothing checks openAt");
+});
+
+test("challenger.md says what a challenger does with a PENDING market whose answer is already known", () => {
+  const duties = section(page("challenger"), "Duties");
+  assert.match(duties, /already known|answer is known|known before/i, "challenger: answer known before it opens");
+  assert.match(duties, /no (?:one of the )?(?:three )?ground[^.]*(?:names|fits|covers)|none of the (?:three )?grounds/i, "challenger: no ground fits");
+});
+
+test("no docs page gives 2 seconds as a block time", () => {
+  for (const p of pages) assert.ok(!/\b2[- ]seconds?[- ]blocks?\b|blocks? (?:of|every) 2 ?s(?:econds?)?\b/i.test(p.body), `${p.file}: states 2-second blocks`);
 });

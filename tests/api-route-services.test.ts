@@ -16,6 +16,7 @@ import type {
   ServiceResponse,
 } from "../packages/application/src/route-service.js";
 import {
+  ApiError,
   ConfigResponse,
   PublicDeployment,
 } from "../packages/schemas/src/index.js";
@@ -166,6 +167,48 @@ test("invalid params or query are rejected with 400 before the service runs", as
       200,
     );
     assert.equal(calls.length, 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a market id longer than Fastify's param limit is 400 INVALID_REQUEST", async () => {
+  const app = buildApi({});
+  try {
+    // DecimalInteger allows at most 78 digits, so a 79-digit id already fails schema checks.
+    const overUint = await app.inject("/v1/markets/" + "1".repeat(79));
+    assert.equal(overUint.statusCode, 400, overUint.body);
+    assert.equal(overUint.json().code, "INVALID_REQUEST");
+    assert.equal(overUint.json().details.issues[0].path, "params.id");
+    // Fastify rejects a path param longer than 100 characters before the route handler.
+    // Those ids must still be the structured 400, not a raw 414 FST_ERR_MAX_PARAM_LENGTH.
+    for (const digits of [101, 200]) {
+      for (const path of [
+        `/v1/markets/${"1".repeat(digits)}`,
+        `/v1/markets/${"1".repeat(digits)}/consensus`,
+        `/v1/markets/${"1".repeat(digits)}/forecast-windows`,
+      ]) {
+        const res = await app.inject(path);
+        assert.equal(res.statusCode, 400, path + " " + res.body);
+        assert.equal(res.json().code, "INVALID_REQUEST", path);
+        assert.equal(typeof res.json().requestId, "string", path);
+        assert.equal(res.json().retryable, false, path);
+        assert.notEqual(res.json().code, "FST_ERR_MAX_PARAM_LENGTH", path);
+      }
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a path with a broken percent escape is 400 INVALID_REQUEST", async () => {
+  const app = buildApi({});
+  try {
+    const res = await app.inject("/v1/markets/%");
+    assert.equal(res.statusCode, 400, res.body);
+    const error = ApiError.parse(res.json());
+    assert.equal(error.code, "INVALID_REQUEST");
+    assert.equal(error.retryable, false);
   } finally {
     await app.close();
   }

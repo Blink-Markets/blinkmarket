@@ -351,7 +351,7 @@ test("a 429 from the quote poll reaches the loop's backoff and posts no second R
   let rfqs = 0;
   const { ctx, lines } = traderContext({
     client: {
-      listMarkets: async () => ({ items: [{ market: { marketId: "7", closeAt: 5000, maxPairs: "100", mintedPairs: "0" }, spec: { ok: true, spec: { title: "t" } } }] }),
+      listMarkets: async () => ({ items: [{ market: { marketId: "7", closeAt: 5000, maxPairs: "100", mintedPairs: "0" }, spec: { ok: true, spec: { title: "t" } } }], next: null }),
       getMarket: async () => ({ market: { marketId: "7", state: "OPEN" } }),
       createRfq: async () => ({ rfqId: "rfq-" + ++rfqs }),
       listQuotes: async () => {
@@ -386,7 +386,7 @@ test("a redemption that landed but was never recorded does not block the next ma
       traderContext({
         state,
         client: {
-          listMarkets: async () => ({ items: [] }),
+          listMarkets: async () => ({ items: [], next: null }),
           getMarket: async ({ marketId }: { marketId: string }) => ({
             market: { marketId, state: "FINAL", finalOutcome: "YES" },
           }),
@@ -821,7 +821,7 @@ test("BLINK_JUROR_MIN_CLAIM_BUSD is unset by default and must be a plain decimal
   const node = await stubNode(84532);
   try {
     const base = environment(node.url);
-    // Not set: createContext applies the default of one whole unit of the deployment's collateral.
+    // Not set: createContext applies the default, minRoleStake / 100 of the deployment served.
     assert.equal((await loadAgentEnv(base)).jurorMinClaimBusd, undefined);
     for (const unset of ["", "  "])
       assert.equal((await loadAgentEnv({ ...base, BLINK_JUROR_MIN_CLAIM_BUSD: unset })).jurorMinClaimBusd, undefined);

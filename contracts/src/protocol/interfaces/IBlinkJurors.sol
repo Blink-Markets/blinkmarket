@@ -12,6 +12,8 @@ interface IBlinkJurors {
     function totalStakeAt(uint256 timepoint) external view returns (uint256);
     function totalStaked() external view returns (uint256);
     function undistributedSlashed() external view returns (uint256);
+    /// @dev In base units of the collateral, whatever its decimals; the name dates from the 6-decimal bUSD. It holds only
+    /// when the price source counts in the same base units (see BlinkJurors).
     function attackCostMicros() external view returns (uint256);
 
     /// @dev Stake of the jurors whose credit met the round threshold of `level` as of their last sync, as of `timepoint`.

@@ -426,11 +426,21 @@ test("a saved note that cannot be read is passed over, and the trader goes on", 
   }
 });
 
-test("a full request limit when entering a market ends the tick without an error", async () => {
+test("a request limit that the trader's own sales used up ends the tick without an error", async () => {
   const w = world();
-  w.ctx.client.createRfq = (async () => {
+  const { createRfq } = w.ctx.client;
+  w.ctx.client.createRfq = (async (body: { action?: string }) => {
+    if (body.action === "SELL") return createRfq(body as never);
     throw new BlinkApiError(409, { code: "RFQ_LIMIT_REACHED", details: {} } as never);
   }) as never;
+  await assert.rejects(w.tick(), BlinkApiError, "nothing was offered: the limit is not of its own making");
+  w.state.acted["trader.filled"] = ["100"];
+  Object.assign(w.chain, { held: 10n, cost: 3n * UNIT_18 });
+  // The market that met the limit is left alone for one tick.
   await w.tick();
+  Object.assign(w.market, { bidBps: 0 });
+  await w.tick(15);
+  assert.deepEqual(w.asked, ["SELL:100"]);
+  assert.equal(w.events("market_backoff").length, 2, "the second time it met the limit without an error");
   assert.equal(w.sent.length, 0);
 });
