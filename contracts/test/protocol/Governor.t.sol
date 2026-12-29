@@ -28,8 +28,8 @@ contract GovernorTest is ProtocolBase {
         gen2 = actor("registry-gen2");
         gen3 = actor("registry-gen3");
         markets = actor("markets");
-        claimAs(alice);
-        claimAs(bob);
+        fundPlatformToken(alice);
+        fundPlatformToken(bob);
         vm.prank(alice);
         token.delegate(alice);
         vm.prank(bob);
@@ -216,7 +216,7 @@ contract GovernorTest is ProtocolBase {
         token.transfer(carol, 1_000e18);
         vm.prank(carol);
         token.delegate(carol);
-        claimAs(dave);
+        fundPlatformToken(dave);
         vm.prank(dave);
         token.delegate(dave);
         vm.warp(clock.now_() + 1);

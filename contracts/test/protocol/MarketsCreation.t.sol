@@ -160,7 +160,7 @@ contract MarketsCreationTest is ProtocolBase {
         markets.resolveCreation(id, true, challenger, address(this));
         uint256 cut = bond * p.jurorBondCutBps / 10_000;
         eq(shares.balanceOf(challenger) - before, bond - cut);
-        eq(shares.balanceOf(address(jurors)), cut);
+        eq(shares.balanceOf(address(jurors)), 20_000e18 + cut); // the juror's stake and the cut
         eq(jurors.rewardsOwed(), cut);
         eq(shares.balanceOf(address(markets)), 0);
         eq(markets.openPayoutTotal(), 0);
@@ -276,11 +276,11 @@ contract MarketsCreationTest is ProtocolBase {
 
     function test_attackCostIsTheStakeThatCarriesALevel0RoundOnTheRealRegistry() public {
         require(jurors.totalStaked() > 0, "a stake to price");
-        eq(jurors.attackCostMicros(), jurors.totalStaked() * TOKEN_PRICE_MICROS * registry.params().quorumBps[0] / (1e18 * 10_000 * 2));
+        eq(jurors.attackCostMicros(), jurors.totalStaked() * registry.params().quorumBps[0] / (10_000 * 2));
     }
 
     function test_createRefusedAboveGlobalSecurityBound() public {
-        eq(jurors.attackCostMicros(), 10_000 * ONE);
+        eq(jurors.attackCostMicros(), 2_000 * ONE);
         _create(5000);
         address other = fundedActor("other-creator");
         _register(other);
@@ -446,7 +446,7 @@ contract MarketsCreationTest is ProtocolBase {
         eq(shares.balanceOf(challenger) - before, 80 * ONE);
         eq(shares.balanceOf(address(markets)), 50 * ONE);
         eq(jurors.rewardsOwed(), 20 * ONE);
-        eq(shares.balanceOf(address(jurors)), 20 * ONE);
+        eq(shares.balanceOf(address(jurors)), 20_000e18 + 20 * ONE); // the juror's stake and the cut
         uint256 jurorBefore = shares.balanceOf(juror);
         vm.prank(juror);
         jurors.claimRewards();

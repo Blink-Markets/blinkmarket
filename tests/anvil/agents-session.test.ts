@@ -7,7 +7,7 @@ import { loadProtocolArtifacts } from "../../packages/adapters/src/protocol-depl
 import type { AgentContext } from "../../examples/agents/src/lib/env.ts";
 import { send } from "../../examples/agents/src/lib/session.ts";
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
-import { claimAsSharesCalls } from "../helpers/shares.ts";
+import { claimAsSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
 
 test("send funds a faucet checkpoint append when estimation and mining cross a second", { timeout: 30_000 }, async () => {
   const anvil = await startAnvil();
@@ -53,7 +53,7 @@ test("send funds a juror claim that the reward clock makes more expensive after 
     const d = await deployAlphaProtocol(anvil);
     const juror = anvil.accounts.arbiter;
     // The collateral of the deployment is the vault's share; the juror's reward stream is paid in it.
-    const busd = collateralOf(d).address as Address, token = d.shared.token as Address;
+    const busd = collateralOf(d).address as Address;
     const registry = d.generation.registry as Address, jurors = d.generation.jurors as Address, markets = d.generation.markets as Address;
     const write = async (who: keyof typeof anvil.accounts, address: Address, abi: Abi, functionName: string, args: readonly unknown[] = []) => {
       const receipt = await anvil.publicClient.waitForTransactionReceipt({
@@ -61,13 +61,11 @@ test("send funds a juror claim that the reward clock makes more expensive after 
       });
       assert.equal(receipt.status, "success", functionName);
     };
-    // A registered juror with the whole faucet token grant staked.
+    // A registered juror with 900 of its shares staked.
     for (const [address, abi, fn, args] of claimAsSharesCalls(d, juror.address)) await write("arbiter", address as Address, abi, fn, [...args]);
     await write("arbiter", busd, agentAbi.usd, "approve", [registry, maxUint256]);
     await write("arbiter", registry, agentAbi.registry, "register");
-    const stake = (await anvil.publicClient.readContract({ address: token, abi: agentAbi.platformToken, functionName: "balanceOf", args: [juror.address] })) as bigint;
-    await write("arbiter", token, agentAbi.platformToken, "approve", [jurors, stake]);
-    await write("arbiter", jurors, agentAbi.jurors, "stake", [stake]);
+    for (const [address, abi, fn, args] of stakeSharesCalls(d)) await write("arbiter", address as Address, abi, fn, [...args]);
     // A reward stream, notified the way the markets contract does: its shares arrive first, then the
     // markets address itself calls notifyReward. The amount is so small that the stream pays the juror
     // nothing for the first minutes and a few base units of a share after an hour.
@@ -79,7 +77,7 @@ test("send funds a juror claim that the reward clock makes more expensive after 
     const notifier = createWalletClient({ account: markets, chain: anvil.publicClient.chain, transport: http(anvil.url) });
     const notifyHash = await notifier.writeContract({
       address: jurors,
-      abi: parseAbi(["function notifyReward(uint256 busdAmount)"]),
+      abi: parseAbi(["function notifyReward(uint256 amount)"]),
       functionName: "notifyReward",
       args: [notified],
       gas: 1_000_000n,

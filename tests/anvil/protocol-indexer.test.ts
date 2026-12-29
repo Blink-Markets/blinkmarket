@@ -27,7 +27,7 @@ import { collateralOf, quoteTypes, RoleName } from "../../packages/schemas/src/i
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
 import { createTestDatabase } from "../helpers/database.ts";
 import { seedProtocolDeployment } from "../helpers/protocol-index.ts";
-import { claimAsSharesCalls } from "../helpers/shares.ts";
+import { claimAsSharesCalls, JUROR_SHARES, stakeSharesCalls } from "../helpers/shares.ts";
 import { UNIT_18 } from "../helpers/units.ts";
 
 const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, Abi>;
@@ -202,16 +202,10 @@ test(
             [role, BigInt(d.params.minRoleStake)],
           );
       }
-      // The stake that carries a level-0 round costs a tenth of its value: 100 pairs need 2,000 tokens, two faucet grants.
-      for (const who of ["arbiter", "minter"] as const) {
-        await write(who, d.shared.token, erc20Abi, "approve", [
-          d.generation.jurors,
-          1000n * 10n ** 18n,
-        ]);
-        await write(who, d.generation.jurors, protocolAbi.jurors, "stake", [
-          1000n * 10n ** 18n,
-        ]);
-      }
+      // The stake that carries a level-0 round costs a tenth of its value: two jurors' 900 shares leave room for 90 pairs.
+      for (const who of ["arbiter", "minter"] as const)
+        for (const [address, abi, fn, args] of stakeSharesCalls(d))
+          await write(who, address as `0x${string}`, abi, fn, args);
       for (const who of ["maker", "trader"] as const)
         await write(
           who,
@@ -516,11 +510,10 @@ test(
             BigInt(d.params.minRoleStake),
           ]);
       }
-      const STAKE = 1000n * 10n ** 18n;
-      for (const who of ["arbiter", "minter"] as const) {
-        await write(who, d.shared.token, erc20Abi, "approve", [d.generation.jurors, STAKE]);
-        await jur("stake", [STAKE], who);
-      }
+      const STAKE = JUROR_SHARES;
+      for (const who of ["arbiter", "minter"] as const)
+        for (const [address, abi, fn, args] of stakeSharesCalls(d, STAKE))
+          await write(who, address as `0x${string}`, abi, fn, [...args]);
       for (const who of ["maker", "trader"] as const)
         await write(who, d.generation.markets, protocolAbi.markets, "depositMaker", [100n * UNIT_18]);
       const parserHash = keccak256(toBytes("resolution-parser"));
@@ -845,7 +838,7 @@ test(
           const [, readyAt] = await view("jurors", "pendingUnstake", [A[who].address]);
           const now = await stamp();
           await jur("withdrawUnstaked", [], who, (readyAt > now ? readyAt : now) + 1n);
-          await write(who, d.shared.token, erc20Abi, "approve", [d.generation.jurors, STAKE / 2n]);
+          await write(who, collateralOf(d).address, erc20Abi, "approve", [d.generation.jurors, STAKE / 2n]);
           await jur("stake", [STAKE / 2n], who);
         }
         await write("challenger", d.generation.registry, protocolAbi.registry, "addRoleStake", [
@@ -862,7 +855,7 @@ test(
             closeAt: base + 600n,
             proposalDeadline: base + 700n,
             hardDeadline: base + 1200n,
-            // The restaked 1,000 tokens carry 50 pairs, and the creator's limit is 25 open pairs at the minimum stake.
+            // The restaked 900 shares carry 45 pairs, and the creator's limit is 25 open pairs at the minimum stake.
             maxPairs: 10n,
           },
         ]);

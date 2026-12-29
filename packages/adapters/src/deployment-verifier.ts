@@ -227,6 +227,13 @@ const eip712Immutables = (
   };
 };
 
+/**
+ * The manifest of a generation that holds its own platform token and price source: p2-alpha-1, which has the house
+ * contracts and no vault. A manifest with both (a vault over the house contracts) names them only as shared contracts.
+ */
+const pricedOf = (manifest: ProtocolDeployment) =>
+  hasHouseContracts(manifest) && !manifest.collateral ? manifest : undefined;
+
 // The value each constructor writes into each immutable, from the manifest alone. Names follow
 // scripts/check-contracts.mjs ("DeclaringContract.variable").
 export function expectedImmutables(
@@ -237,6 +244,7 @@ export function expectedImmutables(
   const { generation, chainId } = manifest;
   const a = addressWord;
   const house = hasHouseContracts(manifest) ? manifest : undefined;
+  const priced = pricedOf(manifest);
   const required = () => {
     if (!house) throw new Error("NO_HOUSE_CONTRACTS_IN_MANIFEST: " + name);
     return house;
@@ -290,9 +298,9 @@ export function expectedImmutables(
         "BlinkRegistry.jurors": links.jurors,
         "BlinkRegistry.markets": links.markets,
         "BlinkRegistry.resolution": links.resolution,
-        ...(house && {
-          "BlinkRegistry.token": a(house.shared.token),
-          "BlinkRegistry.priceSource": a(house.shared.priceSource),
+        ...(priced && {
+          "BlinkRegistry.token": a(priced.shared.token),
+          "BlinkRegistry.priceSource": a(priced.shared.priceSource),
         }),
         "BlinkRegistry.treasury": a(manifest.treasury),
         "BlinkRegistry.previousRegistry": a(
@@ -304,9 +312,9 @@ export function expectedImmutables(
         "BlinkJurors.registry": links.registry,
         "BlinkJurors.markets": links.markets,
         "BlinkJurors.resolution": links.resolution,
-        ...(house && {
-          "BlinkJurors.token": a(house.shared.token),
-          "BlinkJurors.priceSource": a(house.shared.priceSource),
+        ...(priced && {
+          "BlinkJurors.token": a(priced.shared.token),
+          "BlinkJurors.priceSource": a(priced.shared.priceSource),
         }),
         "BlinkJurors.collateral": links.collateral,
         "BlinkJurors.treasury": a(manifest.treasury),
@@ -505,11 +513,12 @@ export async function verifyProtocolDeployment(
 
   const { shared, generation } = manifest;
   const house = hasHouseContracts(manifest) ? manifest : undefined;
-  // What only a generation with the house contracts is linked to.
-  const houseLinks: [string, string][] = house
+  // What only a generation that counts in bUSD (p2-alpha-1) is linked to: with a vault, jurors stake its shares.
+  const priced = pricedOf(manifest);
+  const houseLinks: [string, string][] = priced
     ? [
-        ["token", house.shared.token],
-        ["priceSource", house.shared.priceSource],
+        ["token", priced.shared.token],
+        ["priceSource", priced.shared.priceSource],
       ]
     : [];
   const collateral = collateralOf(manifest);
@@ -708,8 +717,7 @@ export async function verifyProtocolDeployment(
         )) !== BigInt(house.tokenPriceMicros)
       )
         return "tokenPriceMicros differs from the manifest";
-      // With a vault the price must count one token as one unit of its shares, or the security bound compares
-      // amounts of different scale.
+      // With a vault the manifest records a price of one unit of its shares, though no generation contract reads it.
       if (
         house.collateral &&
         BigInt(house.tokenPriceMicros) !== collateralOf(house).unit

@@ -35,8 +35,8 @@ import { forecaster } from "../../examples/agents/src/roles/forecaster.ts";
 import { maker } from "../../examples/agents/src/roles/maker.ts";
 import { createTrader } from "../../examples/agents/src/roles/trader.ts";
 import { startAlphaPlatform, waitFor, type AlphaPlatform } from "../../scripts/alpha/platform.ts";
-import { claimAsSharesCalls } from "../helpers/shares.ts";
 import { redacted } from "./redact.ts";
+import { claimAsSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
 
 const CREDENTIALS = ["CDP_API_KEY_ID", "CDP_API_KEY_SECRET", "CDP_WALLET_SECRET"] as const;
 const ACCOUNT_NAME = "blink-p3-check";
@@ -107,6 +107,7 @@ async function startAgent(
     heartbeatSeconds: 336 * 3600,
     // One whole unit of the deployment's collateral. The reference agents' default is minRoleStake / 100.
     jurorMinClaim: collateralOf(deployment).unit,
+    jurorStake: 10n * collateralOf(deployment).unit,
     stateDir,
     state: { data, save: () => saveState(stateDir, data) },
     log: createLogger(who.name, [], (line) => lines.push(JSON.parse(line) as Line)),
@@ -139,21 +140,19 @@ async function write(platform: AlphaPlatform, who: LocalAccount, address: string
 }
 
 /**
- * An arbiter and a second juror stake platform tokens: createMarket is bounded by what the jurors have at stake, and the
- * stake that carries a level-0 round costs a tenth of its value, so the market of 100 pairs needs two faucet grants.
+ * Three jurors stake shares: createMarket is bounded by what the jurors have at stake, and the stake that carries a
+ * level-0 round costs a tenth of its value, so the market of 100 pairs needs 2,000 shares, more than two claims buy.
  */
 async function stakeJurors(platform: AlphaPlatform) {
-  const { shared, generation, params } = platform.deployment;
-  for (const juror of [platform.accounts.arbiter, platform.accounts.minter]) {
-    const call = (address: string, abi: unknown, fn: string, args: unknown[] = []) =>
-      write(platform, juror, address, abi as Abi, fn, args);
-    // The registration fee is paid in the deployment's collateral: vault shares where there is a vault.
-    for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, juror.address)) await call(address, abi, fn, [...args]);
-    await call(collateralOf(platform.deployment).address, agentAbi.usd, "approve", [generation.registry, BigInt(params.registrationFee)]);
+  const { deployment } = platform;
+  const { generation, params } = deployment;
+  for (const juror of [platform.accounts.arbiter, platform.accounts.minter, platform.accounts.proposer]) {
+    const call = (address: string, abi: unknown, fn: string, args: readonly unknown[] = []) =>
+      write(platform, juror, address, abi as Abi, fn, [...args]);
+    for (const [address, abi, fn, args] of claimAsSharesCalls(deployment, juror.address)) await call(address, abi, fn, args);
+    await call(collateralOf(deployment).address, agentAbi.usd, "approve", [generation.registry, BigInt(params.registrationFee)]);
     await call(generation.registry, agentAbi.registry, "register");
-    const tokens = 1000n * 10n ** 18n;
-    await call(shared.token, agentAbi.platformToken, "approve", [generation.jurors, tokens]);
-    await call(generation.jurors, agentAbi.jurors, "stake", [tokens]);
+    for (const [address, abi, fn, args] of stakeSharesCalls(deployment)) await call(address, abi, fn, args);
   }
 }
 

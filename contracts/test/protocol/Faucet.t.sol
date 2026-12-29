@@ -22,7 +22,7 @@ contract FaucetTest is ProtocolBase {
     function test_claimOncePerInterval() public {
         address alice = actor("alice");
         uint256 t0 = clock.now_();
-        claimAs(alice);
+        fundPlatformToken(alice);
         eq(faucet.busd().balanceOf(alice), 1_000e6);
         eq(token.balanceOf(alice), 1_000e18);
         eq(faucet.nextClaimAt(alice), t0 + 1 days);
@@ -37,11 +37,11 @@ contract FaucetTest is ProtocolBase {
         faucet.claim();
 
         vm.warp(t0 + 1 days);
-        claimAs(alice);
+        fundPlatformToken(alice);
         eq(faucet.busd().balanceOf(alice), 2_000e6);
         eq(token.balanceOf(alice), 2_000e18);
 
-        claimAs(actor("bob"));
+        fundPlatformToken(actor("bob"));
         eq(faucet.busd().balanceOf(actor("bob")), 1_000e6);
     }
 
