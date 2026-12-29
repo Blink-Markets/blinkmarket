@@ -14,6 +14,7 @@ const rfqInput = (id = randomUUID(), patch: Record<string, unknown> = {}) => ({
   marketId: "1",
   specHash: hash(7),
   side: "YES" as const,
+  action: "OPEN" as const,
   quantity: "10",
   taker,
   createdAt: NOW,

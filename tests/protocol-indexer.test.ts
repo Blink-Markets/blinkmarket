@@ -65,6 +65,54 @@ test("test_reorgRevokesRegistrationEligibility", async () => {
     await t.close();
   }
 });
+test("a reorg across a sale gives the seller its shares and the maker its merged pairs back", async () => {
+  const t = await createTestDatabase();
+  try {
+    await seedProtocolDeployment(t.pool, "d1");
+    const chain = new FakeChain(9n);
+    chain.mine([
+      marketCreated(1),
+      { name: "MarketOpened", args: { marketId: "1", openAt: "1020", closeAt: "5000", proposalDeadline: "6000", hardDeadline: "7000" } },
+      makerDeposited(100000000n),
+    ]);
+    const store = postgresProtocolIndexStore(t.pool);
+    const indexer = createChainIndexer({
+      store,
+      reader: chain.reader(),
+      deploymentId: "d1",
+      marketAddress: MARKET_ADDRESS,
+      deploymentBlock: 10n,
+      workerId: "test",
+    });
+    const state = async () => {
+      const p = await store.loadProjection("d1");
+      return { market: p.markets.get("1"), maker: p.makers.get(MAKER), positions: [...p.positions.values()].sort((a, b) => (a.account < b.account ? -1 : 1)) };
+    };
+    await indexer.syncOnce();
+    chain.mine([quoteFilled(1)]);
+    await indexer.syncOnce();
+    const before = await state();
+    // quoteFilled(1): 10 YES at 0.60. Four go back at 0.30: 1.2 of the 2.4 units they cost move, and the maker merges four pairs.
+    const sale = [
+      { name: "PositionSold", args: { marketId: "1", digest: "0x" + "5".repeat(64), maker: MAKER, seller: TAKER, side: "0", quantity: "4", priceBps: "3000", proceeds: "1200000", costMoved: "1200000", refundOnly: "1200000", fee: "0" } },
+      { name: "PositionMerged", args: { marketId: "1", account: MAKER, pairs: "4", released: "2800000", deferred: "1200000", refundOnly: "0" } },
+    ];
+    const sold = chain.mine(sale);
+    await indexer.syncOnce();
+    const after = await state();
+    const seller = after.positions.find((p) => p.account === TAKER)!;
+    assert.deepEqual([seller.yesShares, seller.costMicros, seller.refundOnlyMicros], ["6", "3600000", "1200000"]);
+    assert.equal(after.maker!.freeMicros, String(BigInt(before.maker!.freeMicros) - 1200000n + 2800000n));
+    assert.equal(after.market!.mintedPairs, "6");
+    chain.rewind(sold.number - 1n);
+    chain.mine();
+    await indexer.syncOnce();
+    await indexer.syncOnce();
+    assert.deepEqual(await state(), before);
+  } finally {
+    await t.close();
+  }
+});
 test("postgresProtocolReader passes the same contract as the fake", async () => {
   const { assertReaderContract, readerContractState, jurorRow } =
     await import("./helpers/protocol-reader-contract.ts");

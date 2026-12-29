@@ -8,19 +8,21 @@ type RfqRow = {
   market_id: string;
   spec_hash: string;
   side: "YES" | "NO";
+  action: "OPEN" | "SELL";
   quantity: string;
   taker: string;
   created_at: string;
   expires_at: string;
 };
 const columns = `id,seq::text AS seq,market_id::text AS market_id,'0x'||encode(spec_hash,'hex') AS spec_hash,
-  side,quantity::text AS quantity,'0x'||encode(taker,'hex') AS taker,created_at::text AS created_at,expires_at::text AS expires_at`;
+  side,action,quantity::text AS quantity,'0x'||encode(taker,'hex') AS taker,created_at::text AS created_at,expires_at::text AS expires_at`;
 const record = (r: RfqRow): RfqRecord => ({
   id: r.id,
   seq: r.seq,
   marketId: r.market_id,
   specHash: r.spec_hash,
   side: r.side,
+  action: r.action,
   quantity: r.quantity,
   taker: r.taker,
   createdAt: Number(r.created_at),
@@ -51,8 +53,8 @@ export function postgresRfqStore(
         );
         if (Number(open.rows[0]!.n) >= maxOpen) return false;
         await db.query(
-          `INSERT INTO rfq.requests(id,deployment_id,taker,market_id,spec_hash,side,quantity,created_at,expires_at)
-           VALUES ($1,$2,decode($3,'hex'),$4,decode($5,'hex'),$6,$7,$8,$9)`,
+          `INSERT INTO rfq.requests(id,deployment_id,taker,market_id,spec_hash,side,quantity,created_at,expires_at,action)
+           VALUES ($1,$2,decode($3,'hex'),$4,decode($5,'hex'),$6,$7,$8,$9,$10)`,
           [
             input.id,
             deploymentId,
@@ -63,6 +65,7 @@ export function postgresRfqStore(
             input.quantity,
             input.createdAt,
             input.expiresAt,
+            input.action,
           ],
         );
         return true;
@@ -128,7 +131,9 @@ export function postgresRfqStore(
     },
     async quotes(rfqId) {
       const { rows } = await pool.query<{ quote: string; signature: string }>(
-        "SELECT quote,signature FROM rfq.quotes WHERE rfq_id=$1 AND deployment_id=$2 ORDER BY price_bps,seq",
+        `SELECT q.quote,q.signature FROM rfq.quotes q JOIN rfq.requests r ON r.id=q.rfq_id
+         WHERE q.rfq_id=$1 AND q.deployment_id=$2
+         ORDER BY CASE WHEN r.action='SELL' THEN -q.price_bps ELSE q.price_bps END,q.seq`,
         [rfqId, deploymentId],
       );
       return rows;
@@ -147,7 +152,7 @@ export function postgresRfqStore(
          SELECT (SELECT count(*) FROM mine)::text AS relayed,
            (SELECT count(*) FROM distinct_quotes q WHERE EXISTS (
               SELECT 1 FROM protocol.events e
-              WHERE e.deployment_id=$1 AND e.canonical AND e.name='QuoteFilled'
+              WHERE e.deployment_id=$1 AND e.canonical AND e.name IN ('QuoteFilled','PositionSold')
                 AND lower(e.args->>'digest')='0x'||encode(q.digest,'hex')))::text AS filled,
            (SELECT count(*) FROM distinct_quotes q WHERE EXISTS (
               SELECT 1 FROM protocol.events e

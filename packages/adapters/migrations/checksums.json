@@ -35,5 +35,6 @@
   "0035_production_clock.sql": "4944cbddbb19fbfdc921d0d5e8278292d40d90ceffa8a4caf537a1480c66363b",
   "0036_canonical_score_outcomes.sql": "27876b4cf2b68934c79ad0283dd1f66dfd2e8505357a74e4197715eca7b05e30",
   "0037_deadline_alert_families.sql": "10de14ecb2f7b9c29b793287e940dd33b0c680a6424ab1020130a7e2b77d4bb5",
-  "0038_trader_role.sql": "305cc17a049e042349cdf38d160c34bfbeb6ad33b0228541ba021ecafa2ad03b"
+  "0038_trader_role.sql": "305cc17a049e042349cdf38d160c34bfbeb6ad33b0228541ba021ecafa2ad03b",
+  "0039_rfq_sales.sql": "0cf1715177cc0337590c89cc7cb0d289f7e93328f9ec357cea484c560f14df8e"
 }

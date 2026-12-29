@@ -5,6 +5,8 @@ export interface RfqRecord {
   marketId: string;
   specHash: string;
   side: "YES" | "NO";
+  /** OPEN buys shares from a maker; SELL sells shares the taker holds to one. */
+  action: "OPEN" | "SELL";
   quantity: string;
   /** Lowercase address. */
   taker: string;
@@ -44,7 +46,7 @@ export interface RfqStore {
     },
     maxPerRfq: number,
   ): Promise<"OK" | "DUPLICATE" | "FULL" | "CLOSED">;
-  /** priceBps ascending, then arrival. */
+  /** Best for the taker first, then arrival: priceBps ascending, and descending when the request sells. */
   quotes(rfqId: string): Promise<StoredQuote[]>;
   stats(maker: string): Promise<MakerStatsRecord>;
 }
