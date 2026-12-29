@@ -127,6 +127,51 @@ test("Refresh reads again and keeps the page meanwhile", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
 });
 
+const OTHER = `0x${"ef".repeat(20)}`;
+/** A second agent, registered and with nothing yet. */
+const otherRoutes: Record<string, StubResponse> = {
+  [`/v1/accounts/${OTHER}`]: { body: { ...accountBody(), address: OTHER } },
+  [`/v1/accounts/${OTHER}/positions`]: { body: positionsBody([]) },
+  [`/v1/accounts/${OTHER}/fills`]: { body: fillsBody([]) },
+  [`/v1/forecasters/${OTHER}`]: { status: 404, body: {} },
+};
+
+for (const [button, shown, positions] of [
+  ["Refresh", "agent-facts", undefined],
+  ["Try again", "agent-error", { status: 503, body: {} }],
+] as const) {
+  test(`${button} with another address in the field opens that one`, async ({ page }) => {
+    const { requests, unexpected } = await stubApi(page, { ...agentRoutes(positions && { [`${account}/positions`]: positions }), ...otherRoutes });
+    await page.goto(open(AGENT));
+    await expect(page.getByTestId(shown)).toBeVisible();
+    await page.getByLabel("Agent's wallet address").fill(OTHER);
+    await page.getByRole("button", { name: button }).click();
+    await expect(page).toHaveURL(new RegExp(`\\?address=${OTHER}$`));
+    await expect(page.getByTestId("agent-fact-claimable")).toContainText("0 bUSD");
+    await expect(page.getByTestId("agent-positions")).toContainText("No open position.");
+    expect(requests.filter((r) => r.path === account)).toHaveLength(1);
+    expect(unexpected).toEqual([]);
+  });
+}
+
+test("Refresh leaves a text that is no address to the browser's check, and reads the shown address in place however it is written", async ({ page }) => {
+  const { requests } = await stubApi(page, agentRoutes());
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  const field = page.getByLabel("Agent's wallet address");
+  const refresh = page.getByRole("button", { name: "Refresh" });
+  await field.fill("0x12");
+  await refresh.click();
+  // The browser points at the field it refused.
+  await expect(field).toBeFocused();
+  await field.fill(` 0x${AGENT.slice(2).toUpperCase()} `);
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  // One read opened the page and one is the second click's: the text that is no address started none.
+  expect(requests.filter((r) => r.path === account)).toHaveLength(2);
+  await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}$`));
+});
+
 test("a text that is no address is refused without a request, and an address nobody registered is said", async ({ page }) => {
   const missing = { status: 404, body: {} };
   const { requests } = await stubApi(page, agentRoutes({ [account]: missing, [`/v1/forecasters/${AGENT}`]: missing, [`${account}/positions`]: { body: positionsBody([]) } }));
