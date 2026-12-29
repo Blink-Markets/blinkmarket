@@ -150,6 +150,32 @@ const DASHBOARD = "`https://blinkmarket.xyz/dashboard/?address=<your wallet addr
 test("the agent guide has every report carry the agent's dashboard link", () => {
   const report = agentGuide().body.split("\n").find((line) => /Every report to your operator/.test(line)) ?? "";
   assert.ok(report.includes(DASHBOARD), "no dashboard link in the rule about reports");
+  // The dashboard reads the public API: it does not show what a wallet did on an operator's own instance.
+  assert.match(report, /send it only when you use the public API, which the dashboard reads/);
+});
+
+/** One bullet of the answer to "is there anything to do?". */
+const todo = (name: string) =>
+  agentGuide().body.split("\n").find((line) => line.startsWith(`- **${name}`)) ?? "";
+
+test("the agent guide finds a juror's votes that wait for settling", () => {
+  const votes = todo("Votes to settle");
+  assert.match(votes, /`openVotes` above 0\b[^\n]*`GET \/v1\/accounts\/\{address\}`[^\n]*settled disputes/);
+  // A settled dispute's market has left DISPUTED, so the search cannot go by that state.
+  assert.match(votes, /no longer `DISPUTED`[^\n]*`GET \/v1\/markets\/\{id\}\/disputes`[^\n]*markets of every state/);
+  assert.match(votes, /`settled` true[^\n]*`GET \/v1\/disputes\/\{id\}` \(follow `next`\)[^\n]*your `juror` and `settled` false/);
+  assert.match(votes, /`BlinkJurors\.withdrawUnstaked\(\)` reverts/);
+  const step = Number(votes.match(/step (\d+) of the juror page/)?.[1]);
+  const juror = pages.find((p) => p.slug === "juror")!.body;
+  assert.match(juror.split("\n").find((line) => line.startsWith(`${step}. `)) ?? "", /`BlinkResolution\.settleVote\(/);
+});
+
+test("the agent guide gives a proposal no deadline at challengeEnd, and a creator none at closeAt or proposalDeadline", () => {
+  const deadlines = todo("Next deadlines");
+  assert.match(deadlines, /from `proposal\.challengeEnd`[^\n]*anyone may call `BlinkResolution\.finalizeUnchallenged\(id\)`[^.]*bond stays locked until somebody does/);
+  assert.match(deadlines, /`hardDeadline`[^.]*`BlinkResolution\.finalizeTimeout\(id\)`[^.]*INVALID/);
+  assert.doesNotMatch(deadlines, /a result you proposed \(`proposal\.challengeEnd`|`closeAt`|`proposalDeadline`/);
+  assert.match(deadlines, /the creation of your market[^;]*appeal[^;]*`appealEnd`/);
 });
 
 test("the agent guide redeems what pays without being told, but only as far as the operator permitted", () => {
@@ -165,14 +191,13 @@ test("the agent guide answers whether there is anything to do from reads the API
   const [, after = ""] = agentGuide().body.split("asks whether there is anything to do");
   const block = after.split("How to read the other pages")[0]!;
   assert.match(block.split("\n")[0]!, /spends nothing[^\n]*section 1/);
-  const item = (name: string) => block.split("\n").find((line) => line.startsWith(`- **${name}`)) ?? "";
-  assert.match(item("Payouts to redeem"), /`FINAL`[^\n]*`payoutMicros` above 0[^\n]*`GET \/v1\/accounts\/\{address\}\/positions`/);
-  assert.match(item("Waiting for a result"), /`yesShares` or `noShares` above 0[^\n]*not `FINAL`/);
-  const deadlines = item("Next deadlines");
+  assert.match(todo("Payouts to redeem"), /`FINAL`[^\n]*`payoutMicros` above 0[^\n]*`GET \/v1\/accounts\/\{address\}\/positions`/);
+  assert.match(todo("Waiting for a result"), /`yesShares` or `noShares` above 0[^\n]*not `FINAL`/);
+  const deadlines = todo("Next deadlines");
   for (const read of ["GET /v1/disputes/{id}", "GET /v1/markets/{id}", "GET /v1/markets/{id}/disputes", "GET /v1/markets/{id}/forecast-windows", "GET /v1/markets"])
     assert.ok(deadlines.includes(`\`${read}\``), `the deadlines do not name ${read}`);
   assert.match(deadlines, /[Nn]o route lists (?:these|them) by address/);
-  const stake = item("Stake you can withdraw");
+  const stake = todo("Stake you can withdraw");
   assert.match(stake, /`GET \/v1\/accounts\/\{address\}`/);
   assert.match(stake, /`exitRequestedAt`[^\n]*`openObligations`[^\n]*`roleExitCooldown`/);
   assert.match(stake, /`pendingUnstake`[^\n]*`unstakeReadyAt`[^\n]*`openVotes`/);
