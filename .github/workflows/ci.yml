@@ -159,6 +159,9 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       - run: pnpm build
         if: needs.changes.outputs.web != 'false'
+      - name: GitHub Pages export builds and links resolve
+        if: needs.changes.outputs.web != 'false'
+        run: pnpm build:pages && node scripts/check-pages-export.mjs
       - run: pnpm build:services
         if: needs.changes.outputs.services != 'false'
       - run: pnpm test:service-build
@@ -301,19 +304,29 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-noble
       options: --user 1001 --ipc=host
-    # One hung run took 51 minutes on GitHub's 6-hour default.
+    # One hung run took 51 minutes on GitHub's 6-hour default. In one piece the suite took 12 to 19
+    # minutes, so runs were cancelled here with every test passed. The parts are Playwright's own
+    # --shard, which splits the list of tests evenly, so a new test or project is in one part
+    # without an edit here. tests/ci-workflow.test.ts holds the parts to the whole suite.
     timeout-minutes: 20
+    strategy:
+      # A failed part does not cancel the other, so one run shows every failure.
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      - run: pnpm test:browsers
-      - name: GitHub Pages export builds and links resolve
-        run: pnpm build:pages && node scripts/check-pages-export.mjs
+      - run: pnpm test:browsers --shard="$PART/$PARTS"
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          # An artifact name can be used once in a run.
+          name: playwright-report-${{ matrix.part }}
           path: |
             tests/browser/playwright-report
             tests/browser/test-results
