@@ -71,7 +71,7 @@ test("Claude has only the tools that read, a spending limit, and an action pinne
   // The whole list, since the last of two equal flags wins. No allow rule: it would open files outside the checkout,
   // such as the process's own environment. No project settings: they are the pull request's.
   assert.deepEqual(claude.with!.claude_args!.trim().split("\n").filter((line) => !line.startsWith("--json-schema ")), [
-    "--model opus",
+    "--model sonnet",
     "--max-turns 100",
     "--max-budget-usd 5",
     "--permission-mode dontAsk",
