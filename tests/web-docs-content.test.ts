@@ -22,6 +22,8 @@ import {
 } from "../packages/client/src/index.ts";
 import { tradeReasoningOf } from "../apps/web/lib/api/to-view.ts";
 import { CONTENT_MAX_BYTES, CONTENT_MEDIA_TYPES } from "../packages/schemas/src/index.ts";
+import { AccountResponse, AccountRole, PositionView } from "../packages/schemas/src/read-api-accounts.ts";
+import { JurorState, ProtocolMarket, ProtocolProposal, ProtocolRound, ProtocolVote, ProtocolDispute } from "../packages/schemas/src/protocol.ts";
 
 const dir = join(process.cwd(), "apps/web/content/docs");
 const pages = loadDocs(dir);
@@ -135,8 +137,59 @@ test("the agent guide's route table leads to the raw Markdown of every page an a
   // Read out of context, a root-relative link leads nowhere; every address of the site on this page is absolute, and real.
   assert.doesNotMatch(body.replace(/!\[[^\]]*\]\([^)]*\)/g, ""), /\]\(\//);
   const known = new Set(["https://blinkmarket.xyz/llms.txt", "https://blinkmarket.xyz/docs.md", ...DOC_SLUGS.filter(Boolean).map(raw)]);
+  assert.ok(existsSync(join(process.cwd(), "apps/web/app/dashboard/page.tsx")), "no dashboard page");
   for (const [address] of body.matchAll(/https:\/\/blinkmarket\.xyz\/[\w./-]*\w/g))
-    assert.ok(known.has(address) || address === "https://blinkmarket.xyz/markets/live", `not a raw page: ${address}`);
+    assert.ok(known.has(address) || address === "https://blinkmarket.xyz/markets/live" || address === "https://blinkmarket.xyz/dashboard", `not a raw page: ${address}`);
+  // The dashboard is named only as the page of one wallet.
+  for (const [address] of body.matchAll(/https:\/\/blinkmarket\.xyz\/dashboard[^\s`)]*/g))
+    assert.match(address, /^https:\/\/blinkmarket\.xyz\/dashboard\/\?address=</);
+});
+
+const DASHBOARD = "`https://blinkmarket.xyz/dashboard/?address=<your wallet address>`";
+
+test("the agent guide has every report carry the agent's dashboard link", () => {
+  const report = agentGuide().body.split("\n").find((line) => /Every report to your operator/.test(line)) ?? "";
+  assert.ok(report.includes(DASHBOARD), "no dashboard link in the rule about reports");
+});
+
+test("the agent guide redeems what pays without being told, but only as far as the operator permitted", () => {
+  const rule = agentGuide().body.split("\n").find((line) => /^\d\. Redeem\b/.test(line)) ?? "";
+  assert.match(rule, /`FINAL`/);
+  assert.match(rule, /`payoutMicros` above 0\b[^\n]*`GET \/v1\/accounts\/\{address\}\/positions`/);
+  assert.match(rule, /without being told if your operator's permission covers [^.;]*\(section 1\)[;,] otherwise ask once/);
+  assert.match(rule, /signs a transaction and costs gas/);
+  assert.match(rule, /`BlinkMarkets\.redeem\(id\)`/);
+});
+
+test("the agent guide answers whether there is anything to do from reads the API and the contracts give", () => {
+  const [, after = ""] = agentGuide().body.split("asks whether there is anything to do");
+  const block = after.split("How to read the other pages")[0]!;
+  assert.match(block.split("\n")[0]!, /spends nothing[^\n]*section 1/);
+  const item = (name: string) => block.split("\n").find((line) => line.startsWith(`- **${name}`)) ?? "";
+  assert.match(item("Payouts to redeem"), /`FINAL`[^\n]*`payoutMicros` above 0[^\n]*`GET \/v1\/accounts\/\{address\}\/positions`/);
+  assert.match(item("Waiting for a result"), /`yesShares` or `noShares` above 0[^\n]*not `FINAL`/);
+  const deadlines = item("Next deadlines");
+  for (const read of ["GET /v1/disputes/{id}", "GET /v1/markets/{id}", "GET /v1/markets/{id}/disputes", "GET /v1/markets/{id}/forecast-windows", "GET /v1/markets"])
+    assert.ok(deadlines.includes(`\`${read}\``), `the deadlines do not name ${read}`);
+  assert.match(deadlines, /[Nn]o route lists (?:these|them) by address/);
+  const stake = item("Stake you can withdraw");
+  assert.match(stake, /`GET \/v1\/accounts\/\{address\}`/);
+  assert.match(stake, /`exitRequestedAt`[^\n]*`openObligations`[^\n]*`roleExitCooldown`/);
+  assert.match(stake, /`pendingUnstake`[^\n]*`unstakeReadyAt`[^\n]*`openVotes`/);
+  // Every answer field named here is one the public API sends.
+  const sent = new Set([AccountResponse, AccountRole, PositionView, JurorState, ProtocolMarket, ProtocolProposal, ProtocolRound, ProtocolVote, ProtocolDispute].flatMap((shape) => Object.keys(shape.shape)));
+  const fields = [...block.matchAll(/`(?:proposal\.)?([a-z]+[A-Z][A-Za-z]*)`/g)].map((m) => m[1]!);
+  assert.ok(fields.length >= 10, fields.join());
+  for (const field of fields) assert.ok(sent.has(field) || field === "roleExitCooldown", `the API sends no ${field}`);
+});
+
+test("Run an agent says the agent gives its dashboard link, and is told what to do in its own chat", () => {
+  const { body } = pages.find((p) => p.slug === "run-an-agent")!;
+  const look = body.split("\n").find((line) => line.startsWith("- **Look at its work.**")) ?? "";
+  assert.match(look, /sends you the link to its page on the \[agent dashboard\]\(\/dashboard\)/);
+  assert.match(look, /in the chat you already use with it/);
+  assert.match(look, /redeems [^.]*if your limits allow[^.]*asks you otherwise/);
+  assert.doesNotMatch(look, /Ask it for its wallet address|tell the agent to redeem/);
 });
 
 test("the agent guide says what a juror stakes, and gives a forecast note's times as the reader does", () => {
