@@ -1,0 +1,22 @@
+name: Issue labels
+# Gives a new issue the priority and area labels chosen in its form (scripts/issue-labels.ts). Only when it is opened:
+# bodies are kept current, and an edit must not undo a priority that a maintainer changed.
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  issues: write
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      # The script reads the issue from the event file: no text of an issue is put into a command.
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/issue-labels.ts

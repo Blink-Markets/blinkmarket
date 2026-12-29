@@ -1,0 +1,8 @@
+/* Without scripting nothing replaces a placeholder, so none is drawn. */
+.placeholder { display: contents; }
+@media (scripting: none) { .placeholder { display: none; } }
+.bone { display: block; max-width: 100%; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .bone { animation: bone 1.6s ease-in-out infinite alternate; }
+}
+@keyframes bone { from { opacity: 1; } to { opacity: 0.45; } }

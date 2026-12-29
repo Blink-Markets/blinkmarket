@@ -1,16 +1,20 @@
 import {
   hashTypedData,
+  isAddress,
   isErc6492Signature,
+  isErc8010Signature,
   isHex,
   size,
   slice,
   hexToBigInt,
+  zeroAddress,
   type Hex,
   type PublicClient,
 } from "viem";
 import {
   CHAIN_ID,
   quoteTypes,
+  walletTakes,
   type ProtocolDeployment,
   type ProtocolMarket,
   type QuoteFields,
@@ -26,6 +30,7 @@ export type QuoteVerificationCode =
   | "NOT_YET_VALID"
   | "EXPIRED"
   | "AFTER_CLOSE"
+  | "INVALID_ADDRESS"
   | "SIGNATURE_INVALID";
 
 export class QuoteVerificationError extends Error {
@@ -50,8 +55,11 @@ const HALF_CURVE_ORDER =
 const lower = (value: string) => value.toLowerCase();
 
 export type QuoteVerificationContext = {
-  /** The node the taker trusts (chain 84532). Reads the maker's code and checks the signature. */
-  publicClient: Pick<PublicClient, "getCode" | "verifyTypedData">;
+  /**
+   * The node the taker trusts (chain 84532). `getCode` reads the maker's code; the signature of a
+   * maker without code is checked with `verifyTypedData`, that of a maker with code with `call`.
+   */
+  publicClient: Pick<PublicClient, "getCode" | "verifyTypedData" | "call">;
   /** The generation the taker trusts: from `getDeployment()`, never from the quote itself. */
   deployment: Pick<ProtocolDeployment, "chainId" | "generation">;
   /**
@@ -89,6 +97,14 @@ export type VerifiedQuote = {
   fee: bigint;
   /** takerCost + fee: what the taker's allowance must cover. */
   maxCost: bigint;
+  /** quantity x unit: what the shares pay if the taker's side wins, and the most they can ever pay. */
+  maxPayout: bigint;
+  /**
+   * True when `maxCost` is at or above `maxPayout`, so that no outcome returns more than the fill costs (at a 1%
+   * fee: any price above 9900 bps). The quote is genuine and the contract takes it, so it is not refused here;
+   * a trader should not fill it.
+   */
+  cannotProfit: boolean;
 };
 
 /**
@@ -171,9 +187,10 @@ export function quoteTypedData(
 /**
  * Throws `QuoteVerificationError` with the first failed check, else returns the digest and what
  * the taker will pay. The domain and types come from this code and the trusted deployment, never
- * from the relay, and the signature is checked against chain state with viem `verifyTypedData`, so a
- * contract-wallet maker (ERC-1271) verifies like an EOA. It is async: a caller that forgets to
- * await gets a promise, not a quote it may use.
+ * from the relay, and the signature is checked against chain state: of a maker without code by
+ * recovery, of a maker with code (ERC-1271, EIP-7702) by asking that code alone, as fillQuote does.
+ * A node or transport failure propagates as it is. It is async: a caller that forgets to await gets
+ * a promise, not a quote it may use.
  */
 export async function verifySignedQuote(
   quote: QuoteFields,
@@ -211,29 +228,52 @@ export async function verifySignedQuote(
   const left = expiresAt - ctx.now;
   if (left <= 0n || left < (ctx.minValiditySeconds ?? DEFAULT_MIN_VALIDITY_SECONDS))
     return fail("EXPIRED");
+  // The typed data cannot be hashed with an address in upper case or with a wrong EIP-55 checksum,
+  // and the comparisons above ignore case. The quote is refused, never rewritten.
+  if (!isAddress(quote.maker) || !isAddress(quote.taker))
+    return fail("INVALID_ADDRESS");
 
   const typed = quoteTypedData(quote, deployment);
-  // BlinkMarkets takes ECDSA (no code) or ERC-1271 (code), never an ERC-6492 wrapper; viem's
-  // validator would accept one, so the same rule is applied here, not a looser one.
-  if (isErc6492Signature(signature)) return fail("SIGNATURE_INVALID");
+  // BlinkMarkets takes ECDSA (no code) or ERC-1271 (code) over the signature bytes as they are.
+  // A wrapper is meant to be unwrapped before the wallet is asked, which fillQuote does not do, so
+  // neither is taken, also from a wallet that would take the raw bytes.
+  if (isErc6492Signature(signature) || isErc8010Signature(signature))
+    return fail("SIGNATURE_INVALID");
   const code = await ctx.publicClient.getCode({
     address: quote.maker as Hex,
   });
-  if ((!code || code === "0x") && !isCanonicalEcdsa(signature))
-    return fail("SIGNATURE_INVALID");
-  const valid = await ctx.publicClient.verifyTypedData({
-    address: quote.maker as Hex,
-    ...typed,
-    signature,
-  });
+  let valid: boolean;
+  if (!code || code === "0x") {
+    // ecrecover answers zero for what it cannot recover, which viem's validator would take as a
+    // signature by the zero address.
+    if (quote.maker === zeroAddress || !isCanonicalEcdsa(signature))
+      return fail("SIGNATURE_INVALID");
+    valid = await ctx.publicClient.verifyTypedData({
+      address: quote.maker as Hex,
+      ...typed,
+      signature,
+    });
+  } else
+    // Not `verifyTypedData`: it recovers the maker's key when the wallet refuses, and reads only the
+    // first four bytes of the answer.
+    valid = await walletTakes(
+      (request) => ctx.publicClient.call(request),
+      quote.maker as Hex,
+      hashTypedData(typed),
+      signature,
+    );
   if (!valid) return fail("SIGNATURE_INVALID");
 
   const takerCost = takerCostOf(quote, ctx.unit);
   const fee = feeOf(takerCost, ctx.feeBps, ctx.minTakerFee);
+  const maxCost = takerCost + fee;
+  const maxPayout = BigInt(quote.quantity) * ctx.unit;
   return {
     digest: hashTypedData(typed),
     takerCost,
     fee,
-    maxCost: takerCost + fee,
+    maxCost,
+    maxPayout,
+    cannotProfit: maxCost >= maxPayout,
   };
 }

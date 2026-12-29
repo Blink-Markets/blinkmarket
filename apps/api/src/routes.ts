@@ -258,6 +258,13 @@ export const routes = [
   },
   {
     "method": "GET",
+    "path": "/v1/accounts/:address/fills",
+    "module": "chain",
+    "access": "public",
+    "summary": "An account's fills, as taker or maker"
+  },
+  {
+    "method": "GET",
     "path": "/v1/metrics",
     "module": "analytics",
     "access": "public",

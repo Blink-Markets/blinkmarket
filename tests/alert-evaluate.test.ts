@@ -797,6 +797,28 @@ test("old inactive episodes are pruned in the evaluation tick, recent ones are k
   }
 });
 
+test("jobs_dead reports a given-up alert, but never a given-up jobs_dead alert, so an outage does not feed itself", async () => {
+  const w = await world();
+  try {
+    const givenUp = (type: string) =>
+      w.sql(
+        "INSERT INTO operations.jobs(id,type,dedupe_key,payload,state,finished_at) VALUES($1,'alert.deliver',$2,$3,'DEAD',blink.now())",
+        [randomUUID(), randomUUID(), { type }],
+      );
+    await givenUp("alert.jobs_dead");
+    await w.run();
+    assert.deepEqual(await w.alerts("jobs_dead"), []);
+    await givenUp("alert.pause");
+    await w.run();
+    const dead = await w.alerts("jobs_dead");
+    assert.deepEqual(states(dead), ["OPEN"]);
+    assert.equal(dead[0].count, "1");
+    assert.deepEqual(dead[0].jobTypes, ["alert.deliver"]);
+  } finally {
+    await w.close();
+  }
+});
+
 test("jobs_dead is active for DEAD jobs of the last 24 hours, re-alerts on growth, has no heartbeat, and clears when the window empties", async () => {
   const w = await world();
   try {

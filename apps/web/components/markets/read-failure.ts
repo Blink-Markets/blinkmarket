@@ -1,10 +1,18 @@
-import type { ReaderErrorKind } from "../../lib/api/reader.ts";
+import type { ReaderError, ReaderErrorKind } from "../../lib/api/reader.ts";
 
 // The words for a failed read of the public API, shared by the live market page and the testnet
 // markets list. It imports the reader's types only: the reader itself (and zod with it) is never loaded
 // by importing this file.
 
 export type Failure = { kind: ReaderErrorKind; retryAfterSeconds?: number | undefined };
+
+/** What a rejected read says: the reader's error, or, for anything else, an API that cannot be reached. */
+export function failureOf(reason: unknown): Failure {
+  // By name, because the class itself comes with the reader.
+  if (!(reason instanceof Error) || reason.name !== "ReaderError") return { kind: "UNREACHABLE" };
+  const { kind, retryAfterSeconds } = reason as ReaderError;
+  return { kind, retryAfterSeconds };
+}
 
 export function failureMessage({ kind, retryAfterSeconds }: Failure): string {
   switch (kind) {
