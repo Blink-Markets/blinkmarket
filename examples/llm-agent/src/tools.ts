@@ -1,7 +1,7 @@
-import { createPublicClient, createWalletClient, http, parseAbiItem, type Address, type Hex, type TypedData } from 'viem';
+import { BaseError, ContractFunctionRevertedError, createPublicClient, createWalletClient, http, parseAbiItem, type Abi, type AbiParameter, type Address, type Hex, type TypedData } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { baseSepolia } from 'viem/chains';
-import { checkWalletChallenge } from '@blink/client';
+import { agentAbi, checkWalletChallenge } from '@blink/client';
 
 const CHAIN = 84532;
 const MAX_DOC = 200_000;
@@ -12,6 +12,29 @@ type ChainInput = { address: string; signature: string; args: unknown[] };
 type TypedInput = { domain: Record<string, unknown>; types: Record<string, { name: string; type: string }[]>; primaryType: string; message: Record<string, unknown> };
 type WaitInput = { seconds?: number | undefined; until?: number | undefined };
 type Options = { webUrl: string; apiUrl: string; rpcUrl: string; privateKey: Hex; maxTxs: number; maxWaitSeconds?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; fetch?: typeof fetch; chainId?: () => Promise<number>; write?: () => Promise<string>; receipt?: (hash: Hex) => Promise<{ status: string; transactionHash?: Hex }> };
+const ERRORS = [...new Map(Object.values(agentAbi).flatMap((items) => (items as Abi).filter((item) => item.type === 'error')).map((item) => [JSON.stringify(item), item])).values()];
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+// viem reads a struct argument given as an object by the names of its fields; with no names it fails inside the encoder (`reading 'length'`).
+function checkStruct(parameter: AbiParameter, value: unknown, position: number): void {
+  if (!parameter.type.startsWith('tuple') || !('components' in parameter) || !parameter.components) return;
+  const parts = parameter.type.endsWith(']') ? (Array.isArray(value) ? value : []) : [value];
+  const components = parameter.components;
+  for (const part of parts) {
+    if (isPlainObject(part) && components.some((component) => !component.name)) throw new Error(`STRUCT_ARG: argument ${position} is a struct whose fields have no names in the signature. Pass it as an array of its fields in order, or name the fields in the signature to pass an object`);
+    components.forEach((component, index) => checkStruct(component, Array.isArray(part) ? part[index] : isPlainObject(part) && component.name ? part[component.name] : undefined, position));
+  }
+}
+const shown = (value: unknown): string => typeof value === 'bigint' ? value.toString() : typeof value === 'string' || typeof value === 'object' ? JSON.stringify(value, (_, inner: unknown) => typeof inner === 'bigint' ? inner.toString() : inner) : String(value);
+// A reverted call becomes one short line: the error and its arguments, or the selector of an error that the ABI does not know. Any other error keeps its message.
+function explain(error: unknown): never {
+  const reverted = error instanceof BaseError ? error.walk((cause) => cause instanceof ContractFunctionRevertedError) : undefined;
+  if (reverted instanceof ContractFunctionRevertedError) {
+    if (reverted.data) return fail(`REVERTED: ${reverted.data.errorName}(${(reverted.data.args ?? []).map(shown).join(', ')})`);
+    if (reverted.signature) return fail(`REVERTED: ${reverted.signature} (an error that is not in the agent ABI)`);
+  }
+  throw error;
+}
+const fail = (message: string): never => { throw new Error(message); };
 export function redact(text: string, secrets: readonly string[]): string {
   return secrets.filter(Boolean).reduce((s, secret) => s.replaceAll(secret, '[REDACTED]'), text);
 }
@@ -101,15 +124,17 @@ export function createTools(options: Options) {
     const addresses = sections.flatMap((section) => section in record && typeof record[section] === 'object' && record[section] !== null ? Object.values(record[section]) : []);
     if (!addresses.some((a) => typeof a === 'string' && a.toLowerCase() === address.toLowerCase())) throw new Error('ADDRESS');
   }
+  // The call's own function, plus the custom errors of the agent ABI, so that a revert shows its name and not only its selector.
   function abi(input: ChainInput) {
     const item = parseAbiItem(input.signature);
     if (item.type !== 'function') throw new Error('ABI');
-    return item;
+    item.inputs.forEach((parameter, index) => checkStruct(parameter, input.args[index], index + 1));
+    return { item, abi: [item, ...ERRORS] as Abi };
   }
   async function chainRead(input: ChainInput) {
     await guard(input.address);
-    const item = abi(input);
-    return publicClient.readContract({ address: input.address as Address, abi: [item], functionName: item.name, args: input.args });
+    const { item, abi: callAbi } = abi(input);
+    return publicClient.readContract({ address: input.address as Address, abi: callAbi, functionName: item.name, args: input.args }).catch(explain);
   }
   // One at a time, each after the last receipt: a model calls tools in parallel, and two sends would take the same nonce.
   function chainWrite(input: ChainInput) {
@@ -119,10 +144,10 @@ export function createTools(options: Options) {
   }
   async function writeOnce(input: ChainInput) {
     await guard(input.address);
-    const item = abi(input);
+    const { item, abi: callAbi } = abi(input);
     if (txs >= options.maxTxs) throw new Error('TX_LIMIT');
     txs++;
-    const hash = (options.write ? await options.write() : await wallet.writeContract({ address: input.address as Address, abi: [item], functionName: item.name, args: input.args })) as Hex;
+    const hash = (options.write ? await options.write() : await wallet.writeContract({ address: input.address as Address, abi: callAbi, functionName: item.name, args: input.args }).catch(explain)) as Hex;
     // After the send, a failed wait is not a failed transaction: report `unknown` so the model looks the hash up and does not send again.
     const receipt = await (options.receipt ?? ((sent: Hex) => publicClient.waitForTransactionReceipt({ hash: sent })))(hash).catch(() => undefined);
     if (!receipt) return { hash, status: 'unknown' };

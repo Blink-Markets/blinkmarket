@@ -33,6 +33,7 @@ import type {
   IndexCursor,
   ProjectionChanges,
   ProtocolReader,
+  ProtocolFill,
   ProtocolPosition,
   ProtocolTemplate,
   JurorLedger,
@@ -764,6 +765,29 @@ export function postgresProtocolReader(
         ),
         limit,
         (p) => p.marketId,
+      );
+    },
+    async fills(address, { after, limit }) {
+      checkPage(limit, after, /^\d+:0x[0-9a-f]{64}$/);
+      const [afterBlock, afterDigest] = after?.split(":") ?? [null, null];
+      const { rows } = await db.query<{ data: ProtocolFill; at: string | null }>(
+        `SELECT f.data,b.timestamp::text AS at FROM protocol.fills f
+         LEFT JOIN chain.blocks b ON b.deployment_id=f.deployment_id AND b.number=(f.data->>'blockNumber')::numeric AND b.canonical
+         WHERE f.deployment_id=$1 AND (f.data->>'taker'=$2 OR f.data->>'maker'=$2)
+         AND ($3::numeric IS NULL OR ((f.data->>'blockNumber')::numeric,f.key COLLATE "C")<($3::numeric,$4::text COLLATE "C"))
+         ORDER BY (f.data->>'blockNumber')::numeric DESC,f.key COLLATE "C" DESC LIMIT $5`,
+        [deploymentId, address.toLowerCase(), afterBlock, afterDigest, limit + 1],
+      );
+      return pageOf(
+        {
+          rows: rows.map(({ data, at }) => {
+            // The indexer stores the header of every block with an event: without it the index is damaged.
+            if (at === null) throw new Error("FILL_BLOCK_MISSING");
+            return { data: { ...data, filledAt: Number(at) } };
+          }),
+        },
+        limit,
+        (f) => `${f.blockNumber}:${f.digest}`,
       );
     },
   };

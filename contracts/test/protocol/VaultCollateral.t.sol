@@ -2,6 +2,7 @@
 pragma solidity 0.8.30;
 
 import {UnitHarness} from "./UnitHarness.sol";
+import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {IBlinkMarkets} from "../../src/protocol/interfaces/IBlinkMarkets.sol";
 import {Outcome, Role} from "../../src/protocol/BlinkTypes.sol";
 
@@ -273,5 +274,21 @@ contract VaultCollateralTest is UnitHarness {
             eq(shareAsset.balanceOf(participants[i]), got);
         }
         require(shareAsset.balanceOf(address(shareVault)) >= shareVault.totalAssets() + shareVault.reserve(), "the vault owes more than it holds");
+    }
+
+    // The security bound compares shares with shares: 40,000 staked shares at a 20% quorum cost 4,000 shares to attack,
+    // which at the base multiple of 0.4 covers exactly one market at the configured cap.
+    function test_aMarketAtTheConfiguredCapFitsTheSecurityBoundExactly() public {
+        _give(juror, 36_000e18);
+        vm.prank(juror);
+        jurors.stake(36_000e18);
+        eq(jurors.attackCostMicros(), 4_000e18);
+        uint256 id = _create(creator, p.maxMarketPairs);
+        eq(markets.openPayoutTotal(), 10_000e18);
+        eq(markets.getMarket(id).maxPairs, 10_000);
+        IBlinkMarkets.CreateArgs memory a = _args(1);
+        vm.expectRevert(BlinkMarkets.SecurityBoundExceeded.selector);
+        vm.prank(creator);
+        markets.createMarket(a);
     }
 }

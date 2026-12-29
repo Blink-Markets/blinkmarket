@@ -14,7 +14,7 @@ const address = `0x${"ab".repeat(20)}`;
 const hash = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
 const index = { headBlock: 100, indexedBlock: 100, lagSeconds: 0, stale: false };
 
-export function marketBody(overrides: { spec?: unknown; state?: string; replay?: boolean; id?: string; title?: string; closeAt?: number } = {}) {
+export function marketBody(overrides: { spec?: unknown; state?: string; finalOutcome?: string; replay?: boolean; id?: string; title?: string; closeAt?: number } = {}) {
   return {
     market: {
       marketId: overrides.id ?? MARKET_ID,
@@ -33,7 +33,7 @@ export function marketBody(overrides: { spec?: unknown; state?: string; replay?:
       mintedPairs: "0",
       escrowMicros: "0",
       feePoolMicros: "0",
-      finalOutcome: null,
+      finalOutcome: overrides.finalOutcome ?? null,
       feesDistributed: false,
       creationChallenged: false,
     },
@@ -63,6 +63,8 @@ export type WindowOptions = {
   answers?: number;
   analysed?: number;
   carried?: number;
+  noNote?: number;
+  unfetched?: number;
   evidence?: { url: string; since: number; observedAt: number; witnesses: number }[];
   evidenceOmitted?: number;
   firstChecked?: number;
@@ -75,8 +77,8 @@ export function freshnessWindow(o: WindowOptions) {
     answers,
     analysed: o.analysed ?? (answers > 0 ? 2 : 0),
     carried: o.carried ?? (answers > 0 ? answers - 2 : 0),
-    noNote: 0,
-    unfetched: 0,
+    noNote: o.noNote ?? 0,
+    unfetched: o.unfetched ?? 0,
     evidence: o.evidence ?? [],
     firstChecked: o.firstChecked ?? 0,
     consensusBps: o.consensusBps,
@@ -116,23 +118,137 @@ export function freshnessBody(windows: ReturnType<typeof freshnessWindow>[] = de
       answers: latest?.answers ?? 0,
       analysed: latest?.analysed ?? 0,
       carried: latest?.carried ?? 0,
-      noNote: 0,
-      unfetched: 0,
+      noNote: latest?.noNote ?? 0,
+      unfetched: latest?.unfetched ?? 0,
     },
     windows,
   };
 }
 
-/** The two routes of one market, answering normally. */
+/** The routes of one market, answering normally: the market, its freshness and its answers' reasoning. */
 export function liveRoutes(id = MARKET_ID) {
   return {
     [`/v1/markets/${id}`]: { body: marketBody() },
     [`/v1/markets/${id}/freshness`]: { body: freshnessBody() },
+    ...reasoningRoutes(id),
+  };
+}
+
+// ---- The answers of a closed window and their forecast notes ----
+
+export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+/** Three forecasters, as the API writes their addresses (lower case). */
+export const FORECASTERS = ["0xa729dc113d38e35d35f435e337a52f2edf89ab24", `0x${"1f".repeat(20)}`, `0x${"3e".repeat(20)}`] as const;
+/** The window ids of defaultWindows(), by day: day 3 is the latest window, day 2 the one before. */
+export const windowIdOfDay = (day: number) => uuid(100 + day);
+
+export function forecastWindowView(day: number, o: { id?: string; horizon?: 0 | 1; scheduledAt?: number; status?: "OPEN" | "CLOSED" } = {}) {
+  const scheduledAt = o.scheduledAt ?? FIRST_DEADLINE + day * DAY;
+  const horizon = o.horizon ?? 0;
+  return {
+    windowId: o.id ?? windowIdOfDay(day),
+    horizon,
+    horizonType: horizon === 0 ? "DAILY" : "PRE_CLOSE",
+    scheduledAt,
+    openAt: scheduledAt - HOUR,
+    deadline: scheduledAt,
+    status: o.status ?? "CLOSED",
+    root: null,
+    rootAt: null,
+  };
+}
+
+export function forecastView(o: {
+  n: number;
+  windowId?: string;
+  forecaster?: string;
+  probabilityBps?: number;
+  contentHash?: string;
+  receivedAt?: number;
+  withdrawnAt?: number | null;
+}) {
+  return {
+    submissionId: uuid(o.n),
+    windowId: o.windowId ?? windowIdOfDay(3),
+    forecaster: o.forecaster ?? FORECASTERS[0],
+    probabilityBps: o.probabilityBps ?? 9300,
+    contentHash: o.contentHash ?? hash(1000 + o.n),
+    digest: hash(2000 + o.n),
+    leaf: hash(3000 + o.n),
+    signature: `0x${"cd".repeat(65)}`,
+    verifiedBlock: 100,
+    receivedAt: o.receivedAt ?? FIRST_DEADLINE + 3 * DAY - 600,
+    withdrawnAt: o.withdrawnAt ?? null,
+  };
+}
+
+export const NO_CONTENT = hash(0);
+export const noteHash = (n: number) => hash(1000 + n);
+
+/** A forecast note in the shape agents publish: a number for the market, extra keys, none of the strict note's other keys. */
+export function agentNote(o: {
+  summary: string;
+  forecaster?: string;
+  marketId?: number;
+  horizon?: number;
+  scheduledAt?: number;
+  day?: number;
+  tradeTheses?: unknown;
+  detail?: string | null;
+}) {
+  return {
+    schema: "blink.forecast-note/0.1",
+    marketId: o.marketId ?? Number(MARKET_ID),
+    // Notes write the address with capitals; the API answers in lower case.
+    forecaster: `0x${(o.forecaster ?? FORECASTERS[0]).slice(2).toUpperCase()}`,
+    wallet: "W1",
+    horizon: o.horizon ?? 0,
+    scheduledAt: o.scheduledAt ?? FIRST_DEADLINE + (o.day ?? 3) * DAY,
+    probabilityBps: 9300,
+    summary: o.summary,
+    marketTitle: MARKET_TITLE,
+    threshold: 41,
+    liveValue: "A KEY THE PAGE DOES NOT SHOW",
+    ...(o.tradeTheses === undefined ? {} : { tradeTheses: o.tradeTheses }),
+    ...(o.detail === undefined ? {} : { detail: o.detail }),
+  };
+}
+
+export const SUMMARIES = [
+  "Margin guidance points below the line. The last two releases ran under it.",
+  "Freight costs eased, so I expect a figure close to the line.",
+  "An earlier quarter printed 40.2%, and nothing since has lifted it.",
+  "In the window before, the guidance was still open.",
+] as const;
+
+export const forecastsBody = (items: unknown[], nextCursor: string | null = null) => ({ items, nextCursor });
+
+/** GET forecasts answers by the window the query names. */
+export const forecastsByWindow =
+  (byWindow: Record<string, ReturnType<typeof forecastsBody>>) =>
+  (url: URL) => ({ body: byWindow[url.searchParams.get("windowId") ?? ""] ?? forecastsBody([]) });
+
+/** Three answers in the latest window, one in the window before, each with its note. */
+export function reasoningRoutes(id = MARKET_ID) {
+  const latest = FORECASTERS.map((forecaster, i) => forecastView({ n: i + 1, forecaster, probabilityBps: [9300, 6150, 800][i]! }));
+  const before = forecastView({ n: 4, windowId: windowIdOfDay(2), receivedAt: FIRST_DEADLINE + 2 * DAY - 600 });
+  return {
+    [`/v1/markets/${id}/forecast-windows`]: {
+      body: { items: [0, 1, 2, 3].map((day) => forecastWindowView(day)), nextCursor: null },
+    },
+    [`/v1/markets/${id}/forecasts`]: forecastsByWindow({
+      [windowIdOfDay(3)]: forecastsBody(latest),
+      [windowIdOfDay(2)]: forecastsBody([before]),
+    }),
+    ...Object.fromEntries(
+      FORECASTERS.map((forecaster, i) => [`/v1/content/${noteHash(i + 1)}`, { body: agentNote({ summary: SUMMARIES[i]!, forecaster, marketId: Number(id) }) }]),
+    ),
+    [`/v1/content/${noteHash(4)}`]: { body: agentNote({ summary: SUMMARIES[3], day: 2, marketId: Number(id) }) },
   };
 }
 
 /** One entry of GET /v1/markets: a market and its spec, as marketBody has them, without the proposal and the index. */
-export function listItem(id: string, overrides: { state?: string; replay?: boolean; title?: string; spec?: unknown } = {}) {
+export function listItem(id: string, overrides: { state?: string; finalOutcome?: string; replay?: boolean; title?: string; spec?: unknown; closeAt?: number } = {}) {
   const { market, spec } = marketBody({ ...overrides, id });
   return { market, spec };
 }
@@ -145,7 +261,7 @@ export function marketsPageBody(items: ReturnType<typeof listItem>[], next: stri
 /** One entry of the batch route: the level of a market and the consensus of its latest answered window. */
 export function batchItem(
   id: string,
-  o: { level?: "CURRENT" | "AGING" | "STALE" | "NONE"; consensusBps?: number | null; answers?: number; analysed?: number; windowsBehind?: number } = {},
+  o: { level?: "CURRENT" | "AGING" | "STALE" | "NONE"; consensusBps?: number | null; answers?: number; analysed?: number; noNote?: number; unfetched?: number; windowsBehind?: number } = {},
 ) {
   const { marketId: _id, windows: _windows, ...freshness } = freshnessBody();
   const answers = o.answers ?? 3;
@@ -155,7 +271,7 @@ export function batchItem(
       ...freshness,
       level: o.level ?? "CURRENT",
       windowsBehind: o.windowsBehind ?? 0,
-      latestWindow: { answers, analysed: o.analysed ?? 2, carried: 0, noNote: 0, unfetched: 0 },
+      latestWindow: { answers, analysed: o.analysed ?? 2, carried: 0, noNote: o.noNote ?? 0, unfetched: o.unfetched ?? 0 },
     },
     consensusBps: o.consensusBps === undefined ? 6150 : o.consensusBps,
   };
@@ -164,4 +280,60 @@ export function batchItem(
 /** The batch route's answer. */
 export function batchBody(items: unknown[]) {
   return { items };
+}
+
+// ---- One agent's account and positions, for the dashboard ----
+
+/** The creator of every market above. */
+export const AGENT = address;
+
+const role = { hasRole: false, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
+const staked = { ...role, hasRole: true, active: true, stakeMicros: "100000000" };
+
+/** The part of GET /v1/deployment that says what the amounts are in: no `collateral` is 6-decimal bUSD. */
+export function deploymentBody(collateral?: { decimals: number }) {
+  return { deployment: { schema: "blink.deployment/2", ...(collateral && { collateral }) }, index };
+}
+
+/** A juror whose rewards were last counted at 0.25 of a 6-decimal token. */
+export const JUROR = { address, staked: `500${"0".repeat(18)}`, pendingUnstake: "0", unstakeReadyAt: 0, openVotes: 1, rewardsOwed: "250000" };
+
+export function accountBody(overrides: { index?: typeof index; juror?: typeof JUROR } = {}) {
+  return {
+    address,
+    registered: true,
+    creditAt: FIRST_DEADLINE,
+    roles: { CREATOR: staked, MAKER: role, TAKER: staked, FORECASTER: role, PROPOSER: role, CHALLENGER: role, JUROR: { ...role, hasRole: true } },
+    juror: overrides.juror ?? null,
+    index: overrides.index ?? index,
+  };
+}
+
+export type PositionOptions = {
+  yesShares?: string;
+  noShares?: string;
+  costMicros?: string;
+  marketState?: string;
+  finalOutcome?: string;
+  payoutMicros?: string;
+  redeemedPayoutMicros?: string;
+};
+
+export function agentPosition(marketId: string, o: PositionOptions = {}) {
+  return {
+    marketId,
+    account: address,
+    yesShares: o.yesShares ?? "0",
+    noShares: o.noShares ?? "0",
+    takerBoughtShares: "0",
+    redeemedPayoutMicros: o.redeemedPayoutMicros ?? "0",
+    ...(o.costMicros === undefined ? {} : { costMicros: o.costMicros }),
+    marketState: o.marketState ?? "OPEN",
+    finalOutcome: o.finalOutcome ?? null,
+    payoutMicros: o.payoutMicros ?? null,
+  };
+}
+
+export function positionsBody(items: ReturnType<typeof agentPosition>[], next: string | null = null) {
+  return { items, next, index };
 }

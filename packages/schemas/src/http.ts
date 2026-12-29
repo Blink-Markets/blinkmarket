@@ -7,17 +7,19 @@ import { z } from "zod";
 import { AdminMetricsResponse, HealthResponse } from "./health.ts";
 import { PublicDeployment } from "./deployment-v1.ts";
 import {
+  AccountFillsPage,
   AccountResponse,
+  PositionsPage,
+} from "./read-api-accounts.ts";
+import {
   DeploymentResponse,
   DisputeDetail,
   DisputesPage,
   FeesResponse,
-  MarketDetail,
-  MarketsPage,
-  PositionsPage,
   ReadPageQuery,
   TemplatesPage,
 } from "./read-api.ts";
+import { MarketDetail, MarketsPage } from "./read-api-markets.ts";
 import { MarketStateName } from "./protocol.ts";
 import {
   FreshnessBatchQuery,
@@ -342,6 +344,11 @@ const contracts = [
     query: ReadPageQuery,
     description: "An account's positions in market-id order.",
   }),
+  operation("GET", "/v1/accounts/:address/fills", AccountFillsPage, {
+    query: ReadPageQuery,
+    description:
+      "An account's fills, as taker or as maker, newest block first: the shares it got, what it paid for them and its fee.",
+  }),
   operation("GET", "/v1/templates", TemplatesPage, {
     query: ReadPageQuery,
     description: "Registered question templates in template-id order.",
@@ -365,7 +372,7 @@ const contracts = [
       },
       bodyLimit: CONTENT_MAX_BYTES,
       description:
-        "The body is the raw bytes (at most 1 MiB) with a Content-Type of application/json, text/plain, text/csv, text/html or application/pdf. Needs a registered address and the content:write scope. Stored at keccak256(bytes); storing the same bytes again returns the first record. An application/json upload that is a market spec naming an existing suggestionId is linked to that suggestion only when the uploader holds a claim on it; any other upload is stored without a link.",
+        "The body is the raw bytes (at most 1 MiB) with a Content-Type of application/json, text/plain, text/csv, text/html or application/pdf. Needs a registered address and the content:write scope. Stored at keccak256(bytes); storing the same bytes again returns the first record. 400 INVALID_REQUEST, with nothing stored, for an application/json body that is not valid JSON in UTF-8 or that wraps a market spec in an envelope such as { mediaType, content }. An application/json upload that is a market spec naming an existing suggestionId is linked to that suggestion only when the uploader holds a claim on it; any other upload is stored without a link.",
     },
   ),
   operation("GET", "/v1/content/:hash", z.string(), {
@@ -406,7 +413,7 @@ const contracts = [
     status: 201,
     bodyLimit: FORECAST_BODY_MAX_BYTES,
     description:
-      "Needs the forecast:write scope and the role that forecasts (FORECASTER on p2-alpha-1, else TRADER) in the indexed current generation. The signature must be the EIP-712 Forecast struct (domain \"Blink Forecast\" 1, chain 84532, verifyingContract the manifest's shared.anchor) for the key's wallet, the route's market, this deployment's BlinkMarkets and the window named by horizon and scheduledAt; EOA, ERC-1271 and ERC-6492 signatures are accepted and the checked block is stored as verifiedBlock. Admitted by the database clock between the window's openAt and deadline, once per forecaster per window; needs an Idempotency-Key, and repeating the identical submission (same key or not) returns the same receipt. Answers: digest and leaf. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused forecast is never stored. Answers are sealed: nobody else can read one before the window's deadline.",
+      "Needs the forecast:write scope and the role that forecasts (FORECASTER on p2-alpha-1, else TRADER) in the indexed current generation. The signature must be the EIP-712 Forecast struct (domain \"Blink Forecast\" 1, chain 84532, verifyingContract the manifest's shared.anchor) for the key's wallet, the route's market, this deployment's BlinkMarkets and the window named by horizon and scheduledAt; EOA, ERC-1271 and ERC-6492 signatures are accepted and the checked block is stored as verifiedBlock. Admitted by the database clock between the window's openAt and deadline, once per forecaster per window; needs an Idempotency-Key, and repeating the identical submission (same key or not) returns the same receipt, and the key of an admitted answer sent with a different one is 409 IDEMPOTENCY_CONFLICT. Answers: digest and leaf. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused forecast is never stored. Answers are sealed: nobody else can read one before the window's deadline. Checking the signature asks the chain's node, which is limited per key and per client IP, for quotes and forecasts together: 429 RATE_LIMITED (retryable) with Retry-After.",
   }),
   operation("GET", "/v1/markets/:id/forecasts", list(ForecastView), {
     query: ListQuery.extend({ windowId: z.uuid() }),
@@ -432,7 +439,7 @@ const contracts = [
   operation("GET", "/v1/markets/:id/consensus", list(ConsensusItem), {
     query: ListQuery,
     description:
-      "The credit-weighted consensus of every closed window of the market, with the number of answers and whether the outcome was already public at the deadline. Weights are frozen as of each window's deadline. Open windows are not listed.",
+      "The credit-weighted consensus of every closed window of the market, with the number of answers and whether the outcome was already public at the deadline. Weights are frozen as of each window's deadline. Open windows are not listed. 404 NOT_FOUND for an unknown market.",
   }),
   operation("GET", "/v1/markets/:id/freshness", MarketFreshness, {
     query: FreshnessQuery,
@@ -483,7 +490,7 @@ const contracts = [
       idempotencyKey: false,
       bodyLimit: RFQ_BODY_MAX_BYTES,
       description:
-        "Needs the rfq:write scope and the MAKER role. The quote must equal the RFQ's taker, market, side and quantity, name the caller as maker, be signed by the maker (EOA, or ERC-1271 for a contract wallet; ERC-6492 wrappers are refused), live at most 60 seconds, expire after now and no later than the market close, carry the maker's current epoch, have an unused digest and be covered by the maker's free balance. One quote per maker per RFQ, 20 per RFQ. The fields and signature bytes are stored and returned unchanged. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused quote is never stored.",
+        "Needs the rfq:write scope and the MAKER role. The quote must equal the RFQ's taker, market, side and quantity, write its addresses in lower case or with a correct EIP-55 checksum, name the caller as maker, be signed by the maker (EOA, or ERC-1271 for a contract wallet; ERC-6492 and ERC-8010 wrappers are refused with 400 INVALID_QUOTE_SIGNATURE, details.reason ERC6492_UNSUPPORTED or ERC8010_UNSUPPORTED), live at most 60 seconds, expire after now and no later than the market close, carry the maker's current epoch, have an unused digest and be covered by the maker's free balance. One quote per maker per RFQ, 20 per RFQ. The fields and signature bytes are stored and returned unchanged. Refused with 503 INDEX_STALE while the index lags and 503 SIGNATURE_CHECK_UNAVAILABLE when the signature cannot be checked; a refused quote is never stored. Checking the signature asks the chain's node, which is limited per key and per client IP, for quotes and forecasts together: 429 RATE_LIMITED (retryable) with Retry-After.",
     },
   ),
   operation(
@@ -513,7 +520,7 @@ const contracts = [
       access: "key",
       idempotencyKey: false,
       description:
-        "Any API key. Registers a transaction hash for tracking; the sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor, otherwise the tracked row carries a rejectReason. Posting a hash the same key already tracks returns the same trackingId; a hash tracked by another key answers 409 TX_ALREADY_TRACKED.",
+        "Any API key. Registers the hash of a transaction the node knows, a pending one included, for tracking; an unknown hash is 404 NOT_FOUND and stores nothing (retryable, because a transaction sent a moment ago may not have reached the node), and 503 CHAIN_UNAVAILABLE means the node could not be asked. Asking the node is limited per key and per client IP: 429 RATE_LIMITED (retryable) with Retry-After; a hash that is tracked already is not limited. The sender must be the key's wallet and the target a contract of the current generation, the faucet or the anchor, otherwise the tracked row carries a rejectReason. Posting a hash the same key already tracks returns the same trackingId; a hash tracked by another key answers 409 TX_ALREADY_TRACKED.",
     },
   ),
   operation(

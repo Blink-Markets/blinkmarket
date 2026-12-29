@@ -1,0 +1,30 @@
+name: PR description
+# Reports what a pull request's title and description lack (scripts/check-pr-description.ts). It
+# observes (docs/VERIFICATION.md): it annotates and never fails, and it is not part of ci-ok.
+# A workflow of its own, so that editing a description does not rerun the whole of CI.
+# No paths filter: a description is asked of documentation-only pull requests too.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: pr-description-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      # The pull request's text reaches the script only as environment values. Never put it into
+      # the command line with ${{ }}: that would run it as shell.
+      - env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+        run: node scripts/check-pr-description.ts

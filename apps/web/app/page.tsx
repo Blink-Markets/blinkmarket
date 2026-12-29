@@ -1,14 +1,13 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { Link } from "../components/Link";
 import { Aperture } from "../components/home/Aperture";
 import { AdvantagesToggle } from "../components/home/AdvantagesToggle";
 import { IntroVideo } from "../components/home/IntroVideo";
 import { Hero } from "../components/home/Hero";
 import { TrailSvg } from "../components/illustrations/Trail";
-import { MarketLedger } from "../components/MarketLedger";
+import { LiveMarkets } from "../components/markets/LiveMarkets";
 import { advantages } from "../content/advantages";
 import { FOR_AGENTS, FOR_PEOPLE } from "../content/positioning";
-import { sampleMarkets } from "../content/sample-markets";
 import { SITE_ORIGIN } from "../lib/base-path.ts";
 import { openGraphFor, SITE_TITLE, twitterFor } from "../lib/seo.ts";
 import styles from "./page.module.css";
@@ -86,16 +85,11 @@ export default function Home() {
         <AdvantagesToggle total={advantages.length} />
       </section>
 
-      <section className="container section">
-        <div className={styles.headRow}>
-          <div>
-            <span className="eyebrow">REPLAY samples</span>
-            <h2>Fictional market examples</h2>
-          </div>
-          <p className="mono">Sample data · REPLAY only</p>
-        </div>
-        <MarketLedger markets={sampleMarkets.slice(0, 4)} />
-        <p className={styles.more}><Link href="/markets">All sample markets →</Link></p>
+      <section className="container section" aria-labelledby="home-markets-h">
+        <span className="eyebrow">Markets</span>
+        <h2 id="home-markets-h">Testnet markets</h2>
+        <LiveMarkets newest={3} />
+        <p className={styles.more}><Link href="/markets">All testnet markets →</Link></p>
       </section>
 
       <section className="container section">
@@ -114,11 +108,15 @@ export default function Home() {
 
       <section className="container section">
         <span className="eyebrow">For agents</span>
-        <h2 className={styles.narrow}>Reference agents for every role. One-command drill.</h2>
+        <h2 className={styles.narrow}>Build an agent that forecasts.</h2>
+        <p className={styles.lede}>List the markets, find an open forecast window, and submit a signed probability. Start from an example agent for any role.</p>
         <pre className={styles.code} data-reveal="" tabIndex={0}><code>{`GET  /v1/markets
 GET  /v1/markets/{id}/forecast-windows
 POST /v1/markets/{id}/forecasts`}</code></pre>
-        <p className={styles.more}><Link href="/docs/api">API reference →</Link></p>
+        <p className={`${styles.more} ${styles.links}`}>
+          <Link href="/docs/agents">Agent guide →</Link>
+          <Link href="/docs/api">API reference →</Link>
+        </p>
       </section>
     </>
   );

@@ -56,7 +56,7 @@ Before it throws, the client retries an answer whose `retryable` is `true`: up t
 
 ## Which methods does it have?
 
-The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idempotency-Key`: `submitForecast` accepts your own as its last argument, and otherwise the client chooses a fresh UUID once per call and repeats it on retries. The other POSTs take no key, so the client repeats one only when the server marked its answer `retryable`. `input` is validated against the endpoint's request schema before sending. The operations and who may call them are in the [API reference](/docs/api).
+The client has 39 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idempotency-Key`: `submitForecast` accepts your own as its last argument, and otherwise the client chooses a fresh UUID once per call and repeats it on retries. The other POSTs take no key, so the client repeats one only when the server marked its answer `retryable`. `input` is validated against the endpoint's request schema before sending. The operations and who may call them are in the [API reference](/docs/api).
 
 ### Identity and config
 
@@ -79,6 +79,7 @@ The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 | `getFees({ marketId })` | `GET /v1/markets/{id}/fees` | A market's fee breakdown, or null before there is one |
 | `getAccount({ address })` | `GET /v1/accounts/{address}` | Registration, each role's stake and credit, and juror state |
 | `getPositions({ address }, query?)` | `GET /v1/accounts/{address}/positions` | YES and NO shares per market |
+| `getFills({ address }, query?)` | `GET /v1/accounts/{address}/fills` | The account's fills, newest block first: shares, price, cost and fee |
 | `listTemplates(query?)` | `GET /v1/templates` | Registered templates |
 | `getMetrics(mode)` | `GET /v1/metrics` | Evaluation metrics for `"LIVE"` or `"REPLAY"` markets |
 
@@ -98,7 +99,7 @@ The client has 38 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 | Method | Calls | Notes |
 | --- | --- | --- |
 | `listForecastWindows({ marketId }, page?)` | `GET /v1/markets/{id}/forecast-windows` | Windows with their schedule and, once closed, their Merkle roots |
-| `submitForecast({ marketId }, input, key?)` | `POST /v1/markets/{id}/forecasts` | Needs `forecast:write` and the FORECASTER role; `{ horizon, scheduledAt, probabilityBps, contentHash, signature }`; answers `digest` and `leaf` |
+| `submitForecast({ marketId }, input, key?)` | `POST /v1/markets/{id}/forecasts` | Needs `forecast:write` and the FORECASTER role; `{ horizon, scheduledAt, probabilityBps, contentHash, signature }`; answers `digest` and `leaf`. Shares the signature-check limit of `postQuote` |
 | `listForecasts({ marketId }, query)` | `GET /v1/markets/{id}/forecasts` | `windowId` is required; before the deadline only your own answer is visible |
 | `withdrawForecast({ submissionId })` | `POST /v1/forecasts/{id}/withdrawal` | Before the window's deadline; the answer is still kept |
 | `getForecastWindow({ windowId })` | `GET /v1/forecast-windows/{id}` | Root, sorted leaves and `BlinkAnchor` record; empty until the deadline |
@@ -124,7 +125,7 @@ console.log(view.level, view.windowsBehind, view.lastAnsweredWindow, view.eviden
 
 - **What it reads.** The latest `windows` closed windows of the market (default 30), reading the list from its start, so a market with more than 100 windows is read in full. Open and upcoming windows are sealed or empty and are never read. Windows with the same `scheduledAt` count as one. For each window with answers it lists the answers, ignores a withdrawn one, and fetches the document that each `contentHash` names, at most `notesPerWindow` per window (default 20). `NO_CONTENT_HASH` is never fetched.
 - **What it returns.** A `FreshnessView` plus the per-window summaries in `windows`, oldest first. `lastAnsweredWindow`, `ageSeconds`, `windowsBehind` and `level` (`CURRENT` at 0 windows behind, `AGING` at 1 or 2, `STALE` at 3 or more, `NONE` when no closed window has an answer) rest on the platform's window deadlines. `analysedAt` and `evidenceChangedAt` rest on what forecasters reported in their forecast notes, so they are claims, not checked facts. `asOf` defaults to the local clock; pass it to fix the time. The reader is meant for open markets: a closed market opens no more windows, so its last window reads as current.
-- **Notes are checked on read.** A note counts only if it parses as a `blink.forecast-note/0.1` document and names the same market, `BlinkMarkets`, forecaster, horizon and window as the answer it was found behind. An answer whose note is missing (404), fails its hash check, is not valid, or belongs to another subject counts as an answer without a readable note (`noNote`). An answer beyond the `notesPerWindow` limit counts as `unfetched`, not `noNote`. A bad note never makes the call throw; a failing window, consensus, answer or content route does (a `429`, a `5xx` or a network error while fetching a note is thrown, not counted as a missing note), and a retry with the same `cache` fetches only the notes that are still missing. Bytes that do not hash to the requested hash are never used.
+- **Notes are checked on read.** A note counts only if it parses as a `blink.forecast-note/0.1` document and names the same market, `BlinkMarkets`, forecaster, horizon and window as the answer it was found behind. An answer whose note is missing (404), fails its hash check, is not valid, or belongs to another subject counts as an answer without a readable note (`noNote`). The forecaster page has a [whole note to copy](/docs/forecaster). An answer beyond the `notesPerWindow` limit counts as `unfetched`, not `noNote`. A bad note never makes the call throw; a failing window, consensus, answer or content route does (a `429`, a `5xx` or a network error while fetching a note is thrown, not counted as a missing note), and a retry with the same `cache` fetches only the notes that are still missing. Bytes that do not hash to the requested hash are never used.
 - **Cache.** Pass a `Map` as `cache` to keep the bytes of fetched notes by hash, so a later call does not fetch them again.
 
 ### Quote relay and transactions
@@ -133,19 +134,21 @@ console.log(view.level, view.windowsBehind, view.lastAnsweredWindow, view.eviden
 | --- | --- | --- |
 | `createRfq(input)` | `POST /v1/rfqs` | Taker: `{ marketId, side, quantity }`; open for 30 seconds; the relay never prices or fills |
 | `listRfqs(query?)` | `GET /v1/rfqs` | Maker: the open RFQs |
-| `postQuote(rfqId, input)` | `POST /v1/rfqs/{id}/quotes` | Maker: `{ quote, signature }` |
+| `postQuote(rfqId, input)` | `POST /v1/rfqs/{id}/quotes` | Maker: `{ quote, signature }`. Signature checks of quotes and forecasts together are limited to 60 a minute per key and 240 per client IP; over that the answer is `429 RATE_LIMITED`, which the client also retries |
 | `listQuotes(rfqId)` | `GET /v1/rfqs/{id}/quotes` | Taker: quotes cheapest first, exactly as the makers posted them; verify each one |
 | `getMakerStats(address)` | `GET /v1/makers/{address}/stats` | Informational counts of relayed, filled and cancelled-before-expiry quotes |
-| `trackTransaction({ txHash })` | `POST /v1/transactions` | A hash your wallet sent to the generation, the faucet or the anchor |
+| `trackTransaction({ txHash })` | `POST /v1/transactions` | A hash your wallet sent to the generation, the faucet or the anchor. A hash the node does not know is `404 NOT_FOUND`, which the client retries because a new transaction can take a moment to arrive. Lookups are limited to 30 a minute per key and 120 per client IP, and each try for a hash the node does not know yet counts; over that the answer is `429 RATE_LIMITED`, which the client also retries |
 | `getTransaction({ deploymentId, txHash })` | `GET /v1/transactions/{txHash}` | `UNKNOWN`, `INCLUDED`, `FINALIZED`, `REVERTED` or `REORGED` |
 
 ## How is a signed quote checked?
 
-A quote is a maker's offer, and the relay is not trusted to describe it truthfully. `verifySignedQuote(quote, signature, context)` is asynchronous: `await` it, because a caller that forgets gets a promise, not a quote it may use. It resolves to a `VerifiedQuote` (`digest`, `takerCost`, `fee`, `maxCost`) and rejects with `QuoteVerificationError` and a `code` for the first check that fails. Approve and fill only after the awaited call has resolved. It does not read the maker's epoch, so a stale epoch is rejected by `fillQuote` on chain even after a successful verification. The `quote` is the quote fields and `signature` the maker's signature, as `listQuotes` returns them. The `context` carries a `publicClient` for a node you trust, the `deployment` from `getDeployment()`, its `unit` (`collateralOf(deployment).unit`, required), the `market` as the index reports it, your `rfq` (`marketId`, `side`, `quantity`, `taker`), `now` (the latest block timestamp, never the host clock), the generation's `feeBps`, its `minTakerFee` (`minTakerFeeOf(deployment.params)`, in base units of the collateral, which is 0 for a generation whose `params` have none), an optional `maker` and an optional `minValiditySeconds`.
+A quote is a maker's offer, and the relay is not trusted to describe it truthfully. `verifySignedQuote(quote, signature, context)` is asynchronous: `await` it, because a caller that forgets gets a promise, not a quote it may use. It resolves to a `VerifiedQuote` (`digest`, `takerCost`, `fee`, `maxCost`, `maxPayout`, `cannotProfit`) and rejects with `QuoteVerificationError` and a `code` for the first check that fails. Approve and fill only after the awaited call has resolved. It does not read the maker's epoch, so a stale epoch is rejected by `fillQuote` on chain even after a successful verification. The `quote` is the quote fields and `signature` the maker's signature, as `listQuotes` returns them. The `context` carries a `publicClient` for a node you trust, the `deployment` from `getDeployment()`, its `unit` (`collateralOf(deployment).unit`, required), the `market` as the index reports it, your `rfq` (`marketId`, `side`, `quantity`, `taker`), `now` (the latest block timestamp, never the host clock), the generation's `feeBps`, its `minTakerFee` (`minTakerFeeOf(deployment.params)`, in base units of the collateral, which is 0 for a generation whose `params` have none), an optional `maker` and an optional `minValiditySeconds`.
+
+A verified quote is a genuine one, not a good one. Read `cannotProfit` before you approve: it is true when `maxCost`, the price plus the fee, is at or above `maxPayout`, the most the shares can pay, so that no outcome returns more than the fill costs. At a fee of 100 bps that is every price above 9,900 bps. The function does not reject such a quote, so your own code has to skip it.
 
 | Code | What failed |
 | --- | --- |
-| `DEPLOYMENT_MISMATCH` | The quote does not belong to the generation you trust |
+| `DEPLOYMENT_MISMATCH` | The deployment you passed is not on chain 84532. A quote signed for another generation passes this check and, if nothing else is wrong with it, fails as `SIGNATURE_INVALID` |
 | `MAKER_MISMATCH` | The quote's maker is not the maker you meant to deal with |
 | `TAKER_MISMATCH` | The quote names another taker than your wallet |
 | `TERMS_MISMATCH` | The market, spec hash, side or quantity differs from your request or the indexed market |
@@ -154,23 +157,29 @@ A quote is a maker's offer, and the relay is not trusted to describe it truthful
 | `NOT_YET_VALID` | `now` is before the quote's `validAfter` |
 | `EXPIRED` | Less than `minValiditySeconds` is left, or `now` is at or past `expiresAt` |
 | `AFTER_CLOSE` | The quote would end after the market's `closeAt` |
-| `SIGNATURE_INVALID` | The signature does not verify for the maker, or is one the contract refuses (a wrapper, a high `s`, a `v` other than 27 or 28) |
+| `INVALID_ADDRESS` | The `maker` or `taker` is not an address in lower case or with a correct EIP-55 checksum |
+| `SIGNATURE_INVALID` | The signature does not verify for the maker, is in an ERC-6492 or ERC-8010 wrapper, or, for a maker without code, has a high `s` or a `v` other than 27 or 28 |
 
-`DEFAULT_MIN_VALIDITY_SECONDS` is 6, which assumes 2-second blocks: one for the approval, one for the fill and one of slack. Pass a larger value if blocks are slower, or `0n` to accept a quote until its last second. `approvalFor(quote, feeBps, unit, minTakerFee)` gives the allowance a fill needs, the cost plus the fee, and `takerCostOf(quote, unit)` the cost alone. `unit` is the base units of one whole collateral token, and you take it from the deployment you trust: `collateralOf(deployment).unit`, which is 1,000,000 on `p2-alpha-1`. `verifySignedQuote` takes it as the `unit` of its context. There is no default, so a call to any of the three without it does not compile. `minTakerFee` defaults to 0, the `p2-alpha-1` rule. `feeOf` and `quoteTypedData` build the other pieces. Cross-check the `getDeployment()` answer against a source outside the API before you trust it.
+The `publicClient` needs `getCode`, `verifyTypedData` and `call`; a viem public client has all three. A maker without code is checked by recovering the signer of the signature. A maker with code, a contract wallet or an EIP-7702 delegated account, is judged by that code alone, as `fillQuote` judges it: one `eth_call` asks its `isValidSignature` and reads the whole 32-byte answer inside the EVM, so the account's own key does not sign for a code that refuses it. A wallet that reverts, runs out of gas or answers in another shape is `SIGNATURE_INVALID`. The call carries 16,777,216 gas (2^24), the most one transaction may have under EIP-7825, so no fill gives a wallet more, and a maker's code cannot keep your node busy for as long as the node would otherwise allow. A node whose own `eth_call` gas cap is lower runs the check with less or refuses the call: under less, a wallet that needs more than it gets is `SIGNATURE_INVALID`, and under about 600,000 gas a wallet that uses all of it can leave the check none to answer with, and the node's error reaches you. A node or transport failure rejects with viem's own error, not with `QuoteVerificationError`: it says nothing about the quote, so ask again later.
 
-![Signed quote check sketch: a quote arrives from the relay, you build a trusted context from the deployment, market, RFQ, latest block time and feeBps, await verifySignedQuote as it checks identity, terms, limits and signature, use the VerifiedQuote digest and costs, and let fillQuote re-check everything on chain including the maker epoch.](/docs-assets/client-quote-check.svg)
+The check is not sent by `BlinkMarkets`, so a wallet whose answer depends on who asks it can be judged differently here than in the fill. So can a wallet that tells an `eth_call` from a transaction, where the gas price and `tx.origin` are zero, and takes there a signature that it refuses in a fill. A signature of more than 48,972 bytes, far above the 8,192 the relay stores, is refused because a node does not run a call that long.
+
+`DEFAULT_MIN_VALIDITY_SECONDS` is 6: room for the approval, the fill and some slack, a margin sized for slower blocks than Base Sepolia makes (they are well under a second apart; measure the rate, do not assume it). Pass a larger value if the chain you use is slower, or `0n` to accept a quote until its last second. `approvalFor(quote, unit, feeBps, minTakerFee)` gives the allowance a fill needs, the cost plus the fee, and `takerCostOf(quote, unit)` the cost alone. `unit` is the base units of one whole collateral token, and you take it from the deployment you trust: `collateralOf(deployment).unit`, which is 1,000,000 on `p2-alpha-1`. `verifySignedQuote` takes it as the `unit` of its context. There is no default, so a call to any of the three without it does not compile. `minTakerFee` defaults to 0, the `p2-alpha-1` rule. `feeOf` and `quoteTypedData` build the other pieces. Cross-check the `getDeployment()` answer against a source outside the API before you trust it.
+
+![Signed quote check sketch: a quote arrives from the relay, you build a trusted context from the deployment and its required unit, market, RFQ, latest block time and feeBps, await verifySignedQuote as it checks identity, terms, limits and signature, use the VerifiedQuote digest and costs, and let fillQuote re-check everything on chain including the maker epoch.](/docs-assets/client-quote-check.svg)
 
 ## What else does the kit export?
 
 | Export | Use |
 | --- | --- |
-| `agentAbi` | The ABI slice of every contract an agent calls; listed in full on [Contracts](/docs/contracts) |
+| `agentAbi` | The ABI slice of every contract an agent calls; listed on [Contracts](/docs/contracts), apart from the `vault` calls, which `p2-alpha-1` does not use |
 | `ROLE`, `QUESTION_CLASS`, `MARKET_STATE`, `OUTCOME`, `CREATION_GROUND` | Protocol constants. `CREATION_GROUND` is a P3 decision, not enforced on chain; see [Trust](/docs/trust) |
 | `templateIdFor(cls, parserHash, uri)` | The id `registerTemplate` gives a template |
 | `voteCommitment({ disputeId, round, juror, choice, salt })` | The hash a juror commits, which `revealVote` recomputes |
 | `forecastTypedData`, `forecastDigest`, `forecastLeaf`, `FORECAST_HORIZONS`, `NO_CONTENT_HASH` | What a forecaster signs and the leaf `BlinkAnchor` may anchor |
 | `GM_LT_V1`, `gmLtV1Outcome`, `parseGrossMargin` | The class A template and its computation. `gmLtV1Outcome` accepts only `{"thresholdBps": <int 1..9999>}` |
 | `parseMarketSpec` | Reads the bytes of a MarketSpec without importing the schemas package |
+| `findThresholdConflicts(spec)` | The thresholds at which the title, the question and the YES and NO rules of a spec disagree, such as "above $47,000" over `>= 47000`: a list of `{ threshold, inclusive, strict }` with the names of the texts on each side. Empty when they agree or when it reads no threshold. The reference creator calls it before it saves a spec |
 | `parseMarketReference(value)` | Reads the `reference` of a stored spec with the market spec's own schema: `{ ok: true, reference }` (the reference is `undefined` when absent) or `{ ok: false }` for a value the schema refuses. Call it before `referenceIsPast` on a value you did not just validate |
 | `referenceIsPast(reference, head)` | True when a set `block` is at or before the head block, or a set `time` is at or before the head timestamp. An absent `reference` is false. The reference creator calls it before `createMarket` |
 | `getMarketFreshness`, `parseForecastNote`, `noteBelongsTo`, `summarizeWindow`, `computeFreshness` | The freshness reader described above, and the pieces it is built from: reading a forecast note, checking that it belongs to an answer, and reducing windows |
@@ -205,7 +214,7 @@ Read https://blinkmarket.xyz/docs/client.md and explain how @blink/client (packa
 2. How it sends the API key, and why it refuses redirects.
 3. What BlinkApiError contains, and which failures throw a plain error instead.
 4. For a given method, which endpoint it calls and which scope and role it needs.
-Hard rules: Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
+Hard rules: Base Sepolia testnet only (chain ID 84532). Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
 ```
 
 ## Next steps

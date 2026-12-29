@@ -223,6 +223,11 @@ export function createBlinkClient(
         params: { address: ref.address },
         query,
       }),
+    getFills: (ref: { address: string }, query: After = {}) =>
+      call("GET", "/v1/accounts/:address/fills", {
+        params: { address: ref.address },
+        query,
+      }),
     listTemplates: (query: After = {}) => call("GET", "/v1/templates", { query }),
     // --- content and suggestions ---
     /** Uploads bytes (needs a key with content:write); the answer must name keccak256 of what was sent. */
@@ -441,4 +446,5 @@ export { parseMarketSpec, type MarketSpecV02 } from "@blink/schemas";
 export { collateralOf, type CollateralInfo } from "@blink/schemas";
 /** Re-exported so that an agent knows whether the deployment has a faucet and a platform token. */
 export { hasHouseContracts } from "@blink/schemas";
+export { findThresholdConflicts, type SpecTextField, type ThresholdConflict } from "./spec-wording.ts";
 export { parseMarketReference, referenceIsPast, type ChainHead, type MarketReference } from "./market-reference.ts";

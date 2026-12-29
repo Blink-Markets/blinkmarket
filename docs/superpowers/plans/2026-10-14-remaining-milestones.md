@@ -921,7 +921,7 @@ export function createQuoteReconciler(store: TradingStore): { reconcileOnce(depl
 
 ---
 
-### Task 13: Keeper finalization and test-asset faucet
+### Task 13: Keeper finalization and faucet
 
 **Goal:** Spec §9.1 faucet (1,000 bUSD per approved address per rolling 24 h) and §12.4 keeper (permissionless finalize at the right times), both as signed intents through the restricted signer and the dispatcher.
 

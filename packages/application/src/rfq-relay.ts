@@ -1,4 +1,10 @@
-import { hashTypedData, isErc6492Signature, type Hex } from "viem";
+import {
+  hashTypedData,
+  isAddress,
+  isErc6492Signature,
+  isErc8010Signature,
+  type Hex,
+} from "viem";
 import {
   MAX_OPEN_RFQS,
   MAX_QUOTE_LIFETIME_SECONDS,
@@ -21,6 +27,7 @@ import {
   type SignatureVerifier,
 } from "@blink/ports";
 import { IdentityError, invalidRequest, readFreshIndex } from "./identity.js";
+import { requireAllowance, type NodeLimits } from "./node-limits.js";
 import type { RouteService, ServiceRequest } from "./route-service.js";
 
 export const rfqPaths = [
@@ -56,6 +63,8 @@ export function createRfqService(deps: {
     "health" | "hasRole" | "market" | "maker" | "digest"
   >;
   verifier: SignatureVerifier;
+  /** How often a posted quote may have its signature checked, which asks the node. */
+  signatureLimits: NodeLimits;
   /**
    * The generation's BlinkMarkets (the EIP-712 verifying contract), Params.maxFillShares, the unit (the base
    * units of one whole collateral token, `collateralOf(deployment).unit`, with no default) and, for a generation that
@@ -84,7 +93,7 @@ export function createRfqService(deps: {
       "rfq:write",
     );
     if (!principal.address) throw new IdentityError(403, "NOT_REGISTERED");
-    return lower(principal.address);
+    return { address: lower(principal.address), keyId: principal.keyId };
   }
   const requireRole = async (address: string, role: RoleName) => {
     if (!(await deps.reader.hasRole(address, role)))
@@ -96,7 +105,7 @@ export function createRfqService(deps: {
     readFreshIndex(deps.reader, async () => undefined);
 
   async function createRfq(req: ServiceRequest) {
-    const taker = await caller(req);
+    const { address: taker } = await caller(req);
     await requireFreshIndex();
     const body = RfqRequest.safeParse(req.body);
     if (!body.success) throw invalidRequest({ body });
@@ -134,7 +143,7 @@ export function createRfqService(deps: {
   }
 
   async function listRfqs(req: ServiceRequest) {
-    const maker = await caller(req);
+    const { address: maker } = await caller(req);
     await readFreshIndex(deps.reader, () => requireRole(maker, "MAKER"));
     const { after, limit } = req.query as { after?: string; limit: number };
     const rows = await deps.store.listOpen({
@@ -192,10 +201,34 @@ export function createRfqService(deps: {
     if (expiresAt > BigInt(market.closeAt)) throw terms("AFTER_CLOSE");
   }
 
-  async function checkSignature(quote: SignedQuote["quote"], signature: string) {
-    // BlinkMarkets takes ECDSA or ERC-1271, never an ERC-6492 wrapper, so the relay must not either.
+  /**
+   * The typed data cannot be hashed with an address in upper case or with a wrong EIP-55 checksum.
+   * A quote is stored and returned as sent, and the taker hashes it too, so it is refused rather
+   * than rewritten.
+   */
+  function requireHashable(quote: SignedQuote["quote"]) {
+    const issues = (["maker", "taker"] as const)
+      .filter((field) => !isAddress(quote[field]))
+      .map((field) => ({
+        path: `body.quote.${field}`,
+        message: "address must be in lower case or carry a correct EIP-55 checksum",
+      }));
+    if (issues.length) throw refuse(400, "INVALID_REQUEST", { issues });
+  }
+
+  async function checkSignature(
+    quote: SignedQuote["quote"],
+    signature: string,
+    from: { keyId: string; ip: string },
+  ) {
+    // BlinkMarkets takes ECDSA or ERC-1271 over the signature bytes as they are, never a wrapper that
+    // is meant to be unwrapped first (ERC-6492, ERC-8010), so the relay must not either.
     if (isErc6492Signature(signature as Hex))
       throw refuse(400, "INVALID_QUOTE_SIGNATURE", { reason: "ERC6492_UNSUPPORTED" });
+    if (isErc8010Signature(signature as Hex))
+      throw refuse(400, "INVALID_QUOTE_SIGNATURE", { reason: "ERC8010_UNSUPPORTED" });
+    // A refused signature leaves nothing behind, so only this bounds how often it is sent again.
+    requireAllowance(deps.signatureLimits, from);
     let valid: boolean;
     try {
       valid = (
@@ -240,11 +273,12 @@ export function createRfqService(deps: {
   });
 
   async function postQuote(req: ServiceRequest) {
-    const maker = await caller(req);
+    const { address: maker, keyId } = await caller(req);
     await requireFreshIndex();
     const body = SignedQuote.safeParse(req.body);
     if (!body.success) throw invalidRequest({ body });
     const { quote, signature } = body.data;
+    requireHashable(quote);
     const rfq = await deps.store.get(req.params.id!);
     if (!rfq) throw new IdentityError(404, "NOT_FOUND");
     const digest = hashTypedData(typedData(quote));
@@ -283,7 +317,7 @@ export function createRfqService(deps: {
       return now;
     };
     await look();
-    await checkSignature(quote, signature);
+    await checkSignature(quote, signature, { keyId, ip: req.ip });
     await look();
     const result = await deps.store.addQuote(
       {
@@ -305,7 +339,7 @@ export function createRfqService(deps: {
   }
 
   async function listQuotes(req: ServiceRequest) {
-    const taker = await caller(req);
+    const { address: taker } = await caller(req);
     const rfq = await deps.store.get(req.params.id!);
     // A stranger learns nothing about an RFQ that is not theirs.
     if (!rfq || rfq.taker !== taker) throw new IdentityError(404, "NOT_FOUND");
