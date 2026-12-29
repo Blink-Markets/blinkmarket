@@ -14,7 +14,6 @@ import { UNIT_6 } from "./units.ts";
 export const MARKET_ADDRESS = "0x" + "aa".repeat(20);
 export const MAKER = "0x" + "a1".repeat(20);
 export const TAKER = "0x" + "b1".repeat(20);
-export const TAKER2 = "0x" + "b2".repeat(20);
 
 export const hashOf = (n: number | bigint) =>
   "0x" + BigInt(n).toString(16).padStart(64, "0");

@@ -23,7 +23,6 @@ export type Job<T extends JobType = JobType> = {
   leaseUntil: string | null;
   leaseToken: string;
 };
-export type Unimplemented = { status: "not-implemented"; module: string };
 // Provide no default adapter that succeeds; until a use case is implemented, nothing may produce signatures or fund side effects.
 export * from "./network-policy.ts";
 export * from "./forecast-windows.ts";
