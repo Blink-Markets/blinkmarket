@@ -9,13 +9,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import { erc20Abi, keccak256, parseEventLogs, toHex, type Address, type Hex, type LocalAccount } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
-import { agentAbi, BlinkApiError, collateralOf, createBlinkClient, resolutionRulesOf } from "../packages/client/src/index.ts";
+import { agentAbi, BlinkApiError, collateralOf, createBlinkClient } from "../packages/client/src/index.ts";
 import { ROLE } from "../packages/client/src/protocol-constants.ts";
 import { assertNoRoleKeys } from "../packages/runtime/src/index.ts";
 import { rebuildChainProjection } from "../packages/application/src/chain-indexer.ts";
 import { postgresProtocolIndexStore } from "../packages/adapters/src/protocol-index-store.ts";
 import { protocolAbi } from "./local-alpha.ts";
 import { ALPHA_FORECAST_SCHEDULE, startAlphaPlatform } from "./alpha/platform.ts";
+import { expectedRedeemPayout } from "./alpha/expected-payout.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, "tmp/alpha-autonomous");
@@ -182,7 +183,7 @@ async function main() {
     }, 500);
     const api = apiClient = createBlinkClient(platform.apiUrl);
     const deployment = (await api.getDeployment()).deployment;
-    // What the deployment counts in: the collateral's address (the vault's shares, or bUSD on p2-alpha-1) and unit.
+    // What the local deployment counts in: the vault's shares, their address and unit.
     const collateral = collateralOf(deployment);
     const deadlines = {} as Record<typeof scenarios[number], number>;
     const deadlineFor = (scenario: typeof scenarios[number]) => deadlines[scenario] ?? Date.now() + config.timeout * 1000;
@@ -255,31 +256,32 @@ async function main() {
     // The traders with a view on the market; each of them trades it.
     const tradersOf = (key: string) => actors.filter((a) => a.roles.includes("trader") && world.agents[a.name]!.beliefs[key] !== undefined);
     const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-    /** What an account holds in a market, worked out from the events alone, and what it is owed on INVALID (fees excluded). */
+    /** What an account holds in a market, worked out from the events alone, and what its fills cost (fees excluded), what sales and merges added to that cost or took from it, and what merges deferred. */
     const replay = async (id: bigint, account: string) => {
-      const p = { yes: 0n, no: 0n, refund: 0n, deferred: 0n };
+      const p = { yes: 0n, no: 0n, paid: 0n, moved: 0n, deferred: 0n };
       const add = (side: number, quantity: bigint) => { if (side === 0) p.yes += quantity; else p.no += quantity; };
       for (const { args } of await event("markets", "QuoteFilled", { marketId: id })) {
-        if (same(args.taker, account)) { add(Number(args.side), BigInt(args.quantity)); p.refund += BigInt(args.takerCost); }
-        if (same(args.maker, account)) { add(1 - Number(args.side), BigInt(args.quantity)); p.refund += BigInt(args.makerCost); }
+        if (same(args.taker, account)) { add(Number(args.side), BigInt(args.quantity)); p.paid += BigInt(args.takerCost); }
+        if (same(args.maker, account)) { add(1 - Number(args.side), BigInt(args.quantity)); p.paid += BigInt(args.makerCost); }
       }
       for (const { args } of await event("markets", "PositionSold", { marketId: id })) {
-        if (same(args.seller, account)) { add(Number(args.side), -BigInt(args.quantity)); p.refund -= BigInt(args.costMoved); }
-        if (same(args.maker, account)) { add(Number(args.side), BigInt(args.quantity)); p.refund += BigInt(args.costMoved); }
+        if (same(args.seller, account)) { add(Number(args.side), -BigInt(args.quantity)); p.moved -= BigInt(args.costMoved); }
+        if (same(args.maker, account)) { add(Number(args.side), BigInt(args.quantity)); p.moved += BigInt(args.costMoved); }
       }
       for (const { args } of await event("markets", "PositionMerged", { marketId: id, account })) {
-        p.yes -= BigInt(args.pairs); p.no -= BigInt(args.pairs); p.refund -= BigInt(args.released); p.deferred += BigInt(args.deferred);
+        p.yes -= BigInt(args.pairs); p.no -= BigInt(args.pairs); p.moved -= BigInt(args.released); p.deferred += BigInt(args.deferred);
       }
       return p;
     };
     const redeem = async (key: Exclude<typeof scenarios[number], "exit">) => {
       const fills = await event("markets", "QuoteFilled", { marketId: BigInt(ids[key]!) });
       const outcome = (await api.getMarket({ marketId: ids[key]! })).market.finalOutcome;
+      assert.ok(outcome, `${key} has no final outcome to redeem`);
       const makers = actors.filter((actor) => actor.roles.includes("maker") && fills.some((fill) => fill.args.maker.toLowerCase() === actor.account.address.toLowerCase()));
       for (const trader of [...tradersOf(key), ...makers]) {
         const owed = await replay(BigInt(ids[key]!), trader.account.address);
         // A maker that bought back all it sold has merged its position away and has nothing to redeem.
-        if (makers.includes(trader) && Object.values(owed).every((amount) => amount === 0n)) continue;
+        if (makers.includes(trader) && [owed.yes, owed.no, owed.paid + owed.moved, owed.deferred].every((amount) => amount === 0n)) continue;
         const redeemed = await waitFor(`${key} redemption ${trader.name}`, deadlineFor(key), async () => {
           const rows = await api.getPositions({ address: trader.account.address });
           const redeemed = await event("markets", "PositionRedeemed", { marketId: BigInt(ids[key]!), account: trader.account.address });
@@ -291,9 +293,8 @@ async function main() {
         const receipt = (await event("markets", "PositionRedeemed", { marketId: BigInt(ids[key]!), account: trader.account.address }))[0]!;
         const yes = BigInt(receipt.args.yes), no = BigInt(receipt.args.no);
         assert.deepEqual([yes, no], [owed.yes, owed.no], `${trader.name} shares differ from its fills, sales and merges`);
-        // The current rules refund an INVALID market at cost, sales and merges counted; p2-alpha-1 pays half a unit a share.
-        const invalid = resolutionRulesOf(deployment) === "p2-alpha-1" ? (yes + no) * (collateral.unit / 2n) : owed.refund;
-        assert.equal(payout, outcome === "INVALID" ? invalid : (outcome === "YES" ? yes : no) * collateral.unit + owed.deferred);
+        // Worked out from the events, not from the API row: the contracts refund an INVALID market at cost, and a merge can leave a deferred part.
+        assert.equal(payout, expectedRedeemPayout({ outcome, account: trader.account.address, yes, no, unit: collateral.unit, fills: fills.map((fill) => ({ taker: fill.args.taker, maker: fill.args.maker, takerCost: BigInt(fill.args.takerCost), makerCost: BigInt(fill.args.makerCost) })), moved: owed.moved, deferred: owed.deferred }));
       }
       for (const maker of actors.filter((actor) => actor.roles.includes("maker"))) {
         const position = await platform!.anvil.publicClient.readContract({ address: deployment.generation.markets as Address, abi: agentAbi.markets, functionName: "getPosition", args: [BigInt(ids[key]!), maker.account.address] });

@@ -9,7 +9,7 @@ export function withBase(path: string): string {
 
 // The production origin. build:pages sets NEXT_PUBLIC_SITE_URL to it; generated absolute URLs
 // that must never be relative (robots.txt's sitemap line, sitemap.xml entries) fall back to it.
-export const PRODUCTION_ORIGIN = "https://blinkmarket.xyz";
+const PRODUCTION_ORIGIN = "https://blinkmarket.xyz";
 export const SITE_ORIGIN = (process.env.NEXT_PUBLIC_SITE_URL ?? PRODUCTION_ORIGIN).replace(/\/$/, "");
 
 export function absoluteUrl(path: string): string {

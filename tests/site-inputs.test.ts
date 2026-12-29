@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -10,7 +10,7 @@ import { parse } from "yaml";
 import { isSiteChange } from "../scripts/site-inputs.mjs";
 
 // The Pages workflow redeploys and tags only when one of these paths changed since the last site
-// release. A missed input ships a stale site; a false positive costs one extra deploy and tag.
+// tag. A missed input ships a stale site; a false positive costs one extra deploy and tag.
 
 const script = fileURLToPath(new URL("../scripts/site-inputs.mjs", import.meta.url));
 
@@ -121,17 +121,81 @@ test("the Pages workflow deploys only for a changed site and tags only after a s
   );
 });
 
-test("the tag job publishes a GitHub Release with the tag message, idempotently", () => {
+// The tag step, run as written against a scratch repository with a bare origin. `gh` is a stand-in that records its
+// calls, so a release the step tried to make shows, and nothing reaches GitHub.
+test("the tag job pushes the annotated site tag with its notes, makes no GitHub Release and leaves a tag that exists", () => {
   const step = pages.jobs.tag?.steps?.find((s) => s.run?.includes("git push origin"));
   assert.ok(step?.run, "expected the tagging step");
-  assert.equal(step.env?.GH_TOKEN, "${{ github.token }}");
+  assert.deepEqual(Object.keys(step.env ?? {}).sort(), ["BASELINE", "SHA"], "the step needs no token of its own");
   assert.ok(!step.run.includes("${{"), "no expression inside run:");
-  const create = 'gh release create "$tag" --verify-tag --title "Site release $tag" --notes-file "$RUNNER_TEMP/tag-message.txt"';
-  assert.ok(step.run.includes(create), "expected gh release create with --notes-file");
-  // One release step runs after the tag push and also when the tag already existed, so a re-run heals.
-  assert.ok(step.run.indexOf("git push origin") < step.run.indexOf(create));
-  assert.ok(step.run.includes('gh release view "$tag" >/dev/null 2>&1 || ' + create));
-  assert.ok(!/exit 0/.test(step.run), "an existing tag must not skip the release");
+
+  const root = mkdtempSync(join(tmpdir(), "site-tag-"));
+  try {
+    const origin = join(root, "origin.git");
+    const work = join(root, "work");
+    const bin = join(root, "bin");
+    const calls = join(root, "gh-calls");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${calls}"\nexit 1\n`, { mode: 0o755 });
+    // Committed early on a UTC day, and run in a zone 12 hours behind, where it is still the day before: a tag dated in
+    // the local zone instead of UTC differs.
+    const committed = "2026-03-01T05:00:00Z";
+    const env = {
+      ...process.env,
+      TZ: "Etc/GMT+12",
+      GIT_AUTHOR_DATE: committed,
+      GIT_COMMITTER_DATE: committed,
+      PATH: `${bin}${delimiter}${process.env.PATH}`,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      RUNNER_TEMP: root,
+    };
+    const git = (cwd: string, ...args: string[]) => {
+      const out = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, env, encoding: "utf8" });
+      assert.equal(out.status, 0, `git ${args.join(" ")}: ${out.stderr}`);
+      return out.stdout.trim();
+    };
+    const commit = (subject: string, path: string) => {
+      mkdirSync(dirname(join(work, path)), { recursive: true });
+      writeFileSync(join(work, path), subject);
+      git(work, "add", path);
+      git(work, "commit", "-q", "-m", subject);
+      return git(work, "rev-parse", "HEAD");
+    };
+    const tagStep = (sha: string, baseline: string) =>
+      spawnSync("bash", ["-c", step.run!], { cwd: work, env: { ...env, SHA: sha, BASELINE: baseline }, encoding: "utf8" });
+    const tagOf = (sha: string) => `site-${new Date(committed).toISOString().slice(0, 10)}-${sha.slice(0, 7)}`;
+    const annotation = (tag: string) => git(origin, "tag", "-l", "--format=%(objecttype)%0a%(contents)", tag);
+
+    git(root, "init", "-q", "--bare", origin);
+    git(root, "init", "-q", work);
+    git(work, "remote", "add", "origin", origin);
+    mkdirSync(join(work, "scripts"));
+    copyFileSync(script, join(work, "scripts/site-inputs.mjs"));
+    git(work, "add", "scripts");
+
+    const first = commit("Add the site", "apps/web/page.tsx");
+    const firstRun = tagStep(first, "");
+    assert.equal(firstRun.status, 0, firstRun.stderr);
+    assert.equal(annotation(tagOf(first)), `tag\nSite deploy ${tagOf(first)}\n\nFirst site deploy.`);
+
+    commit("Change the header", "apps/web/header.tsx");
+    commit("Change the API", "apps/api/server.ts");
+    const third = commit("Change the footer", "apps/web/footer.tsx");
+    const next = tagStep(third, tagOf(first));
+    assert.equal(next.status, 0, next.stderr);
+    assert.equal(annotation(tagOf(third)), `tag\nSite deploy ${tagOf(third)}\n\n- Change the header\n- Change the footer`);
+
+    const before = git(origin, "for-each-ref");
+    const again = tagStep(third, tagOf(first));
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, /already exists/);
+    assert.equal(git(origin, "for-each-ref"), before, "an existing tag is left as it is");
+
+    assert.ok(!existsSync(calls), "the step called gh");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("only the tag job may write repository contents", () => {

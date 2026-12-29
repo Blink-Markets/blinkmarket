@@ -23,7 +23,7 @@ _Status: completed — the showcase site shipped on 2026-10-09 (f3ac5a5, 57e7a7e
 - Light mode only.
 - English copy. Terse, factual, no hype.
 - Blink motif (spec §2.1): eye wordmark that blinks about every 6s; every reveal opens like an eyelid (`clip-path: inset(50% 0 50% 0)` → open), not fade/slide; the hero opens from a terracotta seam; an Aperture section opens from a seam on scroll.
-- Every page shows the testnet strip: `Base Sepolia testnet · Test assets have no value · No trading on this site`.
+- Every page shows the testnet strip: `Base Sepolia testnet · No trading on this site`.
 - Sample markets are `mode: "REPLAY"` with fictional companies. The public API is https://api.blinkmarket.xyz.
 - Any hidden-before-animation style must live inside `@media (prefers-reduced-motion: no-preference)`. Without JS or without scroll-timeline support, all content must be visible.
 - No horizontal page scroll at 375px width; 16px minimum side gutter.
@@ -318,7 +318,7 @@ Stub `Architecture.tsx` uses `viewBox="0 0 960 540"`, default title `"Blink targ
 export function TestnetStrip() {
   return (
     <div role="note" className="mono" style={{ background: "var(--cobalt)", color: "var(--paper)", padding: "8px var(--gutter)", textAlign: "center" }}>
-      Base Sepolia testnet · Test assets have no value · No trading on this site
+      Base Sepolia testnet · No trading on this site
     </div>
   );
 }
@@ -384,9 +384,9 @@ import styles from "./SiteFooter.module.css";
 export function SiteFooter() {
   return (
     <footer className={`container ${styles.footer}`}>
-      <p className={styles.line}>Blink Market is an experiment. Test assets only. The website does not trade.</p>
+      <p className={styles.line}>Blink Market is an experiment. The website does not trade.</p>
       <p className="mono">
-        <a href="https://github.com/Blink-Markets/blinkmarket">Source on GitHub</a> · Spec v0.1 · Test assets only
+        <a href="https://github.com/Blink-Markets/blinkmarket">Source on GitHub</a> · Spec v0.1
       </p>
     </footer>
   );

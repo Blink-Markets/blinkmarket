@@ -1,7 +1,7 @@
-import Link from "next/link";
 import type { CSSProperties } from "react";
+import { Link } from "./Link";
 import { withBase } from "../lib/base-path.ts";
-import { buildLandscape, buildStarField } from "../lib/landscape";
+import { buildLandscape, buildStarField, type Sparkle } from "../lib/landscape";
 import styles from "./SiteFooter.module.css";
 
 // SVG attributes use literal hex values (same convention as illustrations/inks.ts); the CSS uses the --footer-* tokens.
@@ -11,6 +11,7 @@ const { sun } = land;
 const twinklers = land.sparkles.filter((q) => q.twinkle);
 const upperTwinklers = buildStarField().sparkles.filter((q) => q.twinkle);
 const eyePath = `M${sun.x - 30} ${sun.y}Q${sun.x} ${sun.y - 26} ${sun.x + 30} ${sun.y}Q${sun.x} ${sun.y + 26} ${sun.x - 30} ${sun.y}Z`;
+const twinkleStyle = (q: Sparkle) => ({ "--drawn-opacity": q.opacity, animationDelay: `${q.delay}s` }) as CSSProperties;
 
 function XIcon() {
   return (
@@ -70,7 +71,7 @@ export function SiteFooter() {
       {/* The static faint stars are the footer's CSS background (/footer-stars.svg, set here so it carries the base path); only the twinkling ones are inline. */}
       <svg className={styles.skyStars} viewBox="0 0 1600 600" preserveAspectRatio="none" aria-hidden="true">
         {upperTwinklers.map((q, i) => (
-          <path key={i} className={styles.twinkle} d={q.d} fill={INK.paper} opacity={q.opacity} style={{ animationDelay: `${q.delay}s` }} />
+          <path key={i} className={styles.twinkle} d={q.d} fill={INK.paper} opacity={q.opacity} style={twinkleStyle(q)} />
         ))}
       </svg>
       <div className="container">
@@ -148,7 +149,7 @@ export function SiteFooter() {
       <div className={styles.land}>
         {/* Static engraving (cached file) keeps the heavy hatch paths out of every page's HTML. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className={styles.engraving} src={withBase("/footer-landscape.svg")} alt="" aria-hidden="true" width={1600} height={360} />
+        <img className={styles.engraving} src={withBase("/footer-landscape.svg")} alt="" aria-hidden="true" width={1600} height={360} loading="lazy" />
         <svg
           className={styles.overlay}
           viewBox={land.viewBox}
@@ -163,7 +164,7 @@ export function SiteFooter() {
             </clipPath>
           </defs>
           {twinklers.map((q, i) => (
-            <path key={i} className={styles.twinkle} d={q.d} fill={INK.paper} opacity={q.opacity} style={{ animationDelay: `${q.delay}s` }} />
+            <path key={i} className={styles.twinkle} d={q.d} fill={INK.paper} opacity={q.opacity} style={twinkleStyle(q)} />
           ))}
           <g clipPath="url(#footer-sky)">
             <path className={styles.rays} d={land.rays} fill="none" stroke={INK.paper} strokeWidth={1.2} strokeLinecap="round" opacity={0.55} />

@@ -1,14 +1,14 @@
 // Deterministic engraved landscape for the site footer (ported from the approved mockup).
 // Pure: same seed, same output. Many small strokes are merged into a few path strings.
 
-export type Layer = { fill: string; hatch: string; strokeWidth: number; opacity: number };
-export type Speckle = { cx: number; cy: number; r: number; opacity: number };
+type Layer = { fill: string; hatch: string; strokeWidth: number; opacity: number };
+type Speckle = { cx: number; cy: number; r: number; opacity: number };
 /** Four-point star; `d` is its path, `delay` (seconds) is only set for the twinkling ones. */
 export type Sparkle = { d: string; opacity: number; twinkle: boolean; delay: number };
 /** Faint star field behind the footer content, in a 1600x600 box stretched to the footer. */
 export type StarField = { viewBox: string; dots: Speckle[]; sparkles: Sparkle[] };
-export type StrokeBucket = { d: string; strokeWidth: number; opacity: number };
-export type Walker = {
+type StrokeBucket = { d: string; strokeWidth: number; opacity: number };
+type Walker = {
   head: { cx: number; cy: number; r: number };
   strokes: { d: string; strokeWidth: number }[];
   pack: { x: number; y: number; width: number; height: number; rx: number };

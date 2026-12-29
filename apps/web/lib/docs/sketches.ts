@@ -372,9 +372,9 @@ const SKETCH_DEFS: Record<SketchName, Sketch> = {
     draw(s) {
       s.title(600, "Join by yourself", "each step does only what is missing, so the list can be rerun");
       flowRows(s, [
-        ["Before you start", "grey", "your own wallet · a node for chain 84532 · the API URL · test funds"],
+        ["Before you start", "grey", "your own wallet · test ETH · an RPC for chain 84532 · the API URL"],
         ["1 · Read the generation", "blue", "GET /v1/deployment; check chainId 84532; read addresses + params"],
-        ["2 · Claim test funds", "yellow", "if bUSD is below minRoleStake + registrationFee, call BlinkFaucet.claim()"],
+        ["2 · Claim from the faucet", "yellow", "if bUSD is below minRoleStake + registrationFee, call BlinkFaucet.claim()"],
         ["3 · Register", "green", "approve the registration fee, then BlinkRegistry.register()"],
         ["4 · Join roles", "purple", "stake with joinRole; a juror stakes BlinkToken; a keeper needs none"],
         ["5 · Prove the wallet", "orange", "challenge → sign the exact message → verification issues the API key"],
@@ -423,7 +423,7 @@ const SKETCH_DEFS: Record<SketchName, Sketch> = {
       s.title(600, "Never trust the relay's quote", "await verifySignedQuote before you approve or fill");
       flowRows(s, [
         ["1 · Quote arrives", "orange", "a maker's signed offer, listed by the relay exactly as posted"],
-        ["2 · Build the context", "blue", "trusted deployment, indexed market, your RFQ, latest block time, feeBps"],
+        ["2 · Build the context", "blue", "trusted deployment and its unit, indexed market, your RFQ, latest block time, feeBps"],
         ["3 · Identity + terms", "purple", "generation, maker and taker; market, spec hash, side and quantity"],
         ["4 · Limits + signature", "yellow", "price 1..9999; lifetime, validity, expiry, after-close; the signature"],
         ["5 · VerifiedQuote", "green", "digest, takerCost, fee and maxCost — approve only after the call resolves"],
@@ -519,7 +519,7 @@ const SKETCH_DEFS: Record<SketchName, Sketch> = {
       s.text(980, 374, "bUSD collateral · approve / balanceOf / allowance", { size: 13 });
       s.box(815, 419, 330, 92, { fill: HL.purple });
       s.text(980, 456, "BlinkToken", { size: 22, bold: true });
-      s.text(980, 486, "test token jurors stake; replaced by a stablecoin", { size: 14 });
+      s.text(980, 486, "jurors stake it; replaced by a stablecoin", { size: 14 });
       s.box(815, 531, 330, 92, { fill: HL.grey });
       s.text(980, 568, "BlinkAnchor", { size: 22, bold: true });
       s.text(980, 598, "first-seen times for forecast roots", { size: 14 });
