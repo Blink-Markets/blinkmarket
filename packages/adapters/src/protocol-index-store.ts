@@ -667,15 +667,17 @@ export function postgresProtocolReader(
       );
       return rows[0]?.data ?? null;
     },
-    async markets({ states, after, limit }) {
+    async markets({ states, after, limit, order }) {
       if (
         !Number.isSafeInteger(limit) ||
         limit < 1 ||
-        (after !== undefined && !/^\d+$/.test(after))
+        (after !== undefined && !/^\d+$/.test(after)) ||
+        (order !== undefined && order !== "asc" && order !== "desc")
       )
         throw new Error("INVALID_MARKET_PAGE");
+      const descending = order === "desc";
       const { rows } = await db.query<{ data: ProtocolMarket }>(
-        `SELECT data FROM protocol.markets WHERE deployment_id=$1 AND ($2::text[] IS NULL OR data->>'state'=ANY($2)) AND ($3::numeric IS NULL OR (data->>'marketId')::numeric>$3) ORDER BY (data->>'marketId')::numeric LIMIT $4`,
+        `SELECT data FROM protocol.markets WHERE deployment_id=$1 AND ($2::text[] IS NULL OR data->>'state'=ANY($2)) AND ($3::numeric IS NULL OR (data->>'marketId')::numeric ${descending ? "<" : ">"} $3) ORDER BY (data->>'marketId')::numeric ${descending ? "DESC" : "ASC"} LIMIT $4`,
         [deploymentId, states ?? null, after ?? null, limit + 1],
       );
       const items = rows.slice(0, limit).map((r) => r.data);
