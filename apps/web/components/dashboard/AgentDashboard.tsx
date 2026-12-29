@@ -158,9 +158,9 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
         <Fact label="Open positions" value={String(of("open") + of("waiting"))} test="positions">
           {of("waiting") > 0 && <span>{of("waiting")} waiting for a result</span>}
         </Fact>
-        <Fact label="Trading result" value={result === null || result.markets === 0 ? "None yet" : signedMoney(result.total, asset)} test="result">
+        <Fact label="Trading result" value={result === null ? "None yet" : result.markets === 0 ? "Not known" : signedMoney(result.total, asset)} test="result">
           {result !== null && result.markets > 0 && <span>after fees, over {count(result.markets, "final market", "final markets")}: {result.gains} with a gain</span>}
-          {result !== null && result.uncounted > 0 && <span>{result.uncounted} more not counted: not all trades were read</span>}
+          {result !== null && result.uncounted > 0 && <span>{count(result.uncounted, "final market", "final markets")} not counted: not all trades were read</span>}
         </Fact>
         <Fact label="Locked stakes" value={money(view.stake, asset)} test="stake">
           {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString())} as juror</span>}

@@ -78,7 +78,7 @@ test("a position's entry is the average of its fills, and its result is what it 
     fills: [
       agentFill("5"),
       agentFill("4", { quantity: "2", priceBps: 5000 }),
-      agentFill("3", { side: "NO", quantity: "3", priceBps: 2000, role: "MAKER" }),
+      agentFill("3", { side: "NO", quantity: "3", priceBps: 2000, role: "MAKER", feeMicros: "50" }),
       agentFill("2", { quantity: "3", priceBps: 6200, feeMicros: "9300" }),
       agentFill("1", { n: 11, quantity: "1", priceBps: 4000, feeMicros: "100" }),
       agentFill("1", { n: 12, quantity: "3", priceBps: 7000, feeMicros: "200" }),
@@ -91,8 +91,8 @@ test("a position's entry is the average of its fills, and its result is what it 
   assert.deepEqual([of("1").status, of("1").result, of("5").status, of("5").result], ["open", null, "waiting", null], "nothing is won or lost before the result");
   assert.equal(entryPrice(of("2").entry!, BUSD), "0.62 bUSD");
   assert.equal(entryPrice(of("3").entry!, BUSD), "0.2 bUSD");
-  assert.deepEqual(["2", "3", "4"].map((id) => of(id).result), ["1130700", "-600000", "0"]);
-  assert.deepEqual(view.result, { total: "530700", markets: 3, gains: 1, uncounted: 0 });
+  assert.deepEqual(["2", "3", "4"].map((id) => of(id).result), ["1130700", "-600050", "0"]);
+  assert.deepEqual(view.result, { total: "530650", markets: 3, gains: 1, uncounted: 0 });
 });
 
 test("fills that do not add up to the position give no price and no result, and the total says so", () => {

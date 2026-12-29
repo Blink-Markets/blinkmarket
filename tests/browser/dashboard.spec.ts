@@ -146,6 +146,13 @@ test("a part that cannot be read is an error, never an empty list, and Try again
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
 });
 
+test("trades that cannot be read are an error, never an agent that has not traded", async ({ page }) => {
+  await stubApi(page, agentRoutes({ [`${account}/fills`]: { status: 404, body: {} } }));
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-error")).toHaveText(/The API returned an error\./);
+  await expect(page.getByTestId("agent-trades")).toHaveCount(0);
+});
+
 test("a juror's rewards are a lower bound, never an amount to claim", async ({ page }) => {
   await stubApi(page, agentRoutes({ [account]: { body: accountBody({ juror: JUROR }) } }));
   await page.goto(open(AGENT));
@@ -253,8 +260,8 @@ test("trades beyond what the page reads leave a price and a result out, never a 
   await stubApi(page, agentRoutes({ [`${account}/fills`]: { body: fillsBody([agentFill("9", { quantity: "1" })], `1:0x${"ef".repeat(32)}`) } }));
   await page.goto(open(AGENT));
   await expect(page.getByTestId("agent-position").first()).toContainText("Not known: its trades were not all read");
-  await expect(page.getByTestId("agent-fact-result")).toContainText("None yet");
-  await expect(page.getByTestId("agent-fact-result")).toContainText("2 more not counted");
+  await expect(page.getByTestId("agent-fact-result")).toContainText("Not known");
+  await expect(page.getByTestId("agent-fact-result")).toContainText("2 final markets not counted");
   await expect(page.getByTestId("agent-incomplete")).toContainText("the oldest trades can be missing");
 });
 
