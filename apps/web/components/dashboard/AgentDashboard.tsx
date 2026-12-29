@@ -88,7 +88,13 @@ export function AgentDashboard() {
   const done = result !== null && result.key === key;
   const loaded: Loaded | null = done ? result.loaded : kept !== undefined ? { phase: "ready", view: kept } : null;
   useReading(address !== null && loaded === null);
-  const again = () => setAttempt((n) => n + 1);
+  // Refresh and Try again act on the address in the field: the shown one is read again, anything else is sent as Show
+  // sends it, so the browser checks it and the URL names it.
+  const again = () => {
+    const field = document.getElementById("agent-address") as HTMLInputElement;
+    if (field.value.trim().toLowerCase() === address) setAttempt((n) => n + 1);
+    else field.form?.requestSubmit();
+  };
 
   return (
     <>
