@@ -1,5 +1,5 @@
-import type { AgentView, Asset, PositionRow, PositionStatus, RoleRow } from "../../content/agent-view.ts";
-import type { getAccount, getForecaster, listEveryMarket, listPositions } from "./reader.ts";
+import type { AgentView, Asset, Entry, PositionRow, PositionStatus, RoleRow, TradeRow } from "../../content/agent-view.ts";
+import type { getAccount, getForecaster, listEveryMarket, listFills, listPositions } from "./reader.ts";
 import { isMarketId } from "./reader.ts";
 import { stateLabel, toLiveRows } from "./to-view.ts";
 
@@ -7,13 +7,38 @@ import { stateLabel, toLiveRows } from "./to-view.ts";
 
 type Account = Awaited<ReturnType<typeof getAccount>>;
 type Positions = Awaited<ReturnType<typeof listPositions>>;
+type Fills = Awaited<ReturnType<typeof listFills>>;
 type Markets = Awaited<ReturnType<typeof listEveryMarket>>;
 type Forecaster = Awaited<ReturnType<typeof getForecaster>>;
 
 const ORDER: Record<PositionStatus, number> = { claim: 0, waiting: 1, open: 2, finished: 3 };
 const sum = (values: readonly string[]) => values.reduce((total, value) => total + BigInt(value), 0n).toString();
 
-function toPosition(p: Positions["items"][number], market: Markets["items"][number] | undefined, unit: bigint, readAt: number): PositionRow {
+/** The market's page, built from a validated id, and its title. */
+const linkOf = (marketId: string, market: Markets["items"][number] | undefined) => ({
+  href: isMarketId(marketId) ? `/markets/live/?id=${marketId}` : null,
+  title: market?.spec.ok ? market.spec.spec.title : `Market ${marketId}`,
+});
+
+/**
+ * What the position cost, from its fills: shares come from nowhere else. The fills and the position are two reads, and
+ * the oldest fills can be missing, so they count only when they add up to the shares held. Redeeming takes the shares
+ * away, so there the list of fills has to be whole, and read after the positions.
+ */
+function toEntry(p: Positions["items"][number], fills: Fills["items"], more: boolean): Entry | null {
+  const side = (name: "YES" | "NO") => {
+    const own = fills.filter((f) => f.side === name);
+    return { shares: BigInt(sum(own.map((f) => f.quantity))), cost: BigInt(sum(own.map((f) => f.costMicros))) };
+  };
+  const yes = side("YES");
+  const no = side("NO");
+  const redeemed = p.yesShares === "0" && p.noShares === "0";
+  if (redeemed ? more || fills.length === 0 : yes.shares !== BigInt(p.yesShares) || no.shares !== BigInt(p.noShares)) return null;
+  const price = ({ shares, cost }: typeof yes) => (shares === 0n ? null : (cost / shares).toString());
+  return { cost: (yes.cost + no.cost).toString(), fees: sum(fills.map((f) => f.feeMicros)), yesPrice: price(yes), noPrice: price(no) };
+}
+
+function toPosition(p: Positions["items"][number], market: Markets["items"][number] | undefined, entry: Entry | null, unit: bigint, readAt: number): PositionRow {
   // The position and the list are two reads: the state comes from the position, the title and the close from the list.
   const closeAt = market?.market.closeAt ?? null;
   const yes = BigInt(p.yesShares);
@@ -36,16 +61,24 @@ function toPosition(p: Positions["items"][number], market: Markets["items"][numb
   }
   return {
     marketId: p.marketId,
-    href: isMarketId(p.marketId) ? `/markets/live/?id=${p.marketId}` : null,
-    title: market?.spec.ok ? market.spec.spec.title : `Market ${p.marketId}`,
+    ...linkOf(p.marketId, market),
     // A market that was not read may have reached its close: the contract calls it OPEN until a result is proposed.
     state: closeAt === null && p.marketState === "OPEN" ? "Open or closed: its close was not read" : stateLabel({ state: p.marketState, finalOutcome: p.finalOutcome, closeAt: closeAt ?? Infinity }, readAt),
     status,
     yes: p.yesShares,
     no: p.noShares,
     amount,
+    entry,
+    result: entry === null || status === "open" || status === "waiting" ? null : (BigInt(amount) - BigInt(entry.cost) - BigInt(entry.fees)).toString(),
     closeAt,
   };
+}
+
+function toResult(rows: readonly PositionRow[]): AgentView["result"] {
+  const final = rows.filter((r) => r.status === "claim" || r.status === "finished");
+  const results = final.flatMap((r) => (r.result === null ? [] : [r.result]));
+  if (final.length === 0) return null;
+  return { total: sum(results), markets: results.length, gains: results.filter((r) => BigInt(r) > 0n).length, uncounted: final.length - results.length };
 }
 
 /** The roles the address holds or still has a stake in. A juror stakes tokens instead, which `juror` has. */
@@ -75,14 +108,16 @@ function toJuror(juror: Account["juror"]): AgentView["juror"] {
 }
 
 /** `readAt` (unix seconds) is when the reads began. */
-export function toAgentView(read: { asset: Asset; account: Account; positions: Positions; markets: Markets; forecaster: Forecaster }, readAt: number): AgentView {
-  const { asset, account, positions, markets, forecaster } = read;
+export function toAgentView(read: { asset: Asset; account: Account; positions: Positions; fills: Fills; markets: Markets; forecaster: Forecaster }, readAt: number): AgentView {
+  const { asset, account, positions, fills, markets, forecaster } = read;
   const address = account.address.toLowerCase();
   // What a winning share pays: one whole collateral token.
   const unit = 10n ** BigInt(asset.decimals);
   const byId = new Map(markets.items.map((item) => [item.market.marketId, item]));
+  const fillsOf = new Map<string, Fills["items"]>();
+  for (const f of fills.items) fillsOf.set(f.marketId, [...(fillsOf.get(f.marketId) ?? []), f]);
   const rows = positions.items
-    .map((p) => toPosition(p, byId.get(p.marketId), unit, readAt))
+    .map((p) => toPosition(p, byId.get(p.marketId), toEntry(p, fillsOf.get(p.marketId) ?? [], fills.more), unit, readAt))
     // Newest market first within a status.
     .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (BigInt(a.marketId) < BigInt(b.marketId) ? 1 : -1));
   const roles = toRoles(account.roles);
@@ -90,8 +125,20 @@ export function toAgentView(read: { asset: Asset; account: Account; positions: P
     address,
     readAt,
     asset,
-    stale: account.index.stale || positions.stale || markets.stale,
+    stale: account.index.stale || positions.stale || fills.stale || markets.stale,
     positions: rows,
+    trades: fills.items.map((f): TradeRow => ({
+      digest: f.digest,
+      ...linkOf(f.marketId, byId.get(f.marketId)),
+      role: f.role === "TAKER" ? "Taker" : "Maker",
+      side: f.side,
+      quantity: f.quantity,
+      price: ((unit * BigInt(f.priceBps)) / 10_000n).toString(),
+      cost: f.costMicros,
+      fee: f.feeMicros,
+      at: f.filledAt,
+      txHash: f.txHash,
+    })),
     created: toLiveRows(markets.items.filter((item) => item.market.creator.toLowerCase() === address), readAt).map((row) => ({
       marketId: row.id,
       href: row.href,
@@ -105,8 +152,9 @@ export function toAgentView(read: { asset: Asset; account: Account; positions: P
     roles,
     stake: sum(roles.map((r) => r.stake)),
     claimable: sum(rows.filter((r) => r.status === "claim").map((r) => r.amount)),
+    result: toResult(rows),
     juror: toJuror(account.juror),
     forecasts: forecaster === null || forecaster.n === 0 ? null : { scored: forecaster.n, meanBrier: forecaster.meanBrier },
-    incomplete: positions.more || markets.more,
+    incomplete: positions.more || fills.more || markets.more,
   };
 }
