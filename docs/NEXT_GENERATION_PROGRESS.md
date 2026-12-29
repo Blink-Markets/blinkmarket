@@ -209,6 +209,8 @@ Verification of the update: all 441 contract tests passed (the branch of Task 6 
 
 Verification of the update: `check-changed` against the branch of Task 1 passed (1,131 tests), all 103 Anvil tests passed, and `pnpm build:services` and `pnpm test:service-build` (4 passed) passed. The PostgreSQL-backed commands, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.
 
+**Update to `main`, 2026-12-29.** The branch first took the final head of #132 (`fab595e`), so that the squash of stage 1 and #132 no longer conflicted with their own commits, and then `main` at `e94a4c8`. Only this record conflicted, and no source or test of this task had to change: the diff of the task is the one from before. The results are in the pull request.
+
 ### Task 3. The manifest's two shapes
 
 **Status.** Implemented, in pull request #148.
@@ -230,6 +232,8 @@ Verification of the update: `check-changed` against the branch of Task 1 passed 
 One test also had to change: the tracked-store stub in the shape tests answers `tracked`, which the store gained on `main`. No source had to change. The Low about `vault-shares.test.ts` is fixed by `f6facb8`, which came in with this update: the redemption test states the assets at the redeeming block. The other Lows still apply. `docs/DEVELOPMENT.md` now also says that the deployer reads a previous registry with the current ABI (a Nit of the review of #133).
 
 Verification of the update: `check-changed` against the branch of Task 2 passed (96 test files, with the contract compile, type checks, lint and boundaries), all 103 Anvil tests passed, and `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check passed. `pnpm test:postgres` (51 passed), `pnpm drill:restore:test`, `pnpm alpha:local` and the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped) passed. No contract differs from the base, so the Foundry suites were not run for this update. Firefox, WebKit and the autonomous drill test were not run locally; CI runs the first two, and the drill nightly.
+
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 2 with its update to `main` at `e94a4c8`. `packages/client/src/index.ts` conflicted, where both sides export one more function; both are kept. The results are in the pull request.
 
 ### Task 4. Jurors stake shares
 
@@ -261,6 +265,8 @@ The three Lows of the review still apply.
 Verification of the update: 447 Foundry tests and both invariant seeds passed; all 104 Anvil tests; the autonomous drill on PGlite; `pnpm q13:invariants` (10,000 scenarios, seed 1); `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check; `pnpm test:postgres` (51 passed), `pnpm drill:restore:test` and `pnpm alpha:local`; the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped); and `check-changed` against the branch of Task 3. Firefox, WebKit and `tests/cdp` were not run locally; CI runs the browsers, and `tests/cdp` needs credentials.
 
 **Review of the update, 2026-12-28.** The human review of `9d783bd` found that the default juror stake leaves almost no room for markets, and that neither the plan nor the agents' README said so. On a local Anvil deployment with the preset parameters, one, two and three jurors on the default of 10 shares leave room for 0.5, 1 and 1.5 shares of open payout: 0, 1 and 1 pairs. The default stays: a stake that opens one pair (20) and the registration fee cost 20.5, more than the one claim of 20 USDC that has to fund a role (O-34). The README now says that each open pair needs 20 staked shares, with a table and the setting for 25 pairs, and a test checks its figures against the presets. No source changed.
+
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 3 with its update to `main` at `e94a4c8`. Three documents conflicted in their wording. One test that `main` added had to change, although it did not conflict and still compiled: the website's live-stack test staked the platform token, and now stakes shares. The results are in the pull request.
 
 ### Task 5. The house contracts go
 
