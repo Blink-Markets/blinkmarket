@@ -10,6 +10,7 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 - **2026-12-17, draft pull requests until the open issues are dealt with.** The user: "這些下一代合約的改動可以先做發draft但不合併，等到issue都處理好再進行接上主線合併" (English gloss: "the next-generation contract changes can be done now and opened as drafts, but not merged; once the issues are all dealt with, connect them to the main line and merge"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified. Each task's branch starts from the branch of the task before it, and its pull request targets that branch, so the diffs stay separate.
 - **2026-12-20, stage 1 is merged.** The contract issues are dealt with, and the user agreed to bring the stage 1 pull requests up to `main` and merge them in order, each after a review and a green `ci-ok`. Later stages stay drafts.
 - **2026-12-24, stage 2 leaves draft.** The user asked to "start change those PRs related to #81 and #93 to review state" and agreed to the plan for it: #132, #133, #148, #149, #153 and #156 are brought up to date from the bottom of the stack and marked ready for review. Their merge is a separate decision. This replaces "Later stages stay drafts" above for these six.
+- **2026-12-29, the rest of the stack leaves draft.** The user: "應該差不多可以把draft PR都依序接上，請對應的人進行review了" (English gloss: "it is about time to connect all the draft pull requests in order and ask the right people to review them"). #193, #195, #157, #158, #160, #163 and #164 are one chain on top of #156, brought up to `main` from the bottom, and #155 goes to `main` by itself. One person reviews a pull request. Two review #157, which changes the numbers of the roles, and #158, which is large; both change the contracts and the services behind them. Their merge is a separate decision.
 
 ## Stage 1. Unit of account
 
@@ -359,7 +360,7 @@ The plan is on `main` (#151). Task 1, the reference model of a position, is #155
 
 ### Task 2. One trader role
 
-**Status.** Implemented, in a draft pull request on the end of stage 2.
+**Status.** Implemented, in a pull request on the end of stage 2.
 
 **Scope.** `TRADER` has number 2 and replaces TAKER and FORECASTER; the registry refuses number 3 with `RoleRetired`, and the later numbers do not move. Off chain one helper, `roleNamesOf`, gives a deployment's names, from the same check that already tells `p2-alpha-1` from the current contracts. `p2-alpha-1` keeps its two names in the index, the API and the agents. Migration 0038 widens the role check of two tables. An agent that forecasts and trades stakes once.
 
@@ -373,7 +374,7 @@ The plan is on `main` (#151). Task 1, the reference model of a position, is #155
 
 ### Task 3. Selling and merging in the contracts
 
-**Status.** Implemented, in a draft pull request on Task 2.
+**Status.** Implemented, in a pull request on Task 2.
 
 **Scope.** `BlinkMarkets.fillQuote` opens or sells, by the signed `action`, and merges YES and NO in every fill. `redeem` and `positionCost` pay the claims that a sale or a merge leaves, and `positionClaims` reads them. The caps look at the state after the merges. `BlinkResolution.commitVote` refuses any account with an interest in the market. The rules are in [P1 protocol contracts](P1_PROTOCOL_CONTRACTS.md#selling-and-merging).
 
@@ -407,7 +408,7 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 
 ### Task 4. Requests to sell, bids and their check
 
-**Status.** Implemented, in a draft pull request on Task 3. The index, the log reader and the signed quote of this task came with Task 3.
+**Status.** Implemented, in a pull request on Task 3. The index, the log reader and the signed quote of this task came with Task 3.
 
 **Scope.**
 - `POST /v1/rfqs` takes `action`. A request to sell needs the shares and no role, and the cap on one fill does not apply. Migration 0039 stores the action.
@@ -431,7 +432,7 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 
 ### Task 5. The reference agents and the drill
 
-**Status.** Implemented, in a draft pull request on Task 4.
+**Status.** Implemented, in a pull request on Task 4.
 
 **Scope.**
 - The maker bids on requests to sell: its probability less 3 points, less 5% of the shortfall, and nothing above a shortfall of 0.20 a share. It signs the cost it priced as `minCost`.
@@ -459,3 +460,23 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 - The drill's `expectedRedeemPayout` also takes what sales and merges moved and deferred, with a test.
 
 **Left for later.** A sale does not set a refusing maker aside: one that keeps bidding highest and refusing can hold the trader's sales up until the market closes. The position still redeems.
+
+### Task 6. The attack runs, and closing the stage
+
+**Status.** The runs are done. T-13b misses its rule as registered. On 2026-12-23 the user accepted that for the testnet, with the miss recorded and the risk disclosed; it must be decided again before mainnet. The stage closes when its pull requests are merged.
+
+**Scope.** T-2, T-13b, T-29, T-50, T-52 and T-53 under early exit (O-58). The criteria were registered in their own commit, and the user approved them on 2026-12-23 before any strategy ran.
+
+**Results** ([details](superpowers/specs/2026-12-23-q13-early-exit-results/README.md)).
+- T-2, T-50, T-52 and T-53 meet their rules, and every prediction worked out by hand holds. T-2 does so with a losing round trip counted as 0; the registered formula, word for word, gives too deep a number in 36 cells and none in 72. T-29 meets the rule for early exit, and its row still fails as before.
+- T-13b: INVALID cancels the losses of a sponsor's trades and leaves its realised gains. The registered rule allows only the sum of both, which 4,048 of 52,373 orders pass. Without a sale the trades pay nothing on INVALID, so early exit is what lets a gain be kept; the refund of the losses is the older rule O-47. A sponsor with two accounts needs no price move for such a gain: it can mint cheap shares and sell them to a maker.
+- T-52: the shortfall limit of 0.20 bounds the loss of the maker's pair and not the other party's gain. That party gains above a chance of INVALID that is 3.06% at the lowest.
+- The safe depth of a maker that follows a baseline falls from 14.4 to 9.4 shares in the worked example. The depth rule of the bounty stage has to use the new number.
+
+**Room left.** `BlinkMarkets` is 22,193 bytes, with 2,383 left. `BlinkResolution` is 23,914 bytes, with 662 left.
+
+**Verification.** `tests/q13-early-exit.test.ts` pins the hash of the criteria and repeats every run but the full sweep of T-2, of which it repeats one window.
+
+**Review.** Round 1, by an agent that did not write the change, asked for changes: one High (the break-even chance of T-52 was given as 1 in 6, from the maker's shortfall instead of the party's gain) and three Medium (the reading of the T-2 formula was not disclosed, the text on T-13b left out that early exit is the source of the kept gain, and the tests did not protect the results of T-2 and T-13b). All are fixed here, with three Lows. Round 2 approved the change with three Lows, fixed after it: the case of the sponsor with two accounts was not stated, the main number of T-2 was not pinned, and an indentation.
+
+**Update to `main`, 2026-12-29.** The branch took Task 5 with its update to `main` at `e94a4c8`. Only this document conflicted.
