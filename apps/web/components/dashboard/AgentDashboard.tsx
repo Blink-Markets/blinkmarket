@@ -27,11 +27,14 @@ async function load(address: string): Promise<Loaded> {
   try {
     const [reader, { toAgentView }] = await Promise.all([import("../../lib/api/reader.ts"), import("../../lib/api/to-agent.ts")]);
     const readAt = Math.floor(Date.now() / 1000);
+    const held = reader.listPositions(address);
     const [account, asset, positions, fills, markets, forecaster] = await Promise.allSettled([
       reader.getAccount(address),
       reader.getAsset(),
-      reader.listPositions(address),
-      reader.listFills(address),
+      held,
+      // Only once the positions are read: the index can move on between two answers, and a redeemed position no longer
+      // says which trades belong to it. A list of fills older than the positions would then give a wrong result.
+      held.then(() => reader.listFills(address)),
       reader.listEveryMarket(),
       reader.getForecaster(address),
     ]);

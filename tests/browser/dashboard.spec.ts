@@ -86,6 +86,7 @@ test("amounts are in the unit of the deployment the API serves", async ({ page }
   await page.goto(open(AGENT));
   await expect(page.getByTestId("agent-position")).toContainText(/0\.5 tvUSDC\s*Paid 2 tvUSDC/);
   await expect(page.getByTestId("agent-position")).toContainText("Pays up to 4 tvUSDC");
+  await expect(page.getByTestId("agent-fact-result")).toContainText("None yet");
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("0 tvUSDC");
   await expect(page.getByRole("main")).not.toContainText("bUSD");
 });
@@ -144,6 +145,35 @@ test("a part that cannot be read is an error, never an empty list, and Try again
   down = false;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+});
+
+test("the trades are read after the positions, so a result never lacks a trade the positions already count", async ({ page }) => {
+  // The index catches up while the page reads: it then has a second trade in market 9 and its redemption.
+  let caughtUp = false;
+  let others = 0;
+  let release = () => {};
+  const allAsked = new Promise<void>((resolve) => (release = resolve));
+  const routes = agentRoutes();
+  const asked = (path: string) => () => {
+    if (++others === 2) release();
+    return routes[path]!;
+  };
+  const first = agentFill("9", { n: 1, quantity: "10", priceBps: 6000 });
+  const second = agentFill("9", { n: 2, quantity: "30", priceBps: 9000 });
+  await stubApi(page, {
+    ...routes,
+    "/v1/markets": asked("/v1/markets"),
+    [`/v1/forecasters/${AGENT}`]: asked(`/v1/forecasters/${AGENT}`),
+    [`${account}/positions`]: async () => {
+      await allAsked;
+      caughtUp = true;
+      return { body: positionsBody([agentPosition("9", { marketState: "FINAL", finalOutcome: "YES", payoutMicros: "0", redeemedPayoutMicros: "40000000" })]) };
+    },
+    [`${account}/fills`]: () => ({ body: fillsBody(caughtUp ? [second, first] : [first]) }),
+  });
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-fact-result")).toContainText("+7 bUSD");
+  await expect(page.getByTestId("agent-trade")).toHaveCount(2);
 });
 
 test("trades that cannot be read are an error, never an agent that has not traded", async ({ page }) => {

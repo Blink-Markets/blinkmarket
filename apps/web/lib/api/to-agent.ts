@@ -23,7 +23,7 @@ const linkOf = (marketId: string, market: Markets["items"][number] | undefined) 
 /**
  * What the position cost, from its fills: shares come from nowhere else. The fills and the position are two reads, and
  * the oldest fills can be missing, so they count only when they add up to the shares held. Redeeming takes the shares
- * away, so there the list of fills has to be whole.
+ * away, so there the list of fills has to be whole, and read after the positions.
  */
 function toEntry(p: Positions["items"][number], fills: Fills["items"], more: boolean): Entry | null {
   const side = (name: "YES" | "NO") => {
