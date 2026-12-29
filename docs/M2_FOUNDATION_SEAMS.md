@@ -2,6 +2,8 @@
 
 > Historical (v0.1): this records the v0.1 foundation. P2 retired parts of it (the v0.1 chain schema and ABI module were replaced by the protocol index in Task 5), so check the code before relying on any seam described here. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
+
 This slice lands the shared seams that later M2/M3 workstreams build on in parallel without editing the same code paths: an API route-service registry, the chain index schema (migration 0007) with a business clock, the canonical Blink ABI module, test helpers, the new API modes and the full job-type list. It adds no business behavior: no route service is registered, nothing writes the new tables, no transaction is signed or sent, and trading stays disabled.
 
 ## What was added
@@ -17,7 +19,7 @@ This slice lands the shared seams that later M2/M3 workstreams build on in paral
 | API modes | `apps/api/src/config.ts`, `main.ts` | `scaffold < identity < preparation < approval < markets < trading`. `markets` also needs `BLINK_DEPLOYMENT_ID` (`MARKETS_CONFIGURATION_REQUIRED`); `trading` also needs `SIGNER_URL`, `SIGNER_CALLER_TOKEN` and `BASE_SEPOLIA_RPC_URL` (`TRADING_CONFIGURATION_REQUIRED`). For now both compose the approval-mode services and register no route service. |
 | Chain index schema | `0007_chain_index.sql` | `blink.now()`, `chain.cursors` (fenced lease), `blocks`, `events`, and the rebuildable projections `markets`, `positions`, `maker_state`, `quote_digests`, `takers`. Only `blink_indexer` writes; events and blocks can change only their `canonical` flag. |
 | Business clock | `blink.now()`, `assertProductionClock` | `blink.now()` is `clock_timestamp()` plus the optional `blink.test_clock_offset_seconds` setting for local harnesses. `assertProductionClock(pool, allowTestClock)` throws `TEST_CLOCK_FORBIDDEN` when the setting is non-empty and test clocks are not allowed. |
-| ABI module | `packages/adapters/src/blink-abi.ts` | `blinkMarketAbi`, `blinkTestUsdAbi`, `blinkEventNames` / `BlinkEventName`, written with `parseAbi`. `tests/blink-abi.test.ts` compares each entry with the compiled artifact. |
+| ABI module | [packages/adapters/src/blink-abi.ts] | `blinkMarketAbi`, `blinkTestUsdAbi`, `blinkEventNames` / `BlinkEventName`, written with `parseAbi`. [tests/blink-abi.test.ts] compares each entry with the compiled artifact. |
 | Job types | `packages/domain/src/index.ts`, `apps/worker/src/registry.ts` | `JobType` and the worker registry list the same 19 job types. |
 | Test helpers | `tests/helpers/database.ts`, `tests/helpers/anvil.ts` | `createTestDatabase`, `inviteAgent`, `bindWallet` (PGlite, one serialized session); `startAnvil`, `deployBlink` (isolated local Anvil with chain ID 84532, public test mnemonic, snapshot/revert/mine/timestamp helpers). |
 | Scripts and CI | `package.json`, `.github/workflows/ci.yml` | `check` runs `check:contracts` before `test` (tests read `contracts/artifacts`). `test:postgres` runs every file in `tests/postgres/`. New `test:anvil`, which CI runs after `test:contracts`. |
@@ -31,7 +33,7 @@ Run on 2026-10-14.
 - `pnpm build:services && pnpm test:service-build`: exit 0, 2 bundle tests pass.
 - `pnpm test:anvil`: exit 0, 1 test (Anvil start, contract deployment, manifest parsing, snapshot/revert, next-block timestamp, stop).
 - `TEST_POSTGRES_ADMIN_URL=… pnpm test:postgres` against a local PostgreSQL 17: exit 0, the existing identity concurrency test passes with migrations through 0007 applied to real PostgreSQL. A throwaway script (not committed) also confirmed on that server that `blink.now()` honors a database-level offset and that `assertProductionClock` refuses it.
-- New tests: `tests/api-route-services.test.ts`, `tests/api-config.test.ts`, `tests/chain-index-migration.test.ts`, `tests/blink-abi.test.ts`, `tests/job-registry.test.ts`, `tests/database-helpers.test.ts`, `tests/anvil/helper.test.ts`.
+- New tests: `tests/api-route-services.test.ts`, `tests/api-config.test.ts`, `tests/chain-index-migration.test.ts`, [tests/blink-abi.test.ts], `tests/job-registry.test.ts`, `tests/database-helpers.test.ts`, `tests/anvil/helper.test.ts`.
 - `tests/database.test.ts` previously asserted exactly six migrations; it now counts the migration files so adding a migration no longer edits it.
 
 ## Remaining limits
@@ -41,3 +43,6 @@ Run on 2026-10-14.
 - The public read limit is in-process (one API instance) and keyed by `request.ip`; behind a proxy every client shares the proxy's address until trusted-proxy handling is configured. Many distinct addresses can evict an active client's bucket, which bounds memory at the cost of strictness. A shared limiter is an open item before horizontal scaling.
 - At this foundation checkpoint, `/v1/health` still reported not-ready in every stage (it carried a `tradingEnabled` flag then; issue #118 removed it). Task 16a subsequently wired real health/readiness in trading mode; scaffold through markets still report not-ready. See [M5_HEALTH_METRICS.md](M5_HEALTH_METRICS.md).
 - The Fastify request logger stays enabled, so route tests print request log lines.
+
+[packages/adapters/src/blink-abi.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/packages/adapters/src/blink-abi.ts
+[tests/blink-abi.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/eb198e4/tests/blink-abi.test.ts

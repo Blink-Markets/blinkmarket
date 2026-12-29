@@ -16,11 +16,13 @@ import type {
   ProtocolVote,
   RoleName,
 } from "@blink/schemas";
-import type { ProtocolPosition, ProtocolTemplate } from "./chain-index.js";
+import type { ProtocolFill, ProtocolPosition, ProtocolTemplate } from "./chain-index.js";
 
 /** A keyset page: `next` is the `after` value of the following page, null on the last one. */
 export type Page<T> = { items: T[]; next: string | null };
 export type PageQuery = { after?: string; limit: number };
+/** A fill with the unix seconds of its block. */
+export type TimedFill = ProtocolFill & { filledAt: number };
 
 // Read side of the multi-contract protocol index, implemented over the indexed store by
 // postgresProtocolReader; tests that need no database use fakeProtocolReader
@@ -67,4 +69,9 @@ export interface ProtocolReader {
     address: Address,
     q: PageQuery,
   ): Promise<Page<ProtocolPosition>>;
+  /**
+   * The fills an account was the taker or the maker of, newest first by (block number, digest), with the
+   * unix seconds of the block; `after` is `block:digest`.
+   */
+  fills(address: Address, q: PageQuery): Promise<Page<TimedFill>>;
 }

@@ -2,6 +2,8 @@
 
 > Historical (v0.1): resolution reports and drafts for human roles were removed in P2 Task 2. Results are proposed and disputed on chain through `BlinkResolution`. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
+
 This delivery completes Task 11's backend slice. It does not complete M3 as a whole or add the deferred admin web UI.
 
 ## Delivered scope
@@ -34,9 +36,11 @@ The CLI enforces read-only database transactions and prints `{chainId:84532,to,r
 - `pnpm check`: PASS (TypeScript, contract checks, 333 unit/integration tests, package boundaries).
 - `pnpm build`: PASS.
 - `pnpm build:services && pnpm test:service-build`: PASS (3 smoke tests; the bundle includes `resolution-draft`).
-- `TEST_POSTGRES_ADMIN_URL=… pnpm test:postgres`: PASS (14 tests, including 3 new in `tests/postgres/resolution.test.ts`): migration 0014 and least-privilege `blink_api` reports/triage on real PostgreSQL, four concurrent workers emitting each deadline alert once, and four concurrent parse scans storing one suggestion and one manual-review audit (removing the advisory lock makes the last test fail).
+- `TEST_POSTGRES_ADMIN_URL=… pnpm test:postgres`: PASS (14 tests, including 3 new in [tests/postgres/resolution.test.ts]): migration 0014 and least-privilege `blink_api` reports/triage on real PostgreSQL, four concurrent workers emitting each deadline alert once, and four concurrent parse scans storing one suggestion and one manual-review audit (removing the advisory lock makes the last test fail).
 - Anvil: not applicable (no chain transactions or Anvil tests in this slice).
 
 ## Remaining limits
 
 The requested 60-second polling interval is coarse relative to REPLAY's 30/10-second thresholds. Reached thresholds are caught up once while their deadline remains future; a worker outage or a poll after expiry cannot deliver a timely reminder. Alerts are durable outbox events only; this slice does not add notification delivery. Reorgs may invalidate suggestions or deadlines already reviewed: drafts flag stale/gated projections, but a human must recheck current evidence and chain state before signing. The parser is intentionally conservative and does not establish fiscal-period or accounting-context correctness. Human review remains mandatory. A missing evidence object, a corrupt object or a stored-bytes hash mismatch never fails the scan or discards other records' suggestions: that record is skipped, never parsed, and gets one `resolution.evidence_unreadable` audit row per evidence/code/parser version for an operator to repair. Every scan retries the read, so a repaired object produces its suggestion on the next poll. Cancellation, a missing archive configuration and unexpected read or database errors still fail the job.
+
+[tests/postgres/resolution.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/tests/postgres/resolution.test.ts

@@ -294,3 +294,76 @@ test('the wait tool runs through the definition: parses input, returns JSON, and
   await assert.rejects(async () => definition.run({ seconds: 7 }), /WAIT_LIMIT/);
   await assert.rejects(async () => definition.run({ seconds: 1, until: 1 }), /INVALID_INPUT/);
 });
+
+// A stub RPC that answers a few chain calls and fails `eth_call` and `eth_estimateGas` the way a node does for a reverted call.
+async function revertingRpc(data: string, run: (rpcUrl: string, calls: string[]) => Promise<void>) {
+  const calls: string[] = [];
+  const server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk: Buffer) => { body += chunk; });
+    request.on('end', () => {
+      const { id, method, params } = JSON.parse(body) as { id: number; method: string; params: [{ data?: string }?] };
+      if (method === 'eth_call' || method === 'eth_estimateGas') calls.push(params[0]?.data ?? '');
+      const reply = method === 'eth_call' || method === 'eth_estimateGas' ? { error: { code: 3, message: 'execution reverted', data } }
+        : { result: method === 'eth_getTransactionCount' ? '0x0' : method === 'eth_getBlockByNumber' ? { baseFeePerGas: '0x1', number: '0x1', timestamp: '0x1' } : '0x1' };
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, ...reply }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try { await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls); } finally { server.close(); }
+}
+function toolsAt(rpcUrl: string, write?: () => Promise<string>) {
+  return createTools({ webUrl: 'http://localhost:3000', apiUrl: 'http://localhost:3001', rpcUrl, privateKey: key, maxTxs: 3,
+    fetch: async () => Response.json({ deployment: { chainId: 84532, shared: { busd: address }, generation: {} } }), chainId: async () => 84532, ...(write ? { write, receipt: async () => ({ status: 'success' }) } : {}) });
+}
+const open = { address, signature: 'function open(uint256 id)', args: [1] };
+for (const name of ['chainRead', 'chainWrite'] as const) {
+  test(`${name} names a reverted custom error of the agent ABI`, async () => {
+    await revertingRpc('0xbaf3f0f7', async (rpcUrl) => {
+      await assert.rejects(toolsAt(rpcUrl)[name](open), (error: Error) => { assert.equal(error.message, 'REVERTED: InvalidState()'); return true; });
+    });
+  });
+  test(`${name} shows the selector of a revert that is not in the agent ABI`, async () => {
+    await revertingRpc('0xdeadbeef', async (rpcUrl) => {
+      await assert.rejects(toolsAt(rpcUrl)[name](open), (error: Error) => { assert.match(error.message, /^REVERTED: 0xdeadbeef/); assert.doesNotMatch(error.message, /Unable to decode/); return true; });
+    });
+  });
+}
+test('chain_write names a custom error with its arguments', async () => {
+  await revertingRpc('0x08c379a0' + '0000000000000000000000000000000000000000000000000000000000000020' + '0000000000000000000000000000000000000000000000000000000000000004' + '6e6f7065' + '0'.repeat(56), async (rpcUrl) => {
+    await assert.rejects(toolsAt(rpcUrl).chainWrite(open), (error: Error) => { assert.equal(error.message, 'REVERTED: Error("nope")'); return true; });
+  });
+});
+const unnamed = 'function createMarket((bytes32,bytes32,string,bool,uint64,uint64,uint64,uint64))';
+const named = 'function createMarket((bytes32 templateId, bytes32 specHash, string specURI, bool replay, uint64 closeAt, uint64 proposalDeadline, uint64 hardDeadline, uint64 maxPairs) a)';
+const fields = { templateId: `0x${'11'.repeat(32)}`, specHash: `0x${'22'.repeat(32)}`, specURI: 'https://x.test/spec', replay: false, closeAt: 10, proposalDeadline: 20, hardDeadline: 30, maxPairs: 5 };
+const asArray = Object.values(fields);
+test('a struct given as an object for unnamed fields is refused before anything is sent', async () => {
+  let sends = 0;
+  const tools = toolsAt('http://127.0.0.1:1', async () => { sends++; return '0xabc'; });
+  for (const run of [() => tools.chainWrite({ address, signature: unnamed, args: [fields] }), () => tools.chainRead({ address, signature: unnamed, args: [fields] })])
+    await assert.rejects(run(), (error: Error) => { assert.match(error.message, /^STRUCT_ARG: /); assert.match(error.message, /array/); assert.match(error.message, /name the fields/); return true; });
+  assert.equal(sends, 0);
+});
+test('a refused struct object never reaches the node', async () => {
+  await revertingRpc('0xbaf3f0f7', async (rpcUrl, calls) => {
+    await assert.rejects(toolsAt(rpcUrl).chainWrite({ address, signature: unnamed, args: [fields] }), /STRUCT_ARG/);
+    await assert.rejects(toolsAt(rpcUrl).chainRead({ address, signature: `function f((uint256,(address,bool)[]))`, args: [[1, [{ a: 1 }]]] }), /STRUCT_ARG/);
+    assert.deepEqual(calls, []);
+  });
+});
+// The stub reverts every call, so a revert shows that the arguments were encoded and reached the node; `calls` holds the call data.
+for (const name of ['chainRead', 'chainWrite'] as const)
+  test(`${name} encodes a struct given as an array, and as an object for named fields, to the same call data`, async () => {
+    const seen: string[] = [];
+    for (const [signature, arg] of [[unnamed, asArray], [named, fields]] as const)
+      await revertingRpc('0xbaf3f0f7', async (rpcUrl, calls) => {
+        await assert.rejects(toolsAt(rpcUrl)[name]({ address, signature, args: [arg] }), (error: Error) => { assert.equal(error.message, 'REVERTED: InvalidState()'); return true; });
+        seen.push(...calls);
+      });
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0], seen[1]);
+  });
+test('another encoding error keeps its own message', async () => {
+  await assert.rejects(toolsAt('http://127.0.0.1:1').chainRead({ address, signature: 'function f(uint256)', args: ['not a number'] }), (error: Error) => { assert.doesNotMatch(error.message, /^STRUCT_ARG|^REVERTED/); assert.match(error.message, /not a number|Invalid|uint256/i); return true; });
+});

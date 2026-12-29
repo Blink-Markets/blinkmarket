@@ -20,7 +20,7 @@ Standard libraries such as ECDSA and SafeERC20 are still used; a full role frame
 
 Section 6 of the original spec requires that, if hardDeadline passes without finalization, INVALID is written into the MarketSpec, but the JSON template in section 5.2 has no explicit field for it. v0.1.1 adds a fixed resolutionPolicy that fully commits this existing rule. The original bytes/hash of the old v0.1 are not overwritten; the serializer is used only the first time a new file is produced.
 
-This is a document-schema revision that implements existing semantics; it does not change payout, permissions or deadlines. The new schema is implemented in `packages/schemas/src/core.ts`; for delivery and verification see [M0/M1](../M0_M1_DELIVERY.md). The original "waiting for A2" status applies only to the time of the decision.
+This is a document-schema revision that implements existing semantics; it does not change payout, permissions or deadlines. The new schema was implemented in `packages/schemas/src/core.ts` until MarketSpec 0.2 (`packages/schemas/src/market-spec.ts`) replaced it; for delivery and verification see [M0/M1](../M0_M1_DELIVERY.md). The original "waiting for A2" status applies only to the time of the decision.
 
 ## 4. Signer uniqueness
 

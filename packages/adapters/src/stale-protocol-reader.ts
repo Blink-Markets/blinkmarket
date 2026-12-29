@@ -29,4 +29,5 @@ export const staleProtocolReader: ProtocolReader = {
   fees: async () => null,
   templates: async () => ({ items: [], next: null }),
   positions: async () => ({ items: [], next: null }),
+  fills: async () => ({ items: [], next: null }),
 };

@@ -2,6 +2,7 @@ import type {
   ProtocolPosition,
   ProtocolReader,
   ProtocolTemplate,
+  TimedFill,
 } from "../../packages/ports/src/index.ts";
 import {
   type Anchor,
@@ -40,6 +41,7 @@ export type FakeProtocolState = {
   fees: FeeBreakdown[];
   templates: ProtocolTemplate[];
   positions: ProtocolPosition[];
+  fills: TimedFill[];
 };
 
 const lower = (v: string) => v.toLowerCase();
@@ -68,6 +70,7 @@ export function fakeProtocolReader(
     fees: [],
     templates: [],
     positions: [],
+    fills: [],
     ...initial,
   };
   const account = (address: string) =>
@@ -201,6 +204,16 @@ export function fakeProtocolReader(
         .filter((p) => lower(p.account) === lower(address))
         .sort((a, b) => (big(a.marketId) < big(b.marketId) ? -1 : 1));
       return paged(rows, q, (p) => p.marketId, (p, after) => big(p.marketId) > big(after));
+    },
+    async fills(address, q) {
+      const key = (f: TimedFill) => `${f.blockNumber.padStart(78, "0")}:${f.digest}`;
+      const rows = state.fills
+        .filter((f) => f.taker === lower(address) || f.maker === lower(address))
+        .sort((a, b) => (key(a) < key(b) ? 1 : -1));
+      return paged(rows, q, (f) => `${f.blockNumber}:${f.digest}`, (f, after) => {
+        const [block, digest] = after.split(":");
+        return key(f) < `${block!.padStart(78, "0")}:${digest}`;
+      });
     },
   };
 }

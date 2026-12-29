@@ -36,7 +36,7 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     event Staked(address indexed juror, uint256 amount);
     event UnstakeRequested(address indexed juror, uint256 amount, uint256 unlockAt);
     event UnstakeWithdrawn(address indexed juror, uint256 amount);
-    event RewardNotified(address indexed from, uint256 amount, uint256 rewardPerToken);
+    event RewardNotified(address indexed from, uint256 amount, uint256 rewardPerToken, uint256 rewardRate, uint256 periodFinish);
     event RewardsClaimed(address indexed juror, uint256 amount);
     event Slashed(address indexed juror, uint256 requested, uint256 slashed, address indexed to);
     event JurorRewarded(address indexed juror, uint256 amount);
@@ -249,7 +249,7 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         rewardRate = (amount * RATE_PRECISION + leftover) / duration;
         lastUpdateTime = block.timestamp;
         periodFinish = block.timestamp + duration;
-        emit RewardNotified(msg.sender, amount, rewardPerTokenStored);
+        emit RewardNotified(msg.sender, amount, rewardPerTokenStored, rewardRate, periodFinish);
     }
 
     function unstreamedRewards() external view returns (uint256) {

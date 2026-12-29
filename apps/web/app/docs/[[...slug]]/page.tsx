@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { CopyPageMenu } from "../../../components/docs/CopyPageMenu";
 import { Pager } from "../../../components/docs/Pager";
 import { Toc } from "../../../components/docs/Toc";
+import { withBase } from "../../../lib/base-path.ts";
 import { parseFrontmatter } from "../../../lib/docs/frontmatter.ts";
 import { expandSource, loadDocs, neighbors, publicMarkdown, type DocPage } from "../../../lib/docs/registry.ts";
 import { renderDoc } from "../../../lib/docs/render.ts";
@@ -59,6 +60,7 @@ export default async function DocsPage({ params }: { params: Params }) {
   if (!page) notFound();
   const source = expandSource(page);
   const { html, toc } = renderDoc(parseFrontmatter(source).body);
+  // The agent guide is read by the agent itself: it gets the address of the Markdown instead of the copy menu.
   const isAgent = page.meta.group === "For agents";
   const { prev, next } = neighbors(pages, page.slug);
   const jsonLd = faqJsonLd(page);
@@ -71,7 +73,11 @@ export default async function DocsPage({ params }: { params: Params }) {
           <p className="docs-crumb">{page.meta.group}</p>
           <div className="docs-titlerow">
             <h1>{page.meta.title}</h1>
-            <CopyPageMenu markdown={publicMarkdown(page)} mdHref={page.mdHref} agentTask={page.meta.agentTask} />
+            {isAgent ? (
+              <a className="docs-raw" href={withBase(page.mdHref)}>Raw Markdown</a>
+            ) : (
+              <CopyPageMenu markdown={publicMarkdown(page)} mdHref={page.mdHref} agentTask={page.meta.agentTask} />
+            )}
           </div>
           <p className="docs-lede">{page.meta.description}</p>
         </header>

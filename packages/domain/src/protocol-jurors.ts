@@ -85,17 +85,28 @@ export function applyJurorEvent(p: JurorProjection, e: ProtocolEvent): void {
   const pool = p.rewardPool.get(POOL_KEY) ?? emptyPool();
   p.rewardPool.set(POOL_KEY, pool);
   if (e.name === "RewardNotified") {
+    // The stream fields are optional and come as a pair: p2-alpha-1's event carries neither.
+    const hasRate = e.args.rewardRate !== undefined;
+    if (hasRate !== (e.args.periodFinish !== undefined))
+      fail(e, "rewardRate and periodFinish come together");
     accrue(pool, at);
     // The event carries the accumulator after its own accrual: trust it over the simulation.
     pool.rewardPerToken = uint(e, "rewardPerToken").toString();
-    const leftover =
-      at < pool.periodFinish ? BigInt(pool.periodFinish - at) * BigInt(pool.rate) : 0n;
-    pool.rate = (
-      (uint(e, "amount") * RATE_PRECISION + leftover) /
-      STREAM_SECONDS
-    ).toString();
+    if (hasRate) {
+      // The next generation emits the stream as the contract holds it after the top-up.
+      pool.rate = uint(e, "rewardRate").toString();
+      pool.periodFinish = num(e, "periodFinish");
+    } else {
+      // p2-alpha-1 restarts a full seven-day stream on every top-up.
+      const leftover =
+        at < pool.periodFinish ? BigInt(pool.periodFinish - at) * BigInt(pool.rate) : 0n;
+      pool.rate = (
+        (uint(e, "amount") * RATE_PRECISION + leftover) /
+        STREAM_SECONDS
+      ).toString();
+      pool.periodFinish = at + Number(STREAM_SECONDS);
+    }
     pool.lastUpdate = at;
-    pool.periodFinish = at + Number(STREAM_SECONDS);
     return;
   }
   // The eligibility mask only feeds the on-chain quorum of a credited round; the read model keeps

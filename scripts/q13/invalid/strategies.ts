@@ -46,7 +46,7 @@ export function falseInvalid(): FalseInvalid {
   const quiet = arena(10);
   const { bond, challengeEnd } = propose(quiet);
   quiet.at(challengeEnd);
-  quiet.resolution.finalizeUnchallenged({ marketId: MARKET, now: challengeEnd });
+  quiet.resolution.finalizeUnchallenged({ marketId: MARKET, now: challengeEnd, keeper: quiet.keeperAccount });
 
   const loud = arena(10);
   propose(loud);

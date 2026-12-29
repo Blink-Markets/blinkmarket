@@ -1,39 +1,84 @@
 # Code owners: a pull request that changes a path below needs an approval from its owner
 # (branch rules require code-owner review; see CONTRIBUTING.md).
 #
-# Every owner is a placeholder until area owners are named: the maintainer owns all areas
-# for now. When people join, replace the owner per area (a person or a team) and keep the
-# area boundaries. Paths without an entry here need one approval from anyone with write access.
+# @masaun owns the contracts and the mechanism model, @ozzyshaik the backend: the API,
+# worker and indexer apps, migrations and deployment. The maintainer, @BrianHuang813, owns
+# every area with them, and the checks alone. One owner of a path is enough. When owners
+# change, keep the area boundaries. Paths without an entry here need one approval from anyone
+# with write access.
 
 # Contracts and the mechanism model
-/contracts/                                  @BrianHuang813
-/packages/mechanism-model/                   @BrianHuang813
+/contracts/                                  @BrianHuang813 @masaun
+/packages/mechanism-model/                   @BrianHuang813 @masaun
 
-# Continuous integration and the ownership rules themselves
+# Checks: what judges a change. A change cannot change its own judge, so a change to one of
+# these goes in its own pull request, which the owner approves and merges
+# (docs/VERIFICATION.md). Continuous integration and the ownership rules themselves:
 /.github/workflows/                          @BrianHuang813
+/.github/actions/                            @BrianHuang813
 /.github/CODEOWNERS                          @BrianHuang813
+/.github/pull_request_template.md            @BrianHuang813
+# The review guide, the reviewer configuration and the agent instructions and skills
+/REVIEW.md                                   @BrianHuang813
+/.coderabbit.yaml                            @BrianHuang813
+/.claude/                                    @BrianHuang813
+# The skills are how-to guides, fixed in the pull request that finds them wrong: no owner.
+/.claude/skills/
+/AGENTS.md                                   @BrianHuang813
+/CLAUDE.md                                   @BrianHuang813
+/CONTRIBUTING.md                             @BrianHuang813
+/docs/VERIFICATION.md                        @BrianHuang813
+/docs/AGENT_PROCESS.md                       @BrianHuang813
+# The check scripts and the tests that guard them
+/scripts/check-*                             @BrianHuang813
+/scripts/ci-plan.*                           @BrianHuang813
+/scripts/verify-plan*                        @BrianHuang813
+/scripts/reliability-checks.*                @BrianHuang813
+/scripts/review-checks.mjs                   @BrianHuang813
+/tests/repo-conventions.test.ts              @BrianHuang813
+/tests/ci-workflow.test.ts                   @BrianHuang813
+/tests/check-changed.test.ts                 @BrianHuang813
+/tests/ci-plan.test.ts                       @BrianHuang813
+/tests/helpers/ci-workflow.ts                @BrianHuang813
+/tests/verify-plan.test.ts                   @BrianHuang813
+/tests/reliability-checks.test.ts            @BrianHuang813
+/tests/eslint.test.ts                        @BrianHuang813
+/tests/pr-description.test.ts                @BrianHuang813
+/tests/toolchain.test.ts                     @BrianHuang813
+/tests/workflow-lint.test.ts                 @BrianHuang813
+/eslint.config.mjs                           @BrianHuang813
+/tests/browser/playwright.config.ts          @BrianHuang813
+/tests/alpha/web-live/playwright.config.ts   @BrianHuang813
+
+# pnpm: its settings can change how every script and test runs. tests/repo-conventions.test.ts
+# holds the settings; the owner is the second layer.
+/pnpm-workspace.yaml                         @BrianHuang813
+
+# Backend applications
+/apps/api/                                   @BrianHuang813 @ozzyshaik
+/apps/worker/                                @BrianHuang813 @ozzyshaik
+/apps/indexer/                               @BrianHuang813 @ozzyshaik
 
 # Database migrations
-/packages/adapters/migrations/               @BrianHuang813
+/packages/adapters/migrations/               @BrianHuang813 @ozzyshaik
 
 # Deployment: tooling, records, container images and Compose files, runbooks
-/deployments/                                @BrianHuang813
-/infra/                                      @BrianHuang813
-/.dockerignore                               @BrianHuang813
-/scripts/deploy-contracts.ts                 @BrianHuang813
-/scripts/deploy-preflight.ts                 @BrianHuang813
-/scripts/register-deployment.ts              @BrianHuang813
-/scripts/verify-deployment.ts                @BrianHuang813
-/scripts/validate-manifest.ts                @BrianHuang813
-/scripts/images-smoke.ts                     @BrianHuang813
-/scripts/check-contracts.mjs                 @BrianHuang813
-/apps/web/scripts/copy-deployments.ts        @BrianHuang813
-/packages/schemas/src/deployment*.ts         @BrianHuang813
-/packages/adapters/src/protocol-deployer.ts  @BrianHuang813
-/packages/adapters/src/deployment-registry.ts @BrianHuang813
-/packages/adapters/src/deployment-verifier.ts @BrianHuang813
-/docs/DEPLOYMENT_RUNBOOK.md                  @BrianHuang813
-/docs/AWS_DEPLOYMENT_PLAN.md                 @BrianHuang813
-/docs/M5_DEPLOYMENT_TOOLING.md               @BrianHuang813
-/docs/M5_DEPLOYMENT_PREFLIGHT.md             @BrianHuang813
-/docs/M5_SERVICE_IMAGES.md                   @BrianHuang813
+/deployments/                                @BrianHuang813 @ozzyshaik
+/infra/                                      @BrianHuang813 @ozzyshaik
+/.dockerignore                               @BrianHuang813 @ozzyshaik
+/scripts/deploy-contracts.ts                 @BrianHuang813 @ozzyshaik
+/scripts/deploy-preflight.ts                 @BrianHuang813 @ozzyshaik
+/scripts/register-deployment.ts              @BrianHuang813 @ozzyshaik
+/scripts/verify-deployment.ts                @BrianHuang813 @ozzyshaik
+/scripts/validate-manifest.ts                @BrianHuang813 @ozzyshaik
+/scripts/images-smoke.ts                     @BrianHuang813 @ozzyshaik
+/apps/web/scripts/copy-deployments.ts        @BrianHuang813 @ozzyshaik
+/packages/schemas/src/deployment*.ts         @BrianHuang813 @ozzyshaik
+/packages/adapters/src/protocol-deployer.ts  @BrianHuang813 @ozzyshaik
+/packages/adapters/src/deployment-registry.ts @BrianHuang813 @ozzyshaik
+/packages/adapters/src/deployment-verifier.ts @BrianHuang813 @ozzyshaik
+/docs/DEPLOYMENT_RUNBOOK.md                  @BrianHuang813 @ozzyshaik
+/docs/AWS_DEPLOYMENT_PLAN.md                 @BrianHuang813 @ozzyshaik
+/docs/M5_DEPLOYMENT_TOOLING.md               @BrianHuang813 @ozzyshaik
+/docs/M5_DEPLOYMENT_PREFLIGHT.md             @BrianHuang813 @ozzyshaik
+/docs/M5_SERVICE_IMAGES.md                   @BrianHuang813 @ozzyshaik

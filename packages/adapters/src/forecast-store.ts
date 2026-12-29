@@ -8,6 +8,7 @@ import type {
   ForecasterStats,
   HorizonType,
   StoredForecast,
+  SubmitResult,
 } from "@blink/ports";
 import { createUnitOfWork } from "./database.js";
 
@@ -24,6 +25,11 @@ const submissionColumns = `s.id AS "submissionId",s.window_id AS "windowId",'0x'
   s.probability_bps AS "probabilityBps",'0x'||encode(s.content_hash,'hex') AS "contentHash",'0x'||encode(s.digest,'hex') AS digest,
   s.signature,s.verified_block::text AS "verifiedBlock",s.received_at AS "receivedAt",
   (SELECT min(a.created_at) FROM forecasts.annotations a WHERE a.submission_id=s.id AND a.kind='WITHDRAWN') AS "withdrawnAt"`;
+// Idempotency-Keys are kept per wallet: two agents of one operator may use the same key.
+const keyScope = (forecaster: string) =>
+  "POST /v1/markets/:id/forecasts " + forecaster.toLowerCase();
+/** Thrown inside the admission transaction, so that the answer it had inserted is rolled back. */
+class KeyConflict extends Error {}
 type SubmissionRow = Omit<StoredForecast, "verifiedBlock" | "receivedAt" | "withdrawnAt"> & {
   verifiedBlock: string;
   receivedAt: Date;
@@ -214,8 +220,16 @@ export function postgresForecastStore(
       );
       return rows[0] ? toSubmission(rows[0]) : null;
     },
+    async digestOfKey({ operatorId, forecaster, key }) {
+      const { rows } = await pool.query<{ digest: string }>(
+        `SELECT '0x'||encode(payload_hash,'hex') AS digest FROM operations.idempotency_records
+         WHERE operator_id=$1 AND endpoint_scope=$2 AND key=$3`,
+        [operatorId, keyScope(forecaster), key],
+      );
+      return rows[0]?.digest ?? null;
+    },
     submit: (input) =>
-      tx(async (db) => {
+      tx<SubmitResult>(async (db) => {
         // The window lock serializes admission with the root: whoever holds it decides, by the
         // database clock, whether the window is still open.
         const locked = await db.query(
@@ -253,11 +267,22 @@ export function postgresForecastStore(
           ],
         );
         if (!inserted.rows[0]) return { state: "CLOSED" };
+        // The key and its answer commit together. A key that is taken belongs to another answer: the
+        // same one would have been a duplicate above.
+        const keyed = await db.query(
+          `INSERT INTO operations.idempotency_records(operator_id,endpoint_scope,key,payload_hash,state,response_status)
+           VALUES($1,$2,$3,decode($4,'hex'),'COMPLETED',201) ON CONFLICT DO NOTHING RETURNING key`,
+          [input.operatorId, keyScope(input.forecaster), input.idempotencyKey, hex(input.digest)],
+        );
+        if (!keyed.rows.length) throw new KeyConflict();
         await db.query(
           "INSERT INTO operations.audit_log(id,actor,action,resource,reason,request_id) VALUES($1,$2,'forecast.submitted',$3,'Immutable signed forecast submission',$4)",
           [randomUUID(), input.keyId, input.id, input.requestId],
         );
         return { state: "ADMITTED", receivedAt: new Date(inserted.rows[0].received_at) };
+      }).catch((error: unknown) => {
+        if (error instanceof KeyConflict) return { state: "KEY_CONFLICT" };
+        throw error;
       }),
     withdraw: (submissionId, forecaster, keyId) =>
       tx(async (db) => {

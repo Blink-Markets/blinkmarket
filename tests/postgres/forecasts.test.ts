@@ -58,6 +58,7 @@ const answer = (agent: Agent, windowId: string, n: number) => ({
   keyId: agent.keyId,
   agentId: agent.agentId,
   operatorId: agent.operatorId,
+  idempotencyKey: randomUUID(),
   requestId: randomUUID(),
   forecaster: forecaster(n),
   probabilityBps: 6000,
@@ -137,6 +138,42 @@ test("real PostgreSQL: a request waiting on the window lock is judged by the clo
         )
       ).rows[0].n,
       1,
+    );
+  });
+});
+
+test("real PostgreSQL: one Idempotency-Key admits one answer, even for two windows at once", async () => {
+  await withDatabase(async ({ owner, login }) => {
+    const store = postgresForecastStore(
+      await login({ memberOf: ["blink_api"], max: 8 }),
+      DEPLOYMENT,
+    );
+    const agent = await invite(owner);
+    const windows = [
+      await windowEndingIn(owner, HOUR),
+      await windowEndingIn(owner, 2 * HOUR),
+    ];
+    const answers = windows.map((id) => ({
+      ...answer(agent, id, 1),
+      idempotencyKey: "one-key",
+    }));
+    const states = (await Promise.all(answers.map((a) => store.submit(a)))).map(
+      (r) => r.state,
+    );
+    assert.deepEqual([...states].sort(), ["ADMITTED", "KEY_CONFLICT"]);
+    // The refused answer was rolled back with its audit row, and the key names the admitted one.
+    const { rows } = await owner.query(
+      `SELECT (SELECT count(*)::int FROM forecasts.submissions) AS submissions,
+              (SELECT count(*)::int FROM operations.audit_log WHERE action='forecast.submitted') AS audits`,
+    );
+    assert.deepEqual(rows[0], { submissions: 1, audits: 1 });
+    assert.equal(
+      await store.digestOfKey({
+        operatorId: agent.operatorId,
+        forecaster: answers[0]!.forecaster,
+        key: "one-key",
+      }),
+      answers[states.indexOf("ADMITTED")]!.digest,
     );
   });
 });
