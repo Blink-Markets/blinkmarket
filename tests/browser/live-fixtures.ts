@@ -337,3 +337,26 @@ export function agentPosition(marketId: string, o: PositionOptions = {}) {
 export function positionsBody(items: ReturnType<typeof agentPosition>[], next: string | null = null) {
   return { items, next, index };
 }
+
+/** One fill of the agent: `quantity` shares of `side` at `priceBps`, in a deployment whose share pays `unit`. */
+export function agentFill(marketId: string, o: { n?: number; role?: "TAKER" | "MAKER"; side?: "YES" | "NO"; quantity?: string; priceBps?: number; feeMicros?: string; filledAt?: number; unit?: bigint } = {}) {
+  const { n = Number(marketId), quantity = "1", priceBps = 5000, unit = 1_000_000n } = o;
+  return {
+    marketId,
+    digest: hash(1000 + n),
+    txHash: hash(2000 + n),
+    blockNumber: String(100 + n),
+    filledAt: o.filledAt ?? FIRST_DEADLINE + n,
+    role: o.role ?? "TAKER",
+    counterparty: `0x${"cd".repeat(20)}`,
+    side: o.side ?? "YES",
+    quantity,
+    priceBps,
+    costMicros: ((BigInt(quantity) * unit * BigInt(priceBps)) / 10_000n).toString(),
+    feeMicros: o.feeMicros ?? "0",
+  };
+}
+
+export function fillsBody(items: ReturnType<typeof agentFill>[], next: string | null = null) {
+  return { items, next, index };
+}

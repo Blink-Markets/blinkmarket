@@ -1,4 +1,5 @@
 import {
+  AccountFillsPage,
   AccountResponse,
   FORECAST_NOTE_MAX_BYTES,
   ForecasterView,
@@ -26,7 +27,7 @@ export const FETCH_TIMEOUT_MS = 10_000;
 export const MAX_BODY_BYTES = 1024 * 1024;
 /** The most pages of forecast windows one read follows, at 100 windows to a page. */
 export const MAX_WINDOW_PAGES = 10;
-/** The most pages of markets, or of an account's positions, one read follows, at 100 to a page. */
+/** The most pages of markets, or of an account's positions or fills, one read follows, at 100 to a page. */
 export const MAX_LIST_PAGES = 10;
 /** The answers of a window that one read returns. */
 export const ANSWERS_PER_PAGE = 20;
@@ -247,6 +248,12 @@ export async function getAsset() {
 export async function listPositions(address: string) {
   const path = `/v1/accounts/${addressOf(address)}/positions`;
   return everyPage((after) => readJson(`${path}${query({ limit: 100, after })}`, PositionsPage));
+}
+
+/** Every page of GET /v1/accounts/:address/fills (newest block first), up to MAX_LIST_PAGES. */
+export async function listFills(address: string) {
+  const path = `/v1/accounts/${addressOf(address)}/fills`;
+  return everyPage((after) => readJson(`${path}${query({ limit: 100, after })}`, AccountFillsPage));
 }
 
 /** GET /v1/forecasters/:address, or null for an address with no scored forecast. */

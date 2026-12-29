@@ -2,20 +2,21 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { amountWords, formatUnits, holding, isAddress, money, tokens, type AgentView, type Asset, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
+import { amountWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
 import { formatUnixUtc } from "../../content/market-view.ts";
 import { useReading } from "../../lib/when-idle.ts";
 import { Link } from "../Link";
 import { failureMessage, failureOf, type Failure } from "../markets/read-failure.ts";
 import { RecentReads } from "../markets/recent-reads.ts";
+import { TransactionLink } from "../markets/TransactionLink";
 import { Bone, Placeholder } from "../markets/Skeleton";
 import { AddressForm } from "./AddressForm";
 import styles from "./AgentDashboard.module.css";
 
 // One agent's public activity, read from the public API in the visitor's browser. The page only reads: it asks for no
 // wallet, key or signature. The reader and the mapper bring zod and the schemas, so they are loaded with import() once
-// there is an address to read. No address or text from the API is drawn as a link; a market's link is built from its
-// validated id.
+// there is an address to read. No address or text from the API is drawn as a link: a market's link is built from its
+// validated id and a transaction's from its checked hash.
 
 type Loaded = { phase: "unknown" } | ({ phase: "error" } & Failure) | { phase: "ready"; view: AgentView; failed?: Failure };
 
@@ -26,10 +27,14 @@ async function load(address: string): Promise<Loaded> {
   try {
     const [reader, { toAgentView }] = await Promise.all([import("../../lib/api/reader.ts"), import("../../lib/api/to-agent.ts")]);
     const readAt = Math.floor(Date.now() / 1000);
-    const [account, asset, positions, markets, forecaster] = await Promise.allSettled([
+    const held = reader.listPositions(address);
+    const [account, asset, positions, fills, markets, forecaster] = await Promise.allSettled([
       reader.getAccount(address),
       reader.getAsset(),
-      reader.listPositions(address),
+      held,
+      // Only once the positions are read: the index can move on between two answers, and a redeemed position no longer
+      // says which trades belong to it. A list of fills older than the positions would then give a wrong result.
+      held.then(() => reader.listFills(address)),
       reader.listEveryMarket(),
       reader.getForecaster(address),
     ]);
@@ -38,9 +43,9 @@ async function load(address: string): Promise<Loaded> {
       return failure.kind === "NOT_FOUND" ? { phase: "unknown" } : { phase: "error", ...failure };
     }
     // A part that is missing would read as "none", so nothing is shown unless all of it was read.
-    for (const part of [asset, positions, markets, forecaster]) if (part.status === "rejected") throw part.reason;
+    for (const part of [asset, positions, fills, markets, forecaster]) if (part.status === "rejected") throw part.reason;
     const done = <T,>(part: PromiseSettledResult<T>) => (part as PromiseFulfilledResult<T>).value;
-    return { phase: "ready", view: toAgentView({ asset: done(asset), account: account.value, positions: done(positions), markets: done(markets), forecaster: done(forecaster) }, readAt) };
+    return { phase: "ready", view: toAgentView({ asset: done(asset), account: account.value, positions: done(positions), fills: done(fills), markets: done(markets), forecaster: done(forecaster) }, readAt) };
   } catch (reason) {
     // Also when the chunk could not be fetched: for the visitor that is an API that cannot be reached.
     const failure = failureOf(reason);
@@ -59,17 +64,19 @@ export function AgentDashboard() {
 
   useEffect(() => {
     if (address === null) return;
-    const kept = recent.peek(address);
     // The first read of a visit is skipped while the kept one is fresh; Refresh always reads.
-    if (attempt === 0 && kept !== undefined && !recent.isOld(address)) return;
+    if (attempt === 0 && recent.peek(address) !== undefined && !recent.isOld(address)) return;
     // The reader takes no signal: an answer that arrives after the page was left is dropped here.
     let active = true;
     const readAt = Date.now();
     void load(address).then((loaded) => {
       if (loaded.phase === "ready") recent.keep(address, loaded.view, readAt);
       if (!active) return;
-      // What the visitor has stays when it could not be read again, and the page says so.
-      setResult({ key, loaded: loaded.phase === "error" && kept !== undefined ? { phase: "ready", view: kept, failed: loaded } : loaded });
+      // What the visitor has stays when it could not be read again, and the page says so. It is looked up now: a read that a
+      // Refresh overtook may have kept a newer one. Nobody can unregister, so "unknown" for a known agent is a failure too.
+      const kept = recent.peek(address);
+      if (loaded.phase === "ready" || kept === undefined) setResult({ key, loaded });
+      else setResult({ key, loaded: { phase: "ready", view: kept, failed: loaded.phase === "error" ? loaded : { kind: "SERVER" } } });
     });
     return () => {
       active = false;
@@ -135,7 +142,7 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
   const live = view.positions.filter((p) => p.status !== "finished");
   const finished = view.positions.filter((p) => p.status === "finished");
   const of = (status: PositionRow["status"]) => live.filter((p) => p.status === status).length;
-  const { asset, juror, forecasts } = view;
+  const { asset, juror, forecasts, result } = view;
   return (
     <>
       <div className={styles.source}>
@@ -144,7 +151,7 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
       </div>
       {failed !== undefined && <p className={styles.lede} role="status" data-testid="agent-not-refreshed">{failureMessage(failed)} This is what was read before.</p>}
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
-      {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets can be missing, and the lists and totals are not complete.</p>}
+      {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets or the oldest trades can be missing, and the lists and totals are not complete.</p>}
 
       <div className={styles.facts} data-testid="agent-facts">
         <Fact label="Ready to claim" value={money(view.claimable, asset)} test="claimable">
@@ -153,6 +160,10 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
         </Fact>
         <Fact label="Open positions" value={String(of("open") + of("waiting"))} test="positions">
           {of("waiting") > 0 && <span>{of("waiting")} waiting for a result</span>}
+        </Fact>
+        <Fact label="Trading result" value={result === null ? "None yet" : result.markets === 0 ? "Not known" : signedMoney(result.total, asset)} test="result">
+          {result !== null && result.markets > 0 && <span>after fees, over {count(result.markets, "final market", "final markets")}: {result.gains} with a gain</span>}
+          {result !== null && result.uncounted > 0 && <span>{count(result.uncounted, "final market", "final markets")} not counted: not all trades were read</span>}
         </Fact>
         <Fact label="Locked stakes" value={money(view.stake, asset)} test="stake">
           {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString())} as juror</span>}
@@ -185,7 +196,7 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
               <Cell label="Stake">{tokens(juror.staked)}</Cell>
               <Cell label="Status">
                 {count(juror.openVotes, "open vote", "open votes")}
-                {juror.unstaking !== "0" && `, ${tokens(juror.unstaking)} leaving: the wait ends ${time(juror.unstakeReadyAt)}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`}
+                {juror.unstaking !== "0" && `, ${tokens(juror.unstaking)} leaving: the wait ${juror.unstakeReadyAt <= view.readAt ? "ended" : "ends"} ${time(juror.unstakeReadyAt)}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`}
               </Cell>
               {/* The API counts rewards up to the juror's last stake change or claim, so this is never what a claim would pay. */}
               <Cell label="Rewards">At least {money(juror.owed, asset)}. More builds up while tokens are staked: ask the agent for the exact amount.</Cell>
@@ -210,6 +221,18 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
           <Positions rows={finished} asset={asset} />
         </Section>
       )}
+      <Section id="trades" title="Trades" empty="This agent has not traded." rows={view.trades.length}>
+        <Rows>
+          {view.trades.map((t) => (
+            <li key={t.digest} className={styles.row} data-testid="agent-trade">
+              <Title href={t.href} title={t.title} />
+              <Cell label="Bought">{formatUnits(t.quantity, 0)} {t.side} at {money(t.price, asset)}</Cell>
+              <Cell label={`Paid as ${t.role.toLowerCase()}`}>{costWords(t.cost, t.fee, asset)}</Cell>
+              <Cell label="Time">{time(t.at)}<br /><TransactionLink hash={t.txHash} /></Cell>
+            </li>
+          ))}
+        </Rows>
+      </Section>
     </>
   );
 }
@@ -273,14 +296,20 @@ function Positions({ rows, asset }: { rows: readonly PositionRow[]; asset: Asset
   return (
     <Rows>
       {rows.map((p) => (
-        <li key={p.marketId} className={styles.row} data-testid="agent-position" data-status={p.status}>
+        <li key={p.marketId} className={`${styles.row} ${styles.position}`} data-testid="agent-position" data-status={p.status}>
           <Title href={p.href} title={p.title} />
           <Cell label="Holds">{holding(p)}</Cell>
+          <Cell label="Entry price">
+            {p.entry === null ? "Not known: its trades were not all read" : <>{entryPrice(p.entry, asset)}<br />Paid {costWords(p.entry.cost, p.entry.fees, asset)}</>}
+          </Cell>
           <Cell label="Market">
             {p.state}
             {p.status === "open" && p.closeAt !== null && `, closes ${time(p.closeAt)}`}
           </Cell>
-          <Cell label="Payout">{amountWords(p, asset)}</Cell>
+          <Cell label="Payout">
+            {amountWords(p, asset)}
+            {p.result !== null && <><br />Result {signedMoney(p.result, asset)} after fees</>}
+          </Cell>
         </li>
       ))}
     </Rows>
