@@ -134,6 +134,10 @@ export type AgentEnv = {
    * Set only when the variable is.
    */
   logFromBlock?: number;
+  /** BLINK_TRADE_EDGE_BPS: how far a price must be from the trader's own probability to enter, and to leave (default 500). */
+  tradeEdgeBps?: number;
+  /** BLINK_TRADE_GAIN_BPS: the gain on its cost at which the trader leaves once the edge is gone (default 2000, a fifth). */
+  tradeGainBps?: number;
 };
 
 export type BlinkClient = ReturnType<typeof createBlinkClient>;
@@ -169,6 +173,9 @@ export type AgentContext = {
   logChunksPerTick?: number;
   /** How many of the newest blocks an event read leaves unread (see `AgentEnv.logConfirmations`); `DEFAULT_LOG_CONFIRMATIONS` when absent. */
   logConfirmations?: number;
+  /** The trader's limits (see `AgentEnv.tradeEdgeBps` and `tradeGainBps`); 500 and 2000 when absent. */
+  tradeEdgeBps?: number;
+  tradeGainBps?: number;
   /** Where the state file lives; the forecaster keeps its archived source bytes beside it. */
   stateDir: string;
   state: StateHandle;
@@ -259,6 +266,8 @@ export async function loadAgentEnv(
   const logChunksPerTick = plainInteger(env, "BLINK_LOG_CHUNKS_PER_TICK", 1, MAX_LOG_CHUNKS_PER_TICK);
   const logConfirmations = plainInteger(env, "BLINK_LOG_CONFIRMATIONS", 0, MAX_LOG_CONFIRMATIONS);
   const logFromBlock = plainInteger(env, "BLINK_LOG_FROM_BLOCK", 0, Number.MAX_SAFE_INTEGER);
+  const tradeEdgeBps = plainInteger(env, "BLINK_TRADE_EDGE_BPS", 1, 9999);
+  const tradeGainBps = plainInteger(env, "BLINK_TRADE_GAIN_BPS", 1, 1_000_000);
   const jurorStake = plainInteger(env, "BLINK_JUROR_STAKE", 1, Number.MAX_SAFE_INTEGER);
   const minClaimRaw = env["BLINK_JUROR_MIN_CLAIM_BUSD"]?.trim();
   let jurorMinClaimBusd: string | undefined;
@@ -312,6 +321,8 @@ export async function loadAgentEnv(
     ...(logChunksPerTick === undefined ? {} : { logChunksPerTick }),
     ...(logConfirmations === undefined ? {} : { logConfirmations }),
     ...(logFromBlock === undefined ? {} : { logFromBlock }),
+    ...(tradeEdgeBps === undefined ? {} : { tradeEdgeBps }),
+    ...(tradeGainBps === undefined ? {} : { tradeGainBps }),
   };
 }
 
@@ -398,6 +409,8 @@ export async function createContext(
     logBlockRange: options.logBlockRange ?? env.logBlockRange ?? DEFAULT_LOG_BLOCK_RANGE,
     logChunksPerTick: options.logChunksPerTick ?? env.logChunksPerTick ?? DEFAULT_LOG_CHUNKS_PER_TICK,
     logConfirmations: options.logConfirmations ?? env.logConfirmations ?? DEFAULT_LOG_CONFIRMATIONS,
+    ...(env.tradeEdgeBps === undefined ? {} : { tradeEdgeBps: env.tradeEdgeBps }),
+    ...(env.tradeGainBps === undefined ? {} : { tradeGainBps: env.tradeGainBps }),
     stateDir: env.stateDir,
     state: { data, save: () => saveState(env.stateDir, data) },
     log,

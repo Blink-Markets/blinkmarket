@@ -68,7 +68,7 @@ TEST_POSTGRES_ADMIN_URL='<專用本機 PostgreSQL 管理員連線 URL>' pnpm alp
 
 管理員須具備 CREATEDB／CREATEROLE 權限。Harness 自行建立並清除測試資料庫與服務帳號，在 chain ID 84532 的本機 Anvil 上部署一代協定，並啟動真實的 API、indexer 與 worker，其環境中沒有任何角色私鑰。獨立的 actor 接著只透過公開 API 與合約跑完一個市場的完整生命週期：註冊與角色質押、由 creator 認領的人類建議、內容上傳、建市、由 EOA maker 與 ERC-1271 錢包 maker 回覆的兩次 RFQ、帶錨定視窗 root 的簽章預測、提出結果、無挑戰終局化、手續費分配與贖回。因為 alpha 協定的視窗是實際時間，整個流程約需五分半鐘。這只驗證本機流程；它取代的 v0.1 harness 見[本機 Alpha](docs/M5_LOCAL_ALPHA.md)，目前的 harness 見 [P2 交付紀錄](docs/P2_OFFCHAIN_PROTOCOL.md)。
 
-`pnpm alpha:autonomous` 在本機堆疊啟動獨立的參考 agent，執行五個情境。PostgreSQL CI 成功情境耗時 934 秒；參與角色與限制見 [P3 交付紀錄](docs/P3_REFERENCE_AGENTS.md)。
+`pnpm alpha:autonomous` 在本機堆疊啟動獨立的參考 agent，執行六個情境。PostgreSQL CI 成功情境耗時 934 秒；參與角色與限制見 [P3 交付紀錄](docs/P3_REFERENCE_AGENTS.md)。
 
 `@blink/client` 是未發布至 npm 的 private workspace package，提供型別化回應、runtime validation、伺服器標示可重試錯誤的同 key 重試、P2 API 方法及 `verifySignedQuote`。[參考 agent](examples/agents/README.md) 實作所有市場角色，包括驗證報價、成交並贖回的 trader；RPC 預設限本機 loopback；遠端 HTTPS 節點須明確 opt-in（`BLINK_RPC_ALLOW_REMOTE=1`）。
 

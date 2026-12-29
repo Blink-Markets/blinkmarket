@@ -1,7 +1,7 @@
 // The trader, the RFQ taker. Each tick it settles any fill still in flight, redeems the markets it
-// bought into that are FINAL, and otherwise takes one OPEN market it has not traded yet and has a
-// view on: post an RFQ for the side its model favours, verify the quotes makers send back, and, if
-// the best one leaves the model an edge of at least MIN_EDGE_BPS, approve exactly what it can cost
+// bought into that are FINAL, sells a position when a bid meets its limits (not on p2-alpha-1), and
+// otherwise takes one OPEN market it holds nothing in and has a view on: post an RFQ for the side its model favours, verify the quotes makers send back, and, if
+// the best one leaves the model an edge of at least its limit (DEFAULT_EDGE_BPS), approve exactly what it can cost
 // and fill it on chain. A market whose spec cannot be read, or that the model has no view on, is
 // never traded: there is no valuation to hold a price against. A market whose pass ends without a fill
 // for a reason that will probably repeat is left alone for a growing number of ticks, and waits behind
@@ -28,18 +28,28 @@ import {
   marketsAbiFor,
   minTakerFeeOf,
   quoteStruct,
+  resolutionRulesOf,
   verifySignedQuote,
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
-import { hasInterest } from "../lib/interest.ts";
+import { hasInterest, holdingOf } from "../lib/interest.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import { listAll } from "../lib/resolution.ts";
 import { ensureShares, ensureVaultShares, gasWithHeadroom, roleState, send } from "../lib/session.ts";
 import { traderQuantityOf } from "../lib/sizes.ts";
 import type { PendingFill } from "../lib/state.ts";
 
-/** The model's probability of the side it buys must beat the best quote's price by this much. */
-const MIN_EDGE_BPS = 500;
+/** The model's probability of the side it buys must beat the best quote's price by this much; it leaves by the same measure. */
+const DEFAULT_EDGE_BPS = 500;
+/** The gain on its cost that the trader takes once the edge is gone. */
+const DEFAULT_GAIN_BPS = 2000;
+/** How long the trader waits before it asks again for bids on a position it kept, or for a price in a market without an edge, in chain time. */
+const PRICE_CHECK_SECONDS = 60n;
+/** The relay holds five open requests an account, for 30 seconds each. The trader keeps two of them for entering markets. */
+const RFQ_SECONDS = 30n;
+const MAX_OPEN_SALE_REQUESTS = 3;
+/** The oldest forecast that the trader still trades on: one missed daily window is allowed for. */
+const FORECAST_MAX_AGE_SECONDS = 48 * 3600;
 const MAX_RFQ_ATTEMPTS = 3;
 /**
  * Makers set aside after which a pass gives up: as many as the quotes the relay lists on one RFQ, one
@@ -78,7 +88,7 @@ const MAX_BACKOFF_TICKS = 64;
  * | InvalidTaker, InvalidAction, InvalidSpec, InvalidSide, InvalidPrice, InvalidQuoteTime | quote | sets the maker aside |
  * | EpochMismatch, QuoteAlreadyConsumed, QuoteAlreadyCancelled, InvalidSignature | maker | sets the maker aside |
  * | InsufficientMakerBalance | maker | sets the maker aside |
- * | NoPosition, CostTooLow (a sale only, which this trader does not ask for) | - | sets the maker aside |
+ * | NoPosition, CostTooLow (a sale only: `sellOne` does not read this table) | - | sets the maker aside |
  * | anything else, or no revert data | unknown | sets the maker aside |
  */
 const TAKER_SIDE_ERRORS = new Map<string, string>(
@@ -93,11 +103,13 @@ const TAKER_SIDE_ERRORS = new Map<string, string>(
   ].map((signature) => [toFunctionSelector(signature), signature.slice(0, signature.indexOf("("))]),
 );
 const MISSING_ROLE = toFunctionSelector("MissingRole()");
-/** Market ids this trader has filled, redeemed, and passed on for lack of an edge (`state.acted`). */
+/** Market ids this trader has filled, redeemed, and (p2-alpha-1 only) passed on for lack of an edge (`state.acted`). */
 const FILLED = "trader.filled";
 const REDEEMED = "trader.redeemed";
 const PASSED = "trader.passed";
-/** Market ids whose cap, on chain, leaves less room than the quantity (`state.acted`). The room never comes back before FINAL. */
+/** Market ids this trader sold its shares of and has not entered again. They stay in FILLED: a claim may be left to redeem. */
+const EXITED = "trader.exited";
+/** Market ids whose cap, on chain, leaves less room than the quantity (`state.acted`). Only a merge makes room again, and p2-alpha-1 has none. */
 const FULL = "trader.full";
 
 export type TraderOptions = {
@@ -121,8 +133,9 @@ type Settings = {
 type FillResult = { landed: true; txHash: string } | { landed: false; reason: string; revert?: string | undefined };
 /**
  * The back-off of each market, by id: how many of its passes failed, and the first tick it is looked
- * at again. The count is never lowered: a fill, a full market and a `no_edge` leave the market for
- * good, and every other ending, an error included, says nothing for the market. In this process's
+ * at again. The count is never lowered. On p2-alpha-1 a fill, a full market and a `no_edge` leave the
+ * market for good; on later contracts it can come back, with the count it had. Every other ending, an
+ * error included, says nothing for the market. In this process's
  * memory only, never saved: a restart starts fresh.
  */
 type Backoffs = { tick: number; markets: Map<string, { failures: number; dueTick: number }> };
@@ -154,6 +167,51 @@ async function until<T>(
     await sleep(s.pollMs);
   }
 }
+const canSell = (ctx: AgentContext) => resolutionRulesOf(ctx.deployment) !== "p2-alpha-1";
+const edgeOf = (ctx: AgentContext) => ctx.tradeEdgeBps ?? DEFAULT_EDGE_BPS;
+
+/**
+ * This agent's probability of YES. Next to the forecaster it is that of its newest forecast, submitted or still waiting to be, so
+ * that one run of the model decides both. There is none before the first forecast, and none while the newest one is too old.
+ * Alone the trader asks the model.
+ */
+async function viewOf(ctx: AgentContext, marketId: string, specHash: string, spec: Parameters<AgentContext["model"]["probabilityBps"]>[0]["spec"]) {
+  if (canSell(ctx) && ctx.roles?.includes("forecaster")) return forecastOf(ctx, marketId);
+  return ctx.model.probabilityBps({ marketId: BigInt(marketId), specHash: specHash as Hex, spec });
+}
+
+/** When a saved note was made, or null for one that cannot be read: a damaged record must not stop the trader. */
+function checkedAtOf(noteBytes: string): number | null {
+  try {
+    const at = (JSON.parse(noteBytes) as { checkedAt?: unknown } | null)?.checkedAt;
+    return typeof at === "number" ? at : null;
+  } catch {
+    return null;
+  }
+}
+
+function forecastOf(ctx: AgentContext, marketId: string): number | null {
+  const record = ctx.state.data.watch?.[marketId];
+  if (!record) return null;
+  const waiting = [record.intent, ...Object.values(record.kept ?? {})].flatMap((intent) => {
+    const at = intent ? checkedAtOf(intent.noteBytes) : null;
+    return intent && at !== null ? [{ at, probabilityBps: intent.probabilityBps }] : [];
+  });
+  const submitted = record.prior ? [{ at: record.prior.answeredAt, probabilityBps: record.prior.probabilityBps }] : [];
+  const newest = [...submitted, ...waiting].reduce<{ at: number; probabilityBps: number } | null>((a, b) => (a && a.at >= b.at ? a : b), null);
+  return newest && Date.now() / 1000 - newest.at <= FORECAST_MAX_AGE_SECONDS ? newest.probabilityBps : null;
+}
+
+/** Why the trader sells everything at a bid, or null when it keeps its shares (spec O-57). `received` is after the fee. */
+export function exitReason(
+  bid: { cost: bigint; received: bigint; priceBps: number; worthBps: number },
+  limits: { edgeBps: number; gainBps: number },
+): "GAIN" | "OVERPRICED" | null {
+  if (bid.priceBps - bid.worthBps >= limits.edgeBps) return "OVERPRICED";
+  const gained = (bid.received - bid.cost) * 10_000n >= bid.cost * BigInt(limits.gainBps);
+  return gained && bid.worthBps - bid.priceBps < limits.edgeBps ? "GAIN" : null;
+}
+
 /** Chain time, never this machine's clock: quotes expire by block timestamp. */
 const chainSeconds = async (ctx: AgentContext) =>
   (await ctx.publicClient.getBlock({ blockTag: "latest" })).timestamp;
@@ -177,13 +235,23 @@ async function lacksRoom(ctx: AgentContext, marketId: string, quantity: string):
 
 /**
  * Remembers a full market and says so once: the market is not quoted again, not even after a restart.
- * On p2-alpha-1 the room never comes back. On later contracts a merge can make room, and this agent does
- * not look again.
+ * On p2-alpha-1 the room never comes back. On later contracts a merge can make room: `forgetRoom` looks.
  */
 async function markFull(ctx: AgentContext, marketId: string, quantity: string) {
   actedOn(ctx, FULL).push(marketId);
   await ctx.state.save();
   ctx.log("market_full", { marketId, quantity });
+}
+
+/** Takes a market off the list of full ones once a merge has made room. */
+async function forgetRoom(ctx: AgentContext, quantity: string) {
+  if (!canSell(ctx)) return;
+  const full = actedOn(ctx, FULL);
+  for (const marketId of [...full]) {
+    if (await lacksRoom(ctx, marketId, quantity)) continue;
+    full.splice(full.indexOf(marketId), 1);
+    await ctx.state.save();
+  }
 }
 
 const consumedNow = (ctx: AgentContext, digest: Hex) =>
@@ -335,8 +403,9 @@ async function sendFill(
   quote: Record<string, unknown>,
   signature: Hex,
   digest: Hex,
+  sale?: { action: "SELL"; reason: string },
 ): Promise<FillResult> {
-  const pending: PendingFill = { digest, expiresAt: String(quote["expiresAt"]) };
+  const pending: PendingFill = { digest, expiresAt: String(quote["expiresAt"]), ...sale };
   ctx.state.data.fills[marketId] = pending;
   await ctx.state.save();
   const request = {
@@ -381,8 +450,17 @@ async function sendFill(
 /** Records the end of a fill: the pending record is closed and a landed fill is remembered. */
 async function closeFill(ctx: AgentContext, marketId: string, pending: PendingFill, fill: FillResult) {
   delete ctx.state.data.fills[marketId];
-  if (fill.landed) actedOn(ctx, FILLED).push(marketId);
+  const [filled, exited] = [actedOn(ctx, FILLED), actedOn(ctx, EXITED)];
+  if (fill.landed && pending.action === "SELL") exited.push(marketId);
+  else if (fill.landed) {
+    if (!filled.includes(marketId)) filled.push(marketId);
+    if (exited.includes(marketId)) exited.splice(exited.indexOf(marketId), 1);
+  }
   await ctx.state.save();
+  if (pending.action === "SELL") {
+    ctx.log(fill.landed ? "sold" : "sale_missed", { marketId, digest: pending.digest, reason: fill.landed ? pending.reason : fill.reason });
+    return;
+  }
   if (fill.landed)
     ctx.log("filled", { marketId, digest: pending.digest, txHash: fill.txHash });
   else ctx.log("fill_missed", { marketId, reason: fill.reason });
@@ -450,9 +528,123 @@ export async function redeemFinal(ctx: AgentContext, filled = actedOn(ctx, FILLE
   }
 }
 
+/** When this process last found no edge in a market, by market id. */
+const hadNoEdge = new WeakMap<AgentContext, Map<string, bigint>>();
+/** When this process last asked for bids on a position, by market id. */
+const askedForBids = new WeakMap<AgentContext, Map<string, bigint>>();
+/** When this process first saw no shares in a market it should hold some in, by market id. */
+const foundEmpty = new WeakMap<AgentContext, Map<string, bigint>>();
+
+/** How many of the requests to sell that this process posted are still open. */
+const openSaleRequests = (ctx: AgentContext, now: bigint) =>
+  [...(askedForBids.get(ctx)?.values() ?? [])].filter((at) => now - at < RFQ_SECONDS).length;
+
 /**
- * RFQ, verify, approve, fill, on one OPEN market not traded yet and not backed off, with at most
- * three RFQs. A maker whose fill the chain refuses, or whose quote is refused right after the
+ * Asks for bids on one position and sells all of it when the best bid meets `exitReason`. Answers whether it sent a sale. The
+ * position is read from the chain, and a sale needs no approval.
+ */
+async function sellOne(ctx: AgentContext, s: Settings): Promise<boolean> {
+  if (!canSell(ctx)) return false;
+  const { client, deployment } = ctx;
+  const { params } = deployment;
+  const asked = askedForBids.get(ctx) ?? new Map<string, bigint>();
+  askedForBids.set(ctx, asked);
+  const empty = foundEmpty.get(ctx) ?? new Map<string, bigint>();
+  foundEmpty.set(ctx, empty);
+  const done = [...actedOn(ctx, EXITED), ...actedOn(ctx, REDEEMED)];
+  // The position asked about longest ago comes first.
+  const last = (id: string) => Number(asked.get(id) ?? 0n);
+  for (const marketId of actedOn(ctx, FILLED).filter((id) => !done.includes(id)).sort((a, b) => last(a) - last(b))) {
+    const now = await chainSeconds(ctx);
+    if (openSaleRequests(ctx, now) >= MAX_OPEN_SALE_REQUESTS) return false;
+    if (now - (asked.get(marketId) ?? 0n) < PRICE_CHECK_SECONDS) continue;
+    const { market, spec } = await client.getMarket({ marketId });
+    if (market.state !== "OPEN" || BigInt(market.closeAt) <= now || !spec.ok) continue;
+    const view = await viewOf(ctx, marketId, market.specHash, spec.spec);
+    if (view === null) continue;
+    const taker = ctx.account.address;
+    const yes = await holdingOf(ctx, marketId, taker, "YES");
+    const [side, position] = yes.held > 0n ? (["YES", yes] as const) : (["NO", await holdingOf(ctx, marketId, taker, "NO")] as const);
+    if (position.held === 0n) {
+      // A sale that landed although it was recorded as missed. One empty answer can come from a node that lags.
+      const since = empty.get(marketId) ?? now;
+      empty.set(marketId, since);
+      if (now - since < PRICE_CHECK_SECONDS) continue;
+      empty.delete(marketId);
+      actedOn(ctx, EXITED).push(marketId);
+      await ctx.state.save();
+      ctx.log("position_gone", { marketId });
+      continue;
+    }
+    empty.delete(marketId);
+    const quantity = position.held.toString();
+    const worthBps = side === "YES" ? view : 10_000 - view;
+    let rfq: Awaited<ReturnType<typeof client.createRfq>>;
+    try {
+      rfq = await client.createRfq({ marketId, side, quantity, action: "SELL" });
+    } catch (error) {
+      // The purchase may not be indexed yet: asked again on the next tick.
+      if (error instanceof BlinkApiError && error.body.details?.["reason"] === "NOT_ENOUGH_SHARES") continue;
+      // Other requests of this account are open. The rest of the tick goes on.
+      if (isRefusal(error, "RFQ_LIMIT_REACHED")) return false;
+      throw error;
+    }
+    // Only a request that was posted starts the wait.
+    asked.set(marketId, now);
+    ctx.log("rfq_posted", { rfqId: rfq.rfqId, action: "SELL" });
+    const best = async () => {
+      const blockTime = await chainSeconds(ctx);
+      for (const { quote, signature } of (await client.listQuotes(rfq.rfqId)).items) {
+        try {
+          const sale = await verifySignedQuote(quote, signature as Hex, {
+            publicClient: ctx.publicClient,
+            deployment,
+            unit: collateralOf(deployment).unit,
+            market,
+            rfq: { marketId, side, quantity, taker, action: "SELL" },
+            position: { shares: position.held, cost: position.cost },
+            now: blockTime,
+            feeBps: params.feeBps,
+            minTakerFee: minTakerFeeOf(params),
+          });
+          return { quote, signature: signature as Hex, sale };
+        } catch (error) {
+          if (!(error instanceof QuoteVerificationError)) throw error;
+          ctx.log("quote_ignored", { maker: quote.maker, code: error.code });
+        }
+      }
+      return undefined;
+    };
+    const first = await until(s, "a verified bid", s.waits.quotes, best).catch((error: unknown) => {
+      if (error instanceof PollTimeout) return undefined;
+      throw error;
+    });
+    if (!first) {
+      ctx.log("no_bid", { marketId });
+      continue;
+    }
+    await sleep(s.waits.grace);
+    // The highest bid that still has time left; one that ran out while the others were awaited is not sent.
+    const bid = await best();
+    if (!bid) continue;
+    const priceBps = Number(bid.quote.priceBps);
+    const limits = { edgeBps: edgeOf(ctx), gainBps: ctx.tradeGainBps ?? DEFAULT_GAIN_BPS };
+    const reason = exitReason({ cost: position.cost, received: bid.sale.received, priceBps, worthBps }, limits);
+    if (!reason) {
+      ctx.log("kept", { marketId, priceBps, worthBps });
+      continue;
+    }
+    ctx.log("sale_sent", { marketId, side, quantity, priceBps, reason });
+    const fill = await sendFill(ctx, s, marketId, quoteStruct(bid.quote, deployment), bid.signature, bid.sale.digest, { action: "SELL", reason });
+    await closeFill(ctx, marketId, ctx.state.data.fills[marketId]!, fill);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * RFQ, verify, approve, fill, on one OPEN market it holds nothing in and has not backed off, with at
+ * most three RFQs. A maker whose fill the chain refuses, or whose quote is refused right after the
  * approval, is not taken again in this pass: its code can accept one check and refuse the next.
  */
 async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memory: RoleMemory) {
@@ -463,36 +655,41 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memo
   const { params } = ctx.deployment;
   const markets = ctx.deployment.generation.markets as Hex;
   const address = ctx.account.address.toLowerCase();
-  const filled = actedOn(ctx, FILLED);
+  await forgetRoom(ctx, s.quantity);
+  const exited = actedOn(ctx, EXITED);
+  const held = actedOn(ctx, FILLED).filter((id) => !exited.includes(id));
   const now = Number(await chainSeconds(ctx));
   const passed = actedOn(ctx, PASSED);
+  const recent = hadNoEdge.get(ctx) ?? new Map<string, bigint>();
+  hadNoEdge.set(ctx, recent);
   const full = actedOn(ctx, FULL);
   const listed = await listAll(ctx, "OPEN");
   // The first open market that is not done with, whose spec can be read and that the model has a
-  // view on, taking the ones with the fewest failed passes first (listing order among equals): a
-  // market that never failed is not kept waiting by ones that did. Without a view there is no price to hold a quote against, so it is not traded. A
+  // view on, taking the ones with the fewest failed passes first, and among equals the one that had
+  // no edge longest ago (then listing order): a market that never failed is not kept waiting by ones that did,
+  // nor by ones that had no edge. Without a view there is no price to hold a quote against, so it is not traded. A
   // market whose cap leaves less room than the quantity is skipped too: the fill would revert
-  // `CapExceeded`, and pairs are never burned before FINAL, so the room never comes back. The
+  // `CapExceeded`. The
   // listing's `mintedPairs` can lag the chain, so a market it shows with room is confirmed on chain.
   let chosen: { marketId: string; probabilityBps: number } | undefined;
   const failuresOf = (marketId: string) => backoffs.markets.get(marketId)?.failures ?? 0;
-  const items = listed.sort((a, b) => failuresOf(a.market.marketId) - failuresOf(b.market.marketId));
+  const noEdgeAt = (marketId: string) => Number(recent.get(marketId) ?? 0n);
+  const items = listed.sort(
+    ({ market: a }, { market: b }) => failuresOf(a.marketId) - failuresOf(b.marketId) || noEdgeAt(a.marketId) - noEdgeAt(b.marketId),
+  );
   for (const { market: m, spec } of items) {
     if (
       m.closeAt <= now ||
-      filled.includes(m.marketId) ||
+      held.includes(m.marketId) ||
       passed.includes(m.marketId) ||
       full.includes(m.marketId) ||
-      (backoffs.markets.get(m.marketId)?.dueTick ?? 0) > backoffs.tick
+      (backoffs.markets.get(m.marketId)?.dueTick ?? 0) > backoffs.tick ||
+      BigInt(now) - (recent.get(m.marketId) ?? 0n) < PRICE_CHECK_SECONDS
     )
       continue;
     if (!spec.ok) continue;
     if (BigInt(m.mintedPairs) + BigInt(s.quantity) > BigInt(m.maxPairs)) continue;
-    const probabilityBps = await ctx.model.probabilityBps({
-      marketId: BigInt(m.marketId),
-      specHash: m.specHash as Hex,
-      spec: spec.spec,
-    });
+    const probabilityBps = await viewOf(ctx, m.marketId, m.specHash, spec.spec);
     if (probabilityBps === null) continue;
     if (await lacksRoom(ctx, m.marketId, s.quantity)) {
       await markFull(ctx, m.marketId, s.quantity);
@@ -550,6 +747,8 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memo
       if (isRefusal(error, "RFQ_LIMIT_REACHED")) {
         if (setAside.size > 0) backOff("RFQ_LIMIT_REACHED");
         else leaveAlone("RFQ_LIMIT_REACHED", failures, 1);
+        // Its own requests to sell share the limit with this one: that is no error.
+        if (openSaleRequests(ctx, await chainSeconds(ctx)) > 0) return;
       }
       throw error;
     }
@@ -624,7 +823,7 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memo
     // new RFQ is posted when none is left, or when a quote runs out of time (after the approval, or
     // as a sent fill).
     while (best) {
-      if (worthBps - Number(best.quote.priceBps) < MIN_EDGE_BPS) {
+      if (worthBps - Number(best.quote.priceBps) < edgeOf(ctx)) {
         // With a maker set aside, or a quote lost to time, this is not the best price the market offered: it is
         // not passed on.
         if (setAside.size > 0 || slowSeconds !== undefined) {
@@ -638,8 +837,9 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memo
           backOff(reason);
           return;
         }
-        // ponytail: a market passed on is not looked at again; re-quote later if prices should be revisited.
-        passed.push(marketId);
+        // A price can come back: later contracts let the trader enter again, so there it looks again after a while.
+        if (canSell(ctx)) recent.set(marketId, await chainSeconds(ctx));
+        else passed.push(marketId);
         await ctx.state.save();
         ctx.log("no_edge", { marketId, priceBps: best.quote.priceBps, worthBps });
         return;
@@ -724,7 +924,7 @@ export function createTrader(options: TraderOptions = {}): RoleTick {
     s.quantity = options.quantity ?? traderQuantityOf(ctx.deployment.params).toString();
     await settlePending(ctx, s);
     await redeemFinal(ctx);
-    await tradeOne(ctx, s, backoffs, memory);
+    if (!(await sellOne(ctx, s))) await tradeOne(ctx, s, backoffs, memory);
   };
 }
 

@@ -48,3 +48,11 @@ test("INVALID adds the cost of every fill of an account that traded both sides a
 test("INVALID refunds nothing to an account that is in no fill", () => {
   assert.equal(expectedRedeemPayout({ unit: UNIT_6, outcome: "INVALID", account: carol, yes: 0n, no: 0n, fills: [tenAtSixtyEight] }), 0n);
 });
+
+test("sales and merges move the refund of INVALID, and only YES and NO pay what a merge deferred", () => {
+  const fills = [tenAtSixtyEight];
+  // alice sold 5 of her 10 YES: half of her cost went with them. bob's merge deferred 1.
+  assert.equal(expectedRedeemPayout({ unit: UNIT_6, outcome: "INVALID", account: alice, yes: 5n, no: 0n, fills, moved: -3_400_000n, deferred: 1_000_000n }), 3_400_000n);
+  assert.equal(expectedRedeemPayout({ unit: UNIT_6, outcome: "YES", account: alice, yes: 5n, no: 0n, fills, moved: -3_400_000n, deferred: 1_000_000n }), 6_000_000n);
+  assert.equal(expectedRedeemPayout({ unit: UNIT_6, outcome: "NO", account: bob, yes: 0n, no: 4n, fills, deferred: 1_000_000n }), 5_000_000n);
+});

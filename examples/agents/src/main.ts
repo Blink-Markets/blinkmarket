@@ -34,6 +34,9 @@
 // default 3) how many of the newest blocks an event read leaves unread, and BLINK_LOG_FROM_BLOCK (optional) the block
 // the event reads of a state with no recorded start begin at. See "Reading events" in examples/agents/README.md.
 //
+// BLINK_TRADE_EDGE_BPS (optional, 1 to 9999, default 500) and BLINK_TRADE_GAIN_BPS (optional, 1 to 1000000, default 2000) are
+// when the trader enters and leaves. See "trader" in examples/agents/README.md.
+//
 // SIGTERM (or SIGINT) stops it after the tick that is running.
 import { pathToFileURL } from "node:url";
 import {

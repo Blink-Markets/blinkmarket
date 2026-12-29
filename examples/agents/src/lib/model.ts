@@ -66,7 +66,7 @@ const utf8 = (text: string) => new TextEncoder().encode(text);
  * class A market is decided by the template over the source bytes (the world's "fetched" file),
  * never by a stated outcome. An agent needs an explicit belief entry and a source to answer.
  */
-export function fixtureModel(world: World, agentName: string): Model {
+export function fixtureModel(world: World, agentName: string, now: () => number = Date.now): Model {
   const agent = world.agents[agentName];
   const beliefs = agent?.beliefs ?? {};
   const draft = (key: string): QuestionDraft => {
@@ -76,9 +76,15 @@ export function fixtureModel(world: World, agentName: string): Model {
   /** The question whose title the market carries, with its key. */
   const questionOf = (m: MarketView): [string, WorldQuestion] | undefined =>
     Object.entries(world.questions).find(([, q]) => q.spec.title === m.spec.title);
+  /** When this process first gave a probability, by question: the start of the belief's `changes`. */
+  const firstAsked = new Map<string, number>();
   const beliefOf = (m: MarketView): number | null => {
-    const found = questionOf(m);
-    return (found && beliefs[found[0]]?.probabilityBps) ?? null;
+    const key = questionOf(m)?.[0];
+    const belief = key === undefined ? undefined : beliefs[key];
+    if (key === undefined || belief?.probabilityBps === undefined) return null;
+    if (!firstAsked.has(key)) firstAsked.set(key, now());
+    const seconds = (now() - firstAsked.get(key)!) / 1000;
+    return belief.changes?.filter((c) => c.afterSeconds <= seconds).at(-1)?.probabilityBps ?? belief.probabilityBps;
   };
   const sourceOf = async (q: WorldQuestion, spec: MarketSpecV02) => {
     const url = spec.sources.find((u) => q.sources && Object.hasOwn(q.sources, u));

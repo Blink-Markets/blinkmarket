@@ -428,3 +428,34 @@ Task 4 keeps requests and quotes for sales, their check in the SDK, what the pos
 **Review.** Round 1, by an agent that did not write the change: the amounts match the contract. Four Medium and three Low findings. The SDK checked something else when a JavaScript caller left out part of a sale, answered too much without `minTakerFee`, and a bid without `minCost` was signed as 0; each is an error now. Four rules had no test that failed without them, and have one now. The Lows: a maker could bid on its own request, `p2-alpha-1` took the new field with its default, and the agents' README did not name the skipped requests. Round 2 found one of them half closed: a `position` of `null` still had an opening quote checked. It and every other empty value are refused now, which was the condition for the approval. Its one Low was a sentence in the protocol doc.
 
 **Update to `main`, 2026-12-29.** The branch took #158 with its update to `main` at `e94a4c8`. The check of a bid runs next to the checks of signatures and addresses that `main` added to `verifySignedQuote`, and the relay's limit on signature checks counts bids too.
+
+### Task 5. The reference agents and the drill
+
+**Status.** Implemented, in a draft pull request on Task 4.
+
+**Scope.**
+- The maker bids on requests to sell: its probability less 3 points, less 5% of the shortfall, and nothing above a shortfall of 0.20 a share. It signs the cost it priced as `minCost`.
+- The trader sells before the close at a gain or when a bid is above its own probability, and may enter again. `BLINK_TRADE_EDGE_BPS` and `BLINK_TRADE_GAIN_BPS` change its limits. A sale in flight is saved and settled after a restart, as a fill is.
+- An agent with the roles `forecaster,trader` runs its model once: its trades use the probability of its newest forecast, submitted or waiting to be, for at most 48 hours. Either name alone turns the other half off. On `p2-alpha-1` both roles work as before.
+- The drill has a sixth scenario, `exit`: buy, sell, buy again, in a market that ends in YES and in one that ends in INVALID.
+
+**Decided here.**
+- The maker counts its open quotes that use the same shares: bids, and opening quotes whose fill would merge those shares away. Without this, two fills could both rely on them, and the second would leave the maker with shares it cannot merge. A restart forgets the count, for at most the 30 seconds that a quote lives.
+- The trader looks at a market without an edge, and at a position it kept, once a minute, the market it asked about longest ago first, so that markets without an edge do not hold up the others. It also looks at a full market again, because a merge can make room.
+
+**Verification.**
+- `check:changed`: 2,237 tests pass; `pnpm test:anvil`: 97 passed.
+- The drill passes its six scenarios in 968 s on PGlite. In `exit` one trader in each market buys, sells at a gain before FINAL and buys again, and the maker's free balance grows by what its merges release less what it pays. The payouts match a replay of the events.
+- 58 faults put into the maker and the trader one at a time each fail at least one test.
+- `pnpm test:anvil` found a defect in the first version: markets without an edge came back to the head of the queue and could hold up the others for good.
+- Not run locally: the PostgreSQL and browser suites, and the drill on PostgreSQL. The nightly drill is pending until the change is on `main`.
+
+**Review.** Round 1, by an agent that did not write the change: the amounts, the saved sale and `p2-alpha-1` are sound. Four Medium and four Low findings, all fixed here. About ten kept positions used up the relay's limit on open requests, so the trader entered no market and never offered its later positions. A bid did not count the maker's own opening quotes. A forecast traded however old it was. Six rules had no test that failed without them. The Lows: a bid whose post failed blocked its own retry, the `exit` scenario could fail by timing alone, a sale recorded as missed kept its market closed to the trader, and four sentences were out of date. Round 2 approved the change with three Lows, fixed after it: an unreadable saved note stopped the trader, two rules had no test that failed without them, and a full request limit was logged as an error.
+
+**Update to `main`, 2026-12-29.** The branch took Task 4 with its update to `main` at `e94a4c8`. `main` had rewritten the trader's purchase since: it sets refusing makers aside, backs failing markets off and caps a fill's gas. The purchase is now `main`'s, and the sale of this task stands next to it. Where the two met:
+- A market without an edge is left alone for a minute of chain time, as this task decided. Every other failed pass follows `main`'s back-off, so a market that nobody quotes is asked about less and less often, down to once in 65 ticks.
+- `RFQ_LIMIT_REACHED` leaves the market alone for one tick, as on `main`. It is an error of the tick unless one of the trader's own requests to sell is open.
+- A sale goes through `main`'s estimate and its gas ceiling.
+- The drill's `expectedRedeemPayout` also takes what sales and merges moved and deferred, with a test.
+
+**Left for later.** A sale does not set a refusing maker aside: one that keeps bidding highest and refusing can hold the trader's sales up until the market closes. The position still redeems.

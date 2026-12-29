@@ -50,6 +50,7 @@ function traderOn(items: ReturnType<typeof open>[]) {
     log,
     account: { address: "0x" + "aa".repeat(20) },
     deployment: {
+      contracts: {},
       generation: { markets: "0x" + "bb".repeat(20), registry: "0x" + "cc".repeat(20) },
       shared: { busd: "0x" + "dd".repeat(20), faucet: "0x" + "ee".repeat(20) },
       params: { feeBps: "100", minRoleStake: "1000000", registrationFee: "1000000", maxFillShares: 100 },
@@ -391,6 +392,8 @@ type Quoting = {
   checksummed?: boolean;
   /** Chain time the quote expires at; the chain starts at 1000. */
   expiresAt?: string;
+  /** Chain time the quote starts at; 1000 when absent. */
+  validAfter?: string;
 };
 
 /**
@@ -424,9 +427,9 @@ function bobWithMakers(listing: (rfq: number) => Quoting[], reverted = false) {
     if (approved.length > 30) throw new Error("TOO_MANY_APPROVALS");
     const base = (await list(rfqId)).items[0]!.quote;
     const items: Listed[] = [];
-    for (const { account, priceBps, checksummed, expiresAt } of listing(Number(rfqId.slice(4)))) {
+    for (const { account, priceBps, checksummed, expiresAt, validAfter } of listing(Number(rfqId.slice(4)))) {
       const maker = checksummed ? account.address : account.address.toLowerCase();
-      const quote: Record<string, string> = { ...base, maker, priceBps, ...(expiresAt ? { expiresAt } : {}) };
+      const quote: Record<string, string> = { ...base, maker, priceBps, ...(expiresAt ? { expiresAt } : {}), ...(validAfter ? { validAfter } : {}) };
       const signature = await account.signTypedData({
         domain: { name: "Blink RFQ", version: "0.3", chainId: bob.ctx.deployment.chainId, verifyingContract: markets },
         types: quoteTypes,
@@ -730,13 +733,24 @@ test("after a refusal, a next quote with no edge is declined without passing on 
   assert.equal(run.chain.minted, 10n);
 });
 
-test("with no maker set aside, a best price with no edge passes on the market for good", async () => {
-  const run = bobWithMakers(() => [dear]);
+/** The dear quote, made at `now`. */
+const at = (now: bigint): Quoting => ({ ...dear, validAfter: String(now), expiresAt: String(now + 50n) });
+
+// On p2-alpha-1 it is passed on for good (tests/agents-trader-exits.test.ts).
+test("with no maker set aside, a best price with no edge leaves the market alone for a minute of chain time", async () => {
+  let now = 1000n;
+  const run = bobWithMakers(() => [at(now)]);
+  run.publicClient.getBlock = async () => ({ timestamp: now });
   await run.tick();
+  now += 59n;
   await run.tick();
-  assert.equal(run.events("no_edge").length, 1);
-  assert.deepEqual(run.bob.ctx.state.data.acted["trader.passed"], ["1"]);
   assert.equal(run.rfqs.length, 1);
+  now += 1n;
+  await run.tick();
+  assert.equal(run.rfqs.length, 2);
+  assert.equal(run.events("no_edge").length, 2);
+  assert.deepEqual(run.bob.ctx.state.data.acted["trader.passed"] ?? [], []);
+  assert.deepEqual(run.events("market_backoff"), [], "no edge is no failed pass");
 });
 
 test("each quote is approved for exactly its own cost and fee", async () => {
@@ -1206,7 +1220,8 @@ function onMarkets(
     })),
     next: null,
   });
-  client.getMarket = async ({ marketId }) => ({ market: { marketId, state: "OPEN", specHash, closeAt: 5000 } });
+  // No spec, so that no bids are asked for on what was bought: tests/agents-trader-exits.test.ts covers the sales.
+  client.getMarket = async ({ marketId }) => ({ market: { marketId, state: "OPEN", specHash, closeAt: 5000 }, spec: { ok: false } });
   const estimate = run.publicClient.estimateContractGas;
   run.publicClient.estimateContractGas = async (request) => {
     if (request.functionName === "fillQuote") {
@@ -1484,6 +1499,15 @@ test("under the relay's RFQ limit, a good market behind six with no edge after a
   assert.ok(Math.max(...skipsOf(run, "1")) > 1, "market 1's back-off did not grow");
 });
 
+test("a market that had no edge a minute ago does not keep the others from their turn", async () => {
+  let now = 1000n;
+  const run = onMarkets(["1", "2"], () => [at(now)], () => false);
+  run.publicClient.getBlock = async () => ({ timestamp: now });
+  // By the third tick both could be asked for again: the one asked for longest ago goes first.
+  for (; now < 1300n; now += 61n) await run.tick();
+  assert.deepEqual(run.markets(), ["1", "2", "1", "2", "1"]);
+});
+
 test("a market that never failed is asked before one that failed and is due again", async () => {
   const run = onMarkets(["1", "2", "3"], (id) => (id === "3" ? [atGood] : [atBad, dear]), (id, maker) => maker === addressOf(bad));
   for (let i = 0; i < 4; i++) await run.tick();
@@ -1631,7 +1655,7 @@ const MAKER_SIDE = [
   "InvalidSignature()",
   "InsufficientMakerBalance()",
   "InvalidAction()",
-  // Raised for a sale only, which this trader does not ask for.
+  // Raised for a sale only: `sellOne` does not read the table.
   "NoPosition()",
   "CostTooLow()",
 ];

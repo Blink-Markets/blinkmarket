@@ -59,6 +59,8 @@ test(
             for (const rfq of (await client.listRfqs()).items) {
               if (answered.has(rfq.rfqId + account.address)) continue;
               answered.add(rfq.rfqId + account.address);
+              // These makers only sell: nobody bids when the trader offers its shares.
+              if (rfq.action === "SELL") continue;
               const quote = await stack.quoteFor(market, account.address, rfq.taker as Hex, {
                 priceBps,
                 quantity: rfq.quantity,

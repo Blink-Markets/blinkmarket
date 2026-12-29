@@ -8,6 +8,8 @@ export type Belief = {
   /** INVALID only where the operator holds that the spec's INVALID condition is met or that no source answers. */
   outcome?: "YES" | "NO" | "INVALID";
   probabilityBps?: number;
+  /** Later probabilities, in order, each from so many seconds after the agent first gave one for the market. */
+  changes?: { afterSeconds: number; probabilityBps: number }[];
   objection?: { ground: keyof typeof CREATION_GROUND; evidence: string };
   appeal?: boolean;
 };
@@ -87,7 +89,7 @@ function parseQuestion(raw: unknown, path: string): WorldQuestion {
 
 function parseBelief(raw: unknown, path: string): Belief {
   const b = record(raw, path);
-  only(b, path, ["outcome", "probabilityBps", "objection", "appeal"]);
+  only(b, path, ["outcome", "probabilityBps", "changes", "objection", "appeal"]);
   const belief: Belief = {};
   if (b.outcome !== undefined) {
     if (b.outcome !== "YES" && b.outcome !== "NO" && b.outcome !== "INVALID")
@@ -96,6 +98,17 @@ function parseBelief(raw: unknown, path: string): Belief {
   }
   if (b.probabilityBps !== undefined)
     belief.probabilityBps = integer(b.probabilityBps, `${path}.probabilityBps`, 0, 10_000);
+  if (b.changes !== undefined) {
+    if (!Array.isArray(b.changes) || belief.probabilityBps === undefined) throw invalid(`${path}.changes`, "must be a list next to probabilityBps");
+    let last = 0;
+    belief.changes = b.changes.map((raw, i) => {
+      const at = `${path}.changes[${i}]`;
+      const change = record(raw, at);
+      only(change, at, ["afterSeconds", "probabilityBps"]);
+      last = integer(change.afterSeconds, `${at}.afterSeconds`, last + 1, 31_536_000);
+      return { afterSeconds: last, probabilityBps: integer(change.probabilityBps, `${at}.probabilityBps`, 0, 10_000) };
+    });
+  }
   if (b.objection !== undefined) {
     const o = record(b.objection, `${path}.objection`);
     only(o, `${path}.objection`, ["ground", "evidence"]);

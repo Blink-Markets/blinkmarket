@@ -24,7 +24,7 @@ const defaultWorld = join(root, "examples/agents/worlds/drill.json");
 const mnemonic = "test test test test test test test test test test test junk";
 const readLimit = { capacity: 600, refillPerSecond: 100 };
 const TICK_SECONDS = 2;
-const scenarios = ["normal", "dispute", "creation", "timeout", "suggestion"] as const;
+const scenarios = ["normal", "dispute", "creation", "timeout", "suggestion", "exit"] as const;
 const roleId: Record<string, number> = { creator: ROLE.CREATOR, maker: ROLE.MAKER, trader: ROLE.TRADER, forecaster: ROLE.TRADER, proposer: ROLE.PROPOSER, challenger: ROLE.CHALLENGER, juror: ROLE.JUROR };
 type World = { questions: Record<string, { spec: { title: string; class: "A" | "B" | "C" }; closeInSeconds: number; sources?: Record<string, string> }>; suggestions: Record<string, string>; agents: Record<string, { roles: string[]; beliefs: Record<string, unknown> }>; notes?: string };
 type Actor = { name: string; roles: string[]; account: LocalAccount; child: ChildProcess; tail: string[]; quoteEvents: { rfqId: string; marketId: string }[] };
@@ -219,6 +219,7 @@ async function main() {
         p.commitSeconds + p.revealSeconds + p.appealSeconds + timingSlack,
       timeout: hardCloseBudget(r6.timeout),
       suggestion: r6.suggestion.earliestFinalAfterStartSeconds + timingSlack,
+      exit: Math.max(hardCloseBudget(r6.timeout), r6.suggestion.earliestFinalAfterStartSeconds + timingSlack),
     };
     scenarioDeadlines = Object.fromEntries(scenarios.map((name) => [name,
       Math.min(name === "timeout" ? (config.timeoutDeadlineSeconds ?? config.timeout) : config.timeout, scenarioBudgets[name]),
@@ -252,13 +253,35 @@ async function main() {
     const suggestionText = Object.keys(world.suggestions)[0]!;
     const suggestion = await api.submitSuggestion({ text: suggestionText }) as any;
     const suggestionId: string = suggestion.id;
-    const traders = actors.filter((a) => a.roles.includes("trader"));
-    const redeem = async (key: typeof scenarios[number]) => {
+    // The traders with a view on the market; each of them trades it.
+    const tradersOf = (key: string) => actors.filter((a) => a.roles.includes("trader") && world.agents[a.name]!.beliefs[key] !== undefined);
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    /** What an account holds in a market, worked out from the events alone, and what its fills cost (fees excluded), what sales and merges added to that cost or took from it, and what merges deferred. */
+    const replay = async (id: bigint, account: string) => {
+      const p = { yes: 0n, no: 0n, paid: 0n, moved: 0n, deferred: 0n };
+      const add = (side: number, quantity: bigint) => { if (side === 0) p.yes += quantity; else p.no += quantity; };
+      for (const { args } of await event("markets", "QuoteFilled", { marketId: id })) {
+        if (same(args.taker, account)) { add(Number(args.side), BigInt(args.quantity)); p.paid += BigInt(args.takerCost); }
+        if (same(args.maker, account)) { add(1 - Number(args.side), BigInt(args.quantity)); p.paid += BigInt(args.makerCost); }
+      }
+      for (const { args } of await event("markets", "PositionSold", { marketId: id })) {
+        if (same(args.seller, account)) { add(Number(args.side), -BigInt(args.quantity)); p.moved -= BigInt(args.costMoved); }
+        if (same(args.maker, account)) { add(Number(args.side), BigInt(args.quantity)); p.moved += BigInt(args.costMoved); }
+      }
+      for (const { args } of await event("markets", "PositionMerged", { marketId: id, account })) {
+        p.yes -= BigInt(args.pairs); p.no -= BigInt(args.pairs); p.moved -= BigInt(args.released); p.deferred += BigInt(args.deferred);
+      }
+      return p;
+    };
+    const redeem = async (key: Exclude<typeof scenarios[number], "exit">) => {
       const fills = await event("markets", "QuoteFilled", { marketId: BigInt(ids[key]!) });
       const outcome = (await api.getMarket({ marketId: ids[key]! })).market.finalOutcome;
       assert.ok(outcome, `${key} has no final outcome to redeem`);
       const makers = actors.filter((actor) => actor.roles.includes("maker") && fills.some((fill) => fill.args.maker.toLowerCase() === actor.account.address.toLowerCase()));
-      for (const trader of [...traders, ...makers]) {
+      for (const trader of [...tradersOf(key), ...makers]) {
+        const owed = await replay(BigInt(ids[key]!), trader.account.address);
+        // A maker that bought back all it sold has merged its position away and has nothing to redeem.
+        if (makers.includes(trader) && [owed.yes, owed.no, owed.paid + owed.moved, owed.deferred].every((amount) => amount === 0n)) continue;
         const redeemed = await waitFor(`${key} redemption ${trader.name}`, deadlineFor(key), async () => {
           const rows = await api.getPositions({ address: trader.account.address });
           const redeemed = await event("markets", "PositionRedeemed", { marketId: BigInt(ids[key]!), account: trader.account.address });
@@ -269,8 +292,9 @@ async function main() {
         assert.deepEqual(chainPosition, [0n, 0n], `${trader.name} position remains after redeem`);
         const receipt = (await event("markets", "PositionRedeemed", { marketId: BigInt(ids[key]!), account: trader.account.address }))[0]!;
         const yes = BigInt(receipt.args.yes), no = BigInt(receipt.args.no);
-        // The contracts refund an INVALID market at cost, so the expectation comes from the fills, not from the API row.
-        assert.equal(payout, expectedRedeemPayout({ outcome, account: trader.account.address, yes, no, unit: collateral.unit, fills: fills.map((fill) => ({ taker: fill.args.taker, maker: fill.args.maker, takerCost: BigInt(fill.args.takerCost), makerCost: BigInt(fill.args.makerCost) })) }));
+        assert.deepEqual([yes, no], [owed.yes, owed.no], `${trader.name} shares differ from its fills, sales and merges`);
+        // Worked out from the events, not from the API row: the contracts refund an INVALID market at cost, and a merge can leave a deferred part.
+        assert.equal(payout, expectedRedeemPayout({ outcome, account: trader.account.address, yes, no, unit: collateral.unit, fills: fills.map((fill) => ({ taker: fill.args.taker, maker: fill.args.maker, takerCost: BigInt(fill.args.takerCost), makerCost: BigInt(fill.args.makerCost) })), moved: owed.moved, deferred: owed.deferred }));
       }
       for (const maker of actors.filter((actor) => actor.roles.includes("maker"))) {
         const position = await platform!.anvil.publicClient.readContract({ address: deployment.generation.markets as Address, abi: agentAbi.markets, functionName: "getPosition", args: [BigInt(ids[key]!), maker.account.address] });
@@ -376,6 +400,37 @@ async function main() {
         const item = await waitMarket("suggestion"); const spec = await api.getMarketSpec({ marketId: item.market.marketId }, item.market.specHash);
         assert.equal(spec.suggestionId, suggestionId); assert.equal(linked.status, "MARKET_CREATED");
         await state("suggestion", "FINAL"); await redeem("suggestion");
+      }),
+      // Buy, sell, buy again (issue #150), in the market that ends in YES and in the one that ends in INVALID; their own scenarios check the payouts.
+      complete("exit", async () => {
+        await Promise.all((["suggestion", "timeout"] as const).map(async (key) => {
+          const id = BigInt((await waitFor("market " + key, deadlineFor("exit"), () => market(key))).market.marketId);
+          for (const trader of tradersOf(key)) {
+            const sale = await waitFor(`${key} sale by ${trader.name}`, deadlineFor("exit"), async () => (await event("markets", "PositionSold", { marketId: id, seller: trader.account.address }))[0] ?? null);
+            // The trader has its collateral back, in its wallet.
+            const received = (await transfers(sale.transactionHash, deployment.generation.markets as Address, trader.account.address)).reduce((sum, item) => sum + item.args.value, 0n);
+            assert.equal(received, BigInt(sale.args.proceeds) - BigInt(sale.args.fee));
+            const bought = (await event("markets", "QuoteFilled", { marketId: id, taker: trader.account.address }, sale.blockNumber))[0]!;
+            assert.ok(received > BigInt(bought.args.takerCost), `${trader.name} sold at a loss`);
+            // The maker has collateral back from the shares it took in: its free balance moved by what its merges released, less what it paid.
+            const maker = sale.args.maker as Address;
+            const own = async (eventName: string) => (await event("markets", eventName, {}, sale.blockNumber)).filter((e) => e.blockNumber === sale.blockNumber);
+            const released = (await own("PositionMerged")).filter((e) => same(e.args.account, maker)).reduce((sum, e) => sum + BigInt(e.args.released), 0n);
+            const spent = [...(await own("PositionSold")).filter((e) => same(e.args.maker, maker)).map((e) => BigInt(e.args.proceeds)),
+              ...(await own("QuoteFilled")).filter((e) => same(e.args.maker, maker)).map((e) => BigInt(e.args.makerCost))].reduce((sum, amount) => sum + amount, 0n);
+            assert.ok(released > 0n, `${key}: the maker's merge released nothing`);
+            const free = (blockNumber: bigint) => platform!.anvil.publicClient.readContract({ address: deployment.generation.markets as Address, abi: agentAbi.markets, functionName: "makerFree", args: [maker], blockNumber });
+            assert.equal((await free(sale.blockNumber)) - (await free(sale.blockNumber - 1n)), released - spent);
+            await waitFor(`${key} second purchase by ${trader.name}`, deadlineFor("exit"), async () => (await event("markets", "QuoteFilled", { marketId: id, taker: trader.account.address })).some((fill) => fill.blockNumber > sale.blockNumber));
+          }
+          const [finalized, outcome] = await waitFor(`${key} settled`, deadlineFor("exit"), async () => {
+            const row = (await event("markets", "MarketFinalized", { marketId: id }))[0];
+            const read = await api.getMarket({ marketId: String(id) });
+            return row && read.market.state === "FINAL" ? ([row, read.market.finalOutcome] as const) : null;
+          });
+          assert.equal(outcome, key === "suggestion" ? "YES" : "INVALID");
+          assert.ok((await event("markets", "PositionSold", { marketId: id })).every((sale) => sale.blockNumber < finalized.blockNumber));
+        }));
       }),
     ];
     await Promise.all(running);
