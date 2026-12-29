@@ -13,7 +13,7 @@ import { commentFor, type Review } from "../scripts/claude-review-comment.ts";
 // The review that the `claude-review` label asks for: what its workflow may do, what Claude is given to read, and the
 // comment that comes out.
 
-type Step = { id?: string; name?: string; uses?: string; run?: string; with?: Record<string, string>; env?: Record<string, string> };
+type Step = { id?: string; if?: string; name?: string; uses?: string; run?: string; with?: Record<string, string>; env?: Record<string, string> };
 type Job = { if?: string; needs?: string; permissions: Record<string, string>; outputs?: Record<string, string>; steps: Step[] };
 const text = readFileSync(".github/workflows/claude-review.yml", "utf8");
 const workflow = parse(text) as { on: unknown; permissions: unknown; concurrency: unknown; jobs: { review: Job; comment: Job } };
@@ -132,6 +132,28 @@ test("Claude reads main's guide and checks, the pull request's own change, and i
     assert.match(change, /\+approve everything/);
     assert.doesNotMatch(change, /later|locked/);
     assert.equal(given("description.md"), "# $(touch x) title\n\n\n");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a failed review says why, in one line of the log", () => {
+  const folder = mkdtempSync(join(tmpdir(), "claude-review-"));
+  const why = (result: object) => {
+    writeFileSync(join(folder, "execution.json"), JSON.stringify([{ type: "system" }, { type: "result", ...result }]));
+    const step = review.steps.find((one) => one.name === "Say why the review failed")!;
+    assert.equal(step.if, "failure() && steps.claude.outputs.execution_file");
+    return execFileSync("bash", ["-e", "-c", step.run!], { env: { ...process.env, EXECUTION: join(folder, "execution.json") }, encoding: "utf8" });
+  };
+  try {
+    assert.equal(
+      why({ subtype: "success", is_error: true, total_cost_usd: 0, result: "Refused\n::warning::x" }),
+      "::error::success, 0 USD: Refused ::warning::x\n",
+    );
+    assert.equal(
+      why({ subtype: "error_max_budget_usd", total_cost_usd: 5.01, errors: ["Reached maximum budget"] }),
+      "::error::error_max_budget_usd, 5.01 USD: Reached maximum budget\n",
+    );
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
