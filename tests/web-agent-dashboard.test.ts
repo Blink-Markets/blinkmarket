@@ -1,12 +1,13 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { amountWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens } from "../apps/web/content/agent-view.ts";
-import { MAX_LIST_PAGES, ReaderError, getAccount, getAsset, getForecaster, listEveryMarket, listFills, listPositions } from "../apps/web/lib/api/reader.ts";
+import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens } from "../apps/web/content/agent-view.ts";
+import { MAX_LIST_PAGES, ReaderError, getAccount, getDeployment, getForecaster, listEveryMarket, listFills, listPositions } from "../apps/web/lib/api/reader.ts";
 import { toAgentView } from "../apps/web/lib/api/to-agent.ts";
+import { forgetAgents, openedAgents, rememberAgent, storedAgents } from "../apps/web/components/dashboard/opened-agents.ts";
 import { AccountFillsPage, AccountResponse, MarketsPage, PositionsPage, apiContracts } from "../packages/schemas/src/index.ts";
 import { configResponse } from "../apps/api/src/config-response.ts";
 import { corsPaths } from "../apps/api/src/cors.ts";
-import { accountBody, agentFill, agentPosition, deploymentBody, fillsBody, listItem, marketsPageBody, positionsBody } from "./browser/live-fixtures.ts";
+import { JUROR, accountBody, agentFill, agentPosition, deploymentBody, fillsBody, leavingRole, listItem, marketsPageBody, positionsBody, shortRole } from "./browser/live-fixtures.ts";
 
 // The agent dashboard: the reads and the mapping, on bodies checked with the API's own schemas. The page itself is
 // exercised in tests/browser/dashboard.spec.ts.
@@ -22,6 +23,7 @@ function viewOf(o: { asset?: typeof BUSD; account?: object; positions?: ReturnTy
   return toAgentView(
     {
       asset: o.asset ?? BUSD,
+      roleExitCooldown: 86_400,
       account: AccountResponse.parse({ ...accountBody(), ...o.account }),
       positions: { items: PositionsPage.parse(positionsBody(o.positions ?? [])).items, more: o.more ?? false, stale: o.stale === "positions" },
       fills: { items: AccountFillsPage.parse(fillsBody(o.fills ?? [])).items, more: o.moreFills ?? false, stale: o.stale === "fills" },
@@ -226,6 +228,110 @@ test("every amount is counted and named in the unit of the deployment, 6 decimal
   assert.equal(money("1", BUSD), "0.000001 bUSD");
 });
 
+const COOLDOWN = 86_400;
+/** The account's roles with some replaced. */
+const rolesOf = (roles: Record<string, object>) => ({ ...accountBody().roles, ...roles });
+const juror = (o: Partial<typeof JUROR>) => ({ ...JUROR, address: AGENT, openVotes: 0, rewardsOwed: "0", ...o });
+const lines = (view: ReturnType<typeof viewOf>) => view.attention.map((item) => `${attentionWords(item, view.asset)}${item.kind === "redeem" ? ` ${item.title}` : ""}`);
+
+test("what needs attention is what the agent can do now, the largest amount of collateral first", () => {
+  const view = viewOf({
+    markets: ["1", "2", "3"].map((id) => listItem(id, { title: `Question ${id}`, closeAt: LATER })),
+    positions: [
+      agentPosition("1", { yesShares: "3", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "3000000" }),
+      agentPosition("2", { yesShares: "500", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "500000000" }),
+      // Nothing can be done about a position that waits, still trades or pays nothing.
+      agentPosition("3", { noShares: "2", marketState: "PROPOSED" }),
+      agentPosition("4", { yesShares: "1" }),
+      agentPosition("5", { noShares: "3", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "0" }),
+    ],
+    account: {
+      roles: rolesOf({ MAKER: leavingRole(NOW - COOLDOWN, { stakeMicros: "200000000" }), TAKER: shortRole() }),
+      juror: juror({ pendingUnstake: JUROR.staked, unstakeReadyAt: NOW, rewardsOwed: "250000" }),
+    },
+  });
+  assert.deepEqual(lines(view), [
+    "500 bUSD to redeem in Question 2",
+    "200 bUSD of Maker stake ready to withdraw",
+    "3 bUSD to redeem in Question 1",
+    "At least 0.25 bUSD of juror rewards to claim",
+    "500 BlinkToken of juror stake ready to withdraw",
+    "Taker stake is below the minimum, at 90 bUSD: the role cannot be used until the agent adds to it",
+  ]);
+  assert.equal(view.attention[0]!.kind === "redeem" && view.attention[0]!.href, "/markets/live/?id=2");
+  assert.deepEqual(viewOf({ positions: [agentPosition("3", { noShares: "2", marketState: "PROPOSED" })] }).attention, []);
+});
+
+test("a stake is ready to withdraw from the second its wait ends, as the contracts have it, and not with an open duty", () => {
+  const withdrawals = (o: { since?: number; openObligations?: number; now?: number }) =>
+    viewOf({ account: { roles: rolesOf({ MAKER: leavingRole(o.since ?? NOW - COOLDOWN, { openObligations: o.openObligations ?? 0 }) }) } }, o.now ?? NOW).attention.map((i) => i.kind);
+  // BlinkRegistry.withdrawRole refuses while block.timestamp < withdrawableAt, the request's time plus the cooldown.
+  assert.deepEqual([withdrawals({ now: NOW - 1 }), withdrawals({}), withdrawals({ now: NOW + 1 })], [[], ["withdraw"], ["withdraw"]]);
+  assert.deepEqual(withdrawals({ openObligations: 1 }), []);
+  // BlinkJurors.withdrawUnstaked refuses while block.timestamp < unlockAt, and while a vote is open.
+  const tokenLines = (o: { readyAt: number; openVotes?: number }) =>
+    viewOf({ account: { juror: juror({ staked: "0", pendingUnstake: JUROR.staked, unstakeReadyAt: o.readyAt, openVotes: o.openVotes ?? 0 }) } }).attention.map((i) => i.kind);
+  assert.deepEqual([tokenLines({ readyAt: NOW + 1 }), tokenLines({ readyAt: NOW }), tokenLines({ readyAt: NOW - 1 })], [[], ["tokens"], ["tokens"]]);
+  assert.deepEqual(tokenLines({ readyAt: NOW - 1, openVotes: 1 }), ["votes"]);
+});
+
+test("open votes are something to check, whether or not one can be settled yet", () => {
+  assert.deepEqual(lines(viewOf({ account: { juror: juror({ openVotes: 1 }) } })), ["1 open juror vote: the agent should check whether it can be settled, as juror tokens cannot be withdrawn while a vote is open"]);
+  assert.deepEqual(lines(viewOf({ account: { juror: juror({ openVotes: 3 }) } })), ["3 open juror votes: the agent should check whether any can be settled, as juror tokens cannot be withdrawn while a vote is open"]);
+  assert.deepEqual(viewOf({ account: { juror: juror({}) } }).attention, []);
+});
+
+/** Puts a stand-in for the browser's storage in place for one test. */
+function storage(t: { after: (done: () => void) => void }, o: { text?: string | null; full?: boolean; blocked?: boolean } = {}) {
+  let text = o.text ?? null;
+  const gone = () => {
+    throw new Error("SecurityError");
+  };
+  const stand = {
+    getItem: () => (o.blocked ? gone() : text),
+    setItem: (_: string, value: string) => (o.blocked || o.full ? gone() : void (text = value)),
+    removeItem: () => (o.blocked ? gone() : void (text = null)),
+  };
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: stand });
+  t.after(() => void Reflect.deleteProperty(globalThis, "localStorage"));
+  return () => text;
+}
+const nth = (n: number) => `0x${String(n).repeat(40)}`;
+
+test("the agents opened last are kept newest first, each once, one more than the five the page lists", (t) => {
+  const text = storage(t);
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 3]) rememberAgent(nth(n));
+  assert.deepEqual(openedAgents(storedAgents()), [3, 7, 6, 5, 4, 2].map(nth));
+  assert.deepEqual(JSON.parse(text()!), [3, 7, 6, 5, 4, 2].map(nth));
+  forgetAgents();
+  assert.equal(text(), null);
+  assert.deepEqual(openedAgents(storedAgents()), []);
+});
+
+test("only addresses are taken from what the browser has stored", (t) => {
+  for (const text of ["", "not json", "{}", "null", "7", `"${nth(1)}"`]) assert.deepEqual(openedAgents(text), [], text);
+  const mixed = JSON.stringify([`0x${"AB".repeat(20)}`, "<img src=x>", 7, null, { address: nth(1) }, [nth(1)], `${nth(2)} `, AGENT, nth(3)]);
+  assert.deepEqual(openedAgents(mixed), [AGENT, nth(3)], "one address in two cases is one agent");
+  // What is not an address is dropped from the storage with the next one kept.
+  const text = storage(t, { text: mixed });
+  rememberAgent(nth(4));
+  assert.deepEqual(JSON.parse(text()!), [nth(4), AGENT, nth(3)]);
+});
+
+test("a storage that is full or blocked changes nothing and throws nothing", (t) => {
+  const full = storage(t, { full: true, text: JSON.stringify([nth(1)]) });
+  rememberAgent(nth(2));
+  assert.equal(full(), JSON.stringify([nth(1)]));
+  storage(t, { blocked: true });
+  rememberAgent(nth(2));
+  forgetAgents();
+  assert.equal(storedAgents(), null);
+  // No storage at all, as where the page is rendered.
+  Reflect.deleteProperty(globalThis, "localStorage");
+  rememberAgent(nth(2));
+  assert.equal(storedAgents(), null);
+});
+
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
@@ -253,22 +359,23 @@ test("an address is read in lower case, and a text that is none makes no request
   assert.equal(calls.length, 1);
 });
 
-test("the asset is the one the API names for that manifest, and an unknown collateral is refused", async () => {
+test("the asset and the exit cooldown are the ones the API names for that manifest, and an unknown collateral is refused", async () => {
   for (const collateral of [undefined, { decimals: 18 }]) {
     const calls = stub(() => ({ body: deploymentBody(collateral) }));
     const { symbol, decimals } = configResponse("m2-markets", { decimals: collateral ? 18 : 6 }).asset;
-    assert.deepEqual(await getAsset(), { symbol, decimals });
+    assert.deepEqual(await getDeployment(), { asset: { symbol, decimals }, roleExitCooldown: 86_400 });
     assert.deepEqual(calls.map((u) => u.pathname), ["/v1/deployment"]);
   }
-  for (const body of [null, {}, { deployment: null }, { deployment: { schema: "blink.deployment/3" } }, deploymentBody({ decimals: 6 })]) {
+  const without = (params: unknown) => ({ deployment: { ...deploymentBody().deployment, params } });
+  for (const body of [null, {}, { deployment: null }, { deployment: { schema: "blink.deployment/3" } }, deploymentBody({ decimals: 6 }), without(undefined), without({ roleExitCooldown: "86400" }), without({ roleExitCooldown: -1 })]) {
     stub(() => ({ body }));
-    await assert.rejects(getAsset(), kind("INVALID"), JSON.stringify(body));
+    await assert.rejects(getDeployment(), kind("INVALID"), JSON.stringify(body));
   }
 });
 
 test("a browser on the site's origin may read every route the dashboard reads", async () => {
   const calls = stub((url) => ({ body: url.pathname === "/v1/deployment" ? deploymentBody() : url.pathname === "/v1/markets" ? marketsPageBody([]) : url.pathname.endsWith("/positions") ? positionsBody([]) : accountBody() }));
-  await Promise.allSettled([getAccount(AGENT), getAsset(), listPositions(AGENT), listFills(AGENT), listEveryMarket(), getForecaster(AGENT)]);
+  await Promise.allSettled([getAccount(AGENT), getDeployment(), listPositions(AGENT), listFills(AGENT), listEveryMarket(), getForecaster(AGENT)]);
   assert.equal(calls.length, 6);
   const allowed = corsPaths(apiContracts);
   for (const { pathname } of calls) assert.ok(allowed.has(pathname.replace(AGENT, ":address")), pathname);

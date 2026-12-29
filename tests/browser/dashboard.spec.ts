@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
-import { AGENT, JUROR, MARKET_TITLE, accountBody, agentFill, agentPosition, deploymentBody, fillsBody, listItem, liveRoutes, marketsPageBody, positionsBody } from "./live-fixtures.ts";
-import { haveArrived, pageRequests, stubApi, watchErrors, type StubResponse } from "./helpers.ts";
+import { expect, test, type Page } from "@playwright/test";
+import { AGENT, JUROR, MARKET_TITLE, accountBody, agentFill, agentPosition, deploymentBody, fillsBody, leavingRole, listItem, liveRoutes, marketsPageBody, positionsBody, shortRole } from "./live-fixtures.ts";
+import { API_ORIGIN, haveArrived, pageRequests, stubApi, watchErrors, type StubResponse } from "./helpers.ts";
 
 const FAR = 4_000_000_000;
 const account = `/v1/accounts/${AGENT}`;
@@ -347,4 +347,213 @@ test("the page says when the API is behind the chain", async ({ page }) => {
   await stubApi(page, agentRoutes({ [account]: { body: accountBody({ index: { headBlock: 100, indexedBlock: 10, lagSeconds: 180, stale: true } }) } }));
   await page.goto(open(AGENT));
   await expect(page.getByTestId("agent-stale")).toBeVisible();
+});
+
+const quiet = "Nothing needs attention.";
+const NOTHING: Record<string, StubResponse> = {
+  [`${account}/positions`]: { body: positionsBody([agentPosition("8", { noShares: "2", marketState: "PROPOSED" })]) },
+  [`${account}/fills`]: { body: fillsBody([]) },
+};
+
+test("what needs attention comes first, and says once that the agent is to do it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await stubApi(page, agentRoutes({ [account]: { body: accountBody({ juror: JUROR, roles: { MAKER: leavingRole(1_700_000_000, { stakeMicros: "200000000" }), TAKER: shortRole() } }) } }));
+  await page.goto(open(AGENT));
+  const items = page.getByTestId("agent-attention").getByRole("listitem");
+  await expect(items).toHaveText([
+    "200 bUSD of Maker stake ready to withdraw",
+    "3 bUSD to redeem in Testnet question 9",
+    "At least 0.25 bUSD of juror rewards to claim",
+    "1 open juror vote: the agent should check whether it can be settled, as juror tokens cannot be withdrawn while a vote is open",
+    "Taker stake is below the minimum, at 90 bUSD: the role cannot be used until the agent adds to it",
+  ]);
+  await expect(items.getByRole("link", { name: "Testnet question 9" })).toHaveAttribute("href", /\/markets\/live\/?\?id=9$/);
+  await expect(page.getByRole("heading", { level: 2 }).first()).toHaveText("Needs attention");
+  await expect(page.getByRole("main").getByText(/ask it in the app where you talk to it/)).toHaveCount(1);
+  await expect(page.getByTestId("agent-positions")).not.toContainText("redeem");
+  await expect(page.getByTestId("agent-attention")).not.toContainText(quiet);
+  // Above the facts.
+  const [list, facts] = [await page.getByTestId("agent-attention").boundingBox(), await page.getByTestId("agent-facts").boundingBox()];
+  expect(list!.y + list!.height).toBeLessThanOrEqual(facts!.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("with nothing to do the page says so in one line", async ({ page }) => {
+  await stubApi(page, agentRoutes(NOTHING));
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-attention")).toHaveText(quiet);
+});
+
+for (const [name, routes] of [
+  ["behind the chain", { [account]: { body: accountBody({ index: { headBlock: 100, indexedBlock: 10, lagSeconds: 180, stale: true } }) } }],
+  ["not all read", { [`${account}/positions`]: { body: positionsBody([], "7") } }],
+] as const) {
+  test(`a read that is ${name} never says that nothing needs attention`, async ({ page }) => {
+    await stubApi(page, agentRoutes({ ...NOTHING, ...routes }));
+    await page.goto(open(AGENT));
+    await expect(page.getByTestId("agent-attention")).toContainText("something that needs attention may be missing");
+    await expect(page.getByRole("main")).not.toContainText(quiet);
+  });
+}
+
+test("what was read before never says that nothing needs attention once a new read has failed", async ({ page }) => {
+  let down = false;
+  const routes = agentRoutes(NOTHING);
+  await stubApi(page, { ...routes, [account]: () => (down ? { status: 503, body: {} } : { body: accountBody() }) });
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-attention")).toHaveText(quiet);
+  down = true;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByTestId("agent-not-refreshed")).toBeVisible();
+  await expect(page.getByTestId("agent-attention")).toContainText("something that needs attention may be missing");
+  await expect(page.getByRole("main")).not.toContainText(quiet);
+});
+
+test("more things to do than the rows shown at once open below them", async ({ page }) => {
+  const positions = Array.from({ length: 10 }, (_, i) => agentPosition(String(i + 7), { yesShares: "1", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "1000000" }));
+  await stubApi(page, agentRoutes({ [`${account}/positions`]: { body: positionsBody(positions) } }));
+  await page.goto(open(AGENT));
+  const list = page.getByTestId("agent-attention");
+  const last = list.locator("li").last();
+  await expect(list.locator("li")).toHaveCount(10);
+  await expect(last).toBeHidden();
+  await list.locator("summary").click();
+  await expect(last).toBeVisible();
+});
+
+const before = (page: Page) => page.getByRole("navigation", { name: "Agents opened before" });
+const THIRD = `0x${"12".repeat(20)}`;
+const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
+const KEY = "blink-agents";
+
+test("agents shown before are listed under the field, open again from there, and are forgotten by one button", async ({ page }) => {
+  // The unregistered address is answered 404 on purpose, and so is the record of an agent without a scored forecast.
+  const errors = watchErrors(page, { expectedFailures: [`${API_ORIGIN}/v1/accounts/${THIRD}`, `${API_ORIGIN}/v1/forecasters/${THIRD}`, `${API_ORIGIN}/v1/forecasters/${OTHER}`] });
+  const missing = { status: 404, body: {} };
+  const { requests } = await stubApi(page, {
+    ...agentRoutes(),
+    ...otherRoutes,
+    [`/v1/accounts/${THIRD}`]: missing,
+    [`/v1/accounts/${THIRD}/positions`]: { body: positionsBody([]) },
+    [`/v1/accounts/${THIRD}/fills`]: { body: fillsBody([]) },
+    [`/v1/forecasters/${THIRD}`]: missing,
+  });
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  // The one on screen is not listed, and there is no other yet.
+  await expect(before(page)).toHaveCount(0);
+  // Neither an address nobody registered nor a text that is no address is kept.
+  await page.goto(open(THIRD));
+  await expect(page.getByTestId("agent-unknown")).toBeVisible();
+  await page.goto(open("0x12"));
+  await expect(page.getByTestId("agent-invalid")).toBeVisible();
+  await expect(before(page).getByRole("link")).toHaveText([short(AGENT)]);
+  await page.goto(open(OTHER));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  await expect(before(page)).toContainText("Kept in this browser only");
+  await expect(before(page).getByRole("link")).toHaveText([short(AGENT)]);
+  await before(page).getByRole("link", { name: short(AGENT) }).click();
+  await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}$`));
+  await expect(page.getByLabel("Agent's wallet address")).toHaveValue(AGENT);
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  // Newest first, without the one on screen.
+  await expect(before(page).getByRole("link")).toHaveText([short(OTHER)]);
+  await page.goto("./dashboard/");
+  await expect(before(page).getByRole("link")).toHaveText([short(AGENT), short(OTHER)]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+  // By the keyboard: the focus goes to the field, not to a button that is gone.
+  await before(page).getByRole("button", { name: "Forget them" }).press("Enter");
+  await expect(before(page)).toHaveCount(0);
+  await expect(page.getByLabel("Agent's wallet address")).toBeFocused();
+  expect(await page.evaluate((key) => localStorage.getItem(key), KEY)).toBeNull();
+  // Nothing of the list went anywhere: every request is a read of one address the page was opened with.
+  expect(requests.filter((r) => r.method !== "GET")).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("an agent opened from the list is read as one opened by the field, and Refresh on one does not carry to the next", async ({ page }) => {
+  const { requests } = await stubApi(page, { ...agentRoutes(), ...otherRoutes });
+  await page.goto(open(OTHER));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  await page.goto(open(AGENT));
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  const reads = (address: string) => requests.filter((r) => r.path === `/v1/accounts/${address}`).length;
+  await before(page).getByRole("link", { name: short(OTHER) }).click();
+  await expect(page.getByTestId("agent-positions")).toContainText("No open position.");
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  await before(page).getByRole("link", { name: short(AGENT) }).click();
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  // Read just before, so both are drawn from memory: one read each for opening, and AGENT's Refresh.
+  expect([reads(AGENT), reads(OTHER)]).toEqual([2, 2]);
+});
+
+test("what the browser has stored is taken only where it is an address", async ({ page }) => {
+  const errors = watchErrors(page);
+  await stubApi(page, agentRoutes());
+  await page.goto("./dashboard/");
+  await page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [KEY, JSON.stringify(["<b>not an address</b>", 7, OTHER, "javascript:alert(1)"])]);
+  await page.reload();
+  await expect(before(page).getByRole("link")).toHaveText([short(OTHER)]);
+  await expect(page.getByRole("main")).not.toContainText("not an address");
+  await page.evaluate((key) => localStorage.setItem(key, "{broken"), KEY);
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  await expect(before(page)).toHaveCount(0);
+  expect(await page.evaluate((key) => localStorage.getItem(key), KEY)).toBe(JSON.stringify([AGENT]));
+  expect(errors).toEqual([]);
+});
+
+for (const [name, broken] of [["throws", ["getItem", "setItem", "removeItem"]], ["is full", ["setItem"]]] as const) {
+  test(`a storage that ${name} never breaks the page`, async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.addInitScript((methods) => {
+      for (const method of methods)
+        Storage.prototype[method] = () => {
+          throw new DOMException("refused", "QuotaExceededError");
+        };
+    }, broken);
+    await stubApi(page, agentRoutes());
+    await page.goto(open(AGENT));
+    await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+    await page.goto("./dashboard/");
+    await expect(page.getByTestId("agent-hint")).toBeVisible();
+    await expect(before(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("two tabs keep one list and do not undo each other", async ({ page, context }) => {
+  await stubApi(page, agentRoutes());
+  const second = await context.newPage();
+  await stubApi(second, { ...agentRoutes(), ...otherRoutes });
+  await page.goto("./dashboard/");
+  await expect(page.getByTestId("agent-hint")).toBeVisible();
+  await second.goto(open(OTHER));
+  await expect(second.getByTestId("agent-facts")).toBeVisible();
+  // The first tab hears of it.
+  await expect(before(page).getByRole("link")).toHaveText([short(OTHER)]);
+  await page.getByLabel("Agent's wallet address").fill(AGENT);
+  await page.getByRole("button", { name: "Show" }).click();
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  await expect(before(second).getByRole("link")).toHaveText([short(AGENT)]);
+  await expect(before(page).getByRole("link")).toHaveText([short(OTHER)]);
+  await before(second).getByRole("button", { name: "Forget them" }).click();
+  await expect(before(page)).toHaveCount(0);
+});
+
+// The engines here run with the back-forward cache off under automation, so the event of a restored page is sent by hand.
+test("a page the browser restores whole shows the shown address in its field again", async ({ page }) => {
+  await stubApi(page, agentRoutes());
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  const field = page.getByLabel("Agent's wallet address");
+  await field.fill(OTHER);
+  const show = (persisted: boolean) => page.evaluate((persisted) => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted })), persisted);
+  // The first showing of a page is no restore: what was typed stays.
+  await show(false);
+  await expect(field).toHaveValue(OTHER);
+  await show(true);
+  await expect(field).toHaveValue(AGENT);
 });

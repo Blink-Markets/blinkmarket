@@ -223,25 +223,27 @@ export async function getAccount(address: string) {
 }
 
 /**
- * What the manifest of GET /v1/deployment says its amounts are in, as collateralOf reads it: 6-decimal bUSD, or the
- * 18-decimal share of the testnet vault. Any other collateral is refused rather than counted in the wrong unit. The
- * rest of the manifest is not checked, as nothing here uses it. GET /v1/config names the asset too, but it is no
- * route a browser on another origin may read.
+ * What the dashboard needs of the manifest of GET /v1/deployment. The amounts are in 6-decimal bUSD, or in the
+ * 18-decimal share of the testnet vault, as collateralOf reads it: any other collateral is refused rather than counted
+ * in the wrong unit. The exit cooldown is how long a role's stake stays locked after the request to leave. The rest of
+ * the manifest is not checked, as nothing here uses it. GET /v1/config names the asset too, but it is no route a
+ * browser on another origin may read.
  */
-const ManifestAsset: Schema<Asset> = {
+const Deployment: Schema<{ asset: Asset; roleExitCooldown: number }> = {
   safeParse(value) {
-    const manifest = (value as { deployment?: { schema?: unknown; collateral?: { decimals?: unknown } } } | null)?.deployment;
-    if (manifest?.schema === "blink.deployment/2") {
-      if (manifest.collateral === undefined) return { success: true, data: { symbol: "bUSD", decimals: 6 } };
-      if (manifest.collateral?.decimals === 18) return { success: true, data: { symbol: "tvUSDC", decimals: 18 } };
+    const manifest = (value as { deployment?: { schema?: unknown; collateral?: { decimals?: unknown }; params?: { roleExitCooldown?: unknown } } } | null)?.deployment;
+    const roleExitCooldown = manifest?.params?.roleExitCooldown;
+    if (manifest?.schema === "blink.deployment/2" && typeof roleExitCooldown === "number" && Number.isSafeInteger(roleExitCooldown) && roleExitCooldown >= 0) {
+      if (manifest.collateral === undefined) return { success: true, data: { asset: { symbol: "bUSD", decimals: 6 }, roleExitCooldown } };
+      if (manifest.collateral?.decimals === 18) return { success: true, data: { asset: { symbol: "tvUSDC", decimals: 18 }, roleExitCooldown } };
     }
-    return { success: false, error: "not a deployment with a known collateral" };
+    return { success: false, error: "not a deployment with a known collateral and exit cooldown" };
   },
 };
 
-/** The symbol and the decimals of every amount of collateral in the deployment the API serves. */
-export async function getAsset() {
-  return readJson("/v1/deployment", ManifestAsset);
+/** The symbol and decimals of every amount of collateral in the deployment the API serves, and its role exit cooldown. */
+export async function getDeployment() {
+  return readJson("/v1/deployment", Deployment);
 }
 
 /** Every page of GET /v1/accounts/:address/positions (in market order), up to MAX_LIST_PAGES. */

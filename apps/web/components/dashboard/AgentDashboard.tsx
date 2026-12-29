@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { amountWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
+import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type AttentionItem, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
 import { formatUnixUtc } from "../../content/market-view.ts";
 import { useReading } from "../../lib/when-idle.ts";
 import { Link } from "../Link";
@@ -11,6 +11,8 @@ import { RecentReads } from "../markets/recent-reads.ts";
 import { TransactionLink } from "../markets/TransactionLink";
 import { Bone, Placeholder } from "../markets/Skeleton";
 import { AddressForm } from "./AddressForm";
+import { OpenedAgents } from "./OpenedAgents";
+import { rememberAgent } from "./opened-agents.ts";
 import styles from "./AgentDashboard.module.css";
 
 // One agent's public activity, read from the public API in the visitor's browser. The page only reads: it asks for no
@@ -28,9 +30,9 @@ async function load(address: string): Promise<Loaded> {
     const [reader, { toAgentView }] = await Promise.all([import("../../lib/api/reader.ts"), import("../../lib/api/to-agent.ts")]);
     const readAt = Math.floor(Date.now() / 1000);
     const held = reader.listPositions(address);
-    const [account, asset, positions, fills, markets, forecaster] = await Promise.allSettled([
+    const [account, deployment, positions, fills, markets, forecaster] = await Promise.allSettled([
       reader.getAccount(address),
-      reader.getAsset(),
+      reader.getDeployment(),
       held,
       // Only once the positions are read: the index can move on between two answers, and a redeemed position no longer
       // says which trades belong to it. A list of fills older than the positions would then give a wrong result.
@@ -43,9 +45,9 @@ async function load(address: string): Promise<Loaded> {
       return failure.kind === "NOT_FOUND" ? { phase: "unknown" } : { phase: "error", ...failure };
     }
     // A part that is missing would read as "none", so nothing is shown unless all of it was read.
-    for (const part of [asset, positions, fills, markets, forecaster]) if (part.status === "rejected") throw part.reason;
+    for (const part of [deployment, positions, fills, markets, forecaster]) if (part.status === "rejected") throw part.reason;
     const done = <T,>(part: PromiseSettledResult<T>) => (part as PromiseFulfilledResult<T>).value;
-    return { phase: "ready", view: toAgentView({ asset: done(asset), account: account.value, positions: done(positions), fills: done(fills), markets: done(markets), forecaster: done(forecaster) }, readAt) };
+    return { phase: "ready", view: toAgentView({ ...done(deployment), account: account.value, positions: done(positions), fills: done(fills), markets: done(markets), forecaster: done(forecaster) }, readAt) };
   } catch (reason) {
     // Also when the chunk could not be fetched: for the visitor that is an API that cannot be reached.
     const failure = failureOf(reason);
@@ -57,13 +59,41 @@ async function load(address: string): Promise<Loaded> {
 export function AgentDashboard() {
   const given = (useSearchParams().get("address") ?? "").trim();
   const address = isAddress(given) ? given.toLowerCase() : null;
+
+  // A page the browser restores whole still has in its field what was typed before it was left.
+  useEffect(() => {
+    if (given === "") return;
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) (document.getElementById("agent-address") as HTMLInputElement).form?.reset();
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, [given]);
+
+  return (
+    <>
+      <AddressForm address={given} />
+      <OpenedAgents shown={address} />
+      {address !== null ? (
+        // What was asked and read for one agent is not for the next: each starts anew.
+        <Agent key={address} address={address} />
+      ) : given === "" ? (
+        <p className={styles.lede} data-testid="agent-hint">Ask your agent for its wallet address. It starts with 0x and has 42 characters.</p>
+      ) : (
+        <div className={styles.error} role="alert" data-testid="agent-invalid">
+          <p>That is not a wallet address. An address is 0x followed by 40 letters and digits.</p>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Agent({ address }: { address: string }) {
   const [attempt, setAttempt] = useState(0);
-  // A result belongs to the address and the attempt it was requested for; one for another pair is stale.
-  const [result, setResult] = useState<{ key: string; loaded: Loaded } | null>(null);
-  const key = `${address}#${attempt}`;
+  // A result belongs to the attempt it was requested for; one for an earlier attempt is stale.
+  const [result, setResult] = useState<{ attempt: number; loaded: Loaded } | null>(null);
 
   useEffect(() => {
-    if (address === null) return;
     // The first read of a visit is skipped while the kept one is fresh; Refresh always reads.
     if (attempt === 0 && recent.peek(address) !== undefined && !recent.isOld(address)) return;
     // The reader takes no signal: an answer that arrives after the page was left is dropped here.
@@ -75,19 +105,32 @@ export function AgentDashboard() {
       // What the visitor has stays when it could not be read again, and the page says so. It is looked up now: a read that a
       // Refresh overtook may have kept a newer one. Nobody can unregister, so "unknown" for a known agent is a failure too.
       const kept = recent.peek(address);
-      if (loaded.phase === "ready" || kept === undefined) setResult({ key, loaded });
-      else setResult({ key, loaded: { phase: "ready", view: kept, failed: loaded.phase === "error" ? loaded : { kind: "SERVER" } } });
+      if (loaded.phase === "ready" || kept === undefined) setResult({ attempt, loaded });
+      else setResult({ attempt, loaded: { phase: "ready", view: kept, failed: loaded.phase === "error" ? loaded : { kind: "SERVER" } } });
     });
     return () => {
       active = false;
     };
-  }, [address, attempt, key]);
+  }, [address, attempt]);
 
   // The first page of a session starts with an empty memory, so the server HTML and the first render agree.
-  const kept = address === null ? undefined : recent.peek(address);
-  const done = result !== null && result.key === key;
+  const kept = recent.peek(address);
+  const done = result !== null && result.attempt === attempt;
   const loaded: Loaded | null = done ? result.loaded : kept !== undefined ? { phase: "ready", view: kept } : null;
-  useReading(address !== null && loaded === null);
+  useReading(loaded === null);
+  const shown = loaded?.phase === "ready";
+
+  useEffect(() => {
+    if (!shown) return;
+    rememberAgent(address);
+    // A page the browser restores whole shows its agent again.
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) rememberAgent(address);
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, [address, shown]);
+
   // Refresh and Try again act on the address in the field: the shown one is read again, anything else is sent as Show
   // sends it, so the browser checks it and the URL names it.
   const again = () => {
@@ -96,33 +139,20 @@ export function AgentDashboard() {
     else field.form?.requestSubmit();
   };
 
-  return (
-    <>
-      <AddressForm address={given} />
-      {address === null ? (
-        given === "" ? (
-          <p className={styles.lede} data-testid="agent-hint">Ask your agent for its wallet address. It starts with 0x and has 42 characters.</p>
-        ) : (
-          <div className={styles.error} role="alert" data-testid="agent-invalid">
-            <p>That is not a wallet address. An address is 0x followed by 40 letters and digits.</p>
-          </div>
-        )
-      ) : loaded === null ? (
-        <Reading />
-      ) : loaded.phase === "unknown" ? (
-        <div className={styles.error} data-testid="agent-unknown">
-          <p>This address has not registered with Blink, so it has no activity to show.</p>
-          <p>Check that it is the agent&apos;s own wallet. A new agent appears here once it has registered.</p>
-        </div>
-      ) : loaded.phase === "error" ? (
-        <div className={styles.error} data-testid="agent-error" data-kind={loaded.kind}>
-          <p>{failureMessage(loaded)}</p>
-          <button className={styles.button} type="button" onClick={again}>Try again</button>
-        </div>
-      ) : (
-        <Ready view={loaded.view} failed={loaded.failed} again={again} busy={attempt > 0 && !done} />
-      )}
-    </>
+  return loaded === null ? (
+    <Reading />
+  ) : loaded.phase === "unknown" ? (
+    <div className={styles.error} data-testid="agent-unknown">
+      <p>This address has not registered with Blink, so it has no activity to show.</p>
+      <p>Check that it is the agent&apos;s own wallet. A new agent appears here once it has registered.</p>
+    </div>
+  ) : loaded.phase === "error" ? (
+    <div className={styles.error} data-testid="agent-error" data-kind={loaded.kind}>
+      <p>{failureMessage(loaded)}</p>
+      <button className={styles.button} type="button" onClick={again}>Try again</button>
+    </div>
+  ) : (
+    <Ready view={loaded.view} failed={loaded.failed} again={again} busy={attempt > 0 && !done} />
   );
 }
 
@@ -159,6 +189,9 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
       {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets or the oldest trades can be missing, and the lists and totals are not complete.</p>}
 
+      {/* A read that is behind, partial or old cannot show that there is nothing to do. */}
+      <Attention items={view.attention} asset={asset} whole={!view.stale && !view.incomplete && failed === undefined} />
+
       <div className={styles.facts} data-testid="agent-facts">
         <Fact label="Ready to claim" value={money(view.claimable, asset)} test="claimable">
           {of("claim") > 0 && <span>from {count(of("claim"), "position", "positions")}</span>}
@@ -183,7 +216,6 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
       </div>
 
       <Section id="positions" title="Positions" empty="No open position." rows={live.length}>
-        {of("claim") > 0 && <p className={styles.lede}>A payout goes only to the agent&apos;s own wallet. Tell the agent to redeem it.</p>}
         <Positions rows={live} asset={asset} />
       </Section>
       <Section id="roles" title="Roles and stakes" empty="No role stake is locked." rows={view.roles.length + (juror === null ? 0 : 1)}>
@@ -243,6 +275,29 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
   );
 }
 
+function Attention({ items, asset, whole }: { items: readonly AttentionItem[]; asset: Asset; whole: boolean }) {
+  if (items.length === 0)
+    return (
+      <p className={styles.lede} data-testid="agent-attention">
+        {whole ? "Nothing needs attention." : "This read is behind or incomplete, so something that needs attention may be missing."}
+      </p>
+    );
+  return (
+    <section className={styles.attention} aria-labelledby="attention-h" data-testid="agent-attention">
+      <h2 id="attention-h" className={styles.h2}>Needs attention</h2>
+      <p className={styles.lede}>The agent does these, not this page: ask it in the app where you talk to it.</p>
+      <Rows>
+        {items.map((item) => (
+          <li key={`${item.kind}-${"marketId" in item ? item.marketId : "role" in item ? item.role : "juror"}`} className={styles.item}>
+            {attentionWords(item, asset)}
+            {item.kind === "redeem" && <> <MarketLink href={item.href} title={item.title} /></>}
+          </li>
+        ))}
+      </Rows>
+    </section>
+  );
+}
+
 function roleWords({ state, leavingSince, obligations }: RoleRow): string {
   const status =
     state === "active" ? "Active" : state === "short" ? "Stake below the minimum" : leavingSince === null ? "Leaving" : `Leaving since ${time(leavingSince)}`;
@@ -286,8 +341,13 @@ function Rows({ children }: { children: readonly ReactNode[] }) {
   );
 }
 
+/** A market's title, linked to its page. */
+function MarketLink({ href, title }: { href: string | null; title: string }) {
+  return href === null ? title : <Link href={href}>{title}</Link>;
+}
+
 function Title({ href, title }: { href: string | null; title: string }) {
-  return <h3 className={styles.name}>{href === null ? title : <Link href={href}>{title}</Link>}</h3>;
+  return <h3 className={styles.name}><MarketLink href={href} title={title} /></h3>;
 }
 
 function Cell({ label, children }: { label: string; children: ReactNode }) {
