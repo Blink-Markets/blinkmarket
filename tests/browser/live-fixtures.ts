@@ -292,7 +292,7 @@ const staked = { ...role, hasRole: true, active: true, stakeMicros: "100000000" 
 
 /** The parts of GET /v1/deployment the dashboard reads: no `collateral` is 6-decimal bUSD. */
 export function deploymentBody(collateral?: { decimals: number }) {
-  return { deployment: { schema: "blink.deployment/2", ...(collateral && { collateral }), params: { roleExitCooldown: DAY } }, index };
+  return { deployment: { schema: "blink.deployment/2", ...(collateral && { collateral }), params: { roleExitCooldown: DAY, minRoleStake: String(100n * 10n ** BigInt(collateral?.decimals ?? 6)) } }, index };
 }
 
 /** A juror whose rewards were last counted at 0.25 of a 6-decimal token. */

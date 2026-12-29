@@ -12,12 +12,14 @@
 .button:enabled:hover { background: var(--ink); color: var(--paper); }
 .button:disabled { opacity: 0.6; cursor: default; }
 
-.opened { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
+.opened { margin-top: 12px; }
+.others { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
 .agents { display: flex; flex-wrap: wrap; column-gap: 4px; list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 14px; }
 /* Each link and the button is a target a finger can hit. */
 .agents a { display: inline-block; min-height: 44px; padding: 11px 6px; }
-.kept { flex-basis: 100%; font-size: 14px; color: var(--ink-soft); }
-.forget { min-height: 44px; margin-left: 8px; padding: 0 4px; font: inherit; color: var(--cobalt); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+/* The button wraps below the words on a narrow screen, and starts where they start. */
+.kept { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; font-size: 14px; color: var(--ink-soft); }
+.forget { min-height: 44px; padding: 0; font: inherit; color: var(--cobalt); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 .error { margin-top: 24px; border-left: 3px solid var(--terracotta); padding-left: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; max-width: 64ch; line-height: 1.55; }
 .bones { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 32px; }

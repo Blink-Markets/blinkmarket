@@ -19,11 +19,12 @@ const NOW = Date.UTC(2026, 11, 2) / 1000;
 const LATER = NOW + 86_400;
 
 type View = Parameters<typeof toAgentView>[0];
-function viewOf(o: { asset?: typeof BUSD; account?: object; positions?: ReturnType<typeof agentPosition>[]; fills?: ReturnType<typeof agentFill>[]; moreFills?: boolean; markets?: ReturnType<typeof listItem>[]; forecaster?: View["forecaster"]; more?: boolean; stale?: "positions" | "fills" | "markets" } = {}, now = NOW) {
+function viewOf(o: { asset?: typeof BUSD; account?: object; positions?: ReturnType<typeof agentPosition>[]; fills?: ReturnType<typeof agentFill>[]; moreFills?: boolean; minRoleStake?: string; markets?: ReturnType<typeof listItem>[]; forecaster?: View["forecaster"]; more?: boolean; stale?: "positions" | "fills" | "markets" } = {}, now = NOW) {
   return toAgentView(
     {
       asset: o.asset ?? BUSD,
       roleExitCooldown: 86_400,
+      minRoleStake: o.minRoleStake ?? "100000000",
       account: AccountResponse.parse({ ...accountBody(), ...o.account }),
       positions: { items: PositionsPage.parse(positionsBody(o.positions ?? [])).items, more: o.more ?? false, stale: o.stale === "positions" },
       fills: { items: AccountFillsPage.parse(fillsBody(o.fills ?? [])).items, more: o.moreFills ?? false, stale: o.stale === "fills" },
@@ -234,7 +235,7 @@ const rolesOf = (roles: Record<string, object>) => ({ ...accountBody().roles, ..
 const juror = (o: Partial<typeof JUROR>) => ({ ...JUROR, address: AGENT, openVotes: 0, rewardsOwed: "0", ...o });
 const lines = (view: ReturnType<typeof viewOf>) => view.attention.map((item) => `${attentionWords(item, view.asset)}${item.kind === "redeem" ? ` ${item.title}` : ""}`);
 
-test("what needs attention is what the agent can do now, the largest amount of collateral first", () => {
+test("what needs attention lists what the reads show the agent can act on, the largest amount of collateral first", () => {
   const view = viewOf({
     markets: ["1", "2", "3"].map((id) => listItem(id, { title: `Question ${id}`, closeAt: LATER })),
     positions: [
@@ -256,7 +257,7 @@ test("what needs attention is what the agent can do now, the largest amount of c
     "3 bUSD to redeem in Question 1",
     "At least 0.25 bUSD of juror rewards to claim",
     "500 BlinkToken of juror stake ready to withdraw",
-    "Taker stake is below the minimum, at 90 bUSD: the role cannot be used until the agent adds to it",
+    "Taker stake is 90 bUSD, below the minimum of 100 bUSD: the role cannot be used until the agent adds to it",
   ]);
   assert.equal(view.attention[0]!.kind === "redeem" && view.attention[0]!.href, "/markets/live/?id=2");
   assert.deepEqual(viewOf({ positions: [agentPosition("3", { noShares: "2", marketState: "PROPOSED" })] }).attention, []);
@@ -275,10 +276,27 @@ test("a stake is ready to withdraw from the second its wait ends, as the contrac
   assert.deepEqual(tokenLines({ readyAt: NOW - 1, openVotes: 1 }), ["votes"]);
 });
 
-test("open votes are something to check, whether or not one can be settled yet", () => {
-  assert.deepEqual(lines(viewOf({ account: { juror: juror({ openVotes: 1 }) } })), ["1 open juror vote: the agent should check whether it can be settled, as juror tokens cannot be withdrawn while a vote is open"]);
-  assert.deepEqual(lines(viewOf({ account: { juror: juror({ openVotes: 3 }) } })), ["3 open juror votes: the agent should check whether any can be settled, as juror tokens cannot be withdrawn while a vote is open"]);
+const ONE_VOTE = "1 open juror vote: the agent should check it now. A vote may have to be revealed before a deadline, and one in a finished dispute can be settled";
+
+test("open votes are to be checked now: one may have to be revealed before a deadline, one in a finished dispute can be settled", () => {
+  assert.deepEqual(lines(viewOf({ account: { juror: juror({ openVotes: 1 }) } })), [ONE_VOTE]);
+  assert.deepEqual(lines(viewOf({ account: { juror: juror({ openVotes: 3 }) } })), [
+    "3 open juror votes: the agent should check them now. A vote may have to be revealed before a deadline, and one in a finished dispute can be settled",
+  ]);
   assert.deepEqual(viewOf({ account: { juror: juror({}) } }).attention, []);
+});
+
+test("open votes come before every amount, as a missed reveal costs part of the stake", () => {
+  const view = viewOf({
+    positions: [agentPosition("2", { yesShares: "500", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "500000000" })],
+    account: { roles: rolesOf({ MAKER: leavingRole(NOW - COOLDOWN), TAKER: shortRole() }), juror: juror({ openVotes: 1, rewardsOwed: "250000" }) },
+  });
+  assert.deepEqual(view.attention.map((item) => item.kind), ["votes", "redeem", "withdraw", "rewards", "short"]);
+});
+
+test("a short role is told the minimum of the deployment served", () => {
+  const view = viewOf({ minRoleStake: "250000000", account: { roles: rolesOf({ TAKER: shortRole() }) } });
+  assert.deepEqual(lines(view), ["Taker stake is 90 bUSD, below the minimum of 250 bUSD: the role cannot be used until the agent adds to it"]);
 });
 
 /** Puts a stand-in for the browser's storage in place for one test. */
@@ -359,15 +377,17 @@ test("an address is read in lower case, and a text that is none makes no request
   assert.equal(calls.length, 1);
 });
 
-test("the asset and the exit cooldown are the ones the API names for that manifest, and an unknown collateral is refused", async () => {
+test("the asset, the exit cooldown and the least role stake are the ones the API names for that manifest, and an unknown collateral is refused", async () => {
   for (const collateral of [undefined, { decimals: 18 }]) {
     const calls = stub(() => ({ body: deploymentBody(collateral) }));
     const { symbol, decimals } = configResponse("m2-markets", { decimals: collateral ? 18 : 6 }).asset;
-    assert.deepEqual(await getDeployment(), { asset: { symbol, decimals }, roleExitCooldown: 86_400 });
+    assert.deepEqual(await getDeployment(), { asset: { symbol, decimals }, roleExitCooldown: 86_400, minRoleStake: String(100n * 10n ** BigInt(decimals)) });
     assert.deepEqual(calls.map((u) => u.pathname), ["/v1/deployment"]);
   }
   const without = (params: unknown) => ({ deployment: { ...deploymentBody().deployment, params } });
-  for (const body of [null, {}, { deployment: null }, { deployment: { schema: "blink.deployment/3" } }, deploymentBody({ decimals: 6 }), without(undefined), without({ roleExitCooldown: "86400" }), without({ roleExitCooldown: -1 })]) {
+  const params = deploymentBody().deployment.params;
+  const amounts = [undefined, 100000000, "", "-1", "1.5", "1e8", "0x10", "0100", " 1", (2n ** 256n).toString()].map((minRoleStake) => without({ ...params, minRoleStake }));
+  for (const body of [null, {}, { deployment: null }, { deployment: { schema: "blink.deployment/3" } }, deploymentBody({ decimals: 6 }), without(undefined), without({ ...params, roleExitCooldown: "86400" }), without({ ...params, roleExitCooldown: -1 }), ...amounts]) {
     stub(() => ({ body }));
     await assert.rejects(getDeployment(), kind("INVALID"), JSON.stringify(body));
   }

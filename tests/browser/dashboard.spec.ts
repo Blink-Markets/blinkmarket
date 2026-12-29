@@ -349,8 +349,10 @@ test("the page says when the API is behind the chain", async ({ page }) => {
   await expect(page.getByTestId("agent-stale")).toBeVisible();
 });
 
-const quiet = "Nothing needs attention.";
-const NOTHING: Record<string, StubResponse> = {
+const quiet = "Nothing to redeem or withdraw in what this page reads.";
+/** Said with a list and without one: a deadline is nothing the page reads. */
+const unseen = "This page does not show the deadlines of votes, proposals and disputes, so ask the agent about those.";
+const NOTHING_OWED: Record<string, StubResponse> = {
   [`${account}/positions`]: { body: positionsBody([agentPosition("8", { noShares: "2", marketState: "PROPOSED" })]) },
   [`${account}/fills`]: { body: fillsBody([]) },
 };
@@ -361,17 +363,18 @@ test("what needs attention comes first, and says once that the agent is to do it
   await page.goto(open(AGENT));
   const items = page.getByTestId("agent-attention").getByRole("listitem");
   await expect(items).toHaveText([
+    "1 open juror vote: the agent should check it now. A vote may have to be revealed before a deadline, and one in a finished dispute can be settled",
     "200 bUSD of Maker stake ready to withdraw",
     "3 bUSD to redeem in Testnet question 9",
     "At least 0.25 bUSD of juror rewards to claim",
-    "1 open juror vote: the agent should check whether it can be settled, as juror tokens cannot be withdrawn while a vote is open",
-    "Taker stake is below the minimum, at 90 bUSD: the role cannot be used until the agent adds to it",
+    "Taker stake is 90 bUSD, below the minimum of 100 bUSD: the role cannot be used until the agent adds to it",
   ]);
   await expect(items.getByRole("link", { name: "Testnet question 9" })).toHaveAttribute("href", /\/markets\/live\/?\?id=9$/);
   await expect(page.getByRole("heading", { level: 2 }).first()).toHaveText("Needs attention");
   await expect(page.getByRole("main").getByText(/ask it in the app where you talk to it/)).toHaveCount(1);
   await expect(page.getByTestId("agent-positions")).not.toContainText("redeem");
   await expect(page.getByTestId("agent-attention")).not.toContainText(quiet);
+  await expect(page.getByTestId("agent-attention").getByText(unseen)).toHaveCount(1);
   // Above the facts.
   const [list, facts] = [await page.getByTestId("agent-attention").boundingBox(), await page.getByTestId("agent-facts").boundingBox()];
   expect(list!.y + list!.height).toBeLessThanOrEqual(facts!.y);
@@ -379,30 +382,31 @@ test("what needs attention comes first, and says once that the agent is to do it
   expect(errors).toEqual([]);
 });
 
-test("with nothing to do the page says so in one line", async ({ page }) => {
-  await stubApi(page, agentRoutes(NOTHING));
+test("with nothing listed the page says only what it looked at, and that it shows no deadlines", async ({ page }) => {
+  await stubApi(page, agentRoutes(NOTHING_OWED));
   await page.goto(open(AGENT));
-  await expect(page.getByTestId("agent-attention")).toHaveText(quiet);
+  await expect(page.getByTestId("agent-attention").locator("p")).toHaveText([quiet, unseen]);
 });
 
 for (const [name, routes] of [
   ["behind the chain", { [account]: { body: accountBody({ index: { headBlock: 100, indexedBlock: 10, lagSeconds: 180, stale: true } }) } }],
   ["not all read", { [`${account}/positions`]: { body: positionsBody([], "7") } }],
 ] as const) {
-  test(`a read that is ${name} never says that nothing needs attention`, async ({ page }) => {
-    await stubApi(page, agentRoutes({ ...NOTHING, ...routes }));
+  test(`a read that is ${name} never says that there is nothing to redeem or withdraw`, async ({ page }) => {
+    await stubApi(page, agentRoutes({ ...NOTHING_OWED, ...routes }));
     await page.goto(open(AGENT));
     await expect(page.getByTestId("agent-attention")).toContainText("something that needs attention may be missing");
+    await expect(page.getByTestId("agent-attention")).toContainText(unseen);
     await expect(page.getByRole("main")).not.toContainText(quiet);
   });
 }
 
-test("what was read before never says that nothing needs attention once a new read has failed", async ({ page }) => {
+test("what was read before never says that there is nothing to redeem or withdraw once a new read has failed", async ({ page }) => {
   let down = false;
-  const routes = agentRoutes(NOTHING);
+  const routes = agentRoutes(NOTHING_OWED);
   await stubApi(page, { ...routes, [account]: () => (down ? { status: 503, body: {} } : { body: accountBody() }) });
   await page.goto(open(AGENT));
-  await expect(page.getByTestId("agent-attention")).toHaveText(quiet);
+  await expect(page.getByTestId("agent-attention")).toContainText(quiet);
   down = true;
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByTestId("agent-not-refreshed")).toBeVisible();
@@ -412,17 +416,23 @@ test("what was read before never says that nothing needs attention once a new re
 
 test("more things to do than the rows shown at once open below them", async ({ page }) => {
   const positions = Array.from({ length: 10 }, (_, i) => agentPosition(String(i + 7), { yesShares: "1", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "1000000" }));
-  await stubApi(page, agentRoutes({ [`${account}/positions`]: { body: positionsBody(positions) } }));
+  await stubApi(page, agentRoutes({ [`${account}/positions`]: { body: positionsBody(positions) }, [account]: { body: accountBody({ juror: JUROR }) } }));
   await page.goto(open(AGENT));
   const list = page.getByTestId("agent-attention");
   const last = list.locator("li").last();
-  await expect(list.locator("li")).toHaveCount(10);
+  await expect(list.locator("li")).toHaveCount(12);
+  // The open vote may have a deadline: it is not among those folded away.
+  await expect(list.locator("li").first()).toContainText("1 open juror vote");
+  await expect(list.locator("li").first()).toBeVisible();
   await expect(last).toBeHidden();
   await list.locator("summary").click();
   await expect(last).toBeVisible();
 });
 
 const before = (page: Page) => page.getByRole("navigation", { name: "Agents opened before" });
+/** The list, when there is one, with the words on where it is kept and the button that forgets it. */
+const kept = (page: Page) => page.getByTestId("agent-opened");
+const notice = "Agents you open are kept in this browser only.";
 const THIRD = `0x${"12".repeat(20)}`;
 const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
 const KEY = "blink-agents";
@@ -441,7 +451,8 @@ test("agents shown before are listed under the field, open again from there, and
   });
   await page.goto(open(AGENT));
   await expect(page.getByTestId("agent-facts")).toBeVisible();
-  // The one on screen is not listed, and there is no other yet.
+  // The one on screen is not listed, and there is no other yet; that it is kept is said all the same.
+  await expect(kept(page)).toContainText(notice);
   await expect(before(page)).toHaveCount(0);
   // Neither an address nobody registered nor a text that is no address is kept.
   await page.goto(open(THIRD));
@@ -451,7 +462,7 @@ test("agents shown before are listed under the field, open again from there, and
   await expect(before(page).getByRole("link")).toHaveText([short(AGENT)]);
   await page.goto(open(OTHER));
   await expect(page.getByTestId("agent-facts")).toBeVisible();
-  await expect(before(page)).toContainText("Kept in this browser only");
+  await expect(kept(page)).toContainText(notice);
   await expect(before(page).getByRole("link")).toHaveText([short(AGENT)]);
   await before(page).getByRole("link", { name: short(AGENT) }).click();
   await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}$`));
@@ -463,8 +474,8 @@ test("agents shown before are listed under the field, open again from there, and
   await expect(before(page).getByRole("link")).toHaveText([short(AGENT), short(OTHER)]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   // By the keyboard: the focus goes to the field, not to a button that is gone.
-  await before(page).getByRole("button", { name: "Forget them" }).press("Enter");
-  await expect(before(page)).toHaveCount(0);
+  await kept(page).getByRole("button", { name: "Forget them" }).press("Enter");
+  await expect(kept(page)).toHaveCount(0);
   await expect(page.getByLabel("Agent's wallet address")).toBeFocused();
   expect(await page.evaluate((key) => localStorage.getItem(key), KEY)).toBeNull();
   // Nothing of the list went anywhere: every request is a read of one address the page was opened with.
@@ -517,6 +528,7 @@ for (const [name, broken] of [["throws", ["getItem", "setItem", "removeItem"]], 
     await stubApi(page, agentRoutes());
     await page.goto(open(AGENT));
     await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+    await expect(kept(page)).toHaveCount(0);
     await page.goto("./dashboard/");
     await expect(page.getByTestId("agent-hint")).toBeVisible();
     await expect(before(page)).toHaveCount(0);
@@ -539,8 +551,57 @@ test("two tabs keep one list and do not undo each other", async ({ page, context
   await expect(page.getByTestId("agent-facts")).toBeVisible();
   await expect(before(second).getByRole("link")).toHaveText([short(AGENT)]);
   await expect(before(page).getByRole("link")).toHaveText([short(OTHER)]);
-  await before(second).getByRole("button", { name: "Forget them" }).click();
+  await kept(second).getByRole("button", { name: "Forget them" }).click();
+  await expect(kept(page)).toHaveCount(0);
+});
+
+test("with only the agent on screen kept, the page says so and forgets it", async ({ page }) => {
+  await stubApi(page, agentRoutes());
+  await page.goto(open(AGENT));
+  await expect(kept(page)).toContainText(notice);
   await expect(before(page)).toHaveCount(0);
+  await kept(page).getByRole("button", { name: "Forget them" }).click();
+  await expect(kept(page)).toHaveCount(0);
+  await expect(page.getByLabel("Agent's wallet address")).toBeFocused();
+  expect(await page.evaluate((key) => localStorage.getItem(key), KEY)).toBeNull();
+});
+
+/** Writes to the storage as a later page would have while this one lay in the back-forward cache: no event tells of it. */
+const store = (page: Page, addresses: string[]) => page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [KEY, JSON.stringify(addresses)]);
+const show = (page: Page, persisted: boolean) => page.evaluate((persisted) => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted })), persisted);
+
+test("no more than five agents are listed", async ({ page }) => {
+  await stubApi(page, agentRoutes());
+  await page.goto("./dashboard/");
+  // One more is kept than listed, for the page that shows one of them.
+  const six = Array.from({ length: 6 }, (_, i) => `0x${String(i + 1).repeat(40)}`);
+  await store(page, six);
+  await page.reload();
+  await expect(before(page).getByRole("link")).toHaveText(six.slice(0, 5).map(short));
+});
+
+// The engines here run with the back-forward cache off under automation, so the event of a restored page is sent by hand.
+test("a page the browser restores whole lists what was kept meanwhile", async ({ page }) => {
+  await stubApi(page, agentRoutes());
+  await page.goto("./dashboard/");
+  await expect(page.getByTestId("agent-hint")).toBeVisible();
+  await store(page, [OTHER]);
+  await show(page, true);
+  await expect(before(page).getByRole("link")).toHaveText([short(OTHER)]);
+});
+
+test("the agent of a page the browser restores whole is the newest one opened again", async ({ page }) => {
+  await stubApi(page, agentRoutes());
+  await page.goto(open(AGENT));
+  await expect(kept(page)).toBeVisible();
+  const stored = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), KEY);
+  await store(page, [OTHER, AGENT]);
+  // The first showing of a page is no restore.
+  await show(page, false);
+  expect(await stored()).toEqual([OTHER, AGENT]);
+  await show(page, true);
+  expect(await stored()).toEqual([AGENT, OTHER]);
+  await expect(before(page).getByRole("link")).toHaveText([short(OTHER)]);
 });
 
 // The engines here run with the back-forward cache off under automation, so the event of a restored page is sent by hand.
@@ -550,10 +611,9 @@ test("a page the browser restores whole shows the shown address in its field aga
   await expect(page.getByTestId("agent-facts")).toBeVisible();
   const field = page.getByLabel("Agent's wallet address");
   await field.fill(OTHER);
-  const show = (persisted: boolean) => page.evaluate((persisted) => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted })), persisted);
   // The first showing of a page is no restore: what was typed stays.
-  await show(false);
+  await show(page, false);
   await expect(field).toHaveValue(OTHER);
-  await show(true);
+  await show(page, true);
   await expect(field).toHaveValue(AGENT);
 });

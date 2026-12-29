@@ -91,13 +91,15 @@ export type RoleRow = {
 };
 
 /**
- * Something the agent can act on now. `amount` is in base units of the asset; for "tokens" it is juror tokens. A
- * "short" role has too little stake left to be used, and "votes" are open ones, which may or may not be ready to settle.
+ * Something for the agent to do. `amount` is in base units of the asset; for "tokens" it is juror tokens. A "short" role
+ * has less than `minimum` staked and cannot be used. "votes" are the open ones, which are to be checked: the API does not
+ * say whether one waits to be revealed, can be settled or waits for its dispute.
  */
 export type AttentionItem =
   | { kind: "redeem"; marketId: string; href: string | null; title: string; amount: string }
   | { kind: "rewards" | "tokens"; amount: string }
-  | { kind: "withdraw" | "short"; role: string; amount: string }
+  | { kind: "withdraw"; role: string; amount: string }
+  | { kind: "short"; role: string; amount: string; minimum: string }
   | { kind: "votes"; votes: number };
 
 export type AgentView = {
@@ -107,7 +109,7 @@ export type AgentView = {
   asset: Asset;
   /** The index was behind the chain when it answered. */
   stale: boolean;
-  /** The largest amount of the asset first, then what has no amount of it. */
+  /** Open votes first, as one may have a deadline; then the amounts of the asset, largest first; then the rest. */
   attention: AttentionItem[];
   positions: PositionRow[];
   /** Newest first. */
@@ -185,10 +187,9 @@ export function attentionWords(item: AttentionItem, asset: Asset): string {
     case "tokens":
       return `${tokens(item.amount)} of juror stake ready to withdraw`;
     case "votes":
-      // The API does not say whether a vote waits for its dispute or only to be settled.
-      return `${item.votes} open juror ${item.votes === 1 ? "vote" : "votes"}: the agent should check whether ${item.votes === 1 ? "it" : "any"} can be settled, as juror tokens cannot be withdrawn while a vote is open`;
+      return `${item.votes} open juror ${item.votes === 1 ? "vote" : "votes"}: the agent should check ${item.votes === 1 ? "it" : "them"} now. A vote may have to be revealed before a deadline, and one in a finished dispute can be settled`;
     case "short":
-      return `${item.role} stake is below the minimum, at ${money(item.amount, asset)}: the role cannot be used until the agent adds to it`;
+      return `${item.role} stake is ${money(item.amount, asset)}, below the minimum of ${money(item.minimum, asset)}: the role cannot be used until the agent adds to it`;
   }
 }
 

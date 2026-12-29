@@ -189,7 +189,7 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
       {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets or the oldest trades can be missing, and the lists and totals are not complete.</p>}
 
-      {/* A read that is behind, partial or old cannot show that there is nothing to do. */}
+      {/* A read that is behind, partial or old cannot say that of what it reads there is nothing to redeem or withdraw. */}
       <Attention items={view.attention} asset={asset} whole={!view.stale && !view.incomplete && failed === undefined} />
 
       <div className={styles.facts} data-testid="agent-facts">
@@ -276,11 +276,16 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
 }
 
 function Attention({ items, asset, whole }: { items: readonly AttentionItem[]; asset: Asset; whole: boolean }) {
+  // Said with a list and without one: what has a deadline is mostly in no answer the page reads.
+  const unseen = <p className={styles.lede}>This page does not show the deadlines of votes, proposals and disputes, so ask the agent about those.</p>;
   if (items.length === 0)
     return (
-      <p className={styles.lede} data-testid="agent-attention">
-        {whole ? "Nothing needs attention." : "This read is behind or incomplete, so something that needs attention may be missing."}
-      </p>
+      <div className={styles.attention} data-testid="agent-attention">
+        <p className={styles.lede}>
+          {whole ? "Nothing to redeem or withdraw in what this page reads." : "This read is behind or incomplete, so something that needs attention may be missing."}
+        </p>
+        {unseen}
+      </div>
     );
   return (
     <section className={styles.attention} aria-labelledby="attention-h" data-testid="agent-attention">
@@ -294,6 +299,7 @@ function Attention({ items, asset, whole }: { items: readonly AttentionItem[]; a
           </li>
         ))}
       </Rows>
+      {unseen}
     </section>
   );
 }
