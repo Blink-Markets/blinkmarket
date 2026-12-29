@@ -110,6 +110,9 @@ export function parseCondition(expression: string): Condition {
 /** One part of the unit tests of a full run: `pnpm test`, with node's own shard of the files. */
 export const unitPartCommand = 'pnpm exec node --import tsx --test --test-shard="$PART/$PARTS" tests/*.test.ts';
 
+/** One part of the browser suite: `pnpm test:browsers`, with Playwright's own shard of the tests. */
+export const browserPartCommand = 'pnpm test:browsers --shard="$PART/$PARTS"';
+
 /**
  * What a full run runs in place of `pnpm check`: the `check` job's steps and the parts of the
  * `unit-tests` job. tests/check-changed.test.ts holds them to the `check` script.
@@ -140,8 +143,10 @@ export function commandsRun(outputs: Record<string, string>): { job: string; com
     for (const step of job.steps ?? []) {
       if (step.run === undefined || !holds(step.if, outputs)) continue;
       // `if: failure()` uploads carry no command, so every step here has a plan condition or none.
-      // The conventions job's `env -u` is CI's own: what a person runs is the command after it.
-      run.push({ job: name, command: step.run.trim().replace(conventionsEnv, "") });
+      // The conventions job's `env -u` and the browser parts are CI's own: a person runs the command
+      // without them.
+      const command = step.run.trim().replace(conventionsEnv, "");
+      run.push({ job: name, command: command === browserPartCommand ? "pnpm test:browsers" : command });
     }
   }
   return run;
