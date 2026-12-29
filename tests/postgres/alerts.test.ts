@@ -554,3 +554,62 @@ test(
     }
   },
 );
+
+test(
+  "keeper_overdue runs under the worker role and stays quiet at 600 chain seconds",
+  { timeout: 60_000 },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "blink-keeper-alert-"));
+    try {
+      await withDatabase(async ({ owner, pool }) => {
+        const worker = pool("blink_worker", 3);
+        const T = NOW;
+        await owner.query(`CREATE OR REPLACE FUNCTION blink.now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT to_timestamp(${NOW}) $$;
+          INSERT INTO chain.cursors(deployment_id,block_number,block_hash,block_timestamp,head_number,synced_at)
+          VALUES('keeper',10,decode(repeat('57',32),'hex'),${T},10,to_timestamp(${NOW}));`);
+        await seedReadMarket(owner, "keeper", 1, {
+          specHash: "0x" + "44".repeat(32),
+          specUri: "fixture",
+          state: "PENDING",
+          openAt: T - 600,
+          closeAt: T + 10_000,
+          proposalDeadline: T + 20_000,
+          hardDeadline: T + 30_000,
+          class: "A",
+          creationChallenged: false,
+          maxPairs: "100",
+          maxTakerShares: "100",
+        });
+        const { tick, delivered } = workerEpisodeFile(
+          worker,
+          "keeper",
+          join(directory, "alerts.jsonl"),
+          "keeper_overdue",
+        );
+        await tick();
+        assert.deepEqual(await delivered(), [], "due for exactly 600 seconds stays quiet");
+        await owner.query(
+          `UPDATE protocol.markets SET data=data||jsonb_build_object('openAt',${T - 601}) WHERE deployment_id='keeper' AND key='1'`,
+        );
+        await tick();
+        await tick();
+        const opened = await delivered();
+        assert.deepEqual(opened.map(sign), ["alert.keeper_overdue|OPEN|market:1"]);
+        assert.equal(opened[0]!.reason, "OPEN_OVERDUE");
+        assert.equal(opened[0]!.overdueSeconds, "601");
+        assert.equal(opened[0]!.family, "keeper_overdue");
+        await owner.query(
+          `UPDATE protocol.markets SET data=data||jsonb_build_object('state','OPEN') WHERE deployment_id='keeper' AND key='1'`,
+        );
+        await tick();
+        await tick();
+        assert.deepEqual((await delivered()).map(sign), [
+          "alert.keeper_overdue|OPEN|market:1",
+          "alert.keeper_overdue|CLEARED|market:1",
+        ]);
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

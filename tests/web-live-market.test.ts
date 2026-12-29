@@ -4,12 +4,11 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { findMarket, sampleMarkets } from "../apps/web/content/sample-markets.ts";
 import { assertShowcaseClean } from "./showcase-claims.ts";
 
-// The live market page (Task 8): the pure helpers it adds, the changes to the shared components that
-// keep sample pages as they were, and the files that must stay in step with the page. The page itself
-// is exercised in tests/browser/live-market.spec.ts against a stubbed API.
+// The live market page (Task 8): the pure helpers it adds, the components it draws with, and the files
+// that must stay in step with the page. The page itself is exercised in
+// tests/browser/live-market.spec.ts against a stubbed API.
 
 type Loose = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 // The components are .tsx files with CSS modules: they load through a non-literal specifier so the
@@ -33,14 +32,13 @@ function renderer(): (component: unknown, props: object) => string {
 const read = (path: string) => readFileSync(join("apps/web", path), "utf8");
 const VIEW_PATH = "apps/web/content/market-view.ts";
 
-/** A window as the reader's mapper makes it: no summary, moves or snapshot, and no last fill. */
+/** A window as the reader's mapper makes it. */
 function liveWindow(i: number, extra: Loose = {}): Loose {
   const scheduledAt = Date.UTC(2026, 10, 1, 16) / 1000 + i * 86_400;
   return {
     key: String(scheduledAt),
     date: new Date(scheduledAt * 1000).toISOString().slice(0, 10),
     consensus: 50 + (i % 7),
-    lastFill: null,
     forecasters: 3,
     analysed: 2,
     carried: 1,
@@ -66,25 +64,6 @@ test("formatUnixUtc writes a UTC minute and refuses a time with no four-digit-ye
   assert.doesNotMatch(readFileSync(VIEW_PATH, "utf8"), /@blink\/schemas|["']zod["']/, "the view module stays free of the schemas");
 });
 
-test("the snapshot sentence of the change list shows only where a snapshot line is shown", async () => {
-  const render = renderer();
-  const { EvidenceChanges } = await load("apps/web/components/markets/EvidenceChanges.tsx");
-  const sentence = "Reported by the forecasters; an archived snapshot can be checked against its hash.";
-  // A live change has no snapshot field: no sentence.
-  const live = render(EvidenceChanges, { windows: [liveWindow(0, { changes: [liveChange] })] });
-  assert.match(live, /data-testid="change"/);
-  assert.doesNotMatch(live, /archived snapshot|Snapshot/);
-  // The live list with no change says so, with no sentence either.
-  assert.doesNotMatch(render(EvidenceChanges, { windows: [liveWindow(0)] }), /archived snapshot/);
-  // Every sample page keeps the sentence, whether or not it lists a change.
-  for (const m of sampleMarkets) {
-    assert.ok(render(EvidenceChanges, { windows: m.windows, sample: true }).includes(sentence), m.id);
-  }
-  // A change that carries a snapshot (or a null one) brings the sentence back, sample or not.
-  const withHash = render(EvidenceChanges, { windows: [liveWindow(0, { changes: [{ ...liveChange, snapshot: "0xabcd…ef01" }] })] });
-  assert.ok(withHash.includes(sentence));
-});
-
 test("a live change shows its address as host and path text, never a link, and the changes the API left out", async () => {
   const render = renderer();
   const { EvidenceChanges } = await load("apps/web/components/markets/EvidenceChanges.tsx");
@@ -97,22 +76,20 @@ test("a live change shows its address as host and path text, never a link, and t
   assert.match(html, /2 more changed sources \(reported\)/);
   assert.match(html, /1 more changed source \(reported\)/);
   assert.equal(html.match(/data-testid="changes-omitted"/g)?.length, 2, "only a window with something omitted says so");
-  // A sample change has no witnesses and no omitted count: neither line appears.
-  const sample = render(EvidenceChanges, { windows: findMarket("sample-01")!.windows, sample: true });
-  assert.doesNotMatch(sample, /seen in|more changed source|changes-omitted/i);
+  // The API returns no snapshot of a source, so the list says nothing about one.
+  assert.doesNotMatch(html, /snapshot/i);
 });
 
-test("the chart lede says closed windows for a live market and keeps the sample wording for a sample", async () => {
+test("the chart lede says closed windows, and the chart has no last-fill series", async () => {
   const render = renderer();
   const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
   const live = render(ForecastChart, { windows: [liveWindow(0), liveWindow(1)] });
   assert.match(live, /at each closed forecast window, daily and before close\./);
-  assert.doesNotMatch(live, /daily forecast window|sample/i);
-  const sample = render(ForecastChart, { windows: findMarket("sample-01")!.windows, sample: true });
-  assert.match(sample, /at each daily forecast window \(sample data\)\. The axis shows 40–70%\./);
+  // The API has no last-fill value.
+  assert.doesNotMatch(live, /last fill|No fill|stroke-dasharray/i);
 });
 
-test("the chart counts the changed sources the API left out, in the table and the change marker, and a sample is unchanged", async () => {
+test("the chart counts the changed sources the API left out, in the table and the change marker", async () => {
   const render = renderer();
   const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
   // A capped window: five entries returned, one more omitted. Six sources changed in all.
@@ -124,32 +101,6 @@ test("the chart counts the changed sources the API left out, in the table and th
   const onlyOmitted = render(ForecastChart, { windows: [liveWindow(0, { changes: [], changesOmitted: 3 })] });
   assert.match(onlyOmitted, /data-testid="chart-change-marker"/);
   assert.deepEqual([...onlyOmitted.matchAll(/<td class="num">(\d+)<\/td><\/tr>/g)].map((m) => m[1]), ["3"]);
-  // A sample window has no changesOmitted: its count is its list length.
-  const sample = findMarket("sample-01")!;
-  const html = render(ForecastChart, { windows: sample.windows, sample: true });
-  const counts = [...html.matchAll(/<td class="num">(\d+)<\/td><\/tr>/g)].map((m) => Number(m[1]));
-  assert.deepEqual(counts, sample.windows.map((w: Loose) => w.changes.length));
-});
-
-test("the last fill series, legend entry, column and note appear only when some window has a fill", async () => {
-  const render = renderer();
-  const { ForecastChart } = await load("apps/web/components/markets/ForecastChart.tsx");
-  const view = await load(VIEW_PATH);
-  const live = render(ForecastChart, { windows: [liveWindow(0), liveWindow(1)] });
-  assert.doesNotMatch(live, /Last fill|last fill|stroke-dasharray|No fill/);
-  assert.doesNotMatch(view.chartAriaLabel([liveWindow(0), liveWindow(1)]), /last fill/);
-  // One window with a fill brings all of it back.
-  const filled = render(ForecastChart, { windows: [liveWindow(0), liveWindow(1, { lastFill: 52 })] });
-  assert.match(filled, /Last fill/);
-  assert.match(filled, /stroke-dasharray/);
-  assert.match(view.chartAriaLabel([liveWindow(0), liveWindow(1, { lastFill: 52 })]), /last fill shown/);
-  // Every sample has a fill somewhere: its chart is unchanged.
-  for (const m of sampleMarkets) {
-    const html = render(ForecastChart, { windows: m.windows, sample: true });
-    assert.match(html, /Last fill/, m.id);
-    assert.match(html, /stroke-dasharray/, m.id);
-    assert.match(view.chartAriaLabel(m.windows), /last fill shown/, m.id);
-  }
 });
 
 test("the date labels of a long window list are thinned so they do not overlap, and the latest stays labelled", async () => {
@@ -160,7 +111,8 @@ test("the date labels of a long window list are thinned so they do not overlap, 
   const shown = labels(render(ForecastChart, { windows }));
   assert.ok(shown.length < 30 && shown.length >= 8, `${shown.length} labels`);
   assert.equal(shown.at(-1), windows.at(-1)!.date.slice(5));
-  for (const m of sampleMarkets) assert.equal(labels(render(ForecastChart, { windows: m.windows, sample: true })).length, m.windows.length, m.id);
+  // A short list keeps every label.
+  assert.equal(labels(render(ForecastChart, { windows: windows.slice(0, 8) })).length, 8);
 });
 
 // ---- Files that stay in step with the page ----
@@ -179,10 +131,28 @@ test("the live page is a pre-built page that reads the id inside Suspense, is no
 
 test("the live market component draws no link from data the API returned", () => {
   const source = read("components/markets/LiveMarket.tsx");
-  // The only links are the site's own: every href is a literal path or the Link of a fixed route.
-  for (const match of source.matchAll(/\bhref=\{?([^\s>]+)/g)) assert.match(match[1]!, /^"\/markets\/?"\}?$|^\{?withBase\(/, match[0]);
-  assert.doesNotMatch(source, /<a\b/);
+  // The only links are the site's own: every href is a literal path or the Link of a fixed route, and the one
+  // plain anchor goes to a fixed place on this page.
+  for (const match of source.matchAll(/\bhref=\{?([^\s>]+)/g)) assert.match(match[1]!, /^"\/markets\/?"\}?$|^\{?withBase\(|^"#res-h"$/, match[0]);
+  assert.deepEqual([...source.matchAll(/<a\b[^>]*>/g)].map((match) => match[0]), ['<a href="#res-h">']);
   assert.doesNotMatch(source, /dangerouslySetInnerHTML/);
+});
+
+test("the reasoning section draws an agent's words as text: no link, no HTML, no markdown", () => {
+  const source = read("components/markets/ForecastReasoning.tsx");
+  assert.doesNotMatch(source, /\bhref=|<a\b|<Link\b/);
+  assert.doesNotMatch(source, /dangerouslySetInnerHTML|innerHTML|markdown-it|react-markdown/);
+  assert.match(source, /dir="auto"/);
+  assert.match(read("components/markets/ForecastReasoning.module.css"), /white-space:\s*pre-line;[^}]*overflow-wrap:\s*anywhere/);
+});
+
+// The trade reasoning block is the one place with a link built from published data: a fill's transaction.
+test("the trade reasoning block draws text as text, and its one link has a constant host", () => {
+  const source = read("components/markets/TradeReasoning.tsx");
+  assert.deepEqual([...source.matchAll(/\bhref=\S+/g)].map((match) => match[0]), ["href={`${TRANSACTION_URL}${fill.tx}`}"]);
+  assert.match(source, /const TRANSACTION_URL = "https:\/\/sepolia\.basescan\.org\/tx\/";/);
+  assert.doesNotMatch(source, /<Link\b|dangerouslySetInnerHTML|innerHTML|markdown-it|react-markdown/);
+  assert.match(source, /dir="auto"/);
 });
 
 test("the export check lists the live page", () => {
@@ -190,11 +160,12 @@ test("the export check lists the live page", () => {
 });
 
 test("the live page files carry no status words, platform names or invitations, and use the planned wording", () => {
-  const files = ["app/markets/live/page.tsx", "components/markets/LiveMarket.tsx", "components/markets/read-failure.ts"];
+  const files = ["app/markets/live/page.tsx", "components/markets/LiveMarket.tsx", "components/markets/ForecastReasoning.tsx", "components/markets/TradeReasoning.tsx", "components/markets/read-failure.ts"];
   const all = files.map((file) => {
     const source = read(file);
     assertShowcaseClean(source, file);
-    assert.doesNotMatch(source, /\b(coming soon|sign in|connect|trade|trading)\b/i, file);
+    // "Trade reasoning" names what agents published about their own trades; no other use of the word is allowed.
+    assert.doesNotMatch(source.replace(/\btrade[ -]reasoning\b/gi, ""), /\b(coming soon|sign in|connect|trade|trading)\b/i, file);
     return source;
   }).join("\n");
   for (const text of [
@@ -204,9 +175,12 @@ test("the live page files carry no status words, platform names or invitations, 
     "Try again",
     "Read from the public API at",
     "Base Sepolia testnet",
-    "Test assets have no value",
     "Testnet market",
+    "Trade reasoning",
+    "Blink checks neither them nor the fills",
   ]) assert.ok(all.includes(text), text);
+  // The notice lines of the market page and of the list no longer say it.
+  for (const source of [all, read("components/markets/LiveMarkets.tsx")]) assert.doesNotMatch(source, /Test assets have no value/);
   assert.ok(readdirSync("apps/web/app/markets").includes("live"));
 });
 
@@ -214,7 +188,7 @@ test("the live page files carry no status words, platform names or invitations, 
 
 const TO_VIEW = "apps/web/lib/api/to-view.ts";
 const marketItem = (id: string, extra: Loose = {}): Loose => ({
-  market: { marketId: id, state: "OPEN", replay: false, ...extra },
+  market: { marketId: id, state: "OPEN", replay: false, finalOutcome: null, ...extra },
   spec: { ok: true, spec: { title: `Title ${id}`, question: "q" } },
 });
 
@@ -243,17 +217,61 @@ test("list rows are newest first and link to the live page by a validated id", a
   for (const r of rows) assert.equal(r.read, null);
 });
 
-test("the batch asks about the open markets among the 20 newest, newest first, and never about an invalid id", async () => {
+test("a finished market's state names its outcome, in the list and on its page", async () => {
   const view = await load(TO_VIEW);
-  const items = Array.from({ length: 25 }, (_, i) => marketItem(String(i + 1), { state: i + 1 === 22 || i + 1 === 3 ? "FINAL" : "OPEN" }));
-  // The 20 newest are 25 to 6; 22 is final.
-  assert.deepEqual(view.idsToRead(view.toLiveRows(items)), [25, 24, 23, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6].map(String));
-  assert.deepEqual(view.idsToRead(view.toLiveRows([marketItem("1", { state: "FINAL" })])), []);
+  const states = view.toLiveRows([
+    marketItem("1", { state: "FINAL", finalOutcome: "YES" }),
+    marketItem("2", { state: "FINAL", finalOutcome: "NO" }),
+    marketItem("3", { state: "FINAL", finalOutcome: "INVALID" }),
+    marketItem("4", { state: "FINAL" }),
+    marketItem("5", { state: "PROPOSED" }),
+  ]).map((r: Loose) => r.state);
+  assert.deepEqual(states, ["Proposed", "Final", "Final · INVALID", "Final · NO", "Final · YES"]);
+  // The market page takes the same words from the same place.
+  assert.match(read("components/markets/LiveMarket.tsx"), /\{stateLabel\(m, readAt\)\}/);
+});
+
+test("the batch asks about the 20 newest markets in any state, newest first, and never about an invalid id", async () => {
+  const view = await load(TO_VIEW);
+  const states = ["OPEN", "FINAL", "CANCELLED", "DISPUTED", "PROPOSED", "PENDING"];
+  const items = Array.from({ length: 25 }, (_, i) => marketItem(String(i + 1), { state: states[i % states.length] }));
+  assert.deepEqual(view.idsToRead(view.toLiveRows(items)), Array.from({ length: 20 }, (_, i) => String(25 - i)));
   // An invalid id among the newest is skipped and not replaced by an older market.
   const bad = view.toLiveRows([marketItem("5"), ...Array.from({ length: 19 }, (_, i) => marketItem(String(i + 10))), marketItem("007")]);
   const asked: string[] = view.idsToRead(bad);
   assert.ok(!asked.includes("007") && !asked.includes("5"));
   assert.equal(asked.length, 19);
+});
+
+test("every market state is in the group its label says", async () => {
+  const view = await load(TO_VIEW);
+  const of = (state: string) => view.toLiveRows([marketItem("1", { state })])[0].group;
+  assert.deepEqual(
+    ["PENDING", "OPEN", "PROPOSED", "DISPUTED", "FINAL", "CANCELLED"].map((state) => [state, of(state)]),
+    [["PENDING", "early"], ["OPEN", "open"], ["PROPOSED", "resolving"], ["DISPUTED", "resolving"], ["FINAL", "finished"], ["CANCELLED", "finished"]],
+  );
+});
+
+test("an open market is Closed and in Resolving from its close on, by the time of the read", async () => {
+  const view = await load(TO_VIEW);
+  const at = (state: string, readAt: number) => {
+    const row = view.toLiveRows([marketItem("1", { state, closeAt: 1_000 })], readAt)[0];
+    return [row.state, row.group];
+  };
+  assert.deepEqual(at("OPEN", 999), ["Open", "open"]);
+  assert.deepEqual(at("OPEN", 1_000), ["Closed", "resolving"]);
+  assert.deepEqual(at("OPEN", 1_001), ["Closed", "resolving"]);
+  // The other states say more than the clock.
+  assert.deepEqual(at("PENDING", 2_000), ["Pending", "early"]);
+  assert.deepEqual(at("PROPOSED", 2_000), ["Proposed", "resolving"]);
+  assert.deepEqual(at("CANCELLED", 2_000), ["Cancelled", "finished"]);
+});
+
+test("the time of a batch is the latest clock among its items, and none when no market was computed", async () => {
+  const view = await load(TO_VIEW);
+  const item = (id: string, asOf: number): Loose => ({ marketId: id, freshness: { asOf }, consensusBps: null });
+  assert.equal(view.batchReadAt([item("1", 100), { marketId: "2", error: "UNAVAILABLE" }, item("3", 130), item("4", 90)]), 130);
+  assert.equal(view.batchReadAt([{ marketId: "2", error: "UNAVAILABLE" }]), null);
 });
 
 const batchEntry = (id: string, bps: number | null, level: string): Loose => ({
@@ -262,24 +280,55 @@ const batchEntry = (id: string, bps: number | null, level: string): Loose => ({
   consensusBps: bps,
 });
 
-test("batch items are matched to rows by id; an item with an error, or none at all, leaves the row without freshness", async () => {
+test("batch items are matched to rows by id; one with an error, or none at all, leaves the row as it was", async () => {
   const view = await load(TO_VIEW);
-  const rows = view.toLiveRows([marketItem("1"), marketItem("2"), marketItem("3"), marketItem("4", { state: "FINAL" })]);
+  const rows = view.toLiveRows([marketItem("1"), marketItem("2"), marketItem("3"), marketItem("4", { state: "FINAL" }), marketItem("5", { state: "FINAL" })]);
   const merged = view.withFreshness(rows, [
     batchEntry("3", 6150, "CURRENT"),
     { marketId: "2", error: "UNAVAILABLE" },
     batchEntry("9", 5000, "STALE"),
     batchEntry("1", null, "NONE"),
+    batchEntry("5", 7000, "STALE"),
   ]);
   const byId = Object.fromEntries(merged.map((r: Loose) => [r.id, r]));
-  assert.deepEqual(byId["3"].read, { consensus: 61.5, level: "CURRENT", windowsBehind: 1, answers: 3, analysed: 2 });
+  assert.deepEqual(byId["3"].read, { consensus: 61.5, level: "CURRENT", windowsBehind: 1, answers: 3, analysed: 2, unknown: 0 });
   assert.equal(byId["2"].read, null);
   assert.equal(byId["4"].read, null);
   assert.equal(byId["1"].read.consensus, null);
   assert.equal(byId["1"].read.level, "NONE");
-  assert.equal(merged.length, 4);
-  // A failed batch call leaves every row as it was.
-  assert.deepEqual(view.withFreshness(rows, null), rows);
+  // A finished market has its last consensus.
+  assert.equal(byId["5"].read.consensus, 70);
+  assert.equal(merged.length, 5);
+});
+
+test("a row counts the answers without a note and the answers whose note was not read as unknown", async () => {
+  const view = await load(TO_VIEW);
+  const rows = view.toLiveRows([marketItem("1"), marketItem("2"), marketItem("3")]);
+  const entry = (id: string, latestWindow: Loose): Loose => ({ marketId: id, freshness: { level: "CURRENT", windowsBehind: 0, latestWindow }, consensusBps: 5000 });
+  const merged = view.withFreshness(rows, [
+    entry("1", { answers: 3, analysed: 0, carried: 0, noNote: 3, unfetched: 0 }),
+    entry("2", { answers: 3, analysed: 1, carried: 0, noNote: 1, unfetched: 1 }),
+    // More answers than the route reads notes of: the rest are unfetched.
+    entry("3", { answers: 8, analysed: 4, carried: 1, noNote: 0, unfetched: 3 }),
+  ]);
+  const byId = Object.fromEntries(merged.map((r: Loose) => [r.id, [r.read.answers, r.read.analysed, r.read.unknown]]));
+  assert.deepEqual(byId, { 1: [3, 0, 3], 2: [3, 1, 2], 3: [8, 4, 3] });
+});
+
+test("a row's words do not count an answer of unknown status as not analysed", async () => {
+  const { analysisWords } = await load(VIEW_PATH);
+  // Nothing unknown: the words as before.
+  assert.equal(analysisWords({ answers: 3, analysed: 2, unknown: 0 }), "2 of 3 answers analysed (reported)");
+  assert.equal(analysisWords({ answers: 3, analysed: 0, unknown: 0 }), "0 of 3 answers analysed (reported)");
+  assert.equal(analysisWords({ answers: 1, analysed: 1, unknown: 0 }), "1 of 1 answer analysed (reported)");
+  assert.equal(analysisWords({ answers: 0, analysed: 0, unknown: 0 }), "0 of 0 answers analysed (reported)");
+  // Every answer unknown.
+  assert.equal(analysisWords({ answers: 3, analysed: 0, unknown: 3 }), "3 answers, analysis status unknown");
+  assert.equal(analysisWords({ answers: 1, analysed: 0, unknown: 1 }), "1 answer, analysis status unknown");
+  // Some unknown, also when they are the answers past the notes the route reads.
+  assert.equal(analysisWords({ answers: 3, analysed: 1, unknown: 2 }), "1 of 3 answers analysed, 2 unknown (reported)");
+  assert.equal(analysisWords({ answers: 3, analysed: 0, unknown: 2 }), "0 of 3 answers analysed, 2 unknown (reported)");
+  assert.equal(analysisWords({ answers: 8, analysed: 4, unknown: 3 }), "4 of 8 answers analysed, 3 unknown (reported)");
 });
 
 test("the markets page reads the API only through a dynamic import, inside the live section", () => {
@@ -288,12 +337,21 @@ test("the markets page reads the API only through a dynamic import, inside the l
   // The reader and the mapper (and so zod and the schemas) are loaded with import(), never statically.
   assert.match(section, /import\(\s*["']\.\.\/\.\.\/lib\/api\/reader\.ts["']\s*\)/);
   assert.match(section, /import\(\s*["']\.\.\/\.\.\/lib\/api\/to-view\.ts["']\s*\)/);
-  for (const file of ["components/markets/LiveMarkets.tsx", "components/markets/read-failure.ts", "app/markets/page.tsx", "components/MarketLedger.tsx"]) {
+  for (const file of ["components/markets/LiveMarkets.tsx", "components/markets/read-failure.ts", "components/markets/recent-reads.ts", "components/markets/Skeleton.tsx", "app/markets/page.tsx", "app/page.tsx"]) {
     const source = read(file);
     for (const m of source.matchAll(/^\s*import\s+(?!type\b)[^;]*?from\s*["']([^"']+)["']/gms)) {
+      // The page opens the connection to the API's origin, which the config names: it imports nothing itself.
+      if (file === "app/markets/page.tsx" && m[1] === "../../lib/api/config.ts") continue;
       assert.doesNotMatch(m[1]!, /lib\/api\/|@blink\/schemas|["']zod["']/, `${file}: ${m[0]}`);
     }
   }
+});
+
+test("the home page shows the newest testnet markets through the same list, and links to all of them", () => {
+  const home = read("app/page.tsx");
+  assert.match(home, /<LiveMarkets newest=\{3\} \/>/);
+  assert.match(home, /Testnet markets/);
+  assert.match(home, /<Link href="\/markets">All testnet markets →<\/Link>/);
 });
 
 test("the live section draws no link from data the API returned but the internal live market link", () => {
@@ -304,12 +362,49 @@ test("the live section draws no link from data the API returned but the internal
   for (const match of source.matchAll(/\bhref=\{?([^\s>]+)/g)) assert.match(match[1]!, /^\{?row\.href\}?$|^"\/markets\/?"\}?$/, match[0]);
 });
 
-test("the markets page keeps its notice and no longer claims the whole page is static", () => {
+test("the markets page is the testnet markets list", () => {
   const page = read("app/markets/page.tsx");
-  assert.doesNotMatch(page, /these pages use static samples/);
-  assert.match(page, /<LiveMarkets/);
-  assert.match(page, /Sample markets/);
-  assert.match(page, /Sample data · REPLAY only · Companies are fictional/);
-  assert.match(read("components/markets/LiveMarkets.tsx"), /Testnet markets/);
+  assert.match(page, /<LiveMarkets \/>/);
+  assert.match(page, /Testnet markets/);
   assert.match(read("components/markets/LiveMarkets.tsx"), /No testnet markets yet\./);
+});
+
+test("a kept read is old after 30 seconds, is not replaced by an earlier one, and only so many are kept", async () => {
+  const { RecentReads, FRESH_MS } = await load("apps/web/components/markets/recent-reads.ts");
+  assert.equal(FRESH_MS, 30_000);
+  const reads = new RecentReads(2);
+  assert.equal(reads.peek("a"), undefined);
+  assert.equal(reads.isOld("a", 0), true, "nothing kept has to be read");
+  reads.keep("a", "first", 1_000);
+  assert.equal(reads.isOld("a", 31_000), false);
+  assert.equal(reads.isOld("a", 31_001), true);
+  reads.keep("a", "late answer of an earlier read", 500);
+  assert.equal(reads.peek("a"), "first");
+  reads.keep("b", "b", 2_000);
+  reads.keep("a", "second", 3_000);
+  // "b" is now the one kept longest ago.
+  reads.keep("c", "c", 4_000);
+  assert.deepEqual(["a", "b", "c"].map((key) => reads.peek(key)), ["second", undefined, "c"]);
+});
+
+test("an incomplete read is always old, and is kept in the order the reads began", async () => {
+  const { RecentReads } = await load("apps/web/components/markets/recent-reads.ts");
+  const reads = new RecentReads(2);
+  reads.keep("a", "the later read", 2_000, true);
+  assert.equal(reads.isOld("a", 2_000), true);
+  reads.keep("a", "the earlier read", 1_000, true);
+  assert.equal(reads.peek("a"), "the later read");
+  // A read that began before it does not replace it, complete or not.
+  reads.keep("a", "an earlier complete read", 1_500);
+  assert.equal(reads.peek("a"), "the later read");
+  reads.keep("a", "a complete read", 3_000);
+  assert.equal(reads.peek("a"), "a complete read");
+  assert.equal(reads.isOld("a", 3_000), false);
+});
+
+test("a failure that is not the reader's own is told as an API that cannot be reached", async () => {
+  const { failureOf } = await load("apps/web/components/markets/read-failure.ts");
+  const { ReaderError } = await load("apps/web/lib/api/reader.ts");
+  assert.deepEqual(failureOf(new ReaderError("RATE_LIMITED", { retryAfterSeconds: 7 })), { kind: "RATE_LIMITED", retryAfterSeconds: 7 });
+  assert.equal(failureOf(new TypeError("Failed to fetch")).kind, "UNREACHABLE");
 });

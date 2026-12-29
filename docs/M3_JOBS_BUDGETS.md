@@ -2,6 +2,8 @@
 
 > Partly historical: the durable job runtime and the outbox still exist, but the USD budget ledger, the model gateway and every handler named here were removed in P2 Tasks 1 and 2. The worker registry now holds `forecast.schedule`, `evaluation.score`, `alert.deliver`, `alert.evaluate` and `operations.prune`. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md).
 
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
+
 This slice adds the durable job runtime and the USD research budget ledger that the later worker tasks (discovery, forecasters, keeper, faucet) depend on. It registers **no job handler and no outbox mapping yet**, ships **no real model provider**, and spends nothing: the only gateway is a deterministic fixture.
 
 ## What exists
@@ -9,10 +11,10 @@ This slice adds the durable job runtime and the USD research budget ledger that 
 | Piece | Where |
 | --- | --- |
 | Migration | `packages/adapters/migrations/0008_jobs_budgets.sql` |
-| Ports | `packages/ports/src/jobs.ts` (`JobQueue`, `JobSpec`, `LeasedJob`, `JobHandler`), `packages/ports/src/budgets.ts` (`BudgetLedger`, `ModelGateway`) |
-| Domain | `packages/domain/src/jobs.ts` (`JobError`, `retryDelayMs`), `packages/domain/src/costs.ts` (`ModelRate`, `maxCostUsdMicros`, `usageCostUsdMicros`, `ModelCallError`) |
-| Adapters | `job-queue.ts`, `outbox-dispatcher.ts`, `budget-ledger.ts`, `fixture-model-gateway.ts` |
-| Application | `worker-runtime.ts` (`startWorker`, `schedulePeriodic`), `budgeted-model.ts` (`createBudgetedModelCaller`) |
+| Ports | `packages/ports/src/jobs.ts` (`JobQueue`, `JobSpec`, `LeasedJob`, `JobHandler`), [packages/ports/src/budgets.ts] (`BudgetLedger`, `ModelGateway`) |
+| Domain | `packages/domain/src/jobs.ts` (`JobError`, `retryDelayMs`), [packages/domain/src/costs.ts] (`ModelRate`, `maxCostUsdMicros`, `usageCostUsdMicros`, `ModelCallError`) |
+| Adapters | `job-queue.ts`, `outbox-dispatcher.ts`, [budget-ledger.ts], [fixture-model-gateway.ts] |
+| Application | `worker-runtime.ts` (`startWorker`, `schedulePeriodic`), [budgeted-model.ts] (`createBudgetedModelCaller`) |
 | Worker app | `apps/worker/src/{config,handlers,main}.ts` |
 
 The draft `JobQueue` and `ModelGateway` interfaces in `packages/ports/src/index.ts` were replaced by these. Nothing else used them.
@@ -89,3 +91,9 @@ The real-PostgreSQL tests race eight independent sessions for a day cap that adm
 - `schedulePeriodic` buckets by the calling host's clock, so hosts with skewed clocks can each enqueue near a bucket boundary.
 - An overrun closes the gate of the reservation's own day and question, not the current day if they differ.
 - `pnpm test:postgres` still runs only the identity test; run `tests/postgres/jobs-budgets.test.ts` directly until the script uses a glob.
+
+[packages/ports/src/budgets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/ports/src/budgets.ts
+[packages/domain/src/costs.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/domain/src/costs.ts
+[budget-ledger.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/adapters/src/budget-ledger.ts
+[fixture-model-gateway.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/adapters/src/fixture-model-gateway.ts
+[budgeted-model.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/application/src/budgeted-model.ts

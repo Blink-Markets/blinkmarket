@@ -1,12 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createWalletClient, encodeFunctionData, erc20Abi, http, maxUint256, numberToHex, parseAbi, type Abi, type Address } from "viem";
-import { agentAbi, collateralOf } from "../../packages/client/src/index.ts";
+import { createWalletClient, custom, encodeFunctionData, erc20Abi, http, maxUint256, numberToHex, parseAbi, type Abi, type Address } from "viem";
+import { ROLE, agentAbi, collateralOf } from "../../packages/client/src/index.ts";
 import type { AgentContext } from "../../examples/agents/src/lib/env.ts";
+import { runAgent } from "../../examples/agents/src/lib/loop.ts";
 import { joinOnChain, send } from "../../examples/agents/src/lib/session.ts";
-import { workingBalanceOf } from "../../examples/agents/src/roles/maker.ts";
+import { emptyState } from "../../examples/agents/src/lib/state.ts";
+import { maker, workingBalanceOf } from "../../examples/agents/src/roles/maker.ts";
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
 import { mintAssetCall, mintSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
+
+type Call = { account: { address: Address }; address: Address; abi: Abi; functionName: string; args?: readonly unknown[]; value?: bigint };
+
+/** The node's estimate of an RPC transaction, as if the next block were mined at `time`. */
+const estimateTxAt = async (anvil: Awaited<ReturnType<typeof startAnvil>>, time: bigint, tx: unknown) =>
+  BigInt(await anvil.publicClient.request({ method: "eth_estimateGas" as never, params: [tx, "latest", {}, { time: numberToHex(time) }] as never }));
+
+/** The same, of exactly the call it is handed: a field it would not forward is an error, not dropped. */
+function estimateAt(anvil: Awaited<ReturnType<typeof startAnvil>>, time: bigint, call: Call) {
+  const { account, address, abi, functionName, args, value, ...rest } = call;
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new Error(`estimateAt does not forward: ${unknown.join(", ")}`);
+  return estimateTxAt(anvil, time, {
+    from: account?.address,
+    to: address,
+    data: encodeFunctionData({ abi, functionName, args }),
+    value: value === undefined ? undefined : numberToHex(value),
+  });
+}
 
 /**
  * A reward stream, notified the way the markets contract does: the admin's shares arrive first, then the markets
@@ -61,18 +82,25 @@ test("send funds a juror top-up that a reward stream makes more expensive after 
     let estimate = 0n;
     const publicClient = {
       ...anvil.publicClient,
-      async estimateContractGas(args: { address: Address; abi: Abi; functionName: string; args: readonly unknown[] }) {
-        const data = encodeFunctionData({ abi: args.abi, functionName: args.functionName, args: args.args });
-        estimate = BigInt(await anvil.publicClient.request({
-          method: "eth_estimateGas" as never,
-          params: [{ from: juror.address, to: args.address, data }, "latest", {}, { time: numberToHex(notifiedAt) }] as never,
-        }));
+      async estimateContractGas(args: Call) {
+        estimate = await estimateAt(anvil, notifiedAt, args);
         await anvil.setNextTimestamp(notifiedAt + 30n);
         return estimate;
       },
     };
+    // Were send to pass no gas limit, viem would have the node fill one in: that estimate is taken in the second of
+    // the notification too, not at the time of the next block.
+    const walletClient = createWalletClient({ account: juror, chain: anvil.publicClient.chain, transport: custom({
+      async request(args) {
+        if (args.method === "eth_fillTransaction") {
+          const [tx] = args.params as [{ gas?: string }];
+          tx.gas ??= numberToHex(await estimateTxAt(anvil, notifiedAt, tx));
+        }
+        return anvil.publicClient.request(args as never);
+      },
+    }) });
     const request = { address: jurors, abi: agentAbi.jurors, functionName: "stake", args: [100n * 10n ** 18n] } as const;
-    const receipt = await send({ account: juror, publicClient, walletClient: anvil.wallet(juror) } as unknown as AgentContext, "STAKE", request);
+    const receipt = await send({ account: juror, publicClient, walletClient } as unknown as AgentContext, "STAKE", request);
     assert.ok(receipt.gasUsed > estimate * 125n / 100n, "the 25 percent headroom alone would not have covered this stake");
     const tx = await anvil.publicClient.getTransaction({ hash: receipt.transactionHash });
     assert.ok(tx.gas >= receipt.gasUsed);
@@ -89,7 +117,7 @@ test("send funds a juror claim that the reward clock makes more expensive after 
     const juror = anvil.accounts.arbiter;
     // The collateral of the deployment is the vault's share; the juror's reward stream is paid in it.
     const busd = collateralOf(d).address as Address;
-    const registry = d.generation.registry as Address, jurors = d.generation.jurors as Address, markets = d.generation.markets as Address;
+    const registry = d.generation.registry as Address, jurors = d.generation.jurors as Address;
     const write = async (who: keyof typeof anvil.accounts, address: Address, abi: Abi, functionName: string, args: readonly unknown[] = []) => {
       const receipt = await anvil.publicClient.waitForTransactionReceipt({
         hash: await anvil.wallet(anvil.accounts[who]).writeContract({ address, abi, functionName, args, gas: 1_000_000n } as never),
@@ -104,18 +132,19 @@ test("send funds a juror claim that the reward clock makes more expensive after 
     // A reward stream, notified the way the markets contract does: its shares arrive first, then the
     // markets address itself calls notifyReward. The amount is so small that the stream pays the juror
     // nothing for the first minutes and a few base units of a share after an hour.
-    await notifyReward(anvil, d, 1000n);
+    const notifiedAt = await notifyReward(anvil, d, 1000n);
     const before = (await anvil.publicClient.readContract({ address: busd, abi: erc20Abi, functionName: "balanceOf", args: [juror.address] })) as bigint;
 
-    // The estimate sees the stream a moment after it started: nothing is owed yet. Right after it
-    // returns, the next block is moved an hour on, where the payout is above zero.
+    // The estimate is taken in the second the stream started: nothing is owed yet, and booking writes
+    // nothing new (a later second already costs far more). Right after it returns, the next block is
+    // moved an hour on, where the payout is above zero.
     let estimate = 0n;
     let jumpTo = 0n;
     const publicClient = {
       ...anvil.publicClient,
-      async estimateContractGas(args: never) {
-        estimate = await anvil.publicClient.estimateContractGas(args);
-        jumpTo = (await anvil.publicClient.getBlock()).timestamp + 3600n;
+      async estimateContractGas(args: Call) {
+        estimate = await estimateAt(anvil, notifiedAt, args);
+        jumpTo = notifiedAt + 3600n;
         await anvil.setNextTimestamp(jumpTo);
         return estimate;
       },
@@ -167,12 +196,8 @@ test("send funds a vault deposit that booking interest makes more expensive afte
     let estimate = 0n;
     const publicClient = {
       ...anvil.publicClient,
-      async estimateContractGas(args: { address: Address; abi: Abi; functionName: string; args: readonly unknown[] }) {
-        const data = encodeFunctionData({ abi: args.abi, functionName: args.functionName, args: args.args });
-        estimate = BigInt(await anvil.publicClient.request({
-          method: "eth_estimateGas" as never,
-          params: [{ from: taker.address, to: args.address, data }, "latest", {}, { time: numberToHex(seedTime) }] as never,
-        }));
+      async estimateContractGas(args: Call) {
+        estimate = await estimateAt(anvil, seedTime, args);
         await anvil.setNextTimestamp(seedTime + 30n);
         return estimate;
       },
@@ -215,6 +240,7 @@ async function onboarding(who: "maker" | "taker", roles: AgentContext["roles"]) 
   const mintTo = (to: Address, amount: bigint) =>
     write(asset, parseAbi(["function mint(address to, uint256 amount)"]), "mint", [to, amount]);
   const mint = (amount: bigint) => mintTo(account.address, amount);
+  const blacklist = () => write(asset, parseAbi(["function setBlacklisted(address who, bool on)"]), "setBlacklisted", [account.address, true]);
   const othersDeposit = async (amount: bigint) => {
     await mintTo(admin.address, amount);
     await write(asset, agentAbi.usd, "approve", [share, amount]);
@@ -222,7 +248,7 @@ async function onboarding(who: "maker" | "taker", roles: AgentContext["roles"]) 
   };
   const balanceOf = (token: Address) =>
     anvil.publicClient.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [account.address] }) as Promise<bigint>;
-  return { anvil, d, ctx, mint, othersDeposit, assets: () => balanceOf(asset), shares: () => balanceOf(share) };
+  return { anvil, d, ctx, mint, blacklist, othersDeposit, assets: () => balanceOf(asset), shares: () => balanceOf(share) };
 }
 
 test("a restart deposits the asset an onboarded maker was sent, so that it can fund its working balance", { timeout: 60_000 }, async () => {
@@ -255,6 +281,122 @@ test("the amount INSUFFICIENT_FUNDS names is still enough two minutes later", { 
     await mint(named);
     await joinOnChain(ctx);
     assert.equal(await assets(), 0n);
+  } finally {
+    await anvil.stop();
+  }
+});
+
+/**
+ * The maker's ticks on an onboarded agent: how many transactions three of them send and what they throw. Events
+ * are read up to the head, and no RFQ is open.
+ */
+async function makerTicks(anvil: Awaited<ReturnType<typeof startAnvil>>, ctx: AgentContext) {
+  const data = (ctx as { state?: { data: ReturnType<typeof emptyState> } }).state?.data ?? emptyState();
+  Object.assign(ctx, { state: { data, save: async () => undefined }, client: { listRfqs: async () => ({ items: [] }) }, logConfirmations: 0 });
+  const count = () => anvil.publicClient.getTransactionCount({ address: ctx.account.address });
+  const before = await count();
+  const thrown: string[] = [];
+  for (let tick = 0; tick < 3; tick++) await maker(ctx).catch((error: Error) => thrown.push(error.message.split(":")[0]!));
+  return { sent: (await count()) - before, thrown, deposited: data.acted["maker.deposited"] ?? [] };
+}
+
+test("a maker funded with exactly what INSUFFICIENT_FUNDS names sends nothing until it has its working balance", { timeout: 60_000 }, async () => {
+  const { anvil, d, ctx, mint, shares } = await onboarding("maker", ["maker"]);
+  try {
+    let named = 0n;
+    await assert.rejects(joinOnChain(ctx), (error: Error) => {
+      named = BigInt(/^INSUFFICIENT_FUNDS: send (\d+) base units/.exec(error.message)![1]!);
+      return true;
+    });
+    await mint(named);
+    await joinOnChain(ctx);
+    assert.ok((await shares()) < workingBalanceOf(d), "the named amount leaves nothing for the working balance");
+    assert.deepEqual(await makerTicks(anvil, ctx), { sent: 0, thrown: Array(3).fill("INSUFFICIENT_FUNDS"), deposited: [] });
+    await mint(11n * 10n ** 6n);
+    const funded = await makerTicks(anvil, ctx);
+    assert.deepEqual([funded.thrown, funded.deposited], [[], [workingBalanceOf(d).toString()]]);
+  } finally {
+    await anvil.stop();
+  }
+});
+
+test("a staked juror restarted without the funds for its maker role sends no deposit for it", { timeout: 60_000 }, async () => {
+  const { anvil, ctx, mint } = await onboarding("maker", ["juror"]);
+  try {
+    // 11 units cover the fee and the juror's stake of 10, and no role stake.
+    await mint(11n * 10n ** 6n);
+    await joinOnChain(ctx);
+    Object.assign(ctx, { roles: ["juror", "maker"] });
+    await joinOnChain(ctx);
+    // With the funds for the working balance too: depositMaker still reverts without the role.
+    await mint(20n * 10n ** 6n);
+    assert.deepEqual(await makerTicks(anvil, ctx), { sent: 0, thrown: Array(3).fill("MAKER_ROLE_NOT_HELD"), deposited: [] });
+  } finally {
+    await anvil.stop();
+  }
+});
+
+// Against the real registry: `hasRole` denies both, and `joinRole` reverts with `RoleAlreadyJoined` for both.
+for (const [state, code] of [["exiting", "ROLE_EXITING"], ["slashed below the minimum", "ROLE_STAKE_TOO_LOW"]] as const) {
+  test(`a staked juror whose maker role is ${state} restarts, sends nothing for it and reaches its loop`, { timeout: 60_000 }, async () => {
+    const { anvil, d, ctx, mint } = await onboarding("maker", ["juror", "maker"]);
+    try {
+      const registry = d.generation.registry as Address;
+      // Enough for the fee, both stakes, a second role stake and the maker's working balance.
+      await mint(40n * 10n ** 6n);
+      await joinOnChain(ctx);
+      const confirmed = async (hash: `0x${string}`) =>
+        assert.equal((await anvil.publicClient.waitForTransactionReceipt({ hash })).status, "success");
+      if (state === "exiting") {
+        await confirmed(await ctx.walletClient.writeContract({ address: registry, abi: agentAbi.registry, functionName: "requestRoleExit", args: [ROLE.MAKER] } as never));
+      } else {
+        // The resolution contract is one of the registry's reporters: it slashes a role that lost a dispute.
+        const resolution = d.generation.resolution as Address;
+        await anvil.publicClient.request({ method: "anvil_setBalance" as never, params: [resolution, "0x56bc75e2d63100000"] as never });
+        await anvil.publicClient.request({ method: "anvil_impersonateAccount" as never, params: [resolution] as never });
+        const reporter = createWalletClient({ account: resolution, chain: anvil.publicClient.chain, transport: http(anvil.url) });
+        await confirmed(await reporter.writeContract({
+          address: registry,
+          abi: parseAbi(["function slashRole(address account, uint8 role) returns (uint256)"]),
+          functionName: "slashRole",
+          args: [ctx.account.address, ROLE.MAKER],
+        }));
+      }
+      const lines: [string, Record<string, unknown> | undefined][] = [];
+      Object.assign(ctx, { log: Object.assign((event: string, fields?: Record<string, unknown>) => void lines.push([event, fields]), { redact: () => undefined }) });
+      const count = () => anvil.publicClient.getTransactionCount({ address: ctx.account.address });
+      const before = await count();
+      await joinOnChain(ctx);
+      assert.equal(await count(), before, "the restart sends nothing");
+      assert.deepEqual(lines.map(([event, fields]) => [event, fields?.role, fields?.code]), [["role_not_joinable", "maker", code]]);
+      // The loop runs the maker's tick, which sends nothing either, and then the juror's.
+      const stop = new AbortController();
+      let jurorTicks = 0;
+      Object.assign(ctx, { state: { data: emptyState(), save: async () => undefined }, client: { listRfqs: async () => ({ items: [] }) }, logConfirmations: 0 });
+      await runAgent(ctx, [maker, async () => { jurorTicks++; stop.abort(); }], { tickMs: 1, signal: stop.signal });
+      assert.equal(jurorTicks, 1);
+      assert.equal(await count(), before);
+      assert.deepEqual(lines.slice(1), [["tick_error", { code: "MAKER_ROLE_NOT_HELD" }]]);
+    } finally {
+      await anvil.stop();
+    }
+  });
+}
+
+test("a staked juror that the asset blacklists starts, although the asset it was sent cannot be deposited", { timeout: 60_000 }, async () => {
+  const { anvil, ctx, mint, blacklist, assets, shares } = await onboarding("taker", ["juror"]);
+  try {
+    await mint(100n * 10n ** 6n);
+    await joinOnChain(ctx);
+    const spare = await shares();
+    assert.ok(spare > 89n * 10n ** 18n, "fully staked, with shares to spare");
+    await mint(10n ** 6n);
+    await blacklist();
+    const events: string[] = [];
+    Object.assign(ctx, { log: Object.assign((event: string) => void events.push(event), { redact: () => undefined }) });
+    await joinOnChain(ctx);
+    assert.deepEqual(events, ["deposit_failed"]);
+    assert.deepEqual([await assets(), await shares()], [10n ** 6n, spare]);
   } finally {
     await anvil.stop();
   }

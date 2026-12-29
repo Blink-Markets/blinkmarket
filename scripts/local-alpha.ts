@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { erc20Abi, type Abi, type Address, type Hex, type LocalAccount } from "viem";
 import { collateralOf, createBlinkClient } from "../packages/client/src/index.ts";
 import { protocolAbi as typedAbi, type ProtocolContractName } from "../packages/adapters/src/protocol-abi.ts";
+import type { WindowSchedule } from "../packages/domain/src/forecast-windows.ts";
 import {
   ALPHA_FORECAST_SCHEDULE,
   runCleanup,
@@ -30,11 +31,14 @@ export { ALPHA_FORECAST_SCHEDULE, runCleanup, waitFor, type PlatformName, type P
  * Time. The platform business clock is the database clock and the chain clock is Anvil's, and both
  * follow the wall clock: the alpha protocol periods (60 s windows) are short enough to wait out in
  * real time. A heartbeat mines one block per second so the chain head stays fresh for the indexer's
- * 30 second lag gate while Anvil would otherwise sit idle. Nothing sets the clock offset
- * (`blink.test_clock_offset_seconds`) or a chain timestamp: the offset is refused by the API and the
- * worker at startup, and shifting only one of the two clocks would make the index lag. A scenario
- * that must skip real time would have to move both by the same amount, and has no way to do that
- * against running services, so it waits with `waitForChainTime`.
+ * 30 second lag gate while Anvil would otherwise sit idle. The platform itself sets neither the clock
+ * offset (`blink.test_clock_offset_seconds`, which the API and the worker refuse at startup) nor a
+ * chain timestamp, and a scenario waits for chain time with `waitForChainTime`. The one exception a
+ * caller may make is a single forward jump of the chain clock (`anvil.setNextTimestamp`), as
+ * tests/alpha/web-live does to skip a market's creation window. The index stays fresh across it: the
+ * lag gate compares two chain timestamps, and the age of a sync two database times. Forecast windows
+ * open and close on the database clock. The chain stays ahead of that clock afterwards, so a caller
+ * that compares a chain time with a database time has to allow for the jump.
  */
 
 export const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, Abi>;
@@ -47,8 +51,49 @@ export const ROLE = {
   JUROR: 6,
 } as const;
 
+/** By number, not by position: number 3 is retired. */
+const roleNameOf = (role: number) => (Object.keys(ROLE) as (keyof typeof ROLE)[]).find((name) => ROLE[name] === role)!;
+
+/**
+ * Waits until the index shows `address` registered with every role in `roles`. The index counts as
+ * fresh while it lags by up to 30 s, so it can show the registration before the `joinRole` that
+ * followed it; a role-gated route called in between refuses with 403 ROLE_REQUIRED.
+ */
+export async function waitForIndexedRoles(
+  client: {
+    getAccount(ref: { address: string }): Promise<{
+      registered: boolean;
+      index: { stale: boolean };
+      roles: Record<string, { hasRole: boolean }>;
+    }>;
+  },
+  address: string,
+  roles: readonly number[],
+  options: { timeoutMs?: number; everyMs?: number } = {},
+) {
+  const names = roles.map(roleNameOf);
+  await waitFor(
+    "indexed registration" + (names.length ? " and roles " + names.join(", ") : "") + " of " + address.toLowerCase(),
+    async () => {
+      const account = await client.getAccount({ address: address.toLowerCase() });
+      return (
+        account.registered &&
+        !account.index.stale &&
+        names.every((name) => account.roles[name]?.hasRole === true)
+      );
+    },
+    options.timeoutMs,
+    options.everyMs,
+  );
+}
+
 export async function startLocalAlpha(
-  options: { adminUrl?: string; forecastSchedule?: typeof ALPHA_FORECAST_SCHEDULE; accountCount?: number } = {},
+  options: {
+    adminUrl?: string;
+    forecastSchedule?: WindowSchedule;
+    accountCount?: number;
+    corsOrigins?: readonly string[];
+  } = {},
 ) {
   const platform = await startAlphaPlatform({ backend: "postgres", ...options });
   const { anvil, deployment, apiUrl } = platform;
@@ -72,6 +117,10 @@ export async function startLocalAlpha(
     return receipt;
   };
   const markets = deployment.generation.markets as Hex;
+  /** The roles each EOA has joined on chain, which `apiKeyFor` waits to see in the index. */
+  const joinedRoles = new Map<string, Set<number>>();
+  const joined = (address: string, role: number) =>
+    joinedRoles.set(address.toLowerCase(), (joinedRoles.get(address.toLowerCase()) ?? new Set()).add(role));
   /**
    * The calls an account makes to join the protocol as `role`, sent by the account itself (`holder`): a mint of
    * the test asset, that asset turned into vault shares, approvals of the shares, register and the role stake.
@@ -128,17 +177,32 @@ export async function startLocalAlpha(
     async onboard(who: LocalAccount, role: number | null) {
       for (const [address, abi, fn, args] of onboardingCalls(role, who.address))
         await write(who, address, abi, fn, args);
+      if (role !== null) joined(who.address, role);
+    },
+    /** An onboarded EOA takes a further role. */
+    async joinRole(who: LocalAccount, role: number) {
+      await write(who, deployment.generation.registry, protocolAbi.registry, "joinRole", [
+        role,
+        BigInt(deployment.params.minRoleStake),
+      ]);
+      joined(who.address, role);
     },
     /**
      * An API key by wallet proof, the way an agent gets one. It first waits until the index shows the
-     * account registered (a challenge is rate limited per address, so it is requested once).
+     * account registered with every role it joined through `onboard` and `joinRole`, plus `roles` for
+     * an address that joined by other means (a contract wallet): the role-gated routes read the index,
+     * which can lag behind the chain, and refuse with ROLE_REQUIRED until it has the role. A challenge
+     * is rate limited per address, so it is requested once.
      */
-    async apiKeyFor(signer: LocalAccount, address: string = signer.address) {
+    async apiKeyFor(
+      signer: LocalAccount,
+      address: string = signer.address,
+      roles: readonly number[] = [],
+    ) {
       const client = createBlinkClient(apiUrl);
-      await waitFor("indexed registration of " + address, async () => {
-        const account = await client.getAccount({ address: address.toLowerCase() });
-        return account.registered && !account.index.stale;
-      });
+      await waitForIndexedRoles(client, address, [
+        ...new Set([...(joinedRoles.get(address.toLowerCase()) ?? []), ...roles]),
+      ]);
       const challenge = await client.createWalletChallenge({
         address: address.toLowerCase(),
         action: "issue",

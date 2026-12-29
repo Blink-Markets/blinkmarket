@@ -1,5 +1,7 @@
 # P2 off-chain protocol progress
 
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
+
 ## Task 1 — platform execution retirement (2026-10-24)
 
 The signer workspace, platform dispatcher, keeper, faucet worker, internal trader,
@@ -374,7 +376,7 @@ templates) as public, key-less, paged reads.
 
 ### Verification
 
-See `.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-7-report.md`. Not run
+The Task 7 report was not committed to the repository. Not run
 locally: `tests/postgres/*` (no PostgreSQL here) and `pnpm build` (runs in
 CI). This covers only the Task 7 scope, not the P2 milestone.
 
@@ -407,19 +409,19 @@ Migration `0030_content_and_suggestions.sql` adds the `content` and `suggestions
 schemas (append-only, `blink_api` SELECT/INSERT), drops `markets.specs` and the
 `blink_evidence_admin` role. `evidence.sources` and `evidence.records` stay,
 because `forecasts` still validates evidence ids against them until Task 10 moves
-forecasts to content hashes. Removed: `spec-archive.ts`, `evidence-admin.ts`,
-`scripts/evidence-admin.ts`, the `evidence:admin` script, `getEvidence` in the
+forecasts to content hashes. Removed: [spec-archive.ts], [evidence-admin.ts],
+[scripts/evidence-admin.ts], the `evidence:admin` script, `getEvidence` in the
 client. Market spec reads now use the platform archive at
 `local-object:<specHash>`, the bytes `POST /v1/content` stored. `SPEC_PUBLIC_ORIGIN`
 is now required in `markets` mode.
 
-Task 5 check: `ws/p2-t5:0029_protocol_index.sql` references none of `evidence.*`,
+Task 5 check: `0029_protocol_index.sql` on branch `ws/p2-t5` references none of `evidence.*`,
 `markets.specs` or `blink_evidence_admin`. It only references
 `markets.protocol_deployments`, which 0030 does not touch.
 
 ### Verification
 
-See `.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-8-report.md`. Not run
+The Task 8 report was not committed to the repository. Not run
 locally: `tests/postgres/*` (no PostgreSQL here), including the new
 `tests/postgres/content-suggestions.test.ts`; `pnpm build` (runs in
 CI). This covers only the Task 8 scope, not the P2 milestone.
@@ -479,7 +481,7 @@ P3 reference agents, deployment.
   maker stats, `trackTransaction`, auth, deployment/markets/spec/disputes/fees/accounts/
   positions/templates reads, content upload and suggestions. The retired v0.1 methods
   (`requestQuote`, `getQuote`, `claimFaucet`, `getResolution`) are gone.
-- **`examples/agent/run.ts`.** The taker-only flow described in `examples/agent/README.md`.
+- **[examples/agent/run.ts].** The taker-only flow described in [examples/agent/README.md].
 
 ### ERC-6492
 
@@ -501,7 +503,7 @@ checked off chain (wallet proofs, forecasts), not to quotes.
 - A quote is checked a second time after the signature check (clock, RFQ openness, quote
   expiry, market tradability, index health, epoch, digest, balance), and the store
   re-checks that the RFQ is still open under the per-RFQ quote lock.
-- `examples/agent/run.ts` imports `@blink/client`; the repository root `tsconfig.json`
+- [examples/agent/run.ts] imports `@blink/client`; the repository root `tsconfig.json`
   maps that name to `packages/client/src/index.ts` for `tsc` and `tsx`.
 
 ### Fix round 2
@@ -526,7 +528,7 @@ dependency are gone, and `POST /v1/transactions` belongs to the tx-tracking serv
 
 ### Verification
 
-See `.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-9-report.md`. Not run locally:
+The Task 9 report was not committed to the repository. Not run locally:
 `tests/postgres/*` (no PostgreSQL here), including the new
 `tests/postgres/rfq-relay.test.ts`; `pnpm build` (runs in CI). This
 covers only the Task 9 scope, not the P2 milestone.
@@ -603,7 +605,7 @@ between agents, not against the platform operator.
 
 ### Verification
 
-See `.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-10-report.md`. Not run locally:
+The Task 10 report was not committed to the repository. Not run locally:
 `tests/postgres/*` (no PostgreSQL here), including the rewritten `tests/postgres/forecasts.test.ts`;
 `pnpm build` (runs in CI).
 
@@ -701,10 +703,10 @@ case), `pnpm drill:restore:test`, `pnpm test:anvil`, `pnpm check`, `pnpm build:s
 
 ## Task 12: P2 delivery docs
 
-Scope: documentation, plus web copy: the first commit (`15163ba`) changed documents, the web notices and one docs test; `d7ea6fd` and fix round 1 changed the site's page text, the architecture illustration and tests. No contract, migration, API or service code changed. Tasks 3 (data contract and signature verifier), 4 (generation deploy tooling) and 13 (contract-wallet makers) have no section above: their record is in `.superpowers/sdd/2026-10-24-p2-offchain-protocol/task-3-report.md`, `task-4-report.md` and the Task 13 addendum in `docs/P1_PROTOCOL_CONTRACTS.md`, and `docs/P2_OFFCHAIN_PROTOCOL.md` summarises them.
+Scope: documentation, plus web copy: the first commit (`15163ba`) changed documents, the web notices and one docs test; `d7ea6fd` and fix round 1 changed the site's page text, the architecture illustration and tests. No contract, migration, API or service code changed. Tasks 3 (data contract and signature verifier), 4 (generation deploy tooling) and 13 (contract-wallet makers) have no section above: their record is in the Task 3 and Task 4 reports, which were not committed to the repository, and the Task 13 addendum in `docs/P1_PROTOCOL_CONTRACTS.md`, and `docs/P2_OFFCHAIN_PROTOCOL.md` summarises them.
 
 - **New:** `docs/P2_OFFCHAIN_PROTOCOL.md`: what was removed (the design's §6 checklist with files), the self-serve identity flow, the RFQ relay rules, the content store and suggestions, signed forecasts with roots and anchoring, the consensus formula, the maker-stats decision, local deploy tooling, ERC-8004 (not adopted), the archived-bytes rule for class A, wallet neutrality, one list of known limitations (each line points to where it is enforced or documented) and the measured test counts.
-- **Rewritten to the P2 state:** `README.md`, `README.zh-TW.md` (status, architecture, how it works, principles, layout, links), `CONTEXT.md` (P1/P2 glossary; the v0.1 terms moved to a history section), `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md` (from migrations 0001–0034), `docs/DEVELOPMENT.md`, `docs/OPERATIONS.md`, `contracts/README.md`, `packages/adapters/migrations/README.md`; `docs/ROADMAP.md` ticks P2 (Tasks 1–11 and 13 merged, the final whole-branch review pending, P3 next).
+- **Rewritten to the P2 state:** `README.md`, `README.zh-TW.md` (status, architecture, how it works, principles, layout, links), `CONTEXT.md` (P1/P2 glossary; the v0.1 terms moved to a history section), `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md` (from migrations 0001–0034), `docs/DEVELOPMENT.md`, `docs/OPERATIONS.md`, `contracts/README.md`, [packages/adapters/migrations/README.md]; `docs/ROADMAP.md` ticks P2 (Tasks 1–11 and 13 merged, the final whole-branch review pending, P3 next).
 - **Historical notices** (one blockquote under the title, saying what replaced the content): `ARCHITECTURE_GUIDE`, `VERIFICATION`, `ACCEPTANCE_MATRIX`, `DEPLOYMENT_RUNBOOK`, `M2_CHAIN_INDEXER`, `M2_PUBLIC_READS` and every v0.1 delivery doc that did not have one (`M0_M1`, `M2_*`, `M3_*`, `M4`, `M5_*`). `M2_IDENTITY_DELIVERY` and `M3_FORECASTS` already had one.
 - **Web docs:** every page under `apps/web/content/docs/` carries a notice naming what is v0.1 and what is current (`forecaster` is current in part: signed forecasts; `errors` in part: the envelope and retry rules; `api` is generated from the schemas), and `apps/web/app/how-it-works/page.tsx` says it describes v0.1. A new test in `tests/web-docs-content.test.ts` requires the notice. A follow-up commit removed the claims about the removed signer, the old local Alpha harness and the deployed contracts from the home page, the hero, the footer, the markets page, the how-it-works lede and caption, and the architecture illustration (the signer box and its arrows are gone); it redesigns nothing, and the how-it-works chapters stay under their v0.1 notice until P4. Fix round 1 then made the markets page describe its sample forecast without attributing it to platform forecasters, took the diagram out of the how-it-works v0.1 notice (it is captioned as the current architecture) and added the design link to every web notice.
 - Verification is in `docs/P2_OFFCHAIN_PROTOCOL.md#verification`. `pnpm build` and `pnpm build:pages` were not run locally; CI runs them. The real-PostgreSQL suites run locally in a Docker `postgres:17.6` container.
@@ -775,3 +777,83 @@ A market first seen as OPEN after the last UTC midnight before its `closeAt` get
 - **Example.** Opens 00:55 UTC and closes 11:30 UTC the same day: PRE_CLOSE only, open 10:00, deadline 10:30 with the default lead of 3600 s and open time of 1800 s.
 - **Documented in.** `apps/web/content/docs/forecaster.md`, `docs/design/05-research-operations.md` and `docs/M3_FORECASTS.md`.
 - **Verification.** Documentation only; no code change. `tests/repo-conventions.test.ts` passed (24), the docs content tests (`tests/web-docs-lib.test.ts`, `tests/agent-docs-coverage.test.ts`, with the conventions test: 52) passed and `git diff --check` was clean. Not run locally: `pnpm build` (the web build reads `apps/web/content/docs`; CI runs it).
+
+## API input checks from the December QA run (2026-12-22, #141 to #145)
+
+Five routes accepted or misreported bad input. The regression tests written for the issues failed on the previous code and pass now.
+
+- **Long path parameters (#141).** The framework refused a parameter over 100 characters with its own `414` before the route ran. `packages/runtime` now sets the limit to 16,384, Node's limit for a request head, so the route's contract answers `400 INVALID_REQUEST`.
+- **Unknown markets (#142).** `GET /v1/markets/:id/consensus` and `/forecast-windows` answer `404 NOT_FOUND` for a market the index does not know. A known market without windows is still an empty page.
+- **Transaction hashes (#143).** `POST /v1/transactions` asks the node for a hash that is not tracked yet. An unknown one is `404 NOT_FOUND` with `details.reason` `TRANSACTION_NOT_FOUND`, retryable because a new transaction may not have reached the node; a node that cannot answer is `503 CHAIN_UNAVAILABLE`. Neither stores anything. A tracked hash still replays without a lookup. The API therefore needs `BASE_SEPOLIA_RPC_URL` for this route, as it already did for signature checks. Rows stored before this change stay.
+- **JSON uploads (#144).** `POST /v1/content` refuses an `application/json` body that is not UTF-8 JSON, and a market spec inside an upload envelope. Only an object with no keys besides `hash`, `size`, `mediaType`, `content` and `uri`, whose content has a `blink.market-spec/` schema, counts as an envelope. This replaces the earlier decision that the route is permissive, for these two cases only; past references are still accepted. The reference forecaster archives a source served as JSON whose bytes do not parse as `text/plain`. Markets created over an envelope before this change keep their unreadable spec: the spec hash is on chain.
+- **Forecast retries (#145).** The `Idempotency-Key` of an admitted answer is written to `operations.idempotency_records` in the admission transaction, per wallet, with the answer's digest. The same key with another answer is `409 IDEMPOTENCY_CONFLICT`. A refused answer, or a replay under a new key, stores no key. A replay whose signature is not the stored one is checked like a first submission. No migration and no grant change.
+- **Tests.** The issues' own regression tests, plus: the key scope, a refused answer that keeps its key free, and a retry with the stored signature (`tests/forecast-signing.test.ts`); a hash the node does not know yet, an unreachable node and the replay of a tracked hash (`tests/tx-tracking.test.ts`); JSON with a `content` field that is not a wrapped spec (`tests/content.test.ts`); the archive type of a source (`tests/agents-forecaster-events.test.ts`); one key sent for two windows at once on real PostgreSQL (`tests/postgres/forecasts.test.ts`).
+- **Verification.** `pnpm check:changed` passed (1,502 tests, typechecks, boundaries); `pnpm test:postgres` passed (50); `pnpm build:services` and `pnpm test:service-build` passed (4). The change is not deployed.
+
+## Broken percent escapes and property tests for API input (2026-12-23)
+
+Property tests now feed generated input to every request schema and route (`tests/api-input-properties.test.ts`, with `fast-check`). They reproduced #141 and found one more case.
+
+- **Broken percent escape.** `GET /v1/markets/%` answered the framework's own body (`FST_ERR_BAD_URL`, which repeated the URL) instead of the error envelope. The router refuses such a URL before any route or the error handler runs. `packages/runtime` now passes the framework's router errors to the same function as its error handler, so the API, worker and indexer answer `400 INVALID_REQUEST`. A parameter over the router's limit goes the same way (status 414); it needs a request head larger than Node accepts.
+- **Still the framework's own body.** A request that Node's HTTP parser refuses (a request head that is too large, a timeout, invalid syntax) and a request that arrives on an open connection while the service shuts down.
+- **Tests.** The property for broken escapes failed before the change and passes now; one plain example is in `tests/api-route-services.test.ts`. Generated path parameters are no longer limited to 100 characters.
+- **Verification.** `pnpm check:changed` passed (2,418 tests, typechecks, boundaries); `pnpm build:services`, `pnpm test:service-build` (4), `pnpm build` and `pnpm build:pages` with the export check passed. `curl` against the scaffold API returned the envelope for `/v1/markets/%`. The other commands of `pnpm verify:plan` were not run locally; CI covers them. The change is not deployed.
+
+## The v0.1 market spec schemas are removed (2026-12-27)
+
+`packages/schemas` kept two generations of the market spec. MarketSpec 0.2 (`MarketSpecV02`, read by `parseMarketSpec`) was added in P2 Task 3 (2026-10-24) and replaced v0.1 and v0.1.1 in the read routes and the client in Task 7 (2026-10-25). The [P2 plan](superpowers/plans/2026-10-24-p2-offchain-protocol.md) (Task 7) says to delete the old schemas once nothing imports them, and no service, package, script or agent did any more.
+
+- **Removed.** `MarketSpecV01`, `MarketSpecV011`, their union `MarketSpec`, `ResolutionPolicy`, the type re-export in `packages/domain` and the assertions on the old union in `tests/architecture.test.ts`.
+- **Unchanged.** `parseMarketSpec` and `MarketSpecV02`, so every route and `@blink/client` answer as before. A test now holds that a v0.1 spec is refused.
+- **Kept.** `fixtures/replay/market-spec.json`, which that test and `tests/repo-conventions.test.ts` read, and the v0.1 manifest schema in `deployment-v1.ts` (ruling R8 in [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md)), which still has callers.
+
+## Transaction lookups are limited (2026-12-28)
+
+Since #147, `POST /v1/transactions` asks the node about every hash it does not track yet, without a limit. Any key could use up the RPC quota, which the signature checks of quotes, forecasts and wallet proofs share.
+
+- **Limit.** A lookup costs one token of the API key and then one of the client IP: 30 a minute per key and 120 per IP, each a token bucket with a burst of that size (`transactionLookupLimits` in `apps/api/src/rate-limit.ts`). Over it the answer is `429 RATE_LIMITED`, retryable, with `Retry-After`, and the node is not asked. A key over its own limit does not spend the IP's allowance. A tracked hash is replayed without a lookup and without a token.
+- **Why a bucket.** A trailing window can ask for a wait of up to a minute, and `@blink/client` waits at most 10 seconds between its three tries. The bucket's wait is a second or two.
+- **One call per lookup.** `rpcTxLookup` sets `retryCount: 0`. With viem's default of three retries, a node that limited us got four calls for each lookup.
+- **Limits.** The numbers are estimates; no traffic data supports them. The buckets are in process (one API instance). The signature checks of quotes and forecasts got theirs in the next section.
+
+## Signature checks of quotes and forecasts are limited (2026-12-28)
+
+A quote or a forecast with valid terms and a wrong signature is refused after the check and stores nothing, so a MAKER or FORECASTER key could repeat it without a limit. Each check is two or three calls to the node, from the quota that every other check shares.
+
+- **Limit.** One check costs one token of the API key and then one of the client IP: 60 a minute per key and 240 per IP, for quotes and forecasts together (`signatureCheckLimits` in `apps/api/src/rate-limit.ts`; `requireAllowance` in `packages/application/src/node-limits.ts`, which transaction lookups use too). Over it: `429 RATE_LIMITED`, retryable, with `Retry-After`. The token is spent right before the check, so a request refused earlier keeps its own answer and costs nothing.
+- **Repeats.** `rpcSignatureVerifier` no longer uses viem's three repeats of a failed call. This change set none; the next section sets one.
+- **Limits.** The numbers are estimates; no traffic data supports them. The buckets are in process (one API instance). Wallet proofs keep their own hourly limits.
+
+## A signature check repeats a failed node call once (2026-12-28)
+
+With no repeats, a node that refuses only some calls fails many checks, because one check is two or three calls. The review of the limit above measured it against a node that refuses calls at random: with 10% refused, 43 of 60 checks passed at the first try, and all 60 with viem's three repeats.
+
+- **One repeat.** `rpcSignatureVerifier` sets `retryCount: 1` for quotes, forecasts and wallet proofs. Measured on Anvil behind a proxy that refuses calls at random, 300 wallet proofs, 20 at a time: with 10% refused, 294 pass at the first try and all within three; with 30%, 207 and 291. A node that refuses everything gets two calls for a check instead of one; the limits above bound the checks. The transaction lookup keeps none: it is one call.
+- **No long waits.** viem waits for the node's `Retry-After` before a repeat, without a maximum: one of 40 seconds kept the request open that long. The verifier drops that header, so the repeat comes at once, and gives a call five seconds instead of ten: a node that never answers fails a check after about ten seconds, as before.
+- **Reference agents.** `issueApiKey` also retries `SIGNATURE_CHECK_UNAVAILABLE`, with a fresh challenge and the same growing pause as for a stale index. Before, an agent stopped at onboarding after the client's three tries.
+- **Limits.** The agent makes five rounds (seven before, but the last two could never succeed): each leaves a pending challenge, and a wallet may have five per IP for five minutes. An outage longer than the pauses (15 seconds, plus the client's own waits) still stops the agent with `SIGNATURE_CHECK_UNAVAILABLE`, and a restart is then refused with `429` until the oldest challenge expires. The hourly limits of wallet proofs per IP still apply to a fleet that retries.
+
+## A signature check has a deadline (2026-12-28)
+
+viem's timeout covers a call until its headers arrive, not its body. A node that stopped halfway through an answer kept the check, and the request that waited for it, open until the body timeout of Node's `fetch` (about five minutes in the failing test).
+
+- **Deadline.** Each call of a signature check may take five seconds with its body, and the whole check ten (`rpcSignatureVerifier`). Then it is `503 SIGNATURE_CHECK_UNAVAILABLE`, retryable, and the open request is aborted. Quotes, forecasts and wallet proofs share it.
+- **No growth.** Each check has its own client, because the deadline belongs to one check. viem's `getBlockNumber` keeps an entry per client for the life of the process, so the check asks `eth_blockNumber` directly.
+- **Lookups.** `rpcTxLookup` had the same gap: its ten seconds now cover the body too.
+- **Limits.** A node that needs more than ten seconds for the three calls together now fails the check. Simultaneous checks no longer share identical calls: a check is always two or three calls plus repeats (300 proofs of one wallet, 20 at a time, took 337 calls before and 900 now). The indexer's and the agents' own clients are not changed.
+
+## An account's fills have a route (2026-12-29)
+
+The indexer stored every fill, but no route returned them, so entry prices and trading history could only be read from the chain. `GET /v1/accounts/:address/fills` (and `getFills` in `@blink/client`) serves them, for the dashboard of #259.
+
+- **One side.** Each fill reads as the account's side of it: the shares it got, the price of one, the cost and the fee it paid itself. The maker's fee is computed from the deployment's parameters, as `BlinkMarkets.fillQuote` does; `p2-alpha-1` charges none.
+- **Time.** It is that of the canonical block. An index without that block is damaged, so the route fails instead of leaving the time out.
+- **Verified.** The local alpha reads the fills of the taker and both makers, and their fees add up to the market's fee pool on the chain. The reader contract runs against the test fake and PostgreSQL. No migration.
+- **Limits.** The fills of one block are ordered by digest, not by execution. `protocol.fills` has no index by account, so a read scans the deployment's fills: the review measured about 4 to 7 ms at 10,000 fills and 208 to 353 ms at 500,000. Add indexes by taker and by maker before the table gets there. As on `/v1/deployment`, a manifest that cannot be loaded answers 404. The deployed API has the route only after a rollout.
+
+[spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
+[evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts
+[scripts/evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts
+[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/run.ts
+[examples/agent/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/examples/agent/README.md
+[packages/adapters/migrations/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/15163ba/packages/adapters/migrations/README.md

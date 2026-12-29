@@ -79,3 +79,27 @@ FileObjectStore provides local put-if-absent and hash checking. It does not prov
 Three P2 items from the review have been fixed: UnitOfWork checks the COMMIT command; the object store uses a staging file on the same filesystem, file sync, publishing by hard link without overwriting, and directory sync; deploymentBlock is an inclusive safe replay lower bound, and the block before it is verified to have no code at either address. An abnormal exit may leave an orphan `.pending-*` directory, which does not pollute the formal hash path. An existing corrupted formal file still fails closed and needs manual investigation. It is never overwritten automatically. For the historical RPC requirement and the definition of the start point, see [Operations](OPERATIONS.md).
 
 The whole repo does not yet have an initial Git commit, so no release gitCommit or formal manifest is invented. The next stage is M2: identity, business tables, outbox, wiring spec storage to the API, on-chain indexing, and RFQ reservation. No external deployment was done in this round.
+
+## Architecture baseline verification (2026-09-22)
+
+The results of the initial architecture skeleton, kept as a record. The current verification commands are in [Development](DEVELOPMENT.md), and the rules for verifying a change in [Verification](VERIFICATION.md).
+
+Date: 2026-09-22; local Node.js 22.23.1 / pnpm 11.20.0.
+
+| Check | Result |
+| --- | --- |
+| pnpm install --frozen-lockfile | Passed; esbuild is the only dependency allowed to run install scripts |
+| pnpm check | Passed: TypeScript, 3 contract/skeleton tests, dependency direction, Solidity interface compilation |
+| pnpm build | Passed: Next.js production build |
+| docker compose -f infra/compose.yaml config --quiet | Passed; validates the Compose configuration only |
+| pnpm dev + local HTTP smoke | All five processes started successfully; stopped after the check |
+| Web /, API /v1/config | 200, stage=architecture, tradingEnabled=false |
+| API /health/ready | 503; does not falsely report business readiness |
+| Worker / Indexer / Signer /health/live | 200 |
+| POST /v1/rfqs | 501 NOT_IMPLEMENTED, with no trading side effects |
+
+The three tests cover: trading disabled and readiness, the integer wire schema and the LIVE challenge time, and the order of the EIP-712 and Solidity Quote types.
+
+This historical check did not verify: a running PostgreSQL / migrations, object storage, RPC, the Foundry ledger/invariants, on-chain deployment, authentication, concurrent funds and budget, models, or UI. None of these were implemented at that time. Local backend / contract / database integration has since been delivered, but public deployment, paid models and the operator UI are still not done. Do not treat this historical record as all of spec §17 having passed acceptance.
+
+Binding local services and downloading dependencies require an environment that allows loopback/network. The tests use node --import tsx so that the tsx CLI does not create an extra IPC socket. No on-chain transaction or model request was sent.
