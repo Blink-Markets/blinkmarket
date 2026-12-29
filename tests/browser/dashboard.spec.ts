@@ -137,6 +137,12 @@ test("a juror's rewards are a lower bound, never an amount to claim", async ({ p
   await expect(page.getByTestId("agent-fact-stake")).toContainText("and 500 BlinkToken as juror");
 });
 
+test("rewards of a juror with no stake left come on top too", async ({ page }) => {
+  await stubApi(page, agentRoutes({ [account]: { body: accountBody({ juror: { ...JUROR, staked: "0", openVotes: 0 } }) } }));
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("Juror rewards come on top");
+});
+
 test("a list longer than the page reads is said to be incomplete", async ({ page }) => {
   await stubApi(page, agentRoutes({ [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "4" })], "7") } }));
   await page.goto(open(AGENT));
@@ -160,12 +166,51 @@ test("an agent opened again after a while stays when it cannot be read anew, and
   await expect(page.getByTestId("agent-error")).toHaveCount(0);
   down = false;
   await page.getByRole("button", { name: "Refresh" }).click();
+  await expect.poll(() => requests.filter((r) => r.path === account).length).toBe(3);
+  // The button has its name back once the read has ended.
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
   await expect(notice).toHaveCount(0);
   // The same for a Refresh that fails.
   down = true;
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(notice).toBeVisible();
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+});
+
+test("a Refresh that fails falls back to the newest read, and an agent the API forgot stays", async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  const held: (() => void)[] = [];
+  const answers = [{ body: accountBody() }, { body: accountBody({ juror: JUROR }) }, { status: 503, body: {} }, { status: 404, body: {} }];
+  await stubApi(page, { ...agentRoutes(), ...liveRoutes(), [account]: async () => {
+    const answer = answers[reads++];
+    if (reads === 2 || reads === 3) await new Promise<void>((resolve) => held.push(resolve));
+    return answer ?? {};
+  } });
+  const juror = page.getByTestId("agent-role").filter({ hasText: "Juror" }).filter({ hasText: "500 BlinkToken" });
+  await page.goto(open(AGENT));
+  await page.getByTestId("agent-positions").getByRole("link", { name: MARKET_TITLE }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
+  await page.clock.fastForward(31_000);
+  await page.goBack();
+  await expect.poll(() => held.length).toBe(1);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect.poll(() => held.length).toBe(2);
+  await expect(juror).toHaveCount(0);
+  // The overtaken read ends first and is kept; then the Refresh fails.
+  const overtaken = page.waitForResponse((r) => r.url().endsWith(account) && r.ok());
+  held[0]?.();
+  await (await overtaken).finished();
+  held[1]?.();
+  const notice = page.getByTestId("agent-not-refreshed");
+  await expect(notice).toBeVisible();
+  await expect(juror).toHaveCount(1);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect.poll(() => reads).toBe(4);
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  await expect(notice).toBeVisible();
+  await expect(juror).toHaveCount(1);
+  await expect(page.getByTestId("agent-unknown")).toHaveCount(0);
 });
 
 test("a juror who is leaving with an open vote is told of both waits", async ({ page }) => {
