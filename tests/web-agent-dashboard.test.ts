@@ -18,13 +18,13 @@ const NOW = Date.UTC(2026, 11, 2) / 1000;
 const LATER = NOW + 86_400;
 
 type View = Parameters<typeof toAgentView>[0];
-function viewOf(o: { asset?: typeof BUSD; account?: object; positions?: ReturnType<typeof agentPosition>[]; markets?: ReturnType<typeof listItem>[]; forecaster?: View["forecaster"]; more?: boolean } = {}, now = NOW) {
+function viewOf(o: { asset?: typeof BUSD; account?: object; positions?: ReturnType<typeof agentPosition>[]; markets?: ReturnType<typeof listItem>[]; forecaster?: View["forecaster"]; more?: boolean; stale?: "positions" | "markets" } = {}, now = NOW) {
   return toAgentView(
     {
       asset: o.asset ?? BUSD,
       account: AccountResponse.parse({ ...accountBody(), ...o.account }),
-      positions: { items: PositionsPage.parse(positionsBody(o.positions ?? [])).items, more: o.more ?? false },
-      markets: { items: MarketsPage.parse(marketsPageBody(o.markets ?? [])).items, more: false },
+      positions: { items: PositionsPage.parse(positionsBody(o.positions ?? [])).items, more: o.more ?? false, stale: o.stale === "positions" },
+      markets: { items: MarketsPage.parse(marketsPageBody(o.markets ?? [])).items, more: false, stale: o.stale === "markets" },
       forecaster: o.forecaster ?? null,
     },
     now,
@@ -72,7 +72,7 @@ test("a position on both sides pays the larger one, or its cost where the deploy
 
 test("a position whose market was not in the list keeps its row", () => {
   const [row] = viewOf({ positions: [agentPosition("9", { yesShares: "1" })] }).positions;
-  assert.deepEqual([row!.title, row!.state, row!.status, row!.closeAt], ["Market 9", "Open", "open", null]);
+  assert.deepEqual([row!.title, row!.state, row!.status, row!.closeAt], ["Market 9", "Open or closed: its close was not read", "open", null]);
 });
 
 test("the markets created are the address's own, newest first", () => {
@@ -104,9 +104,11 @@ test("a juror's tokens, leaving tokens and rewards each count, and a stale or lo
   const juror = { address: AGENT, staked: "0", pendingUnstake: "0", unstakeReadyAt: 0, openVotes: 0, rewardsOwed: "250000" };
   assert.equal(viewOf({ account: { juror } }).juror?.owed, "250000");
   assert.equal(viewOf({ account: { juror: { ...juror, rewardsOwed: "0" } } }).juror, null);
+  assert.equal(viewOf({ account: { juror: { ...juror, rewardsOwed: "0", openVotes: 1 } } }).juror?.openVotes, 1, "slashed to nothing with a vote still open");
   const index = { headBlock: 10, indexedBlock: 1, lagSeconds: 90, stale: true };
   assert.equal(viewOf({ account: { index } }).stale, true);
   assert.equal(viewOf().stale, false);
+  for (const list of ["positions", "markets"] as const) assert.equal(viewOf({ stale: list }).stale, true, list);
   assert.equal(viewOf({ more: true }).incomplete, true);
 });
 
@@ -204,6 +206,17 @@ test("the lists follow every page and stop at the limit, saying there is more", 
   assert.deepEqual(calls.map((u) => u.search), ["?limit=100", "?limit=100&after=1", "?limit=100&after=2"]);
   const positions = await listPositions(AGENT);
   assert.deepEqual([positions.items.length, positions.more], [MAX_LIST_PAGES, true]);
+});
+
+test("a list is stale when the index was behind for any of its pages", async () => {
+  for (const [behind, expected] of [[null, false], ["1", true], ["3", true]] as const) {
+    stub((url) => {
+      const id = Number(url.searchParams.get("after") ?? "0") + 1;
+      const body = positionsBody([agentPosition(String(id))], id < 3 ? String(id) : null);
+      return { body: { ...body, index: { ...body.index, stale: String(id) === behind } } };
+    });
+    assert.equal((await listPositions(AGENT)).stale, expected, String(behind));
+  }
 });
 
 test("an address without a scored forecast has no record, and another failure is not taken for that", async () => {

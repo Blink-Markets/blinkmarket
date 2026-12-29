@@ -187,17 +187,22 @@ export async function listMarkets(options: { limit?: number; after?: string } = 
   return readJson(`/v1/markets${query({ limit, after })}`, MarketsPage);
 }
 
-/** Follows a list from its start, up to MAX_LIST_PAGES; `more` says that it goes on after that. */
-async function everyPage<T>(read: (after: string | undefined) => Promise<{ items: T[]; next: string | null }>) {
+/**
+ * Follows a list from its start, up to MAX_LIST_PAGES; `more` says that it goes on after that, and `stale` that the index
+ * was behind the chain for at least one page.
+ */
+async function everyPage<T>(read: (after: string | undefined) => Promise<{ items: T[]; next: string | null; index: { stale: boolean } }>) {
   const items: T[] = [];
+  let stale = false;
   let after: string | undefined;
   for (let page = 0; page < MAX_LIST_PAGES; page++) {
     const body = await read(after);
     items.push(...body.items);
-    if (body.next === null) return { items, more: false };
+    stale ||= body.index.stale;
+    if (body.next === null) return { items, more: false, stale };
     after = body.next;
   }
-  return { items, more: true };
+  return { items, more: true, stale };
 }
 
 /** Every page of GET /v1/markets (oldest first), up to MAX_LIST_PAGES. */

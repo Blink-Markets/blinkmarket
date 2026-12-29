@@ -143,7 +143,7 @@ test("a list longer than the page reads is said to be incomplete", async ({ page
   await expect(page.getByTestId("agent-incomplete")).toContainText("the newest markets can be missing");
 });
 
-test("an agent opened again after a while stays when it cannot be read anew", async ({ page }) => {
+test("an agent opened again after a while stays when it cannot be read anew, and the page says so", async ({ page }) => {
   await page.clock.install();
   let down = false;
   const { requests } = await stubApi(page, { ...agentRoutes(), ...liveRoutes(), [account]: () => (down ? { status: 503, body: {} } : { body: accountBody() }) });
@@ -152,13 +152,28 @@ test("an agent opened again after a while stays when it cannot be read anew", as
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
   await page.clock.fastForward(31_000);
   down = true;
-  const refused = page.waitForResponse((r) => r.url().endsWith(account) && r.status() === 503);
   await page.goBack();
-  await refused;
+  const notice = page.getByTestId("agent-not-refreshed");
+  await expect(notice).toHaveText("The API returned an error. This is what was read before.");
   expect(requests.filter((r) => r.path === account)).toHaveLength(2);
-  await page.waitForLoadState("networkidle");
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
   await expect(page.getByTestId("agent-error")).toHaveCount(0);
+  down = false;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(notice).toHaveCount(0);
+  // The same for a Refresh that fails.
+  down = true;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(notice).toBeVisible();
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+});
+
+test("a juror who is leaving with an open vote is told of both waits", async ({ page }) => {
+  const leaving = { ...JUROR, staked: "0", pendingUnstake: JUROR.staked, unstakeReadyAt: FAR, rewardsOwed: "0" };
+  await stubApi(page, agentRoutes({ [account]: { body: accountBody({ juror: leaving }) } }));
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-role").filter({ hasText: "Juror" })).toContainText("1 open vote, 500 BlinkToken leaving: the wait ends 2096-10-02 07:06 UTC, and the open votes must be settled too");
+  await expect(page.getByTestId("agent-fact-claimable")).not.toContainText("Juror rewards");
 });
 
 test("the page says when the API is behind the chain", async ({ page }) => {
