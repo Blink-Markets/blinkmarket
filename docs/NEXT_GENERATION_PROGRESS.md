@@ -209,6 +209,8 @@ Verification of the update: all 441 contract tests passed (the branch of Task 6 
 
 Verification of the update: `check-changed` against the branch of Task 1 passed (1,131 tests), all 103 Anvil tests passed, and `pnpm build:services` and `pnpm test:service-build` (4 passed) passed. The PostgreSQL-backed commands, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.
 
+**Update to `main`, 2026-12-29.** The branch first took the final head of #132 (`fab595e`), so that the squash of stage 1 and #132 no longer conflicted with their own commits, and then `main` at `e94a4c8`. Only this record conflicted, and no source or test of this task had to change: the diff of the task is the one from before. The results are in the pull request.
+
 ### Task 3. The manifest's two shapes
 
 **Status.** Implemented, in pull request #148.
