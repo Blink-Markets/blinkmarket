@@ -1,6 +1,6 @@
 # M5 client SDK and external agent example
 
-> Partly historical: this describes the v0.1 client. `requestQuote`, `getQuote`, `claimFaucet`, `getResolution` and `getEvidence` were removed, and the client now covers the P2 API (P2 Tasks 7 to 10). `verifySignedQuote` is async and checks the "Blink RFQ" 0.2 domain. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md) and `examples/agents/README.md`.
+> Partly historical: this describes the v0.1 client. `requestQuote`, `getQuote`, `claimFaucet`, `getResolution` and `getEvidence` were removed, and the client now covers the P2 API (P2 Tasks 7 to 10). `verifySignedQuote` is async and checks the "Blink RFQ" domain of the deployment (0.2 on `p2-alpha-1`, 0.3 after it). See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md) and `examples/agents/README.md`.
 
 A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
 

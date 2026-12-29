@@ -49,7 +49,31 @@ export interface ProtocolPosition {
   redeemedPayoutMicros: string;
   /** Collateral paid for the open shares, which INVALID refunds; absent in a p2-alpha-1 deployment. */
   costMicros?: string;
+  /** Claims without shares: paid on INVALID only, and on YES or NO only. Absent until a sale or a merge makes one. */
+  refundOnlyMicros?: string;
+  deferredMicros?: string;
+  /** The fees the account paid to sell shares, which count for the credit of the market's creator. */
+  saleFeesMicros?: string;
+  /** The merge that the last fill made, until its PositionMerged event confirms it. */
+  merge?: { pairs: string; released: string; deferred: string; refundOnly: string };
 }
+type PositionAmounts = Pick<
+  ProtocolPosition,
+  "yesShares" | "noShares" | "costMicros" | "refundOnlyMicros" | "deferredMicros"
+>;
+/** What redeeming pays at an outcome. A p2-alpha-1 position has no cost, and its INVALID pays half a unit a share. */
+export function positionPayout(v: PositionAmounts, outcome: "YES" | "NO" | "INVALID", unit: bigint): bigint {
+  const yes = BigInt(v.yesShares),
+    no = BigInt(v.noShares);
+  if (outcome === "INVALID")
+    return v.costMicros === undefined
+      ? (yes + no) * (unit / 2n)
+      : BigInt(v.costMicros) + BigInt(v.refundOnlyMicros ?? "0");
+  return (outcome === "YES" ? yes : no) * unit + BigInt(v.deferredMicros ?? "0");
+}
+/** Whether the account has shares or a claim in the market, as `BlinkMarkets.hasInterest` answers. */
+export const hasInterest = (v: PositionAmounts) =>
+  [v.yesShares, v.noShares, v.costMicros, v.refundOnlyMicros, v.deferredMicros].some((x) => x !== undefined && x !== "0");
 export interface ProtocolTemplate {
   templateId: string;
   class: ProtocolMarket["class"];
@@ -200,6 +224,49 @@ function position(p: ProtocolProjection, id: string, address: string) {
     p.positions.set(key, v);
   }
   return v;
+}
+/**
+ * Adds shares at a cost as the current BlinkMarkets does, and burns the pairs they make: a pair releases its cost, up to one
+ * unit. Returns what is released. The event of the merge comes later and has to say the same.
+ */
+function addShares(
+  m: ProtocolMarket,
+  v: ProtocolPosition,
+  side: "YES" | "NO",
+  quantity: bigint,
+  cost: bigint,
+  unit: bigint,
+  e: ProtocolEvent,
+): bigint {
+  const [own, other] = side === "YES" ? (["yesShares", "noShares"] as const) : (["noShares", "yesShares"] as const);
+  const against = BigInt(v[other]);
+  const pairs = against < quantity ? against : quantity;
+  let released = 0n;
+  let kept = cost;
+  if (v.merge) fail(e, "a merge without its event");
+  if (pairs > 0n) {
+    const oldCost = (BigInt(v.costMicros ?? "0") * pairs) / against;
+    const newCost = (cost * pairs) / quantity;
+    const value = pairs * unit;
+    released = oldCost + newCost < value ? oldCost + newCost : value;
+    const refundOnly = oldCost + newCost - released;
+    v.merge = {
+      pairs: pairs.toString(),
+      released: released.toString(),
+      deferred: (value - released).toString(),
+      refundOnly: refundOnly.toString(),
+    };
+    v.costMicros = add(v.costMicros ?? "0", -oldCost, e);
+    if (refundOnly > 0n) v.refundOnlyMicros = add(v.refundOnlyMicros ?? "0", refundOnly, e);
+    if (value > released) v.deferredMicros = add(v.deferredMicros ?? "0", value - released, e);
+    v[other] = add(v[other], -pairs, e);
+    m.mintedPairs = add(m.mintedPairs, -pairs, e);
+    m.escrowMicros = add(m.escrowMicros, -released, e);
+    kept = cost - newCost;
+  }
+  v[own] = add(v[own], quantity - pairs, e);
+  v.costMicros = add(v.costMicros ?? "0", kept, e);
+  return released;
 }
 // Journal-only events change no projection. Governance is observed, never executed.
 export const recordOnlyEvents: Record<
@@ -432,8 +499,7 @@ function apply(
         price === 0n ||
         price >= BPS ||
         tc !== q * price * (unit / BPS) ||
-        tc + mc !== q * unit ||
-        BigInt(m.mintedPairs) + q > BigInt(m.maxPairs)
+        tc + mc !== q * unit
       )
         fail(e, "inconsistent fill");
       mm.freeMicros = add(mm.freeMicros, -mc, e);
@@ -443,17 +509,16 @@ function apply(
       const bought = position(p, m.marketId, taker),
         sold = position(p, m.marketId, mm.address);
       bought.takerBoughtShares = add(bought.takerBoughtShares, q, e);
-      if (side === "YES") {
-        bought.yesShares = add(bought.yesShares, q, e);
-        sold.noShares = add(sold.noShares, q, e);
+      if (rules.resolutionRules === "p2-alpha-1") {
+        const [own, other] = side === "YES" ? (["yesShares", "noShares"] as const) : (["noShares", "yesShares"] as const);
+        bought[own] = add(bought[own], q, e);
+        sold[other] = add(sold[other], q, e);
       } else {
-        bought.noShares = add(bought.noShares, q, e);
-        sold.yesShares = add(sold.yesShares, q, e);
+        addShares(m, bought, side, q, tc, unit, e);
+        mm.freeMicros = add(mm.freeMicros, addShares(m, sold, side === "YES" ? "NO" : "YES", q, mc, unit, e), e);
       }
-      if (rules.resolutionRules !== "p2-alpha-1") {
-        bought.costMicros = add(bought.costMicros ?? "0", tc, e);
-        sold.costMicros = add(sold.costMicros ?? "0", mc, e);
-      }
+      // The cap is on the escrow after the merges. On p2-alpha-1 nothing merges, so this is its cap on minted pairs.
+      if (BigInt(m.escrowMicros) > BigInt(m.maxPairs) * unit) fail(e, "fill above the market's cap");
       p.digests.set(d, "CONSUMED");
       p.fills.set(d, {
         marketId: m.marketId,
@@ -469,6 +534,53 @@ function apply(
         blockNumber: e.blockNumber.toString(),
         txHash: e.txHash,
       });
+      return;
+    }
+    case "PositionSold": {
+      const m = market(p, e),
+        d = hash(e, "digest"),
+        mm = maker(p, e),
+        seller = position(p, m.marketId, addr(e, "seller")),
+        side = member(e, "side", ["YES", "NO"] as const),
+        own = side === "YES" ? ("yesShares" as const) : ("noShares" as const),
+        q = uint(e, "quantity"),
+        price = uint(e, "priceBps"),
+        proceeds = uint(e, "proceeds"),
+        fee = uint(e, "fee"),
+        held = BigInt(seller[own]);
+      if (
+        m.state !== "OPEN" ||
+        p.digests.has(d) ||
+        seller.account === mm.address ||
+        q === 0n ||
+        q > held ||
+        price === 0n ||
+        price >= BPS ||
+        proceeds !== q * price * (unit / BPS) ||
+        fee > proceeds
+      )
+        fail(e, "inconsistent sale");
+      const cost = (BigInt(seller.costMicros ?? "0") * q) / held;
+      const moved = cost < proceeds ? cost : proceeds;
+      if (uint(e, "costMoved") !== moved || uint(e, "refundOnly") !== cost - moved) fail(e, "sale cost mismatch");
+      seller[own] = add(seller[own], -q, e);
+      seller.costMicros = add(seller.costMicros ?? "0", -cost, e);
+      if (cost > moved) seller.refundOnlyMicros = add(seller.refundOnlyMicros ?? "0", cost - moved, e);
+      seller.saleFeesMicros = add(seller.saleFeesMicros ?? "0", fee, e);
+      // The maker pays the whole price before its own merge gives anything back.
+      mm.freeMicros = add(mm.freeMicros, -proceeds, e);
+      mm.freeMicros = add(mm.freeMicros, addShares(m, position(p, m.marketId, mm.address), side, q, moved, unit, e), e);
+      m.feePoolMicros = add(m.feePoolMicros, fee, e);
+      p.digests.set(d, "CONSUMED");
+      return;
+    }
+    case "PositionMerged": {
+      // The fill applied the merge already; the event has to name the same amounts.
+      const v = position(p, market(p, e).marketId, addr(e, "account"));
+      const merge = v.merge ?? fail(e, "a merge without a fill");
+      for (const key of ["pairs", "released", "deferred", "refundOnly"] as const)
+        if (uint(e, key).toString() !== merge[key]) fail(e, "merge mismatch");
+      delete v.merge;
       return;
     }
     case "FeesDistributed": {
@@ -505,22 +617,17 @@ function apply(
         m.state !== "FINAL" ||
         BigInt(v.yesShares) !== yes ||
         BigInt(v.noShares) !== no ||
-        yes + no === 0n
+        !hasInterest(v)
       )
         fail(e, "position mismatch");
-      const expected =
-        m.finalOutcome === "YES"
-          ? yes * unit
-          : m.finalOutcome === "NO"
-            ? no * unit
-            : v!.costMicros === undefined
-              ? (yes + no) * (unit / 2n)
-              : BigInt(v!.costMicros);
+      const expected = positionPayout(v!, m.finalOutcome!, unit);
       if (payout !== expected) fail(e, "payout mismatch");
       m.escrowMicros = add(m.escrowMicros, -payout, e);
       v!.yesShares = "0";
       v!.noShares = "0";
       if (v!.costMicros !== undefined) v!.costMicros = "0";
+      delete v!.refundOnlyMicros;
+      delete v!.deferredMicros;
       v!.redeemedPayoutMicros = add(v!.redeemedPayoutMicros, payout, e);
       return;
     }

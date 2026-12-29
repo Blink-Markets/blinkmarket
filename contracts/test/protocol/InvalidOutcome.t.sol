@@ -433,7 +433,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         _open();
         IBlinkMarkets.Quote memory q = IBlinkMarkets.Quote(
             marketId, EVIDENCE, maker, taker, side, quantity, price,
-            clock.now_(), clock.now_() + 30, ++serial, 0
+            clock.now_(), clock.now_() + 30, ++serial, 0, 0, 0
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(MAKER_KEY, markets.hashQuote(q));
         vm.prank(taker); markets.fillQuote(q, abi.encodePacked(r, s, v));
@@ -448,8 +448,9 @@ contract InvalidOutcomeTest is ProtocolBase {
         _fill(0, 30, 1000); // taker YES: 3 bUSD, maker NO: 27
         _fill(1, 20, 7000); // taker NO: 14 bUSD, maker YES: 6
         _fill(0, 10, 9000); // taker YES: 9 bUSD, maker NO: 1
-        eq(markets.positionCost(marketId, taker), 26 * ONE);
-        eq(markets.positionCost(marketId, maker), 34 * ONE);
+        // The second fill made 20 pairs on each side: 16 of the taker's 26 and 20 of the maker's 34 came back then.
+        eq(markets.positionCost(marketId, taker), 10 * ONE);
+        eq(markets.positionCost(marketId, maker), 14 * ONE);
         eq(markets.positionCost(marketId, taker) + markets.positionCost(marketId, maker), markets.getMarket(marketId).escrowMicros);
         _propose(Outcome.INVALID);
         vm.warp(clock.now_() + p.resultChallengeWindow[0]);
@@ -457,10 +458,10 @@ contract InvalidOutcomeTest is ProtocolBase {
         uint256 takerBefore = shares.balanceOf(taker);
         uint256 makerBefore = shares.balanceOf(maker);
         vm.prank(taker); markets.redeem(marketId);
-        eq(shares.balanceOf(taker) - takerBefore, 26 * ONE);
+        eq(shares.balanceOf(taker) - takerBefore, 10 * ONE);
         eq(markets.positionCost(marketId, taker), 0);
         vm.prank(maker); markets.redeem(marketId);
-        eq(shares.balanceOf(maker) - makerBefore, 34 * ONE);
+        eq(shares.balanceOf(maker) - makerBefore, 14 * ONE);
         eq(markets.getMarket(marketId).escrowMicros, 0);
     }
 

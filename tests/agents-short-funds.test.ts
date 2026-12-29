@@ -76,7 +76,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
       case "isRegistered": return registered;
       case "hasRole": return args![1] === ROLE.JUROR ? registered : held.has(args![1] as number);
       case "slashableStake": return world.staked ?? 0n;
-      case "getMarket": return { maxPairs: 100n, totalMintedPairs: 0n };
+      case "getMarket": return { maxPairs: 100n, escrowMicros: 0n };
       case "bondFor": return args![2];
       case "getDispute":
         return [

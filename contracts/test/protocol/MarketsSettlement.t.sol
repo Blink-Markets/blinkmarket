@@ -94,7 +94,7 @@ contract MarketsSettlementTest is ProtocolBase {
     function _fill(address who, uint8 side, uint64 quantity, uint16 price) private {
         IBlinkMarkets.Quote memory q = IBlinkMarkets.Quote(
             id, markets.getMarket(id).specHash, maker, who, side, quantity, price,
-            clock.now_(), clock.now_() + 30, ++serial, markets.makerEpoch(maker)
+            clock.now_(), clock.now_() + 30, ++serial, markets.makerEpoch(maker), 0, 0
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(MAKER_KEY, markets.hashQuote(q));
         vm.prank(who); markets.fillQuote(q, abi.encodePacked(r, s, v));
@@ -200,7 +200,9 @@ contract MarketsSettlementTest is ProtocolBase {
 
     function _redeem(address who, Outcome outcome) private returns (uint256 payout) {
         (uint256 yes, uint256 no) = markets.getPosition(id, who);
-        payout = outcome == Outcome.YES ? yes * ONE : outcome == Outcome.NO ? no * ONE : markets.positionCost(id, who);
+        (, uint256 deferred) = markets.positionClaims(id, who);
+        payout = outcome == Outcome.INVALID
+            ? markets.positionCost(id, who) : (outcome == Outcome.YES ? yes : no) * ONE + deferred;
         uint256 before = shares.balanceOf(who);
         vm.prank(who); markets.redeem(id);
         eq(shares.balanceOf(who) - before, payout);
@@ -227,8 +229,9 @@ contract MarketsSettlementTest is ProtocolBase {
         paid += _redeem(otherTaker, outcome);
         if (outcome != Outcome.NO) markets.distributeFees(id);
         eq(markets.getMarket(id).escrowMicros, 0);
-        // Each pair pays one share to the winning side; INVALID returns the whole escrow at cost.
-        eq(paid, 21 * ONE);
+        // Of the 21 shares paid in, the merges gave back 7 and 2.9994 to the maker and 3 to the taker. Every outcome pays
+        // out the rest.
+        eq(paid, 8_000_600 * MICRO);
         eq(held, paid + fees + bond + markets.makerFree(maker));
         eq(shares.balanceOf(address(markets)), markets.makerFree(maker));
         uint256 free = markets.makerFree(maker);
@@ -421,7 +424,8 @@ contract MarketsSettlementTest is ProtocolBase {
         for (uint256 i; i < 100; ++i) _fill(taker, uint8(i % 2), 1, 5000);
         // 100 fills of cost 500_000 * MICRO each: the taker pays 1% = 5_000 * MICRO per fill and the maker 2_500 * MICRO, with no way to fill for free.
         eq(markets.feesPaidBy(id, taker), 100 * 5_000 * MICRO);
-        require(before - shares.balanceOf(taker) == 100 * (500_000 * MICRO + 5_000 * MICRO), "taker paid cost and fee");
+        // Every second fill makes a pair of cost 1 and gives that cost back. The fees are what is gone.
+        require(before - shares.balanceOf(taker) == 100 * 5_000 * MICRO, "taker paid the fees");
         eq(markets.feesPaidBy(id, maker), 100 * 2_500 * MICRO); // 0.25% of a 1 * ONE notional
         eq(registry.creditOf(maker, Role.MAKER), 0);
         eq(registry.creditOf(taker, Role.TRADER), 0);

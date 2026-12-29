@@ -206,10 +206,12 @@ test("the maker page has the signed quote's type and domain, which give the dige
   assert.ok(domain, "no domain");
   assert.ok(type, "no type");
   const markets = addressOf("a");
+  // The website describes p2-alpha-1, whose quote has no action and no minCost.
+  const { contracts } = JSON.parse(readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"));
   const signed = quoteTypedData({
     marketId: "7", specHash: `0x${"1".repeat(64)}`, maker: addressOf("b"), taker: addressOf("c"), side: 1, quantity: "12",
     priceBps: 6500, validAfter: "1790000000", expiresAt: "1790000030", nonce: "99", epoch: "3",
-  } as never, { generation: { markets } } as never);
+  } as never, { generation: { markets }, contracts } as never);
   const fields = type[1]!.split(",").map((field) => { const [kind, name] = field.split(" "); return { type: kind!, name: name! }; });
   assert.equal(
     hashTypedData({

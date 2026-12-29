@@ -323,6 +323,7 @@ function traderContext(overrides: {
     ...base,
     account: { address },
     deployment: {
+      contracts: {},
       generation: { markets: "0x" + "bb".repeat(20), registry: "0x" + "cc".repeat(20) },
       shared: { busd: "0x" + "dd".repeat(20), faucet: "0x" + "ee".repeat(20) },
       params: { feeBps: "100", minRoleStake: "1000000", registrationFee: "1000000", maxFillShares: 100 },
@@ -337,7 +338,7 @@ function traderContext(overrides: {
         functionName === "hasRole"
           ? true
           : functionName === "getMarket"
-            ? { maxPairs: 100n, totalMintedPairs: 0n }
+            ? { maxPairs: 100n, escrowMicros: 0n }
             : 10n ** 30n,
       ...overrides.publicClient,
     },
@@ -393,7 +394,7 @@ test("a redemption that landed but was never recorded does not block the next ma
         publicClient: {
           estimateContractGas: async () => 100_000n,
           readContract: async ({ functionName, args }: { functionName: string; args: unknown[] }) =>
-            functionName === "getPosition" ? [positions.get(String(args[0])) ?? 0n, 0n] : true,
+            functionName === "hasInterest" ? (positions.get(String(args[0])) ?? 0n) !== 0n : true,
           waitForTransactionReceipt: async () => ({ status: "success", logs: [], transactionHash: "0x" + "12".repeat(32) }),
         },
         walletClient: {

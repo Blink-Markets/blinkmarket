@@ -26,6 +26,7 @@ import {
   collateralOf,
   createBlinkClient,
   quoteTypedData,
+  marketsAbiFor,
   resolutionAbiFor,
   templateIdFor,
 } from "../../packages/client/src/index.ts";
@@ -1222,7 +1223,7 @@ test("conflicted juror never commits", { timeout: 900_000 }, async () => {
     epoch: "0",
   };
   const signature = await maker.signTypedData(quoteTypedData(fields, platform.deployment) as never);
-  await write(taker, markets(), agentAbi.markets, "fillQuote", [
+  await write(taker, markets(), marketsAbiFor(platform.deployment), "fillQuote", [
     {
       marketId: m.marketId,
       specHash: fields.specHash,
@@ -1235,6 +1236,8 @@ test("conflicted juror never commits", { timeout: 900_000 }, async () => {
       expiresAt: now + 50n,
       nonce: 1n,
       epoch: 0n,
+      action: 0,
+      minCost: 0n,
     },
     signature,
   ]);

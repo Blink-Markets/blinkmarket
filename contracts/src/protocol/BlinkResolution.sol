@@ -359,8 +359,8 @@ contract BlinkResolution is IBlinkResolution, ReentrancyGuard {
         if (r.revealEnd > m.hardDeadline) revert DeadlineViolation();
         if (msg.sender == m.creator || msg.sender == _proposals[d.marketId].proposer
             || msg.sender == d.challenger || _appellants[disputeId][msg.sender]) revert ConflictedJuror();
-        (uint256 yes, uint256 no) = markets.getPosition(d.marketId, msg.sender);
-        if (yes != 0 || no != 0) revert ConflictedJuror();
+        // Shares, or a claim that a sale or a merge left: each pays by the outcome.
+        if (markets.hasInterest(d.marketId, msg.sender)) revert ConflictedJuror();
         // A round with a credit threshold admits the jurors that were eligible at its snapshot, which are the jurors its
         // quorum counts, and whose credit still meets the threshold now.
         if (registry.creditOf(msg.sender, Role.JUROR) < r.creditThreshold

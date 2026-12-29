@@ -582,6 +582,8 @@ class Scenario {
       expiresAt: this.now + 1n,
       nonce: 1n,
       epoch: 0n,
+      action: 0,
+      minCost: 0n,
     };
     const digest = await read<Hex>(at.markets, abis.markets, "hashQuote", [quote]);
     const signature = await chain.anvil.account(INDEX.maker).sign!({ hash: digest });

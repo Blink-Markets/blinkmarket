@@ -19,10 +19,11 @@ import {
 import {
   collateralOf,
   hasHouseContracts,
+  quoteDomainVersion,
   requireDeployment,
   type ProtocolDeployment,
 } from "@blink/schemas";
-import { protocolAbiFor } from "./protocol-abi-generations.js";
+import { protocolAbiFor, resolutionRulesOf } from "./protocol-abi-generations.js";
 import {
   ANCHOR_CONTRACT,
   ASSET_DECIMALS,
@@ -296,7 +297,7 @@ export function expectedImmutables(
         "BlinkMarkets.collateral": links.collateral,
         "BlinkMarkets.resolution": links.resolution,
         "BlinkMarkets.UNIT": word(collateralOf(manifest).unit),
-        ...eip712Immutables("Blink RFQ", "0.2", chainId, self),
+        ...eip712Immutables("Blink RFQ", quoteDomainVersion(resolutionRulesOf(manifest)), chainId, self),
       };
     case "BlinkResolution":
       return {

@@ -756,6 +756,7 @@ async function startPglitePlatform(
           signatureLimits,
           deployment: {
             markets: deployment.generation.markets,
+            rules: "current",
             maxFillShares: deployment.params.maxFillShares,
             unit: collateralOf(deployment).unit,
             tradeRole: participantRolesOf().trade,

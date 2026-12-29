@@ -14,7 +14,7 @@ contract MarketsTradingTest is ProtocolBase {
     uint256 private constant M1_KEY = 0xA11CE;
     uint256 private constant M2_KEY = 0xB0B;
     bytes32 private constant TYPEHASH = keccak256(
-        "Quote(uint256 marketId,bytes32 specHash,address maker,address taker,uint8 side,uint64 quantity,uint16 priceBps,uint64 validAfter,uint64 expiresAt,uint256 nonce,uint256 epoch)"
+        "Quote(uint256 marketId,bytes32 specHash,address maker,address taker,uint8 side,uint64 quantity,uint16 priceBps,uint64 validAfter,uint64 expiresAt,uint256 nonce,uint256 epoch,uint8 action,uint256 minCost)"
     );
     BlinkRegistry private registry;
     BlinkJurors private jurors;
@@ -97,7 +97,7 @@ contract MarketsTradingTest is ProtocolBase {
     function _quote(address maker, uint8 side, uint64 quantity, uint16 price) private returns (IBlinkMarkets.Quote memory q) {
         q = IBlinkMarkets.Quote(
             id, markets.getMarket(id).specHash, maker, taker, side, quantity, price,
-            uint64(clock.now_()), uint64(clock.now_() + 30), ++serial, markets.makerEpoch(maker)
+            uint64(clock.now_()), uint64(clock.now_() + 30), ++serial, markets.makerEpoch(maker), 0, 0
         );
     }
 
@@ -105,7 +105,7 @@ contract MarketsTradingTest is ProtocolBase {
     function _digest(IBlinkMarkets.Quote memory q) private view returns (bytes32) {
         bytes32 domain = keccak256(abi.encode(
             keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
-            keccak256("Blink RFQ"), keccak256("0.2"), block.chainid, address(markets)
+            keccak256("Blink RFQ"), keccak256("0.3"), block.chainid, address(markets)
         ));
         return keccak256(abi.encodePacked("\x19\x01", domain, keccak256(abi.encode(TYPEHASH, q))));
     }
@@ -141,11 +141,11 @@ contract MarketsTradingTest is ProtocolBase {
         _fill(_quote(m2, 1, 50, 3000));
         _position(m1, 0, 100);
         _position(m2, 50, 0);
-        _position(taker, 100, 50);
+        _position(taker, 50, 0); // 50 pairs of cost 30 + 15 merged at once
         eq(markets.makerFree(m1), 559_750_000 * MICRO); // 100 pairs: cost 40 + maker fee 0.25 (0.25% of the notional)
         eq(markets.makerFree(m2), 564_875_000 * MICRO); // 50 pairs: cost 35 + maker fee 0.125
-        eq(markets.getMarket(id).totalMintedPairs, 150);
-        eq(markets.getMarket(id).escrowMicros, 150 * ONE);
+        eq(markets.getMarket(id).totalMintedPairs, 100);
+        eq(markets.getMarket(id).escrowMicros, 105 * ONE);
         eq(markets.feePool(id), 1_125_000 * MICRO); // taker fees 0.6 + 0.15, maker fees 0.25 + 0.125
         _solvent();
     }
@@ -290,9 +290,9 @@ contract MarketsTradingTest is ProtocolBase {
         _fail(_quote(m1, 0, 1, 10000), "InvalidPrice()");
     }
 
-    function test_takerCapCountsBothSidesAndMakers() public {
-        for (uint256 i; i < 5; ++i) _fill(_quote(i % 2 == 0 ? m1 : m2, uint8(i % 2), 100, 6000));
-        _fail(_quote(m2, 1, 1, 6000), "CapExceeded()");
+    function test_takerCapCountsAllMakers() public {
+        for (uint256 i; i < 5; ++i) _fill(_quote(i % 2 == 0 ? m1 : m2, 0, 100, 6000));
+        _fail(_quote(m2, 0, 1, 6000), "CapExceeded()");
         eq(markets.getMarket(id).totalMintedPairs, 500);
     }
 
@@ -306,7 +306,7 @@ contract MarketsTradingTest is ProtocolBase {
         IBlinkMarkets.Quote memory q = _quote(m2, 1, 4, 6000);
         q.taker = other;
         _fill(q);
-        _fail(_quote(m2, 1, 1, 6000), "CapExceeded()");
+        _fail(_quote(m2, 0, 1, 6000), "CapExceeded()");
     }
 
     function test_quoteTimeBounds() public {

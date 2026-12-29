@@ -20,6 +20,7 @@ import {
   ROLE,
   agentAbi,
   parseMarketSpec,
+  marketsAbiFor,
   resolutionAbiFor,
   quoteTypedData,
   templateIdFor,
@@ -109,18 +110,23 @@ test("agentAbi matches the frozen p2-alpha-1 ABIs and the compiled vault artifac
   }
 });
 
-test("resolutionAbiFor follows the deployment: frozen for p2-alpha-1, compiled for the current generation", () => {
+test("resolutionAbiFor and marketsAbiFor follow the deployment: frozen for p2-alpha-1, compiled for the current generation", () => {
   const pinned = (abiHash: string) => ({ contracts: { BlinkResolution: { abiHash } } });
-  for (const [hash, source] of [
-    ["0xababaf21042111812347a572e80b79f8ce8cce01f4905bc93291457382f57f7e", p2Alpha1Abi.resolution as Abi],
-    [`0x${"01".repeat(32)}`, compiled("BlinkResolution")],
+  const live = pinned("0xababaf21042111812347a572e80b79f8ce8cce01f4905bc93291457382f57f7e");
+  const current = pinned(`0x${"01".repeat(32)}`);
+  for (const [own, source] of [
+    [resolutionAbiFor(live), p2Alpha1Abi.resolution as Abi],
+    [resolutionAbiFor(current), compiled("BlinkResolution")],
+    [marketsAbiFor(live), p2Alpha1Abi.markets as Abi],
+    [marketsAbiFor(current), compiled("BlinkMarkets")],
   ] as const) {
     const generated = new Map(source.map((i) => [keyOf(i), i]));
-    const own = resolutionAbiFor(pinned(hash));
     assert.equal(new Set(own.map(keyOf)).size, own.length, "no duplicates");
     for (const item of own) {
       const match = generated.get(keyOf(item));
       assert.ok(match, `${keyOf(item)} exists`);
+      // The slice reads the getMarket and MarketOpened that p2-alpha-1 has: a prefix of the current ones.
+      if (["getMarket", "MarketOpened"].includes("name" in item ? item.name! : "")) continue;
       assert.deepEqual(shape(item), shape(match), keyOf(item));
     }
   }
@@ -324,7 +330,15 @@ test("voteCommitment encodes the reveal tuple", () => {
   );
 });
 
-test("quoteTypedData is the typed data BlinkMarkets hashes", () => {
+test("quoteTypedData is the typed data the BlinkMarkets of the deployment hashes", () => {
+  // p2-alpha-1 is deployed: its string is written out, because its source is no longer the current one.
+  const live = "Quote(uint256 marketId,bytes32 specHash,address maker,address taker,uint8 side,uint64 quantity,uint16 priceBps,uint64 validAfter,uint64 expiresAt,uint256 nonce,uint256 epoch)";
+  const current = readFileSync("contracts/src/protocol/BlinkMarkets.sol", "utf8").match(/QUOTE_TYPEHASH = keccak256\(\s*"([^"]+)"/)![1]!;
+  quoteHashes("0xababaf21042111812347a572e80b79f8ce8cce01f4905bc93291457382f57f7e", "0.2", live, {});
+  quoteHashes(`0x${"01".repeat(32)}`, "0.3", current, { action: "1", minCost: "7" });
+});
+
+function quoteHashes(abiHash: string, version: string, typeString: string, exit: { action?: "1"; minCost?: string }) {
   const quote = {
     marketId: "3",
     specHash: ("0x" + "11".repeat(32)) as Hex,
@@ -337,20 +351,18 @@ test("quoteTypedData is the typed data BlinkMarkets hashes", () => {
     expiresAt: "200",
     nonce: "5",
     epoch: "0",
+    ...exit,
   };
   const markets = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
-  const typed = quoteTypedData(quote, { generation: { markets } } as never);
+  const typed = quoteTypedData(quote, { generation: { markets }, contracts: { BlinkResolution: { abiHash } } } as never);
   assert.deepEqual(typed.domain, {
     name: "Blink RFQ",
-    version: "0.2",
+    version,
     chainId: 84532,
     verifyingContract: markets,
   });
   // The expected digest is built by hand from the contract's own typehash string, so a changed
   // field, order or type on either side fails here.
-  const typeString = readFileSync("contracts/src/protocol/BlinkMarkets.sol", "utf8").match(
-    /QUOTE_TYPEHASH = keccak256\(\s*"([^"]+)"/,
-  )![1]!;
   const fields = typeString.slice("Quote(".length, -1).split(",").map((f) => f.split(" "));
   const text = (s: string) => keccak256(new TextEncoder().encode(s));
   const domainSeparator = keccak256(
@@ -359,7 +371,7 @@ test("quoteTypedData is the typed data BlinkMarkets hashes", () => {
       [
         text("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
         text("Blink RFQ"),
-        text("0.2"),
+        text(version),
         84532n,
         markets,
       ],
@@ -372,6 +384,7 @@ test("quoteTypedData is the typed data BlinkMarkets hashes", () => {
         text(typeString),
         ...fields.map(([type, name]) => {
           const value = quote[name as keyof typeof quote];
+          assert.ok(value !== undefined, name);
           return type!.startsWith("uint") ? BigInt(value) : value;
         }),
       ],
@@ -381,7 +394,7 @@ test("quoteTypedData is the typed data BlinkMarkets hashes", () => {
     hashTypedData(typed),
     keccak256(`0x1901${domainSeparator.slice(2)}${structHash.slice(2)}`),
   );
-});
+}
 
 test("the client re-exports the spec parser so agents never import schemas", () => {
   assert.equal(typeof parseMarketSpec, "function");

@@ -413,6 +413,7 @@ export {
   minTakerFeeOf,
   feeOf,
   takerCostOf,
+  quoteStruct,
   quoteTypedData,
   verifySignedQuote,
   type QuoteVerificationCode,
@@ -421,6 +422,7 @@ export {
 } from "./verify-quote.ts";
 export {
   agentAbi,
+  marketsAbiFor,
   resolutionAbiFor,
   forecastRoleIdOf,
   resolutionRulesOf,

@@ -62,7 +62,7 @@ function traderOn(items: ReturnType<typeof open>[]) {
         functionName === "hasRole"
           ? true
           : functionName === "getMarket"
-            ? { maxPairs: 100n, totalMintedPairs: 0n }
+            ? { maxPairs: 100n, escrowMicros: 0n }
             : 10n ** 30n,
     },
     walletClient: {},
@@ -117,6 +117,7 @@ function twoTraders() {
   const manifest = protocolManifest("trader-full-market");
   const deployment = { ...manifest, params: { ...manifest.params, maxFillShares: 100 } };
   const markets = deployment.generation.markets as Hex;
+  const { unit } = collateralOf(deployment);
   const specHash = "0x" + "77".repeat(32);
   const chain = { minted: 0n, maxPairs: 10n, fillAttempts: 0 };
   const rfqs: { taker: string; marketId: string }[] = [];
@@ -150,7 +151,7 @@ function twoTraders() {
           if (functionName === "hasRole") return true;
           if (functionName === "consumed") return false;
           if (functionName === "getMarket")
-            return { maxPairs: chain.maxPairs, totalMintedPairs: chain.minted, state: 1 };
+            return { maxPairs: chain.maxPairs, escrowMicros: chain.minted * unit, state: 1 };
           return 10n ** 30n;
         },
       },
@@ -197,7 +198,7 @@ function twoTraders() {
         listQuotes: async (rfqId: string) => {
           const quote = quotesOf.get(rfqId)!;
           const signature = await testAccounts.maker.signTypedData({
-            domain: { name: "Blink RFQ", version: "0.2", chainId: deployment.chainId, verifyingContract: markets },
+            domain: { name: "Blink RFQ", version: "0.3", chainId: deployment.chainId, verifyingContract: markets },
             types: quoteTypes,
             primaryType: "Quote",
             message: {
@@ -212,6 +213,8 @@ function twoTraders() {
               expiresAt: BigInt(quote.expiresAt!),
               nonce: BigInt(quote.nonce!),
               epoch: BigInt(quote.epoch!),
+              action: 0,
+              minCost: 0n,
             },
           });
           return { items: [{ quote, signature }] };
@@ -334,7 +337,7 @@ test("a delegated maker's own signature that its code refuses is skipped, and th
     const { items } = await list(rfqId);
     const quote: Record<string, string> = { ...items[0]!.quote, maker, priceBps: "3000" };
     const signature = await delegated.signTypedData({
-      domain: { name: "Blink RFQ", version: "0.2", chainId: bob.ctx.deployment.chainId, verifyingContract: markets },
+      domain: { name: "Blink RFQ", version: "0.3", chainId: bob.ctx.deployment.chainId, verifyingContract: markets },
       types: quoteTypes,
       primaryType: "Quote",
       message: {
@@ -349,6 +352,8 @@ test("a delegated maker's own signature that its code refuses is skipped, and th
         expiresAt: BigInt(quote.expiresAt!),
         nonce: BigInt(quote.nonce!),
         epoch: BigInt(quote.epoch!),
+        action: 0,
+        minCost: 0n,
       },
     });
     return { items: [{ quote, signature }, ...items] };
@@ -423,7 +428,7 @@ function bobWithMakers(listing: (rfq: number) => Quoting[], reverted = false) {
       const maker = checksummed ? account.address : account.address.toLowerCase();
       const quote: Record<string, string> = { ...base, maker, priceBps, ...(expiresAt ? { expiresAt } : {}) };
       const signature = await account.signTypedData({
-        domain: { name: "Blink RFQ", version: "0.2", chainId: bob.ctx.deployment.chainId, verifyingContract: markets },
+        domain: { name: "Blink RFQ", version: "0.3", chainId: bob.ctx.deployment.chainId, verifyingContract: markets },
         types: quoteTypes,
         primaryType: "Quote",
         message: {
@@ -438,6 +443,8 @@ function bobWithMakers(listing: (rfq: number) => Quoting[], reverted = false) {
           expiresAt: BigInt(quote.expiresAt!),
           nonce: BigInt(quote.nonce!),
           epoch: BigInt(quote.epoch!),
+          action: 0,
+          minCost: 0n,
         },
       });
       items.push({ quote, signature });
@@ -1556,7 +1563,7 @@ test("a market that became FINAL is redeemed while another is backed off", async
   const read = chainClient.readContract;
   // An empty position: the redemption is recorded without a send.
   chainClient.readContract = async (request) =>
-    request.functionName === "getPosition" ? [0n, 0n] : read(request);
+    request.functionName === "hasInterest" ? false : read(request);
   await run.tick();
   assert.equal(run.rfqs.length, 3, "the backed-off market was not asked");
   assert.deepEqual(run.bob.ctx.state.data.acted["trader.redeemed"], ["9"]);
@@ -1623,6 +1630,10 @@ const MAKER_SIDE = [
   "QuoteAlreadyCancelled()",
   "InvalidSignature()",
   "InsufficientMakerBalance()",
+  "InvalidAction()",
+  // Raised for a sale only, which this trader does not ask for.
+  "NoPosition()",
+  "CostTooLow()",
 ];
 
 test("the errors the tests name are the ones fillQuote reverts with", () => {
@@ -1886,7 +1897,7 @@ test("a trader without its role still redeems what it holds", async () => {
   client.getMarket = async () => ({ market: { marketId: "7", state: "FINAL", finalOutcome: "YES" } });
   const chainClient = run.bob.ctx.publicClient as unknown as { readContract: (r: Request) => Promise<unknown> };
   const read = chainClient.readContract;
-  chainClient.readContract = async (request) => (request.functionName === "getPosition" ? [10n, 0n] : read(request));
+  chainClient.readContract = async (request) => (request.functionName === "hasInterest" ? true : read(request));
   await run.tick();
   assert.deepEqual(sent, ["redeem"]);
 });

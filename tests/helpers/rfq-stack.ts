@@ -69,6 +69,8 @@ export const quoteStruct = (q: QuoteFields) => ({
   expiresAt: BigInt(q.expiresAt),
   nonce: BigInt(q.nonce),
   epoch: BigInt(q.epoch),
+  action: 0,
+  minCost: 0n,
 });
 
 /**
@@ -141,6 +143,7 @@ export async function startRfqStack() {
       signatureLimits: signatureCheckLimits(),
       deployment: {
         markets: d.generation.markets,
+        rules: "current",
         maxFillShares: d.params.maxFillShares,
         unit: collateralOf(d).unit,
         tradeRole: participantRolesOf().trade,
@@ -409,7 +412,7 @@ export async function startRfqStack() {
         return signer.signTypedData({
           domain: {
             name: "Blink RFQ",
-            version: "0.2",
+            version: "0.3",
             chainId: 84532,
             verifyingContract: markets,
           },

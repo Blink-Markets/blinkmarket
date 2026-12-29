@@ -136,7 +136,7 @@ test(
         epoch: "0",
       };
       const signature = await who.maker.signTypedData({
-        domain: { name: "Blink RFQ", version: "0.2", chainId: 84532, verifyingContract: markets! },
+        domain: { name: "Blink RFQ", version: "0.3", chainId: 84532, verifyingContract: markets! },
         types: quoteTypes,
         primaryType: "Quote",
         message: quoteStruct(quote),

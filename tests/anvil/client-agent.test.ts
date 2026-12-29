@@ -66,7 +66,7 @@ test(
       const first = await Promise.race([quoted.then(() => "quoted" as const), outcome]);
       assert.equal(first, "quoted", JSON.stringify(first, (_, v) => (v instanceof Error ? v.message : v)));
       const digest = hashTypedData({
-        domain: { name: "Blink RFQ", version: "0.2", chainId: 84532, verifyingContract: stack.markets },
+        domain: { name: "Blink RFQ", version: "0.3", chainId: 84532, verifyingContract: stack.markets },
         types: quoteTypes,
         primaryType: "Quote",
         message: quoteStruct(quote!),

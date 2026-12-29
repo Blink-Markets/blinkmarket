@@ -54,6 +54,8 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     error InvalidAmount();
     error AlreadyDistributed();
     error NoPosition();
+    error InvalidAction();
+    error CostTooLow();
 
     event TemplateRegistered(bytes32 indexed templateId, QuestionClass cls, bytes32 parserHash, string uri);
     event MarketCreated(
@@ -99,6 +101,29 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         uint256 makerCost,
         uint256 fee
     );
+    // refundOnly is the part of the seller's cost that did not move; it stays the seller's and pays on INVALID.
+    event PositionSold(
+        uint256 indexed marketId,
+        bytes32 indexed digest,
+        address maker,
+        address indexed seller,
+        uint8 side,
+        uint64 quantity,
+        uint16 priceBps,
+        uint256 proceeds,
+        uint256 costMoved,
+        uint256 refundOnly,
+        uint256 fee
+    );
+    // Follows the event of the fill that made the pairs.
+    event PositionMerged(
+        uint256 indexed marketId,
+        address indexed account,
+        uint256 pairs,
+        uint256 released,
+        uint256 deferred,
+        uint256 refundOnly
+    );
 
     struct Template {
         QuestionClass cls;
@@ -109,15 +134,20 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     struct Position {
         uint256 yes;
         uint256 no;
-        uint256 cost; // what the account paid for its shares, fees not included; what an INVALID market refunds
+        uint256 cost; // what the open shares pay on INVALID; fees are not in it
+        uint256 refundOnly; // paid on INVALID only: what a sale or a merge left of the cost
+        uint256 deferred; // paid on YES or NO only: what merged pairs were worth above their cost
     }
 
     uint256 public immutable UNIT;
+    uint8 private constant ACTION_OPEN = 0;
+    uint8 private constant ACTION_SELL = 1;
     bytes32 public constant QUOTE_TYPEHASH = keccak256(
-        "Quote(uint256 marketId,bytes32 specHash,address maker,address taker,uint8 side,uint64 quantity,uint16 priceBps,uint64 validAfter,uint64 expiresAt,uint256 nonce,uint256 epoch)"
+        "Quote(uint256 marketId,bytes32 specHash,address maker,address taker,uint8 side,uint64 quantity,uint16 priceBps,uint64 validAfter,uint64 expiresAt,uint256 nonce,uint256 epoch,uint8 action,uint256 minCost)"
     );
     // The fee floor (Params.minTakerFee) and the maker fee (Params.makerFeeShareBps) are issue #28 item 11. The floor
-    // makes every fill cost real money, so faking volume is not free at a 1 bps price. The per-taker share cap
+    // makes every opening fill cost real money, so faking volume is not free at a 1 bps price; a sale pays the floor, or its
+    // whole price if that is less. The per-taker share cap
     // (maxTakerShares) is a sizing limit, not a security limit: one party can use more addresses.
     // Credit is sized by fees paid by others, not by maxPayout (issue #28 item 5): a market earns the credit of
     // fees * CREDIT_FEE_MULTIPLE of payout, capped at its maxPayout. A market that fills completely at a 50% price pays
@@ -143,14 +173,13 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
     mapping(uint256 => uint256) public feesPaidTotal; // never reset: the basis for credit
     mapping(uint256 => mapping(address => uint256)) public feesPaidBy;
     mapping(uint256 => mapping(address => Position)) private positions;
-    mapping(uint256 => mapping(address => uint256)) public cumulativeTakerShares;
 
     modifier onlyResolution() {
         if (msg.sender != resolution) revert UnauthorizedCaller();
         _;
     }
 
-    constructor(GenerationAddresses memory a) EIP712("Blink RFQ", "0.2") {
+    constructor(GenerationAddresses memory a) EIP712("Blink RFQ", "0.3") {
         if (block.chainid != 84532) revert WrongChain();
         if (
             a.markets != address(this) || a.registry == address(0) || a.jurors == address(0)
@@ -281,21 +310,21 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         return _hashTypedDataV4(keccak256(abi.encode(QUOTE_TYPEHASH, q)));
     }
 
+    // One entry for both actions: the taker of an opening quote buys shares, and the taker of a sale gives shares to the maker.
     function fillQuote(IBlinkMarkets.Quote calldata q, bytes calldata signature) external nonReentrant {
         IBlinkMarkets.Market storage m = _market(q.marketId);
         if (m.state != MarketState.OPEN || block.timestamp < m.openAt) revert MarketNotOpen();
         if (block.timestamp >= m.closeAt) revert MarketClosed();
         if (q.taker != msg.sender || q.taker == q.maker) revert InvalidTaker();
-        if (!registry.hasRole(q.maker, Role.MAKER) || !registry.hasRole(msg.sender, Role.TRADER)) revert MissingRole();
+        if (q.action > ACTION_SELL || (q.action == ACTION_OPEN && q.minCost != 0)) revert InvalidAction();
+        // A seller needs its shares and no role.
+        if (!registry.hasRole(q.maker, Role.MAKER)
+            || (q.action == ACTION_OPEN && !registry.hasRole(msg.sender, Role.TRADER))) revert MissingRole();
         if (q.specHash != m.specHash) revert InvalidSpec();
         if (q.side > 1) revert InvalidSide();
         Params memory p = registry.params();
-        if (q.quantity == 0 || q.quantity > p.maxFillShares) revert InvalidQuantity();
+        if (q.quantity == 0 || (q.action == ACTION_OPEN && q.quantity > p.maxFillShares)) revert InvalidQuantity();
         if (q.priceBps == 0 || q.priceBps >= 10_000) revert InvalidPrice();
-        if (
-            m.totalMintedPairs + q.quantity > m.maxPairs
-                || cumulativeTakerShares[q.marketId][msg.sender] + q.quantity > p.maxTakerShares
-        ) revert CapExceeded();
         if (
             !(q.validAfter <= block.timestamp && block.timestamp < q.expiresAt && q.expiresAt <= m.closeAt)
                 || q.expiresAt - q.validAfter > 60
@@ -305,35 +334,98 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         if (consumed[digest]) revert QuoteAlreadyConsumed();
         if (cancelled[digest]) revert QuoteAlreadyCancelled();
         if (!SignatureChecker.isValidSignatureNowCalldata(q.maker, digest, signature)) revert InvalidSignature();
+        consumed[digest] = true;
+        if (q.action == ACTION_OPEN) _buy(m, q, digest, p);
+        else _sell(m, q, digest, p);
+    }
+
+    function _buy(IBlinkMarkets.Market storage m, IBlinkMarkets.Quote calldata q, bytes32 digest, Params memory p) private {
         uint256 notional = uint256(q.quantity) * UNIT;
         uint256 takerCost = uint256(q.quantity) * q.priceBps * (UNIT / 10_000);
         uint256 makerCost = notional - takerCost;
         uint256 fee = Math.max(takerCost * p.feeBps / 10_000, p.minTakerFee);
         uint256 makerFee = notional * p.feeBps * p.makerFeeShareBps / 100_000_000;
-        if (makerFree[q.maker] < makerCost + makerFee) revert InsufficientMakerBalance();
-        consumed[digest] = true;
-        makerFree[q.maker] -= makerCost + makerFee;
-        m.escrowMicros += notional;
-        m.totalMintedPairs += q.quantity;
-        cumulativeTakerShares[q.marketId][msg.sender] += q.quantity;
-        feePool[q.marketId] += fee + makerFee;
-        feesPaidTotal[q.marketId] += fee + makerFee;
-        feesPaidBy[q.marketId][msg.sender] += fee;
-        feesPaidBy[q.marketId][q.maker] += makerFee;
-        Position storage t = positions[q.marketId][msg.sender];
-        Position storage makerPosition = positions[q.marketId][q.maker];
-        t.cost += takerCost;
-        makerPosition.cost += makerCost;
-        if (q.side == 0) {
-            t.yes += q.quantity;
-            makerPosition.no += q.quantity;
-        } else {
-            t.no += q.quantity;
-            makerPosition.yes += q.quantity;
-        }
-        collateral.safeTransferFrom(msg.sender, address(this), takerCost + fee);
         if (makerFee != 0) emit MakerFeeCharged(q.marketId, q.maker, makerFee);
         emit QuoteFilled(q.marketId, digest, q.maker, msg.sender, q.side, q.quantity, q.priceBps, takerCost, makerCost, fee);
+        m.escrowMicros += notional;
+        m.totalMintedPairs += q.quantity;
+        uint256 takerReleased = _addShares(m, q.marketId, msg.sender, q.side, q.quantity, takerCost);
+        uint256 makerReleased = _addShares(m, q.marketId, q.maker, 1 - q.side, q.quantity, makerCost);
+        // The caps look at the state after the merges, so a fill that closes positions makes room and does not take it.
+        Position storage t = positions[q.marketId][msg.sender];
+        if (m.escrowMicros > uint256(m.maxPairs) * UNIT || t.yes + t.no > p.maxTakerShares) revert CapExceeded();
+        _payFromMaker(q.maker, makerCost + makerFee, makerReleased);
+        _bookFee(q.marketId, msg.sender, fee);
+        _bookFee(q.marketId, q.maker, makerFee);
+        collateral.safeTransferFrom(msg.sender, address(this), takerCost + fee);
+        if (takerReleased != 0) collateral.safeTransfer(msg.sender, takerReleased);
+    }
+
+    // The cost that moves with the shares is capped by the price, so buying cheap shares cannot buy a large refund on
+    // INVALID. What does not move stays with the seller and pays on INVALID only.
+    function _sell(IBlinkMarkets.Market storage m, IBlinkMarkets.Quote calldata q, bytes32 digest, Params memory p) private {
+        Position storage s = positions[q.marketId][msg.sender];
+        uint256 held = q.side == 0 ? s.yes : s.no;
+        if (held < q.quantity) revert NoPosition();
+        uint256 proceeds = uint256(q.quantity) * q.priceBps * (UNIT / 10_000);
+        uint256 cost = s.cost * q.quantity / held;
+        uint256 costMoved = Math.min(cost, proceeds);
+        if (costMoved < q.minCost) revert CostTooLow();
+        uint256 fee = Math.min(p.minTakerFee, proceeds);
+        if (q.side == 0) s.yes -= q.quantity;
+        else s.no -= q.quantity;
+        s.cost -= cost;
+        s.refundOnly += cost - costMoved;
+        emit PositionSold(
+            q.marketId, digest, q.maker, msg.sender, q.side, q.quantity, q.priceBps, proceeds, costMoved, cost - costMoved, fee
+        );
+        _payFromMaker(q.maker, proceeds, _addShares(m, q.marketId, q.maker, q.side, q.quantity, costMoved));
+        _bookFee(q.marketId, msg.sender, fee);
+        if (proceeds != fee) collateral.safeTransfer(msg.sender, proceeds - fee);
+    }
+
+    // The free balance covers the whole amount before the maker's own merge adds to it.
+    function _payFromMaker(address maker, uint256 amount, uint256 released) private {
+        uint256 free = makerFree[maker];
+        if (free < amount) revert InsufficientMakerBalance();
+        makerFree[maker] = free - amount + released;
+    }
+
+    function _bookFee(uint256 id, address payer, uint256 fee) private {
+        feePool[id] += fee;
+        feesPaidTotal[id] += fee;
+        feesPaidBy[id][payer] += fee;
+    }
+
+    // Adds shares at a cost and burns the YES and NO pairs this makes, so an account holds one side only. A pair releases
+    // its cost, up to its value of one UNIT: a cheaper pair's rest waits for YES or NO, a dearer pair's for INVALID.
+    // Parts of a cost are rounded down and the rest stays with the open shares, so nothing is lost.
+    function _addShares(
+        IBlinkMarkets.Market storage m, uint256 id, address account, uint8 side, uint256 quantity, uint256 cost
+    ) private returns (uint256 released) {
+        Position storage a = positions[id][account];
+        uint256 opposite = side == 0 ? a.no : a.yes;
+        uint256 pairs = Math.min(opposite, quantity);
+        if (pairs != 0) {
+            uint256 oldCost = a.cost * pairs / opposite;
+            uint256 newCost = cost * pairs / quantity;
+            uint256 value = pairs * UNIT;
+            released = Math.min(oldCost + newCost, value);
+            uint256 refundOnly = oldCost + newCost - released;
+            a.cost -= oldCost;
+            a.refundOnly += refundOnly;
+            a.deferred += value - released;
+            if (side == 0) a.no = opposite - pairs;
+            else a.yes = opposite - pairs;
+            m.totalMintedPairs -= pairs;
+            m.escrowMicros -= released;
+            emit PositionMerged(id, account, pairs, released, value - released, refundOnly);
+            quantity -= pairs;
+            cost -= newCost;
+        }
+        if (side == 0) a.yes += quantity;
+        else a.no += quantity;
+        a.cost += cost;
     }
 
     function cancelQuote(IBlinkMarkets.Quote calldata q) external {
@@ -358,7 +450,23 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
 
     function positionCost(uint256 id, address account) external view returns (uint256) {
         _market(id);
-        return positions[id][account].cost;
+        Position storage a = positions[id][account];
+        return a.cost + a.refundOnly;
+    }
+
+    function positionClaims(uint256 id, address account) external view returns (uint256 refundOnly, uint256 deferred) {
+        _market(id);
+        Position storage a = positions[id][account];
+        return (a.refundOnly, a.deferred);
+    }
+
+    function hasInterest(uint256 id, address account) external view returns (bool) {
+        _market(id);
+        return _hasInterest(positions[id][account]);
+    }
+
+    function _hasInterest(Position memory a) private pure returns (bool) {
+        return a.yes | a.no | a.cost | a.refundOnly | a.deferred != 0;
     }
 
     function open(uint256 id) external {
@@ -536,11 +644,11 @@ contract BlinkMarkets is EIP712, ReentrancyGuard {
         IBlinkMarkets.Market storage m = _market(id);
         if (m.state != MarketState.FINAL) revert InvalidState();
         Position memory p = positions[id][msg.sender];
-        if (p.yes == 0 && p.no == 0) revert NoPosition();
+        if (!_hasInterest(p)) revert NoPosition();
         delete positions[id][msg.sender];
         uint256 payout = m.finalOutcome == Outcome.YES
-            ? p.yes * UNIT
-            : m.finalOutcome == Outcome.NO ? p.no * UNIT : p.cost;
+            ? p.yes * UNIT + p.deferred
+            : m.finalOutcome == Outcome.NO ? p.no * UNIT + p.deferred : p.cost + p.refundOnly;
         m.escrowMicros -= payout;
         if (payout != 0) collateral.safeTransfer(msg.sender, payout);
         emit PositionRedeemed(id, msg.sender, p.yes, p.no, payout);

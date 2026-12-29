@@ -224,7 +224,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         markets.open(marketId);
         IBlinkMarkets.Quote memory q = IBlinkMarkets.Quote(
             marketId, EVIDENCE, maker, j1, 0, 1, 5000,
-            clock.now_(), clock.now_() + 30, 1, 0
+            clock.now_(), clock.now_() + 30, 1, 0, 0, 0
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(makerKey, markets.hashQuote(q));
         vm.prank(j1); markets.fillQuote(q, abi.encodePacked(r, s, v));
