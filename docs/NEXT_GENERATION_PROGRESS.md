@@ -237,7 +237,7 @@ Verification of the update: `check-changed` against the branch of Task 2 passed 
 
 ### Task 4. Jurors stake shares
 
-**Status.** Implemented, in pull request #149.
+**Status.** Merged into the branch of #148 in #149 (`a8f7ee8`), so #148 brings Tasks 3 and 4 to `main` together.
 
 **Scope.** `BlinkJurors` holds one token, the collateral: stakes, withdrawals, slashes and rewards all move it, and `notifyReward` requires the balance to cover all four sums. The attack cost is counted in shares, so the security bound needs no price. The deployer refuses a previous registry whose `addresses()` answer is not 7 words. A juror agent on a vault stakes `BLINK_JUROR_STAKE`.
 
