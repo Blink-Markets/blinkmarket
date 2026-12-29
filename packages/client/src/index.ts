@@ -193,8 +193,9 @@ export function createBlinkClient(
     },
     /** The current generation's manifest and the index health it was read at. */
     getDeployment: () => call("GET", "/v1/deployment"),
-    listMarkets: (query: After & { state?: MarketStateName } = {}) =>
-      call("GET", "/v1/markets", { query }),
+    listMarkets: (
+      query: After & { state?: MarketStateName; order?: "asc" | "desc" } = {},
+    ) => call("GET", "/v1/markets", { query }),
     /** The market, the parse of its spec bytes and its proposal. */
     getMarket: (ref: { marketId: string }) =>
       call("GET", "/v1/markets/:id", { params: { id: ref.marketId } }),

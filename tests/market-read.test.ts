@@ -508,3 +508,87 @@ test("every read route is a public GET contract", () => {
   assert.equal(read.length, 11);
   for (const c of read) assert.match(c.access, /^public/, c.path);
 });
+
+async function marketIds(app: ReturnType<typeof api>, query: string) {
+  const ids: string[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const path: string = `/v1/markets?${query}${after === null ? "" : `&after=${after}`}`;
+    const response = await app.inject(path);
+    assert.equal(response.statusCode, 200, response.body);
+    const body = parse("/v1/markets", response.json());
+    ids.push(...body.items.map((item: { market: { marketId: string } }) => item.market.marketId));
+    after = body.next;
+    if (after === null) return ids;
+  }
+  throw new Error("market pages did not end");
+}
+
+test("order=desc puts the newest market on the first page and visits every market once", async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => readMarket(i + 1) as ProtocolMarket);
+  const app = api(fakeProtocolReader({ markets: rows }));
+  try {
+    const first = await app.inject("/v1/markets?order=desc&limit=100");
+    assert.equal(first.statusCode, 200, first.body);
+    const page = parse("/v1/markets", first.json());
+    assert.equal(page.items[0].market.marketId, "101");
+    assert.equal(page.items.at(-1).market.marketId, "2");
+    assert.equal(page.next, "2");
+    const ids = await marketIds(app, "order=desc&limit=100");
+    assert.deepEqual(ids, Array.from({ length: 101 }, (_, i) => String(101 - i)));
+    assert.equal(new Set(ids).size, 101);
+  } finally {
+    await app.close();
+  }
+});
+
+test("order=desc combines with state and limit", async () => {
+  const rows = Array.from({ length: 10 }, (_, i) =>
+    readMarket(i + 1, { state: i + 1 >= 6 ? "FINAL" : "OPEN" }),
+  ) as ProtocolMarket[];
+  const app = api(fakeProtocolReader({ markets: rows }));
+  try {
+    const first = await app.inject("/v1/markets?order=desc&state=FINAL&limit=2");
+    assert.equal(first.statusCode, 200, first.body);
+    const page = parse("/v1/markets", first.json());
+    assert.deepEqual(
+      page.items.map((item: { market: { marketId: string } }) => item.market.marketId),
+      ["10", "9"],
+    );
+    assert.equal(page.next, "9");
+    assert.deepEqual(await marketIds(app, "order=desc&state=FINAL&limit=2"), ["10", "9", "8", "7", "6"]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("omitted order and order=asc keep markets in ascending id order", async () => {
+  const app = api(fakeProtocolReader(seeded()));
+  try {
+    assert.deepEqual(await marketIds(app, "limit=2"), ["1", "2", "3", "4", "5"]);
+    assert.deepEqual(await marketIds(app, "order=asc&limit=2"), ["1", "2", "3", "4", "5"]);
+    const omitted = await app.inject("/v1/markets?limit=10");
+    const explicit = await app.inject("/v1/markets?order=asc&limit=10");
+    assert.equal(omitted.statusCode, 200, omitted.body);
+    assert.equal(explicit.statusCode, 200, explicit.body);
+    assert.deepEqual(
+      omitted.json().items.map((item: { market: { marketId: string } }) => item.market.marketId),
+      explicit.json().items.map((item: { market: { marketId: string } }) => item.market.marketId),
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test("an order other than asc or desc is rejected", async () => {
+  const app = api(fakeProtocolReader(seeded()));
+  try {
+    for (const order of ["sideways", "DESC", "ascending", ""]) {
+      const response = await app.inject(`/v1/markets?order=${order}`);
+      assert.equal(response.statusCode, 400, order + " " + response.body);
+      assert.equal(response.json().code, "INVALID_REQUEST");
+    }
+  } finally {
+    await app.close();
+  }
+});
