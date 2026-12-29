@@ -84,7 +84,10 @@ async function agentOn(roles: RoleName[], world: World = {}) {
       case "attackCostMicros": return 1_000_000n * SHARE;
       case "openPayoutTotal":
       case "openPayoutByCreator": return 0n;
-      case "roleStake": return world.roleStake ?? BigInt(params.minRoleStake);
+      // A role never joined has no stake on record; only the creator's stays when the role is no longer held.
+      case "roleStake":
+        if (args![1] === ROLE.CREATOR) return world.roleStake ?? BigInt(params.minRoleStake);
+        return held.has(args![1] as number) ? BigInt(params.minRoleStake) : 0n;
       case "limitMultiplierBps": return 10_000n;
       default: throw new Error("UNEXPECTED_READ:" + functionName);
     }
@@ -109,7 +112,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
     appeal: async () => true,
     creationObjection: async () => null,
     fromSuggestion: async () => null,
-    questions: async () => [{ key: "q1", spec: { class: "B", title: "Will it rain?" }, closeInSeconds: 60, maxPairs: 2 }],
+    questions: async () => [{ key: "q1", spec: { class: "B", title: "Will it rain?", question: "Will it rain?", resolution: { yes: "Rain", no: "No rain" } }, closeInSeconds: 60, maxPairs: 2 }],
   };
   const client = {
     listMarkets: async ({ state }: { state: keyof NonNullable<World["markets"]> }) => ({ items: world.markets?.[state] ?? [], next: null }),
