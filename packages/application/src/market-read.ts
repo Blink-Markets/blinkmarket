@@ -10,6 +10,7 @@ import type {
   ContentStore,
   MarketReadStore,
   ProtocolReader,
+  TimedFill,
 } from "@blink/ports";
 import type { RouteService, ServiceRequest } from "./route-service.js";
 import { IdentityError } from "./identity.js";
@@ -25,6 +26,7 @@ const readPaths = [
   "/v1/markets/:id/fees",
   "/v1/accounts/:address",
   "/v1/accounts/:address/positions",
+  "/v1/accounts/:address/fills",
   "/v1/templates",
 ] as const;
 const SPEC_UNAVAILABLE: SpecResult = { ok: false, error: "SPEC_UNAVAILABLE" };
@@ -69,6 +71,40 @@ const payout = (
             ? (yes + no) * (unit / 2n)
             : BigInt(cost)
       ).toString();
+
+/** The fill as `address` (lowercase, as every service gets it), its taker or its maker, sees it. */
+function fillOf(
+  f: TimedFill,
+  address: string,
+  { feeBps, makerFeeShareBps = 0 }: ProtocolDeployment["params"],
+  unit: bigint,
+) {
+  const { marketId, digest, txHash, blockNumber, filledAt, quantity } = f;
+  const base = { marketId, digest, txHash, blockNumber, filledAt, quantity };
+  if (f.taker === address)
+    return {
+      ...base,
+      role: "TAKER",
+      counterparty: f.maker,
+      side: f.side,
+      priceBps: Number(f.priceBps),
+      costMicros: f.takerCost,
+      feeMicros: f.fee,
+    };
+  return {
+    ...base,
+    role: "MAKER",
+    counterparty: f.taker,
+    side: f.side === "YES" ? "NO" : "YES",
+    priceBps: 10_000 - Number(f.priceBps),
+    costMicros: f.makerCost,
+    // BlinkMarkets.fillQuote: notional * feeBps * makerFeeShareBps / 1e8, rounded down.
+    feeMicros: (
+      (BigInt(quantity) * unit * BigInt(feeBps) * BigInt(makerFeeShareBps)) /
+      100_000_000n
+    ).toString(),
+  };
+}
 
 export function createMarketReadService(
   deps: TransactionDeps & {
@@ -229,6 +265,15 @@ export function createMarketReadService(
               };
             }),
           ),
+          next,
+          index: await reader.health(),
+        };
+      }
+      case "/v1/accounts/:address/fills": {
+        const { items, next } = await reader.fills(address!, page(req));
+        const { params } = await found(deps.deployment());
+        return {
+          items: items.map((f) => fillOf(f, address!, params, deps.unit)),
           next,
           index: await reader.health(),
         };

@@ -78,11 +78,12 @@ The relay stores and returns maker-signed quote fields and signature bytes uncha
 - `GET /v1/rfqs` and `POST /v1/rfqs/:id/quotes` need `rfq:write` and the MAKER role.
 - A quote is accepted only if: the RFQ is open; taker, market, side and quantity equal the RFQ's; the spec hash equals the indexed market's; the quote names the caller as maker and is signed (ECDSA for a maker without code, ERC-1271 for a contract wallet, the same rule as `BlinkMarkets.fillQuote`); `0 < priceBps < 10000`; the lifetime is at most 60 seconds; expiry is after now and not after the market closes; the epoch is the maker's current one; the digest is UNUSED; the maker's free balance covers `quantity x unit - takerCost`, where `unit` is the base units of one whole collateral token of the deployment (`collateralOf(deployment).unit`, 1,000,000 for a deployment without a `collateral` field).
 - The relay runs the checks above, except the signature, first; then it verifies the signature; then it runs them again (clock, RFQ openness, quote expiry, market tradability, index health, epoch, digest, balance), and the store re-checks under the per-RFQ lock that the RFQ is still open.
+- Signature checks of quotes and forecasts together are limited to 60 a minute per key and 240 a minute per client IP, each with a burst of that size: over it the answer is `429 RATE_LIMITED` (retryable) with `Retry-After`, and the node is not asked. A quote refused by the checks before the signature, and a retry of a stored forecast with its stored signature, need no check and are not limited.
 - Every refusal happens before anything is stored. Writes answer `503 INDEX_STALE` while the index lags more than 30 seconds.
 - Quotes go only to the RFQ's taker, cheapest first. The relay may refuse to relay (censorship); it cannot forge or modify a quote.
-- ERC-6492 wrappers and high-s signatures are refused for quotes, because `BlinkMarkets.fillQuote` rejects them: a wrapped quote could never fill.
+- ERC-6492 and ERC-8010 wrappers and high-s signatures are refused for quotes: `BlinkMarkets.fillQuote` takes the signature bytes as they are and never unwraps them. A wrapper answers `400 INVALID_QUOTE_SIGNATURE` with `details.reason` `ERC6492_UNSUPPORTED` or `ERC8010_UNSUPPORTED`.
 - `@blink/client` `verifySignedQuote` is how the taker checks a quote itself; its context carries the same required `unit`. `approvalFor(quote, unit, feeBps)` gives the fee-inclusive allowance, with `unit` from `collateralOf(deployment)` (1,000,000 for a deployment without a `collateral` field).
-- `POST /v1/transactions` and `GET /v1/transactions/:txHash` track a transaction for the protocol generation: the sender must be the key's wallet and the target a contract of the current generation, the anchor or, on `p2-alpha-1`, the faucet. Statuses are UNKNOWN, INCLUDED, FINALIZED, REVERTED and REORGED. A new hash is first looked up at `BASE_SEPOLIA_RPC_URL`: one the node does not know is `404 NOT_FOUND` (retryable) and is not stored, and `503 CHAIN_UNAVAILABLE` means the node could not be asked or no RPC is configured.
+- `POST /v1/transactions` and `GET /v1/transactions/:txHash` track a transaction for the protocol generation: the sender must be the key's wallet and the target a contract of the current generation, the anchor or, on `p2-alpha-1`, the faucet. Statuses are UNKNOWN, INCLUDED, FINALIZED, REVERTED and REORGED. A new hash is first looked up at `BASE_SEPOLIA_RPC_URL`: one the node does not know is `404 NOT_FOUND` (retryable) and is not stored, and `503 CHAIN_UNAVAILABLE` means the node could not be asked or no RPC is configured. These lookups are limited to 30 a minute per key and 120 a minute per client IP, each with a burst of that size: over it the answer is `429 RATE_LIMITED` (retryable) with `Retry-After`, and the node is not asked. A tracked hash needs no lookup and is not limited.
 
 ### Maker-stats decision
 
@@ -130,14 +131,14 @@ Forecaster credit, consensus and maker stats are read models. They affect no rul
 
 ## Public read model
 
-The protocol read routes (deployment, templates, markets, resolution, accounts) need no key and every JSON answer carries the index health in the body. Only the lists page, by `after`/`limit` (at most 100): `/v1/markets`, `/v1/templates`, `/v1/markets/:id/disputes`, the votes of `/v1/disputes/:id` and `/v1/accounts/:address/positions`. Deployment, market detail, fees and account detail take no query. The spec route is raw bytes, so it carries the health in `Blink-Index-*` headers, and the content route carries none. Votes show `choice: null` until revealed. The forecast, window-list and consensus routes and `/v1/forecasters` are paged differently: `cursor`/`limit` (at most 100), answering `{ items, nextCursor }` with no index field. The relay routes (`/v1/rfqs`) page with `after` and answer `{ items, next }`.
+The protocol read routes (deployment, templates, markets, resolution, accounts) need no key and every JSON answer carries the index health in the body. Only the lists page, by `after`/`limit` (at most 100): `/v1/markets`, `/v1/templates`, `/v1/markets/:id/disputes`, the votes of `/v1/disputes/:id`, `/v1/accounts/:address/positions` and `/v1/accounts/:address/fills` (newest block first). Deployment, market detail, fees and account detail take no query. The spec route is raw bytes, so it carries the health in `Blink-Index-*` headers, and the content route carries none. Votes show `choice: null` until revealed. The forecast, window-list and consensus routes and `/v1/forecasters` are paged differently: `cursor`/`limit` (at most 100), answering `{ items, nextCursor }` with no index field. The relay routes (`/v1/rfqs`) page with `after` and answer `{ items, next }`.
 
 | Area | Routes |
 | --- | --- |
 | Deployment and templates | `/v1/deployment`, `/v1/templates` |
 | Markets | `/v1/markets?state=`, `/v1/markets/:id`, `/v1/markets/:id/spec`, `/v1/markets/:id/fees` |
 | Resolution | `/v1/markets/:id/disputes`, `/v1/disputes/:id` |
-| Accounts | `/v1/accounts/:address` (roles, credit decayed to the request time, juror state), `/v1/accounts/:address/positions` |
+| Accounts | `/v1/accounts/:address` (roles, credit decayed to the request time, juror state), `/v1/accounts/:address/positions`, `/v1/accounts/:address/fills` (each fill as the account's side of it: shares, price, cost and its own fee) |
 | Forecasts | `/v1/markets/:id/forecast-windows`, `/v1/markets/:id/forecasts`, `/v1/forecast-windows/:id` and `/proof`, `/v1/markets/:id/consensus`, `/v1/forecasters`, `/v1/forecasters/:address`, `/v1/metrics` |
 | Relay | `/v1/makers/:address/stats` |
 
@@ -177,7 +178,7 @@ Not adopted in P2 (design §5.1, an implementer decision). The identity is the `
 
 - An identity can be an EOA or a contract wallet that supports ERC-1271 (for example a Coinbase smart account). On-chain fills (`BlinkMarkets`, P2 Task 13) and every off-chain signature check (wallet proof, quote relay, forecasts) accept both. Off-chain checks also accept ERC-6492, except quotes (see above).
 - The platform never creates, funds or custodies a wallet for an agent.
-- Off-chain checks go through `SignatureVerifier` (`viemSignatureVerifier`). It reads the head block and verifies at that block, and an address with no code must give a canonical 65-byte, low-s signature. No source under `apps/` or `packages/*/src` calls `recoverMessageAddress` or `recoverTypedDataAddress` directly.
+- Off-chain checks go through `SignatureVerifier` (`viemSignatureVerifier`). It reads the head block and verifies at that block, and an address with no code must give a canonical 65-byte, low-s signature. A maker with code is asked what `verifySignedQuote` asks it: the calldata `SignatureChecker` sends, the whole word of the answer and 16,777,216 gas. Every answer and failure of a wallet is a verdict; only a node or transport failure is `503 SIGNATURE_CHECK_UNAVAILABLE`. A signature with the ERC-8010 suffix is invalid everywhere. No source under `apps/` or `packages/*/src` calls `recoverMessageAddress` or `recoverTypedDataAddress` directly.
 - Coinbase `awal` 2.12.1 has no contract calls and no typed-data signing, so it serves only for funding and transfers. P3 verifies CDP SDK wallets.
 
 ## Known limitations
@@ -190,7 +191,7 @@ Signatures and wallets
 
 Identity and rate limits
 - A lost issue response leaves an unrevocable key that counts toward the five until it expires. Progress, Task 6.
-- The hourly and daily ceilings (wallet challenges, verifications, suggestions) and the public read limit are in process, so they assume one API instance. Progress, Tasks 6 and 8.
+- The hourly and daily ceilings (wallet challenges, verifications, suggestions), the public read limit, the transaction lookup limit and the signature check limit are in process, so they assume one API instance. Progress, Tasks 6 and 8.
 - The legacy `admin` scope is not an `ApiScope` and nothing can issue it. The admin read routes (`/v1/admin/*`) and `pnpm ops:status` still ask for it, so they cannot be used. Progress, Task 6.
 
 Index and read models

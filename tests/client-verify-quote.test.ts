@@ -1,6 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hashTypedData, verifyTypedData, type Hex } from "viem";
+import { createServer, type AddressInfo } from "node:net";
+import {
+  createPublicClient,
+  decodeFunctionData,
+  hashTypedData,
+  http,
+  numberToHex,
+  padHex,
+  parseAbi,
+  serializeErc6492Signature,
+  serializeErc8010Signature,
+  verifyTypedData,
+  zeroAddress,
+  type Hex,
+} from "viem";
 import {
   DEFAULT_MIN_VALIDITY_SECONDS,
   QuoteVerificationError,
@@ -15,6 +29,7 @@ import {
 import { quoteTypes, type QuoteFields } from "../packages/schemas/src/index.js";
 import { testAccounts } from "./helpers/protocol-fixture.js";
 import { address, hash, protocolManifest } from "./helpers/protocol-index.js";
+import { mockNode, WORDINGS, type Reply } from "./helpers/mock-node.ts";
 import { UNIT_18, UNIT_6 } from "./helpers/units.ts";
 
 // Every quote here is signed offline with a public Anvil development key.
@@ -69,12 +84,42 @@ const typed = (
 const sign = (q: QuoteFields, signer = makerKey, domain = {}) =>
   signer.signTypedData(typed(q, domain));
 
-// EOAs have no code and are verified by recovery; the wallet below has code and its own rule.
+// EOAs have no code and are verified by recovery; the wallets below have code and their own rule.
 const eoaClient = {
   getCode: async () => undefined,
   verifyTypedData: (args: unknown) =>
     verifyTypedData(args as Parameters<typeof verifyTypedData>[0]),
+  call: async () => assert.fail("a maker without code was asked as a wallet"),
 } as unknown as QuoteVerificationContext["publicClient"];
+
+// What a maker with code is asked: the creation code of 0x30 bytes that runs the check, the maker as
+// a word, then the calldata of `isValidSignature`.
+const erc1271Abi = parseAbi([
+  "function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)",
+]);
+const questionOf = (data: Hex) => {
+  const [digest, signature] = decodeFunctionData({
+    abi: erc1271Abi,
+    data: `0x${data.slice(2 + 2 * 80)}`,
+  }).args;
+  return { maker: `0x${data.slice(2 + 2 * 48, 2 + 2 * 80)}` as Hex, digest, signature };
+};
+const YES = numberToHex(1, { size: 32 });
+const NO = numberToHex(0, { size: 32 });
+/**
+ * A node on which every maker has code that takes the signatures `takes` says. Its
+ * `verifyTypedData` says yes to everything, as viem's does for a maker's own key when the code
+ * refuses: it must not be asked about a maker with code.
+ */
+const walletNode = (takes: (signature: Hex) => boolean, calls: unknown[] = []) =>
+  ({
+    getCode: async () => "0x60016000" as Hex,
+    verifyTypedData: async () => true,
+    call: async (args: { data: Hex }) => {
+      calls.push(args);
+      return { data: takes(questionOf(args.data).signature) ? YES : NO };
+    },
+  }) as unknown as QuoteVerificationContext["publicClient"];
 
 const ctx = (
   patch: Partial<QuoteVerificationContext> = {},
@@ -221,23 +266,249 @@ test("accepts only the signatures BlinkMarkets accepts", async () => {
   await refused("SIGNATURE_INVALID", baseQuote, (signature + "6492".repeat(16)) as Hex);
 });
 
+test("the zero address as maker is refused: nothing signs for it", async () => {
+  const quote = { ...baseQuote, maker: zeroAddress };
+  // r = 0 recovers nothing. ecrecover answers zero for that, so a node says "valid" for the zero
+  // address (shown on a real one in tests/anvil/client-verify-quote.test.ts).
+  const unrecoverable = ("0x" + "00".repeat(32) + "00".repeat(31) + "011b") as Hex;
+  const node = {
+    getCode: async () => undefined,
+    verifyTypedData: async () => true,
+  } as unknown as QuoteVerificationContext["publicClient"];
+  for (const signature of [unrecoverable, await sign(quote)])
+    await refused("SIGNATURE_INVALID", quote, signature, ctx({ publicClient: node }));
+});
+
 test("a contract-wallet maker verifies through the chain, not by recovery", async () => {
   const wallet = ("0x" + "c0de".repeat(10)) as Hex;
   const quote = { ...baseQuote, maker: wallet };
   // The wallet owner's signature is valid for the wallet; the node (ERC-1271) says so.
   const ownerSignature = await sign(quote, testAccounts.trader);
-  const calls: unknown[] = [];
-  const walletClient = {
-    getCode: async () => "0x60016000" as Hex,
-    verifyTypedData: async (args: { signature: Hex }) => {
-      calls.push(args);
-      return args.signature === ownerSignature;
-    },
-  } as unknown as QuoteVerificationContext["publicClient"];
+  const calls: { data: Hex }[] = [];
+  const walletClient = walletNode((signature) => signature === ownerSignature, calls);
   const verified = await verifySignedQuote(quote, ownerSignature, ctx({ publicClient: walletClient }));
   assert.equal(verified.maxCost, 4_040_000n);
+  // One `eth_call` of the latest block, with no target: the check runs as creation code.
   assert.equal(calls.length, 1);
+  // The gas is bounded, so that no maker's code decides how long the node works: 2^24, the most one
+  // transaction may have under EIP-7825, so a fill cannot give a wallet more.
+  assert.deepEqual(Object.keys(calls[0]!), ["data", "gas"]);
+  assert.equal((calls[0] as { gas?: bigint }).gas, 16_777_216n);
+  assert.deepEqual(questionOf(calls[0]!.data), {
+    maker: padHex(wallet),
+    digest: hashTypedData(typed(quote)),
+    signature: ownerSignature,
+  });
   await refused("SIGNATURE_INVALID", quote, await sign(quote, makerKey), ctx({ publicClient: walletClient }));
+});
+
+test("an ERC-6492 wrapper is refused for a contract wallet, although the wallet would take it", async () => {
+  const wallet = ("0x" + "c0de".repeat(10)) as Hex;
+  const quote = { ...baseQuote, maker: wallet };
+  const node = walletNode(() => true);
+  const inner = await sign(quote, testAccounts.trader);
+  await refused(
+    "SIGNATURE_INVALID",
+    quote,
+    serializeErc6492Signature({ address: testAccounts.admin.address, data: "0x1234", signature: inner }),
+    ctx({ publicClient: node }),
+  );
+  // Only the wrapper is refused: a contract wallet's own signature may be long (two owners here).
+  const long = (inner + inner.slice(2)) as Hex;
+  assert.ok(await verifySignedQuote(quote, long, ctx({ publicClient: node })));
+});
+
+// The relay's response schema takes any 40 hex characters; the typed data can only be hashed with an
+// address in lower case or with a correct EIP-55 checksum.
+const upperCase = (address: string) => "0x" + address.slice(2).toUpperCase();
+const badChecksum = (address: string) =>
+  // Swaps the case of the first letter of the checksummed form.
+  address.replace(/(?<=^0x[0-9]*)[a-fA-F]/, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
+
+for (const field of ["maker", "taker"] as const)
+  test(`a ${field} address that cannot be hashed is a refused quote, not another error`, async () => {
+    const { address } = testAccounts[field];
+    const signature = await sign(baseQuote);
+    // The node is not asked about such a quote.
+    const node = {
+      getCode: async () => assert.fail("the node was asked"),
+      verifyTypedData: async () => assert.fail("the node was asked"),
+    } as unknown as QuoteVerificationContext["publicClient"];
+    for (const bad of [upperCase(address), badChecksum(address), "0x12"]) {
+      // The same account in another case passes the mismatch check, which ignores case.
+      // A short address matches only an RFQ that names the same text.
+      const rfq = { ...ctx().rfq, taker: field === "taker" && bad === "0x12" ? bad : taker };
+      await refused("INVALID_ADDRESS", { ...baseQuote, [field]: bad }, signature, ctx({ publicClient: node, rfq }));
+    }
+    // A correct checksum is accepted as it is written.
+    const checksummed = { ...baseQuote, [field]: address };
+    assert.ok(await verifySignedQuote(checksummed, await sign(checksummed), ctx()));
+  });
+
+const WALLET = ("0x" + "c0de".repeat(10)) as Hex;
+const MAGIC_8010 = "8010".repeat(16);
+/** A node on which every maker has code that takes every signature. */
+const yesNode = walletNode(() => true);
+const erc8010Wrap = async (signature: Hex) => {
+  const { r, s, yParity } = await testAccounts.admin.signAuthorization!({
+    contractAddress: testAccounts.admin.address,
+    chainId: 84532,
+    nonce: 0,
+  });
+  return serializeErc8010Signature({
+    authorization: { address: testAccounts.admin.address, chainId: 84532, nonce: 0, r, s, yParity: yParity! },
+    signature,
+  });
+};
+
+test("an ERC-8010 suffix is refused, as the contract is given the raw bytes", async () => {
+  const quote = { ...baseQuote, maker: WALLET };
+  const inner = await sign(quote, testAccounts.trader);
+  // The bare suffix, a full wrapper and a good signature followed by the suffix.
+  for (const signature of [`0x${MAGIC_8010}`, await erc8010Wrap(inner), inner + MAGIC_8010] as Hex[])
+    await refused("SIGNATURE_INVALID", quote, signature, ctx({ publicClient: yesNode }));
+  await refused("SIGNATURE_INVALID", baseQuote, `0x${MAGIC_8010}`);
+  await refused("SIGNATURE_INVALID", baseQuote, await erc8010Wrap(await sign(baseQuote)));
+  // The same bytes anywhere but at the end mean nothing.
+  const inside = ("0x" + MAGIC_8010 + inner.slice(2)) as Hex;
+  assert.ok(await verifySignedQuote(quote, inside, ctx({ publicClient: yesNode })));
+});
+
+test("a node failure is not a verdict on the signature: it propagates", async () => {
+  const signature = await sign(baseQuote);
+  const down = new Error("RPC is down");
+  const fails = async () => {
+    throw down;
+  };
+  for (const publicClient of [
+    { getCode: fails, verifyTypedData: async () => true },
+    { getCode: async () => undefined, verifyTypedData: fails },
+    { getCode: async () => "0x60016000", verifyTypedData: async () => true, call: fails },
+  ] as unknown as QuoteVerificationContext["publicClient"][])
+    await assert.rejects(
+      verifySignedQuote(baseQuote, signature, ctx({ publicClient })),
+      (error: unknown) => error === down,
+    );
+});
+
+const walletQuote = { ...baseQuote, maker: WALLET };
+const refusedQuote = (error: unknown) =>
+  error instanceof QuoteVerificationError && error.code === "SIGNATURE_INVALID";
+
+test("the code of a maker is the only judge of its signature, by the whole word it answers with", async () => {
+  // Signed by the maker's own key, for a maker that has code (an EIP-7702 delegation) which refuses.
+  const own = await sign(baseQuote);
+  await refused("SIGNATURE_INVALID", baseQuote, own, ctx({ publicClient: walletNode(() => false) }));
+  // Any answer but the two words the check returns means the node did not run it: not a verdict.
+  for (const data of [undefined, "0x", "0x01", numberToHex(2, { size: 32 }), `${YES}00`]) {
+    const node = {
+      getCode: async () => "0x60016000",
+      verifyTypedData: async () => true,
+      call: async () => ({ data }),
+    } as unknown as QuoteVerificationContext["publicClient"];
+    await assert.rejects(
+      verifySignedQuote(walletQuote, own, ctx({ publicClient: node })),
+      (error: unknown) =>
+        error instanceof Error && !(error instanceof QuoteVerificationError),
+      String(data),
+    );
+  }
+});
+
+test("a signature that no call can carry is refused without asking the node", async () => {
+  const node = {
+    getCode: async () => "0x60016000",
+    verifyTypedData: async () => assert.fail("viem's validator was asked"),
+    call: async () => assert.fail("the node was asked"),
+  } as unknown as QuoteVerificationContext["publicClient"];
+  // Half a byte, no hex at all (also of an even length), and one byte more than a node runs as
+  // creation code: 49,152 bytes less the check's 48, the maker's 32 and 100 around the signature.
+  for (const signature of ["0x123", "not a signature", "0xzz", `0x${"11".repeat(48_973)}`] as Hex[])
+    await refused("SIGNATURE_INVALID", walletQuote, signature, ctx({ publicClient: node }));
+  // The longest that fits is asked, as is the relay's longest, 8,192 bytes.
+  for (const bytes of [8192, 48_972])
+    assert.ok(await verifySignedQuote(walletQuote, `0x${"11".repeat(bytes)}`, ctx({ publicClient: yesNode })), String(bytes));
+});
+
+test("a wallet's refusal is SIGNATURE_INVALID, however the node words a failing wallet", async () => {
+  const signature = await sign(baseQuote);
+  for (const error of WORDINGS) {
+    // Asked directly, the wallet fails in the node's words; asked inside the check, the answer is 0.
+    const node = await mockNode(({ to }) => (to ? { error } : { result: NO }));
+    try {
+      await assert.rejects(
+        verifySignedQuote(walletQuote, signature, ctx({ publicClient: node.publicClient })),
+        refusedQuote,
+        error.message,
+      );
+      assert.deepEqual(node.calls.map(({ to }) => to), [undefined], error.message);
+    } finally {
+      await node.close();
+    }
+  }
+});
+
+test("a node or transport failure propagates and is never read as a refusal", async () => {
+  const signature = await sign(baseQuote);
+  const failures: [string, Reply][] = [
+    ["HTTP 500", { status: 500 }],
+    ["HTTP 503", { status: 503 }],
+    ["HTTP 429", { status: 429 }],
+    ["timeout", "silence"],
+    ["internal error", { error: { code: -32603, message: "Internal error" } }],
+    ["header not found", { error: { code: -32000, message: "header not found" } }],
+    ["rate limited", { error: { code: -32005, message: "limit exceeded" } }],
+    // The check has no REVERT and catches what the wallet does, so an error that speaks of one is
+    // the node's own, such as a gas cap too low to run it.
+    ...WORDINGS.map((error): [string, Reply] => [`${error.code} ${error.message}`, { error }]),
+  ];
+  for (const [label, reply] of failures) {
+    const node = await mockNode(() => reply);
+    try {
+      await assert.rejects(
+        verifySignedQuote(walletQuote, signature, ctx({ publicClient: node.publicClient })),
+        (error: unknown) => (error as Error).name === "CallExecutionError",
+        label,
+      );
+    } finally {
+      await node.close();
+    }
+  }
+  // Nothing listens at all.
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  const nobody = createPublicClient({ transport: http(`http://127.0.0.1:${port}`, { retryCount: 0 }) });
+  await assert.rejects(
+    verifySignedQuote(walletQuote, signature, ctx({ publicClient: nobody })),
+    (error: unknown) => !(error instanceof QuoteVerificationError),
+  );
+});
+
+// The code of a refused quote is that of the first check that fails.
+test("an unhashable address does not hide an earlier failed check, and hides a later one", async () => {
+  const maker = upperCase(makerKey.address);
+  const signature = await sign(baseQuote);
+  const earlier: [QuoteVerificationCode, Partial<QuoteFields>, Partial<QuoteVerificationContext>][] = [
+    ["DEPLOYMENT_MISMATCH", {}, { deployment: { ...deployment, chainId: 8453 as never } }],
+    ["MAKER_MISMATCH", {}, { maker: testAccounts.proposer.address }],
+    ["TAKER_MISMATCH", { taker: testAccounts.taker2.address.toLowerCase() }, {}],
+    ["TERMS_MISMATCH", { quantity: "9" }, {}],
+    ["INVALID_PRICE", { priceBps: "0" }, {}],
+    ["INVALID_LIFETIME", { expiresAt: "1061" }, {}],
+    ["AFTER_CLOSE", {}, { market: { marketId: "1", specHash: SPEC_HASH, closeAt: 1029 } }],
+    ["NOT_YET_VALID", {}, { now: 999n }],
+    ["EXPIRED", {}, { now: 1030n }],
+  ];
+  for (const [code, patch, context] of earlier)
+    await refused(code, { ...baseQuote, maker, ...patch }, signature, ctx(context));
+  for (const later of [
+    serializeErc6492Signature({ address: testAccounts.admin.address, data: "0x", signature }),
+    await erc8010Wrap(signature),
+    "0x12" as Hex,
+  ])
+    await refused("INVALID_ADDRESS", { ...baseQuote, maker }, later);
 });
 
 test("verifySignedQuote is async so an un-awaited call cannot pass as verified", async () => {
@@ -278,6 +549,34 @@ for (const [label, unit] of [
     assert.equal(floored.maxCost, cost + FLOOR);
   });
 }
+
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`a quote whose cost and fee reach the most it can pay out is marked cannotProfit, with ${label}`, async () => {
+    const check = async (quantity: string, priceBps: string, patch: Partial<QuoteVerificationContext> = {}) => {
+      const quote = { ...baseQuote, quantity, priceBps };
+      const rfq = { marketId: "1", side: "YES" as const, quantity, taker };
+      return verifySignedQuote(quote, await sign(quote), ctx({ unit, rfq, ...patch }));
+    };
+    // The tester's quote: 0.9999 a share plus the 1% fee costs 1.009899 for a payout of at most 1.
+    const tester = await check("1", "9999");
+    assert.equal(tester.maxCost, (1_009_899n * unit) / UNIT_6);
+    assert.equal(tester.maxPayout, unit);
+    assert.equal(tester.cannotProfit, true);
+    // At a 1% fee the boundary lies between 9900 and 9901 bps, at any size.
+    for (const quantity of ["1", "10", "100"]) {
+      assert.equal((await check(quantity, "9900")).cannotProfit, false);
+      assert.equal((await check(quantity, "9901")).cannotProfit, true);
+      assert.equal((await check(quantity, "9901")).maxPayout, BigInt(quantity) * unit);
+    }
+    // Without a fee every valid price leaves something; a cost equal to the payout leaves nothing.
+    assert.equal((await check("1", "9999", { feeBps: 0 })).cannotProfit, false);
+    assert.equal((await check("1", "9999", { feeBps: 0, minTakerFee: unit / 10_000n })).cannotProfit, true);
+    // The per-fill floor counts too.
+    assert.equal((await check("1", "9000", { minTakerFee: unit / 5n })).cannotProfit, true);
+  });
 
 test("a generation without minTakerFee (p2-alpha-1) keeps the rate-only fee", () => {
   // Its contract charges 1 base unit here; a floor would make fee and maxCost too high for live quotes.

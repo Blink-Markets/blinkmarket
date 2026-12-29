@@ -69,8 +69,9 @@
     .land path[data-draw] { animation-range: entry 10% entry 100%; }
   }
 }
-@keyframes footTwinkle { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.7); } }
-@keyframes footFade { from { opacity: 0; } to { opacity: 1; } }
+/* An animated opacity replaces the SVG attribute, so a keyframe without one returns to the opacity the shape is drawn with. */
+@keyframes footTwinkle { 0%, 100% { transform: scale(1); } 50% { opacity: calc(var(--drawn-opacity) * 0.35); transform: scale(0.7); } }
+@keyframes footFade { from { opacity: 0; } }
 @keyframes footBlinkOnce { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.06); } }
 @keyframes footBlinkIdle { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.06); } }
 

@@ -28,6 +28,7 @@ import {
   unitPartCommand,
   unplannedJobs,
   workflow,
+  workflowFiles,
   type Step,
   type Workflow,
 } from "./helpers/ci-workflow.ts";
@@ -49,8 +50,11 @@ const gates: Record<string, string> = {
   "q13-invariants": "needs.changes.outputs.q13 != 'false'",
   postgres: "needs.changes.outputs.postgres != 'false'",
   "alpha-local": "needs.changes.outputs.alpha-local != 'false'",
-  contracts: "needs.changes.outputs.contracts != 'false'",
+  // The forge suites and the Anvil suites, side by side. Forge sees only Solidity.
+  contracts: "needs.changes.outputs.solidity != 'false'",
+  anvil: "needs.changes.outputs.contracts != 'false'",
   browsers: "needs.changes.outputs.web != 'false'",
+  "web-live": "needs.changes.outputs.web-live != 'false'",
 };
 
 function stepRun(jobName: string, stepId: string): string {
@@ -89,10 +93,7 @@ test("pushes run only on main, since every change arrives through a pull request
 });
 
 test("no run script interpolates a ${{ }} expression; values come through env", () => {
-  for (const file of ["ci.yml", "pages.yml", "autonomous.yml"]) {
-    const parsed = parse(
-      readFileSync(`.github/workflows/${file}`, "utf8"),
-    ) as Workflow;
+  for (const { file, parsed } of workflowFiles()) {
     for (const [jobName, job] of Object.entries(parsed.jobs)) {
       for (const step of job.steps ?? []) {
         if (step.run === undefined) continue;
@@ -111,7 +112,8 @@ test("every job but changes, conventions and ci-ok needs changes and takes its c
   assert.deepEqual([...gated].sort(), Object.keys(gates).sort(), "a new job needs a gate in the plan");
   for (const name of gated) {
     const job = workflow.jobs[name]!;
-    assert.ok(needsOf(job).includes("changes"), `${name} needs changes`);
+    // GitHub skips a job whose needed job was skipped, and ci-ok takes a skip for a pass.
+    assert.deepEqual(needsOf(job), ["changes"], `${name} needs changes and no other job, whose skip would skip it`);
     assert.equal(job.if, gates[name], `${name} is gated by the plan`);
   }
   assert.deepEqual(needsOf(workflow.jobs.changes!), []);
@@ -141,13 +143,23 @@ test("no step of the plan's jobs has a condition that could skip it without the 
   }
 });
 
-test("the forge steps follow the solidity output, the Anvil suites run with the job", () => {
-  const commands = (outputs: Record<string, string>) =>
-    commandsRun(outputs).filter((entry) => entry.job === "contracts").map((entry) => entry.command);
-  const all = ["pnpm check:contracts", "pnpm test:contracts", "pnpm test:anvil", "pnpm test:contracts:seeds"];
-  assert.deepEqual(commands({}), all);
-  assert.deepEqual(commands({ contracts: "true", solidity: "true" }), all);
-  assert.deepEqual(commands({ contracts: "true", solidity: "false" }), ["pnpm check:contracts", "pnpm test:anvil"]);
+// The setup action restores contracts/artifacts from a cache, so without its own `check:contracts` a
+// job that reads the artifacts can still pass on a cache hit and fail only when the contracts change.
+test("the forge suites follow the solidity output and the Anvil suites the contracts output, each in its own job", () => {
+  const commands = (job: string, outputs: Record<string, string>) =>
+    commandsRun(outputs).filter((entry) => entry.job === job).map((entry) => entry.command);
+  const forge = ["pnpm check:contracts", "pnpm test:contracts", "pnpm test:contracts:seeds"];
+  const anvil = ["pnpm check:contracts", "pnpm test:anvil"];
+  // Nothing written (the plan failed), then a Solidity change and a full run.
+  for (const outputs of [{}, { contracts: "true", solidity: "true" }]) {
+    assert.deepEqual(commands("contracts", outputs), forge);
+    assert.deepEqual(commands("anvil", outputs), anvil);
+  }
+  // A change outside Solidity cannot change what forge sees.
+  assert.deepEqual(commands("contracts", { contracts: "true", solidity: "false" }), []);
+  assert.deepEqual(commands("anvil", { contracts: "true", solidity: "false" }), anvil);
+  assert.deepEqual(commands("contracts", { contracts: "false", solidity: "false" }), []);
+  assert.deepEqual(commands("anvil", { contracts: "false", solidity: "false" }), []);
 });
 
 test("the changes job installs nothing", () => {
@@ -350,19 +362,51 @@ test("a Pages run that deploys nothing does not take the concurrency group of th
   }
 });
 
+// The website is not handed out as a package, so a deploy leaves a tag, the baseline of the next one, and no release.
+test("no workflow makes a GitHub Release, and the Pages tag job still pushes the site tag", () => {
+  // `gh release`, also with flags between the two words (`gh -R owner/repo release`), and the API path.
+  const release = /\bgh(?:\s+-[\w-]+(?:(?:=|\s+)[^\s;&|-][^\s;&|]*)?)*\s+release\b|\/releases\b/;
+  for (const { file, parsed } of workflowFiles()) {
+    for (const job of Object.values(parsed.jobs)) {
+      for (const step of job.steps ?? []) {
+        assert.doesNotMatch(step.run ?? "", release, file);
+        assert.doesNotMatch(step.uses ?? "", /release/i, file);
+      }
+    }
+  }
+  const pages = parse(readFileSync(".github/workflows/pages.yml", "utf8")) as Workflow;
+  const script = (pages.jobs.tag?.steps ?? []).map((step) => step.run ?? "").join("\n");
+  assert.match(script, /tag -a "\$tag" -F /, "the tag is annotated");
+  assert.match(script, /git push origin "refs\/tags\/\$tag"/);
+});
+
 // The image holds the browsers and their system packages for one Playwright version, so a version
 // bump has to move the image with it.
-test("the browsers job runs in the Playwright image of the pinned version and installs no browser", () => {
+test("the browsers and web-live jobs run in the Playwright image of the pinned version and install no browser", () => {
   const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { devDependencies: Record<string, string> };
   const version = manifest.devDependencies["@playwright/test"]!;
   assert.match(version, /^\d+\.\d+\.\d+$/, "an exact version, so one image matches it");
-  const job = workflow.jobs.browsers!;
-  // The user owns the workspace and HOME, which Firefox requires; Chromium needs the host's IPC.
-  assert.deepEqual(job.container, {
-    image: `mcr.microsoft.com/playwright:v${version}-noble`,
-    options: "--user 1001 --ipc=host",
-  });
-  for (const step of job.steps ?? []) assert.doesNotMatch(step.run ?? "", /playwright (install|install-deps)/);
+  for (const name of ["browsers", "web-live"]) {
+    const job = workflow.jobs[name]!;
+    // The user owns the workspace and HOME, which Firefox requires; Chromium needs the host's IPC.
+    assert.deepEqual(
+      job.container,
+      { image: `mcr.microsoft.com/playwright:v${version}-noble`, options: "--user 1001 --ipc=host" },
+      name,
+    );
+    for (const step of job.steps ?? []) assert.doesNotMatch(step.run ?? "", /playwright (install|install-deps)/);
+  }
+});
+
+test("the web-live job has the database of the alpha-local job, reached by the name of its service", () => {
+  const job = workflow.jobs["web-live"]!;
+  const local = workflow.jobs["alpha-local"]!;
+  assert.deepEqual(job.services, local.services);
+  assert.equal(
+    job.env?.["TEST_POSTGRES_ADMIN_URL"],
+    local.env?.["TEST_POSTGRES_ADMIN_URL"]?.replace("@127.0.0.1:", "@postgres:"),
+    "in a job container the database is not on 127.0.0.1",
+  );
 });
 
 // With continue-on-error a failed step or job reports success, so ci-ok passes what failed.
@@ -467,11 +511,11 @@ const table: Record<string, { job: string; steps: string[] }> = {
       checkout,
       setup,
       "run | pnpm check:contracts",
-      "if run | pnpm test:contracts",
-      "run | pnpm test:anvil",
-      "if run | pnpm test:contracts:seeds",
+      "run | pnpm test:contracts",
+      "run | pnpm test:contracts:seeds",
     ],
   },
+  anvil: { job: planned, steps: [checkout, setup, "run | pnpm check:contracts", "run | pnpm test:anvil"] },
   browsers: {
     job: "container if needs runs-on(ubuntu-latest) steps timeout-minutes",
     steps: [
@@ -479,6 +523,15 @@ const table: Record<string, { job: string; steps: string[] }> = {
       setup,
       "run | pnpm test:browsers",
       "name run | pnpm build:pages && node scripts/check-pages-export.mjs",
+      `if name uses with(name path retention-days) | ${actions.uploadArtifact}`,
+    ],
+  },
+  "web-live": {
+    job: "container env(TEST_POSTGRES_ADMIN_URL) if needs runs-on(ubuntu-latest) services steps timeout-minutes",
+    steps: [
+      checkout,
+      setup,
+      "run | pnpm test:browsers:live",
       `if name uses with(name path retention-days) | ${actions.uploadArtifact}`,
     ],
   },
@@ -503,7 +556,7 @@ test("every job and step of ci.yml has the keys, variables, action and runner th
 
 test("every workflow and the setup action use only the listed actions, at the listed versions", () => {
   const files = [
-    ...readdirSync(".github/workflows").map((name) => `.github/workflows/${name}`),
+    ...workflowFiles().map(({ file }) => file),
     ".github/actions/setup/action.yml",
   ];
   for (const file of files) {
@@ -522,11 +575,9 @@ test("every workflow and the setup action use only the listed actions, at the li
 // The branch rule of main requires a check named ci-ok, and a job reports under its `name`, or its
 // id without one. A second job by that name, in any workflow, reports under the required name.
 test("only the ci-ok job of ci.yml reports a check named ci-ok", () => {
-  for (const file of readdirSync(".github/workflows")) {
-    const parsed = parse(readFileSync(`.github/workflows/${file}`, "utf8")) as {
-      jobs: Record<string, { name?: string }>;
-    };
-    for (const [id, job] of Object.entries(parsed.jobs)) {
+  for (const { file: path, parsed } of workflowFiles()) {
+    const file = path.replace(".github/workflows/", "");
+    for (const [id, job] of Object.entries(parsed.jobs as Record<string, { name?: string }>)) {
       // An expression can evaluate to any name.
       assert.ok(!String(job.name ?? "").includes("${{"), `${file} job ${id}: write its name out, without an expression`);
       if (file === "ci.yml" && id === "ci-ok") {
@@ -534,6 +585,22 @@ test("only the ci-ok job of ci.yml reports a check named ci-ok", () => {
       } else {
         assert.ok(id !== "ci-ok" && job.name !== "ci-ok", `${file} job ${id} reports as ci-ok: give it another id and name`);
       }
+    }
+  }
+});
+
+// A step can also report a check or a commit status named ci-ok through the API, with a token that
+// may write checks or statuses. A workflow without `permissions` takes the repository's default.
+test("no workflow gives its token the right to report a check or a commit status", () => {
+  for (const { file, parsed } of workflowFiles()) {
+    assert.ok(parsed.permissions, `${file}: state its top-level permissions; the default may let it report ci-ok`);
+    const scopes = [parsed, ...Object.values(parsed.jobs)].map((entry) => entry.permissions ?? {});
+    for (const permissions of scopes) {
+      const writes =
+        typeof permissions === "string"
+          ? permissions !== "read-all"
+          : ["checks", "statuses"].some((scope) => !["read", "none", undefined].includes((permissions as Record<string, string>)[scope]));
+      assert.ok(!writes, `${file}: remove the write of checks or statuses, with which a step can report ci-ok`);
     }
   }
 });

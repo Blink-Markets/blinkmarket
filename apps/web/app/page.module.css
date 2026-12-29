@@ -13,6 +13,10 @@
 .advantage p { color: var(--ink-soft); margin-top: 12px; max-width: 34ch; }
 .advantage a { display: inline-block; margin-top: 16px; font-family: var(--font-mono); font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; }
 .more { margin-top: 28px; font-family: var(--font-mono); font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; }
+.lede { margin-top: 14px; max-width: 64ch; line-height: 1.6; color: var(--ink-soft); }
+/* Two links: on one row where there is room, else one under the other with space between their targets. */
+.links { display: flex; flex-wrap: wrap; gap: 16px 28px; }
+.links a { white-space: nowrap; }
 .loop { position: relative; margin-top: clamp(40px, 6vw, 72px); }
 .loopTrail { display: block; width: 100%; height: auto; }
 .steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
