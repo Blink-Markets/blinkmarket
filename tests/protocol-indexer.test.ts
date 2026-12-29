@@ -68,6 +68,7 @@ test("test_reorgRevokesRegistrationEligibility", async () => {
 test("postgresProtocolReader passes the same contract as the fake", async () => {
   const { assertReaderContract, readerContractState, jurorRow } =
     await import("./helpers/protocol-reader-contract.ts");
+  const { address } = await import("./helpers/protocol-index.ts");
   const t = await createTestDatabase();
   try {
     await seedProtocolDeployment(t.pool);
@@ -89,18 +90,32 @@ test("postgresProtocolReader passes the same contract as the fake", async () => 
       ["fees", state.fees!, "marketId"],
       ["templates", state.templates!, "templateId"],
       ["positions", state.positions!, (v: any) => `${v.marketId}:${v.account}`],
+      // The table has no time: the reader takes it from the fill's block.
+      ["fills", state.fills!.map(({ filledAt: _at, ...f }) => f), "digest"],
     ] as const)
       for (const v of values)
         await t.pool.query(
           `INSERT INTO protocol.${table}(deployment_id,key,data,as_of_block_hash) VALUES('d1',$1,$2,decode(repeat('11',32),'hex'))`,
           [typeof key === "string" ? (v as any)[key] : key(v), v],
         );
+    // An orphaned block of the same height, with another time, comes first.
+    for (const { blockNumber, filledAt } of new Map(state.fills!.map((f) => [f.blockNumber, f])).values())
+      for (const [canonical, at] of [[false, filledAt + 1], [true, filledAt]] as const)
+        await t.pool.query(
+          `INSERT INTO chain.blocks(deployment_id,number,hash,parent_hash,timestamp,canonical)
+           VALUES('d1',$1::numeric,decode(md5($1::numeric::text||$2::numeric::text)||md5($1::numeric::text),'hex'),decode(repeat('00',32),'hex'),$2::numeric,$3)`,
+          [blockNumber, String(at), canonical],
+        );
     for (const [key, data] of Object.entries(state.digests!))
       await t.pool.query(
         "INSERT INTO protocol.quote_digests(deployment_id,key,data,as_of_block_hash) VALUES('d1',$1,$2::jsonb,decode(repeat('11',32),'hex'))",
         [key, JSON.stringify(data)],
       );
-    await assertReaderContract(postgresProtocolReader(t.pool, "d1"));
+    const reader = postgresProtocolReader(t.pool, "d1");
+    await assertReaderContract(reader);
+    // Without the header of a fill's block its time is unknown: an error, never a fill at time 0.
+    await t.pool.query("DELETE FROM chain.blocks WHERE number=9 AND canonical");
+    await assert.rejects(reader.fills(address(1), { limit: 5 }), /FILL_BLOCK_MISSING/);
   } finally {
     await t.close();
   }

@@ -4,6 +4,7 @@ import { buildApi } from "../apps/api/src/server.js";
 import { jobs } from "../apps/worker/src/registry.js";
 import {
   Quote,
+  apiContracts,
   quoteTypes,
 } from "../packages/schemas/src/index.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -47,6 +48,17 @@ test("the public OpenAPI description does not say that trading is off", async ()
   try {
     const openapi = (await app.inject("/openapi.json")).json();
     assert.doesNotMatch(openapi.info.description, /trading/i);
+  } finally {
+    await app.close();
+  }
+});
+test("/architecture lists every route of the public contract", async () => {
+  const app = buildApi();
+  app.log.level = "silent";
+  try {
+    const { routes } = (await app.inject("/architecture")).json();
+    const listed = new Set(routes.map((r: { method: string; path: string }) => `${r.method} ${r.path}`));
+    assert.deepEqual(apiContracts.map((c) => `${c.method} ${c.path}`).filter((route) => !listed.has(route)), []);
   } finally {
     await app.close();
   }

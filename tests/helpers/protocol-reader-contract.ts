@@ -12,7 +12,7 @@ import {
   type ProtocolVote,
 } from "../../packages/schemas/src/index.ts";
 import { address, hash, readMarket } from "./protocol-index.ts";
-import type { ProtocolPosition } from "../../packages/ports/src/index.ts";
+import type { ProtocolPosition, TimedFill } from "../../packages/ports/src/index.ts";
 import type { FakeProtocolState } from "./protocol-reader.ts";
 const dispute = (disputeId: string, marketId: string): ProtocolDispute => ({
   disputeId,
@@ -59,6 +59,21 @@ const vote = (
   settled: false,
   slashed: "0",
   reward: "0",
+});
+const fill = (n: number, blockNumber: string, taker: string, maker: string): TimedFill => ({
+  marketId: "2",
+  digest: hash(n),
+  maker,
+  taker,
+  side: "YES",
+  quantity: "5",
+  priceBps: "6000",
+  takerCost: "3000000",
+  makerCost: "2000000",
+  fee: "30000",
+  blockNumber,
+  txHash: hash(50 + n),
+  filledAt: Number(blockNumber) * 2,
 });
 /** What the real tables also hold: the reward-stream checkpoint the reader never serves. */
 export const jurorRow = (j: JurorState) => ({ ...j, rewardPaid: "7" });
@@ -150,6 +165,13 @@ export function readerContractState(): Partial<FakeProtocolState> {
         redeemedPayoutMicros: "0",
       }),
     ),
+    // Blocks 9 and 10 sort differently as text and as numbers; two fills share block 10; one is of others.
+    fills: [
+      fill(1, "9", address(1), address(2)),
+      fill(3, "10", address(2), address(1)),
+      fill(2, "10", address(1), address(3)),
+      fill(4, "11", address(2), address(3)),
+    ],
   };
 }
 export async function assertReaderContract(reader: ProtocolReader) {
@@ -262,4 +284,12 @@ export async function assertReaderContract(reader: ProtocolReader) {
     ["10"],
   );
   assert.deepEqual((await reader.positions(address(99), { limit: 2 })).items, []);
+  const fills = await reader.fills(address(1).toUpperCase(), { limit: 1 });
+  assert.deepEqual(fills.items, [fill(3, "10", address(2), address(1))]);
+  assert.equal(fills.next, `10:${hash(3)}`);
+  const second = await reader.fills(address(1), { limit: 1, after: fills.next! });
+  assert.deepEqual(second.items.map((f) => [f.digest, f.filledAt]), [[hash(2), 20]]);
+  const last = await reader.fills(address(1), { limit: 1, after: second.next! });
+  assert.deepEqual([last.items.map((f) => f.digest), last.next], [[hash(1)], null]);
+  assert.deepEqual((await reader.fills(address(99), { limit: 2 })).items, []);
 }

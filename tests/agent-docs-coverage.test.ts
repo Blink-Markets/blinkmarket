@@ -309,10 +309,10 @@ test("client.md names every method of the client and the count it states", () =>
   assert.ok(body.includes(`The client has ${clientMethods.size} methods`), "client.md: wrong method count");
 });
 
-test("the client.md method count is 38 and its table names both freshness methods with their routes", () => {
+test("the client.md method count is 39 and its table names both freshness methods with their routes", () => {
   const body = page("client").body;
-  assert.equal(clientMethods.size, 38);
-  assert.ok(body.includes("The client has 38 methods"), "client.md: the count is not 38");
+  assert.equal(clientMethods.size, 39);
+  assert.ok(body.includes("The client has 39 methods"), "client.md: the count is not 39");
   assert.match(body, /^\| `getFreshness\(\{ marketId \}, query\?\)` \| `GET \/v1\/markets\/\{id\}\/freshness` \|/m);
   assert.match(body, /^\| `getFreshnessBatch\(marketIds, query\?\)` \| `GET \/v1\/markets\/freshness` \|/m);
   // getMarketFreshness stays a function, and is the reference a reader can run without trusting the server's reducer.

@@ -797,6 +797,14 @@ async function scenario(alpha: LocalAlpha) {
     ),
     BigInt(fees.poolMicros),
   );
+  // Each side of a fill reads its own part of it, and the fees of all sides are what the chain put in the pool.
+  const fillsOf = async (address: string) => (await anonymous.getFills({ address })).items.filter((f) => f.marketId === ref.marketId);
+  const taken = await fillsOf(taker.address);
+  const made = [...(await fillsOf(walletMaker)), ...(await fillsOf(makerEoa.address))];
+  assert.deepEqual(taken.map((f) => [f.role, f.side, f.quantity]), [["TAKER", "YES", "3"], ["TAKER", "YES", "5"]], "newest first");
+  assert.deepEqual(made.map((f) => [f.role, f.side, f.quantity]), [["MAKER", "NO", "5"], ["MAKER", "NO", "3"]]);
+  assert.ok(taken[0]!.filledAt >= taken[1]!.filledAt && taken[1]!.filledAt > 0);
+  assert.equal([...taken, ...made].reduce((sum, f) => sum + BigInt(f.feeMicros), 0n), BigInt(fees.poolMicros));
   const final = await wait("FINAL market with distributed fees", async () => {
     const found = await anonymous.getMarket(ref);
     return found.market.feesDistributed ? found : null;
