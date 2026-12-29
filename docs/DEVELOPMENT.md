@@ -50,7 +50,7 @@ Standalone backend bundles: `pnpm build:services` (API, worker and indexer). To 
 | `pnpm test:contracts`, `pnpm test:contracts:seeds` | Foundry unit, fuzz and invariant tests |
 | `pnpm test:postgres` | Real PostgreSQL concurrency suites, serially. Needs `TEST_POSTGRES_ADMIN_URL` |
 | `pnpm test:anvil` | Suites that start a local Anvil on chain ID 84532 |
-| `pnpm alpha:local` | The infrastructure-only local alpha: real API, indexer and worker, independent actors, one full market. Needs `TEST_POSTGRES_ADMIN_URL`; about five and a half minutes |
+| `pnpm alpha:local` | The infrastructure-only local alpha: real API, indexer and worker, independent actors, one full market. Needs `TEST_POSTGRES_ADMIN_URL`; about two minutes |
 | `pnpm drill:restore:test` | The `pg_dump` and restore drill. Needs `TEST_POSTGRES_ADMIN_URL` and Docker |
 | `pnpm build`, `pnpm build:pages` | The Web build. After `build:pages`, `node scripts/check-pages-export.mjs` checks the export's files and links |
 | `pnpm test:browsers` | Playwright suites for the Web in Chromium, Firefox and WebKit, at desktop and mobile sizes. It builds the Web first. Needs the Playwright browsers (`pnpm exec playwright install`) |
