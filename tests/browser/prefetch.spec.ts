@@ -1,34 +1,13 @@
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { batchBody, batchItem, liveRoutes, listItem, marketsPageBody } from "./live-fixtures.ts";
-import { BASE_PATH, href, IS_EXPORT, stubApi } from "./helpers.ts";
+import { BASE_PATH, contents, haveArrived, href, IS_EXPORT, pageRequests, stubApi, type PagePart } from "./helpers.ts";
 
 // The pages of the header, and the market page where its rows are shown, are fetched once the open page has loaded and is
 // idle. Any other page is fetched when its link is reached (hover, focus, touch), not when the link is on screen. The
 // payload of a page preloads its styles and fonts, and the browser warns about each one that the open page does not use,
 // so every page loads the same ones.
-
-type PagePart = { path: string; part: string | undefined; prefetch: boolean; answered: boolean };
-
-/** The parts of pages that the browser fetches for a link. (Before them, the static export is asked for the page's headers.) */
-function pageRequests(page: Page): PagePart[] {
-  const requests: PagePart[] = [];
-  const parts = new Map<Request, PagePart>();
-  page.on("request", (request) => {
-    const url = new URL(request.url());
-    if (request.resourceType() !== "fetch" || request.method() === "HEAD" || url.origin !== new URL(page.url()).origin) return;
-    const headers = request.headers();
-    const part = { path: url.pathname, part: headers["next-router-segment-prefetch"], prefetch: headers["next-router-prefetch"] !== undefined, answered: false };
-    requests.push(part);
-    parts.set(request, part);
-  });
-  page.on("requestfinished", (request) => {
-    const part = parts.get(request);
-    if (part !== undefined) part.answered = true;
-  });
-  return requests;
-}
 
 /** The preloads of the document that nothing on the page uses. A font face is loaded only when text is set in it. */
 async function unusedPreloads(page: Page): Promise<string[]> {
@@ -62,17 +41,11 @@ const stubMarkets = (page: Page) =>
     ...liveRoutes(),
   });
 const HEADER = ["/docs", "/dashboard", "/how-it-works", "/markets", "/team"];
-/** The pages whose content was fetched, one entry for each time. The content is asked for last, with the part all pages share. */
-const contents = (requests: PagePart[]) =>
-  requests.filter((r) => r.part?.endsWith("__PAGE__")).map((r) => r.path.replace(BASE_PATH, "").replace(/\/(__next\..*)?$/, "")).sort();
 /** The parts of pages that were fetched more than once: a page's tree is one, asked for before its content. */
 const repeated = (requests: PagePart[]) => {
   const parts = requests.map((r) => `${r.path} ${r.part}`);
   return parts.filter((part, i) => parts.indexOf(part) !== i);
 };
-/** Waits until these pages are fetched and every answer is in: a click before that asks for the page itself. */
-const haveArrived = (requests: PagePart[], pages: readonly string[]) =>
-  expect.poll(() => ({ pages: contents(requests), open: requests.filter((r) => !r.answered).length }), { intervals: [50] }).toEqual({ pages: [...pages].sort(), open: 0 });
 const primary = (page: Page) => page.getByRole("navigation", { name: "Primary" });
 
 const LIVE = "/markets/live";

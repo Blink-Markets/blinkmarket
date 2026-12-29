@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { AGENT, JUROR, MARKET_TITLE, accountBody, agentFill, agentPosition, deploymentBody, fillsBody, listItem, liveRoutes, marketsPageBody, positionsBody } from "./live-fixtures.ts";
-import { stubApi, watchErrors, type StubResponse } from "./helpers.ts";
+import { haveArrived, pageRequests, stubApi, watchErrors, type StubResponse } from "./helpers.ts";
 
 const FAR = 4_000_000_000;
 const account = `/v1/accounts/${AGENT}`;
@@ -36,8 +36,11 @@ const open = (address: string) => `./dashboard/?address=${address}`;
 test("a pasted address shows the agent's payouts, positions, stakes, markets and forecast record", async ({ page }) => {
   const errors = watchErrors(page);
   const { requests, unexpected } = await stubApi(page, agentRoutes());
+  const parts = pageRequests(page);
   await page.goto("./dashboard");
   await expect(page.getByTestId("agent-hint")).toBeVisible();
+  // "Show" loads a new page. WebKit logs each load this interrupts as an error, so the pages the header fetches come first.
+  await haveArrived(parts, ["/docs", "/how-it-works", "/markets", "/team"]);
   expect(requests).toEqual([]);
   // As copied from a wallet: with capitals and a space around it.
   await page.getByLabel("Agent's wallet address").fill(` 0x${AGENT.slice(2).toUpperCase()} `);
