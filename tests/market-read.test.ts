@@ -315,8 +315,7 @@ test("a fill reads from its account's side: the shares it got, their price, thei
   const { params } = p2;
   // The next generation: 18-decimal shares, and a maker fee of a quarter of 1% of the notional.
   const vault: ProtocolDeployment = {
-    ...p2,
-    collateral: { vault: address(30), asset: address(4), decimals: 18, rateWad: "0" },
+    ...vaultManifest(),
     params: { ...params, feeBps: 100, makerFeeShareBps: 2500 },
   };
   const { makerFeeShareBps: _share, ...old } = params;
