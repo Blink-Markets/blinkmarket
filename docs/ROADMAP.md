@@ -2,9 +2,9 @@
 
 ## Goal: mainnet (2026-11-21)
 
-**The goal is mainnet** [User U28 in the [design](superpowers/specs/2026-10-23-autonomous-market-design.md)]. A testnet deployment is a short test before it. Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing, with valueless test tokens. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead.
+**The goal is mainnet** [User U28 in the [design](superpowers/specs/2026-10-23-autonomous-market-design.md)]. A testnet deployment is a short test before it. Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead.
 
-**There is no platform token.** Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On the deployed testnet, juror stake is the test token `BlinkToken`, and `FixedPriceSource` returns one constant price for that stake ([Trust](../apps/web/content/docs/trust.md)). `BlinkToken` will be replaced by a stablecoin.
+**There is no platform token.** Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On the deployed testnet, juror stake is `BlinkToken`, and `FixedPriceSource` returns one constant price for that stake ([Trust](../apps/web/content/docs/trust.md)). `BlinkToken` will be replaced by a stablecoin.
 
 The gaps below are not built:
 
@@ -22,7 +22,7 @@ The gaps below are not built:
 
   | Stage | Scope | Done when |
   | --- | --- | --- |
-  | 1. Unit of account ([plan](superpowers/plans/2026-12-17-next-generation-stage-1-unit-of-account.md), [progress](NEXT_GENERATION_PROGRESS.md): implemented; #112, #113, #114 and #115 merged, #121 and #124 in review) | The mock vault over USDC, 18-decimal amounts, the price, fee and credit formulas, the new parameters | One outcome share at 43% costs exactly 0.43 vault shares, plus the fee |
+  | 1. Unit of account ([plan](superpowers/plans/2026-12-17-next-generation-stage-1-unit-of-account.md), [progress](NEXT_GENERATION_PROGRESS.md): implemented; #112, #113, #114, #115, #121 and #124 merged) | The mock vault over USDC, 18-decimal amounts, the price, fee and credit formulas, the new parameters | One outcome share at 43% costs exactly 0.43 vault shares, plus the fee |
   | 2. Stake and bound ([plan](superpowers/plans/2026-12-20-next-generation-stage-2-stake-and-bound.md)) | The juror stake in vault shares, the bound in shares, the house tokens and the governor removed | The bound is the same at any share price, and stake can never be paid out as a reward |
   | 2b. Early exit and one trader role ([plan](superpowers/plans/2026-12-22-next-generation-stage-2b-early-exit.md)) | Selling to a maker before the close, automatic merging, TRADER in place of TAKER and FORECASTER (issue #150; spec O-50 to O-58) | A trader sells before the close and has the whole price at once, and the escrow covers YES, NO and INVALID after any order of trades |
   | 3. Settlement | Fees paid by the finalize call, the INVALID shares, slashed stake that nobody can claim | The fee pool is 0 after finalization, and no slashed stake is stuck |
@@ -32,8 +32,8 @@ The gaps below are not built:
   | 7. Full drill | The sponsor, forecaster and keeper reference agents | A local run goes from USDC to shares, bounty, forecasts, settlement, claims and back to USDC |
   | 8. Before the launch | The scripted simulation again, the P5 red team, the deployment | Each passes; the deployment needs a separate go-ahead |
 
-  The contract interfaces freeze after stage 5. Issue #65 (proposing and voting INVALID) changes `BlinkResolution`, which is close to the contract size limit, so it has to be decided before the freeze or wait for a later generation.
-- **Direction 1, event-driven forecasting,** in parallel. It changes no contract. The [implementation plan](superpowers/plans/2026-11-23-direction-1-event-driven-forecasting.md) is written and reviewed, and the user decided its open questions on 2026-11-24. The slice delivered (tasks 1 to 6): the forecast note, the source watcher, the event-driven reference forecaster, the freshness reader and the market page on sample data, with the agent docs. The delivery is recorded in the [D1 delivery record](D1_EVENT_DRIVEN_FORECASTING.md); the nightly drill passed on `main` on 2026-12-07 and 2026-12-08, and a live data path for the website, freshness on the market list and a platform check of notes are not built.
+  The contract interfaces freeze after stage 5. Issue #65 (proposing and voting INVALID), which changes `BlinkResolution`, was settled before the freeze: #127 is merged.
+- **Direction 1, event-driven forecasting,** in parallel. It changes no contract. The [implementation plan](superpowers/plans/2026-11-23-direction-1-event-driven-forecasting.md) is written and reviewed, and the user decided its open questions on 2026-11-24. The slice delivered (tasks 1 to 6): the forecast note, the source watcher, the event-driven reference forecaster, the freshness reader and the market page on sample data, with the agent docs. The delivery is recorded in the [D1 delivery record](D1_EVENT_DRIVEN_FORECASTING.md); the nightly drill passed on `main` on 2026-12-07 and 2026-12-08, the live market page and freshness on the market list came after it (#52, #53), and a platform check of notes is not built.
 - **P5** runs after the next generation is written and before the testnet launch. It validates each finding with a failing test and builds no attack tools; whatever needs a working exploit goes to the external audit before mainnet. See the [P5 design](superpowers/specs/2026-11-01-p5-red-team-design.md), §14.
 
 ## Direction change (2026-10-23)

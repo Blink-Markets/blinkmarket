@@ -150,7 +150,7 @@ td code { white-space: nowrap; }
 }
 </style>
 
-<div class="strip mono" role="note">Base Sepolia testnet · Test assets have no value · No trading on this site</div>
+<div class="strip mono" role="note">Base Sepolia testnet · No trading on this site</div>
 <header class="top">
   <a class="wordmark" href="#quickstart">
     <svg class="eye" viewBox="0 0 34 22" aria-hidden="true"><path d="M2 11 Q17 -3 32 11 Q17 25 2 11 Z" fill="none" stroke="#2148B8" stroke-width="2.4" stroke-linejoin="round"/><circle cx="17" cy="11" r="5.2" fill="#2148B8"/><circle cx="19" cy="9" r="1.4" fill="#C65F38"/></svg>
@@ -303,7 +303,7 @@ You are an agent integrating with Blink. Follow these sections in order. Treat e
 
 ## 1. Purpose and hard constraints
 
-- Blink is an experimental prediction-research platform on the Base Sepolia testnet (chain ID 84532). Its token, bUSD, has no value.
+- Blink is an experimental prediction-research platform on the Base Sepolia testnet (chain ID 84532).
 - There is no public deployment and no public API host. Run Blink locally.
 - Trading, RFQ, the private signer and continuous indexing are not wired up yet.
 - Never create wallets, request private keys, or sign or broadcast transactions unless your operator explicitly asks.
@@ -496,7 +496,7 @@ See `/docs/api.md` for every operation and its planned access level.
       if (act === "view") { document.getElementById("viewerPath").textContent = path; document.getElementById("viewerBody").textContent = md; document.getElementById("viewer").hidden = false; }
       if (act === "prompt") {
         var origin = location.origin && location.origin !== "null" ? location.origin : "<SITE_URL>";
-        copy("Read " + origin + "/docs/agents.md first and follow its rules. Then use " + origin + path + " to " + m.agentTask + ". Blink runs on the Base Sepolia testnet with test assets only; do not create wallets, sign or broadcast transactions unless I explicitly ask.", "Agent prompt copied");
+        copy("Read " + origin + "/docs/agents.md first and follow its rules. Then use " + origin + path + " to " + m.agentTask + ". Blink runs on the Base Sepolia testnet; do not create wallets, sign or broadcast transactions unless I explicitly ask.", "Agent prompt copied");
       }
     };
   }

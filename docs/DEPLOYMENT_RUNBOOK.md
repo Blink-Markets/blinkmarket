@@ -92,7 +92,7 @@ Check API `/health/live`, `/health/ready`, `/v1/health`, Indexer `/health/chain-
 
 There is no remote Base Sepolia REPLAY smoke command in the repository. The closest existing equivalent is `pnpm alpha:local`, which uses local PostgreSQL and local Anvil with chain ID 84532 and deterministic fixtures; it does not exercise the remote deployment. Do not report it as remote acceptance evidence. A target-specific REPLAY smoke procedure remains an operational gap.
 
-**USER ACTION — needs explicit approval:** any future target-chain REPLAY smoke may sign or broadcast transactions. The user must approve its exact commands and test-asset effects before execution. Record forecast, quote/fill, indexing, resolution and redeem evidence that the approved procedure actually exercises. It must not call a paid model/data provider or use a mainnet endpoint.
+**USER ACTION — needs explicit approval:** any future target-chain REPLAY smoke may sign or broadcast transactions. The user must approve its exact commands and their effects on assets before execution. Record forecast, quote/fill, indexing, resolution and redeem evidence that the approved procedure actually exercises. It must not call a paid model/data provider or use a mainnet endpoint.
 
 ### 11. Open trading
 

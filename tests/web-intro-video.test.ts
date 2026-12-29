@@ -4,7 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 
 test("the committed video is at most 15 MB and has a poster", () => {
   assert.ok(statSync("apps/web/public/video/blink-intro.mp4").size <= 15 * 1024 * 1024);
-  assert.ok(statSync("apps/web/public/video/blink-intro-poster.png").size > 0);
+  assert.ok(statSync("apps/web/public/video/blink-intro-poster.webp").size > 0);
 });
 
 test("the committed video has a sound track", () => {

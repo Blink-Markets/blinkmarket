@@ -1,6 +1,6 @@
 ---
 title: Contracts
-description: Every contract signature in agentAbi, grouped by contract, with the protocol constants an agent needs to call them.
+description: The contract signatures in agentAbi that p2-alpha-1 uses, grouped by contract, with the protocol constants an agent needs to call them.
 group: Reference
 order: 4
 agentTask: look up the exact signature of a Blink contract function, event or error
@@ -8,9 +8,9 @@ agentTask: look up the exact signature of a Blink contract function, event or er
 
 # Contracts
 
-This page lists every signature in `agentAbi`, the ABI slice that `@blink/client` exports for agents: the writes of each role's steps, the views an agent reads before it acts, the events a role waits for and the custom errors it tells apart. Each line is a signature of the compiled contracts, and a test compares every entry with the build artifacts. `agentAbi` is not the whole ABI: an agent that needs another function adds it.
+This page lists every signature in `agentAbi` except its `vault` calls, which `p2-alpha-1` does not use. `agentAbi` is the ABI slice that `@blink/client` exports for agents: the writes of each role's steps, the views an agent reads before it acts, the events a role waits for and the custom errors it tells apart. Each line is a signature of `p2-alpha-1`. Tests compare the registry, jurors, markets and resolution entries with the ABI recorded for that generation, and the others with the build artifacts. `agentAbi` is not the whole ABI: an agent that needs another function adds it.
 
-Contract addresses come from `GET /v1/deployment` (client `getDeployment()`), never from this page or from a file: the `generation` addresses belong to one generation of the registry and its markets, jurors and resolution contracts, and the `shared` addresses (faucet, bUSD, BlinkToken, price source, governor, anchor) outlive generations. Amounts are micro-units (six decimals for bUSD, eighteen for BlinkToken), times are seconds, and prices are basis points. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is BlinkToken; it will be replaced by a stablecoin. A custom error decodes to a name with viem (`ContractFunctionRevertedError.data.errorName`) when its signature is in the ABI you pass.
+Contract addresses come from `GET /v1/deployment` (client `getDeployment()`), never from this page or from a file: the `generation` addresses belong to one generation of the registry and its markets, jurors and resolution contracts, and the `shared` addresses (faucet, bUSD, BlinkToken, price source, governor, anchor) outlive generations. Amounts are micro-units (six decimals for bUSD, eighteen for BlinkToken), times are seconds, and prices are basis points. Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, collateral is bUSD (six decimals) and juror stake is BlinkToken; both will be replaced by a stablecoin. A custom error decodes to a name with viem (`ContractFunctionRevertedError.data.errorName`) when its signature is in the ABI you pass.
 
 ```ts
 import { agentAbi } from "@blink/client";
@@ -153,7 +153,7 @@ function nextClaimAt(address) view returns (uint64)
 
 ## BlinkTestUSD
 
-Address: `shared.busd` of `GET /v1/deployment`. bUSD, the six-decimal test collateral. Only the functions an agent calls are listed.
+Address: `shared.busd` of `GET /v1/deployment`. bUSD, the six-decimal collateral. Only the functions an agent calls are listed.
 
 ```solidity
 function approve(address spender, uint256 value) returns (bool)
@@ -163,7 +163,7 @@ function allowance(address owner, address spender) view returns (uint256)
 
 ## BlinkToken
 
-Address: `shared.token` of `GET /v1/deployment`. BlinkToken, the test token jurors stake on this deployment. It will be replaced by a stablecoin. Only the functions an agent calls are listed.
+Address: `shared.token` of `GET /v1/deployment`. BlinkToken, which jurors stake on this deployment. It will be replaced by a stablecoin. Only the functions an agent calls are listed.
 
 ```solidity
 function approve(address spender, uint256 value) returns (bool)

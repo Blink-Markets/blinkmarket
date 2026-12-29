@@ -34,8 +34,11 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
 - `conventions` always runs. A change to the paths on the documentation-only list alone (the
   `ignored` list of the `changes` job in `ci.yml`) runs nothing else; other documentation, such as
   a README or [Operations](OPERATIONS.md), still runs `check`.
-- The other jobs, and the web and service builds, run when the change touches their paths. In the
-  `contracts` job the forge steps run only for a Solidity change.
+- The other jobs, and the web and service builds, run when the change touches their paths. The
+  forge suites (the `contracts` job) run only for a Solidity change, the Anvil suites (the `anvil`
+  job) for any change to the contracts or to code that talks to the chain. The `web-live` job runs
+  the website against the real local stack in a browser (`pnpm test:browsers:live`) for a change to
+  the site, to the services and their packages, or to the contracts they deploy.
 - The `check` job runs every step of `pnpm check` with a selection of the unit test files
   (`pnpm check:changed --ci`): the typechecks, `pnpm lint` over all of `tests/` (it is
   type-aware, so a change under `packages/` can break a test that did not change), the contract
@@ -74,9 +77,10 @@ request. A flaky or already red test is not a miss of the plan; treat it as belo
 Running the change matters most. Among tests, prefer the kind that is hard to fool:
 
 - **End to end.** A real user flow through the real system: either the feature works or it does
-  not. Here: the Playwright suites (`tests/browser`), the local alpha (`pnpm alpha:local`), the
-  Anvil suites (`tests/anvil`) and the autonomous drill. Write one for a new flow or a changed
-  page, route or role.
+  not. Here: the Playwright suites (`tests/browser`), the website against the real local stack
+  (`pnpm test:browsers:live`), the local alpha (`pnpm alpha:local`), the Anvil suites
+  (`tests/anvil`) and the autonomous drill. Write one for a new flow or a changed page, route or
+  role.
 - **Property.** A statement that must never fail, tried against generated inputs: a round trip
   (encode then decode), an invariant (the ledger stays solvent), idempotency (a retry changes
   nothing), equivalence (the fast path equals the plain one). Here: the Foundry fuzz and
@@ -113,28 +117,70 @@ are how-to guides: they are fixed in
 the pull request that finds them wrong.
 
 `pnpm-workspace.yaml` has a code owner and is not a check: `tests/repo-conventions.test.ts` holds
-which settings it may have, so an `allowBuilds` or `packages` edit rides with its dependency change.
+which settings it may have, and that `allowBuilds` names no dependency by a path, git or a URL, so
+an `allowBuilds` or `packages` edit rides with its dependency change.
 
 `package.json` has no code owner either, so that a dependency change does not wait for one.
-`tests/repo-conventions.test.ts` holds the text of every root script that CI calls and refuses
-install scripts in every package, and pre and post scripts of the called ones. It also refuses a
+`tests/repo-conventions.test.ts` holds the text of the `package.json` scripts, in the root and in
+the workspace packages, that a step of a workflow or of the setup action calls with `pnpm` written
+out, and of those they call, within the limits below. It refuses install scripts in every package,
+and pre and post scripts of the called ones. It also refuses a
 YAML or JSON5 package manifest (package.yaml, package.json5) and a binding.gyp, which pnpm reads or
 builds on an install.
 The `conventions` job runs that file with `NODE_OPTIONS` and `NODE_TEST_CONTEXT` removed, since
 under them a test run can skip its tests and pass.
 
-The guards cannot see everything in the run they guard. A step or a script that changes the
-environment in another way (`PATH`, `BASH_ENV`, a preload) in the same pull request can silence
-them, and a top-level `defaults.run.shell`, or any edit that stops the guard tests from running, is
-red locally but not in the CI run it poisons. The code owner's approval of `ci.yml` and the setup
-action is the stop there.
+The guards also refuse:
+
+- in every workflow and in the setup action: the variables `NODE_OPTIONS`, `NODE_TEST_*`,
+  `BASH_ENV`, `BASH_FUNC_*`, `PATH`, `SHELLOPTS`, `BASHOPTS`, `LD_PRELOAD`, `pnpm_config_*` (in any
+  case) and `ACTIONS_ALLOW_UNSECURE_COMMANDS`, under any `env` or written as `NAME=` or `NAME+=` in a
+  run script; `-S` or `--split-string` among the own options of `env` in a run script (after a substitution, a
+  redirection or a backslash, the whole command is read as its options); an `env`, a container or a service that cannot be read because it is an expression; an
+  environment option (`-e`, `--env`, `--env-file`) in a container's or a service's `options`, read
+  as words that only double quotes group, which is how we read the runner's source (not run); and a
+  step or a value that names `GITHUB_ENV`, `GITHUB_PATH`, `github.env`, `github.path`, `::set-env`
+  or `::add-path`;
+- in every workflow: `defaults`, a step's `shell`, and a token that may write checks or statuses,
+  or no stated `permissions`;
+- in a step or script that mentions `pnpm`, comments and quoted text included: `working-directory`
+  on the step; `cd` or `pushd`; `-C`, `-D` or `--chdir` among the own options of an `env` or `sudo` command
+  anywhere in the script (read the same way); `-C`, `-D`, `--chdir`, `-execdir` or `-okdir` before `pnpm` in one command; pnpm under
+  `pnpm exec`; an option other than `--filter <package>`; and a form that runs no script of the
+  package (`pnpm audit`), apart from `exec`, `install`, `store` and `--version`;
+- in `ci.yml`: a planned job that needs any job but `changes`.
+
+They read text, so they cannot see everything:
+
+- A file that CI runs (a script, a configuration) is not held, only the call to it, nor are the
+  `pnpm` calls inside it. It can write
+  `BASH_ENV` or `PATH` for the later steps, preload code or change directory, and so silence the
+  guards in the same pull request. Review is the stop there.
+- The guards read the text of the steps. Shell text that the shell or another program unpacks or builds (an
+  escape other than `\n`, `\r`, `\t`, `\x0a` and `\012`, `eval`, a variable that holds a command,
+  a name written in pieces, brace expansion or `$'…'` quoting that builds an option or a name, a
+  separator inside `$(…)`, or a quoted one or a redirection's `&` in a command other than `env`
+  or `sudo`) is not held. Such an edit is still a workflow change, which the code owner reviews, and
+  `tests/ci-workflow.test.ts` holds the command of every `ci.yml` step without an id and runs the
+  two with one.
+- A directory changed in another way is not seen: by a sourced file or a function, or by a
+  wrapper's option that is not listed above (`unshare --wd`).
+- Other variables are not read, though some change what a tool runs. Nor is one of the names above
+  when a script sets it without `NAME=` (`read`, `printf -v`, `export NAME` of a value set
+  elsewhere) or a file that CI runs sets it.
+- Only `pnpm` calls are followed to a script's text: not `npm run` or `node --run`.
+- A container image can carry variables of its own.
+- A step with another token, from the repository's secrets, could still report a `ci-ok`.
+- A top-level `defaults.run.shell` in `ci.yml`, or any edit that stops the guard tests from running,
+  is red locally but not in the CI run it poisons. The code owner's approval of `ci.yml` and the
+  setup action is the stop there.
 
 - A change to a check goes in its own pull request, apart from any code the check judges.
 - Three edits under those paths are not such a change, and ride with the change that causes them:
   taking an entry out of an allowlist, or lowering its count, when the change removes what the
   entry listed; following a rename, of a file or of a test, in an allowlist, a trigger or
   CODEOWNERS; and, when a change moves the `@playwright/test` version, moving the image tag of the
-  `browsers` job in `.github/workflows/ci.yml` to it in the same pull request
+  `browsers` and `web-live` jobs in `.github/workflows/ci.yml` to it in the same pull request
   (`tests/ci-workflow.test.ts` ties the two). CODEOWNERS still asks the owner to approve that pull
   request. Adding an entry, raising a count or widening what a rule lets pass is a change to a
   check.
@@ -171,7 +217,9 @@ inferring what code does or what a word means, observes first.
   (`.coderabbit.yaml`) is advice, not the approval.
 - Rounds build on each other: the second round gets the first round's findings and the fixes,
   and checks those and what the fixes touched. At most two rounds; an Important finding still
-  open after the second goes to a person.
+  open after the second goes to a person. Only an Important finding starts a round: a Nit is
+  fixed along the way or recorded, and the one look at a Nit-only push after an approval is not
+  a round ([AGENT_PROCESS.md](AGENT_PROCESS.md)).
 - A finding is **Important** (fixed before the merge), **Nit** (fixed or recorded) or
   **Pre-existing** (not caused by this change: an issue, not a blocker). REVIEW.md defines them.
 - When a check or a code owner pulls in a reviewer, it says why, so the reviewer does not have to
@@ -319,8 +367,9 @@ Stated so that nobody assumes more than there is:
 - A reliability trigger reads paths and changed lines only. It cannot see a rule that moved to a
   file it does not name.
 - `pnpm review:checks` is run by the author and the reviewer; CI does not run it.
-- The Playwright suites retry once in CI. A test that passes only on the retry is reported as
-  flaky and is handled as one.
+- The browser suites (`tests/browser`) retry once in CI. A test that passes only on the retry is
+  reported as flaky and is handled as one. The website test against the real local stack
+  (`pnpm test:browsers:live`) does not retry.
 - The autonomous drill and the image smoke test do not run per pull request.
 - A pull request runs a selection. A path built at run time that neither the test selection nor the
   table can see is caught only by the push run on `main`.

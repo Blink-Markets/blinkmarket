@@ -37,6 +37,7 @@ import {
 import { collateralOf } from "@blink/schemas";
 import { apiConfig, modeAtLeast } from "./config.js";
 import { configResponse } from "./config-response.js";
+import { signatureCheckLimits, transactionLookupLimits } from "./rate-limit.js";
 
 const config = apiConfig(process.env);
 const pool =
@@ -85,6 +86,7 @@ try {
       ? postgresProtocolReader(pool, config.deploymentId)
       : staleProtocolReader; // Without a deployment there is no index: no key, upload or claim is accepted.
   const verifier = rpcSignatureVerifier(config.rpcUrl);
+  const signatureLimits = signatureCheckLimits(); // one allowance for quotes and forecasts together
   const contentStore =
     pool && modeAtLeast(config.mode, "markets")
       ? postgresContentStore(pool, fileObjectStore(config.specDirectory!))
@@ -151,6 +153,7 @@ try {
                         identity,
                         reader: protocolReader,
                         verifier,
+                        signatureLimits,
                         deployment: {
                           markets: generation.generation.markets,
                           maxFillShares: generation.params.maxFillShares,
@@ -162,6 +165,7 @@ try {
                       createTxTrackingService({
                         store: postgresTxTrackingStore(pool),
                         chain: rpcTxLookup(config.rpcUrl),
+                        lookupLimits: transactionLookupLimits(),
                         identity,
                         reader: protocolReader,
                         deploymentId: config.deploymentId,
@@ -171,6 +175,7 @@ try {
                         identity,
                         reader: protocolReader,
                         verifier,
+                        signatureLimits,
                         deployment: {
                           markets: generation.generation.markets,
                           anchor: generation.shared.anchor,

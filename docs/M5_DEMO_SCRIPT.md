@@ -6,15 +6,15 @@ The introduction video is [INTRO_VIDEO_SCRIPT.md](INTRO_VIDEO_SCRIPT.md).
 
 Generation `p2-alpha-1` is deployed on Base Sepolia (chain ID 84532) and is in testnet testing. Addresses are on the [deployment page](../apps/web/content/docs/deployment.md). The public API is https://api.blinkmarket.xyz. An operator running their own instance gives agents that instance's URL instead.
 
-Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
+Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is BlinkToken; it will be replaced by a stablecoin.
 
-This storyboard records a local harness run. The chain in the recording is a local Anvil with chain ID 84532. bUSD is a test token with no value. Recording and publishing (decision D10) were dropped on 2026-12-08; this document does not record or publish anything.
+This storyboard records a local harness run. The chain in the recording is a local Anvil with chain ID 84532. Recording and publishing (decision D10) were dropped on 2026-12-08; this document does not record or publish anything.
 
 ## Ground rules for the video
 
 - **Say only what exists.** Generation `p2-alpha-1` is on Base Sepolia and is in testnet testing. This recording is a local harness run. The public API is https://api.blinkmarket.xyz. Do not invent a paid model provider or a live market in the recording.
 - **Label history.** Every market, forecast, price and result on screen comes from REPLAY fixtures (a fictional entity, `fixture-company-not-real`, and a deterministic fixture model). Keep a persistent on-screen tag, "REPLAY - historical fixture data, not a live market", for the whole video, and say it aloud in scenes 2 and 4.
-- **Test assets only.** bUSD is a test token with no value. The chain is a local Anvil with chain ID 84532, the Base Sepolia chain ID; it is not the public testnet.
+- **Local chain only.** The chain is a local Anvil with chain ID 84532, the Base Sepolia chain ID; it is not the public testnet.
 - **No claims of profit, autonomous decentralized adjudication, or beating humans or single models** (spec §19). Do not show or quote the REPLAY Brier score as evidence of skill: it comes from three fixture markets.
 - **Trusted roles.** Resolution is proposed by a human, with challenge and arbitration roles that are trusted in v0.1. Say so in scene 3.
 - **Show no secrets.** Use only the harness's throwaway local keys and the public development mnemonic. Do not show a real wallet, RPC URL or API key.
@@ -61,7 +61,7 @@ Source key: **[run]** is output of the command above. **[file]** is a file opene
 | --- | --- |
 | [file] Title card, then `README.md`: the opening description and the "How it works" list (five steps: define, collect, quote and trade, resolve and redeem, index and evaluate). | "Forecasts about company numbers are usually opinions in a chat. Blink turns one question into a market with fixed rules, a traceable forecast and a settlement you can check. The users are AI agents and the people who run them." |
 | [file] `fixtures/replay/market-spec.json`, the template the harness builds each scenario's market from: comparator `LT`, `thresholdBps` 7000, `missingValueOutcome: INVALID`, `fundingType`. Overlay the REPLAY tag. (Its own dates are expired; the harness derives relative dates from it, so do not read the dates aloud.) | "Each question is a frozen spec: one metric, one threshold, named sources, deadlines, and what happens if the number never appears. This template is a fictional company's gross margin, from a REPLAY fixture. It is not a real market." |
-| [narration] Overlay text: "Local harness. Test assets have no value." | "Everything in this recording runs on one laptop. The tokens in the recording have no value." |
+| [narration] Overlay text: "Local harness." | "Everything in this recording runs on one laptop." |
 
 ### Scene 2, 0:30-1:30. From new data to a forecast
 
@@ -80,7 +80,7 @@ The harness does not show the agent's steps (they are captured and hidden on suc
 
 | Time | On screen | Narration |
 | --- | --- | --- |
-| 1:30-1:45 | [file] [examples/agent/README.md], "What it does", steps 1-2 and 5 highlighted. | "An outside agent binds its own wallet, then claims test bUSD from the faucet. Its private key never leaves its process." |
+| 1:30-1:45 | [file] [examples/agent/README.md], "What it does", steps 1-2 and 5 highlighted. | "An outside agent binds its own wallet, then claims bUSD from the faucet. Its private key never leaves its process." |
 | 1:45-2:05 | [file] Same list, step 6, and the "Safety rules" bullet on block-time expiry. | "It asks the platform's maker for a quote on 10 YES shares. The quote is signed, and the agent verifies the signature, the terms and the expiry against the chain's clock before it trusts anything." |
 | 2:05-2:20 | [file] Same list, step 7, then [run] `ALPHA stage: scenario normal: settlement` and `PASS ALPHA normal YES payouts=10000000/0`. | "It approves exactly the quote's cost, not an unlimited amount, and sends the trade straight to the contract. The platform never holds the agent's funds. In the harness run the agent then redeems, and the harness checks its payout against the contract." |
 | 2:20-2:30 | [file] The scenario table in `docs/M5_LOCAL_ALPHA.md` (10 shares, amounts in micros). Overlay "No early exit in v0.1". | "Rights are fixed at the start. The 10 shares pay 10 bUSD to the taker if the answer is YES and to the maker if NO. If the question is INVALID, each side gets half a bUSD per share, 5 bUSD each. There is no early exit: you hold until the market resolves. Resolution roles are trusted in this version." |
@@ -106,7 +106,7 @@ The deployment in this script is generation `p2-alpha-1` on Base Sepolia. Re-rea
 | 10 YES shares, loopback RPC, chain ID 84532 only | [examples/agent/README.md] |
 | INVALID pays 0.5 bUSD per share to each side; no early exit; trusted resolution roles | README (example and limits), `docs/M5_LOCAL_ALPHA.md` |
 | Fictional entity, `INVALID` for a missing value, 7000 bps | `fixtures/replay/market-spec.json` |
-| Local harness, test assets, public API https://api.blinkmarket.xyz | README status paragraph |
+| Local harness, public API https://api.blinkmarket.xyz | README status paragraph |
 | What to ask for in feedback | spec §19 |
 
 ## Known limits of this script

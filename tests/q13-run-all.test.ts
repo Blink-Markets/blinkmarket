@@ -1,8 +1,8 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadRegistration, type VerdictRow } from "../scripts/q13/report.ts";
@@ -22,7 +22,16 @@ const registration = loadRegistration();
 const committedHash = readFileSync("scripts/q13/criteria.sha256", "utf8").trim();
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
-const scratch = (): string => mkdtempSync(join(tmpdir(), "q13-run-all-"));
+const scratchDirs: string[] = [];
+const scratch = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "q13-run-all-"));
+  scratchDirs.push(dir);
+  return dir;
+};
+// Only after the whole file: several tests read the shared quick run's directory.
+after(() => {
+  for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
+});
 const quickOptions = (out: string, over: Partial<Parameters<typeof runAll>[0]> = {}): Parameters<typeof runAll>[0] => ({ out, mode: "quick", seed: 1n, invariants: 0, phases: PHASES, ...over });
 const read = (dir: string, name: string): string => readFileSync(join(dir, name), "utf8");
 const readJson = (dir: string, name: string): Record<string, unknown> => JSON.parse(read(dir, name)) as Record<string, unknown>;
@@ -712,8 +721,9 @@ test("invariants.md says that the exact engine stops after a divergence, prints 
 });
 
 test("a failed --invariants run shows in invariants.md, and a harness failure on the command line is a clear message and exit 1", () => {
-  const dir = scratch();
-  runAll({ out: dir, mode: "quick", seed: 1n, invariants: 5, phases: ["strategies", "sweeps", "sponsor", "invariants", "summary"] }, { runInvariants: () => smallReport({ belowFloor: ["settle.invalid"] }) });
+  // Over the shared quick run's phase files: only the invariants phase and the summary write what is read here.
+  const dir = phaseCopy();
+  runAll({ out: dir, mode: "quick", seed: 1n, invariants: 5, phases: ["invariants", "summary"] }, { runInvariants: () => smallReport({ belowFloor: ["settle.invalid"] }) });
   assert.match(read(dir, "invariants.md"), /\*\*FAILED\*\* \(exit 1\): coverage branch below the floor/);
   // The command line: a missing phase file is an error message and exit 1, not a stack trace.
   const empty = scratch();
@@ -811,13 +821,13 @@ test("a run stopped after three strategies goes on from them: the three are reus
 
 test("a strategy whose result was made in one process is reused with its own time, and a reused checkpoint is not rerun", () => {
   const dir = scratch();
-  runAll(quickOptions(dir, { phases: ["strategies"], strategies: ["T-2"] }));
-  const before = readJson(dir, checkpointFile("T-2")) as { result: { seconds: number } };
+  runAll(quickOptions(dir, { phases: ["strategies"], strategies: ["T-5"] }));
+  const before = readJson(dir, checkpointFile("T-5")) as { result: { seconds: number } };
   const edited = { ...before, result: { ...before.result, seconds: 123.4 } };
-  writeFileSync(join(dir, checkpointFile("T-2")), JSON.stringify(edited));
+  writeFileSync(join(dir, checkpointFile("T-5")), JSON.stringify(edited));
   const progress: string[] = [];
-  runAll(quickOptions(dir, { phases: ["strategies"], strategies: ["T-2"] }), { progress: (line) => progress.push(line) });
-  assert.ok(progress.some((line) => isReused(line) && line.includes("T-2") && line.includes("123.4 s")), progress.join("\n"));
+  runAll(quickOptions(dir, { phases: ["strategies"], strategies: ["T-5"] }), { progress: (line) => progress.push(line) });
+  assert.ok(progress.some((line) => isReused(line) && line.includes("T-5") && line.includes("123.4 s")), progress.join("\n"));
   assert.ok(!progress.some(isDone), "nothing ran");
 });
 
