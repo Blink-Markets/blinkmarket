@@ -6,7 +6,6 @@ export {
   type IdentityService,
   type WalletProof,
 } from "./identity.js";
-export const implementationStage = "m2-identity" as const;
 export type {
   RouteService,
   ServiceRequest,

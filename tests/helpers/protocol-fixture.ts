@@ -1,7 +1,6 @@
 import { seedReadMarket, seedReadMaker } from "./protocol-index.ts";
-import { createHash } from "node:crypto";
 import { mnemonicToAccount } from "viem/accounts";
-import { keccak256, toBytes, toHex, type Hex } from "viem";
+import { keccak256, toBytes, type Hex } from "viem";
 import type { DeploymentManifest } from "../../packages/schemas/src/index.js";
 // Public Anvil fixture mnemonic: never funded on a live network.
 const mnemonic = "test test test test test test test test test test test junk";
@@ -71,25 +70,7 @@ export function testManifest(
 }
 
 // Public test accounts and observation fixtures.
-export const sha256Hex = (text: string) =>
-  createHash("sha256").update(text, "utf8").digest("hex");
-export const privateKeyOf = (key: (typeof testAccounts)["maker"]) =>
-  toHex(key.getHdKey().privateKey!);
-
 export const testSpecHash = ("0x" + "11".repeat(32)) as Hex;
-export const testQuote = {
-  marketId: "1",
-  specHash: testSpecHash,
-  maker: testAccounts.maker.address,
-  taker: testAccounts.taker.address,
-  side: "0",
-  quantity: "10",
-  priceBps: "6000",
-  validAfter: "1000",
-  expiresAt: "1030",
-  nonce: "7",
-  epoch: "3",
-};
 
 type Db = { query(sql: string, params?: unknown[]): Promise<unknown> };
 // Owner-level writes: the deployment row and the indexer-written chain projection used by infrastructure.
