@@ -79,16 +79,21 @@ const artifacts: Record<keyof typeof agentAbi, string> = {
   anchor: "BlinkAnchor",
 };
 
-// agentAbi describes the live p2-alpha-1 generation: its four generation contracts are compared with
-// the frozen ABI (what is deployed), the shared contracts with the compiled artifacts.
+// agentAbi describes the live p2-alpha-1 deployment: every contract it names is compared with the
+// frozen ABI (what is deployed). Only the vault, which p2-alpha-1 does not have, is compared with
+// its compiled artifact.
 const frozenSlots: Partial<Record<keyof typeof agentAbi, Abi>> = {
   registry: p2Alpha1Abi.registry,
   jurors: p2Alpha1Abi.jurors,
   markets: p2Alpha1Abi.markets,
   resolution: p2Alpha1Abi.resolution,
+  faucet: p2Alpha1Abi.faucet,
+  usd: p2Alpha1Abi.busd,
+  platformToken: p2Alpha1Abi.token,
+  anchor: p2Alpha1Abi.anchor,
 };
 
-test("agentAbi matches the frozen p2-alpha-1 ABIs and the compiled shared artifacts", () => {
+test("agentAbi matches the frozen p2-alpha-1 ABIs and the compiled vault artifact", () => {
   for (const [key, artifact] of Object.entries(artifacts)) {
     const source =
       frozenSlots[key as keyof typeof agentAbi] ?? compiled(artifact);

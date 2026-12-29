@@ -3,12 +3,20 @@ import type { ProtocolDeployment, ResolutionRules } from "@blink/schemas";
 import { protocolAbi, type ProtocolContractName } from "./protocol-abi.js";
 import { p2Alpha1Abi } from "./protocol-abi-p2-alpha-1.js";
 
-// The four contracts a generation redeploys, by their manifest name. Shared contracts keep one ABI.
+// The contracts whose ABI is picked by the manifest's abiHash, by their manifest name: the four a
+// generation redeploys and the six house contracts (faucet, test bUSD, token, price source,
+// governor, anchor). Any other slot has one ABI.
 const slotContracts = {
   registry: "BlinkRegistry",
   jurors: "BlinkJurors",
   markets: "BlinkMarkets",
   resolution: "BlinkResolution",
+  faucet: "BlinkFaucet",
+  busd: "BlinkTestUSD",
+  token: "BlinkToken",
+  priceSource: "FixedPriceSource",
+  governor: "BlinkGovernor",
+  anchor: "BlinkAnchor",
 } as const;
 // Frozen ABIs by manifest abiHash (keccak256 of the JSON ABI). A hash that is not listed here is
 // the current generation: registration already checks it against the compiled artifact.
@@ -21,9 +29,21 @@ const frozen: Record<string, Abi> = {
     p2Alpha1Abi.markets,
   "0xababaf21042111812347a572e80b79f8ce8cce01f4905bc93291457382f57f7e":
     p2Alpha1Abi.resolution,
+  "0xc9ae63700eab1f4eaabf02e362204e3644894bc74379142faf4fe9a3964303eb":
+    p2Alpha1Abi.faucet,
+  "0x7466eed0b98302f1fdc5e7c40a6c097cdb0b197eb64999b57f60504b2800e4aa":
+    p2Alpha1Abi.busd,
+  "0x0a4caf56b350e1c1a8ba63beebf205c158881e5e76d11424f9866d29e9cd4a39":
+    p2Alpha1Abi.token,
+  "0x939ab65f5143c7021acf51e20b42b43cbeec77172eafff0449cc4e0840403acf":
+    p2Alpha1Abi.priceSource,
+  "0x2470094d2cbb6d18440a2ee09f30b8cb0d9c7ea0a0053b140d3d9296c1321eb0":
+    p2Alpha1Abi.governor,
+  "0x7a28fd296a32b64255797875b5f310ad3e07659e2ca989d81abd6c5e68061e8a":
+    p2Alpha1Abi.anchor,
 };
 
-/** The ABIs of one deployment: its generation contracts by their manifest abiHash, the rest current. */
+/** The ABIs of one deployment: each contract by its manifest abiHash (a hash no frozen entry lists is the current ABI). */
 export function protocolAbiFor(
   deployment: Pick<ProtocolDeployment, "contracts">,
 ): Record<ProtocolContractName, Abi> {

@@ -20,7 +20,6 @@ import {
   requireDeployment,
   type ProtocolDeployment,
 } from "@blink/schemas";
-import { protocolAbi } from "./protocol-abi.js";
 import { protocolAbiFor } from "./protocol-abi-generations.js";
 import {
   fromChain,
@@ -495,12 +494,12 @@ export async function verifyProtocolDeployment(
 
   const { shared, generation } = manifest;
   const collateral = collateralOf(manifest);
-  // The generation contracts are read with the ABIs of this deployment, not the current ones.
-  const generationAbi = protocolAbiFor(manifest);
+  // Every contract is read with the ABI of this deployment (by its abiHash), not the current one.
+  const abis = protocolAbiFor(manifest);
   await check("registry.params", async () => {
     const onChain = fromChain(
-      paramsTupleOf(generationAbi.registry),
-      await read(generation.registry, generationAbi.registry, "params"),
+      paramsTupleOf(abis.registry),
+      await read(generation.registry, abis.registry, "params"),
     ) as Record<string, unknown>;
     // The ABI lists every field, so a field missing from the manifest also shows as a mismatch.
     const expected = manifest.params as Record<string, unknown>;
@@ -514,7 +513,7 @@ export async function verifyProtocolDeployment(
   await check("registry.addresses", async () => {
     const a = (await read(
       generation.registry,
-      generationAbi.registry,
+      abis.registry,
       "addresses",
     )) as Record<
       | "registry"
@@ -552,7 +551,7 @@ export async function verifyProtocolDeployment(
     [
       "jurors",
       generation.jurors,
-      generationAbi.jurors,
+      abis.jurors,
       [
         ["registry", generation.registry],
         ["markets", generation.markets],
@@ -566,7 +565,7 @@ export async function verifyProtocolDeployment(
     [
       "markets",
       generation.markets,
-      generationAbi.markets,
+      abis.markets,
       [
         ["registry", generation.registry],
         ["jurors", generation.jurors],
@@ -577,7 +576,7 @@ export async function verifyProtocolDeployment(
     [
       "resolution",
       generation.resolution,
-      generationAbi.resolution,
+      abis.resolution,
       [
         ["registry", generation.registry],
         ["markets", generation.markets],
@@ -620,7 +619,7 @@ export async function verifyProtocolDeployment(
         issues.push("rateWad() is " + rate + ", expected " + vault.rateWad);
       const unit = await readOrUndefined(
         generation.markets,
-        generationAbi.markets,
+        abis.markets,
         "UNIT",
       );
       if (unit !== collateral.unit)
@@ -632,28 +631,28 @@ export async function verifyProtocolDeployment(
       expectAddress(
         "faucet",
         shared.faucet,
-        protocolAbi.faucet as Abi,
+        abis.faucet,
         "busd",
         shared.busd,
       ),
       expectAddress(
         "faucet",
         shared.faucet,
-        protocolAbi.faucet as Abi,
+        abis.faucet,
         "token",
         shared.token,
       ),
       expectAddress(
         "busd",
         shared.busd,
-        protocolAbi.token as Abi,
+        abis.busd,
         "minter",
         shared.faucet,
       ),
       expectAddress(
         "token",
         shared.token,
-        protocolAbi.token as Abi,
+        abis.token,
         "minter",
         shared.faucet,
       ),
@@ -663,7 +662,7 @@ export async function verifyProtocolDeployment(
     const wrongToken = await expectAddress(
       "governor",
       shared.governor,
-      protocolAbi.governor as Abi,
+      abis.governor,
       "token",
       shared.token,
     );
@@ -675,7 +674,7 @@ export async function verifyProtocolDeployment(
       ["adoptionDelay", BigInt(manifest.governor.adoptionDelay)],
     ] as const)
       if (
-        (await read(shared.governor, protocolAbi.governor as Abi, fn)) !==
+        (await read(shared.governor, abis.governor, fn)) !==
         expected
       )
         return "governor." + fn + " differs from the manifest";
@@ -684,7 +683,7 @@ export async function verifyProtocolDeployment(
     if (
       (await read(
         shared.priceSource,
-        protocolAbi.priceSource as Abi,
+        abis.priceSource,
         "tokenPriceMicros",
       )) !== BigInt(manifest.tokenPriceMicros)
     )
