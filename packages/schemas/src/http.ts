@@ -347,7 +347,7 @@ const contracts = [
   operation("GET", "/v1/accounts/:address/fills", AccountFillsPage, {
     query: ReadPageQuery,
     description:
-      "An account's fills, as taker or as maker, newest first: the shares it got, what it paid for them and its fee.",
+      "An account's fills, as taker or as maker, newest block first: the shares it got, what it paid for them and its fee.",
   }),
   operation("GET", "/v1/templates", TemplatesPage, {
     query: ReadPageQuery,

@@ -842,6 +842,15 @@ viem's timeout covers a call until its headers arrive, not its body. A node that
 - **Lookups.** `rpcTxLookup` had the same gap: its ten seconds now cover the body too.
 - **Limits.** A node that needs more than ten seconds for the three calls together now fails the check. Simultaneous checks no longer share identical calls: a check is always two or three calls plus repeats (300 proofs of one wallet, 20 at a time, took 337 calls before and 900 now). The indexer's and the agents' own clients are not changed.
 
+## An account's fills have a route (2026-12-29)
+
+The indexer stored every fill, but no route returned them, so entry prices and trading history could only be read from the chain. `GET /v1/accounts/:address/fills` (and `getFills` in `@blink/client`) serves them, for the dashboard of #259.
+
+- **One side.** Each fill reads as the account's side of it: the shares it got, the price of one, the cost and the fee it paid itself. The maker's fee is computed from the deployment's parameters, as `BlinkMarkets.fillQuote` does; `p2-alpha-1` charges none.
+- **Time.** It is that of the canonical block. An index without that block is damaged, so the route fails instead of leaving the time out.
+- **Verified.** The local alpha reads the fills of the taker and both makers, and their fees add up to the market's fee pool on the chain. The reader contract runs against the test fake and PostgreSQL. No migration.
+- **Limits.** The fills of one block are ordered by digest, not by execution. `protocol.fills` has no index by account, so a read scans the deployment's fills: the review measured about 4 to 7 ms at 10,000 fills and 208 to 353 ms at 500,000. Add indexes by taker and by maker before the table gets there. As on `/v1/deployment`, a manifest that cannot be loaded answers 404. The deployed API has the route only after a rollout.
+
 [spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts
 [scripts/evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts

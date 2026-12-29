@@ -68,6 +68,7 @@ test("test_reorgRevokesRegistrationEligibility", async () => {
 test("postgresProtocolReader passes the same contract as the fake", async () => {
   const { assertReaderContract, readerContractState, jurorRow } =
     await import("./helpers/protocol-reader-contract.ts");
+  const { address } = await import("./helpers/protocol-index.ts");
   const t = await createTestDatabase();
   try {
     await seedProtocolDeployment(t.pool);
@@ -110,7 +111,11 @@ test("postgresProtocolReader passes the same contract as the fake", async () => 
         "INSERT INTO protocol.quote_digests(deployment_id,key,data,as_of_block_hash) VALUES('d1',$1,$2::jsonb,decode(repeat('11',32),'hex'))",
         [key, JSON.stringify(data)],
       );
-    await assertReaderContract(postgresProtocolReader(t.pool, "d1"));
+    const reader = postgresProtocolReader(t.pool, "d1");
+    await assertReaderContract(reader);
+    // Without the header of a fill's block its time is unknown: an error, never a fill at time 0.
+    await t.pool.query("DELETE FROM chain.blocks WHERE number=9 AND canonical");
+    await assert.rejects(reader.fills(address(1), { limit: 5 }), /FILL_BLOCK_MISSING/);
   } finally {
     await t.close();
   }

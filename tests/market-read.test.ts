@@ -296,6 +296,19 @@ test("account and position read models decay credit and compute payouts at reque
   }
 });
 
+test("a taker asked for with capital letters is still the taker of its fill", async () => {
+  const state = seeded();
+  const taker = address(0xabc);
+  const app = api(fakeProtocolReader({ ...state, fills: [{ ...state.fills![0]!, taker }] }));
+  try {
+    const url = `/v1/accounts/${taker.replace("abc", "aBC")}/fills`;
+    const { items } = parse("/v1/accounts/:address/fills", (await app.inject(url)).json());
+    assert.deepEqual(items.map((f: any) => [f.role, f.side, f.costMicros]), [["TAKER", "YES", "3000000"]]);
+  } finally {
+    await app.close();
+  }
+});
+
 test("a fill reads from its account's side: the shares it got, their price, their cost and its own fee", async () => {
   const reader = fakeProtocolReader(seeded());
   const p2 = protocolManifest();

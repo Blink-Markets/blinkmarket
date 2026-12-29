@@ -72,7 +72,7 @@ const payout = (
             : BigInt(cost)
       ).toString();
 
-/** The fill as `address`, its taker or its maker, sees it. */
+/** The fill as `address` (lowercase, as every service gets it), its taker or its maker, sees it. */
 function fillOf(
   f: TimedFill,
   address: string,
@@ -81,7 +81,7 @@ function fillOf(
 ) {
   const { marketId, digest, txHash, blockNumber, filledAt, quantity } = f;
   const base = { marketId, digest, txHash, blockNumber, filledAt, quantity };
-  if (f.taker === address.toLowerCase())
+  if (f.taker === address)
     return {
       ...base,
       role: "TAKER",
