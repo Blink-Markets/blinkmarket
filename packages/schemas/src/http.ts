@@ -302,9 +302,12 @@ const contracts = [
       "The current protocol deployment manifest (blink.deployment/2): chain, contract addresses, generation and the Params that bind every rule.",
   }),
   operation("GET", "/v1/markets", MarketsPage, {
-    query: ReadPageQuery.extend({ state: MarketStateName.optional() }),
+    query: ReadPageQuery.extend({
+      state: MarketStateName.optional(),
+      order: z.enum(["asc", "desc"]).optional(),
+    }),
     description:
-      "Markets in id order, paged by after/limit (at most 100). Each item carries the parseMarketSpec result of its stored spec bytes, or the reason there is none (SPEC_UNAVAILABLE); an unreadable spec never hides a market.",
+      "Markets in id order, paged by after/limit (at most 100). order is asc or desc and defaults to asc when omitted; desc returns the newest market ids first, and after then returns strictly smaller ids. state, after and limit combine with either order. Each item carries the parseMarketSpec result of its stored spec bytes, or the reason there is none (SPEC_UNAVAILABLE); an unreadable spec never hides a market.",
   }),
   operation("GET", "/v1/markets/:id", MarketDetail, {
     query: noQuery,

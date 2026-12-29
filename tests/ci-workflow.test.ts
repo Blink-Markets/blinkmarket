@@ -18,6 +18,7 @@ import { parse } from "yaml";
 import { outputNames } from "../scripts/ci-plan.mjs";
 import {
   actions,
+  browserPartCommand,
   ciText,
   commandsRun,
   conventionsCiRun,
@@ -191,14 +192,15 @@ test("the check job runs the steps of pnpm check unless the plan says selected, 
   assert.deepEqual(selected?.env, { DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}" });
   const commands = (outputs: Record<string, string>) =>
     commandsRun(outputs).filter((entry) => entry.job === "check").map((entry) => entry.command);
-  const builds = ["pnpm build", "pnpm build:services", "pnpm test:service-build"];
+  const webBuilds = ["pnpm build", "pnpm build:pages && node scripts/check-pages-export.mjs"];
+  const builds = [...webBuilds, "pnpm build:services", "pnpm test:service-build"];
   // Nothing written (the plan failed): the full check and every build.
   assert.deepEqual(commands({}), [...fullSteps, ...builds]);
   const run = ['pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"'];
   const selectedRun = (web: string, services: string) =>
     commands({ check: "true", "check-mode": "selected", web, services });
   assert.deepEqual(selectedRun("false", "false"), run);
-  assert.deepEqual(selectedRun("true", "false"), [...run, "pnpm build"]);
+  assert.deepEqual(selectedRun("true", "false"), [...run, ...webBuilds]);
   assert.deepEqual(selectedRun("false", "true"), [...run, "pnpm build:services", "pnpm test:service-build"]);
 });
 
@@ -398,6 +400,36 @@ test("the browsers and web-live jobs run in the Playwright image of the pinned v
   }
 });
 
+test("the browsers job splits the suite into parts numbered 1 to n that together run every test once", () => {
+  const job = workflow.jobs["browsers"]!;
+  const parts = job.strategy?.matrix?.["part"] as number[];
+  assert.ok(parts.length >= 2, "more than one part");
+  // No `include` or `exclude`, which would change the legs, and no leg cancels another.
+  assert.deepEqual(job.strategy, { "fail-fast": false, matrix: { part: parts.map((_, index) => index + 1) } });
+  const step = job.steps?.find((candidate) => candidate.run === browserPartCommand);
+  assert.ok(step, "the browsers job runs the tests");
+  const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string> };
+  const suite = manifest.scripts["test:browsers"]!;
+  /** The tests that the suite's command lists with these arguments; `--list` starts no browser and no server. */
+  const listed = (args: string, env: Record<string, string> = {}) => {
+    const result = spawnSync("bash", ["-e", "-c", `node_modules/.bin/${suite} --list --reporter=list ${args}`], {
+      env: { ...process.env, ...env },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return result.stdout.split("\n").filter((line) => line.includes(" › "));
+  };
+  const all = listed("");
+  assert.ok(all.length > 1000, `the whole suite lists ${all.length} tests`);
+  // What the step adds to the script, with the variables GitHub gives each part.
+  const option = browserPartCommand.replace("pnpm test:browsers ", "");
+  const inParts = parts.map((part) =>
+    listed(option, stepEnv(step, { "matrix.part": String(part), "strategy.job-total": String(parts.length) })),
+  );
+  assert.deepEqual(inParts.flat().sort(), [...all].sort());
+  for (const part of inParts) assert.ok(part.length < all.length * 0.6, "the parts are about even");
+});
+
 test("the web-live job has the database of the alpha-local job, reached by the name of its service", () => {
   const job = workflow.jobs["web-live"]!;
   const local = workflow.jobs["alpha-local"]!;
@@ -488,6 +520,7 @@ const table: Record<string, { job: string; steps: string[] }> = {
       "if run | pnpm check:boundaries",
       'env(DEFAULT_BRANCH) if run | pnpm check:changed --ci --base "refs/remotes/origin/$DEFAULT_BRANCH"',
       "if run | pnpm build",
+      "if name run | pnpm build:pages && node scripts/check-pages-export.mjs",
       "if run | pnpm build:services",
       "if run | pnpm test:service-build",
     ],
@@ -517,12 +550,11 @@ const table: Record<string, { job: string; steps: string[] }> = {
   },
   anvil: { job: planned, steps: [checkout, setup, "run | pnpm check:contracts", "run | pnpm test:anvil"] },
   browsers: {
-    job: "container if needs runs-on(ubuntu-latest) steps timeout-minutes",
+    job: "container if needs runs-on(ubuntu-latest) steps strategy timeout-minutes",
     steps: [
       checkout,
       setup,
-      "run | pnpm test:browsers",
-      "name run | pnpm build:pages && node scripts/check-pages-export.mjs",
+      `env(PART PARTS) run | ${browserPartCommand}`,
       `if name uses with(name path retention-days) | ${actions.uploadArtifact}`,
     ],
   },

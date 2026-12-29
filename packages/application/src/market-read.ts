@@ -142,9 +142,11 @@ export function createMarketReadService(
         };
       case "/v1/markets": {
         const state = req.query.state as ProtocolMarket["state"] | undefined;
+        const order = req.query.order as "asc" | "desc" | undefined;
         const { items, next } = await reader.markets({
           ...page(req),
           ...(state ? { states: [state] } : {}),
+          ...(order === undefined ? {} : { order }),
         });
         return {
           items: await Promise.all(
