@@ -49,7 +49,9 @@ const gates: Record<string, string> = {
   "q13-invariants": "needs.changes.outputs.q13 != 'false'",
   postgres: "needs.changes.outputs.postgres != 'false'",
   "alpha-local": "needs.changes.outputs.alpha-local != 'false'",
-  contracts: "needs.changes.outputs.contracts != 'false'",
+  // The forge suites and the Anvil suites, side by side. Forge sees only Solidity.
+  contracts: "needs.changes.outputs.solidity != 'false'",
+  anvil: "needs.changes.outputs.contracts != 'false'",
   browsers: "needs.changes.outputs.web != 'false'",
 };
 
@@ -141,13 +143,23 @@ test("no step of the plan's jobs has a condition that could skip it without the 
   }
 });
 
-test("the forge steps follow the solidity output, the Anvil suites run with the job", () => {
-  const commands = (outputs: Record<string, string>) =>
-    commandsRun(outputs).filter((entry) => entry.job === "contracts").map((entry) => entry.command);
-  const all = ["pnpm check:contracts", "pnpm test:contracts", "pnpm test:anvil", "pnpm test:contracts:seeds"];
-  assert.deepEqual(commands({}), all);
-  assert.deepEqual(commands({ contracts: "true", solidity: "true" }), all);
-  assert.deepEqual(commands({ contracts: "true", solidity: "false" }), ["pnpm check:contracts", "pnpm test:anvil"]);
+// The setup action restores contracts/artifacts from a cache, so without its own `check:contracts` a
+// job that reads the artifacts can still pass on a cache hit and fail only when the contracts change.
+test("the forge suites follow the solidity output and the Anvil suites the contracts output, each in its own job", () => {
+  const commands = (job: string, outputs: Record<string, string>) =>
+    commandsRun(outputs).filter((entry) => entry.job === job).map((entry) => entry.command);
+  const forge = ["pnpm check:contracts", "pnpm test:contracts", "pnpm test:contracts:seeds"];
+  const anvil = ["pnpm check:contracts", "pnpm test:anvil"];
+  // Nothing written (the plan failed), then a Solidity change and a full run.
+  for (const outputs of [{}, { contracts: "true", solidity: "true" }]) {
+    assert.deepEqual(commands("contracts", outputs), forge);
+    assert.deepEqual(commands("anvil", outputs), anvil);
+  }
+  // A change outside Solidity cannot change what forge sees.
+  assert.deepEqual(commands("contracts", { contracts: "true", solidity: "false" }), []);
+  assert.deepEqual(commands("anvil", { contracts: "true", solidity: "false" }), anvil);
+  assert.deepEqual(commands("contracts", { contracts: "false", solidity: "false" }), []);
+  assert.deepEqual(commands("anvil", { contracts: "false", solidity: "false" }), []);
 });
 
 test("the changes job installs nothing", () => {
@@ -467,11 +479,11 @@ const table: Record<string, { job: string; steps: string[] }> = {
       checkout,
       setup,
       "run | pnpm check:contracts",
-      "if run | pnpm test:contracts",
-      "run | pnpm test:anvil",
-      "if run | pnpm test:contracts:seeds",
+      "run | pnpm test:contracts",
+      "run | pnpm test:contracts:seeds",
     ],
   },
+  anvil: { job: planned, steps: [checkout, setup, "run | pnpm check:contracts", "run | pnpm test:anvil"] },
   browsers: {
     job: "container if needs runs-on(ubuntu-latest) steps timeout-minutes",
     steps: [

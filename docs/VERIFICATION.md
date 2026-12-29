@@ -34,8 +34,9 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
 - `conventions` always runs. A change to the paths on the documentation-only list alone (the
   `ignored` list of the `changes` job in `ci.yml`) runs nothing else; other documentation, such as
   a README or [Operations](OPERATIONS.md), still runs `check`.
-- The other jobs, and the web and service builds, run when the change touches their paths. In the
-  `contracts` job the forge steps run only for a Solidity change.
+- The other jobs, and the web and service builds, run when the change touches their paths. The
+  forge suites (the `contracts` job) run only for a Solidity change, the Anvil suites (the `anvil`
+  job) for any change to the contracts or to code that talks to the chain.
 - The `check` job runs every step of `pnpm check` with a selection of the unit test files
   (`pnpm check:changed --ci`): the typechecks, `pnpm lint` over all of `tests/` (it is
   type-aware, so a change under `packages/` can break a test that did not change), the contract

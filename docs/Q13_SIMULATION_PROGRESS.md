@@ -845,6 +845,14 @@ Not started. The user deferred it on 2026-12-05 until the testnet is live.
 
 **Known limits.** Not compared: juror reward amounts; the credit the resolution reports to the registry (bond posters' gains and losses, and juror credit from `settleVote`); role locks and unlocks; market classes other than B (the generated sequences run class B only, on one parameter set); creation disputes beyond the schedule test; credit decay between a sync and a snapshot; pending unstake; `distributeFees` itself; bond or window discounts from poster credit; bounty stake (these contracts have none); the rounding direction of bonds and of the juror cut (unobservable with today's parameters). The next-generation contracts do not exist yet, so the test covers today's `BlinkResolution` only.
 
+## Faster exact arithmetic (2026-12-25)
+
+**Scope.** `Rational` in `packages/mechanism-model/src/rational.ts` divides out only the factors a result can have, instead of taking the gcd of the full-size cross products after every operation. That gcd took two thirds of a run with the exact engine. No value changes, and no scenario, seed, floor or invariant does.
+
+**Results.** `pnpm q13:invariants -- --scenarios 10000 --seed 1` prints the report of `main` line for line apart from the speed, the exact engine's divergence and drift lines included (the digest, `51eb5086961723a0`, covers the integer engine only); 600 scenarios took 28.0 s before and about 10 s after on one machine. A seeded property in `tests/mechanism-model-arith.test.ts` compares every operation with the plain formula on 5,000 cases.
+
+**Known limits.** The published Q13 results were not run again: the values are the same, so the figures are.
+
 ## State of the milestone
 
 The Q13 attack simulation is not complete. Tasks 1 to 9 are done; Task 8 is on main (`fe15aa7`) with CI green. Task 9's full scripted run has finished and its first report is [the Q13 simulation report](Q13_SIMULATION_REPORT.md), with its tables in [the results directory](superpowers/specs/2026-12-04-q13-simulation-results/README.md). Gate state: G1's scripted part does not pass (T-13b, T-29, T-30 and T-46 end FAIL, each kept by a user decision), G3 is met (10^6 scenarios at the picks, zero violations), G5 is met, G4's scripted part is met only in the sense that no pick causes a FAIL (G1 does not pass, and none of its four FAILs is caused by a pick), and G2 is pending. Tasks 10 (the LLM stages, which need `approval.json`, an API key and a spend limit before any model call) and 11 (the final report and the gate) are deferred by the user until the testnet is live. Nothing here labels the milestone complete; it is complete only when the user has accepted the gate of Task 11.

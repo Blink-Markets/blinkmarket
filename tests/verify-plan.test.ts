@@ -90,10 +90,11 @@ test("the mechanism model and its scenario generator map to the Anvil suites too
   assert.ok(!commandsFor(["scripts/q13/run-all.ts"]).includes("pnpm test:anvil"), "only the generator, not the harness");
 });
 
-test("every path of the solidity row also starts the contracts job", () => {
+// The Anvil suites deploy the compiled contracts, so whatever starts forge starts them too.
+test("every path of the solidity row starts the forge job and the Anvil job", () => {
   const solidity = areas.find((area) => area.id === "solidity")!;
   const contracts = areas.find((area) => area.id === "contracts")!;
-  assert.equal(solidity.ciJob, contracts.ciJob);
+  assert.deepEqual([solidity.ciJob, contracts.ciJob], ["contracts", "anvil"]);
   const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split("\n");
   for (const path of tracked.filter((path) => solidity.paths.some((pattern) => pattern.test(path)))) {
     assert.ok(contracts.paths.some((pattern) => pattern.test(path)), path);

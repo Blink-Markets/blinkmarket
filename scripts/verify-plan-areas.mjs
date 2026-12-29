@@ -142,7 +142,7 @@ export const areas = [
       /^scripts\/q13\/prng\.ts$/,
     ],
     commands: ["pnpm test:anvil"],
-    ciJob: "contracts",
+    ciJob: "anvil",
     perPush: true,
     note: "",
   },
