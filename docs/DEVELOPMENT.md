@@ -54,6 +54,7 @@ Standalone backend bundles: `pnpm build:services` (API, worker and indexer). To 
 | `pnpm drill:restore:test` | The `pg_dump` and restore drill. Needs `TEST_POSTGRES_ADMIN_URL` and Docker |
 | `pnpm build`, `pnpm build:pages` | The Web build. After `build:pages`, `node scripts/check-pages-export.mjs` checks the export's files and links |
 | `pnpm test:browsers` | Playwright suites for the Web in Chromium, Firefox and WebKit, at desktop and mobile sizes. It builds the Web first. Needs the Playwright browsers (`pnpm exec playwright install`) |
+| `pnpm test:browsers:live` | The Web build against the real local stack in Chromium, with no stubbed response. Needs `TEST_POSTGRES_ADMIN_URL` and the Playwright browsers; about a minute and a half |
 | `pnpm test:images`, `pnpm images:smoke` | The container images and a Compose smoke. Need Docker. No CI workflow runs them |
 | `pnpm lint` | ESLint over `tests/`, the few rules of `eslint.config.mjs`; part of `pnpm check` and of every `pnpm check:changed` run, so of every pull request's `check` job ([Verification](VERIFICATION.md#static-checks)). About half a minute |
 

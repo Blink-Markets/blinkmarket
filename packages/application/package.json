@@ -8,6 +8,6 @@
     "@blink/domain": "workspace:*",
     "@blink/ports": "workspace:*",
     "@blink/schemas": "workspace:*",
-    "viem": "2.56.8"
+    "viem": "2.58.10"
   }
 }

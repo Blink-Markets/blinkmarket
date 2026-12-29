@@ -45,6 +45,7 @@
     "test:postgres": "node --import tsx --test --test-concurrency=1 tests/postgres/*.test.ts",
     "test:anvil": "node --import tsx --test tests/anvil/*.test.ts",
     "test:browsers": "playwright test -c tests/browser/playwright.config.ts",
+    "test:browsers:live": "node scripts/check-contracts.mjs && playwright test -c tests/alpha/web-live/playwright.config.ts",
     "infra:up": "docker compose -f infra/compose.yaml up -d",
     "infra:down": "docker compose -f infra/compose.yaml down",
     "alpha:local": "node scripts/check-contracts.mjs && node --import tsx --test tests/alpha/local-alpha.test.ts",
@@ -82,7 +83,7 @@
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "typescript-eslint": "8.77.0",
-    "viem": "2.56.8",
+    "viem": "2.58.10",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   }

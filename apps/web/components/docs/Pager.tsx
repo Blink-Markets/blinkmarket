@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "../Link";
 import type { DocPage } from "../../lib/docs/registry.ts";
 
 export function Pager({ prev, next }: { prev: DocPage | null; next: DocPage | null }) {

@@ -97,3 +97,24 @@ export function createWindowLimiter(options: {
     },
   };
 }
+
+// Requests that ask the node share its quota, so each kind is limited per key and per client IP: so
+// many a minute, with a burst of that size. A bucket, not a window: its Retry-After is a second or
+// two, so the client's own retries wait out a small overshoot (a large one still fails).
+const nodeLimits =
+  (perKey: number, perIp: number) => (now?: () => number) => {
+    const perMinute = (capacity: number) =>
+      createTokenBucket({
+        capacity,
+        refillPerSecond: capacity / 60,
+        ...(now ? { now } : {}),
+      });
+    return { perKey: perMinute(perKey), perIp: perMinute(perIp) };
+  };
+/** POST /v1/transactions: one call for each lookup of a hash that is not tracked yet. */
+export const transactionLookupLimits = nodeLimits(30, 120);
+/**
+ * Signatures of quotes and forecasts, which share one instance: two or three calls for each check. A
+ * quote answers an RFQ that is open for 30 seconds, so a maker needs more room than a lookup does.
+ */
+export const signatureCheckLimits = nodeLimits(60, 240);

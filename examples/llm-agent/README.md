@@ -3,7 +3,7 @@
 ## Run it
 
 1. Start a platform that stays up: `pnpm alpha:serve` (from the repository root). It starts the local pglite alpha platform, prints `BLINK_API_URL`, `BLINK_RPC_URL` and the address of one funded test account, and runs until Ctrl-C (SIGINT or SIGTERM), which stops it and exits 0. (`pnpm alpha:local` is a test that shuts its platform down when it ends; do not use it for the demo.)
-2. The funded account is Anvil's public test account at index 7 of the well-known mnemonic `test test test test test test test test test test test junk`. Its private key is public and is not printed; derive it from that mnemonic and index and use it as `BLINK_AGENT_KEY`. Never use a valuable wallet; Blink's assets are test assets.
+2. The funded account is Anvil's public test account at index 7 of the well-known mnemonic `test test test test test test test test test test test junk`. Its private key is public and is not printed; derive it from that mnemonic and index and use it as `BLINK_AGENT_KEY`. Never use a valuable wallet.
 3. Point `BLINK_WEB_URL` at the docs, either:
    - the deployed site, `https://blinkmarket.xyz` (`llms.txt` is fetched as `<BLINK_WEB_URL>/llms.txt`). `build:pages` in `apps/web` produces this site at the root of the domain, with `llms.txt` links such as `/docs/agents.md`, which resolve against the origin. Confirm the site is live before you use it; or
    - a local web dev server: `pnpm --filter @blink/web exec next dev --webpack --hostname 127.0.0.1 --port 3000`, then `BLINK_WEB_URL=http://127.0.0.1:3000`. Verified: with `--webpack`, `GET /llms.txt` and `GET /docs/agents.md` answer 200 and the links are `/docs/<page>.md`. The default Turbopack dev server (`pnpm --filter @blink/web dev`) was not verified for this flow.

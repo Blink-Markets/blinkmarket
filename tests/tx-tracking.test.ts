@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   encodeFunctionData,
   TransactionNotFoundError,
@@ -7,6 +10,7 @@ import {
   type PublicClient,
   type Hex,
 } from "viem";
+import { createTokenBucket, transactionLookupLimits } from "../apps/api/src/rate-limit.js";
 import { buildApi } from "../apps/api/src/server.js";
 import { identityCrypto } from "../packages/adapters/src/identity-crypto.js";
 import { postgresIdentityStore } from "../packages/adapters/src/identity-store.js";
@@ -37,7 +41,7 @@ const STRANGER = "0x" + "22".repeat(20);
 const parse = (method: string, path: string, body: unknown) =>
   apiContracts.find((c) => c.method === method && c.path === path)!.response.parse(body) as any;
 
-async function setup() {
+async function setup(lookupLimits = transactionLookupLimits()) {
   const t = await createTestDatabase();
   await seedProtocolDeployment(t.pool, "d1", manifest);
   await t.db.query(
@@ -70,6 +74,7 @@ async function setup() {
         identity,
         reader,
         deploymentId: "d1",
+        lookupLimits,
       }),
       createMarketReadService({
         store: postgresMarketReadStore(t.pool),
@@ -81,9 +86,10 @@ async function setup() {
     ],
   });
   app.log.level = "silent";
-  const post = (body: unknown, token = a.apiKey) =>
+  const post = (body: unknown, token = a.apiKey, ip = "127.0.0.1") =>
     app.inject({
       method: "POST",
+      remoteAddress: ip,
       url: "/v1/transactions",
       headers: { authorization: "Bearer " + token },
       payload: body as object,
@@ -254,6 +260,131 @@ test("the transaction lookup takes only the node's own not-found for a no", asyn
     /TIMEOUT/,
   );
   await assert.rejects(rpcTxLookup(undefined).exists(hash(1)), /RPC_NOT_CONFIGURED/);
+});
+
+/** A second and further keys, each with its own wallet. */
+async function anotherKey(t: Awaited<ReturnType<typeof setup>>, name: string, wallet: string) {
+  const agent = await inviteAgent(t, { name, scopes: ["forecast:write"] });
+  await bindWallet(t, agent.agentId, wallet);
+  return agent.apiKey;
+}
+const UNKNOWN_HASH = "0x" + "cd".repeat(32);
+
+test("a key over its lookup limit is 429 with Retry-After and the node is not asked", async () => {
+  let clock = 0;
+  const t = await setup({
+    perKey: createTokenBucket({ capacity: 2, refillPerSecond: 0.5, now: () => clock }),
+    perIp: createTokenBucket({ capacity: 100, refillPerSecond: 1, now: () => clock }),
+  });
+  try {
+    await bindWallet(t, t.a.agentId, WALLET);
+    const other = await anotherKey(t, "other", STRANGER);
+    await t.setRole("blink_api");
+    // A known hash and an unknown one both cost a lookup.
+    assert.equal((await t.post({ txHash: hash(50) })).statusCode, 202);
+    assert.equal((await t.post({ txHash: UNKNOWN_HASH })).statusCode, 404);
+    assert.equal(t.node.lookups, 2);
+    for (const txHash of [UNKNOWN_HASH, hash(51)]) {
+      const limited = await t.post({ txHash });
+      assert.deepEqual(
+        [limited.statusCode, limited.json().code, limited.json().retryable],
+        [429, "RATE_LIMITED", true],
+      );
+      assert.equal(limited.headers["retry-after"], "2");
+    }
+    assert.equal(t.node.lookups, 2);
+    // A tracked hash needs no lookup, so it still replays; another key has its own allowance.
+    assert.equal((await t.post({ txHash: hash(50) })).statusCode, 202);
+    assert.equal(t.node.lookups, 2);
+    assert.equal((await t.post({ txHash: hash(52) }, other)).statusCode, 202);
+    // Waiting as long as Retry-After says is enough.
+    clock += 2000;
+    assert.equal((await t.post({ txHash: hash(51) })).statusCode, 202);
+    assert.equal(t.node.lookups, 4);
+  } finally {
+    await t.close();
+  }
+});
+
+test("keys on one IP share its lookup limit, and a key over its own limit does not spend it", async () => {
+  const now = () => 0;
+  const t = await setup({
+    perKey: createTokenBucket({ capacity: 2, refillPerSecond: 1, now }),
+    perIp: createTokenBucket({ capacity: 3, refillPerSecond: 0.25, now }),
+  });
+  try {
+    await bindWallet(t, t.a.agentId, WALLET);
+    const second = await anotherKey(t, "second", STRANGER);
+    const third = await anotherKey(t, "third", "0x" + "33".repeat(20));
+    await t.setRole("blink_api");
+    // Five requests of one key: two lookups, and three refusals that leave the IP's allowance alone.
+    const statuses = [];
+    for (let i = 0; i < 5; i++) statuses.push((await t.post({ txHash: UNKNOWN_HASH })).statusCode);
+    assert.deepEqual(statuses, [404, 404, 429, 429, 429]);
+    assert.equal((await t.post({ txHash: UNKNOWN_HASH }, second)).statusCode, 404);
+    const limited = await t.post({ txHash: UNKNOWN_HASH }, third);
+    assert.deepEqual([limited.statusCode, limited.json().code], [429, "RATE_LIMITED"]);
+    assert.equal(limited.headers["retry-after"], "4");
+    assert.equal(t.node.lookups, 3);
+    // The same key from another address is served.
+    assert.equal((await t.post({ txHash: UNKNOWN_HASH }, third, "127.0.0.2")).statusCode, 404);
+  } finally {
+    await t.close();
+  }
+});
+
+test("the served limits are 30 lookups a minute per key and 120 per IP, each with that burst", () => {
+  let clock = 0;
+  const limits = transactionLookupLimits(() => clock);
+  for (const [limiter, perMinute] of [
+    [limits.perKey, 30],
+    [limits.perIp, 120],
+  ] as const) {
+    const accepted = () => {
+      let n = 0;
+      while (limiter.take("one").allowed) n++;
+      return n;
+    };
+    assert.equal(accepted(), perMinute);
+    clock += 60_000;
+    assert.equal(accepted(), perMinute);
+  }
+});
+
+test("a node that refuses a lookup is asked once, not again", async () => {
+  let requests = 0;
+  const node = createServer((request, response) => {
+    requests++;
+    request.resume();
+    response.writeHead(429).end();
+  });
+  await new Promise<void>((resolve) => node.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${(node.address() as AddressInfo).port}`;
+    await assert.rejects(rpcTxLookup(url).exists(hash(1)));
+    assert.equal(requests, 1);
+  } finally {
+    node.closeAllConnections();
+    await new Promise((resolve) => node.close(resolve));
+  }
+});
+
+test("a lookup whose answer stops halfway fails within seconds and leaves no request open", { timeout: 14_000 }, async () => {
+  let abandoned: Promise<unknown> | undefined;
+  const node = createServer((request, response) => {
+    request.resume();
+    abandoned = once(response, "close");
+    response.writeHead(200, { "content-type": "application/json" }).write('{"jsonrpc":');
+  });
+  await new Promise<void>((resolve) => node.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${(node.address() as AddressInfo).port}`;
+    await assert.rejects(rpcTxLookup(url).exists(hash(1)));
+    await abandoned;
+  } finally {
+    node.closeAllConnections();
+    await new Promise((resolve) => node.close(resolve));
+  }
 });
 
 test("a transaction hint is refused while the index is stale and stores nothing", async () => {

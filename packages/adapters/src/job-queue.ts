@@ -8,6 +8,13 @@ type Db = Pick<PoolClient, "query">;
 // Matches the operations.jobs.max_attempts column default.
 const DEFAULT_MAX_ATTEMPTS = 3;
 
+// When a job is out of tries. An alert outlives the retry ceiling, so a destination outage does not
+// lose it, but only for 24 hours after it was created: one that is refused every time must end.
+// `clock.now` is one reading of blink.now() (CLOCK_SQL), so a statement cannot decide twice.
+const CLOCK_SQL = "(SELECT blink.now() AS now) clock";
+const GIVE_UP_SQL = `(attempt>=max_attempts
+  AND (type<>'alert.deliver' OR created_at<=clock.now-interval '24 hours'))`;
+
 function positive(name: string, value: number) {
   if (!Number.isSafeInteger(value) || value < 1 || value > 86_400_000)
     throw new Error("INVALID_JOB_QUEUE_" + name.toUpperCase());
@@ -64,14 +71,15 @@ export function postgresJobQueue(pool: Pool): JobQueue {
       if (types.length === 0) return null;
       // A job whose lease keeps expiring has crashed its workers every time:
       // dead-letter it once its attempts are spent instead of leasing it again.
-      // Alert delivery stays recoverable until a destination accepts it.
+      // An alert gets longer (GIVE_UP_SQL).
       await pool.query(
         `WITH expired AS (
            UPDATE operations.jobs
            SET state='DEAD',finished_at=blink.now(),lease_owner=NULL,lease_until=NULL,
                last_error_code='LEASE_EXPIRED'
+           FROM ${CLOCK_SQL}
            WHERE state='LEASED' AND lease_until<blink.now()
-             AND attempt>=max_attempts AND type<>'alert.deliver' AND type=ANY($1::text[])
+             AND ${GIVE_UP_SQL} AND type=ANY($1::text[])
            RETURNING id
          )
          INSERT INTO operations.audit_log(id,actor,action,resource,reason,request_id)
@@ -133,16 +141,16 @@ export function postgresJobQueue(pool: Pool): JobQueue {
       return rows.length === 1;
     },
     async fail(job, error) {
-      // Alert delivery remains pending until acceptance, even past the normal retry ceiling.
       // Dead-lettering and its audit row are one statement, so neither can be lost.
       const { rows } = await pool.query<{ state: "QUEUED" | "DEAD" }>(
         `WITH updated AS (
            UPDATE operations.jobs
-           SET state=CASE WHEN $4::boolean AND (attempt<max_attempts OR type='alert.deliver') THEN 'QUEUED' ELSE 'DEAD' END,
-               next_run_at=CASE WHEN $4::boolean AND (attempt<max_attempts OR type='alert.deliver')
+           SET state=CASE WHEN $4::boolean AND NOT ${GIVE_UP_SQL} THEN 'QUEUED' ELSE 'DEAD' END,
+               next_run_at=CASE WHEN $4::boolean AND NOT ${GIVE_UP_SQL}
                  THEN blink.now()+$5::bigint*interval '1 millisecond' ELSE next_run_at END,
-               finished_at=CASE WHEN $4::boolean AND (attempt<max_attempts OR type='alert.deliver') THEN NULL ELSE blink.now() END,
+               finished_at=CASE WHEN $4::boolean AND NOT ${GIVE_UP_SQL} THEN NULL ELSE blink.now() END,
                lease_owner=NULL,lease_until=NULL,last_error_code=$6::text
+           FROM ${CLOCK_SQL}
            WHERE id=$1 AND state='LEASED' AND lease_owner=$2 AND lease_token=$3::bigint
              AND lease_until>blink.now()
            RETURNING id,state

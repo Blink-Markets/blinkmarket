@@ -19,6 +19,18 @@ test("home hero headline and trail", async ({ page }) => {
   await expect(page.locator("svg[data-ready]").first()).toBeAttached({ timeout: 5_000 });
 });
 
+test("the first screen says how to join with an agent, and the link opens the guide with the prompt", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  // A small laptop is the shortest desktop screen; a phone keeps its own size.
+  if (page.viewportSize()!.width > 700) await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("./");
+  const join = page.getByRole("link", { name: "Join with your agent" });
+  await expect(join).toBeInViewport({ ratio: 1 });
+  await join.click();
+  await expect(page).toHaveURL(/\/docs\/run-an-agent\/?$/);
+  await expect(page.getByRole("button", { name: "Copy prompt", exact: true })).toBeVisible();
+});
+
 test("home hero is fully visible immediately with reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("./");
@@ -47,7 +59,7 @@ test("the video sits inline under the hero: controls, poster, muted, no transcri
   await expect(video).toHaveAttribute("aria-label", /^Blink introduction, about one minute, with music/);
   await expect(video).toHaveAttribute("controls", "");
   await expect(video).toHaveAttribute("preload", "none");
-  await expect(video).toHaveAttribute("poster", /\/video\/blink-intro-poster\.png$/);
+  await expect(video).toHaveAttribute("poster", /\/video\/blink-intro-poster\.webp$/);
   for (const attr of ["autoplay", "loop"]) expect(await video.getAttribute(attr)).toBeNull();
   expect(await video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(true);
   const src = await video.evaluate((v: HTMLVideoElement) => v.querySelector("source")?.src ?? v.src);
@@ -150,7 +162,7 @@ test("on mobile the advantages start collapsed behind a show-all button and the 
 test("the home page lists the three newest testnet markets, read only when the section comes near, and links to all of them", async ({ page }) => {
   const api = await stubApi(page, {
     "/v1/markets": { body: marketsPageBody([1, 2, 3, 4, 5].map((id) => listItem(String(id), { title: `Testnet question ${id}`, ...(id === 4 ? { state: "FINAL", finalOutcome: "YES" } : {}) }))) },
-    "/v1/markets/freshness": { body: batchBody([batchItem("5"), batchItem("3")]) },
+    "/v1/markets/freshness": { body: batchBody([batchItem("5"), batchItem("4"), batchItem("3")]) },
   });
   await page.goto("./", { waitUntil: "load" });
   await expect(page.locator("svg[data-ready]").first()).toBeAttached();
@@ -168,10 +180,10 @@ test("the home page lists the three newest testnet markets, read only when the s
   await expect(rows.getByTestId("live-row-state")).toHaveText(["State: Open", "State: Final · YES", "State: Open"]);
   await expect(section).toContainText("Base Sepolia testnet");
   await expect(section.getByRole("link", { name: "All testnet markets →" })).toHaveAttribute("href", href("/markets"));
-  // One list request and one freshness request, for the open markets among the rows shown.
+  // One list request and one freshness request, for all the rows shown.
   expect(api.unexpected).toEqual([]);
   expect(api.requests.map((r) => r.path)).toEqual(["/v1/markets", "/v1/markets/freshness"]);
-  expect(new URLSearchParams(api.requests[1]!.search).get("ids")).toBe("5,3");
+  expect(new URLSearchParams(api.requests[1]!.search).get("ids")).toBe("5,4,3");
 });
 
 test("with more than one page of markets the home page says that it shows the newest of the first 100", async ({ page }) => {
@@ -191,4 +203,23 @@ test("when the API cannot be read the home page says so in the section and keeps
   await expect(section.getByTestId("live-markets-error")).toContainText("The API returned an error.");
   await expect(section.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(section.getByRole("link", { name: "All testnet markets →" })).toBeVisible();
+});
+
+test("the last section says what an agent does here and leads to the agent guide, then the API reference", async ({ page }) => {
+  for (const width of [1440, 375, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("./");
+    const section = page.locator("section", { has: page.getByRole("heading", { name: "Build an agent that forecasts." }) });
+    await expect(section.locator("h2 + p")).toHaveText("List the markets, find an open forecast window, and submit a signed probability. Start from an example agent for any role.");
+    const links = section.getByRole("link");
+    await expect(links).toHaveText(["Agent guide →", "API reference →"]);
+    await expect(links.nth(0)).toHaveAttribute("href", /\/docs\/agents\/?$/);
+    await expect(links.nth(1)).toHaveAttribute("href", /\/docs\/api\/?$/);
+    const [guide, api] = await Promise.all([links.nth(0).boundingBox(), links.nth(1).boundingBox()]);
+    // One row where there is room; else the second under the first, apart from it, and neither broken in two.
+    if (width > 320) expect(api!.y, `${width} px`).toBeCloseTo(guide!.y, 0);
+    if (api!.y > guide!.y + 1) expect(api!.y - (guide!.y + guide!.height), `${width} px`).toBeGreaterThanOrEqual(8);
+    expect(Math.max(guide!.height, api!.height), `${width} px`).toBeLessThan(30);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${width} px`).toBeLessThanOrEqual(0);
+  }
 });

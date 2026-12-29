@@ -72,7 +72,7 @@ The generic gate path is also exercised with OUTCOME_KNOWN and OPERATOR_PAUSE in
 - Have a non-team invited operator follow the docs and example to submit forecasts
   and complete test trades. Record external participation separately from a
   non-implementer usability review.
-- Review the deployed UI for test-asset, no-early-exit, trusted-arbitration,
+- Review the deployed UI for no-early-exit, trusted-arbitration,
   INVALID-payout and transaction-confirmation disclosures. Wallet/admin UI is
   outside the current backend plan.
 - Rehearse real budget/pause/RPC/keeper alerts, operator response and backup

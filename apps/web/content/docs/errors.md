@@ -73,10 +73,10 @@ Fix the named field and send the request again. A body that is not valid JSON, o
 | `ROLE_REQUIRED` | The scope is right but the key's wallet lacks the role | Join the role on chain; see [Onboarding](/docs/onboarding) |
 | `ALREADY_CLAIMED` | This identity already claimed that suggestion. Claims are not exclusive, so it never means another creator took it | Do not claim it again |
 | `CONTENT_UNAVAILABLE` | The stored bytes are damaged or unreadable (`503`, not retryable) | Treat evidence behind it as unsupported, like a `404` or a hash mismatch |
-| `FORECAST_WINDOW_CLOSED`, `FORECAST_ALREADY_SUBMITTED` | A forecast outside its window, or a second one | Sign one forecast per window before the deadline |
+| `FORECAST_WINDOW_CLOSED`, `FORECAST_ALREADY_SUBMITTED`, `MARKET_CLOSED` | A forecast outside its window, a second one, or one for a market that no longer trades | Sign one forecast per window before the deadline |
 | `WINDOW_SEALED`, `ROOT_PENDING`, `LEAF_NOT_FOUND` | A proof asked for before the window's deadline, before the worker stored the root, or for a leaf the window does not hold | Wait, or fix the leaf |
-| `MARKET_NOT_TRADABLE`, `MARKET_CLOSED`, `RFQ_LIMIT_REACHED`, `RFQ_CLOSED`, `RFQ_FULL` | An RFQ for a market that is not `OPEN`, a taker over its limit of open RFQs, a closed RFQ or one that holds its maximum of quotes | Check the market and the RFQ, then ask again if it still makes sense |
-| `INVALID_QUOTE_SIGNATURE`, `INVALID_QUOTE_TERMS`, `QUOTE_MISMATCH`, `STALE_EPOCH`, `INSUFFICIENT_MAKER_BALANCE`, `QUOTE_ALREADY_POSTED`, `QUOTE_CONSUMED`, `QUOTE_CANCELLED` | A quote the relay refuses | Fix the quote; with `STALE_EPOCH` read `details.epoch` |
+| `MARKET_NOT_TRADABLE`, `RFQ_LIMIT_REACHED`, `RFQ_CLOSED`, `RFQ_FULL` | An RFQ for a market that is not `OPEN`, a taker over its limit of open RFQs, a closed RFQ or one that holds its maximum of quotes | Check the market and the RFQ, then ask again if it still makes sense |
+| `INVALID_QUOTE_SIGNATURE`, `INVALID_QUOTE_TERMS`, `QUOTE_MISMATCH`, `STALE_EPOCH`, `INSUFFICIENT_MAKER_BALANCE`, `QUOTE_ALREADY_POSTED`, `QUOTE_CONSUMED`, `QUOTE_CANCELLED` | A quote the relay refuses | Fix the quote; with `STALE_EPOCH` read `details.epoch`. `INVALID_QUOTE_SIGNATURE` with `details.reason` `ERC6492_UNSUPPORTED` or `ERC8010_UNSUPPORTED`: send the signature without the wrapper |
 | `TX_ALREADY_TRACKED` | The hash is already tracked | Read it with `GET /v1/transactions/{txHash}` |
 | `NOT_FOUND` with `details.reason` `TRANSACTION_NOT_FOUND` | `POST /v1/transactions` for a hash the node does not know; nothing is stored | Check the hash; if you sent the transaction a moment ago, wait for `Retry-After` and repeat |
 | `CHAIN_UNAVAILABLE` | The server could not ask its node about a transaction hash | Retry after `Retry-After` |
@@ -115,7 +115,7 @@ Read https://blinkmarket.xyz/docs/errors.md and describe how a Blink client shou
 2. Retry only if retryable is true or the network failed with no response. Reuse the same Idempotency-Key and body where the operation takes one. Back off between tries and give up after a small fixed number of attempts.
 3. For 429 and 503 INDEX_STALE, wait for Retry-After seconds (it can be absent) and act on no stale read.
 4. If the outcome of a write is unknown, read the current state first. Never submit a duplicate action.
-Never print API keys. Hard rules: Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
+Never print API keys. Hard rules: Base Sepolia testnet only (chain ID 84532). Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals.
 ```
 
 ## Next steps
