@@ -853,11 +853,11 @@ The indexer stored every fill, but no route returned them, so entry prices and t
 
 ## Leftovers of the v0.1 platform services are removed (2026-12-30)
 
-P2 Task 2 (2026-10-24) retired the platform's own workers, signer and trader. A few helpers that only they used had stayed, and nothing in the repository or in an open pull request refers to them.
+P2 Tasks 1 and 2 (2026-10-24) retired the platform's signer and trader, and its research workers. A few helpers that only they used had stayed, and nothing in the repository or in an open pull request refers to them.
 
 - **Removed.** `apiFailure`, `apiJobError`, `lastAttempt` and `RunningJob` with their file in `packages/application`; `evidenceIntegrity` with its file in `packages/adapters`; the worker's dependency on `@blink/client`, which it no longer imports; `sha256Hex`, `privateKeyOf`, `testQuote` and `TAKER2` in the test helpers; and two markers from the first scaffold, `implementationStage` and `Unimplemented`.
 - **Unchanged.** No route, job, table, setting or client method. The service bundles are the same bytes before and after.
-- **Kept.** `registerVerifiedDeployment` and `verifyDeploymentOnChain` (manifest v0.1) have no caller outside `tests/deployment.test.ts` either. They belong with the rest of the v0.1 manifest (ruling R8 in [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md)), whose neighbours the open contract pull requests edit.
+- **Kept.** `registerVerifiedDeployment` (manifest v0.1) has no caller either, and only it and `tests/deployment.test.ts` call `verifyDeploymentOnChain`. They belong with the rest of the v0.1 manifest (ruling R8 in [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md)), whose neighbours the open contract pull requests edit.
 
 [spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts
