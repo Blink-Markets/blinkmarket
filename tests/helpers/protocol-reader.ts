@@ -128,12 +128,17 @@ export function fakeProtocolReader(
         state.markets.find((m) => lower(m.specHash) === lower(specHash)) ?? null
       );
     },
-    async markets({ states, after, limit }) {
+    async markets({ states, after, limit, order }) {
+      const descending = order === "desc";
       const rows = [...state.markets]
-        .sort(byId)
+        .sort((a, b) => (descending ? byId(b, a) : byId(a, b)))
         .filter((m) => !states || states.includes(m.state))
         .filter(
-          (m) => after === undefined || BigInt(m.marketId) > BigInt(after),
+          (m) =>
+            after === undefined ||
+            (descending
+              ? BigInt(m.marketId) < BigInt(after)
+              : BigInt(m.marketId) > BigInt(after)),
         );
       const items = rows.slice(0, limit);
       return {
