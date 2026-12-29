@@ -1,10 +1,11 @@
 import { fillPrice, groupTradeReasoning, type TradeReasoning as Reasoning, type TradeThesis, type TradeSide } from "../../lib/api/to-view.ts";
 import { failureMessage, type Failure } from "./read-failure.ts";
+import { TransactionLink, shortHex } from "./TransactionLink";
 import styles from "./ForecastReasoning.module.css";
 
 // What the agents of one window published about their trades, under their answers. Untrusted, like the
-// reasoning: text is drawn as React text only. The one link is a fill's transaction, built from a constant
-// host and a hash the reader has checked. ForecastReasoning does the reading.
+// reasoning: text is drawn as React text only. The one link is a fill's transaction, which TransactionLink builds
+// from a constant host and a hash the reader has checked. ForecastReasoning does the reading.
 
 /** The trade reasoning behind one answer. */
 export type TradeRead =
@@ -13,11 +14,6 @@ export type TradeRead =
   /** In the document the note's `detail` names, which is being read. */
   | { state: "reading"; hash: string }
   | ({ state: "failed"; hash: string } & Failure);
-
-const TRANSACTION_URL = "https://sepolia.basescan.org/tx/";
-
-/** An address or a hash, shortened to its two ends. */
-export const shortHex = (value: string) => `${value.slice(0, 6)}…${value.slice(-4)}`;
 
 function label({ role, quote }: TradeThesis, takerSide: TradeSide | null): string {
   if (role === "maker") return quote === 1 ? "Maker" : `Maker, quote ${quote}`;
@@ -60,9 +56,7 @@ function Group({ forecasters, reasoning }: { forecasters: string[]; reasoning: R
               {fill.tx !== null && (
                 <>
                   {" "}
-                  <a href={`${TRANSACTION_URL}${fill.tx}`} rel="noreferrer" title={`Transaction ${fill.tx}`}>
-                    {shortHex(fill.tx)}
-                  </a>
+                  <TransactionLink hash={fill.tx} />
                 </>
               )}
             </li>

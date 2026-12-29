@@ -804,6 +804,9 @@ async function scenario(alpha: LocalAlpha) {
   assert.deepEqual(made.map((f) => [f.role, f.side, f.quantity]), [["MAKER", "NO", "5"], ["MAKER", "NO", "3"]]);
   assert.ok(taken[0]!.filledAt >= taken[1]!.filledAt && taken[1]!.filledAt > 0);
   assert.equal([...taken, ...made].reduce((sum, f) => sum + BigInt(f.feeMicros), 0n), BigInt(fees.poolMicros));
+  // And each account's own: a fee read from the wrong side would keep that sum.
+  for (const address of [taker.address, walletMaker, makerEoa.address])
+    assert.equal((await fillsOf(address)).reduce((sum, f) => sum + BigInt(f.feeMicros), 0n), await mread<bigint>("feesPaidBy", [marketId, address]), address);
   const final = await wait("FINAL market with distributed fees", async () => {
     const found = await anonymous.getMarket(ref);
     return found.market.feesDistributed ? found : null;
