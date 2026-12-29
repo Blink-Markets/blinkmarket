@@ -60,6 +60,10 @@ export function AgentDashboard() {
   const given = (useSearchParams().get("address") ?? "").trim();
   const address = isAddress(given) ? given.toLowerCase() : null;
 
+  // Without an agent nothing here reads, and what waits for that has to be told (lib/when-idle.ts). This ends no reading
+  // of an `Agent`: useReading(false) only lets what waits look again.
+  useReading(false);
+
   // A page the browser restores whole still has in its field what was typed before it was left.
   useEffect(() => {
     if (given === "") return;

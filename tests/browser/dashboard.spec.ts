@@ -32,6 +32,19 @@ function agentRoutes(overrides: Record<string, StubResponse> = {}): Record<strin
   };
 }
 const open = (address: string) => `./dashboard/?address=${address}`;
+/** The header's pages, which each loaded dashboard fetches once. */
+const HEADER_PAGES = ["/docs", "/how-it-works", "/markets", "/team"];
+/**
+ * For a test that leaves loaded pages. Leaving drops what a page still fetches, which WebKit reports as an error of the
+ * page: what is returned waits until the open page has the header's pages, and those of the links that were reached.
+ */
+function beforeLeaving(page: Page) {
+  const parts = pageRequests(page);
+  return async (reached: readonly string[] = []) => {
+    await haveArrived(parts, [...HEADER_PAGES, ...reached]);
+    parts.length = 0;
+  };
+}
 
 test("a pasted address shows the agent's payouts, positions, stakes, markets and forecast record", async ({ page }) => {
   const errors = watchErrors(page);
@@ -40,7 +53,7 @@ test("a pasted address shows the agent's payouts, positions, stakes, markets and
   await page.goto("./dashboard");
   await expect(page.getByTestId("agent-hint")).toBeVisible();
   // "Show" loads a new page. WebKit logs each load this interrupts as an error, so the pages the header fetches come first.
-  await haveArrived(parts, ["/docs", "/how-it-works", "/markets", "/team"]);
+  await haveArrived(parts, HEADER_PAGES);
   expect(requests).toEqual([]);
   // As copied from a wallet: with capitals and a space around it.
   await page.getByLabel("Agent's wallet address").fill(` 0x${AGENT.slice(2).toUpperCase()} `);
@@ -449,17 +462,21 @@ test("agents shown before are listed under the field, open again from there, and
     [`/v1/accounts/${THIRD}/fills`]: { body: fillsBody([]) },
     [`/v1/forecasters/${THIRD}`]: missing,
   });
+  const arrived = beforeLeaving(page);
   await page.goto(open(AGENT));
   await expect(page.getByTestId("agent-facts")).toBeVisible();
   // The one on screen is not listed, and there is no other yet; that it is kept is said all the same.
   await expect(kept(page)).toContainText(notice);
   await expect(before(page)).toHaveCount(0);
   // Neither an address nobody registered nor a text that is no address is kept.
+  await arrived();
   await page.goto(open(THIRD));
   await expect(page.getByTestId("agent-unknown")).toBeVisible();
+  await arrived();
   await page.goto(open("0x12"));
   await expect(page.getByTestId("agent-invalid")).toBeVisible();
   await expect(before(page).getByRole("link")).toHaveText([short(AGENT)]);
+  await arrived();
   await page.goto(open(OTHER));
   await expect(page.getByTestId("agent-facts")).toBeVisible();
   await expect(kept(page)).toContainText(notice);
@@ -470,6 +487,8 @@ test("agents shown before are listed under the field, open again from there, and
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
   // Newest first, without the one on screen.
   await expect(before(page).getByRole("link")).toHaveText([short(OTHER)]);
+  // The pointer reached a link of the list, which fetched the dashboard too.
+  await arrived(["/dashboard"]);
   await page.goto("./dashboard/");
   await expect(before(page).getByRole("link")).toHaveText([short(AGENT), short(OTHER)]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
@@ -503,12 +522,15 @@ test("an agent opened from the list is read as one opened by the field, and Refr
 test("what the browser has stored is taken only where it is an address", async ({ page }) => {
   const errors = watchErrors(page);
   await stubApi(page, agentRoutes());
+  const arrived = beforeLeaving(page);
   await page.goto("./dashboard/");
   await page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [KEY, JSON.stringify(["<b>not an address</b>", 7, OTHER, "javascript:alert(1)"])]);
+  await arrived();
   await page.reload();
   await expect(before(page).getByRole("link")).toHaveText([short(OTHER)]);
   await expect(page.getByRole("main")).not.toContainText("not an address");
   await page.evaluate((key) => localStorage.setItem(key, "{broken"), KEY);
+  await arrived();
   await page.goto(open(AGENT));
   await expect(page.getByTestId("agent-facts")).toBeVisible();
   await expect(before(page)).toHaveCount(0);
@@ -526,9 +548,11 @@ for (const [name, broken] of [["throws", ["getItem", "setItem", "removeItem"]], 
         };
     }, broken);
     await stubApi(page, agentRoutes());
+    const arrived = beforeLeaving(page);
     await page.goto(open(AGENT));
     await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
     await expect(kept(page)).toHaveCount(0);
+    await arrived();
     await page.goto("./dashboard/");
     await expect(page.getByTestId("agent-hint")).toBeVisible();
     await expect(before(page)).toHaveCount(0);
@@ -616,4 +640,54 @@ test("a page the browser restores whole shows the shown address in its field aga
   await expect(field).toHaveValue(OTHER);
   await show(page, true);
   await expect(field).toHaveValue(AGENT);
+});
+
+// The header can look for an idle moment before the content has started. It is made to here.
+for (const [name, path] of [["no address", "./dashboard/"], ["a text that is no address", open("0x12")]] as const) {
+  test(`with ${name} the header's pages are fetched, also when the browser is idle before the content has started`, async ({ page }) => {
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(window, "requestIdleCallback");
+      Reflect.deleteProperty(Window.prototype, "requestIdleCallback");
+      // The wait begins as soon as the header starts, not at the load event.
+      Object.defineProperty(document, "readyState", { configurable: true, get: () => "complete" });
+      const later = window.setTimeout.bind(window);
+      // The first wait of whenIdle ends at once, and says whether the content had yet to start.
+      let first = true;
+      window.setTimeout = ((task: () => void, ms?: number) => {
+        if (ms !== 200 || !first) return later(task, ms);
+        first = false;
+        document.documentElement.dataset["early"] = String(document.querySelector("[data-reading]") !== null);
+        task();
+        return 0;
+      }) as typeof window.setTimeout;
+    });
+    const parts = pageRequests(page);
+    await page.goto(path);
+    await expect(page.locator("html")).toHaveAttribute("data-early", "true");
+    await haveArrived(parts, HEADER_PAGES);
+  });
+}
+
+test("the header's pages wait while an agent is read", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const routes = agentRoutes();
+  await stubApi(page, {
+    ...routes,
+    [`${account}/positions`]: async () => {
+      await held;
+      return routes[`${account}/positions`]!;
+    },
+  });
+  const parts = pageRequests(page);
+  const asked = page.waitForRequest((request) => new URL(request.url()).pathname === `${account}/positions`);
+  await page.goto(open(AGENT));
+  await asked;
+  // The browser has been idle since, twice, where it can say so.
+  for (let i = 0; i < 2; i++) await page.evaluate(() => new Promise((resolve) => (window.requestIdleCallback ?? window.setTimeout)(resolve)));
+  // A link that is reached fetches its page at once, and it is the only one.
+  await page.locator("footer").getByRole("link", { name: "Roles", exact: true }).focus();
+  await haveArrived(parts, ["/docs/roles"]);
+  release();
+  await haveArrived(parts, ["/docs/roles", ...HEADER_PAGES]);
 });
