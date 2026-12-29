@@ -3,37 +3,92 @@
 // view on: post an RFQ for the side its model favours, verify the quotes makers send back, and, if
 // the best one leaves the model an edge of at least MIN_EDGE_BPS, approve exactly what it can cost
 // and fill it on chain. A market whose spec cannot be read, or that the model has no view on, is
-// never traded: there is no valuation to hold a price against. The wallet, registration and API key
-// are the runtime's (`onboard`); the TAKER role is joined here, before the first trade.
+// never traded: there is no valuation to hold a price against. A market whose pass ends without a fill
+// for a reason that will probably repeat is left alone for a growing number of ticks, and waits behind
+// the markets that failed less, so that the others get theirs. The wallet, registration and API key are the runtime's (`onboard`); the TAKER
+// role is joined here, before the first trade.
 //
 // The platform only relays RFQs and quotes. It never quotes, signs or fills: this agent verifies a
 // quote itself and sends the fill itself. An agent outside this repository imports the same names
 // from "@blink/client".
 import {
   BaseError,
-  ContractFunctionRevertedError,
   decodeEventLog,
+  toFunctionSelector,
   type Hex,
 } from "viem";
 import {
   BlinkApiError,
+  DEFAULT_MIN_VALIDITY_SECONDS,
   QuoteVerificationError,
   ROLE,
   agentAbi,
+  collateralOf,
   feeOf,
   minTakerFeeOf,
   verifySignedQuote,
 } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
-import { send } from "../lib/session.ts";
+import { listAll } from "../lib/resolution.ts";
+import { ensureShares, gasWithHeadroom, roleState, send } from "../lib/session.ts";
+import { traderQuantityOf } from "../lib/sizes.ts";
 import type { PendingFill } from "../lib/state.ts";
 
-const QUANTITY = "10";
 /** The model's probability of the side it buys must beat the best quote's price by this much. */
 const MIN_EDGE_BPS = 500;
 const MAX_RFQ_ATTEMPTS = 3;
-const UNIT = 1_000_000n;
+/**
+ * Makers set aside after which a pass gives up: as many as the quotes the relay lists on one RFQ, one
+ * per maker. A pass sends at most 22 fill approvals: each one that does not fill either sets its
+ * maker aside (the fill is refused, or the quote is refused right after the approval) or ends its RFQ
+ * (the quote ran out of time). The twentieth maker ends the pass before all three RFQs can also end
+ * that way.
+ */
+const MAX_REFUSED_MAKERS = 20;
+/**
+ * The most gas a fill is sent with, headroom included. A maker's wallet contract runs inside the estimate and can
+ * raise it as far as the node allows, and a fill that then reverts costs up to its limit. A fill that needs more is
+ * the maker's refusal: it is not sent. The dearest fill, the first of a market, needs about 530,000 with a cheap
+ * signature check, so an honest wallet has several hundred thousand gas for its own.
+ */
+export const MAX_FILL_GAS = 1_500_000n;
+/**
+ * A market is skipped for 1 tick after its first failed pass (`NO_USABLE_QUOTE`,
+ * `no_edge_after_refusal`, `no_edge_after_expiry`, a taker-side refusal, the relay's RFQ limit once a
+ * maker has refused), for twice as many after each further one, and for at most this many.
+ */
+const MAX_BACKOFF_TICKS = 64;
+/**
+ * The errors of a refused fill estimate whose cause every quote on the market shares, by selector
+ * (`agentAbi` does not declare them). The pass stops on one; every other revert sets its maker aside.
+ *
+ * | `fillQuote` reverts | Cause | The trader |
+ * | --- | --- | --- |
+ * | CapExceeded (with room left on chain: the taker's share cap) | taker | stops |
+ * | CapExceeded (no room left) | market | remembers the market as full |
+ * | MarketNotFound, MarketNotOpen, MarketClosed | market | stops |
+ * | InvalidQuantity (the quantity is the RFQ's) | taker | stops |
+ * | ERC20InsufficientAllowance, ERC20InsufficientBalance (only the taker pays in) | taker | stops |
+ * | MissingRole, the taker no longer holding TAKER | taker | stops |
+ * | MissingRole, the taker holding TAKER | maker | sets the maker aside |
+ * | InvalidTaker, InvalidSpec, InvalidSide, InvalidPrice, InvalidQuoteTime | quote | sets the maker aside |
+ * | EpochMismatch, QuoteAlreadyConsumed, QuoteAlreadyCancelled, InvalidSignature | maker | sets the maker aside |
+ * | InsufficientMakerBalance | maker | sets the maker aside |
+ * | anything else, or no revert data | unknown | sets the maker aside |
+ */
+const TAKER_SIDE_ERRORS = new Map<string, string>(
+  [
+    "CapExceeded()",
+    "MarketNotFound()",
+    "MarketNotOpen()",
+    "MarketClosed()",
+    "InvalidQuantity()",
+    "ERC20InsufficientAllowance(address,uint256,uint256)",
+    "ERC20InsufficientBalance(address,uint256,uint256)",
+  ].map((signature) => [toFunctionSelector(signature), signature.slice(0, signature.indexOf("("))]),
+);
+const MISSING_ROLE = toFunctionSelector("MissingRole()");
 /** Market ids this trader has filled, redeemed, and passed on for lack of an edge (`state.acted`). */
 const FILLED = "trader.filled";
 const REDEEMED = "trader.redeemed";
@@ -44,6 +99,7 @@ const FULL = "trader.full";
 export type TraderOptions = {
   /** Fixes the side; otherwise the model's probability decides (YES from 50%). */
   side?: "YES" | "NO";
+  /** Outcome shares per fill; by default `traderQuantityOf` the deployment's parameters. */
   quantity?: string;
   /** Delay between polls of the API and the chain. */
   pollMs?: number;
@@ -57,7 +113,17 @@ type Settings = {
   /** `grace`: how long to keep collecting after the first quote, so that a second maker can undercut it. */
   waits: { quotes: number; receipt: number; settle: number; grace: number };
 };
-type FillResult = { landed: true; txHash: string } | { landed: false; reason: string };
+/** `revert`: the revert data of a refused estimate, when the node gave any. */
+type FillResult = { landed: true; txHash: string } | { landed: false; reason: string; revert?: string | undefined };
+/**
+ * The back-off of each market, by id: how many of its passes failed, and the first tick it is looked
+ * at again. The count is never lowered: a fill, a full market and a `no_edge` leave the market for
+ * good, and every other ending, an error included, says nothing for the market. In this process's
+ * memory only, never saved: a restart starts fresh.
+ */
+type Backoffs = { tick: number; markets: Map<string, { failures: number; dueTick: number }> };
+/** Why the registry last refused the TAKER role, so that it is logged once. In memory only: a restart says it again. */
+type RoleMemory = { refused?: string | undefined };
 
 /** `until` ran out of time; the only failure of a poll that means "nothing yet". */
 class PollTimeout extends Error {
@@ -121,20 +187,46 @@ const consumedNow = (ctx: AgentContext, digest: Hex) =>
     args: [digest],
   });
 
-/** Joins TAKER once; the stake is approved exactly. */
-async function ensureTakerRole(ctx: AgentContext) {
-  const { generation, shared, params } = ctx.deployment;
-  const registry = generation.registry as Hex;
-  const held = await ctx.publicClient.readContract({
-    address: registry,
+const holdsTakerRole = (ctx: AgentContext) =>
+  ctx.publicClient.readContract({
+    address: ctx.deployment.generation.registry as Hex,
     abi: agentAbi.registry,
     functionName: "hasRole",
     args: [ctx.account.address, ROLE.TAKER],
   } as never);
-  if (held) return;
+
+/** The name of the error when the revert's cause is the taker's or the market's (`TAKER_SIDE_ERRORS`). */
+async function takerSideError(ctx: AgentContext, revert: string | undefined): Promise<string | undefined> {
+  const selector = revert?.slice(0, 10).toLowerCase() ?? "";
+  // `fillQuote` raises it for either party: the chain says which one lacks the role.
+  if (selector === MISSING_ROLE) return (await holdsTakerRole(ctx)) ? undefined : "MissingRole";
+  return TAKER_SIDE_ERRORS.get(selector);
+}
+
+/**
+ * Whether this agent holds TAKER, can join it, or can do neither: a role that is exiting, or was slashed below the
+ * minimum, cannot be joined again (`RoleAlreadyJoined`). That is logged once, and the trader waits for its operator:
+ * a stake topped up is a role held again, and one withdrawn can be joined.
+ */
+async function takerRole(ctx: AgentContext, memory: RoleMemory): Promise<"held" | "joinable" | "refused"> {
+  const state = await roleState(ctx, ROLE.TAKER);
+  if (typeof state === "string") {
+    memory.refused = undefined;
+    return state;
+  }
+  if (memory.refused !== state.code)
+    ctx.log("role_not_joinable", { role: "trader", code: state.code, stake: state.stake.toString() });
+  memory.refused = state.code;
+  return "refused";
+}
+
+/** Joins TAKER, just before the first trade; the stake is approved exactly. */
+async function joinTaker(ctx: AgentContext) {
+  const { generation, params } = ctx.deployment;
+  const registry = generation.registry as Hex;
   const stake = BigInt(params.minRoleStake);
   await send(ctx, "APPROVE_STAKE", {
-    address: shared.busd as Hex,
+    address: collateralOf(ctx.deployment).address as Hex,
     abi: agentAbi.usd,
     functionName: "approve",
     args: [registry, stake],
@@ -148,25 +240,13 @@ async function ensureTakerRole(ctx: AgentContext) {
   ctx.log("joined_role", { role: "trader" });
 }
 
-/** Claims test bUSD when the balance cannot cover the most one fill can cost. */
-async function ensureFunds(ctx: AgentContext, quantity: string) {
-  const { shared, params } = ctx.deployment;
-  // All shares at nearly a dollar, plus the fee.
-  const shares = BigInt(quantity) * UNIT;
-  const worstFill = shares + feeOf(shares, params.feeBps, minTakerFeeOf(params));
-  const balance = await ctx.publicClient.readContract({
-    address: shared.busd as Hex,
-    abi: agentAbi.usd,
-    functionName: "balanceOf",
-    args: [ctx.account.address],
-  });
-  if (balance >= worstFill) return;
-  await send(ctx, "FAUCET_CLAIM", {
-    address: shared.faucet as Hex,
-    abi: agentAbi.faucet,
-    functionName: "claim",
-  });
-  ctx.log("faucet_claimed");
+/** Gets the collateral for the most one fill can cost: claims and deposits when the agent holds less (see `ensureShares`). */
+export async function ensureFunds(ctx: AgentContext, quantity: string) {
+  const collateral = collateralOf(ctx.deployment);
+  // All shares at nearly one whole unit each, plus the fee.
+  const shares = BigInt(quantity) * collateral.unit;
+  const { params } = ctx.deployment;
+  await ensureShares(ctx, shares + feeOf(shares, params.feeBps, minTakerFeeOf(params)));
 }
 
 /**
@@ -199,6 +279,42 @@ function awaitFill(ctx: AgentContext, s: Settings, pending: PendingFill): Promis
   });
 }
 
+/** The revert data one cause of an error carries, if any. */
+function revertBytes(cause: unknown): string | undefined {
+  const { data } = cause as { data?: unknown };
+  const bytes = typeof data === "object" && data !== null ? (data as { data?: unknown }).data : data;
+  return typeof bytes === "string" && /^0x[0-9a-fA-F]{8}/.test(bytes) ? bytes : undefined;
+}
+
+/**
+ * The refusal the node reports when it says the call itself reverts (error code 3, or revert data),
+ * with the data if any; undefined otherwise. viem also calls any `-32603` a reverted call, so its
+ * `ContractFunctionRevertedError` alone is no evidence.
+ */
+function executionRevert(error: unknown): { data: string | undefined } | undefined {
+  if (!(error instanceof BaseError)) return undefined;
+  const withData = error.walk((cause) => revertBytes(cause) !== undefined);
+  if (withData) return { data: revertBytes(withData) };
+  return error.walk((cause) => (cause as { code?: unknown }).code === 3) ? { data: undefined } : undefined;
+}
+
+/**
+ * Whether the node says that no gas up to its own limit is enough for an estimated fill (geth: "gas required exceeds
+ * allowance", Base: "out of gas: gas required exceeds"; neither has revert data). The node also lowers that limit to
+ * what the taker's balance pays for: only a taker that can pay for the ceiling, at twice the gas price, learns from it
+ * that the fill needs more.
+ */
+async function needsMoreThanCeiling(ctx: AgentContext, error: unknown): Promise<boolean> {
+  if (!(error instanceof BaseError)) return false;
+  const ranOutOfGas = (cause: unknown) => /gas required exceeds|out of gas/i.test(String((cause as { details?: unknown }).details));
+  if (!error.walk(ranOutOfGas)) return false;
+  const [balance, gasPrice] = await Promise.all([
+    ctx.publicClient.getBalance({ address: ctx.account.address }),
+    ctx.publicClient.getGasPrice(),
+  ]);
+  return balance >= MAX_FILL_GAS * gasPrice * 2n;
+}
+
 /**
  * Sends one fill and returns only when its outcome is known. The fill is written to the saved state
  * before it is sent, so a crash or a failed tick cannot make a later tick buy again: that tick
@@ -215,20 +331,25 @@ async function sendFill(
   const pending: PendingFill = { digest, expiresAt: String(quote["expiresAt"]) };
   ctx.state.data.fills[marketId] = pending;
   await ctx.state.save();
+  const request = {
+    address: ctx.deployment.generation.markets as Hex,
+    abi: agentAbi.markets,
+    functionName: "fillQuote",
+    args: [quote, signature],
+  };
+  // The estimate is a step of its own: a refusal it reports says for sure that nothing was sent.
+  let sending = false;
   try {
-    pending.txHash = await ctx.walletClient.writeContract({
-      address: ctx.deployment.generation.markets as Hex,
-      abi: agentAbi.markets,
-      functionName: "fillQuote",
-      args: [quote, signature],
-    } as never);
+    const estimate = await ctx.publicClient.estimateContractGas({ ...request, account: ctx.account } as never);
+    const gas = gasWithHeadroom(estimate);
+    if (gas > MAX_FILL_GAS) return { landed: false, reason: "FILL_GAS_TOO_HIGH" };
+    sending = true;
+    pending.txHash = await ctx.walletClient.writeContract({ ...request, gas } as never);
   } catch (error) {
-    // The node refused it before broadcasting (the call would revert): nothing is pending.
-    if (
-      error instanceof BaseError &&
-      error.walk((e) => e instanceof ContractFunctionRevertedError)
-    )
-      return { landed: false, reason: "FILL_REJECTED_BEFORE_SEND" };
+    const revert = sending ? undefined : executionRevert(error);
+    if (revert) return { landed: false, reason: "FILL_REJECTED_BEFORE_SEND", revert: revert.data };
+    if (!sending && (await needsMoreThanCeiling(ctx, error))) return { landed: false, reason: "FILL_GAS_TOO_HIGH" };
+    // Anything else, and any error of the send itself, leaves open whether the fill will land.
     ctx.log("fill_outcome_unknown", { marketId });
     return awaitFill(ctx, s, pending);
   }
@@ -327,8 +448,15 @@ export async function redeemFinal(ctx: AgentContext, filled = actedOn(ctx, FILLE
   }
 }
 
-/** RFQ, verify, approve, fill, on the first OPEN market not traded yet. A quote that expires or is taken first is replaced. */
-async function tradeOne(ctx: AgentContext, s: Settings) {
+/**
+ * RFQ, verify, approve, fill, on one OPEN market not traded yet and not backed off, with at most
+ * three RFQs. A maker whose fill the chain refuses, or whose quote is refused right after the
+ * approval, is not taken again in this pass: its code can accept one check and refuse the next.
+ */
+async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memory: RoleMemory) {
+  // Without the role, and with no way to join it, no market can be traded: none is looked at.
+  const role = await takerRole(ctx, memory);
+  if (role === "refused") return;
   const { client, publicClient } = ctx;
   const { params } = ctx.deployment;
   const markets = ctx.deployment.generation.markets as Hex;
@@ -337,19 +465,23 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
   const now = Number(await chainSeconds(ctx));
   const passed = actedOn(ctx, PASSED);
   const full = actedOn(ctx, FULL);
-  const page = await client.listMarkets({ state: "OPEN", limit: 100 });
+  const listed = await listAll(ctx, "OPEN");
   // The first open market that is not done with, whose spec can be read and that the model has a
-  // view on. Without a view there is no price to hold a quote against, so it is not traded. A
+  // view on, taking the ones with the fewest failed passes first (listing order among equals): a
+  // market that never failed is not kept waiting by ones that did. Without a view there is no price to hold a quote against, so it is not traded. A
   // market whose cap leaves less room than the quantity is skipped too: the fill would revert
   // `CapExceeded`, and pairs are never burned before FINAL, so the room never comes back. The
   // listing's `mintedPairs` can lag the chain, so a market it shows with room is confirmed on chain.
   let chosen: { marketId: string; probabilityBps: number } | undefined;
-  for (const { market: m, spec } of page.items) {
+  const failuresOf = (marketId: string) => backoffs.markets.get(marketId)?.failures ?? 0;
+  const items = listed.sort((a, b) => failuresOf(a.market.marketId) - failuresOf(b.market.marketId));
+  for (const { market: m, spec } of items) {
     if (
       m.closeAt <= now ||
       filled.includes(m.marketId) ||
       passed.includes(m.marketId) ||
-      full.includes(m.marketId)
+      full.includes(m.marketId) ||
+      (backoffs.markets.get(m.marketId)?.dueTick ?? 0) > backoffs.tick
     )
       continue;
     if (!spec.ok) continue;
@@ -368,7 +500,8 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     break;
   }
   if (!chosen) return;
-  await ensureTakerRole(ctx);
+  const failures = failuresOf(chosen.marketId);
+  if (role === "joinable") await joinTaker(ctx);
   await ensureFunds(ctx, s.quantity);
   const { market } = await client.getMarket({ marketId: chosen.marketId });
   const marketId = market.marketId;
@@ -377,9 +510,28 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
   // What the model thinks the shares it buys are worth.
   const worthBps = side === "YES" ? view : 10_000 - view;
   ctx.log("trading", { marketId, side });
+  // In lower case. Not saved: the next pass asks these makers again, as a wallet can be fixed.
+  const setAside = new Set<string>();
+  /** The longest a quote of this pass was held, in chain seconds, when it ran out of time before it was filled. */
+  let slowSeconds: bigint | undefined;
+  const ranOut = (heldSeconds: bigint) => {
+    if (slowSeconds === undefined || heldSeconds > slowSeconds) slowSeconds = heldSeconds;
+  };
+  /** Leaves the market alone for a while; never for good. */
+  const leaveAlone = (reason: string, count: number, skipTicks: number) => {
+    backoffs.markets.set(marketId, { failures: count, dueTick: backoffs.tick + skipTicks + 1 });
+    ctx.log("market_backoff", { marketId, reason, failures: count, skipTicks });
+  };
+  /** The pass failed: each further one leaves the market alone twice as long. */
+  const backOff = (reason: string) =>
+    leaveAlone(reason, failures + 1, Math.min(2 ** failures, MAX_BACKOFF_TICKS));
+  const giveUp = () => {
+    backOff("NO_USABLE_QUOTE");
+    throw new Error("NO_USABLE_QUOTE");
+  };
 
   for (let attempt = 1; ; attempt++) {
-    if (attempt > MAX_RFQ_ATTEMPTS) throw new Error("NO_USABLE_QUOTE");
+    if (attempt > MAX_RFQ_ATTEMPTS) giveUp();
     // A fill the node refused, or a quote that went stale, can mean another trader took the room.
     if (attempt > 1 && (await lacksRoom(ctx, marketId, s.quantity))) {
       await markFull(ctx, marketId, s.quantity);
@@ -391,89 +543,174 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
     } catch (error) {
       // The TAKER role may not be indexed yet: the next tick tries again.
       if (isRefusal(error, "ROLE_REQUIRED")) return;
+      // The limit on open RFQs is the taker's, not this market's. A pass in which a maker refused has
+      // still failed; otherwise the next tick goes to another market and nothing is counted.
+      if (isRefusal(error, "RFQ_LIMIT_REACHED")) {
+        if (setAside.size > 0) backOff("RFQ_LIMIT_REACHED");
+        else leaveAlone("RFQ_LIMIT_REACHED", failures, 1);
+      }
       throw error;
     }
     ctx.log("rfq_posted", { rfqId: rfq.rfqId });
-    const verifyAll = async (minValiditySeconds?: bigint) => {
+    type Quote = Parameters<typeof verifySignedQuote>[0];
+    /** Checks one quote against chain time `now`; a refused one is logged and its code returned. */
+    const verify = async (quote: Quote, signature: Hex, now: bigint, minValiditySeconds?: bigint) => {
+      try {
+        const verified = await verifySignedQuote(quote, signature, {
+          publicClient,
+          deployment: ctx.deployment,
+          unit: collateralOf(ctx.deployment).unit,
+          market,
+          rfq: { marketId, side, quantity: s.quantity, taker: address },
+          now,
+          feeBps: params.feeBps,
+          minTakerFee: minTakerFeeOf(params),
+          minValiditySeconds,
+        });
+        return { quote, signature, checkedAt: now, ...verified };
+      } catch (error) {
+        if (!(error instanceof QuoteVerificationError)) throw error;
+        ctx.log("quote_ignored", { maker: quote.maker, code: error.code });
+        return error.code;
+      }
+    };
+    const verifyAll = async () => {
       const blockTime = await chainSeconds(ctx);
       const verified = [];
       for (const { quote, signature } of (await client.listQuotes(rfq.rfqId)).items) {
-        try {
-          verified.push({
-            quote,
-            signature: signature as Hex,
-            ...(await verifySignedQuote(quote, signature as Hex, {
-              publicClient,
-              deployment: ctx.deployment,
-              market,
-              rfq: { marketId, side, quantity: s.quantity, taker: address },
-              now: blockTime,
-              feeBps: params.feeBps,
-              minTakerFee: minTakerFeeOf(params),
-              minValiditySeconds,
-            })),
-          });
-        } catch (error) {
-          if (!(error instanceof QuoteVerificationError)) throw error;
-          ctx.log("quote_ignored", { maker: quote.maker, code: error.code });
-        }
+        if (setAside.has(quote.maker.toLowerCase())) continue;
+        const checked = await verify(quote, signature as Hex, blockTime);
+        if (typeof checked !== "string") verified.push(checked);
       }
       return verified;
+    };
+    /**
+     * The quote to take: the cheapest, until one ran out of time under its approval or its fill. From then on it
+     * is the cheapest that outlasts another wait as long, with the usual time to fill on top; when none does, the one
+     * that lasts longest. So makers of short quotes cannot keep a usable one from being taken, and nobody is set
+     * aside for a slow approval.
+     */
+    const pick = (quotes: Awaited<ReturnType<typeof verifyAll>>) => {
+      const slow = slowSeconds;
+      if (slow === undefined) return quotes[0];
+      const lasts = (q: (typeof quotes)[number]) => BigInt(q.quote.expiresAt) - q.checkedAt;
+      return (
+        quotes.find((q) => lasts(q) >= slow + DEFAULT_MIN_VALIDITY_SECONDS) ??
+        quotes.reduce<(typeof quotes)[number] | undefined>((a, b) => (a && lasts(a) >= lasts(b) ? a : b), undefined)
+      );
+    };
+    /** Sets the maker aside for the pass; at the cap, the pass ends. */
+    const putAside = (maker: string, reason: string) => {
+      setAside.add(maker.toLowerCase());
+      ctx.log("maker_set_aside", { marketId, maker, reason });
+      if (setAside.size >= MAX_REFUSED_MAKERS) giveUp();
     };
     // Quotes arrive while the RFQ is open (30 seconds); the API lists them cheapest first.
     // Only running out of time means "no quote": a refusal of the API (429, INDEX_STALE) or a node
     // error goes to the loop, which backs off instead of posting more RFQs.
-    let best = await until(s, "a verified quote", s.waits.quotes, async () => (await verifyAll())[0]).catch(
+    let best = await until(s, "a verified quote", s.waits.quotes, async () => pick(await verifyAll())).catch(
       (error: unknown) => {
         if (error instanceof PollTimeout) return undefined;
         throw error;
       },
     );
     if (!best) continue;
-    // Give the other makers a moment to undercut the first quote, then take the cheapest still good.
+    // Give the other makers a moment to undercut the first quote, then choose again among those still good.
     await sleep(s.waits.grace);
-    best = (await verifyAll())[0] ?? best;
-    if (worthBps - Number(best.quote.priceBps) < MIN_EDGE_BPS) {
-      // ponytail: a market passed on is not looked at again; re-quote later if prices should be revisited.
-      passed.push(marketId);
-      await ctx.state.save();
-      ctx.log("no_edge", { marketId, priceBps: best.quote.priceBps, worthBps });
-      return;
+    best = pick(await verifyAll()) ?? best;
+    // The quotes of this RFQ, cheapest first: a maker set aside moves the pass on to the next one. A
+    // new RFQ is posted when none is left, or when a quote runs out of time (after the approval, or
+    // as a sent fill).
+    while (best) {
+      if (worthBps - Number(best.quote.priceBps) < MIN_EDGE_BPS) {
+        // With a maker set aside, or a quote lost to time, this is not the best price the market offered: it is
+        // not passed on.
+        if (setAside.size > 0 || slowSeconds !== undefined) {
+          const reason = setAside.size > 0 ? "no_edge_after_refusal" : "no_edge_after_expiry";
+          ctx.log(reason, {
+            marketId,
+            priceBps: best.quote.priceBps,
+            worthBps,
+            makersSetAside: setAside.size,
+          });
+          backOff(reason);
+          return;
+        }
+        // ponytail: a market passed on is not looked at again; re-quote later if prices should be revisited.
+        passed.push(marketId);
+        await ctx.state.save();
+        ctx.log("no_edge", { marketId, priceBps: best.quote.priceBps, worthBps });
+        return;
+      }
+      // The approval covers the cost and the fee, never more.
+      await send(ctx, "APPROVE_FILL", {
+        address: collateralOf(ctx.deployment).address as Hex,
+        abi: agentAbi.usd,
+        functionName: "approve",
+        args: [markets, best.maxCost],
+      });
+      // The quote must still be usable and unused now that the approval has landed. The approval of a
+      // quote that is not sent stays until the next one overwrites it.
+      const q = best.quote;
+      const now = await chainSeconds(ctx);
+      const checked = await verify(q, best.signature, now, 1n);
+      // Time, not the maker: the approval was slow, or this block is older than the last one.
+      if (checked === "EXPIRED") {
+        ranOut(now - best.checkedAt);
+        break;
+      }
+      if (checked === "NOT_YET_VALID") break;
+      const refused =
+        typeof checked === "string" ? checked : (await consumedNow(ctx, best.digest)) ? "QUOTE_CONSUMED" : undefined;
+      if (refused !== undefined) {
+        putAside(q.maker, `${refused}_AFTER_APPROVAL`);
+        best = pick(await verifyAll());
+        continue;
+      }
+      ctx.log("fill_sent", { marketId, side, quantity: s.quantity, priceBps: q.priceBps });
+      const fill = await sendFill(
+        ctx,
+        s,
+        marketId,
+        {
+          marketId: BigInt(q.marketId),
+          specHash: q.specHash as Hex,
+          maker: q.maker as Hex,
+          taker: q.taker as Hex,
+          side: Number(q.side),
+          quantity: BigInt(q.quantity),
+          priceBps: Number(q.priceBps),
+          validAfter: BigInt(q.validAfter),
+          expiresAt: BigInt(q.expiresAt),
+          nonce: BigInt(q.nonce),
+          epoch: BigInt(q.epoch),
+        },
+        best.signature,
+        best.digest,
+      );
+      await closeFill(ctx, marketId, ctx.state.data.fills[marketId]!, fill);
+      if (fill.landed) return;
+      // An expired, unused quote says nothing about the maker: the send may never have arrived.
+      if (fill.reason === "QUOTE_EXPIRED_UNUSED") {
+        ranOut((await chainSeconds(ctx)) - best.checkedAt);
+        break;
+      }
+      // A full market refuses every maker.
+      if (await lacksRoom(ctx, marketId, s.quantity)) {
+        await markFull(ctx, marketId, s.quantity);
+        return;
+      }
+      // Nor does the taker's or the market's own state spare any maker. Only a refused estimate
+      // says which it is: the cause of a mined revert is not read, and sets the maker aside.
+      const blocked = await takerSideError(ctx, fill.revert);
+      if (blocked !== undefined) {
+        ctx.log("fill_blocked", { marketId, error: blocked });
+        backOff(blocked);
+        return;
+      }
+      putAside(q.maker, fill.reason);
+      best = pick(await verifyAll());
     }
-    // The approval covers the cost and the fee, never more.
-    await send(ctx, "APPROVE_FILL", {
-      address: ctx.deployment.shared.busd as Hex,
-      abi: agentAbi.usd,
-      functionName: "approve",
-      args: [markets, best.maxCost],
-    });
-    // The quote must still be usable and unused now that the approval has landed.
-    const stillGood = (await verifyAll(1n)).find((v) => v.digest === best.digest);
-    if (!stillGood || (await consumedNow(ctx, best.digest))) continue;
-    const q = best.quote;
-    ctx.log("fill_sent", { marketId, side, quantity: s.quantity, priceBps: q.priceBps });
-    const fill = await sendFill(
-      ctx,
-      s,
-      marketId,
-      {
-        marketId: BigInt(q.marketId),
-        specHash: q.specHash as Hex,
-        maker: q.maker as Hex,
-        taker: q.taker as Hex,
-        side: Number(q.side),
-        quantity: BigInt(q.quantity),
-        priceBps: Number(q.priceBps),
-        validAfter: BigInt(q.validAfter),
-        expiresAt: BigInt(q.expiresAt),
-        nonce: BigInt(q.nonce),
-        epoch: BigInt(q.epoch),
-      },
-      best.signature,
-      best.digest,
-    );
-    await closeFill(ctx, marketId, ctx.state.data.fills[marketId]!, fill);
-    if (fill.landed) return;
   }
 }
 
@@ -481,7 +718,7 @@ async function tradeOne(ctx: AgentContext, s: Settings) {
 export function createTrader(options: TraderOptions = {}): RoleTick {
   const s: Settings = {
     side: options.side,
-    quantity: options.quantity ?? QUANTITY,
+    quantity: "",
     pollMs: options.pollMs ?? 1000,
     waits: {
       quotes: options.waitMs?.quotes ?? 20_000,
@@ -490,10 +727,14 @@ export function createTrader(options: TraderOptions = {}): RoleTick {
       grace: options.waitMs?.grace ?? 2 * (options.pollMs ?? 1000),
     },
   };
+  const backoffs: Backoffs = { tick: 0, markets: new Map() };
+  const memory: RoleMemory = {};
   return async (ctx) => {
+    backoffs.tick++;
+    s.quantity = options.quantity ?? traderQuantityOf(ctx.deployment.params).toString();
     await settlePending(ctx, s);
     await redeemFinal(ctx);
-    await tradeOne(ctx, s);
+    await tradeOne(ctx, s, backoffs, memory);
   };
 }
 

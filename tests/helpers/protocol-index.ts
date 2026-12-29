@@ -1,7 +1,5 @@
-import {
-  presets,
-  type ProtocolDeployment,
-} from "../../packages/schemas/src/index.ts";
+import type { ProtocolDeployment } from "../../packages/schemas/src/index.ts";
+import { PARAMS_6 } from "./units.ts";
 import type { Pool } from "pg";
 export const address = (n: number) => "0x" + n.toString(16).padStart(40, "0");
 export const hash = (n: number) => "0x" + n.toString(16).padStart(64, "0");
@@ -28,7 +26,8 @@ export function protocolManifest(deploymentId = "d1"): ProtocolDeployment {
       resolution: address(12),
       previousRegistry: null,
     },
-    params: presets.alpha,
+    // No `collateral`: this manifest counts in 6-decimal bUSD, so its amounts are in micros.
+    params: PARAMS_6,
     governor: {
       votingDelay: 1,
       votingPeriod: 60,

@@ -10,6 +10,7 @@ import {
   NO_CONTENT_HASH,
   ROLE,
   agentAbi,
+  collateralOf,
   createBlinkClient,
   forecastDigest,
   forecastTypedData,
@@ -29,6 +30,7 @@ import { creator } from "../../examples/agents/src/roles/creator.ts";
 import { forecaster } from "../../examples/agents/src/roles/forecaster.ts";
 import { maker, makerStop } from "../../examples/agents/src/roles/maker.ts";
 import { createTrader } from "../../examples/agents/src/roles/trader.ts";
+import { claimAsSharesCalls } from "../helpers/shares.ts";
 import { HEARTBEAT_MS, startAlphaPlatform, waitFor, type AlphaPlatform } from "../../scripts/alpha/platform.ts";
 import type { RoleTick } from "../../examples/agents/src/lib/loop.ts";
 
@@ -37,7 +39,8 @@ import type { RoleTick } from "../../examples/agents/src/lib/loop.ts";
 // challenge) are waited out, never skipped. The chain is not moved ahead because the API and the
 // indexer would not follow. Wallet challenges spent: 7, one per onboarded agent (a fresh state
 // directory has no earlier key to revoke); the API allows 30 per IP per hour.
-const UNIT = 1_000_000n;
+// One vault share: the unit of the platform's deployment.
+const UNIT = 10n ** 18n;
 const TEXT_S1 = "Will the sample company report a GAAP gross margin below 40 percent?";
 const TEXT_S2 = "Will the sample company report a GAAP gross margin below 45 percent?";
 
@@ -62,9 +65,9 @@ const worldJson = (crashTitle: string) => ({
     questions: {
       crash: { spec: classB(crashTitle), closeInSeconds: 240, maxPairs: 2 },
       clamp: { spec: classB("Clamp market"), closeInSeconds: 600, maxPairs: 100 },
-      gm: { spec: classA("Gross margin below 40", 4000), closeInSeconds: 240, maxPairs: 100 },
-      gm2: { spec: classA("Gross margin below 45", 4500), closeInSeconds: 240, maxPairs: 50 },
-      sugg: { spec: classB("Suggested market"), closeInSeconds: 600, maxPairs: 20 },
+      gm: { spec: classA("Gross margin below 40", 4000), closeInSeconds: 240, maxPairs: 10 },
+      gm2: { spec: classA("Gross margin below 45", 4500), closeInSeconds: 240, maxPairs: 5 },
+      sugg: { spec: classB("Suggested market"), closeInSeconds: 600, maxPairs: 5 },
     },
     suggestions: { [TEXT_S1]: "sugg", [TEXT_S2]: "sugg" },
     agents: {
@@ -205,8 +208,8 @@ async function stakeJurors(tokens: bigint) {
     if (left === 0n) break;
     const juror = name === "arbiter" ? accounts.arbiter : platform.anvil.account(Number(name));
     if (!unstaked.has(name)) {
-      await write(juror, shared.faucet, agentAbi.faucet as Abi, "claim");
-      await write(juror, shared.busd, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee)]);
+      for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, juror.address)) await write(juror, address, abi, fn, [...args]);
+      await write(juror, collateralOf(platform.deployment).address, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee)]);
       await write(juror, generation.registry, agentAbi.registry as Abi, "register");
       unstaked.set(name, FAUCET_TOKENS);
     }
@@ -316,7 +319,7 @@ test("creator registers GM_LT_V1 once and creates a class A market whose spec by
   assert.equal(market.specUri, `/v1/content/${specHash}`);
   assert.equal(market.class, "A");
   assert.equal(market.templateId, GM_LT_V1.templateId);
-  assert.equal(market.maxPairs, "100");
+  assert.equal(market.maxPairs, "10");
   const templates = await waitFor("the template in the index", async () => {
     const listed = (await anonymous.listTemplates({ limit: 100 })).items;
     return listed.some((t) => t.templateId === GM_LT_V1.templateId) ? listed : null;
@@ -477,12 +480,12 @@ test("a maker whose deposit is still unmined sends it again with the same nonce,
   }
   assert.deepEqual(nonces, [nonces[0], nonces[0]], "the second send reuses the nonce");
   assert.equal(await depositsOf(accounts.maker.address), 1, "exactly one deposit");
-  assert.equal(await chainRead<bigint>(markets(), agentAbi.markets as Abi, "makerFree", [accounts.maker.address]), 100_000_000n);
+  assert.equal(await chainRead<bigint>(markets(), agentAbi.markets as Abi, "makerFree", [accounts.maker.address]), 10n * UNIT);
   // The deposit is confirmed a few blocks after it is mined; the saved attempt waits until then.
   await tickUntil(maker, makerA.ctx, () => (makerA.ctx.state.data.acted["maker.deposited"] ?? []).length > 0);
   assert.equal(await depositsOf(accounts.maker.address), 1);
   const done = await loadState(makerA.stateDir);
-  assert.deepEqual(done.acted["maker.deposited"], ["100000000"]);
+  assert.deepEqual(done.acted["maker.deposited"], [String(10n * UNIT)]);
   assert.deepEqual(done.acted["maker.deposit-attempt"], []);
 });
 
@@ -522,7 +525,7 @@ test("maker quotes only where its model has a view, and trader fills the better 
     assert.equal(fills[0]!.args.priceBps, 6300);
 
     // The trader has TAKER by now. An RFQ on the market where no maker has a view gets no quote.
-    const unwanted = await trader.ctx.client.createRfq({ marketId: ids.gm2, side: "YES", quantity: "10" });
+    const unwanted = await trader.ctx.client.createRfq({ marketId: ids.gm2, side: "YES", quantity: "1" });
     for (const agent of [makerA, makerB])
       await waitFor("a skip for the RFQ", async () =>
         agent.lines.some((l) => l.event === "quote_skipped" && l.rfqId === unwanted.rfqId && l.reason === "NO_VIEW"),
@@ -615,13 +618,14 @@ test("forecaster submits one signed forecast per window and the API verifies it"
 });
 
 test("trader redeems after FINAL and the payout equals getPosition", { timeout: 900_000 }, async () => {
-  const { shared, generation, params } = platform.deployment;
+  const { generation, params } = platform.deployment;
   const proposer = accounts.proposer;
-  await write(proposer, shared.faucet, agentAbi.faucet as Abi, "claim");
-  await write(proposer, shared.busd, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee) + BigInt(params.minRoleStake)]);
+  const collateral = collateralOf(platform.deployment).address;
+  for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, proposer.address)) await write(proposer, address, abi, fn, [...args]);
+  await write(proposer, collateral, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee) + BigInt(params.minRoleStake)]);
   await write(proposer, generation.registry, agentAbi.registry as Abi, "register");
   await write(proposer, generation.registry, agentAbi.registry as Abi, "joinRole", [ROLE.PROPOSER, BigInt(params.minRoleStake)]);
-  await write(proposer, shared.busd, agentAbi.usd as Abi, "approve", [generation.resolution, 10n * UNIT]);
+  await write(proposer, collateral, agentAbi.usd as Abi, "approve", [generation.resolution, 10n * UNIT]);
 
   // The market closes, the proposer says YES, nobody challenges, a keeper finalizes.
   await untilChainTime((await chainMarket(ids.gm!)).closeAt);
@@ -643,9 +647,10 @@ test("trader redeems after FINAL and the payout equals getPosition", { timeout: 
   await waitFor("the market FINAL in the index", async () => (await anonymous.getMarket({ marketId: ids.gm! })).market.state === "FINAL", 120_000);
 
   const [yes, no] = await chainRead<[bigint, bigint]>(markets(), agentAbi.markets as Abi, "getPosition", [BigInt(ids.gm!), accounts.taker.address]);
-  assert.equal(yes, 10n);
+  // One share: the trader's quantity is maxFillShares / 10 (at least 1).
+  assert.equal(yes, 1n);
   assert.equal(no, 0n);
-  const balance = () => chainRead<bigint>(shared.busd, agentAbi.usd as Abi, "balanceOf", [accounts.taker.address]);
+  const balance = () => chainRead<bigint>(collateral, agentAbi.usd as Abi, "balanceOf", [accounts.taker.address]);
   const balanceBefore = await balance();
 
   const stop = new AbortController();
@@ -659,7 +664,7 @@ test("trader redeems after FINAL and the payout equals getPosition", { timeout: 
   const redeemed = eventsOf(trader, "redeemed")[0]!;
   assert.equal(redeemed.marketId, ids.gm);
   assert.equal(redeemed.finalOutcome, "YES");
-  // A YES share pays one bUSD; the log, the chain balance and the position all agree.
+  // A YES share pays one whole unit of the collateral; the log, the chain balance and the position all agree.
   assert.equal(redeemed.payoutMicros, String(yes * UNIT));
   assert.equal((await balance()) - balanceBefore, yes * UNIT);
   assert.deepEqual(await chainRead(markets(), agentAbi.markets as Abi, "getPosition", [BigInt(ids.gm!), accounts.taker.address]), [0n, 0n]);

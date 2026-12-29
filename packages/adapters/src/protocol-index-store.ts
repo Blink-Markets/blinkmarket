@@ -1,3 +1,4 @@
+import { collateralOf } from "@blink/schemas";
 import type {
   ProtocolAccount,
   ProtocolMarket,
@@ -32,6 +33,7 @@ import type {
   IndexCursor,
   ProjectionChanges,
   ProtocolReader,
+  ProtocolFill,
   ProtocolPosition,
   ProtocolTemplate,
   JurorLedger,
@@ -313,11 +315,14 @@ async function advance(
 export function postgresProtocolIndexStore(pool: Pool): ChainIndexStore {
   const uow = createUnitOfWork(pool);
   return {
-    async protocolParams(deploymentId) {
+    async protocolRules(deploymentId) {
       const deployment = await loadProtocolDeployment(pool, deploymentId);
       return {
-        ...deployment.params,
-        resolutionRules: resolutionRulesOf(deployment),
+        params: {
+          ...deployment.params,
+          resolutionRules: resolutionRulesOf(deployment),
+        },
+        unit: collateralOf(deployment).unit,
       };
     },
     async loadCursor(deploymentId) {
@@ -662,15 +667,17 @@ export function postgresProtocolReader(
       );
       return rows[0]?.data ?? null;
     },
-    async markets({ states, after, limit }) {
+    async markets({ states, after, limit, order }) {
       if (
         !Number.isSafeInteger(limit) ||
         limit < 1 ||
-        (after !== undefined && !/^\d+$/.test(after))
+        (after !== undefined && !/^\d+$/.test(after)) ||
+        (order !== undefined && order !== "asc" && order !== "desc")
       )
         throw new Error("INVALID_MARKET_PAGE");
+      const descending = order === "desc";
       const { rows } = await db.query<{ data: ProtocolMarket }>(
-        `SELECT data FROM protocol.markets WHERE deployment_id=$1 AND ($2::text[] IS NULL OR data->>'state'=ANY($2)) AND ($3::numeric IS NULL OR (data->>'marketId')::numeric>$3) ORDER BY (data->>'marketId')::numeric LIMIT $4`,
+        `SELECT data FROM protocol.markets WHERE deployment_id=$1 AND ($2::text[] IS NULL OR data->>'state'=ANY($2)) AND ($3::numeric IS NULL OR (data->>'marketId')::numeric ${descending ? "<" : ">"} $3) ORDER BY (data->>'marketId')::numeric ${descending ? "DESC" : "ASC"} LIMIT $4`,
         [deploymentId, states ?? null, after ?? null, limit + 1],
       );
       const items = rows.slice(0, limit).map((r) => r.data);
@@ -760,6 +767,29 @@ export function postgresProtocolReader(
         ),
         limit,
         (p) => p.marketId,
+      );
+    },
+    async fills(address, { after, limit }) {
+      checkPage(limit, after, /^\d+:0x[0-9a-f]{64}$/);
+      const [afterBlock, afterDigest] = after?.split(":") ?? [null, null];
+      const { rows } = await db.query<{ data: ProtocolFill; at: string | null }>(
+        `SELECT f.data,b.timestamp::text AS at FROM protocol.fills f
+         LEFT JOIN chain.blocks b ON b.deployment_id=f.deployment_id AND b.number=(f.data->>'blockNumber')::numeric AND b.canonical
+         WHERE f.deployment_id=$1 AND (f.data->>'taker'=$2 OR f.data->>'maker'=$2)
+         AND ($3::numeric IS NULL OR ((f.data->>'blockNumber')::numeric,f.key COLLATE "C")<($3::numeric,$4::text COLLATE "C"))
+         ORDER BY (f.data->>'blockNumber')::numeric DESC,f.key COLLATE "C" DESC LIMIT $5`,
+        [deploymentId, address.toLowerCase(), afterBlock, afterDigest, limit + 1],
+      );
+      return pageOf(
+        {
+          rows: rows.map(({ data, at }) => {
+            // The indexer stores the header of every block with an event: without it the index is damaged.
+            if (at === null) throw new Error("FILL_BLOCK_MISSING");
+            return { data: { ...data, filledAt: Number(at) } };
+          }),
+        },
+        limit,
+        (f) => `${f.blockNumber}:${f.digest}`,
       );
     },
   };

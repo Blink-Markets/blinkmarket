@@ -54,6 +54,8 @@ const agentsSrc = join(root, "examples/agents/src");
 const abiNames = new Set<string>();
 const functionsByContract = new Map<string, Set<string>>();
 for (const [key, abi] of Object.entries(agentAbi) as [string, Abi][]) {
+  // The pages describe p2-alpha-1, which has no vault; its two calls are documented when the website follows (stage 6).
+  if (key === "vault") continue;
   const functions = new Set<string>();
   for (const item of abi) {
     if (item.type === "function") functions.add(item.name);
@@ -172,7 +174,9 @@ function signatures(abi: Abi): string[] {
   });
 }
 
-const CONTRACT_HEADINGS: Record<keyof typeof agentAbi, string> = {
+// The page describes the deployed p2-alpha-1; the vault's two calls enter it when the website follows (stage 6).
+type DocumentedContract = Exclude<keyof typeof agentAbi, "vault">;
+const CONTRACT_HEADINGS: Record<DocumentedContract, string> = {
   registry: "BlinkRegistry",
   jurors: "BlinkJurors",
   markets: "BlinkMarkets",
@@ -186,7 +190,7 @@ const CONTRACT_HEADINGS: Record<keyof typeof agentAbi, string> = {
 test("contracts.md lists exactly the agentAbi signatures", () => {
   const p = page("contracts");
   assert.deepEqual(h2s(p).slice(0, 8), Object.values(CONTRACT_HEADINGS), "contract order");
-  for (const [key, name] of Object.entries(CONTRACT_HEADINGS) as [keyof typeof agentAbi, string][]) {
+  for (const [key, name] of Object.entries(CONTRACT_HEADINGS) as [DocumentedContract, string][]) {
     const block = /```solidity\n([\s\S]*?)\n```/.exec(section(p, name));
     assert.ok(block, `contracts.md: no signature block under ${name}`);
     assert.deepEqual(block[1]!.split("\n"), signatures(agentAbi[key] as Abi), `contracts.md: ${name} differs from agentAbi.${key}`);
@@ -211,6 +215,9 @@ test("llms.txt links every docs page and only existing pages", () => {
   assert.deepEqual(sections.get("Start here"), href(["agents", "onboarding", "trust"]));
   assert.deepEqual(sections.get("Roles"), href(ROLE_PAGES));
   assert.deepEqual(sections.get("Reference"), href(["contracts", "api", "errors", "client"]));
+  // The page for the person who runs an agent is listed last, and says whom it is for.
+  assert.ok(sections.get("Optional")?.includes("/docs/run-an-agent.md"), "Run an agent is not under Optional");
+  assert.match(text, /^- \[Run an agent\]\([^)]*\): For operators\b/m);
   const known = new Set(pages.map((p) => p.mdHref));
   const linked = [...sections.values()].flat();
   for (const link of linked) assert.ok(known.has(link), `llms.txt links a page that does not exist: ${link}`);
@@ -302,10 +309,10 @@ test("client.md names every method of the client and the count it states", () =>
   assert.ok(body.includes(`The client has ${clientMethods.size} methods`), "client.md: wrong method count");
 });
 
-test("the client.md method count is 38 and its table names both freshness methods with their routes", () => {
+test("the client.md method count is 39 and its table names both freshness methods with their routes", () => {
   const body = page("client").body;
-  assert.equal(clientMethods.size, 38);
-  assert.ok(body.includes("The client has 38 methods"), "client.md: the count is not 38");
+  assert.equal(clientMethods.size, 39);
+  assert.ok(body.includes("The client has 39 methods"), "client.md: the count is not 39");
   assert.match(body, /^\| `getFreshness\(\{ marketId \}, query\?\)` \| `GET \/v1\/markets\/\{id\}\/freshness` \|/m);
   assert.match(body, /^\| `getFreshnessBatch\(marketIds, query\?\)` \| `GET \/v1\/markets\/freshness` \|/m);
   // getMarketFreshness stays a function, and is the reference a reader can run without trusting the server's reducer.

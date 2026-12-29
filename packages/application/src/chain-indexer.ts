@@ -82,13 +82,16 @@ const sameHash = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const eventKey = (e: ProtocolEvent) =>
   `${e.blockHash}:${e.txHash}:${e.logIndex}`.toLowerCase();
 
+/** The generation Params and the collateral unit of the deployment the fold serves. */
+type FoldRules = { params: FoldParams; unit: bigint };
+
 // A contradiction between events and projection is a gate condition, not a crash.
 function tryFold(
   events: readonly ProtocolEvent[],
-  rules: FoldParams,
+  { params, unit }: FoldRules,
 ): ProtocolProjection | null {
   try {
-    return foldProtocolEvents(events, rules);
+    return foldProtocolEvents(events, params, unit);
   } catch (error) {
     if (error instanceof ChainProjectionError) return null;
     throw error;
@@ -97,12 +100,12 @@ function tryFold(
 function tryAdvance(
   base: ProtocolProjection,
   events: readonly ProtocolEvent[],
-  rules: FoldParams,
+  { params, unit }: FoldRules,
 ): ProtocolProjection | null {
   let next = base;
   try {
     for (const event of events)
-      next = applyProtocolEvent(next, event, rules);
+      next = applyProtocolEvent(next, event, params, unit);
     return next;
   } catch (error) {
     if (error instanceof ChainProjectionError) return null;
@@ -129,7 +132,7 @@ export function createChainIndexer(deps: {
     throw new Error("INVALID_CHAIN_INDEXER_DEPLOYMENT_BLOCK");
   const baselineNumber = deps.deploymentBlock - 1n;
   let chainVerified = false;
-  let rules: FoldParams;
+  let rules: FoldRules;
 
   const result = (
     gateReason: string | null,
@@ -211,7 +214,7 @@ export function createChainIndexer(deps: {
       checkpoint();
       if (!chainVerified) {
         assertBaseSepolia(await reader.chainId());
-        rules = await store.protocolParams(deploymentId);
+        rules = await store.protocolRules(deploymentId);
         chainVerified = true;
       }
       if (!(await store.loadCursor(deploymentId))) {
@@ -482,7 +485,7 @@ export async function rebuildChainProjection(
     const snapshot = await store.loadSnapshot(deploymentId);
     const rebuilt = tryFold(
       snapshot.events,
-      await store.protocolParams(deploymentId),
+      await store.protocolRules(deploymentId),
     );
     if (!rebuilt) throw new Error("INCONSISTENT_EVENT");
     if (

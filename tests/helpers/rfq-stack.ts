@@ -13,6 +13,7 @@ import {
   type LocalAccount,
   type PublicClient,
 } from "viem";
+import { signatureCheckLimits } from "../../apps/api/src/rate-limit.ts";
 import { buildApi } from "../../apps/api/src/server.ts";
 import { identityCrypto } from "../../packages/adapters/src/identity-crypto.ts";
 import { postgresIdentityStore } from "../../packages/adapters/src/identity-store.ts";
@@ -35,12 +36,13 @@ import { createChainIndexer } from "../../packages/application/src/chain-indexer
 import { createIdentityService } from "../../packages/application/src/identity.ts";
 import { createMarketReadService } from "../../packages/application/src/market-read.ts";
 import { createRfqService } from "../../packages/application/src/rfq-relay.ts";
-import { quoteTypes, type QuoteFields } from "../../packages/schemas/src/index.ts";
+import { collateralOf, quoteTypes, type QuoteFields } from "../../packages/schemas/src/index.ts";
 import { createBlinkClient } from "../../packages/client/src/index.ts";
 import { deployAlphaProtocol, startAnvil } from "./anvil.ts";
 import { contractWalletArtifacts } from "./contract-wallet.ts";
 import { createTestDatabase } from "./database.ts";
 import { seedProtocolDeployment } from "./protocol-index.ts";
+import { claimAsSharesCalls, type Call } from "./shares.ts";
 
 export const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, Abi>;
 export type Who =
@@ -136,9 +138,11 @@ export async function startRfqStack() {
       identity,
       reader: publicReader,
       verifier,
+      signatureLimits: signatureCheckLimits(),
       deployment: {
         markets: d.generation.markets,
         maxFillShares: d.params.maxFillShares,
+        unit: collateralOf(d).unit,
         feeBps: d.params.feeBps,
         makerFeeShareBps: d.params.makerFeeShareBps,
       },
@@ -153,6 +157,7 @@ export async function startRfqStack() {
       reader: publicReader,
       content: contentStore,
       deployment: () => loadProtocolDeployment(t.pool, d.deploymentId),
+      unit: collateralOf(d).unit,
     });
     const api = buildApi({ identity, services: [rfq, reads] });
     api.log.level = "silent";
@@ -209,13 +214,17 @@ export async function startRfqStack() {
     const mread = <T = any>(functionName: string, args: readonly unknown[] = []) =>
       read<T>(markets, protocolAbi.markets, functionName, args);
 
-    /** The calls an account makes to join the protocol as `role`; sent by the account itself. */
-    const onboardingCalls = (role: number | null) => {
-      const calls: [string, Abi, string, readonly unknown[]][] = [
-        [d.shared.faucet, protocolAbi.faucet, "claim", []],
+    const vault = collateralOf(d).address;
+    /**
+     * The calls an account makes to join the protocol as `role`; sent by the account itself, and `holder` is that
+     * account: claim the bUSD, turn all of it into vault shares, approve the shares, register and join.
+     */
+    const onboardingCalls = (role: number | null, holder: Address) => {
+      const calls: Call[] = [
+        ...claimAsSharesCalls(d, holder),
         ...[d.generation.registry, markets, d.generation.resolution].map(
           (spender): [string, Abi, string, readonly unknown[]] => [
-            d.shared.busd,
+            vault,
             erc20Abi as Abi,
             "approve",
             [spender, 2n ** 256n - 1n],
@@ -252,12 +261,12 @@ export async function startRfqStack() {
       },
       /** An EOA joins the protocol (faucet, approvals, register, role). */
       async onboard(who: Who, role: number | null) {
-        for (const [address, abi, fn, args] of onboardingCalls(role))
+        for (const [address, abi, fn, args] of onboardingCalls(role, anvil.accounts[who].address))
           await write(anvil.accounts[who], address, abi, fn, args);
       },
       /** A contract wallet does the same through its owner. */
       async onboardWallet(wallet: Address, owner: LocalAccount, role: number | null) {
-        for (const [address, abi, fn, args] of onboardingCalls(role))
+        for (const [address, abi, fn, args] of onboardingCalls(role, wallet))
           await write(
             owner,
             wallet,
@@ -266,8 +275,8 @@ export async function startRfqStack() {
             [address, 0n, encodeFunctionData({ abi, functionName: fn, args } as never)],
           );
       },
-      async depositMaker(who: Who, micros: bigint) {
-        await write(anvil.accounts[who], markets, protocolAbi.markets, "depositMaker", [micros]);
+      async depositMaker(who: Who, amount: bigint) {
+        await write(anvil.accounts[who], markets, protocolAbi.markets, "depositMaker", [amount]);
       },
       /**
        * createMarket is bounded by what the jurors have at stake: the stake that carries a level-0 round costs a tenth of
@@ -276,14 +285,14 @@ export async function startRfqStack() {
       async stakeJurors() {
         const stake = 1000n * 10n ** 18n;
         for (const juror of [anvil.accounts.arbiter, anvil.account(10), anvil.account(11)]) {
-          for (const [address, abi, fn, args] of onboardingCalls(null))
+          for (const [address, abi, fn, args] of onboardingCalls(null, juror.address))
             await write(juror, address, abi, fn, args);
           await write(juror, d.shared.token, erc20Abi as Abi, "approve", [d.generation.jurors, stake]);
           await write(juror, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);
         }
       },
-      /** A class-B market, open now, closing `closeIn` seconds from now; its spec is stored unless `readableSpec` is false; `maxPairs` counts against the jurors' security room. */
-      async createOpenMarket(closeIn = 600n, readableSpec = true, maxPairs = 100n) {
+      /** A class-B market, open now, closing `closeIn` seconds from now; its spec is stored unless `readableSpec` is false; `maxPairs` counts against the jurors' security room and the creator's limit (25 pairs at the minimum stake). */
+      async createOpenMarket(closeIn = 600n, readableSpec = true, maxPairs = 10n) {
         const parserHash = keccak256(toBytes("rfq-stack-parser"));
         // A spec the API can read, so that an agent's model can be asked about the market.
         const title = "rfq-stack-spec-" + Math.random();
@@ -384,7 +393,7 @@ export async function startRfqStack() {
           maker: maker.toLowerCase(),
           taker: taker.toLowerCase(),
           side: "0",
-          quantity: "10",
+          quantity: "5",
           priceBps: "4000",
           validAfter: String(now),
           expiresAt: String(now + 60n),

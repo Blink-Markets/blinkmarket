@@ -10,6 +10,7 @@ import {
   forecastTypes,
   type ForecastMessage,
 } from "../packages/schemas/src/index.ts";
+import { createTokenBucket } from "../apps/api/src/rate-limit.ts";
 import { testAccounts } from "./helpers/protocol-fixture.ts";
 import {
   ANCHOR,
@@ -229,6 +230,128 @@ test("rejects after deadline", async () => {
   }
 });
 
+test("the same Idempotency-Key with a different forecast body is IDEMPOTENCY_CONFLICT", async () => {
+  const { f, window } = await setup();
+  try {
+    const key = "forecast-idempotency-conflict";
+    const firstMessage = f.message(a, window, { probabilityBps: 6100 });
+    const first = await f.app.inject({
+      method: "POST",
+      url: "/v1/markets/1/forecasts",
+      headers: {
+        "idempotency-key": key,
+        authorization: "Bearer " + f.agents.a.apiKey,
+      },
+      payload: f.body(firstMessage, await f.sign(a, firstMessage)),
+    });
+    assert.equal(first.statusCode, 201, first.body);
+    const replay = await f.app.inject({
+      method: "POST",
+      url: "/v1/markets/1/forecasts",
+      headers: {
+        "idempotency-key": key,
+        authorization: "Bearer " + f.agents.a.apiKey,
+      },
+      payload: f.body(firstMessage, await f.sign(a, firstMessage)),
+    });
+    assert.equal(replay.statusCode, 201, replay.body);
+    assert.deepEqual(replay.json(), first.json());
+    const changed = f.message(a, window, { probabilityBps: 6200 });
+    const conflict = await f.app.inject({
+      method: "POST",
+      url: "/v1/markets/1/forecasts",
+      headers: {
+        "idempotency-key": key,
+        authorization: "Bearer " + f.agents.a.apiKey,
+      },
+      payload: f.body(changed, await f.sign(a, changed)),
+    });
+    assert.equal(conflict.statusCode, 409, conflict.body);
+    assert.equal(conflict.json().code, "IDEMPOTENCY_CONFLICT");
+    assert.equal((await f.stored()).submissions, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an Idempotency-Key belongs to one answer of one wallet, and only an admitted answer takes it", async () => {
+  const { f, window } = await setup();
+  try {
+    const later = await f.addWindow(1200);
+    const send = async (
+      agent: { apiKey: string },
+      signer: typeof a,
+      at: typeof window,
+      signature?: string,
+    ) => {
+      const message = f.message(signer, at);
+      return f.app.inject({
+        method: "POST",
+        url: "/v1/markets/1/forecasts",
+        headers: { "idempotency-key": "k", authorization: "Bearer " + agent.apiKey },
+        payload: f.body(message, signature ?? (await f.sign(signer, message))),
+      });
+    };
+    // A refused answer does not use the key up.
+    const refused = await send(f.agents.a, a, later, "0x" + "11".repeat(65));
+    assert.equal(refused.json().code, "INVALID_FORECAST_SIGNATURE", refused.body);
+    assert.equal((await send(f.agents.a, a, window)).statusCode, 201);
+    // The same key for the next window is another answer.
+    const reused = await send(f.agents.a, a, later);
+    assert.equal(reused.statusCode, 409, reused.body);
+    assert.equal(reused.json().code, "IDEMPOTENCY_CONFLICT");
+    // Another wallet's key space is its own.
+    assert.equal((await send(f.agents.b, b, window)).statusCode, 201);
+    assert.equal((await f.stored()).submissions, 2);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a retry with the stored signature needs no signature check; a different one is checked", async () => {
+  const { f, window } = await setup();
+  try {
+    const message = f.message(a, window);
+    const body = f.body(message, await f.sign(a, message));
+    const first = await f.post(1, f.agents.a, body);
+    assert.equal(first.statusCode, 201, first.body);
+    let checks = 0;
+    f.hooks.whileVerifying = () => void checks++;
+    const retry = await f.post(1, f.agents.a, body);
+    assert.equal(retry.statusCode, 201, retry.body);
+    assert.deepEqual(retry.json(), first.json());
+    assert.equal(checks, 0);
+    const forged = await f.post(1, f.agents.a, f.body(message, "0x" + "11".repeat(65)));
+    assert.equal(forged.statusCode, 400, forged.body);
+    assert.equal(checks, 1);
+    assert.equal((await f.stored()).submissions, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a signature for another market is refused even after this window already has a submission", async () => {
+  const f = await forecastFixture({ markets: [1, 2] });
+  try {
+    const window1 = await f.addWindow(600, { marketId: 1 });
+    const window2 = await f.addWindow(600, { marketId: 2 });
+    const accepted = await f.submit(f.agents.a, a, window2);
+    assert.equal(accepted.statusCode, 201, accepted.body);
+    const signedForMarket1 = f.message(a, window1);
+    const postedToMarket2 = f.message(a, window2);
+    const res = await f.post(
+      2,
+      f.agents.a,
+      f.body(postedToMarket2, await f.sign(a, signedForMarket1)),
+    );
+    assert.equal(res.statusCode, 400, res.body);
+    assert.equal(res.json().code, "INVALID_FORECAST_SIGNATURE");
+    assert.equal((await f.stored()).submissions, 1);
+  } finally {
+    await f.close();
+  }
+});
+
 test("one per window", async () => {
   const { f, window } = await setup();
   try {
@@ -408,4 +531,43 @@ test("the platform holds no signing key: services import no key-to-account helpe
   assert.ok(sources.length > 50);
   for (const file of sources)
     assert.doesNotMatch(readFileSync(file, "utf8"), /privateKeyToAccount|mnemonicToAccount/, file);
+});
+
+test("a key over its signature-check limit is 429 and the node is not asked; a stored answer still replays", async () => {
+  let clock = 0;
+  const now = () => clock;
+  const f = await forecastFixture({
+    signatureLimits: {
+      perKey: createTokenBucket({ capacity: 2, refillPerSecond: 0.5, now }),
+      perIp: createTokenBucket({ capacity: 3, refillPerSecond: 0.25, now }),
+    },
+  });
+  try {
+    const window = await f.addWindow(600);
+    let asked = 0;
+    f.hooks.whileVerifying = () => void asked++;
+    const answer = f.message(a, window);
+    const signed = f.body(answer, await f.sign(a, answer));
+    const forged = f.body(answer, await f.sign(stranger, answer));
+    assert.equal((await f.post(1, f.agents.a, forged)).json().code, "INVALID_FORECAST_SIGNATURE");
+    assert.equal((await f.post(1, f.agents.a, signed)).statusCode, 201);
+    // Over the limit: a forged retry is refused without a check, the stored signature needs none.
+    const limited = await f.post(1, f.agents.a, forged);
+    assert.deepEqual(
+      [limited.statusCode, limited.json().code, limited.json().retryable],
+      [429, "RATE_LIMITED", true],
+    );
+    assert.equal(limited.headers["retry-after"], "2");
+    assert.equal((await f.post(1, f.agents.a, signed)).statusCode, 201);
+    assert.equal(asked, 2);
+    // Another key has its own allowance, until the IP's is used up.
+    assert.equal((await f.submit(f.agents.b, b, window)).statusCode, 201);
+    const byIp = await f.submit(f.agents.c, c, window);
+    assert.deepEqual([byIp.statusCode, byIp.headers["retry-after"]], [429, "4"]);
+    assert.equal(asked, 3);
+    clock += 4000;
+    assert.equal((await f.submit(f.agents.c, c, window)).statusCode, 201);
+  } finally {
+    await f.close();
+  }
 });

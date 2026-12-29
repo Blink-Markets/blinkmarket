@@ -96,18 +96,31 @@ test("real PostgreSQL: an insert that waits on the per-RFQ lock reads the clock 
     const holder = await owner.connect();
     try {
       await holder.query("BEGIN");
+      const { pid } = (await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!;
       await holder.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["rfq:quotes:" + rfqId]);
       const waiting = store.addQuote(quoteInput(rfqId, address(1), 1), 20);
       let settled = false;
       void waiting.then(() => (settled = true), () => (settled = true));
-      await new Promise((r) => setTimeout(r, 500));
-      assert.equal(settled, false, "the insert must be waiting for the lock");
+      // Until another backend waits for the advisory lock that the holder has.
+      let blocked = false;
+      for (let i = 0; i < 1000 && !blocked && !settled; i++) {
+        blocked =
+          (
+            await owner.query(
+              "SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND $1=ANY(pg_blocking_pids(pid))",
+              [pid],
+            )
+          ).rows.length > 0;
+        if (!blocked) await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.equal(blocked && !settled, true, "the insert must be waiting for the lock");
       // Time passes while it waits: the RFQ (open until NOW + 30) closes.
       now = NOW + 31;
       await holder.query("COMMIT");
       assert.equal(await waiting, "CLOSED");
     } finally {
-      holder.release();
+      // Destroys the session, so a failure above cannot leave the lock held.
+      holder.release(true);
     }
     assert.equal((await owner.query("SELECT count(*)::int AS n FROM rfq.quotes")).rows[0].n, 0);
   });

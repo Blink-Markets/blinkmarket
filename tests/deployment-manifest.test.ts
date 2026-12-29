@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  collateralOf,
   governorDefaults,
   parseProtocolDeployment,
   presets,
@@ -119,4 +120,109 @@ test("the committed p2-alpha-1 manifest parses as v2 and matches the verified ha
   assert.equal(result.manifest.chainId, 84532);
   assert.equal(result.manifest.generation.index, 1);
   assert.equal(result.manifest.params.jurorUnstakeCooldown, 172800);
+});
+
+const withVault = () => ({
+  ...v2(),
+  collateral: {
+    vault: address(30),
+    asset: address(11),
+    decimals: 18,
+    rateWad: "40000000000000000",
+  },
+});
+
+test("a manifest without collateral counts in 6-decimal bUSD", () => {
+  const parsed = parseProtocolDeployment(v2());
+  assert.ok(parsed.ok);
+  assert.deepEqual(collateralOf(parsed.manifest), {
+    address: address(11),
+    decimals: 6,
+    unit: 1_000_000n,
+  });
+});
+
+test("a manifest with a vault counts in its share, with 18 decimals", () => {
+  const parsed = parseProtocolDeployment(withVault());
+  assert.ok(parsed.ok, parsed.ok ? "" : parsed.reason);
+  assert.deepEqual(collateralOf(parsed.manifest), {
+    address: address(30),
+    asset: address(11),
+    decimals: 18,
+    unit: 10n ** 18n,
+  });
+});
+
+test("a vault manifest with other than 18 decimals is refused", () => {
+  // 18 is the only vault there is: a share of any other decimals would be counted in the wrong unit.
+  for (const decimals of [4, 6, 17, 19])
+    assert.equal(
+      parseProtocolDeployment({ ...withVault(), collateral: { ...withVault().collateral, decimals } }).ok,
+      false,
+      `decimals ${decimals}`,
+    );
+});
+
+test("the asset of a vault is not the vault or a contract of the generation", () => {
+  const withAsset = (asset: string, previousRegistry: string | null = null) => {
+    const manifest = withVault();
+    manifest.collateral.asset = asset;
+    manifest.generation.previousRegistry = previousRegistry as never;
+    return parseProtocolDeployment(manifest).ok;
+  };
+  const { vault } = withVault().collateral;
+  const { registry, jurors, markets, resolution } = v2().generation;
+  assert.equal(withAsset(vault), false, "the vault itself");
+  assert.equal(withAsset(vault.toUpperCase().replace("0X", "0x")), false, "the vault in another case");
+  for (const [label, asset] of [["registry", registry], ["jurors", jurors], ["markets", markets], ["resolution", resolution]] as const)
+    assert.equal(withAsset(asset), false, label);
+  assert.equal(withAsset(address(24), address(24)), false, "the previous registry");
+  // The local case: the vault wraps the test bUSD, which is a shared contract.
+  assert.equal(withAsset(v2().shared.busd), true, "shared.busd");
+  assert.equal(withAsset(address(40)), true, "an address outside the manifest");
+});
+
+test("a malformed collateral is refused", () => {
+  const good = withVault().collateral;
+  for (const [label, collateral] of [
+    ["decimals below 4", { ...good, decimals: 3 }],
+    ["decimals above 18", { ...good, decimals: 19 }],
+    ["fractional decimals", { ...good, decimals: 6.5 }],
+    ["rate as a number", { ...good, rateWad: 4e16 }],
+    ["rate with a sign", { ...good, rateWad: "-1" }],
+    ["zero vault", { ...good, vault: address(0) }],
+    ["a vault that is another slot", { ...good, vault: address(13) }],
+    ["an unknown field", { ...good, extra: 1 }],
+    ["a missing asset", { vault: good.vault, decimals: 18, rateWad: good.rateWad }],
+  ] as const)
+    assert.equal(parseProtocolDeployment({ ...v2(), collateral }).ok, false, label);
+});
+
+test("tokenPriceMicros is a number or a decimal string", () => {
+  const price = (tokenPriceMicros: unknown) =>
+    parseProtocolDeployment({ ...v2(), tokenPriceMicros });
+  const big = price("1000000000000000000");
+  assert.ok(big.ok);
+  assert.equal(BigInt(big.manifest.tokenPriceMicros), 10n ** 18n);
+  const small = price(1_000_000);
+  assert.ok(small.ok);
+  assert.equal(small.manifest.tokenPriceMicros, 1_000_000);
+  for (const bad of ["0", "-1", "1.5", "abc", "", 0, -1, 1.5, "01"])
+    assert.equal(price(bad).ok, false, String(bad));
+});
+
+test("the committed p2-alpha-1 manifest counts in 6-decimal bUSD, with its parse unchanged", () => {
+  const raw = JSON.parse(
+    readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"),
+  );
+  const result = parseProtocolDeployment(raw);
+  assert.ok(result.ok, result.ok ? "" : result.reason);
+  assert.deepEqual(result.manifest, raw);
+  assert.equal("collateral" in result.manifest, false);
+  assert.equal(result.manifest.tokenPriceMicros, 1_000_000);
+  assert.deepEqual(collateralOf(result.manifest), {
+    address: raw.shared.busd,
+    decimals: 6,
+    unit: 1_000_000n,
+  });
 });

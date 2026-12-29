@@ -15,7 +15,7 @@
         }
       },
       "closeInSeconds": 300,
-      "maxPairs": 20,
+      "maxPairs": 6,
       "sources": { "https://example.com/q3-results": "sources/normal.txt" }
     },
     "dispute": {
@@ -28,7 +28,7 @@
         "sources": ["https://example.com/acquisition"]
       },
       "closeInSeconds": 200,
-      "maxPairs": 20
+      "maxPairs": 6
     },
     "creation": {
       "spec": {
@@ -52,7 +52,7 @@
         "sources": ["https://example.com/timeout"]
       },
       "closeInSeconds": 300,
-      "maxPairs": 20
+      "maxPairs": 6
     },
     "suggestion": {
       "spec": {
@@ -64,7 +64,7 @@
         "sources": ["https://example.com/factory"]
       },
       "closeInSeconds": 300,
-      "maxPairs": 20
+      "maxPairs": 6
     }
   },
   "suggestions": {

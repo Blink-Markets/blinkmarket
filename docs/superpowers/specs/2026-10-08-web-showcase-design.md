@@ -84,7 +84,7 @@ No packages are added: CSS scroll-driven animations, IntersectionObserver, the W
 ### 4.1 Shared
 
 - `SiteHeader`: the `Blink` wordmark, Markets, How it works, Docs, GitHub (`https://github.com/Blink-Markets/blinkmarket`).
-- `TestnetStrip` (small permanent mono text): `BASE SEPOLIA TESTNET · TEST ASSETS HAVE NO VALUE · NO TRADING ON THIS SITE`.
+- `TestnetStrip` (small permanent mono text): `BASE SEPOLIA TESTNET · NO TRADING ON THIS SITE`.
 - `SiteFooter`: a one-sentence project status + a repo link.
 
 ### 4.2 `/`

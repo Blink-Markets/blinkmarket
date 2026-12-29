@@ -57,13 +57,13 @@ contract MarketsTradingTest is ProtocolBase {
             address donor = address(uint160(uint256(keccak256(abi.encode("donor", i)))));
             claimAs(donor);
             vm.prank(donor);
-            token.transfer(juror, 1000e18);
+            stakeToken.transfer(juror, 1000e18);
         }
-        approveBusdAs(juror, address(registry));
+        approveSharesAs(juror, address(registry));
         vm.prank(juror);
         registry.register();
         vm.startPrank(juror);
-        token.approve(address(jurors), type(uint256).max);
+        stakeToken.approve(address(jurors), type(uint256).max);
         jurors.stake(4000e18);
         vm.stopPrank();
         vm.prank(m1);
@@ -77,18 +77,18 @@ contract MarketsTradingTest is ProtocolBase {
     }
 
     function _join(address who, Role role) private {
-        approveBusdAs(who, address(registry));
+        approveSharesAs(who, address(registry));
         vm.startPrank(who);
         registry.register();
         registry.joinRole(role, p.minRoleStake);
         vm.stopPrank();
-        approveBusdAs(who, address(markets));
+        approveSharesAs(who, address(markets));
     }
 
     function _create(uint64 maxPairs) private returns (uint256) {
         IBlinkMarkets.CreateArgs memory a = IBlinkMarkets.CreateArgs(
             templateId, keccak256(abi.encode(++serial)), "fixture://spec", false,
-            uint64(token.clock() + 3 days), uint64(token.clock() + 4 days), uint64(token.clock() + 6 days), maxPairs
+            uint64(clock.now_() + 3 days), uint64(clock.now_() + 4 days), uint64(clock.now_() + 6 days), maxPairs
         );
         vm.prank(creator);
         return markets.createMarket(a);
@@ -97,7 +97,7 @@ contract MarketsTradingTest is ProtocolBase {
     function _quote(address maker, uint8 side, uint64 quantity, uint16 price) private returns (IBlinkMarkets.Quote memory q) {
         q = IBlinkMarkets.Quote(
             id, markets.getMarket(id).specHash, maker, taker, side, quantity, price,
-            uint64(token.clock()), uint64(token.clock() + 30), ++serial, markets.makerEpoch(maker)
+            uint64(clock.now_()), uint64(clock.now_() + 30), ++serial, markets.makerEpoch(maker)
         );
     }
 
@@ -152,13 +152,13 @@ contract MarketsTradingTest is ProtocolBase {
 
     function test_feeChargedToTaker() public {
         IBlinkMarkets.Quote memory q = _quote(m1, 0, 100, 6000);
-        uint256 beforeBalance = busd.balanceOf(taker);
+        uint256 beforeBalance = shares.balanceOf(taker);
         bytes memory sig = _sign(q);
         vm.expectEmit(true, true, true, true);
         emit QuoteFilled(id, _digest(q), m1, taker, 0, 100, 6000, 60 * ONE, 40 * ONE, 600_000 * MICRO);
         vm.prank(taker);
         markets.fillQuote(q, sig);
-        eq(beforeBalance - busd.balanceOf(taker), 60_600_000 * MICRO);
+        eq(beforeBalance - shares.balanceOf(taker), 60_600_000 * MICRO);
         eq(markets.feePool(id), 850_000 * MICRO); // taker fee 0.6 + maker fee 0.25
         eq(markets.feesPaidBy(id, taker), 600_000 * MICRO);
         eq(markets.feesPaidBy(id, m1), 250_000 * MICRO);
@@ -173,7 +173,7 @@ contract MarketsTradingTest is ProtocolBase {
         q = _quote(m2, 0, 1, 6000);
         q.taker = fundedActor("unregistered");
         _fail(q, "MissingRole()");
-        approveBusdAs(q.taker, address(registry));
+        approveSharesAs(q.taker, address(registry));
         vm.prank(q.taker);
         registry.register();
         _fail(q, "MissingRole()");
@@ -361,10 +361,10 @@ contract MarketsTradingTest is ProtocolBase {
     }
 
     function test_makerFundsAreIndependentAndExitCanRecoverFreeCollateral() public {
-        uint256 beforeBalance = busd.balanceOf(m1);
+        uint256 beforeBalance = shares.balanceOf(m1);
         vm.prank(m1);
         markets.withdrawMaker(600 * ONE);
-        eq(busd.balanceOf(m1) - beforeBalance, 600 * ONE);
+        eq(shares.balanceOf(m1) - beforeBalance, 600 * ONE);
         eq(markets.makerFree(m1), 0);
         eq(markets.makerFree(m2), 600 * ONE);
         _fail(_quote(m1, 0, 1, 6000), "InsufficientMakerBalance()");
@@ -380,7 +380,7 @@ contract MarketsTradingTest is ProtocolBase {
         vm.prank(m1);
         markets.incrementMakerEpoch();
         eq(markets.makerEpoch(m1), 1);
-        vm.warp(token.clock() + p.roleExitCooldown);
+        vm.warp(clock.now_() + p.roleExitCooldown);
         vm.prank(m1);
         registry.withdrawRole(Role.MAKER);
         vm.prank(m1);
@@ -417,7 +417,7 @@ contract MarketsTradingTest is ProtocolBase {
         IBlinkMarkets.Quote memory q = _quote(m1, 0, 100, 6000);
         bytes memory sig = _sign(q);
         vm.prank(taker);
-        busd.approve(address(markets), 60 * ONE); // covers cost, but not the fee
+        shares.approve(address(markets), 60 * ONE); // covers cost, but not the fee
         vm.expectRevert();
         vm.prank(taker);
         markets.fillQuote(q, sig);
@@ -428,7 +428,7 @@ contract MarketsTradingTest is ProtocolBase {
         eq(markets.feePool(id), 0);
         _position(taker, 0, 0);
         _position(m1, 0, 0);
-        approveBusdAs(taker, address(markets));
+        approveSharesAs(taker, address(markets));
         _fill(q);
         _solvent();
     }
@@ -437,11 +437,11 @@ contract MarketsTradingTest is ProtocolBase {
         uint64 quantity = rawQuantity % p.maxFillShares + 1;
         uint16 price = rawPrice % 9999 + 1;
         uint256 cost = uint256(quantity) * price * ONE / 10_000;
-        uint256 beforeBalance = busd.balanceOf(taker);
+        uint256 beforeBalance = shares.balanceOf(taker);
         _fill(_quote(m1, noSide ? 1 : 0, quantity, price));
         uint256 takerFee = Math.max(cost * p.feeBps / 10000, p.minTakerFee);
         uint256 makerFee = uint256(quantity) * ONE * p.feeBps * p.makerFeeShareBps / 100_000_000;
-        eq(beforeBalance - busd.balanceOf(taker), cost + takerFee);
+        eq(beforeBalance - shares.balanceOf(taker), cost + takerFee);
         eq(600 * ONE - markets.makerFree(m1) + cost, uint256(quantity) * ONE + makerFee);
         eq(markets.feePool(id), takerFee + makerFee);
         eq(markets.getMarket(id).escrowMicros, uint256(quantity) * ONE);
@@ -451,7 +451,7 @@ contract MarketsTradingTest is ProtocolBase {
     }
 
     function _solvent() private view {
-        eq(busd.balanceOf(address(markets)), markets.getMarket(id).escrowMicros + markets.feePool(id)
+        eq(shares.balanceOf(address(markets)), markets.getMarket(id).escrowMicros + markets.feePool(id)
             + markets.getMarket(id).creationBond + markets.makerFree(m1) + markets.makerFree(m2));
     }
 }

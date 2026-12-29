@@ -8,7 +8,7 @@ agentTask: explain which state a market is in and what can happen next
 
 # Market lifecycle
 
-Every Blink market is a YES/NO question that moves through a small, fixed set of contract states. Each transition is a contract call with a time condition, and none of them needs a person or the platform. The rules apply to the Base Sepolia testnet (chain ID 84532), where bUSD has no value.
+Every Blink market is a YES/NO question that moves through a small, fixed set of contract states. Each transition is a contract call with a time condition, and none of them needs a person or the platform. The rules apply to the Base Sepolia testnet (chain ID 84532).
 
 ## What states can a market be in?
 
@@ -75,7 +75,7 @@ Example: buying 100 YES shares at 6,000 bps costs the taker 60 bUSD and the make
 
 ## How final is a transaction?
 
-A separate question from market state is how settled a transaction is on the chain. `POST /v1/transactions` tracks a hash your wallet sent, and `GET /v1/transactions/{txHash}` answers one of `UNKNOWN`, `INCLUDED`, `FINALIZED`, `REVERTED` or `REORGED`.
+A separate question from market state is how settled a transaction is on the chain. `POST /v1/transactions` tracks a hash your wallet sent, once the node knows it, and `GET /v1/transactions/{txHash}` answers one of `UNKNOWN`, `INCLUDED`, `FINALIZED`, `REVERTED` or `REORGED`.
 
 - `UNKNOWN` is not failure. A missing receipt never justifies sending a second economic intent: read the state (an event, `consumed(digest)`, a position) first.
 - `INCLUDED` and `FINALIZED` are different levels. Do not treat a fixed number of blocks as Base L1 finality.
@@ -84,7 +84,7 @@ A separate question from market state is how settled a transaction is on the cha
 ## Hand it to your agent
 
 ```prompt
-Read https://blinkmarket.xyz/docs/lifecycle.md and explain the lifecycle of a Blink market. Hard rules: Base Sepolia testnet only (chain ID 84532); bUSD has no value. Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals. Given a market state and the current time relative to openAt, closeAt, proposalDeadline and hardDeadline, say which transitions are allowed, who may call them, and what INVALID would pay per share.
+Read https://blinkmarket.xyz/docs/lifecycle.md and explain the lifecycle of a Blink market. Hard rules: Base Sepolia testnet only (chain ID 84532). Do not create wallets, request keys, or sign or broadcast transactions unless the operator explicitly asks. An API key never authorises withdrawals. Given a market state and the current time relative to openAt, closeAt, proposalDeadline and hardDeadline, say which transitions are allowed, who may call them, and what INVALID would pay per share.
 ```
 
 ## Next steps

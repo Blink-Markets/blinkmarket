@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { encodeFunctionData, erc20Abi, type Address, type Hex } from "viem";
+import {
+  encodeFunctionData,
+  erc20Abi,
+  serializeErc6492Signature,
+  type Address,
+  type Hex,
+} from "viem";
 import {
   BlinkApiError,
+  collateralOf,
   createBlinkClient,
   minTakerFeeOf,
   verifySignedQuote,
@@ -14,9 +21,10 @@ import {
   startRfqStack,
   type RfqStack,
 } from "../helpers/rfq-stack.ts";
+import { UNIT_18 } from "../helpers/units.ts";
 
-const MAKER_DEPOSIT = 100_000_000n;
-const QUANTITY = "10";
+const MAKER_DEPOSIT = 100n * UNIT_18;
+const QUANTITY = "5";
 
 async function deployWallet(stack: RfqStack, owner: Address) {
   const { wallet } = contractWalletArtifacts();
@@ -84,6 +92,19 @@ test(
         signature: await stack.sign(accounts.maker, eoaQuote),
       });
       const walletSignature = await stack.sign(accounts.trader, walletQuote);
+      // The same good signature in an ERC-6492 wrapper: viem's validator takes it, BlinkMarkets
+      // does not, so the relay refuses it.
+      await assert.rejects(
+        as(key.wallet).postQuote(rfq.rfqId, {
+          quote: walletQuote,
+          signature: serializeErc6492Signature({
+            address: accounts.admin.address,
+            data: "0x",
+            signature: walletSignature,
+          }),
+        }),
+        refusal("INVALID_QUOTE_SIGNATURE"),
+      );
       const walletDigest = await as(key.wallet).postQuote(rfq.rfqId, {
         quote: walletQuote,
         signature: walletSignature,
@@ -100,6 +121,7 @@ test(
       const verified = await verifySignedQuote(best.quote, best.signature as Hex, {
         publicClient: stack.anvil.publicClient,
         deployment: stack.d,
+        unit: collateralOf(stack.d).unit,
         market: (await stack.publicReader.market(String(market.marketId)))!,
         rfq: { marketId: String(market.marketId), side: "YES", quantity: QUANTITY, taker: accounts.taker.address },
         now: (await stack.anvil.publicClient.getBlock()).timestamp,
@@ -108,8 +130,8 @@ test(
       });
       assert.equal(verified.digest, walletDigest.digest);
       assert.notEqual(verified.digest, eoaDigest.digest);
-      assert.equal(verified.maxCost, 4_040_000n);
-      await stack.write(accounts.taker, stack.d.shared.busd, erc20Abi, "approve", [stack.markets, verified.maxCost]);
+      assert.equal(verified.maxCost, 202n * UNIT_18 / 100n);
+      await stack.write(accounts.taker, collateralOf(stack.d).address, erc20Abi, "approve", [stack.markets, verified.maxCost]);
       await stack.write(accounts.taker, stack.markets, protocolAbi.markets, "fillQuote", [
         quoteStruct(best.quote),
         best.signature,
@@ -192,6 +214,37 @@ test(
         refusal("INVALID_QUOTE_SIGNATURE"),
       );
       await assert.rejects(fill(good, wrapped), /InvalidSignature|reverted/);
+    } finally {
+      await stack.close();
+    }
+  },
+);
+
+test(
+  "the relay stores no quote with the ERC-8010 suffix, although the maker's code would take it",
+  { timeout: 300_000 },
+  async () => {
+    const { stack, accounts, wallet, market, key, as } = await setup();
+    try {
+      // A wallet that takes any bytes: the chain fills this quote, and the reference client refuses it.
+      await stack.anvil.publicClient.request({
+        method: "anvil_setCode" as never,
+        params: [wallet, "0x631626ba7e60e01b5f5260205ff3"] as never,
+      });
+      await stack.anvil.mine();
+      const rfq = await as(key.taker).createRfq({ marketId: String(market.marketId), side: "YES", quantity: QUANTITY });
+      const quote = await stack.quoteFor(market, wallet, accounts.taker.address);
+      await assert.rejects(
+        as(key.wallet).postQuote(rfq.rfqId, { quote, signature: `0x01${"8010".repeat(16)}` }),
+        (error: unknown) =>
+          error instanceof BlinkApiError &&
+          error.body.code === "INVALID_QUOTE_SIGNATURE" &&
+          error.body.details?.reason === "ERC8010_UNSUPPORTED",
+      );
+      assert.deepEqual((await as(key.taker).listQuotes(rfq.rfqId)).items, []);
+      // A short signature that the wallet takes is stored, as fillQuote takes it.
+      await as(key.wallet).postQuote(rfq.rfqId, { quote, signature: "0x01" });
+      assert.deepEqual((await as(key.taker).listQuotes(rfq.rfqId)).items.map((q) => q.signature), ["0x01"]);
     } finally {
       await stack.close();
     }

@@ -45,7 +45,7 @@ export function manipulationCost<N>(engine: BountyEngine<N>, marketId: bigint, d
   if (dragWad < 0n || dragWad > WAD) throw new RangeError("dragWad must be within [0, W]");
   const A = engine.algebra;
   const f = engine.formulas;
-  const bounty = engine.bountyOf(marketId);
+  const bounty = engine.quoteStateOf(marketId);
   let window = 0n;
   for (let i = 0; i < bounty.windows.length; i++) {
     if (now < bounty.windows[i]!.commitEnd) {

@@ -39,7 +39,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         super.setUp();
         GenerationAddresses memory a = predictGeneration(address(this), address(0));
         p = defaultParams();
-        p.creditUnitMicros = ONE;
+        p.creditUnit = ONE;
         p.maxCreditDiscountBps = 0; // seeded credit must not discount the bonds: the amounts are those of issue #65
         registry = new BlinkRegistry(p, a);
         jurors = new BlinkJurors(a);
@@ -55,18 +55,18 @@ contract InvalidOutcomeTest is ProtocolBase {
 
     function _role(string memory label, Role role) internal returns (address who) {
         who = fundedActor(label);
-        approveBusdAs(who, address(registry));
+        approveSharesAs(who, address(registry));
         vm.prank(who); registry.register();
         vm.prank(who); registry.joinRole(role, 100 * ONE);
-        approveBusdAs(who, address(markets));
-        approveBusdAs(who, address(resolution));
+        approveSharesAs(who, address(markets));
+        approveSharesAs(who, address(resolution));
     }
 
     function _juror(string memory label, uint256 amount) internal returns (address who) {
         who = fundedActor(label);
-        approveBusdAs(who, address(registry));
+        approveSharesAs(who, address(registry));
         vm.prank(who); registry.register();
-        vm.prank(who); token.approve(address(jurors), type(uint256).max);
+        vm.prank(who); stakeToken.approve(address(jurors), type(uint256).max);
         vm.prank(who); jurors.stake(amount * 1e18);
     }
 
@@ -76,7 +76,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         panel[1] = _juror("j2", b);
         if (c != 0) panel[2] = _juror("j3", c);
         bytes32 template = markets.registerTemplate(QuestionClass.A_COMPUTABLE, EVIDENCE, "ipfs://template");
-        uint64 start = token.clock();
+        uint64 start = clock.now_();
         vm.prank(creator);
         marketId = markets.createMarket(IBlinkMarkets.CreateArgs({
             templateId: template, specHash: EVIDENCE, specURI: "ipfs://spec", replay: false,
@@ -94,7 +94,7 @@ contract InvalidOutcomeTest is ProtocolBase {
 
     function _propose(Outcome o) internal {
         _open();
-        if (token.clock() < markets.getMarket(marketId).closeAt) vm.warp(markets.getMarket(marketId).closeAt);
+        if (clock.now_() < markets.getMarket(marketId).closeAt) vm.warp(markets.getMarket(marketId).closeAt);
         vm.prank(proposer); resolution.propose(marketId, o, EVIDENCE, "ipfs://evidence");
     }
 
@@ -118,9 +118,9 @@ contract InvalidOutcomeTest is ProtocolBase {
         uint256 round = d.currentRound;
         uint8[3] memory choices = [a, b, c];
         for (uint256 i; i < 3; ++i) if (choices[i] != ABSTAIN) _commit(id, round, panel[i], choices[i]);
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         for (uint256 i; i < 3; ++i) if (choices[i] != ABSTAIN) _reveal(id, panel[i], choices[i]);
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         resolution.settleRound(id);
         // the current round: the one just settled, or its successor when it restarted
         (, r) = resolution.getDispute(id);
@@ -133,7 +133,7 @@ contract InvalidOutcomeTest is ProtocolBase {
     }
 
     function _finalize(uint256 id) internal {
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         resolution.finalizeDispute(id);
     }
 
@@ -179,13 +179,13 @@ contract InvalidOutcomeTest is ProtocolBase {
         _start();
         _fill(0, 100, 6000);
         _seedCredit(proposer, Role.PROPOSER);
-        uint256 before = busd.balanceOf(proposer);
+        uint256 before = shares.balanceOf(proposer);
         _propose(Outcome.INVALID);
-        eq(busd.balanceOf(proposer), before - BOND);
-        vm.warp(token.clock() + p.resultChallengeWindow[0]);
+        eq(shares.balanceOf(proposer), before - BOND);
+        vm.warp(clock.now_() + p.resultChallengeWindow[0]);
         resolution.finalizeUnchallenged(marketId);
         _assertFinal(Outcome.INVALID);
-        eq(busd.balanceOf(proposer), before);
+        eq(shares.balanceOf(proposer), before);
         _won(proposer, Role.PROPOSER);
         _distribute(Shares({creator: 0, resolution: true, bountyTo: address(0), bountyToTreasury: true}));
     }
@@ -209,17 +209,17 @@ contract InvalidOutcomeTest is ProtocolBase {
         _start();
         uint256 id = _dispute(Outcome.YES, Outcome.NO);
         _commit(id, 0, panel[0], 3);
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         vm.expectRevert(BlinkResolution.InvalidChoice.selector);
         _reveal(id, panel[0], 3);
     }
 
     function test_creationDisputeHasTwoChoices() public {
         _start();
-        vm.warp(token.clock() + 1);
+        vm.warp(clock.now_() + 1);
         vm.prank(challenger); uint256 id = resolution.challengeCreation(marketId, 0, EVIDENCE);
         _commit(id, 0, panel[0], INVALID);
-        vm.warp(token.clock() + 1 hours);
+        vm.warp(clock.now_() + 1 hours);
         vm.expectRevert(BlinkResolution.InvalidChoice.selector);
         _reveal(id, panel[0], INVALID);
     }
@@ -244,7 +244,7 @@ contract InvalidOutcomeTest is ProtocolBase {
         _start();
         uint256 id = _dispute(Outcome.YES, Outcome.NO);
         _commit(id, 0, panel[0], YES);
-        vm.warp(token.clock() + 2 hours);
+        vm.warp(clock.now_() + 2 hours);
         resolution.settleRound(id);
         _assertRestarted(id);
     }
@@ -320,8 +320,8 @@ contract InvalidOutcomeTest is ProtocolBase {
     struct Balances { uint256 proposer; uint256 challenger; uint256 third; uint256 jurors; uint256 treasury; }
 
     function _balances() internal view returns (Balances memory) {
-        return Balances(busd.balanceOf(proposer), busd.balanceOf(challenger), busd.balanceOf(third),
-            busd.balanceOf(address(jurors)), busd.balanceOf(treasury));
+        return Balances(shares.balanceOf(proposer), shares.balanceOf(challenger), shares.balanceOf(third),
+            shares.balanceOf(address(jurors)), shares.balanceOf(treasury));
     }
 
     /// What each party ended with, counted from before any bond was posted. `tre` is the treasury's share of the bonds;
@@ -329,12 +329,12 @@ contract InvalidOutcomeTest is ProtocolBase {
     function _assertPaid(Balances memory b, int256 pro, int256 cha, int256 oth, uint256 cut, uint256 tre, uint256 slashed)
         internal view
     {
-        eq(busd.balanceOf(proposer), uint256(int256(b.proposer) + pro));
-        eq(busd.balanceOf(challenger), uint256(int256(b.challenger) + cha));
-        eq(busd.balanceOf(third), uint256(int256(b.third) + oth));
-        eq(busd.balanceOf(address(jurors)), b.jurors + cut);
-        eq(busd.balanceOf(treasury), b.treasury + tre + slashed * 10 * ONE);
-        eq(busd.balanceOf(address(resolution)), 0);
+        eq(shares.balanceOf(proposer), uint256(int256(b.proposer) + pro));
+        eq(shares.balanceOf(challenger), uint256(int256(b.challenger) + cha));
+        eq(shares.balanceOf(third), uint256(int256(b.third) + oth));
+        eq(shares.balanceOf(address(jurors)), b.jurors + cut);
+        eq(shares.balanceOf(treasury), b.treasury + tre + slashed * 10 * ONE);
+        eq(shares.balanceOf(address(resolution)), 0);
     }
 
     // YES / NO / none, final NO: proposer 0, challenger 9, jurors 1.
@@ -423,17 +423,17 @@ contract InvalidOutcomeTest is ProtocolBase {
         address taker = actor("taker");
         if (!registry.isRegistered(maker)) {
             claimAs(maker);
-            approveBusdAs(maker, address(registry));
+            approveSharesAs(maker, address(registry));
             vm.prank(maker); registry.register();
             vm.prank(maker); registry.joinRole(Role.MAKER, 100 * ONE);
-            approveBusdAs(maker, address(markets));
+            approveSharesAs(maker, address(markets));
             vm.prank(maker); markets.depositMaker(500 * ONE);
             _role("taker", Role.TAKER);
         }
         _open();
         IBlinkMarkets.Quote memory q = IBlinkMarkets.Quote(
             marketId, EVIDENCE, maker, taker, side, quantity, price,
-            token.clock(), token.clock() + 30, ++serial, 0
+            clock.now_(), clock.now_() + 30, ++serial, 0
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(MAKER_KEY, markets.hashQuote(q));
         vm.prank(taker); markets.fillQuote(q, abi.encodePacked(r, s, v));
@@ -452,15 +452,15 @@ contract InvalidOutcomeTest is ProtocolBase {
         eq(markets.positionCost(marketId, maker), 34 * ONE);
         eq(markets.positionCost(marketId, taker) + markets.positionCost(marketId, maker), markets.getMarket(marketId).escrowMicros);
         _propose(Outcome.INVALID);
-        vm.warp(token.clock() + p.resultChallengeWindow[0]);
+        vm.warp(clock.now_() + p.resultChallengeWindow[0]);
         resolution.finalizeUnchallenged(marketId);
-        uint256 takerBefore = busd.balanceOf(taker);
-        uint256 makerBefore = busd.balanceOf(maker);
+        uint256 takerBefore = shares.balanceOf(taker);
+        uint256 makerBefore = shares.balanceOf(maker);
         vm.prank(taker); markets.redeem(marketId);
-        eq(busd.balanceOf(taker) - takerBefore, 26 * ONE);
+        eq(shares.balanceOf(taker) - takerBefore, 26 * ONE);
         eq(markets.positionCost(marketId, taker), 0);
         vm.prank(maker); markets.redeem(marketId);
-        eq(busd.balanceOf(maker) - makerBefore, 34 * ONE);
+        eq(shares.balanceOf(maker) - makerBefore, 34 * ONE);
         eq(markets.getMarket(marketId).escrowMicros, 0);
     }
 
@@ -488,18 +488,18 @@ contract InvalidOutcomeTest is ProtocolBase {
         if (s.bountyTo == address(0) && !s.bountyToTreasury) toJurors += bountyShare;
         address keeper = actor("fee-keeper");
 
-        uint256 creatorBefore = busd.balanceOf(creator);
-        uint256 proposerBefore = busd.balanceOf(proposer);
-        uint256 winnerBefore = s.bountyTo == address(0) ? 0 : busd.balanceOf(s.bountyTo);
-        uint256 jurorsBefore = busd.balanceOf(address(jurors));
-        uint256 treasuryBefore = busd.balanceOf(treasury);
+        uint256 creatorBefore = shares.balanceOf(creator);
+        uint256 proposerBefore = shares.balanceOf(proposer);
+        uint256 winnerBefore = s.bountyTo == address(0) ? 0 : shares.balanceOf(s.bountyTo);
+        uint256 jurorsBefore = shares.balanceOf(address(jurors));
+        uint256 treasuryBefore = shares.balanceOf(treasury);
         vm.prank(keeper); markets.distributeFees(marketId);
-        eq(busd.balanceOf(creator) - creatorBefore, toCreator);
-        if (s.bountyTo != proposer) eq(busd.balanceOf(proposer) - proposerBefore, toProposer);
-        if (s.bountyTo != address(0)) eq(busd.balanceOf(s.bountyTo) - winnerBefore, toBounty);
-        eq(busd.balanceOf(address(jurors)) - jurorsBefore, toJurors);
-        eq(busd.balanceOf(keeper), tip);
-        eq(busd.balanceOf(treasury) - treasuryBefore, pool - toCreator - toProposer - toBounty - toJurors - tip);
+        eq(shares.balanceOf(creator) - creatorBefore, toCreator);
+        if (s.bountyTo != proposer) eq(shares.balanceOf(proposer) - proposerBefore, toProposer);
+        if (s.bountyTo != address(0)) eq(shares.balanceOf(s.bountyTo) - winnerBefore, toBounty);
+        eq(shares.balanceOf(address(jurors)) - jurorsBefore, toJurors);
+        eq(shares.balanceOf(keeper), tip);
+        eq(shares.balanceOf(treasury) - treasuryBefore, pool - toCreator - toProposer - toBounty - toJurors - tip);
     }
 
     function test_d8_theOverturnShareGoesToTheAppellantThatWasRight() public {

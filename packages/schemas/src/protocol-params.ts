@@ -54,7 +54,10 @@ export const ProtocolParams = z
     maxTakerShares: u64,
     maxFillShares: u64,
     creditHalfLife: u64,
-    creditUnitMicros: Uint256,
+    // The credit unit in collateral base units. The p2-alpha-1 manifest and its contracts call it
+    // creditUnitMicros; exactly one of the two names is present, and every later generation uses creditUnit.
+    creditUnit: Uint256.optional(),
+    creditUnitMicros: Uint256.optional(),
     creditGainCap: u32,
     creditLossMultiplier: u8,
     classCCreditThreshold: u32,
@@ -65,10 +68,10 @@ export const ProtocolParams = z
     // Absent from the recorded manifest of generation p2-alpha-1, which predates the bound; every new
     // deployment sets it (the deployer refuses params without it).
     maxMarketDuration: perClass.optional(),
-    // bUSD micros the creator escrows at creation, paid to the call that ends the market. Absent in the
+    // Collateral base units the creator escrows at creation, paid to the call that ends the market. Absent in the
     // p2-alpha-1 manifests, whose contracts have no such field.
     keeperReward: Uint256.optional(),
-    // The fee floor per fill (bUSD micros) and the maker's share of the taker rate (bps of feeBps, charged on the
+    // The fee floor per fill (collateral base units) and the maker's share of the taker rate (bps of feeBps, charged on the
     // notional). Absent in the p2-alpha-1 manifests: that generation has neither, and readers keep the old rules.
     minTakerFee: Uint256.optional(),
     makerFeeShareBps: u16.optional(),
@@ -82,6 +85,17 @@ export const ProtocolParams = z
       p.bountyShareBps;
     if (shares !== SHARE_DENOMINATOR)
       ctx.addIssue({ code: "custom", message: "Fee shares must sum to 10000" });
+    if ((p.creditUnit === undefined) === (p.creditUnitMicros === undefined))
+      ctx.addIssue({
+        code: "custom",
+        message: "Params need exactly one of creditUnit and creditUnitMicros",
+      });
+    if (p.creditUnitMicros !== undefined && p.keeperReward !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "creditUnitMicros is the p2-alpha-1 name and has no keeperReward: a current generation names its credit unit creditUnit",
+      });
     // Mirrors BlinkRegistry._validate. Absent only in the recorded p2-alpha-1 manifest.
     p.maxMarketDuration?.forEach((duration, cls) => {
       const shortest =
@@ -111,10 +125,45 @@ export const ProtocolParams = z
   });
 export type ProtocolParams = z.infer<typeof ProtocolParams>;
 
-// ProtocolBase.defaultParams() with REPLAY off: the Base Sepolia generation parameters.
+/** The credit unit in collateral base units, whichever name the generation uses (the parse accepts exactly one). */
+export const creditUnitOf = (
+  params: Pick<ProtocolParams, "creditUnit" | "creditUnitMicros">,
+): bigint => BigInt((params.creditUnit ?? params.creditUnitMicros)!);
+
+const PARAMS_AMOUNTS = [
+  "registrationFee",
+  "minRoleStake",
+  "creditUnit",
+  "creditUnitMicros",
+  "keeperReward",
+  "minTakerFee",
+] as const;
+const PARAMS_UNIT_RANGE = 100_000n;
+
+/**
+ * Refuses amounts written in other decimals than the collateral's. The contracts take them as raw base units and
+ * cannot tell: a credit unit written for 6 decimals would give every market the full credit gain on an 18-decimal
+ * collateral. Each amount must be 0 (off) or between 1/100,000 and 100,000 whole units of the collateral, whose base
+ * units are `unit`; the same number read in 6 and in 18 decimals differs by 10^12, so it cannot fit both.
+ */
+export function assertParamsUnit(params: ProtocolParams, unit: bigint): void {
+  for (const name of PARAMS_AMOUNTS) {
+    const amount = BigInt(params[name] ?? "0");
+    if (amount === 0n) continue;
+    if (amount * PARAMS_UNIT_RANGE < unit || amount > unit * PARAMS_UNIT_RANGE)
+      throw new Error(
+        `PARAMS_UNIT_MISMATCH: ${name} is ${amount} base units of a collateral that has ${unit} to the whole unit`,
+      );
+  }
+}
+
+// The Base Sepolia generation parameters (spec O-34). The four amounts (registrationFee, minRoleStake, creditUnit and
+// keeperReward) count in 18-decimal vault shares: 0.5, 5, 5 and 0.1. The caps are 500 pairs a market, 25 shares a
+// taker and 5 a fill, and a creator's open payouts stay within 5 times its stake at the starting credit multiplier
+// (OQ1). The rest follows ProtocolBase.defaultParams() with REPLAY off.
 const baseSepolia: ProtocolParams = {
-  registrationFee: "10000000",
-  minRoleStake: "100000000",
+  registrationFee: "500000000000000000",
+  minRoleStake: "5000000000000000000",
   roleExitCooldown: 86_400,
   feeBps: 100,
   treasuryShareBps: 3000,
@@ -131,7 +180,7 @@ const baseSepolia: ProtocolParams = {
   creditDiscountStepBps: 100,
   creditMultiplierStepBps: 500,
   maxCreditMultiplierBps: 40_000,
-  creatorExposureMultiple: 50_000,
+  creatorExposureMultiple: 5,
   creationWindow: [3600, 14_400, 86_400],
   firstUseExtraWindow: 3600,
   resultChallengeWindow: [3600, 14_400, 86_400],
@@ -147,11 +196,11 @@ const baseSepolia: ProtocolParams = {
   roleSlashBps: 1000,
   jurorUnstakeCooldown: 172_800,
   securityMultipleBps: 20_000,
-  maxMarketPairs: 10_000,
-  maxTakerShares: 500,
-  maxFillShares: 100,
+  maxMarketPairs: 500,
+  maxTakerShares: 25,
+  maxFillShares: 5,
   creditHalfLife: 2_592_000,
-  creditUnitMicros: "100000000",
+  creditUnit: "5000000000000000000",
   creditGainCap: 50,
   creditLossMultiplier: 3,
   classCCreditThreshold: 10,
@@ -160,8 +209,9 @@ const baseSepolia: ProtocolParams = {
   importDiscountBps: 5000,
   replayAllowed: false,
   maxMarketDuration: [2_592_000, 5_184_000, 7_776_000],
-  keeperReward: "100000",
-  minTakerFee: "1000",
+  keeperReward: "100000000000000000",
+  // 0.001 share (O-34).
+  minTakerFee: "1000000000000000",
   makerFeeShareBps: 2500,
 };
 
@@ -201,8 +251,12 @@ export const governorDefaults: GovernorSettings = {
   adoptionDelay: 172_800,
 };
 
-/** bUSD micros per whole platform token for the immutable FixedPriceSource. */
-export const TEST_TOKEN_PRICE_MICROS = 1_000_000;
+/**
+ * Collateral base units per whole platform token for the immutable FixedPriceSource: one token is worth one
+ * whole share of the 18-decimal vault, so the security bound compares like with like. A decimal string,
+ * because 10^18 does not fit a JSON number.
+ */
+export const TEST_TOKEN_PRICE_MICROS = "1000000000000000000";
 
 /**
  * Which resolution and payout rules a deployment's contracts apply. p2-alpha-1 votes between two

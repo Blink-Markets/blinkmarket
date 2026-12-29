@@ -6,6 +6,7 @@ import {
   keccak256,
   numberToHex,
   pad,
+  parseAbi,
   parseAbiParameters,
   toBytes,
   zeroAddress,
@@ -14,7 +15,11 @@ import {
   type Hex,
   type PublicClient,
 } from "viem";
-import { requireDeployment, type ProtocolDeployment } from "@blink/schemas";
+import {
+  collateralOf,
+  requireDeployment,
+  type ProtocolDeployment,
+} from "@blink/schemas";
 import { protocolAbi } from "./protocol-abi.js";
 import { protocolAbiFor } from "./protocol-abi-generations.js";
 import {
@@ -24,6 +29,8 @@ import {
   loadProtocolArtifacts,
   paramsTupleOf,
   SHARED_SLOT_CONTRACTS,
+  VAULT_CONTRACT,
+  VAULT_DECIMALS_OFFSET,
   type ProtocolArtifact,
   type ProtocolArtifactName,
   type ProtocolArtifacts,
@@ -165,6 +172,13 @@ export const manifestDigest = (manifest: ProtocolDeployment): Hex =>
 const sameAddress = (a: string, b: string) =>
   a.toLowerCase() === b.toLowerCase();
 
+// The vault's own getters; the share's decimals are the asset's plus VAULT_DECIMALS_OFFSET.
+const vaultReads = parseAbi([
+  "function asset() view returns (address)",
+  "function decimals() view returns (uint8)",
+  "function rateWad() view returns (uint256)",
+]);
+
 // ---- expected immutables ----
 
 const word = (value: bigint | number) =>
@@ -215,7 +229,7 @@ const eip712Immutables = (
 
 // The value each constructor writes into each immutable, from the manifest alone. Names follow
 // scripts/check-contracts.mjs ("DeclaringContract.variable").
-function expectedImmutables(
+export function expectedImmutables(
   name: ProtocolArtifactName,
   self: string,
   manifest: ProtocolDeployment,
@@ -227,7 +241,7 @@ function expectedImmutables(
     jurors: a(generation.jurors),
     markets: a(generation.markets),
     resolution: a(generation.resolution),
-    collateral: a(shared.busd),
+    collateral: a(collateralOf(manifest).address),
   };
   switch (name) {
     case "BlinkFaucet":
@@ -244,7 +258,7 @@ function expectedImmutables(
       };
     case "FixedPriceSource":
       return {
-        "FixedPriceSource.tokenPriceMicros": word(manifest.tokenPriceMicros),
+        "FixedPriceSource.tokenPriceMicros": word(BigInt(manifest.tokenPriceMicros)),
       };
     case "BlinkGovernor":
       return {
@@ -254,6 +268,17 @@ function expectedImmutables(
       };
     case "BlinkAnchor":
       return {};
+    case "MockYieldVault": {
+      const vault = manifest.collateral;
+      if (!vault) throw new Error("NO_VAULT_IN_MANIFEST");
+      return {
+        "MockYieldVault.rateWad": word(BigInt(vault.rateWad)),
+        "ERC4626._asset": a(vault.asset),
+        "ERC4626._underlyingDecimals": word(
+          vault.decimals - VAULT_DECIMALS_OFFSET,
+        ),
+      };
+    }
     case "BlinkRegistry":
       return {
         "BlinkRegistry.collateral": links.collateral,
@@ -283,6 +308,7 @@ function expectedImmutables(
         "BlinkMarkets.jurors": links.jurors,
         "BlinkMarkets.collateral": links.collateral,
         "BlinkMarkets.resolution": links.resolution,
+        "BlinkMarkets.UNIT": word(collateralOf(manifest).unit),
         ...eip712Immutables("Blink RFQ", "0.2", chainId, self),
       };
     case "BlinkResolution":
@@ -455,6 +481,9 @@ export async function verifyProtocolDeployment(
             manifest.generation[slot as keyof typeof GENERATION_SLOT_CONTRACTS],
           ] as const,
       ),
+      ...(manifest.collateral
+        ? [[VAULT_CONTRACT, manifest.collateral.vault] as const]
+        : []),
     ].filter(
       ([name, address]) =>
         !manifest.contracts[name] ||
@@ -465,6 +494,7 @@ export async function verifyProtocolDeployment(
   });
 
   const { shared, generation } = manifest;
+  const collateral = collateralOf(manifest);
   // The generation contracts are read with the ABIs of this deployment, not the current ones.
   const generationAbi = protocolAbiFor(manifest);
   await check("registry.params", async () => {
@@ -503,7 +533,7 @@ export async function verifyProtocolDeployment(
       ["jurors", a.jurors, generation.jurors],
       ["markets", a.markets, generation.markets],
       ["resolution", a.resolution, generation.resolution],
-      ["collateral", a.collateral, shared.busd],
+      ["collateral", a.collateral, collateral.address],
       ["token", a.token, shared.token],
       ["priceSource", a.priceSource, shared.priceSource],
       ["treasury", a.treasury, manifest.treasury],
@@ -528,7 +558,7 @@ export async function verifyProtocolDeployment(
         ["markets", generation.markets],
         ["resolution", generation.resolution],
         ["token", shared.token],
-        ["collateral", shared.busd],
+        ["collateral", collateral.address],
         ["priceSource", shared.priceSource],
         ["treasury", manifest.treasury],
       ],
@@ -541,7 +571,7 @@ export async function verifyProtocolDeployment(
         ["registry", generation.registry],
         ["jurors", generation.jurors],
         ["resolution", generation.resolution],
-        ["collateral", shared.busd],
+        ["collateral", collateral.address],
       ],
     ],
     [
@@ -552,7 +582,7 @@ export async function verifyProtocolDeployment(
         ["registry", generation.registry],
         ["markets", generation.markets],
         ["jurors", generation.jurors],
-        ["collateral", shared.busd],
+        ["collateral", collateral.address],
       ],
     ],
   ];
@@ -564,6 +594,39 @@ export async function verifyProtocolDeployment(
         ),
       ),
     );
+  const { collateral: vault } = manifest;
+  if (vault)
+    await check("collateral", async () => {
+      // A read that fails is a finding, not a reason to skip the others.
+      const readOrUndefined = (
+        address: string,
+        abi: Abi,
+        functionName: string,
+      ) =>
+        read(address, abi, functionName).catch(() => undefined) as Promise<
+          unknown
+        >;
+      const issues: string[] = [];
+      const asset = await readOrUndefined(vault.vault, vaultReads, "asset");
+      if (typeof asset !== "string" || !sameAddress(asset, vault.asset))
+        issues.push("asset() is " + asset + ", expected " + vault.asset);
+      if (!sameAddress(vault.asset, shared.busd))
+        issues.push("the asset is not shared.busd");
+      const decimals = await readOrUndefined(vault.vault, vaultReads, "decimals");
+      if (decimals !== vault.decimals)
+        issues.push("decimals() is " + decimals + ", expected " + vault.decimals);
+      const rate = await readOrUndefined(vault.vault, vaultReads, "rateWad");
+      if (typeof rate !== "bigint" || rate.toString() !== vault.rateWad)
+        issues.push("rateWad() is " + rate + ", expected " + vault.rateWad);
+      const unit = await readOrUndefined(
+        generation.markets,
+        generationAbi.markets,
+        "UNIT",
+      );
+      if (unit !== collateral.unit)
+        issues.push("markets.UNIT() is " + unit + ", expected " + collateral.unit);
+      if (issues.length) return issues.join("; ");
+    });
   await check("faucet", async () =>
     firstFailure([
       expectAddress(
@@ -626,6 +689,18 @@ export async function verifyProtocolDeployment(
       )) !== BigInt(manifest.tokenPriceMicros)
     )
       return "tokenPriceMicros differs from the manifest";
+    // With a vault the price must count one token as one unit of its shares, or the security bound compares
+    // amounts of different scale.
+    if (
+      manifest.collateral &&
+      BigInt(manifest.tokenPriceMicros) !== collateralOf(manifest).unit
+    )
+      return (
+        "tokenPriceMicros is " +
+        manifest.tokenPriceMicros +
+        ", the collateral's unit is " +
+        collateralOf(manifest).unit
+      );
   });
   await check("anchor", async () => {
     const code = await client.getCode({

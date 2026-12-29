@@ -28,12 +28,16 @@ import {
   postgresSuggestionStore,
   postgresRfqStore,
   postgresTxTrackingStore,
+  rpcTxLookup,
   postgresMarketReadStore,
   postgresEvaluationStore,
   postgresHealthReader,
   postgresOperatorStatusStore,
 } from "@blink/adapters";
+import { collateralOf } from "@blink/schemas";
 import { apiConfig, modeAtLeast } from "./config.js";
+import { configResponse } from "./config-response.js";
+import { signatureCheckLimits, transactionLookupLimits } from "./rate-limit.js";
 
 const config = apiConfig(process.env);
 const pool =
@@ -82,6 +86,7 @@ try {
       ? postgresProtocolReader(pool, config.deploymentId)
       : staleProtocolReader; // Without a deployment there is no index: no key, upload or claim is accepted.
   const verifier = rpcSignatureVerifier(config.rpcUrl);
+  const signatureLimits = signatureCheckLimits(); // one allowance for quotes and forecasts together
   const contentStore =
     pool && modeAtLeast(config.mode, "markets")
       ? postgresContentStore(pool, fileObjectStore(config.specDirectory!))
@@ -148,15 +153,19 @@ try {
                         identity,
                         reader: protocolReader,
                         verifier,
+                        signatureLimits,
                         deployment: {
                           markets: generation.generation.markets,
                           maxFillShares: generation.params.maxFillShares,
+                          unit: collateralOf(generation).unit,
                           feeBps: generation.params.feeBps,
                           makerFeeShareBps: generation.params.makerFeeShareBps,
                         },
                       }),
                       createTxTrackingService({
                         store: postgresTxTrackingStore(pool),
+                        chain: rpcTxLookup(config.rpcUrl),
+                        lookupLimits: transactionLookupLimits(),
                         identity,
                         reader: protocolReader,
                         deploymentId: config.deploymentId,
@@ -166,6 +175,7 @@ try {
                         identity,
                         reader: protocolReader,
                         verifier,
+                        signatureLimits,
                         deployment: {
                           markets: generation.generation.markets,
                           anchor: generation.shared.anchor,
@@ -193,6 +203,8 @@ try {
                     loadProtocolDeployment(pool, config.deploymentId!).catch(
                       () => null,
                     ),
+                  // Markets mode requires a deployment id, so the generation was loaded above.
+                  unit: collateralOf(generation!).unit,
                 }),
               ]
             : [],
@@ -200,6 +212,12 @@ try {
             ? {
                 stage: `m2-${config.mode}` as const,
                 publicReadLimit: config.publicReadLimit ?? { capacity: 60, refillPerSecond: 1 },
+                // The asset follows the served deployment; p2-alpha-1 keeps the answer it always had.
+                ...(generation
+                  ? {
+                      config: async () => configResponse("m2-markets", collateralOf(generation)),
+                    }
+                  : {}),
               }
             : {}),
         }

@@ -193,8 +193,9 @@ export function createBlinkClient(
     },
     /** The current generation's manifest and the index health it was read at. */
     getDeployment: () => call("GET", "/v1/deployment"),
-    listMarkets: (query: After & { state?: MarketStateName } = {}) =>
-      call("GET", "/v1/markets", { query }),
+    listMarkets: (
+      query: After & { state?: MarketStateName; order?: "asc" | "desc" } = {},
+    ) => call("GET", "/v1/markets", { query }),
     /** The market, the parse of its spec bytes and its proposal. */
     getMarket: (ref: { marketId: string }) =>
       call("GET", "/v1/markets/:id", { params: { id: ref.marketId } }),
@@ -220,6 +221,11 @@ export function createBlinkClient(
       call("GET", "/v1/accounts/:address", { params: { address: ref.address } }),
     getPositions: (ref: { address: string }, query: After = {}) =>
       call("GET", "/v1/accounts/:address/positions", {
+        params: { address: ref.address },
+        query,
+      }),
+    getFills: (ref: { address: string }, query: After = {}) =>
+      call("GET", "/v1/accounts/:address/fills", {
         params: { address: ref.address },
         query,
       }),
@@ -436,4 +442,7 @@ export {
 } from "./templates/index.ts";
 /** Re-exported so that an agent reads a MarketSpec without importing the schemas package. */
 export { parseMarketSpec, type MarketSpecV02 } from "@blink/schemas";
+/** Re-exported so that an agent reads the collateral and unit of the deployment it serves (there is no default unit). */
+export { collateralOf, type CollateralInfo } from "@blink/schemas";
+export { findThresholdConflicts, type SpecTextField, type ThresholdConflict } from "./spec-wording.ts";
 export { parseMarketReference, referenceIsPast, type ChainHead, type MarketReference } from "./market-reference.ts";

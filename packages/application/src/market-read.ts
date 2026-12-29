@@ -10,6 +10,7 @@ import type {
   ContentStore,
   MarketReadStore,
   ProtocolReader,
+  TimedFill,
 } from "@blink/ports";
 import type { RouteService, ServiceRequest } from "./route-service.js";
 import { IdentityError } from "./identity.js";
@@ -25,6 +26,7 @@ const readPaths = [
   "/v1/markets/:id/fees",
   "/v1/accounts/:address",
   "/v1/accounts/:address/positions",
+  "/v1/accounts/:address/fills",
   "/v1/templates",
 ] as const;
 const SPEC_UNAVAILABLE: SpecResult = { ok: false, error: "SPEC_UNAVAILABLE" };
@@ -50,18 +52,59 @@ async function handleTransaction(deps: TransactionDeps, req: ServiceRequest) {
 }
 // --- end of the tracked-transaction group ---
 
-// INVALID refunds what the position cost; a p2-alpha-1 position carries no cost and gets half a unit a share.
-const payout = (m: ProtocolMarket, yes: bigint, no: bigint, cost?: string) =>
+// BlinkMarkets.redeem: a winning share pays one unit of the deployment's collateral. INVALID refunds what the
+// position cost; a p2-alpha-1 position carries no cost and gets half a unit a share.
+const payout = (
+  m: ProtocolMarket,
+  yes: bigint,
+  no: bigint,
+  unit: bigint,
+  cost?: string,
+) =>
   m.state !== "FINAL"
     ? null
     : (m.finalOutcome === "YES"
-        ? yes * 1_000_000n
+        ? yes * unit
         : m.finalOutcome === "NO"
-          ? no * 1_000_000n
+          ? no * unit
           : cost === undefined
-            ? (yes + no) * 500_000n
+            ? (yes + no) * (unit / 2n)
             : BigInt(cost)
       ).toString();
+
+/** The fill as `address` (lowercase, as every service gets it), its taker or its maker, sees it. */
+function fillOf(
+  f: TimedFill,
+  address: string,
+  { feeBps, makerFeeShareBps = 0 }: ProtocolDeployment["params"],
+  unit: bigint,
+) {
+  const { marketId, digest, txHash, blockNumber, filledAt, quantity } = f;
+  const base = { marketId, digest, txHash, blockNumber, filledAt, quantity };
+  if (f.taker === address)
+    return {
+      ...base,
+      role: "TAKER",
+      counterparty: f.maker,
+      side: f.side,
+      priceBps: Number(f.priceBps),
+      costMicros: f.takerCost,
+      feeMicros: f.fee,
+    };
+  return {
+    ...base,
+    role: "MAKER",
+    counterparty: f.taker,
+    side: f.side === "YES" ? "NO" : "YES",
+    priceBps: 10_000 - Number(f.priceBps),
+    costMicros: f.makerCost,
+    // BlinkMarkets.fillQuote: notional * feeBps * makerFeeShareBps / 1e8, rounded down.
+    feeMicros: (
+      (BigInt(quantity) * unit * BigInt(feeBps) * BigInt(makerFeeShareBps)) /
+      100_000_000n
+    ).toString(),
+  };
+}
 
 export function createMarketReadService(
   deps: TransactionDeps & {
@@ -69,6 +112,11 @@ export function createMarketReadService(
     content: Pick<ContentStore, "get">;
     /** The registered manifest of the one deployment this API serves. */
     deployment: () => Promise<ProtocolDeployment | null>;
+    /**
+     * The base units of one whole collateral token of that deployment (`collateralOf(...).unit`),
+     * given once at startup. Positions use it and never read the deployment per request.
+     */
+    unit: bigint;
     /** Unix seconds; credit is decayed to this. */
     now?: () => number;
   },
@@ -113,9 +161,11 @@ export function createMarketReadService(
         };
       case "/v1/markets": {
         const state = req.query.state as ProtocolMarket["state"] | undefined;
+        const order = req.query.order as "asc" | "desc" | undefined;
         const { items, next } = await reader.markets({
           ...page(req),
           ...(state ? { states: [state] } : {}),
+          ...(order === undefined ? {} : { order }),
         });
         return {
           items: await Promise.all(
@@ -211,11 +261,21 @@ export function createMarketReadService(
                   market,
                   BigInt(p.yesShares),
                   BigInt(p.noShares),
+                  deps.unit,
                   p.costMicros,
                 ),
               };
             }),
           ),
+          next,
+          index: await reader.health(),
+        };
+      }
+      case "/v1/accounts/:address/fills": {
+        const { items, next } = await reader.fills(address!, page(req));
+        const { params } = await found(deps.deployment());
+        return {
+          items: items.map((f) => fillOf(f, address!, params, deps.unit)),
           next,
           index: await reader.health(),
         };

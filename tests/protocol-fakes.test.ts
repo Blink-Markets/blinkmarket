@@ -117,6 +117,32 @@ test("fakeProtocolReader pages markets and exposes settable health", async () =>
   assert.equal(await reader.digest("0x" + "a".repeat(64)), "UNUSED");
 });
 
+test("fakeProtocolReader pages markets in descending id order", async () => {
+  const reader = fakeProtocolReader({
+    markets: [market("3", "OPEN"), market("1", "FINAL"), market("2", "OPEN"), market("10", "FINAL")],
+  });
+  const first = await reader.markets({ limit: 2, order: "desc" });
+  assert.deepEqual(
+    first.items.map((m) => m.marketId),
+    ["10", "3"],
+  );
+  assert.equal(first.next, "3");
+  const rest = await reader.markets({ limit: 2, order: "desc", after: first.next! });
+  assert.deepEqual(
+    rest.items.map((m) => m.marketId),
+    ["2", "1"],
+  );
+  assert.equal(rest.next, null);
+  assert.deepEqual(
+    (await reader.markets({ states: ["FINAL"], limit: 5, order: "desc" })).items.map((m) => m.marketId),
+    ["10", "1"],
+  );
+  assert.deepEqual(
+    (await reader.markets({ limit: 2 })).items.map((m) => m.marketId),
+    ["1", "2"],
+  );
+});
+
 test("fakeSignatureVerifier recovers EOAs, honours listed wallets and can go unavailable", async () => {
   const owner = privateKeyToAccount(
     "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
@@ -155,6 +181,95 @@ test("fakeSignatureVerifier recovers EOAs, honours listed wallets and can go una
   await assert.rejects(
     verifier.verifyMessage({ address: alice, message: "hi", signature }),
     SignatureCheckUnavailable,
+  );
+});
+
+const signerOfFakeChecks = privateKeyToAccount(
+  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+);
+const order = {
+  domain: { name: "Blink", chainId: 1 },
+  primaryType: "Order",
+  types: { Order: [{ name: "amount", type: "uint256" }] },
+  message: { amount: 1n },
+} as const;
+
+test("fakeSignatureVerifier reads a malformed signature or another signer as invalid", async () => {
+  const verifier = fakeSignatureVerifier();
+  const { address } = signerOfFakeChecks;
+  const signature = await signerOfFakeChecks.signTypedData(order);
+  const valid = async (signature: string) =>
+    (
+      await verifier.verifyTypedData({
+        address,
+        typedData: order,
+        signature: signature as `0x${string}`,
+      })
+    ).valid;
+  assert.equal(await valid(signature), true);
+  const byAnother = await privateKeyToAccount(
+    `0x${"1".repeat(64)}`,
+  ).signTypedData(order);
+  assert.equal(await valid(byAnother), false);
+  const word = (n: bigint) => n.toString(16).padStart(64, "0");
+  const curveOrder =
+    0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  for (const [what, malformed] of Object.entries({
+    "not hex": "not a signature",
+    empty: "0x",
+    "too short": "0x1234",
+    "unknown v": `0x${word(1n)}${word(1n)}05`,
+    "r of zero": `0x${word(0n)}${word(1n)}1b`,
+    "s of the curve order": `0x${word(1n)}${word(curveOrder)}1b`,
+    "r off the curve": `0x${word(5n)}${word(1n)}1b`,
+  }))
+    assert.equal(await valid(malformed), false, what);
+});
+
+test("fakeSignatureVerifier fails on what it cannot check instead of answering invalid", async () => {
+  const verifier = fakeSignatureVerifier();
+  const { address } = signerOfFakeChecks;
+  const signature = await signerOfFakeChecks.signTypedData(order);
+  const typed = (typedData: unknown) =>
+    verifier.verifyTypedData({
+      address,
+      typedData: typedData as Parameters<
+        typeof verifier.verifyTypedData
+      >[0]["typedData"],
+      signature,
+    });
+  await assert.rejects(
+    typed({
+      ...order,
+      types: { Order: [{ name: "item", type: "Item" }] },
+      message: { item: { id: 1n } },
+    }),
+    { name: "InvalidTypedDataTypeError" },
+    "a type missing from types",
+  );
+  await assert.rejects(
+    typed({ ...order, types: {} }),
+    /Invalid primary type/,
+    "a primary type missing from types",
+  );
+  await assert.rejects(
+    typed({ ...order, domain: { verifyingContract: "0x12" } }),
+    { name: "InvalidAddressError" },
+    "a domain of the wrong shape",
+  );
+  await assert.rejects(
+    typed({ ...order, message: {} }),
+    TypeError,
+    "a field missing from the message",
+  );
+  await assert.rejects(
+    verifier.verifyMessage({
+      address,
+      message: "hi",
+      signature: undefined as unknown as `0x${string}`,
+    }),
+    TypeError,
+    "no signature at all",
   );
 });
 

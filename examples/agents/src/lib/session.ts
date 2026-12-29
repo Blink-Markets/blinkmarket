@@ -1,4 +1,4 @@
-import { BlinkApiError, ROLE, agentAbi, createBlinkClient, checkWalletChallenge } from "@blink/client";
+import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge } from "@blink/client";
 import type { Hex } from "viem";
 import type { AgentContext, RoleName } from "./env.ts";
 
@@ -14,9 +14,11 @@ export const ROLE_ID: Record<RoleName, number | null> = {
   keeper: null,
 };
 
-const KEY_ATTEMPTS = 7;
+/** Refusals of a wallet proof that pass: the index has not caught up, or the node did not check the signature. */
+const KEY_RETRYABLE = ["NOT_REGISTERED", "INDEX_STALE", "SIGNATURE_CHECK_UNAVAILABLE"];
+// Each refused round leaves a pending challenge for five minutes, and the platform allows a wallet five.
+const KEY_ATTEMPTS = 5;
 const KEY_PAUSE_MS = 1000;
-const KEY_PAUSE_MAX_MS = 30_000;
 const RECEIPT_TIMEOUT_MS = 180_000;
 // An estimate in one second may mine in the next, appending a token supply checkpoint during a faucet claim.
 const GAS_HEADROOM_PERCENT = 25n;
@@ -25,7 +27,10 @@ const GAS_HEADROOM_PERCENT = 25n;
 // its cold writes. 25% of the cheaper estimate does not cover it. Measured on the anvil suite's stake,
 // a same-second estimate of 39_706 later costs 136_529, and one of 64_776 later costs 119_429. The
 // limit adds 120_000 on top of the percentage headroom, which covers both.
-const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n };
+// A vault deposit books interest first. In the second of the last booking that writes nothing new; some seconds
+// later it writes the carry, the reserve and the time of the booking. Measured: an estimate of 74_892 later
+// costs 100_554, more than 25% above it. The limit adds 40_000, and the gas not used is refunded.
+const EXTRA_GAS: Readonly<Record<string, bigint>> = { claimRewards: 120_000n, deposit: 40_000n };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -70,30 +75,107 @@ export async function send(
 const read = (ctx: AgentContext, request: Record<string, unknown>) =>
   ctx.publicClient.readContract(request as never) as Promise<never>;
 
-/**
- * Brings the agent to a working state, and can be run again at any time: each step first looks at
- * the chain and does only what is missing. Claim test bUSD, register, join every role except the
- * trader (which joins TAKER when it first trades), stake a juror's BlinkToken, and get an API
- * key by proving the wallet. A key from an earlier run is revoked once the new one works.
- */
-export async function onboard(ctx: AgentContext): Promise<void> {
-  const { shared, generation, params } = ctx.deployment;
-  const owner = ctx.account.address;
-  const registry = generation.registry as Hex;
-  const busd = shared.busd as Hex;
-  const stake = BigInt(params.minRoleStake);
-  const fee = BigInt(params.registrationFee);
+/** The registry refuses to join this role (`RoleAlreadyJoined`), although the agent does not hold it. */
+type Unjoinable = { code: "ROLE_EXITING" | "ROLE_STAKE_TOO_LOW"; stake: bigint };
 
-  const busdBalance = () =>
-    read(ctx, { address: busd, abi: agentAbi.usd, functionName: "balanceOf", args: [owner] }) as Promise<bigint>;
-  if ((await busdBalance()) < stake + fee) {
+/**
+ * Whether the agent holds a role, can join it, or neither. `hasRole` alone does not tell the last two apart: it
+ * also denies a role that is exiting or was slashed below the minimum, which the registry still has on record. Such
+ * a role keeps a stake above zero (a slash takes a part of it, rounded down), and one never joined, or withdrawn,
+ * has none (this holds while `roleSlashBps` is below 10,000, a whole stake). A stake that still reaches the minimum is one that is exiting; a smaller one was slashed, and may be
+ * exiting as well.
+ */
+export async function roleState(ctx: AgentContext, role: number): Promise<"held" | "joinable" | Unjoinable> {
+  const of = (functionName: "hasRole" | "roleStake") =>
+    read(ctx, {
+      address: ctx.deployment.generation.registry as Hex,
+      abi: agentAbi.registry,
+      functionName,
+      args: [ctx.account.address, role],
+    });
+  if ((await of("hasRole")) as boolean) return "held";
+  const stake = (await of("roleStake")) as bigint;
+  if (stake === 0n) return "joinable";
+  return { code: stake >= BigInt(ctx.deployment.params.minRoleStake) ? "ROLE_EXITING" : "ROLE_STAKE_TOO_LOW", stake };
+}
+
+/**
+ * Makes sure the agent holds `needed` base units of the deployment's collateral. A deployment that counts in
+ * a vault's shares: when the agent is short of shares, it claims from the faucet if it is also short of the
+ * asset that would buy them, then deposits its whole asset balance (the deposit can be redeemed at any time).
+ * The share price rises as the vault books interest, so a deposit can buy slightly fewer shares than the preview
+ * showed: it then reads the balance again and funds what is still missing, once, with at most one claim in all,
+ * and throws `SHARES_SHORT` if the agent is still short. Without a vault the faucet pays the collateral itself,
+ * and the agent claims when it is short.
+ */
+export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
+  const collateral = collateralOf(ctx.deployment);
+  const owner = ctx.account.address;
+  const balanceOf = (token: string) =>
+    read(ctx, { address: token, abi: agentAbi.usd, functionName: "balanceOf", args: [owner] }) as Promise<bigint>;
+  const claim = async () => {
     await send(ctx, "FAUCET_CLAIM", {
-      address: shared.faucet as Hex,
+      address: ctx.deployment.shared.faucet as Hex,
       abi: agentAbi.faucet,
       functionName: "claim",
     });
     ctx.log("faucet_claimed");
+  };
+  let held = await balanceOf(collateral.address);
+  if (held >= needed) return;
+  if (collateral.asset === undefined) return claim();
+  const vault = collateral.address as Hex;
+  const asset = collateral.asset as Hex;
+  let claimed = false;
+  // Two deposits at most: the first, and one for what interest booked since its preview left missing.
+  for (let deposit = 0; deposit < 2; deposit++) {
+    let assets = await balanceOf(asset);
+    const buys = (await read(ctx, {
+      address: vault,
+      abi: agentAbi.vault,
+      functionName: "previewMint",
+      args: [needed - held],
+    })) as bigint;
+    // The faucet refuses a second claim for a day.
+    if (assets < buys && !claimed) {
+      await claim();
+      claimed = true;
+      assets = await balanceOf(asset);
+    }
+    if (assets === 0n) break;
+    await send(ctx, "APPROVE_DEPOSIT", {
+      address: asset,
+      abi: agentAbi.usd,
+      functionName: "approve",
+      args: [vault, assets],
+    });
+    await send(ctx, "DEPOSIT_ASSETS", {
+      address: vault,
+      abi: agentAbi.vault,
+      functionName: "deposit",
+      args: [assets, owner],
+    });
+    ctx.log("shares_deposited", { assets: assets.toString() });
+    held = await balanceOf(collateral.address);
+    if (held >= needed) return;
   }
+  throw new Error(`SHARES_SHORT: the agent holds ${held} base units of shares and needs ${needed}`);
+}
+
+/**
+ * The chain steps of `onboard`, each only when it is missing: hold enough collateral for the fee and a stake,
+ * register, join every role except the trader (which joins TAKER when it first trades), and stake a juror's
+ * BlinkToken.
+ */
+export async function joinOnChain(ctx: AgentContext): Promise<void> {
+  const { generation, params } = ctx.deployment;
+  const owner = ctx.account.address;
+  const registry = generation.registry as Hex;
+  const collateral = collateralOf(ctx.deployment).address as Hex;
+  const stake = BigInt(params.minRoleStake);
+  const fee = BigInt(params.registrationFee);
+
+  await ensureShares(ctx, stake + fee);
 
   const registered = await read(ctx, {
     address: registry,
@@ -103,7 +185,7 @@ export async function onboard(ctx: AgentContext): Promise<void> {
   });
   if (!registered) {
     await send(ctx, "APPROVE_FEE", {
-      address: busd,
+      address: collateral,
       abi: agentAbi.usd,
       functionName: "approve",
       args: [registry, fee],
@@ -123,7 +205,7 @@ export async function onboard(ctx: AgentContext): Promise<void> {
     });
     if (held) continue;
     await send(ctx, "APPROVE_STAKE", {
-      address: busd,
+      address: collateral,
       abi: agentAbi.usd,
       functionName: "approve",
       args: [registry, stake],
@@ -138,8 +220,16 @@ export async function onboard(ctx: AgentContext): Promise<void> {
   }
 
   if (ctx.roles.includes("juror")) await stakeAllTokens(ctx);
+}
 
-  await issueApiKey(ctx);
+/**
+ * Brings the agent to a working state, and can be run again at any time: each step first looks at
+ * the chain and does only what is missing (see `joinOnChain`). Then it gets an API key by proving
+ * the wallet. A key from an earlier run is revoked once the new one works.
+ */
+export async function onboard(ctx: AgentContext, options: { sleep?: (ms: number) => Promise<void> } = {}): Promise<void> {
+  await joinOnChain(ctx);
+  await issueApiKey(ctx, options.sleep ?? sleep);
 }
 
 /** A juror stakes the whole platform-token balance; once it has, the balance is zero and this does nothing. */
@@ -185,22 +275,22 @@ async function walletProof(
 }
 
 /**
- * The API issues a key only once its index has seen the registration, so a refusal for that reason
- * is retried with a fresh challenge and a growing pause. Then the previous key, whose id is in the
- * saved state, is revoked: an account may hold only a few keys, and a restart must not use them up.
+ * The API issues a key only once its index has seen the registration and its node has checked the
+ * signature, so a refusal for either reason is retried with a fresh challenge and a growing pause.
+ * Then the previous key, whose id is in the saved state, is revoked: an account may hold only a few keys,
+ * and a restart must not use them up.
  */
-async function issueApiKey(ctx: AgentContext) {
-  const anonymous = createBlinkClient(ctx.apiUrl);
+async function issueApiKey(ctx: AgentContext, wait: (ms: number) => Promise<void>) {
+  const anonymous = createBlinkClient(ctx.apiUrl, undefined, { sleep: wait });
   let issued: Awaited<ReturnType<typeof walletProof>>;
   for (let attempt = 0, pause = KEY_PAUSE_MS; ; attempt++, pause *= 2) {
     try {
       issued = await walletProof(ctx, anonymous, { action: "issue" });
       break;
     } catch (error) {
-      const retryable =
-        error instanceof BlinkApiError && ["NOT_REGISTERED", "INDEX_STALE"].includes(error.body.code);
+      const retryable = error instanceof BlinkApiError && KEY_RETRYABLE.includes(error.body.code);
       if (!retryable || attempt + 1 >= KEY_ATTEMPTS) throw error;
-      await sleep(Math.min(pause, KEY_PAUSE_MAX_MS));
+      await wait(pause);
     }
   }
   if (!("apiKey" in issued)) throw new Error("NO_API_KEY_ISSUED");

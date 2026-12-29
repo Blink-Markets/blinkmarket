@@ -7,7 +7,7 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 ## Decisions during delivery
 
 - **2026-12-17, the creator's exposure limit.** `creatorExposureMultiple` is 5: a creator's open markets may pay out at most 5 times the creator's stake, times the credit multiplier (stage 1 plan, OQ1).
-- **2026-12-17, pull requests stay drafts.** The user: "可以開始實作。但先維持draft PR，主要是要先等線上issue都處理過" (English gloss: "you can start implementing, but keep the pull requests as drafts for now, mainly to wait until the open issues are dealt with"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified.
+- **2026-12-17, draft pull requests until the open issues are dealt with.** The user: "這些下一代合約的改動可以先做發draft但不合併，等到issue都處理好再進行接上主線合併" (English gloss: "the next-generation contract changes can be done now and opened as drafts, but not merged; once the issues are all dealt with, connect them to the main line and merge"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified. Each task's branch starts from the branch of the task before it, and its pull request targets that branch, so the diffs stay separate.
 - **2026-12-20, stage 1 is merged.** The contract issues are dealt with, and the user agreed to bring the stage 1 pull requests up to `main` and merge them in order, each after a review and a green `ci-ok`. Later stages stay drafts.
 
 ## Stage 1. Unit of account
@@ -16,7 +16,7 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 
 ### Task 1. Contract tests count in units
 
-**Status.** Implemented, in a draft pull request.
+**Status.** Merged in #112 (`e882b6b`).
 
 **Scope.** Every collateral amount in 14 files of `contracts/test/protocol` is a multiple of `ONE` (one whole unit) or `MICRO` (a millionth of it), both defined in `ProtocolBase.sol`. The script of the plan converted 278 literals in 13 files; the rest was converted by hand. `Faucet.t.sol` keeps its real 6-decimal amounts. Nothing under `contracts/src` changed.
 
@@ -34,6 +34,163 @@ Plan: [2026-12-17-next-generation-stage-1-unit-of-account.md](superpowers/plans/
 - Review of the update: the code is sound, and the reviewer asked for this note.
 
 **For Task 3.** The 9 failures are the three `Faucet.t.sol` tests that read `busd` from the base, the contract wallet's `setUp` (it must deposit into the vault), the two attack-cost rounding tests, `test_feeRoundingConservesPool` (it moves to the 6-decimal suite), the juror dust in `test_normalPath`, and the 6-decimal hostile token.
+
+### Task 2. `MockYieldVault`
+
+**Status.** Merged in #113 (`ba4b31e`).
+
+**Scope.** `contracts/src/protocol/MockYieldVault.sol`, its suite, and `MockUSDC.sol`, a 6-decimal test token with a blacklist. Nothing uses the vault yet. Beyond the plan, `reserve()` takes off the interest that is due but not booked, so `totalAssets()` plus `reserve()` is the vault's balance at any time, apart from stray transfers. The constructor emits `ReserveFunded`.
+
+**Verification.**
+- `pnpm test:contracts` on the branch before it took Task 1: 350 passed, 0 failed, 21 of them new. The suite also passes with 5,000 fuzz runs. The vault's runtime is 4,746 bytes.
+- 17 faults were put into the contract one at a time, and at least one test fails for each.
+- `pnpm alpha:local` was not run locally. CI ran it.
+- After the update to `main` on 2026-12-20: 408 passed, the 387 of Task 1 and the vault's 21. The vault and its suite did not change.
+- After the four Low and Informational items of the pull request review on 2026-12-22: a booking emits `Accrued`, the constructor refuses an asset without 6 decimals, `skim` reverts `NothingToSkim` when the balance is short, and the asset assumptions are in the NatSpec. 413 passed, 26 of them the vault's; the vault's suite also passes with 5,000 fuzz runs. The vault's runtime is 4,815 bytes.
+- The withdrawal test's second interval had no reserve left, so rounding alone made it pass (a comment on #113). It now funds both intervals and compares the interest with the rate; without that reserve it fails. The fix is in the pull request of Task 3.
+
+**Review.** Adversarial, two rounds, both approved. The four Low findings of the first round are fixed. In 20,000 fuzz runs the reviewer found no way to profit from the vault or to make another holder lose.
+
+**Known and accepted.** While the vault holds only its seed of 1 USDC, 10,000 one-wei mints cost 0.01 USDC and raise the price by 1%. The money goes to the holders. With 5,001 USDC in the vault the same calls raise it by 0.0002%.
+
+### Task 3. The contracts take their unit from the collateral
+
+**Status.** Merged in #114 (`fdc91b6`).
+
+**Scope.**
+- `BlinkMarkets.UNIT` is `10 ** decimals()` of the collateral, refused below 4 and above 18 decimals (`InvalidCollateral`). A taker pays `quantity × priceBps × (UNIT / 10_000)`. `creditUnitMicros` is now `creditUnit`, and `BlinkResolution` has no `UNIT`. `BlinkJurors` needed no change.
+- The contract suites count in shares of `MockYieldVault` (rate 0). New suites: `VaultCollateral.t.sol` (the stage's acceptance test, credit in credit units, a whole market on a vault that pays 4%), `CollateralUnit.t.sol` (4 to 18 decimals), `SixDecimalCollateral.t.sol` (fee rounding, which never happens at 18 decimals).
+- Off chain only what the ABI forces: the ABI module, the verifier's `BlinkMarkets.UNIT` (10^6 for now), and a params schema that takes exactly one of `creditUnit` and `creditUnitMicros`. The `p2-alpha-1` manifest, its pinned hash and its frozen ABI do not change; its verification report is the same as before.
+
+**Changed expectations.** Nothing was loosened.
+- `Faucet.t.sol` reads the real bUSD from the faucet.
+- The contract wallet in `ContractWalletMaker.t.sol` deposits into the vault itself.
+- `Lifecycle.t.sol`: each juror's rounding loss is now one base unit instead of one micro, so the two jurors end at `990 * ONE + 15_300 * MICRO - 1` and `990 * ONE + 14_700 * MICRO - 1`. The total supply also counts the vault's burned seed.
+- The hostile token in `ProtocolAdversarial.t.sol` has 18 decimals.
+- `Jurors.t.sol`: the two attack-cost rounding tests have new inputs that still tell the two orders of rounding apart (a stake of `9e18 + 1` gives `504 * ONE + ONE / 2`; a price of `ONE / 10` and 69 tokens). 22 `near` assertions became exact or tighter, to what they measure. They are exact because of the fixture (the stream pays exactly 10^15 a second, and its half divides by 3), not because of the code. The reward precision is still tested: setting it to 1e18 makes 12 tests fail.
+- `test_feeRoundingConservesPool` moved to the 6-decimal suite.
+
+**Verification.**
+- The contract change alone, with the old 6-decimal test base: the 350 earlier tests pass, plus 7 new ones.
+- After the flip: `pnpm test:contracts` 364 passed, 0 failed; both invariant seeds pass; `pnpm typecheck` passed; `check-changed` against the branch of Task 2 passed (1,205 tests); `pnpm test:anvil` 79 passed.
+- Sizes: `BlinkMarkets` 18,633 to 18,691 bytes, `BlinkResolution` 22,973 to 22,932.
+- 13 faults were put into the contracts, 7 by the implementer and 6 by the reviewer, and each makes tests fail.
+- The web, service, PostgreSQL and local-alpha commands were not run locally; CI runs them.
+
+**Update to `main`, 2026-12-20.** The branch took the branch of Task 2, which is up to `main` at `e882b6b`, in one local merge. `main` had since taken #85 (market duration), #109 (credit from fees, the fee floor, the maker fee) and #127 (INVALID proposed, voted on, and refunded at cost). Only the unit changed in their rules.
+- Verified at `7bb13e8`: `pnpm test:contracts` 430 passed; both invariant seeds, `pnpm check:contracts`, `pnpm typecheck`, `pnpm test` and `pnpm test:anvil` passed; `ci-ok` green.
+- Sizes: `BlinkMarkets` 20,525 to 20,588 bytes, `BlinkResolution` 24,019 to 23,978 (598 under the limit). The earlier figures above are from before the update.
+- Seven new tests at 18 decimals cover the fee floor, the maker fee, the credit basis at and below its threshold, and the refund at cost after INVALID. Each fails when its formula is fixed to 6 decimals.
+- Adversarial review of the update: approved, with no Critical, High or Medium finding. It checked every amount formula of `main` and found each unchanged apart from the unit.
+- In `contracts/src` the merge needed two edits: `Params` keeps `main`'s order of new fields (`maxMarketDuration`, `keeperReward`, `minTakerFee`, `makerFeeShareBps`) with `creditUnit` in place of `creditUnitMicros`, and `BlinkMarkets.finalize` compares `creditBasis` with `creditUnit`. The fee floor `minTakerFee`, the maker fee, `creditBasis` and the cost recorded for INVALID use no unit constant: `fillQuote` and `redeem` already took `UNIT`.
+- `minTakerFee` stays a parameter, in collateral base units. The test base sets it to `ONE / 1_000` and `UnitHarness` to a thousandth of its own unit; the presets keep 1,000 until Task 5. This replaces the constant `UNIT / 1_000` that the plan proposed.
+- Changed expectations, each for a rule of `main`: the maker pays 0.25% of the notional, so the maker and fee-pool amounts in `ContractWalletMaker`, `Lifecycle`, `MarketsTrading` and the three Task 3 suites rise by it; a fill pays at least `minTakerFee`; an INVALID market refunds each side its cost, not half a unit a share; credit follows the fees of others. Lifecycle's juror stream is 45,000 micros, so the jurors end at `990 * ONE + 22_950 * MICRO - 1` and `990 * ONE + 22_050 * MICRO - 1`, the same one base unit of rounding each.
+- New at 18 decimals in `VaultCollateral.t.sol`: the fee floor on a small fill and at its crossover with 1%, the maker fee and the balance check that includes it, a market just below and at the `creditBasis` threshold, the basis cap at `maxPayout`, and an INVALID market that refunds each side its exact cost. `SixDecimalCollateral.t.sol` keeps the fee rounding with the floor and the maker fee, and gains a maker fee that rounds down to nothing, which cannot happen at 18 decimals, and the INVALID refund at cost.
+- Still 6-decimal off chain, for Task 4: the reducer's `QuoteFilled` and `PositionRedeemed` checks and its `finalizedCount` (`UNIT` in `protocol-resolution.ts`), `market-read.ts`, the relay's maker-balance check with the maker fee, the client's `takerCostOf`, the verifier's `BUSD_UNIT`, and the reference agents' `UNIT`.
+
+**After the two Low findings of the pull request review, 2026-12-23.**
+- The price's unit. `BlinkJurors.attackCostMicros` and its interface say that the price must count in collateral base units, and what each mistake does. The comments of `FixedPriceSource` and `IBlinkPriceSource` still say micros: they are part of the source hash in the bytecode, and the shared price source of `p2-alpha-1` is verified against it. Two tests at 18 decimals: a market at the configured `maxMarketPairs` fits the bound exactly and one more pair does not, and a 6-decimal price blocks every market.
+- The amounts' unit. `assertParamsUnit` refuses `registrationFee`, `minRoleStake`, `creditUnit`, `keeperReward` or `minTakerFee` outside 1/100,000 to 100,000 whole units of the collateral; 0 stays allowed. The deployment plan calls it with 10^6, the unit of its collateral. **Task 5 must pass the vault's 10^18 there** when it changes the presets; until it does, its plan refuses to run.
+- The contracts have no such check: the reviewer asked for a deploy-time one.
+- With the last commit of Task 2: `pnpm test:contracts` 438 passed; both invariant seeds, `check:changed` (1,298 tests) and `pnpm test:anvil` (80) passed. The web, service, PostgreSQL and local-alpha commands were not run locally; CI runs them.
+
+**Review.** Adversarial, one round, approved with no Critical, High or Medium finding. Of its four Low findings, the unit statements in `docs/P1_PROTOCOL_CONTRACTS.md` and the missing list of changed expectations are fixed; the exact juror values are explained above; and the reading of the renamed field goes to Task 4: a helper `creditUnitOf(params)`, and a check that `creditUnitMicros` comes only without `keeperReward`.
+
+### Task 4. The unit per deployment, off chain
+
+**Status.** Merged in #115 (`b8871b3`).
+
+**Scope.**
+- `collateralOf(deployment)` in `@blink/schemas` (re-exported by `@blink/client`) reads the manifest's new optional `collateral` (`vault`, `asset`, `decimals`, which must be 18, and `rateWad`). Without it a deployment counts in 6-decimal bUSD at `shared.busd`. A vault's asset may not be the vault or a generation contract.
+- No default unit anywhere. The reducer is `foldProtocolEvents(events, rules, unit)`; the indexer's store answers `protocolRules` with the params and the unit of the registered manifest. The relay and the read service get the unit at startup. `takerCostOf`, `approvalFor` and `verifySignedQuote` (its context has a required `unit`) take it from the caller. The verifier, `/v1/config` and the reference agents use `collateralOf`.
+- The agents: the maker's working balance is 100 units and the juror's smallest claim 1 unit, in the deployment's unit. `BLINK_JUROR_MIN_CLAIM_BUSD` stays in whole units until the deployment is known.
+- `creditUnitOf(params)` reads the credit unit under either name, and a manifest with `keeperReward` must use `creditUnit`. `tokenPriceMicros` may be a decimal string.
+
+**`p2-alpha-1` unchanged.** Its manifest's hash and parse result, the answers of `/v1/deployment` and `/v1/config` (the same bytes), and the projection of a fixed journal of its events (the same digest with the old and the new reducer) are tested.
+
+**Verification.** `pnpm typecheck` passed; `pnpm test` 2,329 passed, 0 failed; `check-changed` against the branch of Task 3 passed; `pnpm build`, the pages export check and `pnpm build:services` passed; `pnpm test:service-build` 4 passed; `pnpm test:anvil` 79 passed (one run had a receipt-wait timeout in `client-agent.test.ts`, which passed alone and in a full rerun). `pnpm test:browsers`, `pnpm test:postgres`, `pnpm drill:restore:test`, `pnpm alpha:local` and the autonomous drill test were not run locally, because no browser and no dedicated PostgreSQL were set up; CI runs the first four.
+
+**Review.** Adversarial, two rounds. The first requested changes: a hand-built quote-check context without `collateral` counted a vault deployment at 6 decimals (Medium), plus five Low findings. All are fixed, and the second round approved with no open finding.
+
+**After the pull request's own review and the merge of `main` (up to #114).** `expectedRedeemPayout`, the drill's tested helper, and the differential test against the contracts take the unit of the deployment too. On the branch with `main` merged in (`9b5dd5f`), `check-changed` ran 1,695 tests and the 90 Anvil tests passed. Its review left two documentation notes, this paragraph and the quote-check sketch without the required `unit`; both are fixed on the branch of Task 5.
+
+**Left for later.** The trader's funding check and the session's approvals get their 18-decimal tests in Task 5, which rewrites them. The website's trader guide still says `quantity x priceBps x 100` micro-bUSD, which is true for `p2-alpha-1`; it changes with the guides in stage 6.
+
+### Task 5. The local stack runs on vault shares
+
+**Status.** Merged in #121 (`d8bdca1`).
+
+**Scope.**
+- **Deployer.** After the four shared contracts: claim bUSD from the faucet, approve the vault's predicted address, create `MockYieldVault` (4% a year, seed 1 bUSD, reserve 100 bUSD). The generation follows at nonce 7. Plan rows are `create` or `call`. The manifest records `collateral`.
+- **`--shared-from`** reuses the vault of a manifest that has one, after reading the vault's `asset()`, `decimals()` and `rateWad()`. It refuses a manifest without a vault, such as `p2-alpha-1`, and a price source whose value is not one whole share, before sending anything.
+- **Presets** carry the four O-34 amounts in shares: `registrationFee` 0.5, `minRoleStake` 5, `creditUnit` 5, `keeperReward` 0.1. The price source values a platform token at one share (10^18).
+- **Verifier** checks the vault's code and immutables, its asset (`shared.busd`), 18 decimals, its rate, `markets.UNIT()`, and that the token price is one whole share. Nothing new for a manifest without `collateral`.
+- **Agents** deposit their asset when they are short of shares and claim first only if they lack the asset. The drill and the test helpers read the unit and the collateral from the deployment.
+- The docs-coverage test leaves out `agentAbi.vault` until the website follows (stage 6). The local Anvil fixture funds one more account, which deploys, because the deployment uses up its faucet claim.
+- An agent's vault deposit gets 40,000 gas above the usual headroom. An estimate taken in the second of the vault's last booking misses the writes for the interest, about 26,000 gas, so the deposit could run out of gas when it was mined later. An Anvil test reproduces it. The bug was found with Task 6 and its fix moved here (`f16bb23`).
+
+**Verification.** `pnpm typecheck` passed; `pnpm test` 2,342 passed; `pnpm test:anvil` 90 passed; `pnpm test:contracts` 364 passed; `check-changed` against the branch of Task 4 passed; `pnpm build:services` and `pnpm test:service-build` passed. The autonomous drill with the PGlite backend passed all five scenarios. `pnpm alpha:local`, `pnpm test:postgres`, `pnpm drill:restore:test` and the autonomous drill test were not run locally (no dedicated PostgreSQL); CI runs the first three. `pnpm images:smoke` needs Docker and has no CI job: not run.
+
+**Merge with `main` (after #85, #109 and #127).** The presets' `minTakerFee` is 0.001 share (10^15 base units, O-34), next to the four amounts; `makerFeeShareBps` and `maxMarketDuration` are not amounts and stay. The trader's funding check adds the fee floor (`feeOf` with `minTakerFee`). The indexer test subtracts the maker fee in shares. The Anvil test that opens a result challenge by hand approves its bond in the unit of the collateral instead of 6-decimal micros. The autonomous drill expects an INVALID market to refund what each account paid (the current rules, #127) instead of half a unit a share; `p2-alpha-1` keeps the half. Re-run on the merged branch: `pnpm typecheck`, `pnpm test` 2,436 passed, `pnpm test:anvil` 91 passed, `pnpm test:contracts` 431 passed, `pnpm build:services`, `pnpm test:service-build` 4 passed, and the autonomous drill with the PGlite backend passed all five scenarios (933 s). PostgreSQL-backed commands were not run locally; CI runs them.
+
+**After the review of the pull request.** The deployer also reads a reused vault's `rateWad()` before it sends anything, and refuses one that differs from the plan (`VAULT_RATE_MISMATCH`); before, only the verifier compared the rate, after the generation was deployed. The branch took the new argument order of `approvalFor` from Task 4. Re-run: `check-changed` against the branch of Task 4 (1,515 tests), all 91 Anvil tests, `pnpm test:contracts` 431 and both invariant seeds, `pnpm build`, the pages export check, `pnpm build:services` and `pnpm test:service-build` passed. The browser and PostgreSQL-backed commands were not run locally; CI runs them.
+
+**After `main` up to #114 came in through the branch of Task 4.**
+- Merge: the unit check of the branch of Task 4 (`assertParamsUnit`) now gets the vault share's 10^18 from the deployer. The drill takes the shared `expectedRedeemPayout` with the deployment's unit and drops its `p2-alpha-1` half, because it only ever deploys the current contracts. The differential test funds its actors with vault shares and states the keeper reward of `TODAYS_RESOLUTION` in shares for the preset comparison. The vault now refuses an asset without 6 decimals, so the verification test of a 30-decimals vault patches the deployed one.
+- Review threads: the deployer also refuses a reused vault whose asset is not the one the plan names; `ensureShares` funds what a deposit left missing with one more round and at most one claim, then throws `SHARES_SHORT`; the redemption test states the assets at the redeeming block; the 6-decimal test fixture writes `minTakerFee` in 6 decimals.
+- Re-run: `check-changed` against the branch of Task 4 (2,357 tests), all 101 Anvil tests, `pnpm q13:invariants` (10,000 scenarios, seed 1), `pnpm build`, the pages export check, `pnpm build:services`, `pnpm test:service-build` 4 passed, and the autonomous drill with the PGlite backend passed all five scenarios (934 s). `pnpm test:contracts`, `pnpm test:browsers`, `pnpm test:postgres`, `pnpm drill:restore:test`, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.
+
+**Review.** Adversarial, two rounds. The first requested changes: no test showed that a second generation on a reused vault can open a market (Medium), plus four Low findings: the verifier did not tie the token price to the unit, two guards had no test, the agents' top-up was tested only at a share price of 1, and a reused vault was not read before deploying. All are fixed, and the second round approved with no open finding.
+
+### Task 6. The testnet amounts
+
+**Status.** Merged in #124 (`e637fe7`).
+
+**Scope.**
+- The presets: `maxMarketPairs` 500, `maxTakerShares` 25, `maxFillShares` 5, `creatorExposureMultiple` 5.
+- The agents' sizes follow the parameters: the trader's quantity, the maker's balance and the juror's smallest claim are 10, 100 and 1 on `p2-alpha-1`, as before, and 1, 10 and 0.05 on the new presets.
+- Tests and the drill fit the caps. The drill's four 20-pair markets have 6 pairs. Its `creation` market still never opens: it is challenged and cancelled while PENDING, so no trader fills it.
+- The deposit gas bug of Task 5 was found and first fixed on this branch. The fix and its test are now part of Task 5, and this branch has them from there.
+
+**Verification.** `pnpm typecheck` passed; `pnpm test` 2,347 passed; `pnpm test:anvil` 92 passed; `pnpm test:contracts` 364 passed. On Anvil, 4,000 staked tokens leave room for exactly 200 open pairs. The autonomous drill with the PGlite backend passed all five scenarios, also after the gas fix. The PostgreSQL, browser and local-alpha commands were not run locally; CI runs them. The autonomous drill test with PostgreSQL passed in the nightly run on `main` on 2026-12-25 (`ecd3698`), after the merge.
+
+**Update to `main`, 2026-12-20.** The figures above are from before the update. After it: `pnpm test` 2,441 passed, `pnpm test:anvil` 93, `pnpm test:contracts` 431, and the autonomous drill on the PGlite backend passed. The role-cost test now counts #109's fee floor and maker fee, and the maker is still the highest at 15.5 shares. An agent review of the update approved it, with no Critical, High or Medium finding.
+
+**Update to the branch of Task 5, 2026-12-24.** The branch took `contracts/next-gen-local-shares` at `f16bb23`, which has `main` up to #115. The one textual conflict was in the preset file. After the merge only tests changed:
+- The differential test of the resolution model (#167) creates markets of up to 50 pairs, and at `creatorExposureMultiple` 5 the minimum stake carries 25. Its creator now stakes 10 shares. The seed, the market sizes and the coverage floor are unchanged, and the run reports the same coverage counts as with the old multiple.
+- The two-trader fixture sets the fill cap that its ten-pair market assumes, and the onboarding fake follows the registry's juror rule.
+- `tests/cdp/cdp-wallet.test.ts` funds the jurors in the deployment's collateral. With a local key in place of the CDP wallet, `register` reverted before the change and every stage passes after it. The run with CDP credentials was not made.
+
+Verification of the update: `check-changed` against the branch of Task 5 passed (1,704 tests), all 103 Anvil tests passed, and the autonomous drill on the PGlite backend passed (936 s). `pnpm test:contracts`, `pnpm test:browsers`, `pnpm test:postgres`, `pnpm drill:restore:test`, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Open Lows, for stage 2, which changes the same code:
+- The role-cost test is arithmetic, not a run on a balance of 20, and prices the proposer's and challenger's bonds at 25 pairs. At 200 pairs they cost 15.5 shares, still under 20.
+- `tests/cdp/cdp-wallet.test.ts` still asks for 100 pairs. It needs credentials, and the creator would clamp the size.
+
+### Stage 1 as a whole
+
+All six tasks are implemented and reviewed, each in its own pull request of one stack: #112, #113, #114, #115, #121 and #124. The stage's criterion is tested in Foundry and on Anvil: one outcome share at 43% costs exactly 0.43 vault shares, plus the fee of 0.0043. The stage is complete: all six are merged to `main`, the last (#124) on 2026-12-25.
+
+## Stage 2. Stake and bound
+
+Plan: [2026-12-20-next-generation-stage-2-stake-and-bound.md](superpowers/plans/2026-12-20-next-generation-stage-2-stake-and-bound.md), merged to `main` in #129.
+
+### Task 1. The contract tests stop leaning on the platform token
+
+**Status.** Merged in #132 (`ae130a1`).
+
+**Scope.** Tests only. The suites read the time from a `Clock` helper (326 calls), name the token a juror stakes `stakeToken`, and fund actors with `fundStake` and `fundCollateral`.
+
+**Verification.** `pnpm test:contracts` 364 passed, as before; both invariant seeds pass; `pnpm test:anvil` 92 passed; `check-changed` passed. With the renames undone, every assertion is the same as before.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Its three Low findings are for Task 4:
+- `Registry.t.sol` still compares `w.token` with the platform token.
+- `_fundIdentity` in `ProtocolAdversarial.t.sol` calls `claimAs`. In that suite the collateral is the hostile token, so the stake must be funded on its own.
+- `Lifecycle.t.sol` creates a governor and delegates platform tokens that it gets from `claimAs`.
+
+**Update to the branch of stage 1, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-testnet-amounts` at `cabdc6d`, which has `main` up to #115. The one textual conflict was in `MockYieldVault.t.sol`: it keeps the new `DecimalsToken` and reads the time from the shared `Clock`. Tests that came from `main` were converted too: two reward-event tests in `Jurors.t.sol` read the time from `Clock`, and the security-bound test in `VaultCollateral.t.sol` funds its donors with `fundStake` and moves their stake as `stakeToken`. Outside the test base, only `Faucet.t.sol` still calls the faucet or reads the token's clock.
+
+Verification of the update: all 441 contract tests passed (the branch of Task 6 declares the same number), and both invariant seeds pass, with the repository's pinned solc-js as the compiler Forge uses. `check-changed` against the branch of Task 6 passed (1,527 tests). `pnpm test:anvil` was not run for this update; CI runs it.
 
 ## Stage 2b. Early exit and one trader role
 
@@ -58,3 +215,5 @@ Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026
 **For Task 2.** Stage 2 makes an agent count one stake for each role it does not hold yet. With one role for forecasting and trading, it must count that stake once.
 
 **Review.** Round 1, by an agent that did not write the change: the rules are sound, with one Medium and five Low findings. The random steps did not meet most limits exactly, so a contract that is off by one comparison would have passed the replay; the last scenario closes that. The Lows are fixed or are in the plan. Round 2 approved it, with two Lows: a wording, fixed here, and four cases the vectors do not reach, which are in the test list of Task 3.
+
+**Update to `main`, 2026-12-29.** The branch took `main` at `02f01a9`. Only this record conflicted; the model, its vectors and their tests did not change.

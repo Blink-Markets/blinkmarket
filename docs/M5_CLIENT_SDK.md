@@ -1,8 +1,10 @@
 # M5 client SDK and external agent example
 
-> Partly historical: this describes the v0.1 client. `requestQuote`, `getQuote`, `claimFaucet`, `getResolution` and `getEvidence` were removed, and the client now covers the P2 API (P2 Tasks 7 to 10). `verifySignedQuote` is async and checks the "Blink RFQ" 0.2 domain. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md) and `examples/agent/README.md`.
+> Partly historical: this describes the v0.1 client. `requestQuote`, `getQuote`, `claimFaucet`, `getResolution` and `getEvidence` were removed, and the client now covers the P2 API (P2 Tasks 7 to 10). `verifySignedQuote` is async and checks the "Blink RFQ" 0.2 domain. See [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md) and `examples/agents/README.md`.
 
-`@blink/client` now has a typed method for every enabled endpoint, retries transient refusals with the same Idempotency-Key, and exports `verifySignedQuote`, the check a taker runs before it approves or sends anything. `examples/agent/run.ts` is an external agent that runs the whole flow on the local stack with it. Nothing here deploys, signs for anyone but the agent's own wallet, or contacts a network beyond a local Anvil (chain ID 84532) and the local API.
+A file or directory name that links to GitHub at a fixed commit is no longer at that path; the link opens it, or its directory, as it was then.
+
+`@blink/client` now has a typed method for every enabled endpoint, retries transient refusals with the same Idempotency-Key, and exports `verifySignedQuote`, the check a taker runs before it approves or sends anything. [examples/agent/run.ts] is an external agent that runs the whole flow on the local stack with it. Nothing here deploys, signs for anyone but the agent's own wallet, or contacts a network beyond a local Anvil (chain ID 84532) and the local API.
 
 ## What was added
 
@@ -14,7 +16,7 @@
 | Spec check | same | `getMarketSpec(ref, specHash)` reads the raw bytes of `GET /v1/markets/:id/spec`, requires `keccak256(bytes) = specHash` (else `Error("SPEC_HASH_MISMATCH")`) and returns the parsed spec. The caller supplies the hash it already trusts (from `listMarkets` or the signed quote), so a server that serves other bytes is caught. |
 | Quote check | `packages/client/src/verify-quote.ts` | `verifySignedQuote(envelope, { config, wallet, request, nowSeconds, minValiditySeconds? })` returns nothing and throws `QuoteVerificationError(code)` on the first failure, in this order: `DEPLOYMENT_MISMATCH`, `DOMAIN_MISMATCH`, `MAKER_MISMATCH`, `SIGNATURE_INVALID`, `DIGEST_MISMATCH`, `TAKER_MISMATCH`, `TERMS_MISMATCH`, `COST_MISMATCH`, `MAX_COST_EXCEEDED`, `NOT_YET_VALID`, `EXPIRED`, `CALLDATA_MISMATCH` (`NOT_YET_VALID` was added by the follow-up below). It is synchronous so that a caller cannot forget to await it. |
 | Typed answers | `packages/schemas/src/http.ts` | `operation()` keeps the literal method, path and response schema, and `ApiContract` exports that union as a type; `apiContracts` is still `readonly HttpContract[]`. The client types each method's result from the schema that validated it. Request inputs stay `unknown` and are validated at run time (as before). |
-| Example agent | `examples/agent/run.ts`, `examples/agent/README.md` | See below. `tsconfig.json` now includes `examples/**/*.ts`, so `pnpm typecheck` covers it. |
+| Example agent | [examples/agent/run.ts], [examples/agent/README.md] | See below. `tsconfig.json` now includes `examples/**/*.ts`, so `pnpm typecheck` covers it. |
 | Public docs | `apps/web/content/docs/client.md` | Method tables, the optional key, the retry paragraph and the quote check; `tests/web-docs-content.test.ts` still passes (no `pnpm`, `curl`, loopback hosts or invented hosts). |
 
 ### Decisions inside the verification codes
@@ -55,7 +57,7 @@ Mutation checks (temporary, reverted): removing each of nine checks from `verify
 - **`getMarketSpec(ref, specHash)`** takes the hash the caller trusts; the brief only said "verifies keccak256(bytes) = specHash".
 - **Retries are on by default** (3 attempts), which also applies to the platform agents in the worker; set `maxAttempts: 1` to turn them off.
 - **The Anvil test of the example** was not in the brief's file list (it says the example runs in Task 16's harness); it is there so the example is proven before the harness exists.
-- The example reaches the client by a relative path (`../../packages/client/src/index.ts`) because `examples/` is not a workspace package; an outside agent imports `@blink/client`.
+- The example reaches the client by a relative path to `packages/client/src/index.ts` because `examples/` is not a workspace package; an outside agent imports `@blink/client`.
 
 ## Verification
 
@@ -80,7 +82,7 @@ Run on 2026-10-15 against a local Anvil with chain ID 84532. No network beyond l
 
 ### Wait-loop fix (re-review Minor)
 
-Branch `ws/t15-waitloop`. In the unknown-fill wait of `examples/agent/run.ts`, `NOT_YET_VALID` (the RPC's chain time went backwards: a stale replica, a reorg) escaped as an "expiry" and the agent could requote and buy twice while the first fill could still land. The loop now reads chain time first (margin 0): `EXPIRED` is remembered, `NOT_YET_VALID` is logged and waited out, any other verification error is rethrown; then it reads `consumed(digest)`, returning if true and rethrowing the remembered `EXPIRED` only if it is false. That order also stops a fill that lands just before expiry from being missed. The requote log line now says "expired or not yet valid on this node".
+Branch `ws/t15-waitloop`. In the unknown-fill wait of [examples/agent/run.ts], `NOT_YET_VALID` (the RPC's chain time went backwards: a stale replica, a reorg) escaped as an "expiry" and the agent could requote and buy twice while the first fill could still land. The loop now reads chain time first (margin 0): `EXPIRED` is remembered, `NOT_YET_VALID` is logged and waited out, any other verification error is rethrown; then it reads `consumed(digest)`, returning if true and rethrowing the remembered `EXPIRED` only if it is false. That order also stops a fill that lands just before expiry from being missed. The requote log line now says "expired or not yet valid on this node".
 
 | Test (`tests/anvil/client-agent.test.ts`) | Before the fix |
 | --- | --- |
@@ -97,7 +99,7 @@ Follow-up verification: `pnpm check` exit 0 (548 tests), `pnpm build` exit 0, `p
 
 - The integrated [Task 16b local harness](M5_LOCAL_ALPHA.md) now calls `runAgent` in process, with real worker keeper finalization for normal and timeout paths. It does not launch the example as a separate process; the Anvil tests in this slice still finalize with a direct, permissionless `finalizeUnchallenged`.
 - The example submits a fixed probability (a real forecaster derives it from evidence) and buys a fixed 10 YES shares with a 0.9 bUSD per share limit.
-- Request inputs are `unknown` at the type level (validated at run time). Typing them would break `tests/platform-forecaster.test.ts`, which passes `unknown` through, so it was left for a later change.
+- Request inputs are `unknown` at the type level (validated at run time). Typing them would break [tests/platform-forecaster.test.ts], which passes `unknown` through, so it was left for a later change.
 - A network failure (no answer at all) is not retried by the client; a caller that needs it can repeat the call with the key it chose.
 - `getQuote` has a method and a test but the example does not call it: for a POST the verified envelope is the source of truth, and `consumed(digest)` is read from the chain.
 
@@ -114,3 +116,7 @@ Verification: `pnpm check` passed (598 tests); `pnpm test:postgres` passed (50);
 `pnpm test:anvil` passed (50); `pnpm build:services && pnpm test:service-build`
 passed (5). A final `pnpm typecheck` and `git diff --check` also passed. The ordinary web
 build was not verified locally.
+
+[examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/examples/agent/run.ts
+[examples/agent/README.md]: https://github.com/Blink-Markets/blinkmarket/blob/dd9540b/examples/agent/README.md
+[tests/platform-forecaster.test.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/tests/platform-forecaster.test.ts

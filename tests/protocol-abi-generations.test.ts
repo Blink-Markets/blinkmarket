@@ -24,6 +24,7 @@ import { p2Alpha1Abi } from "../packages/adapters/src/protocol-abi-p2-alpha-1.ts
 import { protocolAbiFor } from "../packages/adapters/src/protocol-abi-generations.ts";
 import { protocolLogReader } from "../packages/adapters/src/protocol-log-reader.ts";
 import { txReceiptReader } from "../packages/adapters/src/tx-receipt-reader.ts";
+import { UNIT_6 } from "./helpers/units.ts";
 
 const SLOTS = [
   ["registry", "BlinkRegistry"],
@@ -170,7 +171,7 @@ test("the log reader decodes p2-alpha-1 market events the reducer then projects"
     ],
   );
   assert.deepEqual(events[1]?.args, { marketId: "1", openAt: "1001" });
-  assert.equal(foldProtocolEvents(events).markets.get("1")?.state, "OPEN");
+  assert.equal(foldProtocolEvents(events, presets.baseSepolia, UNIT_6).markets.get("1")?.state, "OPEN");
 });
 
 test("the log reader decodes EligibilityChanged on a current-generation deployment and the reducer ignores it", async () => {
@@ -209,7 +210,7 @@ test("the log reader decodes EligibilityChanged on a current-generation deployme
     events.map((e) => [e.contract, e.name, e.args]),
     [["JURORS", "EligibilityChanged", { juror, mask: "3" }]],
   );
-  assert.equal(foldProtocolEvents(events).jurors.size, 0);
+  assert.equal(foldProtocolEvents(events, presets.baseSepolia, UNIT_6).jurors.size, 0);
 });
 
 test("the log reader decodes RewardNotified by generation: p2-alpha-1 without the stream fields, the current ABI with them", async () => {
@@ -370,8 +371,8 @@ test("the log reader decodes CreditGateLifted on a current-generation deployment
   assert.deepEqual(events.at(-1)?.args, { disputeId: "1", round: "1", appealRound: "1" });
   assert.equal(events.at(-1)?.name, "CreditGateLifted");
   const rules = { ...presets.alpha, phaseInFinalizedMarkets: 0 };
-  assert.equal(foldProtocolEvents(events.slice(0, -1), rules).rounds.get("1:1")?.creditThreshold, 5);
-  assert.equal(foldProtocolEvents(events, rules).rounds.get("1:1")?.creditThreshold, 0);
+  assert.equal(foldProtocolEvents(events.slice(0, -1), rules, UNIT_6).rounds.get("1:1")?.creditThreshold, 5);
+  assert.equal(foldProtocolEvents(events, rules, UNIT_6).rounds.get("1:1")?.creditThreshold, 0);
 });
 
 test("the current ABI adds the credit record read, the eligibility reads and CreditGateLifted; the frozen p2-alpha-1 ABI is unchanged", () => {
@@ -393,6 +394,16 @@ test("the current ABI adds the credit record read, the eligibility reads and Cre
   }
 });
 
+test("the current ABI has no UNIT() on the resolution and the error InvalidCollateral on the markets; the frozen ABIs keep theirs", () => {
+  const names = (abi: readonly { type: string; name?: string }[], type: string) =>
+    abi.flatMap((item) => (item.type === type && item.name ? [item.name] : []));
+  assert.ok(!names(protocolAbi.resolution, "function").includes("UNIT"));
+  assert.ok(names(p2Alpha1Abi.resolution, "function").includes("UNIT"));
+  assert.ok(names(protocolAbi.markets, "function").includes("UNIT"));
+  assert.ok(names(protocolAbi.markets, "error").includes("InvalidCollateral"));
+  assert.ok(!names(p2Alpha1Abi.markets, "error").includes("InvalidCollateral"));
+});
+
 test("the p2-alpha-1 params() tuple is a prefix of the current one, so an older decode reads a newer generation's params", () => {
   type Component = { name: string; type: string; components?: Component[] };
   const paramsOf = (abi: readonly unknown[]) => {
@@ -404,11 +415,17 @@ test("the p2-alpha-1 params() tuple is a prefix of the current one, so an older 
   };
   const frozen = paramsOf(p2Alpha1Abi.registry);
   const current = paramsOf(protocolAbi.registry);
-  const shape = (c: Component) => [c.name, c.type];
+  // The one rename: creditUnitMicros became creditUnit, in the same position and with the same type.
+  const renamed: Record<string, string> = { creditUnitMicros: "creditUnit" };
+  const nameInCurrent = (frozenName: string) => renamed[frozenName] ?? frozenName;
   assert.deepEqual(
-    current.components.slice(0, frozen.components.length).map(shape),
-    frozen.components.map(shape),
+    current.components.slice(0, frozen.components.length).map((c) => [c.name, c.type]),
+    frozen.components.map((c) => [nameInCurrent(c.name), c.type]),
     "new Params fields go after the last field of the frozen generation",
+  );
+  assert.deepEqual(
+    frozen.components.map((c) => c.name).filter((name) => name in renamed),
+    ["creditUnitMicros"],
   );
   assert.deepEqual(
     current.components.slice(frozen.components.length).map((c) => c.name),
@@ -428,7 +445,7 @@ test("the p2-alpha-1 params() tuple is a prefix of the current one, so an older 
   const encoded = encodeAbiParameters([current as never], [tuple] as never);
   const [decoded] = decodeAbiParameters([frozen as never], encoded) as [Record<string, unknown>];
   for (const c of frozen.components)
-    assert.deepEqual(decoded[c.name], tuple[c.name], `${c.name} decodes the same`);
+    assert.deepEqual(decoded[c.name], tuple[nameInCurrent(c.name)], `${c.name} decodes the same`);
 });
 
 test("the receipt reader names a p2-alpha-1 call with the manifest's ABI", async () => {

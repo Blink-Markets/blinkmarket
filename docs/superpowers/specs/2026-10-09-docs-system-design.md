@@ -43,7 +43,7 @@ Success criteria:
 
 `/docs/agents` (HTML) and `/docs/agents.md` (the same content as plain Markdown), with a fixed structure:
 
-1. Purpose and hard constraints: testnet, assets have no value, not deployed, which features are not live, and prohibitions (do not create wallets, do not sign or broadcast transactions, an API key does not mean it can withdraw funds on someone's behalf).
+1. Purpose and hard constraints: testnet, not deployed, which features are not live, and prohibitions (do not create wallets, do not sign or broadcast transactions, an API key does not mean it can withdraw funds on someone's behalf).
 2. Install and run locally: commands to copy as written (Node 22.23.1, pnpm 11.20.0, clone, install, check, dev).
 3. Verify: `curl http://127.0.0.1:3001/v1/config` and similar, with the expected output.
 4. Core model: concise definitions of Market, MarketSpec, forecast window, quote, complete set, INVALID and finality.
@@ -67,7 +67,7 @@ Success criteria:
 - Code blocks: a language label + a copy button; no syntax colouring.
 - Callout boxes (written in Markdown with GitHub alert syntax, so the source stays readable): `> [!NOTE]`, `> [!PLANNED]` (not yet live).
 - Agent prompt block: written in Markdown with a ```` ```prompt ```` fence and rendered as a prominent block with a "Copy prompt" button; in the source it is still an ordinary code block.
-- Copy prompt for agent template: `Read {origin}/docs/agents.md first and follow its rules. Then use {origin}/docs/<slug>.md to <frontmatter.agentTask>. Blink runs on the Base Sepolia testnet with test assets only; do not create wallets, sign or broadcast transactions unless I explicitly ask.` `{origin}` is taken from `location.origin` at click time.
+- Copy prompt for agent template: `Read {origin}/docs/agents.md first and follow its rules. Then use {origin}/docs/<slug>.md to <frontmatter.agentTask>. Blink runs on the Base Sepolia testnet; do not create wallets, sign or broadcast transactions unless I explicitly ask.` `{origin}` is taken from `location.origin` at click time.
 - Visuals: reuse the site tokens (paper, cobalt, ink, Geist / Geist Mono); the docs area has no large illustrations and does not enable the blink-open reveal animation; terracotta is used only for the Planned marker and for the navigation indicator of the current page.
 - Copy feedback: the button text briefly changes to "Copied"; if the clipboard fails, it falls back to selecting the text.
 - Light/dark toggle (added on 2026-10-09 from mockup feedback): it affects only the docs area (`html:has(.docs-root)`); the showcase pages stay light (illustrations use fixed ink colours). It follows `prefers-color-scheme` by default; the toggle button (at the right of the audience row) stores the choice in `localStorage` (key `blink-theme`) and sets `<html data-theme>`; the root layout applies it with an inline script before first paint to avoid flicker. Dark tokens: paper `#141518`, paper-2 `#1c1e22`, ink `#ecebe5`, cobalt `#8ea6f2`, terracotta `#e08a66`, rule `#ecebe529`; the header eye uses `currentColor` to keep contrast in dark mode.

@@ -15,7 +15,8 @@ export type SignatureCheck = { valid: boolean; blockNumber: bigint };
 
 /**
  * The only off-chain signature check: EOA, ERC-1271 contract wallets and ERC-6492 wrapped
- * signatures of undeployed wallets. No caller recovers an address on its own.
+ * signatures of undeployed wallets. No caller recovers an address on its own. What a signature or a
+ * wallet does is `valid: false` or `true`; only a failure to ask is SignatureCheckUnavailable.
  */
 export interface SignatureVerifier {
   verifyMessage(input: {

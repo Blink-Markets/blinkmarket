@@ -2,9 +2,9 @@ import type {
   ProtocolPosition,
   ProtocolReader,
   ProtocolTemplate,
+  TimedFill,
 } from "../../packages/ports/src/index.ts";
 import {
-  presets,
   type Anchor,
   type DigestStatus,
   type FeeBreakdown,
@@ -18,6 +18,7 @@ import {
   type ProtocolRound,
   type ProtocolVote,
 } from "../../packages/schemas/src/index.ts";
+import { PARAMS_6 } from "./units.ts";
 
 // BlinkRegistry decays credit by value >> floor(elapsed / halfLife) and zeroes it from 32 halvings.
 const MAX_DECAY_SHIFT = 32;
@@ -40,6 +41,7 @@ export type FakeProtocolState = {
   fees: FeeBreakdown[];
   templates: ProtocolTemplate[];
   positions: ProtocolPosition[];
+  fills: TimedFill[];
 };
 
 const lower = (v: string) => v.toLowerCase();
@@ -51,8 +53,9 @@ export function fakeProtocolReader(
   let state: FakeProtocolState = {
     health: { headBlock: 0, indexedBlock: 0, lagSeconds: 0, stale: false },
     params: {
-      minRoleStake: presets.baseSepolia.minRoleStake,
-      creditHalfLife: presets.baseSepolia.creditHalfLife,
+      // The fixtures of the reader contract write stakes in bUSD micros: 100 bUSD is the minimum.
+      minRoleStake: PARAMS_6.minRoleStake,
+      creditHalfLife: PARAMS_6.creditHalfLife,
     },
     accounts: [],
     markets: [],
@@ -67,6 +70,7 @@ export function fakeProtocolReader(
     fees: [],
     templates: [],
     positions: [],
+    fills: [],
     ...initial,
   };
   const account = (address: string) =>
@@ -124,12 +128,17 @@ export function fakeProtocolReader(
         state.markets.find((m) => lower(m.specHash) === lower(specHash)) ?? null
       );
     },
-    async markets({ states, after, limit }) {
+    async markets({ states, after, limit, order }) {
+      const descending = order === "desc";
       const rows = [...state.markets]
-        .sort(byId)
+        .sort((a, b) => (descending ? byId(b, a) : byId(a, b)))
         .filter((m) => !states || states.includes(m.state))
         .filter(
-          (m) => after === undefined || BigInt(m.marketId) > BigInt(after),
+          (m) =>
+            after === undefined ||
+            (descending
+              ? BigInt(m.marketId) < BigInt(after)
+              : BigInt(m.marketId) > BigInt(after)),
         );
       const items = rows.slice(0, limit);
       return {
@@ -200,6 +209,16 @@ export function fakeProtocolReader(
         .filter((p) => lower(p.account) === lower(address))
         .sort((a, b) => (big(a.marketId) < big(b.marketId) ? -1 : 1));
       return paged(rows, q, (p) => p.marketId, (p, after) => big(p.marketId) > big(after));
+    },
+    async fills(address, q) {
+      const key = (f: TimedFill) => `${f.blockNumber.padStart(78, "0")}:${f.digest}`;
+      const rows = state.fills
+        .filter((f) => f.taker === lower(address) || f.maker === lower(address))
+        .sort((a, b) => (key(a) < key(b) ? 1 : -1));
+      return paged(rows, q, (f) => `${f.blockNumber}:${f.digest}`, (f, after) => {
+        const [block, digest] = after.split(":");
+        return key(f) < `${block!.padStart(78, "0")}:${digest}`;
+      });
     },
   };
 }

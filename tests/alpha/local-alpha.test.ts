@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
 import {
   encodeFunctionData,
   erc20Abi,
@@ -16,6 +27,7 @@ import { verifyProof, merkleRoot } from "../../packages/domain/src/forecast-merk
 import {
   BlinkApiError,
   NO_CONTENT_HASH,
+  collateralOf,
   createBlinkClient,
   forecastDigest,
   forecastLeaf,
@@ -23,6 +35,7 @@ import {
   minTakerFeeOf,
   verifySignedQuote,
 } from "../../packages/client/src/index.ts";
+import { isReaperPlan, type ReaperPlan } from "../../scripts/alpha/reaper-messages.ts";
 import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { quoteTypes, type QuoteFields } from "../../packages/schemas/src/index.ts";
 import { rebuildChainProjection } from "../../packages/application/src/chain-indexer.ts";
@@ -56,7 +69,8 @@ const skip = adminUrl
   : "TEST_POSTGRES_ADMIN_URL is not set: the local alpha needs a dedicated PostgreSQL with CREATEDB and CREATEROLE";
 if (skip) console.error("local-alpha test skipped: " + skip);
 
-const MAKER_DEPOSIT = 100_000_000n;
+// 100 vault shares.
+const MAKER_DEPOSIT = 100n * 10n ** 18n;
 /**
  * The deadline budget, in seconds. Every deadline-bound step is guarded by `requireRemaining` right
  * before it runs, and the market's lifetime after opening is the explicit sum of these budgets, so a
@@ -145,6 +159,306 @@ test(
   },
 );
 
+/** What one platform created, as it tells its reaper. */
+type PlatformNames = Pick<ReaperPlan, "database" | "roles" | "specDirectory" | "controlApplication">;
+
+/** The line as the plan the reaper takes: nothing else names something to look up or to drop. */
+const namesIn = (line: any): PlatformNames | undefined =>
+  line?.database !== undefined && isReaperPlan({ ...line, adminUrl }) ? (line as PlatformNames) : undefined;
+
+/** A line of the child as JSON; another line, whatever printed it, says nothing. */
+function parsed(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+};
+
+/** Which of exactly these names exist. Never a search by prefix: the server can hold other platforms. */
+async function existing(admin: pg.Client, { database, roles }: Pick<PlatformNames, "database" | "roles">) {
+  const { rows } = await admin.query<{ name: string }>(
+    `SELECT datname::text AS name FROM pg_database WHERE datname = $1
+     UNION ALL SELECT rolname::text FROM pg_roles WHERE rolname = ANY($2)`,
+    [database, roles],
+  );
+  return rows.map((row) => row.name).sort();
+}
+
+async function drop(admin: pg.Client, { database, roles }: Pick<PlatformNames, "database" | "roles">) {
+  await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+  for (const role of roles) await admin.query(`DROP ROLE IF EXISTS "${role}"`);
+}
+
+async function create(admin: pg.Client, { database, roles }: Pick<PlatformNames, "database" | "roles">) {
+  await admin.query(`CREATE DATABASE "${database}"`);
+  for (const role of roles) await admin.query(`CREATE ROLE "${role}"`);
+}
+
+const ENDED = Symbol("ended");
+
+/** The platform in a process of its own (tests/helpers/alpha-platform-child.ts). */
+async function withPlatformProcess(
+  run: (platform: {
+    admin: pg.Client;
+    child: ChildProcessByStdio<Writable, Readable, Readable>;
+    /** The first line the child prints that `pick` answers for. */
+    printed<T>(what: string, pick: (line: any) => T | undefined): Promise<T>;
+    names(): Promise<PlatformNames>;
+    /** Once the child and its reaper, which shares its stderr, are both gone. */
+    gone: Promise<unknown[]>;
+    /** What exists of this platform, the given processes included. */
+    left(pids?: readonly number[]): Promise<string[]>;
+  }) => Promise<void>,
+) {
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  const temporary = await mkdtemp(join(tmpdir(), "blink-interrupt-"));
+  const child = spawn(
+    process.execPath,
+    ["--import", "tsx", fileURLToPath(new URL("../helpers/alpha-platform-child.ts", import.meta.url))],
+    { env: { ...process.env, TMPDIR: temporary }, detached: true, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  const gone = once(child, "close");
+  child.stderr.pipe(process.stderr, { end: false });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += String(chunk)));
+  const lines = (): any[] => output.split("\n").slice(0, -1).map(parsed);
+  const find = <T>(pick: (line: any) => T | undefined) => lines().map(pick).find((found) => found !== undefined);
+  const printed = <T>(what: string, pick: (line: any) => T | undefined) =>
+    waitFor(
+      what,
+      // Its output has ended: nothing more will be printed, so waiting longer could find nothing.
+      () => find(pick) ?? (child.stdout.readableEnded ? ENDED : undefined),
+      120_000,
+      20,
+    ).then((found) => {
+      assert.notEqual(found, ENDED, "the platform process ended by itself, before " + what);
+      return found as T;
+    });
+  const names = () => printed("the names of the platform", namesIn);
+  // From the platform's own list, not only from what the reaper was told: that is under test.
+  const pids = () =>
+    [...new Set<unknown>(lines().flatMap((line) => line?.ready ?? (line?.started ? [line.started] : [])))].filter(
+      (pid): pid is number => Number.isInteger(pid) && (pid as number) > 1,
+    );
+  try {
+    await run({
+      admin,
+      child,
+      printed,
+      names,
+      gone,
+      async left(services = pids()) {
+        const platform = await names();
+        return [
+          ...(await existing(admin, platform)),
+          // The directory is this test's own, so any spec directory in it is this platform's.
+          ...(await readdir(temporary)).filter((entry) => entry.startsWith("blink-alpha-specs-")),
+          ...services.filter(alive).map((pid) => "process " + pid),
+        ];
+      },
+    });
+  } finally {
+    // What a failed run leaves of this platform, and only of this one, is removed here. SIGTERM, not
+    // SIGKILL: the Anvil helper then stops its node.
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    await gone;
+    for (const pid of pids().filter(alive)) process.kill(pid, "SIGKILL");
+    const platform = find(namesIn);
+    if (platform) await drop(admin, platform);
+    await rm(temporary, { recursive: true, force: true });
+    await admin.end();
+  }
+}
+
+/**
+ * Runs `run` while the server holds a database and logins named as another platform's would be, and
+ * requires that they are still there afterwards, whether or not `run` passed.
+ */
+async function besideAnotherPlatform(run: () => Promise<void>) {
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  const suffix = randomBytes(8).toString("hex");
+  const other = {
+    database: "blink_alpha_" + suffix,
+    roles: ["api", "indexer", "worker", "deploy"].map((role) => `alpha_${role}_${suffix}`),
+  };
+  try {
+    await create(admin, other);
+    try {
+      await run();
+    } finally {
+      assert.deepEqual(await existing(admin, other), [...other.roles, other.database].sort(), "another platform's objects");
+    }
+  } finally {
+    await drop(admin, other);
+    await admin.end();
+  }
+}
+
+/**
+ * Signals the platform's process (or its whole group, as a terminal's Ctrl-C does) at `at`, and
+ * requires that nothing of the platform is left.
+ */
+const interrupt = (signal: NodeJS.Signals, target: "process" | "group", at: "database" | "ready") =>
+  besideAnotherPlatform(() =>
+    withPlatformProcess(async ({ admin, child, printed, names, gone, left }) => {
+      const platform = await names();
+      const existingAtPlan = await printed("what existed when the reaper was told", (line) => line?.existingAtPlan);
+      assert.equal(existingAtPlan, 0, "the reaper is told what will be created before any of it exists");
+      const existingAtSession = await printed("the reaper to be told the database session", (line) => line?.existingAtSession);
+      assert.equal(existingAtSession, 0, "the reaper is told the database session before it creates anything");
+      const controlBackend = await printed("the database session", (line) => line?.controlBackend as number | undefined);
+      if (at === "ready") {
+        await printed("the platform to be ready", (line) => line?.ready);
+        // What the reaper was told is what was created, so that looking for it afterwards means something.
+        assert.deepEqual(await existing(admin, platform), [...platform.roles, platform.database].sort());
+        assert.ok(existsSync(platform.specDirectory), "the spec directory the reaper was told of");
+        // The reaper ends that session only if it says it is this platform's.
+        const { rows } = await admin.query("SELECT application_name FROM pg_stat_activity WHERE pid = $1", [controlBackend]);
+        assert.deepEqual(rows, [{ application_name: platform.controlApplication }], "the identity of the database session");
+      } else
+        await waitFor("the database", async () => (await existing(admin, platform)).includes(platform.database), 120_000, 20);
+      process.kill(target === "group" ? -child.pid! : child.pid!, signal);
+      await gone;
+      assert.equal(child.signalCode, signal, "the process ends by the signal it was sent");
+      // A killed service can outlive the reaper for a moment: until nothing is left or the time is up.
+      const deadline = Date.now() + 10_000;
+      let remaining = await left();
+      while (remaining.length && Date.now() < deadline) {
+        await delay(100);
+        remaining = await left();
+      }
+      assert.deepEqual(remaining, [], "left behind by " + signal + " to the " + target + " at the " + at);
+    }),
+  );
+
+/** A plan as the platform would make it, for objects of this test's own. */
+function ownPlan() {
+  assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
+  const suffix = randomBytes(8).toString("hex");
+  return {
+    adminUrl,
+    database: "blink_alpha_" + suffix,
+    roles: ["api", "indexer", "worker", "deploy"].map((role) => `alpha_${role}_${suffix}`),
+    specDirectory: join(tmpdir(), "blink-alpha-specs-" + suffix),
+    controlApplication: "blink-alpha-control-" + suffix,
+  };
+}
+
+/** A connected client that says it is `application`, and its server session. */
+async function session(application?: string) {
+  const client = new pg.Client({ connectionString: adminUrl });
+  // A terminated session also reports it here; the queries are what the tests look at.
+  client.on("error", () => undefined);
+  await client.connect();
+  if (application) await client.query("SELECT set_config('application_name', $1, false)", [application]);
+  return { client, pid: (client as pg.Client & { processID: number }).processID };
+}
+
+/** The reaper, told a plan and a database session by a platform that then ends without stopping. */
+async function reap(plan: ReaperPlan, controlBackend: number) {
+  const reaper = spawn(process.execPath, ["--import", "tsx", "scripts/alpha/reaper.ts", "200"], {
+    stdio: ["pipe", "ignore", "inherit"],
+  });
+  const closed = once(reaper, "close");
+  reaper.stdin.end(JSON.stringify(plan) + "\n" + JSON.stringify({ controlBackend }) + "\n");
+  await closed;
+  return reaper.exitCode;
+}
+
+test("a control session that does not end is ended before the drops", { timeout: 180_000 }, async () => {
+  const plan = ownPlan();
+  const [admin, holder, control] = [await session(), await session(), await session(plan.controlApplication)];
+  try {
+    const lock = randomBytes(4).readInt32BE();
+    await holder.client.query("SELECT pg_advisory_lock($1)", [lock]);
+    // A CREATE still to come on the platform's session: it runs as soon as the lock is free.
+    const pending = control.client.query(`SELECT pg_advisory_lock(${lock}); CREATE ROLE "${plan.roles[0]}"`).then(
+      () => "ran",
+      (error: Error) => error.message,
+    );
+    const exitCode = await reap(plan, control.pid);
+    await holder.client.query("SELECT pg_advisory_unlock($1)", [lock]);
+    const outcome = await pending;
+    assert.deepEqual(await existing(admin.client, plan), [], "created after the drops: the pending statement " + outcome);
+    assert.equal(exitCode, 0);
+  } finally {
+    await drop(admin.client, plan);
+    await Promise.all([admin, holder, control].map(({ client }) => client.end()));
+  }
+});
+
+// The platform's session can be gone and its pid given to another one before the reaper looks.
+test("a session that is not the platform's is left alone, and does not hold up the drops", { timeout: 180_000 }, async () => {
+  const plan = ownPlan();
+  const [admin, other] = [await session(), await session(ownPlan().controlApplication)];
+  try {
+    await create(admin.client, plan);
+    const exitCode = await reap(plan, other.pid);
+    await assert.doesNotReject(other.client.query("SELECT 1"), "the reaper ended a session that is not the platform's");
+    assert.deepEqual(await existing(admin.client, plan), []);
+    assert.equal(exitCode, 0);
+  } finally {
+    await drop(admin.client, plan);
+    await Promise.all([admin, other].map(({ client }) => client.end()));
+  }
+});
+
+// The cases an interrupted command meets: Ctrl-C while the database is being set up, a stop of the one
+// process once the platform is up, and a kill that no code in the process survives (what a test
+// runner's process.exit() also amounts to: none of the caller's own cleanup runs).
+for (const [signal, target, at] of [
+  ["SIGINT", "group", "database"],
+  ["SIGTERM", "process", "ready"],
+  ["SIGKILL", "process", "database"],
+] as const)
+  test(`${signal} to the ${target} at the ${at} leaves nothing of the platform`, { timeout: 180_000 }, async () => {
+    assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
+    await interrupt(signal, target, at);
+  });
+
+test("a service that ended is withdrawn from the processes the reaper kills", { timeout: 180_000 }, async () => {
+  assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
+  await withPlatformProcess(async ({ printed }) => {
+    const [api] = await printed("the platform to be ready", (line) => line?.ready as number[] | undefined);
+    process.kill(api!, "SIGKILL");
+    await printed("the reaper to be told that process " + api + " ended", (line) => (line?.exited === api ? true : undefined));
+  });
+});
+
+test("a platform that was stopped leaves its reaper nothing to remove", { timeout: 180_000 }, async () => {
+  assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
+  await withPlatformProcess(async ({ admin, child, printed, names, gone, left }) => {
+    const platform = await names();
+    await printed("the platform to be ready", (line) => line?.ready);
+    child.stdin.write("stop\n");
+    await printed("the platform to stop", (line) => line?.stopped);
+    assert.deepEqual(await left(), [], "left behind by stop()");
+    // The same names again, now someone else's: a reaper that is still waiting would remove them.
+    await create(admin, platform);
+    await mkdir(platform.specDirectory);
+    child.kill("SIGKILL");
+    await gone;
+    assert.deepEqual(
+      (await left([])).sort(),
+      [...platform.roles, platform.database, basename(platform.specDirectory)].sort(),
+      "removed after stop()",
+    );
+  });
+});
+
 async function scenario(alpha: LocalAlpha) {
   const { anvil, deployment: d, markets, accounts, write, read } = alpha;
   const mread = <T = any>(fn: string, args: readonly unknown[] = []) =>
@@ -201,7 +515,7 @@ async function scenario(alpha: LocalAlpha) {
   const walletMaker = await deployWallet(alpha, walletOwner);
   const walletAbi = contractWalletArtifacts().wallet.abi;
   for (const [address, abi, fn, args] of [
-    ...alpha.onboardingCalls(ROLE.MAKER),
+    ...alpha.onboardingCalls(ROLE.MAKER, walletMaker),
     [markets, protocolAbi.markets, "depositMaker", [MAKER_DEPOSIT]] as [string, Abi, string, readonly unknown[]],
   ])
     await write(walletOwner, walletMaker, walletAbi, "execute", [
@@ -256,7 +570,7 @@ async function scenario(alpha: LocalAlpha) {
       closeAt,
       proposalDeadline,
       hardDeadline: proposalDeadline + 400n,
-      maxPairs: 100n,
+      maxPairs: 10n,
     },
   ]);
   const marketId = events(created, protocolAbi.markets, "MarketCreated")[0]!.args.marketId as bigint;
@@ -361,6 +675,7 @@ async function scenario(alpha: LocalAlpha) {
     const verified = await verifySignedQuote(best.quote, best.signature as Hex, {
       publicClient: anvil.publicClient,
       deployment: trusted,
+      unit: collateralOf(trusted).unit,
       market: (await takerApi.getMarket(ref)).market,
       rfq: { marketId: ref.marketId, side: "YES", quantity, taker: taker.address },
       now: await alpha.chainNow(),
@@ -369,7 +684,7 @@ async function scenario(alpha: LocalAlpha) {
     });
     await requireRemaining(alpha, `${label} approval: quote expiry`, expiresAt, RFQ_APPROVE_SECONDS);
     await requireRemaining(alpha, `${label} approval: market close`, closeAt, RFQ_APPROVE_SECONDS);
-    await write(taker, d.shared.busd, erc20Abi as Abi, "approve", [markets, verified.maxCost]);
+    await write(taker, collateralOf(d).address, erc20Abi as Abi, "approve", [markets, verified.maxCost]);
     await requireRemaining(alpha, `${label} fill: quote expiry`, expiresAt, RFQ_FILL_SECONDS);
     await requireRemaining(alpha, `${label} fill: market close`, closeAt, RFQ_FILL_SECONDS);
     const receipt = await write(taker, markets, protocolAbi.markets, "fillQuote", [
@@ -382,9 +697,9 @@ async function scenario(alpha: LocalAlpha) {
   };
 
   await requireRemaining(alpha, "first RFQ creation", closeAt, RFQ_FLOW_SECONDS);
-  const rfq = await takerApi.createRfq({ marketId: ref.marketId, side: "YES", quantity: "10" });
-  const eoaQuote = await quoteFrom(makerEoa.address, "10", "4500");
-  const walletQuote = await quoteFrom(walletMaker, "10", "4000");
+  const rfq = await takerApi.createRfq({ marketId: ref.marketId, side: "YES", quantity: "5" });
+  const eoaQuote = await quoteFrom(makerEoa.address, "5", "4500");
+  const walletQuote = await quoteFrom(walletMaker, "5", "4000");
   const eoaPosted = await as(key.maker).postQuote(rfq.rfqId, { quote: eoaQuote, signature: await sign(makerEoa, eoaQuote) });
   const walletPosted = await as(key.wallet).postQuote(rfq.rfqId, {
     quote: walletQuote,
@@ -393,7 +708,7 @@ async function scenario(alpha: LocalAlpha) {
   assert.deepEqual((await as(key.maker).listRfqs()).items.map((r) => r.rfqId), [rfq.rfqId]);
   const quotes = (await takerApi.listQuotes(rfq.rfqId)).items;
   assert.deepEqual(quotes.map((q) => q.quote.priceBps), ["4000", "4500"]);
-  const first = await fill("first fill", "10", quotes[0]!);
+  const first = await fill("first fill", "5", quotes[0]!);
   assert.equal(first.verified.digest, walletPosted.digest);
   assert.notEqual(first.verified.digest, eoaPosted.digest);
   // The platform follows the fill through the transaction hash the taker registered.
@@ -406,10 +721,10 @@ async function scenario(alpha: LocalAlpha) {
   assert.equal(tracking.rejectReason, null);
   // A second RFQ filled from the EOA maker, so both signature paths settle on chain.
   await requireRemaining(alpha, "second RFQ creation", closeAt, RFQ_FLOW_SECONDS);
-  const rfq2 = await takerApi.createRfq({ marketId: ref.marketId, side: "YES", quantity: "5" });
-  const eoaQuote2 = await quoteFrom(makerEoa.address, "5", "5000");
+  const rfq2 = await takerApi.createRfq({ marketId: ref.marketId, side: "YES", quantity: "3" });
+  const eoaQuote2 = await quoteFrom(makerEoa.address, "3", "5000");
   await as(key.maker).postQuote(rfq2.rfqId, { quote: eoaQuote2, signature: await sign(makerEoa, eoaQuote2) });
-  await fill("second fill", "5", (await takerApi.listQuotes(rfq2.rfqId)).items[0]!);
+  await fill("second fill", "3", (await takerApi.listQuotes(rfq2.rfqId)).items[0]!);
   await wait("maker stats show both fills", async () => {
     const wallet = await anonymous.getMakerStats(walletMaker);
     const eoa = await anonymous.getMakerStats(makerEoa.address);
@@ -418,7 +733,7 @@ async function scenario(alpha: LocalAlpha) {
   const position = await wait("taker position", async () => {
     const page = await anonymous.getPositions({ address: taker.address });
     const found = page.items.find((p) => p.marketId === ref.marketId);
-    return found?.yesShares === "15" ? found : null;
+    return found?.yesShares === "8" ? found : null;
   });
   assert.equal(position.marketState, "OPEN");
 
@@ -482,6 +797,14 @@ async function scenario(alpha: LocalAlpha) {
     ),
     BigInt(fees.poolMicros),
   );
+  // Each side of a fill reads its own part of it, and the fees of all sides are what the chain put in the pool.
+  const fillsOf = async (address: string) => (await anonymous.getFills({ address })).items.filter((f) => f.marketId === ref.marketId);
+  const taken = await fillsOf(taker.address);
+  const made = [...(await fillsOf(walletMaker)), ...(await fillsOf(makerEoa.address))];
+  assert.deepEqual(taken.map((f) => [f.role, f.side, f.quantity]), [["TAKER", "YES", "3"], ["TAKER", "YES", "5"]], "newest first");
+  assert.deepEqual(made.map((f) => [f.role, f.side, f.quantity]), [["MAKER", "NO", "5"], ["MAKER", "NO", "3"]]);
+  assert.ok(taken[0]!.filledAt >= taken[1]!.filledAt && taken[1]!.filledAt > 0);
+  assert.equal([...taken, ...made].reduce((sum, f) => sum + BigInt(f.feeMicros), 0n), BigInt(fees.poolMicros));
   const final = await wait("FINAL market with distributed fees", async () => {
     const found = await anonymous.getMarket(ref);
     return found.market.feesDistributed ? found : null;

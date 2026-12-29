@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getAddress, hashTypedData, type Hex } from "viem";
+import { getAddress, hashTypedData, serializeErc6492Signature, type Hex } from "viem";
+import { createTokenBucket, signatureCheckLimits } from "../apps/api/src/rate-limit.js";
 import { buildApi } from "../apps/api/src/server.js";
 import { identityCrypto } from "../packages/adapters/src/identity-crypto.js";
 import { postgresIdentityStore } from "../packages/adapters/src/identity-store.js";
@@ -16,17 +17,18 @@ import {
   type RoleName,
 } from "../packages/schemas/src/index.js";
 import { bindWallet, createTestDatabase, inviteAgent } from "./helpers/database.js";
+import { identityFixture } from "./helpers/identity-fixture.js";
 import { fakeProtocolReader } from "./helpers/protocol-reader.js";
 import { testAccounts } from "./helpers/protocol-fixture.js";
 import { hash, seedProtocolDeployment } from "./helpers/protocol-index.js";
 import { fakeSignatureVerifier } from "./helpers/signature-verifier.js";
+import { UNIT_18, UNIT_6 } from "./helpers/units.ts";
 
 const NOW = 1_000_000;
 const CLOSE_AT = NOW + 600;
 const MARKETS = "0x" + "11".repeat(20);
 const SPEC_HASH = hash(77);
 const WALLET_MAKER = "0x00000000000000000000000000000000000c0de1";
-const E6 = 1_000_000n;
 const ERC6492_MAGIC = "6492".repeat(16);
 
 const roleHolder = (address: string, roles: RoleName[]): ProtocolAccount => ({
@@ -68,7 +70,11 @@ const market = (patch: Partial<ProtocolMarket> = {}): ProtocolMarket => ({
   ...patch,
 });
 
-async function fixture(feeRules: { feeBps?: number; makerFeeShareBps?: number } = {}) {
+async function fixture(
+  unit: bigint = UNIT_6,
+  feeRules: { feeBps?: number; makerFeeShareBps?: number } = {},
+  signatureLimits = signatureCheckLimits(),
+) {
   const t = await createTestDatabase();
   const { taker, taker2, maker, proposer, trader } = testAccounts;
   const keyed = async (name: string, address: string, scopes = ["rfq:write"]) => {
@@ -109,9 +115,11 @@ async function fixture(feeRules: { feeBps?: number; makerFeeShareBps?: number } 
   let clock = NOW;
   // The signature check is the slow step: this runs while it is pending, as time and the index move on.
   const hooks: { whileVerifying?: () => void; storeSkew: number } = { storeSkew: 0 };
+  const checks = { asked: 0 };
   const slowVerifier = {
     ...verifier,
     verifyTypedData: async (args: Parameters<typeof verifier.verifyTypedData>[0]) => {
+      checks.asked++;
       const result = await verifier.verifyTypedData(args);
       hooks.whileVerifying?.();
       return result;
@@ -128,7 +136,8 @@ async function fixture(feeRules: { feeBps?: number; makerFeeShareBps?: number } 
         ),
         reader,
         verifier: slowVerifier,
-        deployment: { markets: MARKETS, maxFillShares: 100, ...feeRules },
+        signatureLimits,
+        deployment: { markets: MARKETS, maxFillShares: 100, unit, ...feeRules },
         now: () => clock,
       }),
     ],
@@ -237,6 +246,7 @@ async function fixture(feeRules: { feeBps?: number; makerFeeShareBps?: number } 
     post,
     stored,
     hooks,
+    checks,
     setClock: (seconds: number) => {
       clock = seconds;
     },
@@ -465,7 +475,50 @@ test("contract wallet maker quote accepted", async () => {
       signature: wrapped,
     });
     assert.deepEqual([res6492.statusCode, res6492.json().code], [400, "INVALID_QUOTE_SIGNATURE"]);
+    // A real wrapper around the owner's good signature: the verifier takes it, so only the relay's
+    // own rule keeps it out.
+    const real = f.quoteFields(WALLET_MAKER, { nonce: "4" });
+    const resReal = await f.call("POST", `/v1/rfqs/${second.rfqId}/quotes`, f.agents.wallet, {
+      quote: real,
+      signature: serializeErc6492Signature({
+        address: ("0x" + "fa".repeat(20)) as Hex,
+        data: "0x1234",
+        signature: await f.sign(trader, real),
+      }),
+    });
+    assert.deepEqual(
+      [resReal.statusCode, resReal.json().code, resReal.json().details?.reason],
+      [400, "INVALID_QUOTE_SIGNATURE", "ERC6492_UNSUPPORTED"],
+      resReal.body,
+    );
     await nothingStored(f, 2, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an ERC-8010 suffix is refused by name, before the verifier is asked", async () => {
+  const f = await fixture();
+  try {
+    const { rfqId } = await f.openRfq();
+    // A verifier that would take anything: only the relay's own rule can keep the quote out.
+    let asked = 0;
+    f.verifier.verifyTypedData = async () => {
+      asked++;
+      return { valid: true, blockNumber: 1n };
+    };
+    const q = f.quoteFields(WALLET_MAKER);
+    const owned = await f.sign(trader, q);
+    for (const signature of [`0x${"8010".repeat(16)}`, `${owned}${"8010".repeat(16)}`]) {
+      const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.wallet, { quote: q, signature });
+      assert.deepEqual(
+        [res.statusCode, res.json().code, res.json().details?.reason],
+        [400, "INVALID_QUOTE_SIGNATURE", "ERC8010_UNSUPPORTED"],
+        res.body,
+      );
+    }
+    assert.equal(asked, 0);
+    await nothingStored(f);
   } finally {
     await f.close();
   }
@@ -486,6 +539,69 @@ test("signature check outage fails closed", async () => {
     assert.equal((await f.post(rfqId, f.agents.maker, q, maker)).statusCode, 201);
   } finally {
     await f.close();
+  }
+});
+
+test("a key over its signature-check limit is 429 with Retry-After and the node is not asked", async () => {
+  let clock = 0;
+  const now = () => clock;
+  const f = await fixture(UNIT_6, {}, {
+    perKey: createTokenBucket({ capacity: 2, refillPerSecond: 0.5, now }),
+    perIp: createTokenBucket({ capacity: 4, refillPerSecond: 0.25, now }),
+  });
+  try {
+    const { rfqId } = await f.openRfq();
+    const q = f.quoteFields(maker.address);
+    // Signed by someone else: refused after the check, and nothing remembers it.
+    const forge = (agent: { apiKey: string } = f.agents.maker) => f.post(rfqId, agent, q, trader);
+    for (let i = 0; i < 2; i++) assert.equal((await forge()).json().code, "INVALID_QUOTE_SIGNATURE");
+    assert.equal(f.checks.asked, 2);
+    for (const signer of [trader, maker]) {
+      const limited = await f.post(rfqId, f.agents.maker, q, signer);
+      assert.deepEqual(
+        [limited.statusCode, limited.json().code, limited.json().retryable],
+        [429, "RATE_LIMITED", true],
+      );
+      assert.equal(limited.headers["retry-after"], "2");
+    }
+    // A quote that is refused before the check costs nothing and keeps its own answer.
+    const early = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address, { priceBps: "0" }), maker);
+    assert.equal(early.json().code, "INVALID_QUOTE_TERMS");
+    assert.equal(f.checks.asked, 2);
+    await nothingStored(f);
+    // The limit is the key's: a second key of the same agent has its own.
+    await f.t.setRole(null);
+    const second = await identityFixture(f.t.pool).issue(f.agents.maker.agentId, { scopes: ["rfq:write"], reason: "test" });
+    await f.t.setRole("blink_api");
+    assert.equal((await forge(second)).statusCode, 400);
+    // Another maker still posts; that was the IP's fourth check, so the next key is refused.
+    const other = f.quoteFields(proposer.address);
+    assert.equal((await f.post(rfqId, f.agents.maker2, other, proposer)).statusCode, 201);
+    const byIp = await f.post(rfqId, f.agents.wallet, f.quoteFields(WALLET_MAKER), trader);
+    assert.deepEqual([byIp.statusCode, byIp.headers["retry-after"]], [429, "4"]);
+    assert.equal(f.checks.asked, 4);
+    clock += 4000;
+    assert.equal((await f.post(rfqId, f.agents.maker, q, maker)).statusCode, 201);
+  } finally {
+    await f.close();
+  }
+});
+
+test("the served limits are 60 signature checks a minute per key and 240 per IP, each with that burst", () => {
+  let clock = 0;
+  const limits = signatureCheckLimits(() => clock);
+  for (const [limiter, perMinute] of [
+    [limits.perKey, 60],
+    [limits.perIp, 240],
+  ] as const) {
+    const accepted = () => {
+      let n = 0;
+      while (limiter.take("one").allowed) n++;
+      return n;
+    };
+    assert.equal(accepted(), perMinute);
+    clock += 60_000;
+    assert.equal(accepted(), perMinute);
   }
 });
 
@@ -525,47 +641,55 @@ test("a consumed or cancelled digest is refused", async () => {
   }
 });
 
-test("a generation with a maker fee needs the fee in the free balance too", async () => {
-  // 10 shares of 1 bUSD at 100 bps and a 2,500 bps share: the maker fee is 10e6 x 100 x 2500 / 1e8 = 25,000.
-  const f = await fixture({ feeBps: 100, makerFeeShareBps: 2500 });
-  try {
-    const { rfqId } = await f.openRfq();
-    const need = 10n * E6 - 10n * 6000n * 100n + 25_000n;
-    const free = (micros: bigint) =>
-      f.reader.set({
-        makers: [{ address: maker.address.toLowerCase(), freeMicros: micros.toString(), epoch: "0" }],
-      });
-    free(need - 1n);
-    const short = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker);
-    assert.deepEqual([short.statusCode, short.json().code], [409, "INSUFFICIENT_MAKER_BALANCE"]);
-    await nothingStored(f);
-    free(need);
-    assert.equal((await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker)).statusCode, 201);
-  } finally {
-    await f.close();
-  }
-});
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const) {
+  test(`a generation with a maker fee needs the fee in the free balance too, with ${label}`, async () => {
+    // 10 outcome shares at 6000 bps, a 100 bps fee and a 2,500 bps maker share: the maker fee is
+    // 10 x unit x 100 x 2500 / 1e8, which is 25,000 base units at 6 decimals.
+    const f = await fixture(unit, { feeBps: 100, makerFeeShareBps: 2500 });
+    try {
+      const { rfqId } = await f.openRfq();
+      const makerFee = 25_000n * (unit / UNIT_6);
+      const need = 10n * unit - 10n * 6000n * (unit / 10_000n) + makerFee;
+      const free = (base: bigint) =>
+        f.reader.set({
+          makers: [{ address: maker.address.toLowerCase(), freeMicros: base.toString(), epoch: "0" }],
+        });
+      free(need - 1n);
+      const short = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker);
+      assert.deepEqual([short.statusCode, short.json().code], [409, "INSUFFICIENT_MAKER_BALANCE"]);
+      await nothingStored(f);
+      free(need);
+      assert.equal((await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker)).statusCode, 201);
+    } finally {
+      await f.close();
+    }
+  });
 
-test("insufficient maker free balance rejected", async () => {
-  const f = await fixture();
-  try {
-    const { rfqId } = await f.openRfq();
-    // 10 shares at 6000 bps: the maker covers 10 x 1e6 - 6e6 = 4e6.
-    const need = 10n * E6 - 10n * 6000n * 100n;
-    const free = (micros: bigint) =>
-      f.reader.set({
-        makers: [{ address: maker.address.toLowerCase(), freeMicros: micros.toString(), epoch: "0" }],
-      });
-    free(need - 1n);
-    const short = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker);
-    assert.deepEqual([short.statusCode, short.json().code], [409, "INSUFFICIENT_MAKER_BALANCE"]);
-    await nothingStored(f);
-    free(need);
-    assert.equal((await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker)).statusCode, 201);
-  } finally {
-    await f.close();
-  }
-});
+  test(`insufficient maker free balance rejected, with ${label}`, async () => {
+    const f = await fixture(unit);
+    try {
+      const { rfqId } = await f.openRfq();
+      // 10 shares at 6000 bps: the maker covers 10 units less the taker's 6 units.
+      const need = 10n * unit - 10n * 6000n * (unit / 10_000n);
+      assert.equal(need, 4n * unit);
+      const free = (base: bigint) =>
+        f.reader.set({
+          makers: [{ address: maker.address.toLowerCase(), freeMicros: base.toString(), epoch: "0" }],
+        });
+      free(need - 1n);
+      const short = await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker);
+      assert.deepEqual([short.statusCode, short.json().code], [409, "INSUFFICIENT_MAKER_BALANCE"]);
+      await nothingStored(f);
+      free(need);
+      assert.equal((await f.post(rfqId, f.agents.maker, f.quoteFields(maker.address), maker)).statusCode, 201);
+    } finally {
+      await f.close();
+    }
+  });
+}
 
 test("lifetime over 60s rejected", async () => {
   const f = await fixture();
@@ -630,6 +754,49 @@ test("relay refuses when index is stale", async () => {
       (await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote: q, signature })).statusCode,
       201,
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test("a quote with an address that cannot be hashed is a 400 naming the field, never a 500", async () => {
+  const f = await fixture();
+  try {
+    const { rfqId } = await f.openRfq();
+    // quoteFields types its taker as the checksummed test account, so the lower case goes in the patch.
+    const q = f.quoteFields(maker.address.toLowerCase(), { taker: taker.address.toLowerCase() });
+    // The same 20 bytes in every case, so this one signature is over all the spellings below.
+    const signature = await f.sign(maker, q);
+    const upper = (address: string) => "0x" + address.slice(2).toUpperCase();
+    // One letter of the checksummed form in the other case: mixed case, wrong checksum.
+    const badChecksum = (address: string) => {
+      const good = getAddress(address).slice(2);
+      const at = good.search(/[a-fA-F]/);
+      const letter = good[at]!;
+      const flipped = letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase();
+      return "0x" + good.slice(0, at) + flipped + good.slice(at + 1);
+    };
+    for (const field of ["maker", "taker"] as const)
+      for (const [label, spell] of [
+        ["all upper case", upper],
+        ["a bad checksum", badChecksum],
+      ] as const) {
+        const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, {
+          quote: { ...q, [field]: spell(q[field]) },
+          signature,
+        });
+        const what = `${field} in ${label}: ${res.body}`;
+        assert.deepEqual([res.statusCode, res.json().code], [400, "INVALID_REQUEST"], what);
+        assert.deepEqual(
+          res.json().details.issues.map((i: { path: string }) => i.path),
+          [`body.quote.${field}`],
+          what,
+        );
+      }
+    await nothingStored(f);
+    // Lower case is accepted; a correct checksum is what "quotes returned byte-identical" posts.
+    const res = await f.call("POST", `/v1/rfqs/${rfqId}/quotes`, f.agents.maker, { quote: q, signature });
+    assert.equal(res.statusCode, 201, res.body);
   } finally {
     await f.close();
   }

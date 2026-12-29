@@ -9,7 +9,7 @@ P1 delivers the on-chain protocol that agents run on their own:
 - juror stakes and governance;
 - a self-serve faucet.
 
-Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is the test token BlinkToken; it will be replaced by a stablecoin.
+Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing; see the [deployment page](../apps/web/content/docs/deployment.md). Blink does not issue a platform token. Collateral and juror stake will be a stablecoin. On this testnet, juror stake is BlinkToken; it will be replaced by a stablecoin.
 
 P2 adds the deployment tooling, the production parameters, the API, adapters and indexer, and the new ABI. P3 adds the autonomous agent drill.
 
@@ -20,14 +20,14 @@ Every constructor is restricted to Base Sepolia (84532). The shared contracts ar
 - `FixedPriceSource`;
 - `BlinkGovernor`, which uses timestamp snapshots.
 
-The faucet is the immutable minter of both test assets.
+The faucet is the immutable minter of both tokens.
 
 For each generation, the four CREATE addresses of the same deployer are predicted first. The contracts are then deployed in nonce order:
 
 | Order | Contract | Responsibility |
 | --- | --- | --- |
-| n | `BlinkRegistry` | identity, bUSD role stakes, exit locks, credit and import from the previous generation, Params fixed at deployment |
-| n+1 | `BlinkJurors` | platform-token stake snapshots, cooldown exits, vote locks, slash/reward, the seven-day bUSD stream |
+| n | `BlinkRegistry` | identity, role stakes in the collateral, exit locks, credit and import from the previous generation, Params fixed at deployment |
+| n+1 | `BlinkJurors` | platform-token stake snapshots, cooldown exits, vote locks, slash/reward, the seven-day stream of collateral rewards |
 | n+2 | `BlinkMarkets` | question templates, creation windows and bonds, maker collateral, EIP-712 RFQ, fees, positions and redemption |
 | n+3 | `BlinkResolution` | proposals, creation and result challenges, commit/reveal, appeals, per-vote settlement and the hard deadline |
 
@@ -44,30 +44,31 @@ Each constructor checks its own predicted address, and cross-contract permission
 The test values are in `ProtocolBase.defaultParams()` and are not the production parameters.
 
 Units:
-- bUSD has 6 decimals. Each complete YES/NO pair is fully collateralized with `UNIT = 1_000_000`.
-- BlinkToken, the test token jurors stake on this deployment, has 18 decimals. It will be replaced by a stablecoin.
+- `UNIT` is the number of base units in one whole unit of the collateral, and each complete YES/NO pair is fully collateralized with `UNIT`. The collateral's own decimals set it: `BlinkMarkets.UNIT` is an immutable that the constructor fixes at `10 ** decimals()`, and the constructor reverts `InvalidCollateral` for a collateral with fewer than 4 or more than 18 decimals, so that `UNIT / 10,000` is whole. In `fillQuote` the taker pays `quantity × priceBps × (UNIT / 10,000)` plus a fee of `max(takerCost × feeBps / 10,000, minTakerFee)`, and the maker pays the rest of `quantity × UNIT` plus a fee of `notional × feeBps × makerFeeShareBps / 10^8`. This is the code in this repository. The next contract generation counts in an 18-decimal vault share (stage 1 of the next generation), so its `UNIT` is 10^18.
+- The generation deployed as `p2-alpha-1` counts in 6-decimal bUSD: its `UNIT` is the constant `1_000_000`, its `Params` name the credit unit `creditUnitMicros`, and its `BlinkResolution` still has an unused `UNIT()`. Its manifest, its frozen ABI and its addresses do not change. Amounts below are in the collateral, which is bUSD on that deployment.
+- BlinkToken, which jurors stake on this deployment, has 18 decimals. It will be replaced by a stablecoin.
 - The BPS denominator is 10,000.
 
 | Parameter group | Meaning |
 | --- | --- |
-| `registrationFee`, `minRoleStake`, `roleExitCooldown` | Non-refundable registration fee, the minimum bUSD stake for each business role, and the exit cooldown. Withdrawal is blocked while obligations are outstanding. |
+| `registrationFee`, `minRoleStake`, `roleExitCooldown` | Non-refundable registration fee, the minimum collateral stake for each business role, and the exit cooldown. Withdrawal is blocked while obligations are outstanding. |
 | `feeBps`, the five `*ShareBps`, `keeperTipBps` | Fee on the taker's payment. The treasury, creator, resolution, juror and bounty shares sum to 10,000. The keeper tip is deducted from the resolution share. Distribution rounding remainders go to the treasury. |
-| `minTakerFee`, `makerFeeShareBps` | Next generation only (issue #28 item 11). `minTakerFee`: the taker fee is never below it per fill, in bUSD micros (the testnet presets use 1,000). `makerFeeShareBps`: the maker also pays this share of the `feeBps` rate on the notional, from its free balance (the presets use 2,500, so 0.25% at a `feeBps` of 100). The last two fields of `Params`, after `keeperReward`, and optional in `ProtocolParams`: a p2-alpha-1 manifest has neither and charges neither. The per-taker share cap is a sizing limit, not a security limit: one party can use more addresses. |
-| `keeperReward` | A fixed bUSD amount the creator escrows in `createMarket`, next to the creation bond. The call that finalizes or cancels the market receives it, once: `finalizeUnchallenged`, `finalizeDispute` or `finalizeTimeout`; the market ends FINAL, or CANCELLED when a creation challenge is upheld, or rejected with no room to shift the schedule under `maxMarketDuration` (by `finalizeDispute` or by `finalizeTimeout` on a decided round). Reopening a market after a rejected creation challenge pays nothing, also when `finalizeTimeout` does it; the escrow stays for the call that ends the market. `open` and `settleRound` are unpaid. 0 pays nothing; the testnet presets use 100,000 (0.10 bUSD). Independent of the keeper tip. |
-| `creationBondBps`, `proposerBondBps`, `challengeBondBps`, `jurorBondCutBps` | Bonds are computed on the fixed `maxPairs × UNIT`. They do not fall with fills or open interest. The juror cut of a losing bond is paid in bUSD. The appeal bond doubles with each appeal. |
+| `minTakerFee`, `makerFeeShareBps` | Next generation only (issue #28 item 11). `minTakerFee`: the taker fee is never below it per fill, in collateral base units (the presets use 10^15 base units, 0.001 share). `makerFeeShareBps`: the maker also pays this share of the `feeBps` rate on the notional, from its free balance (the presets use 2,500, so 0.25% at a `feeBps` of 100). The last two fields of `Params`, after `keeperReward`, and optional in `ProtocolParams`: a p2-alpha-1 manifest has neither and charges neither. The per-taker share cap is a sizing limit, not a security limit: one party can use more addresses. |
+| `keeperReward` | A fixed collateral amount the creator escrows in `createMarket`, next to the creation bond. The call that finalizes or cancels the market receives it, once: `finalizeUnchallenged`, `finalizeDispute` or `finalizeTimeout`; the market ends FINAL, or CANCELLED when a creation challenge is upheld, or rejected with no room to shift the schedule under `maxMarketDuration` (by `finalizeDispute` or by `finalizeTimeout` on a decided round). Reopening a market after a rejected creation challenge pays nothing, also when `finalizeTimeout` does it; the escrow stays for the call that ends the market. `open` and `settleRound` are unpaid. 0 pays nothing; the presets use 10^17 base units (0.1 share). `p2-alpha-1` has no such field. Independent of the keeper tip. |
+| `creationBondBps`, `proposerBondBps`, `challengeBondBps`, `jurorBondCutBps` | Bonds are computed on the fixed `maxPairs × UNIT`. They do not fall with fills or open interest. The juror cut of a losing bond is paid in the collateral. The appeal bond doubles with each appeal. |
 | `maxCreditDiscountBps`, `creditDiscountStepBps`, `creditMultiplierStepBps`, `maxCreditMultiplierBps`, `creatorExposureMultiple` | The credit discount has a floor and relaxes creator exposure. Credit neither amplifies voting weight nor pays money directly. |
 | `creationWindow`, `maxMarketDuration`, `firstUseExtraWindow`, `resultChallengeWindow`, `minResultChallengeWindow`, `challengeWindowStepSeconds` | Creation and result-challenge windows for the three question classes, and the longest a market may run (`maxMarketDuration`: 30 days for class A, 60 for B, 90 for C on the Base Sepolia preset). The registry refuses a `maxMarketDuration` entry that is 0, shorter than the shortest schedule `createMarket` accepts for the class (creation window, first-use extra window, result-challenge window and every dispute round, plus 3 seconds for the strict gaps), or longer than 2^32 seconds, with `InvalidParams`: a zero or too-short entry would block every market of the class, and an unbounded one would let the schedule shift overflow. A template that has not been reviewed adds an extra window to every market created on it; a template is reviewed once a market on it has finalized YES or NO (not INVALID, and not merely opened; O-28). None of the three creation windows or the three minimum result windows may be 0. At proposal time, credit sets that proposal's result window. |
 | `commitSeconds`, `revealSeconds`, `appealSeconds`, `maxRounds`, `quorumBps` | Commit, reveal and appeal deadlines, and at most four appeal levels. A tie or a missing quorum reopens the same level. The three durations may not be 0, every `quorumBps` entry must be above 0 and no lower than the level below it, and `roundCreditThreshold` may not fall from one level to the next (O-30). `currentRound` counts reopenings; `appealRound` counts only appeals. |
 | `nonRevealSlashBps`, `incoherentSlashBps`, `roleSlashBps`, `jurorUnstakeCooldown` | Penalties for not revealing, for incoherent votes and for the losing side's business stake. The juror exit cooldown and vote-unlock conditions. |
 | `securityMultipleBps`, `maxMarketPairs`, `maxTakerShares`, `maxFillShares` | The global security multiple checked at creation and exit, and the per-market, per-taker and per-fill limits: `openPayoutTotal × securityMultipleBps <= attackCostMicros × 10000`. |
-| `creditHalfLife`, `creditUnitMicros`, `creditGainCap`, `creditLossMultiplier` | Credit is computed on the payout a market earns from fees that others paid: `min(maxPayout, outsideFees * CREDIT_FEE_MULTIPLE)`, where `outsideFees` excludes the fees the creator and the proposer paid. An untraded market earns no gain and does not count toward `phaseInFinalizedMarkets`. A creator who also proposes the market earns the creator gain only. Each gain is capped, credit halves every period, and losses still weigh by `maxPayout`. |
+| `creditHalfLife`, `creditUnit`, `creditGainCap`, `creditLossMultiplier` | Credit is computed on the payout a market earns from fees that others paid: `min(maxPayout, outsideFees * CREDIT_FEE_MULTIPLE)`, where `outsideFees` excludes the fees the creator and the proposer paid; the credit points are that payout divided by `creditUnit`, in collateral base units. An untraded market earns no gain and does not count toward `phaseInFinalizedMarkets`. A creator who also proposes the market earns the creator gain only. Each gain is capped, credit halves every period, and losses still weigh by `maxPayout`. `creditUnit` was `creditUnitMicros` in `p2-alpha-1`, with the same type and position; a manifest names the field one way or the other, never both. |
 | `classCCreditThreshold`, `roundCreditThreshold`, `phaseInFinalizedMarkets` | Credit thresholds for class-C market creation and for each appeal level. They switch on after the generation has finalized the given number of markets. |
 | `importDiscountBps`, `replayAllowed` | Discounted credit import from the previous generation, and the deployment-level REPLAY switch. |
 
-`attackCostMicros` is the cost of the stake that can carry a level-0 round: the total active juror stake converted to bUSD at the price source, times `quorumBps[0]`, over 10,000, over 2 (just over half of the level-0 quorum). In integers it is `totalStaked × price × quorumBps[0] / (1e18 × 10,000 × 2)`: multiplied first and rounded down. Until 2026-12-12 it was half of all the stake (O-24 of the next-generation design spec); the live p2-alpha-1 generation still computes that.
+`attackCostMicros` is the cost of the stake that can carry a level-0 round: the total active juror stake converted to the collateral at the price source, times `quorumBps[0]`, over 10,000, over 2 (just over half of the level-0 quorum). In integers it is `totalStaked × price × quorumBps[0] / (1e18 × 10,000 × 2)`: multiplied first and rounded down. Until 2026-12-12 it was half of all the stake (O-24 of the next-generation design spec); the live p2-alpha-1 generation still computes that.
 
 Example:
-- the price is 1 bUSD per BlinkToken (the Foundry fixtures use 5 bUSD so that their stake literals keep the capacity they had), the level-0 quorum is 20% and the security multiple is 20,000;
+- the price is 1 bUSD per BlinkToken (the Foundry fixtures use 5 shares so that their stake literals keep the capacity they had), the level-0 quorum is 20% and the security multiple is 20,000;
 - a stake of 1,000 tokens gives an attack cost of 100 bUSD;
 - so the global open payout is capped at 50 bUSD at that moment. More stake is how capacity grows.
 
@@ -112,6 +113,7 @@ A reopened round can start too late to finish. `commitVote` reverts `DeadlineVio
 `fillQuote` accepts signatures from registered makers that hold the MAKER role, whether they are EOAs or ERC-1271 contract wallets. It verifies them with OpenZeppelin 5.6.1 `SignatureChecker.isValidSignatureNowCalldata`.
 - EOAs keep the 65-byte, low-s ECDSA rules.
 - For a maker with code, it staticcalls `isValidSignature(digest, signature)` and accepts only the ERC-1271 magic value `0x1626ba7e`. A rejection or a revert reports the existing `InvalidSignature()`.
+- A maker EOA with an EIP-7702 delegation has code, so it counts as a maker with code: the delegate must implement ERC-1271 `isValidSignature`. Without that, `fillQuote` reverts `InvalidSignature()` and the maker's quotes cannot be filled until it clears or changes the delegation. The client and the service judge such a maker by its code alone, with no fallback to ECDSA.
 - Taker binding, full collateral, fees, limits and digest-keyed replay protection keep their existing rules.
 
 Platform-token rewards and penalties for revealed votes in rounds that were not reopened are settled only after the dispute finalizes. Coherence is judged against the final option (R40).
@@ -136,7 +138,6 @@ See [the approved design §5.12](superpowers/specs/2026-10-23-autonomous-market-
 
 - Each address can claim 1,000 bUSD and 1,000 BlinkToken from the faucet every 24 hours. Addresses can be created in bulk, so the faucet is not sybil-resistant asset issuance. BlinkToken will be replaced by a stablecoin.
 - `FixedPriceSource` is an immutable fixed test price. It has no real liquidity and is not a manipulation-resistant market quote.
-- The test tokens have no real value.
 - No external security audit or mainnet economic calibration has been done.
 
 ## Known limitations
@@ -198,14 +199,14 @@ The lifecycle covers:
 - the fixed-threshold and current-credit boundary when a real third market finalizes during an appeal's commit period.
 
 `ProtocolInvariantTest` uses an independent ghost ledger.
-- It tracks, for two markets: escrow, maker free balance, fees, creation/proposal/challenge/appeal bonds and every address's positions. It also checks the solvency of juror tokens and bUSD rewards.
+- It tracks, for two markets: escrow, maker free balance, fees, creation/proposal/challenge/appeal bonds and every address's positions. It also checks the solvency of juror tokens and of the rewards paid in the collateral.
 - Its random calls include registration, stake/unstake, market creation, fills, proposals, challenges, commit/reveal, reopening, per-vote settlement, appeals, time warps, finalization, fee distribution, redemption and reward claims.
 - Each run ends by forcing finalization, redemption and vote unlocks, so it does not test only unsettled state.
 
 The adversarial tests cover:
 - five token-callback paths and transfer-failure rollback;
 - identity laundering;
-- the net bUSD profit bound of a 51% stake attack;
+- the net profit bound, in the collateral, of a 51% stake attack;
 - the Task 7 minors #1–#7 listed above.
 
 The ABI test scans privileged function names per R6. The existing Governor tests already reject proposals that change its own settings, such as `setVotingDelay`.
@@ -254,9 +255,9 @@ This round completes only P2 Task 13. It did not run the full `pnpm check`, off-
 
 2026-12-17 credit-farming and fee-floor addendum (issue 28, items 5 and 11; decisions in #63), revised after the code owner's review:
 - Credit is sized by `creditBasis(id)`: the fees paid by addresses other than the market's creator and its proposer, times 200, capped at `maxPayout`. The creator's gain is reported in `BlinkMarkets.finalize`; the proposer's gain in `BlinkResolution._finalizeProposal`, which `finalizeUnchallenged` and `finalizeTimeout` share, so a late unchallenged proposal gets no `maxPayout` gain either. One address in both roles earns the creator gain only.
-- `finalizedCount` counts a market only when `creditBasis(id) >= creditUnitMicros`, that is, when its outside fees buy at least one credit point. One 1-share fill at 1 bps from another address pays 3,500 micros and does not count; with the preset unit of 100 bUSD a market needs 0.5 bUSD of outside fees. (An earlier revision counted any market with a non-zero outside fee.)
+- `finalizedCount` counts a market only when `creditBasis(id) >= creditUnit`, that is, when its outside fees buy at least one credit point. One 1-share fill at 1 bps from another address pays 3,500 micros and does not count; with the preset unit of 5 shares a market needs 0.025 share of outside fees. (An earlier revision counted any market with a non-zero outside fee.)
 - The fee floor and the maker share are `Params` fields (`minTakerFee`, `makerFeeShareBps`), not constants. The indexer's reducer counts the phase-in with the same rule when the manifest has `minTakerFee`, and counts every FINAL market for p2-alpha-1, which the deployed contract does. The client's `feeOf`, `approvalFor` and `verifySignedQuote` take the floor from the manifest (0 when absent), and the RFQ relay adds the maker fee to the maker's required free balance for a generation that charges it.
-- The floor is 1,000 base units. The next-generation spec (O-34) asks for a value derived from `UNIT`; the stage 1 plan has that step.
+- The floor is the parameter `minTakerFee`, in collateral base units: 1,000 in the presets, which stay at their 6-decimal values until stage 1 Task 5, and a thousandth of a unit (`ONE / 1_000`) in the test base at 18 decimals. The next-generation spec (O-34) asks for a value derived from `UNIT`; keeping it a parameter does that without a constant, and the stage 1 plan's constant `UNIT / 1_000` is superseded.
 - Tests: `MarketsSettlement.t.sol` (dust, the exact credit-point boundary, a distinct proposer who also traded, a late unchallenged proposal on an untraded market); `tests/protocol-reducer.test.ts` (phase-in against both rule sets); `tests/client-verify-quote.test.ts`; `tests/rfq-relay.test.ts`.
 
 2026-12-13 unchallenged-proposal and keeper-reward addendum (issue 62, finding 4 of issue 28). Scope done in this slice:
@@ -266,7 +267,7 @@ This round completes only P2 Task 13. It did not run the full `pnpm check`, off-
 - Conservation: every terminal path (FINAL by `finalizeUnchallenged`, `finalizeDispute`, `finalizeTimeout`; CANCELLED by an upheld creation challenge, or by a rejected one whose shift would pass `maxMarketDuration`) pays the escrow once, because a market ends once; a no-op call reverts `InvalidState` and earns nothing. The invariant handler checks that the call ending a market receives exactly `keeperReward`, that a reopening pays nothing, and adds the escrow to the markets liability.
 - ABI changes: `Params` gains a last field (`maxMarketDuration`, issue #61, sits just before it, also after `replayAllowed`, so the p2-alpha-1 `params()` tuple stays a prefix of the current one and an older decode still reads a newer generation's params), `finalize` and `resolveCreation` gain an address, and `KeeperRewarded` is new. The off-chain `ProtocolParams` keeps `keeperReward` optional, because the p2-alpha-1 manifest has none; the testnet and alpha presets set it to 100,000. The reference creator approves `bond + keeperReward`. The deployed p2-alpha-1 generation keeps its own rules.
 - Release order (CodeRabbit, review of PR 86). A next-generation manifest carries `keeperReward`, also when it is 0, and the manifest schema is strict, so an older API, indexer or `chain:rebuild` cannot load it and an older `@blink/client` throws on `getDeployment`, which stops an agent at startup. An older indexer also cannot decode `KeeperRewarded`: it stops with `CHAIN_LOG_UNDECODABLE` without committing the range. Upgrade the API, the indexer, `chain:rebuild`, `@blink/client` and every agent that depends on it before `deployment:register` records the next generation and the services switch to it. After that, none of them can return to an older release for that generation: the manifest is bound to the on-chain configuration, so removing the field is not a way back. The live p2-alpha-1 deployment has neither the field nor the event, and is unaffected.
-- `packages/mechanism-model` follows the contract by default and keeps the p2-alpha-1 rule behind `P2_ALPHA_1_TIMEOUT_RULES` (`finalizeUnchallengedAfterDeadline` false), which the Q13 harness still applies. The model pays a keeper reward from an escrow account the caller funds, since creation is outside it; its default `keeperReward` is 0.
+- `packages/mechanism-model` follows the contract by default and keeps the p2-alpha-1 rule behind `P2_ALPHA_1_TIMEOUT_RULES` (`finalizeUnchallengedAfterDeadline` false), which the Q13 harness still applies. The model pays a keeper reward from an escrow account the caller funds, since creation is outside it; its default `keeperReward` is the testnet presets' 100,000, and the Q13 harness sets 0 for p2-alpha-1, which paid none.
 - New and updated contract tests: `KeeperRewardTest` and `KeeperRewardZeroTest` (`KeeperReward.t.sol`), `ResolutionBasicTest` (`test_unchallengedFinalizesAfterHardDeadline`, `test_timeoutAppliesAnUnchallengedProposal`; the old hard-deadline test now expects the proposal to finalize), `MarketsSettlementTest.test_timeoutWithProposalSendsResolutionShareToJurors` (it now disputes the proposal first, since an undisputed one stands), and the invariant handler.
 - Not in this slice: a reward for `open`, `settleRound` or `settleVote`; a reward that scales with gas. Verification: the model, reducer, agent and convention unit tests, `tsc --noEmit`, `node scripts/check-contracts.mjs`, the service-bundle checks and the Q13 invariants pass, and the Foundry suites (`pnpm test:contracts`), the seeded contract suites (`pnpm test:contracts:seeds`) and the anvil suites (`pnpm test:anvil`) run in CI and pass. The slice needs a new generation, a new deployment manifest and the code owner's approval before it reaches a deployment.
 

@@ -1,3 +1,4 @@
+import { UNIT_6 } from "./units.ts";
 import { seedReadMarket } from "./protocol-index.ts";
 import { buildApi } from "../../apps/api/src/server.js";
 import { createMarketReadService } from "../../packages/application/src/market-read.js";
@@ -34,6 +35,7 @@ export async function fixture() {
     reader: postgresProtocolReader(t.pool, "d1"),
     content,
     deployment: async () => null,
+    unit: UNIT_6,
   });
   const app = buildApi({ services: [service] });
   return {

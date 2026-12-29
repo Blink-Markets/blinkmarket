@@ -556,6 +556,14 @@ const cases: Case[] = [
     },
   },
   {
+    name: "getFills",
+    call: (c) => c.getFills({ address: WALLET }, { limit: 50 }),
+    method: "GET",
+    path: `/v1/accounts/${WALLET}/fills`,
+    query: { limit: "50" },
+    answer: { items: [], next: null, index },
+  },
+  {
     name: "getPositions",
     call: (c) => c.getPositions({ address: WALLET }, { limit: 50 }),
     method: "GET",
@@ -1341,6 +1349,28 @@ test("the example agent refuses a node that is not local or not chain 84532 befo
     await right.close();
   }
   await assert.rejects(loadAgentEnv({}), /MISSING_ENV:BLINK_AGENT_NAME/);
+});
+
+test("listMarkets forwards order=desc with state, after and limit", async () => {
+  const server = await scripted(() => ({ body: marketsPage }));
+  try {
+    await createBlinkClient(server.origin, API_KEY).listMarkets({
+      order: "desc",
+      state: "OPEN",
+      after: "3",
+      limit: 5,
+    });
+    assert.equal(server.seen.length, 1);
+    assert.equal(server.seen[0]!.path, "/v1/markets");
+    assert.deepEqual(server.seen[0]!.query, {
+      order: "desc",
+      state: "OPEN",
+      after: "3",
+      limit: "5",
+    });
+  } finally {
+    await server.close();
+  }
 });
 
 test("SDK refuses mainnet config and embedded domains before response parsing", async () => {

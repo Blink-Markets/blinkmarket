@@ -1,6 +1,5 @@
 import { createService } from "@blink/runtime";
 import {
-  CHAIN_ID,
   apiContracts,
   generateOpenApi,
   IdempotencyHeaders,
@@ -9,6 +8,7 @@ import {
   type HttpContract,
 } from "@blink/schemas";
 import { modules } from "@blink/domain";
+import { configResponse } from "./config-response.js";
 import { routes } from "./routes.js";
 import { createTokenBucket, createWindowLimiter } from "./rate-limit.js";
 import { corsPaths, installCors } from "./cors.js";
@@ -209,17 +209,7 @@ export function buildApi(
   });
   app.get(
     "/v1/config",
-    async () =>
-      options.config?.() ?? {
-        chainId: CHAIN_ID,
-        stage,
-        asset: {
-          name: "Blink Test USD",
-          symbol: "bUSD",
-          decimals: 6,
-          hasValue: false,
-        },
-      },
+    async () => options.config?.() ?? configResponse(stage, { decimals: 6 }),
   );
   app.get("/v1/health", async (request, reply) => {
     reply.header("Cache-Control", "no-store");

@@ -4,7 +4,9 @@ import { buildApi } from "../apps/api/src/server.js";
 import { createMarketReadService } from "../packages/application/src/market-read.js";
 import {
   apiContracts,
+  collateralOf,
   presets,
+  type ProtocolDeployment,
   type ProtocolMarket,
   type ProtocolVote,
 } from "../packages/schemas/src/index.js";
@@ -13,6 +15,7 @@ import { fakeProtocolReader } from "./helpers/protocol-reader.js";
 import { readerContractState } from "./helpers/protocol-reader-contract.js";
 import { address, hash, protocolManifest, readMarket } from "./helpers/protocol-index.js";
 import { fixture } from "./helpers/market-read.js";
+import { UNIT_18, UNIT_6 } from "./helpers/units.ts";
 
 const encode = (value: unknown) =>
   new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value));
@@ -45,13 +48,19 @@ function content(): Pick<ContentStore, "get"> {
 const markets = () =>
   [1, 2, 3, 4, 5].map((id) => readMarket(id, { state: id === 5 ? "FINAL" : "OPEN" })) as ProtocolMarket[];
 
-function api(reader: ProtocolReader, options: Parameters<typeof buildApi>[0] = {}) {
+function api(
+  reader: ProtocolReader,
+  options: Parameters<typeof buildApi>[0] = {},
+  manifest: ProtocolDeployment = protocolManifest(),
+  readDeployment: () => Promise<ProtocolDeployment | null> = async () => manifest,
+) {
   return buildApi({
     services: [
       createMarketReadService({
         reader,
         content: content(),
-        deployment: async () => protocolManifest(),
+        deployment: readDeployment,
+        unit: collateralOf(manifest).unit,
         now: () => NOW,
         store: {
           async transaction() {
@@ -227,6 +236,8 @@ test("the real reader refuses a malformed cursor with INVALID_CURSOR", async () 
       "/v1/markets/1/disputes?after=abc",
       "/v1/disputes/10?after=abc",
       "/v1/accounts/" + address(1) + "/positions?after=abc",
+      "/v1/accounts/" + address(1) + "/fills?after=abc",
+      "/v1/accounts/" + address(1) + "/fills?after=10",
       "/v1/templates?after=abc",
     ]) {
       const r = await t.app.inject(url);
@@ -285,6 +296,179 @@ test("account and position read models decay credit and compute payouts at reque
   }
 });
 
+test("a taker asked for with capital letters is still the taker of its fill", async () => {
+  const state = seeded();
+  const taker = address(0xabc);
+  const app = api(fakeProtocolReader({ ...state, fills: [{ ...state.fills![0]!, taker }] }));
+  try {
+    const url = `/v1/accounts/${taker.replace("abc", "aBC")}/fills`;
+    const { items } = parse("/v1/accounts/:address/fills", (await app.inject(url)).json());
+    assert.deepEqual(items.map((f: any) => [f.role, f.side, f.costMicros]), [["TAKER", "YES", "3000000"]]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a fill reads from its account's side: the shares it got, their price, their cost and its own fee", async () => {
+  const reader = fakeProtocolReader(seeded());
+  const p2 = protocolManifest();
+  const { params } = p2;
+  // The next generation: 18-decimal shares, and a maker fee of a quarter of 1% of the notional.
+  const vault: ProtocolDeployment = {
+    ...p2,
+    collateral: { vault: address(30), asset: address(4), decimals: 18, rateWad: "0" },
+    params: { ...params, feeBps: 100, makerFeeShareBps: 2500 },
+  };
+  const { makerFeeShareBps: _share, ...old } = params;
+  for (const [manifest, makerFee] of [
+    [{ ...p2, params: { ...old, feeBps: 100 } } as ProtocolDeployment, "0"],
+    [vault, String((5n * UNIT_18) / 400n)],
+  ] as const) {
+    const app = api(reader, {}, manifest);
+    try {
+      const url = `/v1/accounts/${address(1)}/fills`;
+      const { items, next } = parse("/v1/accounts/:address/fills", (await app.inject(url)).json());
+      assert.equal(next, null);
+      assert.deepEqual(
+        items.map((f: any) => [f.role, f.counterparty, f.side, f.quantity, f.priceBps, f.costMicros, f.feeMicros, f.filledAt]),
+        [
+          ["MAKER", address(2), "NO", "5", 4000, "2000000", makerFee, 20],
+          ["TAKER", address(3), "YES", "5", 6000, "3000000", "30000", 20],
+          ["TAKER", address(2), "YES", "5", 6000, "3000000", "30000", 18],
+        ],
+      );
+      const first = parse("/v1/accounts/:address/fills", (await app.inject(`${url}?limit=2`)).json());
+      const rest = parse("/v1/accounts/:address/fills", (await app.inject(`${url}?limit=2&after=${first.next}`)).json());
+      assert.deepEqual([...first.items, ...rest.items], items);
+      assert.deepEqual(parse("/v1/accounts/:address/fills", (await app.inject(`/v1/accounts/${address(99)}/fills`)).json()).items, []);
+      assert.equal((await app.inject("/v1/accounts/0x12/fills")).statusCode, 400);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`a final position pays out in the unit of the deployment, with ${label}`, async () => {
+    const manifest: ProtocolDeployment =
+      unit === UNIT_6
+        ? protocolManifest()
+        : {
+            ...protocolManifest(),
+            collateral: { vault: address(30), asset: address(4), decimals: 18, rateWad: "0" },
+          };
+    const outcomes = ["YES", "NO", "INVALID"] as const;
+    const reader = fakeProtocolReader({
+      ...seeded(),
+      markets: outcomes.map((finalOutcome, i) =>
+        readMarket(i + 1, { state: "FINAL", finalOutcome }),
+      ) as ProtocolMarket[],
+      positions: outcomes.map((_, i) => ({
+        marketId: String(i + 1),
+        account: address(1),
+        yesShares: "5",
+        noShares: "2",
+        takerBoughtShares: "0",
+        redeemedPayoutMicros: "0",
+      })),
+    });
+    const app = api(reader, {}, manifest);
+    try {
+      const positions = parse(
+        "/v1/accounts/:address/positions",
+        (await app.inject(`/v1/accounts/${address(1)}/positions`)).json(),
+      );
+      assert.deepEqual(
+        positions.items.map((p: any) => [p.finalOutcome, p.payoutMicros]),
+        [
+          ["YES", String(5n * unit)],
+          ["NO", String(2n * unit)],
+          ["INVALID", String((7n * unit) / 2n)],
+        ],
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+for (const [label, unit] of [
+  ["6 decimals", UNIT_6],
+  ["18 decimals", UNIT_18],
+] as const)
+  test(`an INVALID position with a recorded cost is refunded at that cost, with ${label}`, async () => {
+    const manifest: ProtocolDeployment =
+      unit === UNIT_6
+        ? protocolManifest()
+        : {
+            ...protocolManifest(),
+            collateral: { vault: address(30), asset: address(4), decimals: 18, rateWad: "0" },
+          };
+    // 5 YES and 2 NO shares bought for 3.25 tokens: the refund is that cost, not half a unit a share (3.5 tokens).
+    const cost = (13n * unit) / 4n;
+    const reader = fakeProtocolReader({
+      ...seeded(),
+      markets: [readMarket(1, { state: "FINAL", finalOutcome: "INVALID" })] as ProtocolMarket[],
+      positions: [
+        {
+          marketId: "1",
+          account: address(1),
+          yesShares: "5",
+          noShares: "2",
+          takerBoughtShares: "0",
+          redeemedPayoutMicros: "0",
+          costMicros: String(cost),
+        },
+      ],
+    });
+    const app = api(reader, {}, manifest);
+    try {
+      const positions = parse(
+        "/v1/accounts/:address/positions",
+        (await app.inject(`/v1/accounts/${address(1)}/positions`)).json(),
+      );
+      assert.deepEqual(
+        positions.items.map((p: any) => [p.finalOutcome, p.payoutMicros]),
+        [["INVALID", String(cost)]],
+      );
+      assert.notEqual(String(cost), String((7n * unit) / 2n));
+    } finally {
+      await app.close();
+    }
+  });
+
+for (const [label, readDeployment] of [
+  ["is not registered", async () => null],
+  ["cannot be read", async (): Promise<ProtocolDeployment | null> => { throw new Error("DB_DOWN"); }],
+] as const)
+  test(`positions answer as before when the deployment ${label}`, async () => {
+    const reader = fakeProtocolReader({
+      ...seeded(),
+      markets: [readMarket(1, { state: "FINAL", finalOutcome: "YES" })] as ProtocolMarket[],
+      positions: [
+        {
+          marketId: "1",
+          account: address(1),
+          yesShares: "5",
+          noShares: "2",
+          takerBoughtShares: "0",
+          redeemedPayoutMicros: "0",
+        },
+      ],
+    });
+    // The unit was given at startup: a failed read of the manifest no longer reaches this route.
+    const app = api(reader, {}, protocolManifest(), readDeployment);
+    try {
+      const res = await app.inject(`/v1/accounts/${address(1)}/positions`);
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(res.json().items.map((p: any) => p.payoutMicros), [String(5n * UNIT_6)]);
+    } finally {
+      await app.close();
+    }
+  });
+
 test("public GET rate limit covers every read route", async () => {
   const app = api(fakeProtocolReader(seeded()), {
     publicReadLimit: { capacity: 1, refillPerSecond: 1, now: () => 0 },
@@ -316,6 +500,90 @@ test("every read route is a public GET contract", () => {
   const read = apiContracts.filter(
     (c) => c.method === "GET" && /^\/v1\/(deployment|markets|disputes|accounts|templates)/.test(c.path) && !c.path.includes("forecast") && !c.path.includes("consensus") && !c.path.includes("freshness"),
   );
-  assert.equal(read.length, 10);
+  assert.equal(read.length, 11);
   for (const c of read) assert.match(c.access, /^public/, c.path);
+});
+
+async function marketIds(app: ReturnType<typeof api>, query: string) {
+  const ids: string[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const path: string = `/v1/markets?${query}${after === null ? "" : `&after=${after}`}`;
+    const response = await app.inject(path);
+    assert.equal(response.statusCode, 200, response.body);
+    const body = parse("/v1/markets", response.json());
+    ids.push(...body.items.map((item: { market: { marketId: string } }) => item.market.marketId));
+    after = body.next;
+    if (after === null) return ids;
+  }
+  throw new Error("market pages did not end");
+}
+
+test("order=desc puts the newest market on the first page and visits every market once", async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => readMarket(i + 1) as ProtocolMarket);
+  const app = api(fakeProtocolReader({ markets: rows }));
+  try {
+    const first = await app.inject("/v1/markets?order=desc&limit=100");
+    assert.equal(first.statusCode, 200, first.body);
+    const page = parse("/v1/markets", first.json());
+    assert.equal(page.items[0].market.marketId, "101");
+    assert.equal(page.items.at(-1).market.marketId, "2");
+    assert.equal(page.next, "2");
+    const ids = await marketIds(app, "order=desc&limit=100");
+    assert.deepEqual(ids, Array.from({ length: 101 }, (_, i) => String(101 - i)));
+    assert.equal(new Set(ids).size, 101);
+  } finally {
+    await app.close();
+  }
+});
+
+test("order=desc combines with state and limit", async () => {
+  const rows = Array.from({ length: 10 }, (_, i) =>
+    readMarket(i + 1, { state: i + 1 >= 6 ? "FINAL" : "OPEN" }),
+  ) as ProtocolMarket[];
+  const app = api(fakeProtocolReader({ markets: rows }));
+  try {
+    const first = await app.inject("/v1/markets?order=desc&state=FINAL&limit=2");
+    assert.equal(first.statusCode, 200, first.body);
+    const page = parse("/v1/markets", first.json());
+    assert.deepEqual(
+      page.items.map((item: { market: { marketId: string } }) => item.market.marketId),
+      ["10", "9"],
+    );
+    assert.equal(page.next, "9");
+    assert.deepEqual(await marketIds(app, "order=desc&state=FINAL&limit=2"), ["10", "9", "8", "7", "6"]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("omitted order and order=asc keep markets in ascending id order", async () => {
+  const app = api(fakeProtocolReader(seeded()));
+  try {
+    assert.deepEqual(await marketIds(app, "limit=2"), ["1", "2", "3", "4", "5"]);
+    assert.deepEqual(await marketIds(app, "order=asc&limit=2"), ["1", "2", "3", "4", "5"]);
+    const omitted = await app.inject("/v1/markets?limit=10");
+    const explicit = await app.inject("/v1/markets?order=asc&limit=10");
+    assert.equal(omitted.statusCode, 200, omitted.body);
+    assert.equal(explicit.statusCode, 200, explicit.body);
+    assert.deepEqual(
+      omitted.json().items.map((item: { market: { marketId: string } }) => item.market.marketId),
+      explicit.json().items.map((item: { market: { marketId: string } }) => item.market.marketId),
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test("an order other than asc or desc is rejected", async () => {
+  const app = api(fakeProtocolReader(seeded()));
+  try {
+    for (const order of ["sideways", "DESC", "ascending", ""]) {
+      const response = await app.inject(`/v1/markets?order=${order}`);
+      assert.equal(response.statusCode, 400, order + " " + response.body);
+      assert.equal(response.json().code, "INVALID_REQUEST");
+    }
+  } finally {
+    await app.close();
+  }
 });
