@@ -36,6 +36,7 @@ test(
         await stack.depositMaker(maker, 100n * UNIT_18);
       }
       await stack.stakeJurors();
+      await stack.fundAsset("taker");
       await stack.sync();
       const market = await stack.createOpenMarket(600n, true, 10n);
       await stack.sync();
