@@ -154,10 +154,20 @@ test("a transaction's link has a constant host, and the pages that show one buil
   const reasoning = read("components/markets/TradeReasoning.tsx");
   assert.doesNotMatch(reasoning, /\bhref=|<a\b|<Link\b/);
   assert.match(reasoning, /dir="auto"/);
-  const dashboard = read("components/dashboard/AgentDashboard.tsx");
-  // A market's link: to-agent.ts builds its path from an id that isMarketId accepted.
-  assert.deepEqual([...dashboard.matchAll(/<(?:a|Link)\b[^>]*>/g)].map((match) => match[0]), ["<Link href={href}>"]);
-  for (const source of [link, reasoning, dashboard]) {
+  // The dashboard's links, in every file of it: a market's path, which to-agent.ts builds from an id that isMarketId
+  // accepted; a tab of the page; and an agent kept in this browser, whose address opened-agents.ts has checked.
+  const dashboard = readdirSync("apps/web/components/dashboard").filter((name) => name.endsWith(".tsx")).map((name) => [name, read(`components/dashboard/${name}`)] as const);
+  const links = dashboard.flatMap(([name, source]) => [...source.matchAll(/<(a|Link)\b[^<]*?\bhref=(\{`[^`]*`\}|\{[^}]*\}|"[^"]*")/g)].map((match) => `${name} ${match[1]} ${match[2]}`));
+  assert.deepEqual(links.sort(), [
+    "AgentCard.tsx a {`#${to}`}",
+    "Attention.tsx Link {item.href}",
+    "OpenedAgents.tsx Link {`/dashboard/?address=${address}`}",
+    "Row.tsx Link {href}",
+  ]);
+  // No link is made another way, and the rows are handed the paths of the view only.
+  assert.equal(dashboard.reduce((n, [, source]) => n + (source.match(/<(?:a|Link)\b/g)?.length ?? 0), 0), links.length);
+  for (const [name, source] of dashboard) if (name === "shelves.tsx") assert.deepEqual([...new Set([...source.matchAll(/\bhref=\{([^}]*)\}/g)].map((match) => match[1]))].sort(), ["m.href", "null", "p.href", "t.href"]);
+  for (const source of [link, reasoning, ...dashboard.map(([, source]) => source)]) {
     assert.doesNotMatch(source, /dangerouslySetInnerHTML|innerHTML|markdown-it|react-markdown/);
     for (const match of source.matchAll(/<TransactionLink\b[^>]*>/g)) assert.match(match[0], /^<TransactionLink hash=\{(?:fill\.tx|t\.txHash)\} \/>$/);
   }
@@ -181,14 +191,14 @@ test("the live page files carry no status words, platform names or invitations, 
     "The API could not be reached.",
     "The API is busy; try again in",
     "Try again",
-    "Read from the public API at",
+    "Updated ",
     "Base Sepolia testnet",
     "Testnet market",
     "Trade reasoning",
     "Blink checks neither them nor the fills",
   ]) assert.ok(all.includes(text), text);
-  // The notice lines of the market page and of the list no longer say it.
-  for (const source of [all, read("components/markets/LiveMarkets.tsx")]) assert.doesNotMatch(source, /Test assets have no value/);
+  // The notice lines of the market page and of the list say when the data was read, and no more.
+  for (const source of [all, read("components/markets/LiveMarkets.tsx")]) assert.doesNotMatch(source, /Test assets have no value|Read from the public API/);
   assert.ok(readdirSync("apps/web/app/markets").includes("live"));
 });
 

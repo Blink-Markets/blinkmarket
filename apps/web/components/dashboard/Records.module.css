@@ -1,0 +1,113 @@
+/* What needs attention, the tabs and their rows. */
+.attention { margin-top: 20px; padding: 14px 18px; border-left: 3px solid var(--cobalt); background: var(--cobalt-tint); }
+.attentionTitle { font-weight: 400; color: var(--ink-soft); }
+.items { list-style: none; margin: 4px 0 0; padding: 0; }
+.item { padding-block: 6px; line-height: 1.5; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.item + .item { border-top: 1px solid var(--rule); }
+.more { display: block; min-height: 36px; margin: 18px auto 0; padding: 6px 16px; border: 1px solid var(--ink); background: none; color: var(--ink); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; cursor: pointer; }
+.more:hover { background: var(--ink); color: var(--paper); }
+
+.records { margin-top: 44px; }
+.head { display: flex; flex-wrap: wrap-reverse; column-gap: 24px; border-bottom: 1px solid var(--rule); }
+.head > :last-child { margin-left: auto; align-self: center; padding-block: 4px; }
+.empty { align-self: center; color: var(--ink-soft); }
+.tabs { position: relative; display: flex; flex: 1 0 auto; gap: 28px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.tab { flex: none; padding: 12px 0 14px; border: 0; background: none; color: var(--ink-soft); font: inherit; font-size: 19px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.3; white-space: nowrap; cursor: pointer; }
+.tab:hover, .tab[aria-selected="true"] { color: var(--ink); }
+.tab:focus-visible { outline-offset: -2px; }
+.tab sup { margin-left: 2px; font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: 0; }
+.underline { position: absolute; bottom: 0; left: 0; height: 3px; background: var(--cobalt); }
+/* Until the line under the open tab is placed, the tab carries its own. */
+.tabs:not(:has(.underline)) .tab[aria-selected="true"] { box-shadow: inset 0 -3px 0 var(--cobalt); }
+
+/* Where a link to a tab lands: the row of tabs stays on screen, below the sticky header, which is under 96px. */
+.panel { scroll-margin-top: 168px; }
+.tools { display: flex; gap: 10px; margin: 18px 0 6px; }
+/* Drawn by the page: left to itself an engine may keep its own height and corners. */
+.search, .sort { appearance: none; height: 42px; border: 1px solid var(--rule); border-radius: 0; background-color: #fff; color: var(--ink); font: inherit; font-size: 15px; padding: 0 12px; }
+.search { flex: 1; min-width: 0; }
+.sort { flex: none; max-width: 55%; padding-right: 34px; background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%), linear-gradient(135deg, var(--ink) 50%, transparent 50%); background-position: right 17px center, right 12px center; background-size: 5px 5px; background-repeat: no-repeat; }
+@media (forced-colors: active) { .sort { appearance: auto; background-image: none; } }
+.list { list-style: none; margin: 0; padding: 0; }
+.list:first-child { margin-top: 6px; }
+.none { padding: 40px 0; text-align: center; color: var(--ink-soft); }
+.none:empty { padding: 0; }
+
+.row { position: relative; z-index: 0; display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1.1fr) minmax(0, 0.8fr); gap: 24px; align-items: center; padding-block: 16px; border-bottom: 1px solid var(--rule); }
+/* The colour of a row under the pointer or the keyboard reaches a little past it, and under its arrow. */
+.row::before { content: ""; position: absolute; z-index: -1; inset: 0 -30px 0 -12px; background: var(--cobalt-tint); opacity: 0; pointer-events: none; }
+.row:focus-within::before { opacity: 1; }
+.row[data-status="claim"]::after { content: ""; position: absolute; left: -12px; top: 14px; bottom: 14px; width: 3px; background: var(--terracotta); pointer-events: none; }
+.about { grid-column: 1; min-width: 0; }
+.name { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.35; overflow-wrap: anywhere; }
+.name a { color: inherit; text-decoration: none; }
+/* The whole row is the title's link. */
+.name a::after { content: ""; position: absolute; inset: 0; }
+.name a:hover { color: var(--cobalt); }
+.name a:focus-visible { outline: none; }
+.name a:focus-visible::after { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; font-size: 14px; line-height: 1.4; color: var(--ink-soft); overflow-wrap: anywhere; }
+.side { padding: 5px 7px; font-family: var(--font-mono); font-size: 12px; font-weight: 600; line-height: 1; color: var(--ink); }
+.yes { background: var(--cobalt); color: #fff; }
+.no { box-shadow: inset 0 0 0 1px var(--terracotta); }
+.chip { padding: 3px 7px; border: 1px solid var(--rule); font-family: var(--font-mono); font-size: 11px; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); }
+.when { position: relative; white-space: nowrap; }
+/* The time in full is there for assistive technology, and is shown under the short words for the pointer and the keyboard. */
+.full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
+.row:focus-within .full { width: auto; height: auto; clip-path: none; top: calc(100% + 4px); left: 0; z-index: 2; padding: 2px 7px; background: var(--ink); color: var(--paper); font-size: 12px; }
+
+.middle[data-wide] { grid-column: 2 / -1; }
+.middle { min-width: 0; font-size: 14px; line-height: 1.45; color: var(--ink-soft); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.terms { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; }
+.track { display: block; height: 8px; margin-top: 6px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--cobalt) 15%, transparent); }
+.fill { display: block; height: 100%; min-width: 2px; border-radius: 4px 0 0 4px; background: var(--cobalt); box-shadow: 2px 0 0 #fff; transform-origin: left; }
+.balance { display: block; position: relative; height: 16px; background: linear-gradient(var(--rule), var(--rule)) 50% 0 / 1px 100% no-repeat; }
+.gain, .loss { position: absolute; top: 3px; height: 10px; min-width: 2px; }
+.gain { left: calc(50% + 1px); border-radius: 0 4px 4px 0; background: var(--cobalt); transform-origin: left; }
+.loss { right: calc(50% + 1px); border-radius: 4px 0 0 4px; background: var(--terracotta); transform-origin: right; }
+.figure { min-width: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.figure b { display: block; font-size: 18px; letter-spacing: -0.02em; }
+.note { display: block; font-size: 13px; line-height: 1.45; color: var(--ink-soft); }
+/* A transaction's link lies above the row's, and is high enough for a finger. */
+.note a { position: relative; z-index: 1; display: inline-block; padding-block: 12px; margin-block: -12px; }
+/* In the gutter beside the list, so that the numbers end where the list does and nothing moves for it. */
+.arrow { position: absolute; top: calc(50% - 0.7em); right: -24px; color: var(--cobalt); opacity: 0; pointer-events: none; }
+@media (hover: hover) {
+  .row:hover::before { opacity: 1; }
+  .row:hover .arrow { opacity: 1; }
+  .row:hover .full { width: auto; height: auto; clip-path: none; top: calc(100% + 4px); left: 0; z-index: 2; padding: 2px 7px; background: var(--ink); color: var(--paper); font-size: 12px; }
+}
+.row:focus-within .arrow { opacity: 1; }
+
+@media (max-width: 860px), (pointer: coarse) {
+  .more { min-height: 44px; }
+  .search, .sort { height: 44px; font-size: 16px; }
+}
+@media (max-width: 860px) {
+  .records { margin-top: 24px; }
+  .tabs { flex-basis: 100%; gap: 22px; }
+  .head > :last-child { flex: 1 0 100%; }
+  .row { grid-template-columns: minmax(0, 1fr) fit-content(45%); gap: 10px 16px; align-items: start; }
+  .row::before { inset: 0 -12px; }
+  .middle, .middle[data-wide] { grid-column: 1 / -1; grid-row: 2; }
+  .middle:empty { display: none; }
+  .figure { grid-column: 2; grid-row: 1; }
+  .figure[data-long] { display: contents; }
+  .figure[data-long] b { grid-column: 2; grid-row: 1; }
+  .figure[data-long] .note { grid-column: 1 / -1; grid-row: 3; }
+  .arrow { display: none; }
+}
+
+/* Motion, for those who have not asked for less of it. Nothing is hidden without it. */
+@media (prefers-reduced-motion: no-preference) {
+  .attention[data-enter] { animation: rise 0.45s var(--ease-out) 0.16s backwards; }
+  .list[data-enter] .row { animation: rise 0.4s var(--ease-out) backwards; animation-delay: calc(var(--i) * 35ms); }
+  .list[data-enter] .fill, .list[data-enter] .gain, .list[data-enter] .loss { animation: grow 0.55s var(--ease-out) backwards; animation-delay: calc(var(--i) * 35ms + 0.1s); }
+  .tab { transition: color 0.2s var(--ease-out); }
+  .underline { transition: transform 0.35s var(--ease-out), width 0.35s var(--ease-out); }
+  .row::before { transition: opacity 0.2s var(--ease-out); }
+  .arrow { transform: translateX(-6px); transition: opacity 0.25s var(--ease-out), transform 0.25s var(--ease-out); }
+  .row:hover .arrow, .row:focus-within .arrow { transform: none; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes grow { from { transform: scaleX(0); } }

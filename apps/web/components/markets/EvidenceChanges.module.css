@@ -1,4 +1,3 @@
-.lede { color: var(--ink-soft); max-width: 64ch; line-height: 1.6; margin-top: 10px; }
 .none { margin-top: 24px; color: var(--ink-soft); }
 .list { list-style: none; margin: 24px 0 0; padding: 0; border-top: 2px solid var(--ink); }
 /* The host takes what it needs, up to half; its minimum is 0, so that a long one breaks instead of stretching the page. */

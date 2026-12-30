@@ -1,61 +1,89 @@
 /* At least a screen high in every state, so the footer is never on screen to be pushed. */
-.page { min-height: 100vh; padding-block: clamp(40px, 7vw, 88px) 96px; }
-.title { font-size: clamp(40px, 7vw, 88px); font-weight: 800; letter-spacing: -0.05em; }
+.page { min-height: 100vh; padding-block: 36px 96px; }
 .lede { color: var(--ink-soft); max-width: 64ch; line-height: 1.6; margin-top: 14px; }
 .label { color: var(--ink-soft); }
 
-.form { margin-top: 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 720px; }
+/* The title, the form and the wallet button: one under the other without an agent, in one row beside one. */
+.top { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 16px; }
+.title { flex: 1 0 100%; font-size: clamp(34px, 4vw, 48px); font-weight: 800; letter-spacing: -0.045em; line-height: 1; }
+.form { flex: 1 0 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 720px; margin: 8px 0 0; }
 .field { display: flex; gap: 8px; }
-/* 16px: iOS zooms into a field with smaller text. */
-.input { flex: 1; min-width: 0; min-height: 48px; padding: 8px 12px; border: 1px solid var(--ink); border-radius: 0; background: none; color: var(--ink); font-family: var(--font-mono); font-size: 16px; text-overflow: ellipsis; }
-.button { min-height: 44px; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; background: none; border: 1px solid var(--ink); padding: 8px 16px; cursor: pointer; color: var(--ink); }
+.input { flex: 1; min-width: 0; min-height: 36px; padding: 4px 12px; border: 1px solid var(--ink); border-radius: 0; background: none; color: var(--ink); font-family: var(--font-mono); font-size: 13px; text-overflow: ellipsis; }
+.button { min-height: 36px; font-family: var(--font-mono); font-size: 11px; line-height: 1.5; letter-spacing: 0.04em; text-transform: uppercase; background: none; border: 1px solid var(--ink); padding: 6px 11px; cursor: pointer; color: var(--ink); white-space: nowrap; }
 .button:enabled:hover { background: var(--ink); color: var(--paper); }
 .button:disabled { opacity: 0.6; cursor: default; }
 
+/* The button and, beside it, how it went. They share a first line, so that words of several lines run on downwards
+   and the button stays where it was clicked. */
+.wallet { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; row-gap: 8px; max-width: 720px; margin-top: -4px; }
+.quiet, .said { display: contents; }
+.walletStatus { flex: 1 1 240px; min-width: 0; font-size: 14px; line-height: 1.5; color: var(--ink); }
+/* With nothing to say it stays beside the button: on a line of its own it would leave a gap under it. */
+.walletStatus:empty { flex-basis: 0; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; list-style: none; margin: 0; padding: 0; }
+.choices li { max-width: 100%; }
+.choices button { max-width: 100%; text-transform: none; white-space: normal; overflow-wrap: anywhere; }
+/* Without scripting the button could do nothing. */
+@media (scripting: none) { .wallet { display: none; } }
+
+.top[data-compact] { justify-content: flex-end; }
+.top[data-compact] .title { flex: 1 0 auto; margin-right: 24px; }
+.top[data-compact] .form { flex: 0 1 auto; margin: 0; }
+.top[data-compact] .input { flex: 0 1 210px; }
+.top[data-compact] .wallet { flex: 0 0 auto; display: block; margin: 0; }
+/* What the wallet says opens over the cards, below the line of the agents opened before: nothing is pushed or covered
+   that a person may want meanwhile. */
+.top[data-compact] .said { display: grid; justify-items: start; gap: 8px; position: absolute; top: calc(100% + 48px); right: 0; z-index: 4; width: min(440px, 100%); padding: 10px 12px; background: #fff; border: 1px solid var(--ink); }
+.top[data-compact] .said .walletStatus { flex: none; }
+.close { display: none; }
+.top[data-compact] .close { display: block; justify-self: end; }
+
+/* The agents opened before, on one line under the row. */
+.line { display: flex; justify-content: flex-end; align-items: center; min-height: 44px; }
 .opened { margin-top: 12px; }
 .others { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
 .agents { display: flex; flex-wrap: wrap; column-gap: 4px; list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 14px; }
 /* Each link and the button is a target a finger can hit. */
-.agents a { display: inline-block; min-height: 44px; padding: 11px 6px; }
-/* The button wraps below the words on a narrow screen, and starts where they start. */
-.kept { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; font-size: 14px; color: var(--ink-soft); }
-.forget { min-height: 44px; padding: 0; font: inherit; color: var(--cobalt); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.agents a { display: inline-block; min-height: 44px; padding: 11px 6px; white-space: nowrap; }
+.forget { display: block; min-height: 44px; padding: 0; font: inherit; font-size: 14px; color: var(--cobalt); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.line .opened { display: flex; align-items: center; justify-content: flex-end; gap: 16px; min-width: 0; max-width: 100%; margin: 0; }
+.line .others { flex-wrap: nowrap; align-items: center; min-width: 0; }
+.line .agents { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 
 .error { margin-top: 24px; border-left: 3px solid var(--terracotta); padding-left: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; max-width: 64ch; line-height: 1.55; }
-.bones { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 32px; }
 
-.source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-top: 40px; }
-.notice { border-left: 3px solid var(--terracotta); padding-left: 10px; }
+.cards { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; }
+.cards[data-single] { grid-template-columns: minmax(0, 1fr); }
+/* Without a chart each card is as high as what it says. */
+.cards[data-held] { align-items: start; }
+.bones { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 44px; }
 
-.attention { margin-top: 32px; }
-.attention .lede { margin-top: 8px; }
-.item { padding-block: 14px; border-bottom: 1px solid var(--rule); line-height: 1.5; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.source { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
+.updated { color: var(--ink-soft); }
 
-.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 20px; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--rule); }
-.fact { padding: 18px 16px 20px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; font-size: 14px; line-height: 1.45; color: var(--ink-soft); overflow-wrap: anywhere; }
-@media (min-width: 1025px) {
-  .fact:not(:nth-child(3n + 1)) { padding-left: 16px; border-left: 1px solid var(--rule); }
-  .fact:nth-child(n + 4) { border-top: 1px solid var(--rule); }
+@media (max-width: 860px), (pointer: coarse) {
+  .button { min-height: 44px; }
+  /* 16px: iOS zooms into a field with smaller text. */
+  .input { min-height: 44px; font-size: 16px; }
 }
-.val { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--ink); }
-
-.section { margin-top: clamp(40px, 6vw, 64px); }
-.h2 { font-size: clamp(24px, 2.6vw, 32px); letter-spacing: -0.03em; line-height: 1.15; }
-.list { list-style: none; margin: 20px 0 0; padding: 0; border-top: 2px solid var(--ink); }
-.more summary { min-height: 44px; padding-block: 12px; font-family: var(--font-mono); font-size: 13px; cursor: pointer; color: var(--cobalt); }
-.more .list { margin-top: 0; border-top: 1px solid var(--rule); }
-.row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr); gap: 12px 24px; padding-block: 18px; border-bottom: 1px solid var(--rule); }
-.position { grid-template-columns: minmax(0, 1.8fr) minmax(0, 0.8fr) repeat(3, minmax(0, 1.3fr)); }
-.row[data-status="claim"] { box-shadow: -10px 0 0 var(--paper), -13px 0 0 var(--terracotta); }
-.name { font-size: clamp(17px, 1.5vw, 19px); font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; overflow-wrap: anywhere; }
-.name a { color: inherit; text-decoration: none; }
-.name a:hover { color: var(--cobalt); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
-.cell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; align-content: start; font-size: 15px; line-height: 1.4; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-
-@media (max-width: 1024px) {
-  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .fact:nth-child(even) { padding-left: 16px; border-left: 1px solid var(--rule); }
-  .fact:nth-child(n + 3) { border-top: 1px solid var(--rule); }
-  .row, .position { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .name { grid-column: 1 / -1; }
+@media (max-width: 860px) {
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .top[data-compact] { column-gap: 8px; }
+  .top[data-compact] .title { flex-basis: 100%; margin: 0; }
+  .top[data-compact] .form { flex: 1 1 0; min-width: 0; }
+  .top[data-compact] .input { flex: 1; width: 0; padding-inline: 8px; }
+  .top[data-compact] .field { gap: 6px; }
+  .top[data-compact] .button { padding-inline: 8px; letter-spacing: 0.02em; }
+  .source { justify-content: space-between; }
+  .line { justify-content: flex-start; }
+  .line .opened { justify-content: space-between; width: 100%; }
+  .line .others > p { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Refresh at work: a line runs along the foot of the button. */
+  .refresh { position: relative; overflow: hidden; }
+  .refresh[data-busy]::after { content: ""; position: absolute; left: 0; bottom: 0; width: 40%; height: 2px; background: var(--cobalt); animation: working 1s ease-in-out infinite; }
+  .button { transition: background-color 0.2s var(--ease-out), color 0.2s var(--ease-out); }
+}
+@keyframes working { from { transform: translateX(-100%); } to { transform: translateX(250%); } }

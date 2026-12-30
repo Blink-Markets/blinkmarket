@@ -156,28 +156,29 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
   });
 }
 
-// The sentence about the list is fixed text: it does not wait for the API. The markets are open or finished, so
-// the groups take one row on a phone too: how many groups there are is not known before the list is.
+// The page does not wait for the API: its pre-built HTML has the heading, the room for the line that says when the
+// list was read, and the placeholder of the list. The markets are open or finished, so the groups take one row on a
+// phone too: how many groups there are is not known before the list is.
 const openOrFinished = forty.map((item) => (item.market.marketId === "40" ? item : listItem(item.market.marketId, { title: `Testnet question ${item.market.marketId}`, state: "FINAL", finalOutcome: "YES" })));
 for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as const) {
   for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
-    test(`on ${device} ${name} draws the sentence about its list at once, and nothing moves when the list arrives`, { tag: "@own-size" }, async ({ page, request }) => {
-      expect(await (await request.get(path)).text()).toContain("Newest first");
+    test(`on ${device} ${name} draws what is above its list at once, and nothing moves when the list arrives`, { tag: "@own-size" }, async ({ page, request }) => {
+      const html = await (await request.get(path)).text();
+      for (const text of ["Testnet markets", 'data-room="Updated 0000-00-00 00:00 UTC"', "Reading the testnet markets from the public API."]) expect(html).toContain(text);
       await page.setViewportSize(size);
       const shifts = await watchShifts(page);
       const list = held(() => ({ body: marketsPageBody(openOrFinished) }));
       await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
       await page.goto(path);
-      const lede = page.getByTestId("live-markets-lede");
-      await expect(lede).toContainText("Newest first");
+      const heading = page.getByRole("heading", { level: 2, name: "Testnet markets" });
       // The list is read once it is near the screen.
-      await lede.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
-      await expect(lede).toBeVisible();
+      await heading.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(heading).toBeVisible();
       await expect(page.getByRole("status")).toHaveText("Reading the testnet markets from the public API.");
       await expect(page.getByTestId("skeleton").getByText("Reading the testnet markets from the public API.")).toBeVisible();
-      /** Where the sentence and the top of the table under it are on the page. */
+      /** Where the line about the data and the top of the table under it are on the page. */
       const places = () =>
-        lede.evaluate((el) => {
+        page.getByTestId("live-markets-source").evaluate((el) => {
           const table = el.parentElement!.querySelector('[class*="ledger"]')!;
           return [el.getBoundingClientRect().top, el.getBoundingClientRect().height, table.getBoundingClientRect().top].map((y) => Math.round(y + window.scrollY));
         });
@@ -194,11 +195,11 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
   }
 }
 
-// The sentence is drawn before the web font is there, so its lines must be the same in the stand-in. Only it and
-// what is under it are measured: on the home page, text above the section may break differently in the stand-in.
+// The line about the data is drawn before the web font is there, so its height must be the same in the stand-in.
+// Only it and what is under it are measured: on the home page, text above the section may break differently there.
 for (const width of [375, 1440]) {
   for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
-    test(`at ${width} px on ${name} the web font arriving moves nothing under the sentence about the list`, { tag: "@own-size" }, async ({ page }) => {
+    test(`at ${width} px on ${name} the web font arriving moves nothing from the line about the data to the table`, { tag: "@own-size" }, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       let arrive: () => void = () => undefined;
       const until = new Promise<void>((resolve) => (arrive = resolve));
@@ -206,14 +207,14 @@ for (const width of [375, 1440]) {
       const list = held(() => ({ body: marketsPageBody(forty) }));
       await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
       await page.goto(path, { waitUntil: "domcontentloaded" });
-      const lede = page.getByTestId("live-markets-lede");
-      await lede.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      const line = page.getByTestId("live-markets-source");
+      await line.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
       await expect(page.getByTestId("skeleton")).toBeAttached();
       const geist = () => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Geist" && f.status === "loaded"));
       expect(await geist(), "drawn in the stand-in").toBe(false);
-      // The sentence's height, and how far under its top the list starts.
+      // The line's height, and how far under its top the table starts.
       const places = () =>
-        lede.evaluate((el) => {
+        line.evaluate((el) => {
           const box = el.getBoundingClientRect();
           return [box.height, el.parentElement!.querySelector('[class*="ledger"]')!.getBoundingClientRect().top - box.top].map(Math.round);
         });
@@ -226,25 +227,24 @@ for (const width of [375, 1440]) {
   }
 }
 
-// Engines and fonts measure text a little differently, and a line more or less moves the whole list. So the
-// sentence has to keep its number of lines with room to spare: its box is made 8% narrower and wider here, which
-// is what a font 8% wider or narrower would do.
+// Engines and fonts measure text a little differently, and a second line would move the whole list. So the line
+// about the data has to stay one line with room to spare: in a font 8% wider it would still fit.
 for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
-  test(`on ${name} the sentence about the list keeps its number of lines in a font 8% wider or narrower`, async ({ page }) => {
+  test(`on ${name} the line about the data keeps to one line, also in a font 8% wider`, async ({ page }) => {
     await page.route("https://api.blinkmarket.xyz/**", () => {});
     await page.goto(path);
     await page.evaluate(() => document.fonts.ready);
     for (const width of [320, 360, 375, 390, 412, 430, 640, 768, 1440]) {
       await page.setViewportSize({ width, height: 800 });
-      const heights = await page.getByTestId("live-markets-lede").evaluate((el) => {
-        el.style.maxWidth = "";
-        const box = el.getBoundingClientRect().width;
-        return [1, 0.92, 1.08].map((scale) => {
-          el.style.maxWidth = `${box * scale}px`;
-          return Math.round(el.getBoundingClientRect().height);
-        });
+      const line = await page.getByTestId("live-markets-source").evaluate((el) => {
+        const height = el.getBoundingClientRect().height;
+        el.style.whiteSpace = "nowrap";
+        const unbroken = el.getBoundingClientRect();
+        el.style.whiteSpace = "";
+        return { height, unbroken: unbroken.height, wider: unbroken.width * 1.08, room: el.parentElement!.clientWidth };
       });
-      expect(heights, `${width} px`).toEqual([heights[0], heights[0], heights[0]]);
+      expect(line.height, `${width} px`).toBe(line.unbroken);
+      expect(line.wider, `${width} px`).toBeLessThanOrEqual(line.room);
     }
   });
 }
@@ -858,7 +858,7 @@ for (const [name, path] of [["the markets page", "./markets"], ["the home page",
     const source = page.getByTestId("live-markets-source");
     await source.scrollIntoViewIfNeeded();
     // The API's own clock, as on the market page.
-    const text = "Read from the public API at 2026-12-04 16:05 UTC · Base Sepolia testnet";
+    const text = "Updated 2026-12-04 16:05 UTC";
     await expect(source).toHaveText(text);
     await expect(page.locator("main")).not.toContainText("Test assets have no value");
     await page.getByRole("link", { name: "Testnet question 40", exact: true }).click();
@@ -875,7 +875,7 @@ for (const [name, path] of [["the markets page", "./markets"], ["the home page",
   });
 }
 
-test("on a phone the line that says when the list was read has its height before the list is there", async ({ page }) => {
+test("on a phone the line that says when the list was read has its height, and shows nothing, before the list is there", async ({ page }) => {
   for (const width of [390, 320]) {
     await page.unrouteAll();
     await page.setViewportSize({ width, height: 844 });
@@ -883,10 +883,15 @@ test("on a phone the line that says when the list was read has its height before
     await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
     await page.goto("./markets");
     await expect(page.getByTestId("skeleton")).toBeAttached();
-    const height = () => page.getByTestId("live-markets-source").evaluate((el) => el.getBoundingClientRect().height);
+    const line = page.getByTestId("live-markets-source");
+    const height = () => line.evaluate((el) => el.getBoundingClientRect().height);
+    // No time yet: no words and no stroke beside them.
+    await expect(line).toHaveText("");
+    await expect(line).toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
     const reading = await height();
     list.release();
     await expect(rows(page)).toHaveCount(40);
+    await expect(line).not.toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
     expect(await height(), `${width} px`).toBe(reading);
   }
 });

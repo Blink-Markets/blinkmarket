@@ -21,7 +21,9 @@ export function HashLinks() {
       event.preventDefault();
       // The same place again adds no entry.
       if (url.hash !== here.hash) window.history.pushState(null, "", url.hash);
-      place.scrollIntoView();
+      // A link may ask for a smooth scroll, which is given only where no less motion is asked for.
+      const smooth = link.hasAttribute("data-smooth") && window.matchMedia("(prefers-reduced-motion: no-preference)").matches;
+      place.scrollIntoView(smooth ? { behavior: "smooth" } : undefined);
       if (!place.hasAttribute("tabindex")) place.setAttribute("tabindex", "-1");
       place.focus({ preventScroll: true });
     }

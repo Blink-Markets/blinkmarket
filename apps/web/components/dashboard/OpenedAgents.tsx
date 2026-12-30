@@ -34,9 +34,7 @@ export function OpenedAgents({ shown }: { shown: string | null }) {
           </ul>
         </nav>
       )}
-      <p className={styles.kept}>
-        Agents you open are kept in this browser only. <button type="button" className={styles.forget} onClick={forget}>Forget them</button>
-      </p>
+      <button type="button" className={styles.forget} onClick={forget}>Forget opened agents</button>
     </div>
   );
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { ADDRESS_FORM, assertAddressForm, assertNoForms, assertShowcaseClean, showcaseSources } from "./showcase-claims.ts";
+import { ADDRESS_FORM, assertAddressForm, assertListTools, assertNoForms, assertShowcaseClean, LIST_TOOLS, showcaseSources } from "./showcase-claims.ts";
 
 const root = "apps/web";
 const banned = [
@@ -57,7 +57,7 @@ test("no showcase page names another platform, shows a status or invites people 
   assert.ok(files.length > 30, "the scan must see the showcase sources");
   for (const file of files) assertShowcaseClean(readFileSync(file, "utf8"), file);
 });
-test("the website has no form controls but the dashboard's address field", () => {
+test("the website has no form controls but the dashboard's address field and the search and sort of its lists", () => {
   for (const dir of ["apps/web/app", "apps/web/components"]) assertNoForms(dir);
   const source = readFileSync(ADDRESS_FORM, "utf8");
   assertAddressForm(source);
@@ -75,6 +75,47 @@ test("the website has no form controls but the dashboard's address field", () =>
   ] as const) {
     assert.ok(source.includes(found));
     assert.throws(() => assertAddressForm(source.replace(found, planted)), planted);
+  }
+});
+
+test("the search and sort of the dashboard's lists hold their two controls and their handlers, and nothing else", () => {
+  const source = readFileSync(LIST_TOOLS, "utf8");
+  assertListTools(source);
+  for (const [found, planted] of [
+    ['type="search"', 'type="password"'],
+    ["<input", '<input type="text" /><input'],
+    ["<select", "<textarea /><select"],
+    ["<div ", "<form "],
+    ["<div ", '<button type="submit">Go</button><div '],
+    ["<input", '<input name="q"'],
+    ["<select", '<select name="sort"'],
+    ["<input", '<input form="send"'],
+    ["<input", "<input ref={keep}"],
+    ["<input", "<input {...more}"],
+    ["<input", "<input onKeyDown={send}"],
+    ["onSearch(event.target.value)", "fetch(`/find?q=${event.target.value}`)"],
+    ["onSearch(event.target.value)", "onSearch(keep(event.target.value))"],
+    ["onSort(Number(event.target.value))", 'localStorage.setItem("sort", event.target.value)'],
+    ["return (", "window.name = search;\n  return ("],
+    ["import styles", 'import { keep } from "./keep.ts";\nimport styles'],
+    ["return (", "useEffect(() => {}, [search]);\n  return ("],
+    // Each of these passed while the guard listed what was banned.
+    ["return (", "new Image ().src = search;\n  return ("],
+    ["<div ", "<object data={search} /><div "],
+    ["className={styles.tools}", "className={styles.tools} style={{ backgroundImage: `url(/find?q=${search})` }}"],
+    ["return (", "caches.open(search);\n  return ("],
+    ["return (", "self.name = search;\n  return ("],
+    ["return (", 'self["fet" + "ch"](search);\n  return ('],
+    ["return (", "new Worker(search);\n  return ("],
+    [`<div className={styles.tools}>`, `<Wrap method="get">`],
+    // Nor can anything be tucked into the one comment.
+    ["export function", "caches.open(\"all\");\nexport function"],
+  ] as const) {
+    // Through replaceAll's function, so that a "$" in what is planted stays one.
+    const changed = source.replace(found, () => planted);
+    // A plant that found nothing would prove nothing.
+    assert.notEqual(changed, source, planted);
+    assert.throws(() => assertListTools(changed), planted);
   }
 });
 
