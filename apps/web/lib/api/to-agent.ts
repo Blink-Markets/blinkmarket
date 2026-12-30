@@ -120,7 +120,7 @@ function toAttention(rows: readonly PositionRow[], roles: readonly RoleRow[], ju
   if (juror !== null && juror.owed !== "0") owed.push({ kind: "rewards", amount: juror.owed });
   for (const { role, stake, state, leavingSince, obligations } of roles)
     if (state === "leaving" && leavingSince !== null && readAt >= leavingSince + roleExitCooldown && obligations === 0) owed.push({ kind: "withdraw", role, amount: stake });
-  // Amounts of the asset compare with each other; juror tokens have no price here.
+  // Amounts of the asset compare with each other; what jurors stake may be another token, with no price here.
   owed.sort((a, b) => (BigInt(a.amount) < BigInt(b.amount) ? 1 : BigInt(a.amount) > BigInt(b.amount) ? -1 : 0));
   const items: AttentionItem[] = [];
   if (juror !== null && juror.openVotes > 0) items.push({ kind: "votes", votes: juror.openVotes });
@@ -131,8 +131,8 @@ function toAttention(rows: readonly PositionRow[], roles: readonly RoleRow[], ju
 }
 
 /** `readAt` (unix seconds) is when the reads began. */
-export function toAgentView(read: Params & { asset: Asset; account: Account; positions: Positions; fills: Fills; markets: Markets; forecaster: Forecaster }, readAt: number): AgentView {
-  const { asset, account, positions, fills, markets, forecaster } = read;
+export function toAgentView(read: Params & { asset: Asset; jurorAsset: Asset; account: Account; positions: Positions; fills: Fills; markets: Markets; forecaster: Forecaster }, readAt: number): AgentView {
+  const { asset, jurorAsset, account, positions, fills, markets, forecaster } = read;
   const address = account.address.toLowerCase();
   // What a winning share pays: one whole collateral token.
   const unit = 10n ** BigInt(asset.decimals);
@@ -149,6 +149,7 @@ export function toAgentView(read: Params & { asset: Asset; account: Account; pos
     address,
     readAt,
     asset,
+    jurorAsset,
     stale: account.index.stale || positions.stale || fills.stale || markets.stale,
     attention: toAttention(rows, roles, juror, read, readAt),
     positions: rows,

@@ -1,8 +1,9 @@
 import { expect, test as base } from "@playwright/test";
-import { erc20Abi, keccak256, parseEventLogs, toBytes, type Abi, type Hex } from "viem";
+import { keccak256, parseEventLogs, toBytes, type Address, type Hex } from "viem";
 import { createBlinkClient, forecastTypedData } from "../../../packages/client/src/index.ts";
 import { waitFor } from "../../../scripts/alpha/platform.ts";
 import { ROLE, protocolAbi, startLocalAlpha, type LocalAlpha } from "../../../scripts/local-alpha.ts";
+import { stakeSharesCalls } from "../../helpers/shares.ts";
 import { reservePort, startSite } from "./site.ts";
 
 // The main path of the website against the real local stack: Anvil with the deployed contracts, a
@@ -44,11 +45,9 @@ async function seedMarket(alpha: LocalAlpha) {
   const forecaster = accounts.taker2;
   await alpha.onboard(creator, ROLE.CREATOR);
   // Market creation is bounded by what the jurors have at stake (see tests/alpha/local-alpha.test.ts).
-  const stake = 1000n * 10n ** 18n;
   for (const juror of [accounts.arbiter, accounts.challenger]) {
     await alpha.onboard(juror, null);
-    await write(juror, d.shared.token, erc20Abi as Abi, "approve", [d.generation.jurors, stake]);
-    await write(juror, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);
+    for (const [address, abi, fn, args] of stakeSharesCalls(d)) await write(juror, address as Address, abi, fn, args);
   }
   await alpha.onboard(forecaster, ROLE.FORECASTER);
   const forecasterApi = createBlinkClient(alpha.apiUrl, await alpha.apiKeyFor(forecaster));

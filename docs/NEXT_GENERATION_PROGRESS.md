@@ -210,3 +210,60 @@ Verification of the update: all 441 contract tests passed (the branch of Task 6 
 Verification of the update: `check-changed` against the branch of Task 1 passed (1,131 tests), all 103 Anvil tests passed, and `pnpm build:services` and `pnpm test:service-build` (4 passed) passed. The PostgreSQL-backed commands, `pnpm alpha:local` and the autonomous drill test were not run locally; CI runs all but the last, which it runs nightly.
 
 **Update to `main`, 2026-12-29.** The branch first took the final head of #132 (`fab595e`), so that the squash of stage 1 and #132 no longer conflicted with their own commits, and then `main` at `e94a4c8`. Only this record conflicted, and no source or test of this task had to change: the diff of the task is the one from before. The results are in the pull request.
+
+### Task 3. The manifest's two shapes
+
+**Status.** Implemented, in pull request #148.
+
+**Scope.** `blink.deployment/2` accepts the house shape and the vault shape, plus the mixed shape of stage 1's deployer until Task 5 removes it. Every reader handles a vault manifest. The hosted API, worker and indexer, and agents' clients, must run this code before anyone registers a vault manifest.
+
+**Verification.** `pnpm test` 2,460 passed; `pnpm test:contracts` 431; `pnpm test:anvil` 93; `check-changed`, builds, the pages check and the autonomous drill on PGlite passed. Not complete locally: `pnpm test:postgres` (the database container stopped responding; only the new suite ran), `drill:restore:test`, `alpha:local`, and most of `test:browsers` (missing system libraries). CI runs them.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Lows:
+- For Task 5: an already onboarded agent that restarts short of shares and asset on a vault stops with `NO_FAUCET`, even if it needs nothing.
+- For Task 5: the guard in `stakeAllTokens` is unreachable; `collateralOf` type-accepts an anchor-only deployment without `collateral`; no test pins that the house shape refuses `collateral`.
+- For Task 6: `tests/anvil/vault-shares.test.ts` can be off by one unit, because `owed` is read before the block that redeems.
+- For Task 6: `ResolutionDispute.t.sol` reads `block.timestamp` where the suites use `clock.now_()`.
+
+**Update to the branch of Task 2, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-freeze-house-abis` at `4fcbba2`, which has `main` up to #115. Besides this record, two files had textual conflicts:
+- The comment on `ensureShares` keeps the retry and `SHARES_SHORT` from the base and adds the `NO_FAUCET` sentence of this task.
+- The fake agent of the shares test now keeps its own registry state. It starts from the `registered` and `held` of a test's setup, so the two vault-manifest tests prove what they did.
+
+One test also had to change: the tracked-store stub in the shape tests answers `tracked`, which the store gained on `main`. No source had to change. The Low about `vault-shares.test.ts` is fixed by `f6facb8`, which came in with this update: the redemption test states the assets at the redeeming block. The other Lows still apply. `docs/DEVELOPMENT.md` now also says that the deployer reads a previous registry with the current ABI (a Nit of the review of #133).
+
+Verification of the update: `check-changed` against the branch of Task 2 passed (96 test files, with the contract compile, type checks, lint and boundaries), all 103 Anvil tests passed, and `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check passed. `pnpm test:postgres` (51 passed), `pnpm drill:restore:test`, `pnpm alpha:local` and the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped) passed. No contract differs from the base, so the Foundry suites were not run for this update. Firefox, WebKit and the autonomous drill test were not run locally; CI runs the first two, and the drill nightly.
+
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 2 with its update to `main` at `e94a4c8`. `packages/client/src/index.ts` conflicted, where both sides export one more function; both are kept. The results are in the pull request.
+
+### Task 4. Jurors stake shares
+
+**Status.** Merged into the branch of #148 in #149 (`a8f7ee8`), so #148 brings Tasks 3 and 4 to `main` together.
+
+**Scope.** `BlinkJurors` holds one token, the collateral: stakes, withdrawals, slashes and rewards all move it, and `notifyReward` requires the balance to cover all four sums. The attack cost is counted in shares, so the security bound needs no price. The deployer refuses a previous registry whose `addresses()` answer is not 7 words. A juror agent on a vault stakes `BLINK_JUROR_STAKE`.
+
+**Verification.** `pnpm test:contracts` 438 passed; both invariant seeds; `pnpm test` 2,465; `pnpm test:anvil` 94; `pnpm test:postgres` 49; `drill:restore:test`, `alpha:local`, the autonomous drill, builds, the pages check and `check-changed` passed. Faults put into `BlinkJurors` one at a time were each caught. `test:browsers` could not launch Chromium (missing system libraries); `tests/cdp` was not run (credentials).
+
+**Plan corrections.** Read with the new ABI, `p2-alpha-1`'s platform token would pass as the treasury (not its price source). `MockYieldVault` ignores transfers, so a donation cannot move the share price.
+
+**Review.** One adversarial round (Opus), approved with no Critical, High or Medium finding. Three Lows, all for Task 5:
+- `session.ts` has no extra gas for `stake`: a top-up right after a reward notification can run out of gas until a restart.
+- A juror that cannot fund a top-up, or is fully staked and restarts on a vault, stops with `NO_FAUCET` before its loop starts, so a reveal can be missed. It must log and continue when it already has stake.
+- Stale text: a comment in `BlinkRegistry.sol` still says the juror stake is the token; the deployer's comment before the shape check names `p2-alpha-1` twice.
+
+**Update to the branch of Task 3, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-manifest-shapes` with its own update, which brings `main` up to #115. Besides this record, the textual conflicts were:
+- `BlinkJurors` takes no price source here, and emits `RewardNotified` with the rate and end of the stream, as on `main`.
+- The unit harness drops the price override with the price source.
+- The deployer keeps the rate check of a reused vault from `main`.
+- The agents' README, the CDP check and the fake agent of the shares test keep both sides.
+
+Two tests from `main` took the platform token or a price source for granted and merged without a conflict:
+- The differential test now stakes vault shares. Stakes, rewards and slashes are collateral, so its ledger moves them and the balance comparison covers the slashes sent to the treasury, which it compared on their own before. The seed, the 100 scenarios, the 4,548 actions and the coverage counts are those of the branch of Task 3.
+- In `VaultCollateral.t.sol`, the bound test of the configured cap counts the attack cost in shares (4,000 to attack 40,000 staked). The test of a price source that counts in 6 decimals is removed: no generation contract takes a price source.
+
+The three Lows of the review still apply.
+
+Verification of the update: 447 Foundry tests and both invariant seeds passed; all 104 Anvil tests; the autonomous drill on PGlite; `pnpm q13:invariants` (10,000 scenarios, seed 1); `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check; `pnpm test:postgres` (51 passed), `pnpm drill:restore:test` and `pnpm alpha:local`; the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped); and `check-changed` against the branch of Task 3. Firefox, WebKit and `tests/cdp` were not run locally; CI runs the browsers, and `tests/cdp` needs credentials.
+
+**Review of the update, 2026-12-28.** The human review of `9d783bd` found that the default juror stake leaves almost no room for markets, and that neither the plan nor the agents' README said so. On a local Anvil deployment with the preset parameters, one, two and three jurors on the default of 10 shares leave room for 0.5, 1 and 1.5 shares of open payout: 0, 1 and 1 pairs. The default stays: a stake that opens one pair (20) and the registration fee cost 20.5, more than the one claim of 20 USDC that has to fund a role (O-34). The README now says that each open pair needs 20 staked shares, with a table and the setting for 25 pairs, and a test checks its figures against the presets. No source changed.
+
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 3 with its update to `main` at `e94a4c8`. Three documents conflicted in their wording. One test that `main` added had to change, although it did not conflict and still compiled: the website's live-stack test staked the platform token, and now stakes shares. The results are in the pull request.

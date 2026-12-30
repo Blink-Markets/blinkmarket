@@ -1,7 +1,8 @@
 // Differential test of the mechanism model's resolution rounds (`StylisedResolution`, resolution.ts) against today's
 // contracts on a local Anvil. Seeded, generated sequences of actions go to both sides with the same block time, and after
 // every action both sides must agree: accepted or refused (with the same error name), the market's and the dispute's state,
-// the current round, every collateral balance the resolution can move, every juror's stake, and the treasury's slashed tokens.
+// the current round, every collateral balance the resolution can move (stakes are the collateral too, so this includes the
+// stake the jurors contract holds and the slashed stake it sends to the treasury), and every juror's stake.
 //
 // What the model's header leaves out, or takes from its host, and how this test treats it (never by a tolerance):
 //   creation challenges      not in the resolution sequences; the schedule test below covers their effect on the schedule.
@@ -13,9 +14,10 @@
 //                            decided round settled while the dispute was open is settled a second time once it is
 //                            final, for its credit only (`settleVote`, `creditSettled`):
 //                            the contract accepts it with no slash and no reward, the model refuses `AlreadySettled`.
-//   juror rewards            the reward tokens are not compared. A coherent vote of a level's deciding round cannot be
-//                            settled while a losing vote of that level is unsettled (`settleVote`, `LosersPending`): the test
-//                            expects that refusal and does not ask the model.
+//   juror rewards            the model does not work out rewards: the test moves the reward a `settleVote` reports into the
+//                            model's ledger, so the balance comparison checks that it is what moved. A coherent vote of a
+//                            level's deciding round cannot be settled while a losing vote of that level is unsettled
+//                            (`settleVote`, `LosersPending`): the test expects that refusal and does not ask the model.
 //   creation bond            `BlinkMarkets.finalize` returns it to the creator: moved in the model's ledger.
 //   keeper reward            its escrow is the host's (creation is outside the model): the markets contract's balance. The
 //                            finalizing caller gets the creator's `keeperReward` and no tip from the bonds, which the
@@ -76,7 +78,7 @@ const SCHEDULE_CASES = 32;
 const MOST_PAIRS = 50n;
 const REPLAY = process.env.DIFFERENTIAL_SCENARIO === undefined ? undefined : Number(process.env.DIFFERENTIAL_SCENARIO);
 
-const UNIT = 10n ** 18n; // one juror token
+const UNIT = 10n ** 18n; // one vault share
 const BPS = 10_000n;
 const OUTCOMES: readonly Outcome[] = ["YES", "NO", "INVALID"];
 const code = (outcome: Outcome): number => OUTCOMES.indexOf(outcome);
@@ -98,7 +100,7 @@ const JURORS: readonly Actor[] = ["J0", "J1", "J2", "J3", "J4", "J5", "J6"];
 const POSTERS: readonly Actor[] = ["proposer", "challenger", "appellantA", "appellantB", "J4"];
 
 /**
- * Juror-token stakes, 1,000 units and 7 wei in all, so that no quorum divides evenly: 20% of it is J0's stake to the wei,
+ * Juror stakes in vault shares, 1,000 units and 7 wei in all, so that no quorum divides evenly: 20% of it is J0's stake to the wei,
  * 30% is J0 and J1, 40% is J0, J1 and J2; and J3, J3 and J1, J3, J1 and J2 are one wei short of those.
  */
 const STAKES: Partial<Record<Actor, bigint>> = {
@@ -148,8 +150,8 @@ const CREDITED = {
 interface Chain {
   anvil: Anvil;
   reads: ReturnType<typeof createPublicClient>;
-  abis: { registry: Abi; jurors: Abi; markets: Abi; resolution: Abi; busd: Abi; token: Abi; faucet: Abi; all: Abi };
-  at: { registry: Address; jurors: Address; markets: Address; resolution: Address; collateral: Address; token: Address; faucet: Address; treasury: Address };
+  abis: { registry: Abi; jurors: Abi; markets: Abi; resolution: Abi; busd: Abi; faucet: Abi; all: Abi };
+  at: { registry: Address; jurors: Address; markets: Address; resolution: Address; collateral: Address; faucet: Address; treasury: Address };
   who: Record<Actor, Address>;
   templateId: Hex;
   finalizedSlot: Hex;
@@ -225,7 +227,6 @@ async function deploy(anvil: Anvil): Promise<Chain> {
     markets: artifacts.BlinkMarkets.abi,
     resolution: artifacts.BlinkResolution.abi,
     busd: artifacts.BlinkTestUSD.abi,
-    token: artifacts.BlinkToken.abi,
     faucet: artifacts.BlinkFaucet.abi,
     all: [] as unknown as Abi,
   };
@@ -236,7 +237,6 @@ async function deploy(anvil: Anvil): Promise<Chain> {
     markets: deployment.generation.markets as Address,
     resolution: deployment.generation.resolution as Address,
     collateral: collateralOf(deployment).address as Address,
-    token: deployment.shared.token as Address,
     faucet: deployment.shared.faucet as Address,
     treasury: deployment.treasury as Address,
   };
@@ -249,8 +249,7 @@ async function deploy(anvil: Anvil): Promise<Chain> {
     const from = who[name];
     // Claim the faucet's bUSD and put all of it in the vault: a little under 1,000 shares each.
     for (const [address, abi, functionName, args] of claimAsSharesCalls(deployment, from)) await must(c, from, address as Address, abi, functionName, args);
-    for (const spender of [at.registry, at.markets, at.resolution]) await must(c, from, at.collateral, abis.busd, "approve", [spender, max]);
-    await must(c, from, at.token, abis.token, "approve", [at.jurors, max]);
+    for (const spender of [at.registry, at.jurors, at.markets, at.resolution]) await must(c, from, at.collateral, abis.busd, "approve", [spender, max]);
     await must(c, from, at.registry, abis.registry, "register");
     const stake = STAKES[name];
     if (stake !== undefined) await must(c, from, at.jurors, abis.jurors, "stake", [stake]);
@@ -478,7 +477,6 @@ class Scenario {
   disputeId: bigint | undefined;
   /** What the contracts held at the last read. */
   private contracts: Awaited<ReturnType<Scenario["readContracts"]>> | undefined;
-  private slashedByTreasuryAtStart = 0n;
   private creationBond = 0n;
   /** The roles a lost bond has slashed below their minimum, as `account:role`. */
   private readonly lostRoles = new Set<string>();
@@ -566,7 +564,6 @@ class Scenario {
       treasuryAccount: at.treasury,
     });
     this.res.register(this.marketId);
-    this.slashedByTreasuryAtStart = await read<bigint>(at.token, abis.token, "balanceOf", [at.treasury]);
     await this.compare("the market as opened");
   }
 
@@ -955,12 +952,17 @@ class Scenario {
         const final = this.res.disputeOf(this.disputeId!).settled;
         vote.settled = true;
         vote.creditOwed = !final && !this.rounds[action.round]!.restarted;
+        // The model moves no stake in the ledger: the reward leaves the jurors contract, and so does a slash to the treasury.
+        this.ledger.transfer(at.jurors, chain.who[action.juror], event!.reward as bigint);
+        const toTreasury = this.res.treasurySlashed - treasurySlashedBefore;
+        if (toTreasury > 0n) this.ledger.transfer(at.jurors, at.treasury, toTreasury);
         const bps = vote.revealed ? chain.model.incoherentSlashBps : chain.model.nonRevealSlashBps;
         if (result.slashed > 0n && (vote.weight * bps) % BPS !== 0n) count("slash that does not divide evenly");
         if (this.res.treasurySlashed !== treasurySlashedBefore) count("slash to the treasury");
         return;
       }
       case "topUpStake":
+        this.ledger.transfer(chain.who[action.juror], at.jurors, action.amount);
         return;
       case "reportGain":
       case "reportLoss": {
@@ -1020,7 +1022,7 @@ class Scenario {
     const accounts = this.accounts();
     const jurors = ACTORS.filter((a) => STAKES[a] !== undefined);
     const resolution = <T>(fn: string, args: readonly unknown[]) => read<T>(at.resolution, abis.resolution, fn, args);
-    const [market, proposer, proposed, undecided, bountyWinner, balances, staked, treasuryTokens, dispute] = await Promise.all([
+    const [market, proposer, proposed, undecided, bountyWinner, balances, staked, dispute] = await Promise.all([
       read<any>(at.markets, abis.markets, "getMarket", [this.marketId]),
       resolution<Address>("proposerOf", [this.marketId]),
       resolution<number>("proposedOutcome", [this.marketId]),
@@ -1028,7 +1030,6 @@ class Scenario {
       resolution<Address>("bountyWinner", [this.marketId]),
       Promise.all(accounts.map((a) => read<bigint>(at.collateral, abis.busd, "balanceOf", [a]))),
       Promise.all(jurors.map((a) => read<bigint>(at.jurors, abis.jurors, "slashableStake", [who[a]]))),
-      read<bigint>(at.token, abis.token, "balanceOf", [at.treasury]),
       this.disputeId === undefined ? undefined : resolution<[any, any]>("getDispute", [this.disputeId]),
     ]);
     const snapshot = dispute
@@ -1037,7 +1038,7 @@ class Scenario {
           read<bigint>(at.jurors, abis.jurors, "eligibleStakeAt", [dispute[1].level, dispute[1].snapshotAt]),
         ])
       : undefined;
-    return { market, proposer, proposed, undecided, bountyWinner, balances, staked, treasuryTokens, dispute, snapshot };
+    return { market, proposer, proposed, undecided, bountyWinner, balances, staked, dispute, snapshot };
   }
 
   /** `reverted`: the last call reverted, so the contracts hold what they held when they were last read. */
@@ -1046,7 +1047,7 @@ class Scenario {
     const accounts = this.accounts();
     const jurors = ACTORS.filter((a) => STAKES[a] !== undefined);
     if (!reverted || !this.contracts) this.contracts = await this.readContracts();
-    const { market, proposer, proposed, undecided, bountyWinner, balances, staked, treasuryTokens, dispute, snapshot } = this.contracts;
+    const { market, proposer, proposed, undecided, bountyWinner, balances, staked, dispute, snapshot } = this.contracts;
     const phase = this.res.phaseOf(this.marketId);
     const final = this.host.finalOf(this.marketId);
     this.same(`${when}: the market's state and outcome`, { state: STATE[market.state], outcome: market.state === 4 ? OUTCOMES[market.finalOutcome] : undefined }, { state: phase, outcome: final });
@@ -1071,7 +1072,6 @@ class Scenario {
       Object.fromEntries(names.map((n, i) => [n, this.ledger.balanceOf(accounts[i]!)])),
     );
     this.same(`${when}: juror stakes`, Object.fromEntries(jurors.map((a, i) => [a, staked[i]])), Object.fromEntries(jurors.map((a) => [a, this.stakes.stakeNow(who[a])])));
-    this.same(`${when}: tokens slashed to the treasury`, treasuryTokens - this.slashedByTreasuryAtStart, this.res.treasurySlashed);
     if (!dispute) return;
 
     const [d, r] = dispute;

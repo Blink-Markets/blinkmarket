@@ -44,6 +44,8 @@ export type RoleName = (typeof ROLE_NAMES)[number];
 
 /** The longest the forecaster goes without an analysis when no source changed: 14 days. */
 export const DEFAULT_HEARTBEAT_HOURS = 336;
+const DEFAULT_JUROR_STAKE = 10;
+
 /** BLINK_JUROR_MIN_CLAIM_BUSD: whole units, at most six fraction digits, above zero. */
 const MIN_CLAIM_PATTERN = /^(\d{1,18})(?:\.(\d{1,6}))?$/;
 const MIN_CLAIM_SCALE = 1_000_000n;
@@ -107,6 +109,8 @@ export type AgentEnv = {
    * `createContext` scales it to the deployment's unit, or takes minRoleStake / 100 when it is absent.
    */
   jurorMinClaimBusd?: string;
+  /** BLINK_JUROR_STAKE: what a juror stakes, in whole shares (default 10). Not read without a vault. */
+  jurorStake?: number;
   /**
    * BLINK_LOG_BLOCK_RANGE: the most blocks one event read asks the node for, a plain integer from 1
    * to 100000. Set by `loadAgentEnv` only when the variable is; `createContext` then uses
@@ -157,6 +161,8 @@ export type AgentContext = {
   heartbeatSeconds: number;
   /** The juror's claim threshold, in base units of the deployment's collateral (see `AgentEnv.jurorMinClaimBusd`). */
   jurorMinClaim: bigint;
+  /** What a juror stakes, in base units of the collateral (see `AgentEnv.jurorStake`). */
+  jurorStake: bigint;
   /** The most blocks one event read asks for (see `AgentEnv.logBlockRange`); `DEFAULT_LOG_BLOCK_RANGE` when absent. */
   logBlockRange?: number;
   /** The most chunks one role tick reads (see `AgentEnv.logChunksPerTick`); `DEFAULT_LOG_CHUNKS_PER_TICK` when absent. */
@@ -199,7 +205,7 @@ export function rpcUrlSecrets(rpcUrl: string): string[] {
  * `INVALID_ENV:<name>` for a malformed one (the value is never part of the message; the optional
  * `BLINK_FORECAST_HEARTBEAT_HOURS` must be a finite number of hours above zero, and the optional
  * `BLINK_RPC_ALLOW_REMOTE` is exactly `1` or unset, and the optional `BLINK_AGENT_TICK_MS` is a
- * plain integer from 500 to 3600000, and the optional `BLINK_JUROR_MIN_CLAIM_BUSD` a plain decimal
+ * plain integer from 500 to 3600000, the optional `BLINK_JUROR_STAKE` a plain integer above zero, and the optional `BLINK_JUROR_MIN_CLAIM_BUSD` a plain decimal
  * above zero with at most six fraction digits, and the optional `BLINK_SOURCE_FETCHER` exactly
  * `fixture` (the default) or `https`, and the optional `BLINK_LOG_BLOCK_RANGE` a plain integer from 1
  * to 100000, `BLINK_LOG_CHUNKS_PER_TICK` one from 1 to 1000, `BLINK_LOG_CONFIRMATIONS` one from 0 to
@@ -253,6 +259,7 @@ export async function loadAgentEnv(
   const logChunksPerTick = plainInteger(env, "BLINK_LOG_CHUNKS_PER_TICK", 1, MAX_LOG_CHUNKS_PER_TICK);
   const logConfirmations = plainInteger(env, "BLINK_LOG_CONFIRMATIONS", 0, MAX_LOG_CONFIRMATIONS);
   const logFromBlock = plainInteger(env, "BLINK_LOG_FROM_BLOCK", 0, Number.MAX_SAFE_INTEGER);
+  const jurorStake = plainInteger(env, "BLINK_JUROR_STAKE", 1, Number.MAX_SAFE_INTEGER);
   const minClaimRaw = env["BLINK_JUROR_MIN_CLAIM_BUSD"]?.trim();
   let jurorMinClaimBusd: string | undefined;
   if (minClaimRaw) {
@@ -300,6 +307,7 @@ export async function loadAgentEnv(
     sourceFetcher,
     ...(tickMs === undefined ? {} : { tickMs }),
     ...(jurorMinClaimBusd === undefined ? {} : { jurorMinClaimBusd }),
+    ...(jurorStake === undefined ? {} : { jurorStake }),
     ...(logBlockRange === undefined ? {} : { logBlockRange }),
     ...(logChunksPerTick === undefined ? {} : { logChunksPerTick }),
     ...(logConfirmations === undefined ? {} : { logConfirmations }),
@@ -386,6 +394,7 @@ export async function createContext(
     fetcher: options.fetcher,
     heartbeatSeconds: options.heartbeatSeconds ?? env.heartbeatSeconds ?? DEFAULT_HEARTBEAT_HOURS * 3600,
     jurorMinClaim: options.jurorMinClaim ?? jurorMinClaimOf(env.jurorMinClaimBusd, collateralOf(deployment).unit, jurorMinClaimDefaultOf(deployment.params)),
+    jurorStake: BigInt(env.jurorStake ?? DEFAULT_JUROR_STAKE) * collateralOf(deployment).unit,
     logBlockRange: options.logBlockRange ?? env.logBlockRange ?? DEFAULT_LOG_BLOCK_RANGE,
     logChunksPerTick: options.logChunksPerTick ?? env.logChunksPerTick ?? DEFAULT_LOG_CHUNKS_PER_TICK,
     logConfirmations: options.logConfirmations ?? env.logConfirmations ?? DEFAULT_LOG_CONFIRMATIONS,

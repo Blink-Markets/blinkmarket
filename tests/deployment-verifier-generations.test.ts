@@ -13,6 +13,7 @@ import {
 import {
   parseProtocolDeployment,
   presets,
+  type HouseDeployment,
   type ProtocolDeployment,
 } from "../packages/schemas/src/index.ts";
 import { expectedImmutables, verifyProtocolDeployment } from "../packages/adapters/src/deployment-verifier.ts";
@@ -24,14 +25,14 @@ import {
   toChain,
 } from "../packages/adapters/src/protocol-deployer.ts";
 
-const p2Alpha1 = (): ProtocolDeployment => {
+const p2Alpha1 = (): HouseDeployment => {
   const parsed = parseProtocolDeployment(
     JSON.parse(
       readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8"),
     ),
   );
   assert.ok(parsed.ok, "p2-alpha-1 manifest parses as v2");
-  return parsed.manifest;
+  return parsed.manifest as HouseDeployment;
 };
 
 const paramsOutput = (abi: Abi) =>

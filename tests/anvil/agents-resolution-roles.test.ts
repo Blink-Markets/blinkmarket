@@ -204,6 +204,8 @@ async function startAgent(
     key,
     worldPath: "",
     stateDir,
+    // Half of what a claim buys: room for the markets of these scenarios, and a restarted juror that was slashed can top up.
+    ...(roles.includes("juror") ? { jurorStake: 500 } : {}),
     // A new state for a wallet that has sent transactions already (a second process of the same identity) must say where to read from.
     ...(options.logFromBlock === undefined ? {} : { logFromBlock: options.logFromBlock }),
   };

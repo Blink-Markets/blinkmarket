@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  decodeFunctionResult,
   encodeAbiParameters,
   encodeDeployData,
   encodeFunctionData,
@@ -13,6 +14,7 @@ import {
   keccak256,
   parseAbi,
   parseAbiParameters,
+  size,
   toBytes,
   zeroAddress,
   type Abi,
@@ -27,7 +29,9 @@ import {
   assertParamsUnit,
   DeploymentId,
   governorDefaults,
-  ProtocolDeployment,
+  hasHouseContracts,
+  MixedDeployment,
+  type ProtocolDeployment,
   ProtocolParams,
   TEST_TOKEN_PRICE_MICROS,
 } from "@blink/schemas";
@@ -81,8 +85,9 @@ export type ProtocolArtifactName =
   | typeof VAULT_CONTRACT
   | (typeof GENERATION_SLOT_CONTRACTS)[keyof typeof GENERATION_SLOT_CONTRACTS];
 
-export type SharedAddresses = ProtocolDeployment["shared"];
-export type VaultCollateral = NonNullable<ProtocolDeployment["collateral"]>;
+// This deployer writes the temporary mixed shape: the house contracts and a vault (stage 2, Task 5 replaces it).
+export type SharedAddresses = MixedDeployment["shared"];
+export type VaultCollateral = MixedDeployment["collateral"];
 export interface GenerationPlanAddresses {
   registry: Address;
   jurors: Address;
@@ -277,11 +282,12 @@ const generationAddresses = (
   ...generation,
   // The generation counts in the vault's shares; the bUSD is the vault's asset.
   collateral: plan.collateral.vault as Address,
-  token: plan.shared.token as Address,
-  priceSource: plan.shared.priceSource as Address,
   treasury: plan.treasury,
   previousRegistry: plan.previousRegistry ?? zeroAddress,
 });
+
+// `addresses()` of this release's registry: seven static words.
+const ADDRESSES_BYTES = 7 * 32;
 
 const VAULT_READS = parseAbi([
   "function asset() view returns (address)",
@@ -391,7 +397,7 @@ export function planProtocolDeployment(input: {
   params: ProtocolParams;
   treasury: Address;
   previousRegistry?: Address;
-  shared?: ProtocolDeployment["shared"];
+  shared?: SharedAddresses;
   collateral?: VaultCollateral;
 }): DeploymentPlan {
   const deployer = checkAddress("deployer", input.deployer);
@@ -420,11 +426,11 @@ export function planProtocolDeployment(input: {
   let shared: SharedAddresses;
   let collateral: VaultCollateral;
   if (input.shared) {
-    shared = ProtocolDeployment.shape.shared.parse(input.shared);
+    shared = MixedDeployment.shape.shared.parse(input.shared);
     shared = Object.fromEntries(
       Object.entries(shared).map(([k, v]) => [k, getAddress(v)]),
     ) as SharedAddresses;
-    const given = ProtocolDeployment.shape.collateral.parse(input.collateral)!;
+    const given = MixedDeployment.shape.collateral.parse(input.collateral);
     collateral = {
       ...given,
       vault: getAddress(given.vault),
@@ -653,7 +659,7 @@ export async function deployProtocol(
   publicClient: PublicClient,
   plan: DeploymentPlan,
   meta: DeployMeta,
-): Promise<ProtocolDeployment> {
+): Promise<MixedDeployment> {
   const deployed: Record<string, Address> = {};
   try {
     return await run(wallet, publicClient, plan, meta, deployed);
@@ -669,7 +675,7 @@ async function run(
   plan: DeploymentPlan,
   meta: DeployMeta,
   deployed: Record<string, Address>,
-): Promise<ProtocolDeployment> {
+): Promise<MixedDeployment> {
   await assertProtocolDeployChain(client);
   const account = wallet.account;
   if (!account) throw new Error("DEPLOYER_ACCOUNT_REQUIRED");
@@ -680,6 +686,9 @@ async function run(
   if (!/^[0-9a-f]{40}$/.test(meta.releaseCommit))
     throw new Error("INVALID_RELEASE_COMMIT");
   const sharedFrom = meta.sharedFrom;
+  // Its records, governor settings and token price go into the new manifest, which has the house contracts.
+  if (sharedFrom && !hasHouseContracts(sharedFrom))
+    throw new Error("SHARED_WITHOUT_HOUSE_CONTRACTS: this deployer cannot reuse a vault manifest");
   if (plan.sharedReused) {
     if (!sharedFrom) throw new Error("SHARED_MANIFEST_REQUIRED");
     if (
@@ -777,9 +786,9 @@ async function run(
           ", not " +
           plan.collateral.rateWad,
       );
-    // The price source is immutable. It must count one token as one whole unit of the vault's shares, or
-    // the security bound compares amounts of different scale and no market can open. It was deployed
-    // with an earlier release, so it is read with the ABI its manifest names.
+    // The price source is immutable. No generation contract reads it, but the manifest records its price as one
+    // whole unit of the vault's shares and verification compares the two. It was deployed with an earlier
+    // release, so it is read with the ABI its manifest names.
     const price = await client.readContract({
       address: plan.shared.priceSource as Address,
       abi: protocolAbiFor(sharedFrom!).priceSource,
@@ -793,24 +802,36 @@ async function run(
           plan.collateral.decimals,
       );
   }
+  // A previous generation must count in the same vault. It is read with this release's ABI, so its answer is
+  // measured first (which also keeps p2-alpha-1 from being imported, O-37): the nine words of an earlier shape (p2-alpha-1) would decode
+  // without an error, with its platform token read as the treasury and its price source as the registry before it.
+  if (plan.previousRegistry) {
+    const { data } = await client.call({
+      to: plan.previousRegistry,
+      data: encodeFunctionData({ abi: registryAbi, functionName: "addresses" }),
+    });
+    const bytes = data ? size(data) : 0;
+    if (bytes !== ADDRESSES_BYTES)
+      throw new Error(
+        "PREVIOUS_REGISTRY_SHAPE_MISMATCH: addresses() of " +
+          plan.previousRegistry +
+          " answers " +
+          bytes +
+          " bytes, not " +
+          ADDRESSES_BYTES,
+      );
+    const previous = decodeFunctionResult({
+      abi: registryAbi,
+      functionName: "addresses",
+      data: data!,
+    }) as { collateral: Address };
+    if (previous.collateral.toLowerCase() !== plan.collateral.vault.toLowerCase())
+      throw new Error("PREVIOUS_REGISTRY_SHARED_MISMATCH: collateral");
+  }
   const generationIndex = await generationIndexOf(
     client,
     plan.previousRegistry,
   );
-  if (plan.previousRegistry) {
-    const previous = (await client.readContract({
-      address: plan.previousRegistry,
-      abi: registryAbi,
-      functionName: "addresses",
-    })) as Record<"collateral" | "token" | "priceSource", Address>;
-    for (const [field, address] of [
-      ["collateral", plan.collateral.vault],
-      ["token", plan.shared.token],
-      ["priceSource", plan.shared.priceSource],
-    ] as const)
-      if (previous[field].toLowerCase() !== address.toLowerCase())
-        throw new Error("PREVIOUS_REGISTRY_SHARED_MISMATCH: " + field);
-  }
 
   const records: ProtocolDeployment["contracts"] = {};
   // Explicit gas and nonce: the wallet makes no reads against a node that lags the last receipt.
@@ -980,7 +1001,7 @@ async function run(
     ),
     ...records,
   };
-  return ProtocolDeployment.parse({
+  return MixedDeployment.parse({
     schema: "blink.deployment/2",
     deploymentId: meta.deploymentId,
     chainId: 84532,

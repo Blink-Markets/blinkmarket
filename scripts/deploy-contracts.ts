@@ -11,8 +11,10 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import {
   presets,
+  hasHouseContracts,
   parseProtocolDeployment,
-  type ProtocolDeployment,
+  type HouseDeployment,
+  type MixedDeployment,
 } from "../packages/schemas/src/index.js";
 import {
   assertDeployerTreasurySeparation,
@@ -91,13 +93,15 @@ try {
     )
       throw new Error("OUTPUT_DIRECTORY_MISSING");
   }
-  let sharedFrom: ProtocolDeployment | undefined;
+  let sharedFrom: HouseDeployment | MixedDeployment | undefined;
   if (values["shared-from"]) {
     const parsed = parseProtocolDeployment(
       JSON.parse(await readFile(values["shared-from"], "utf8")),
     );
     if (!parsed.ok)
       throw new Error("SHARED_MANIFEST_INVALID: " + parsed.reason);
+    if (!hasHouseContracts(parsed.manifest))
+      throw new Error("SHARED_WITHOUT_HOUSE_CONTRACTS: this deployer cannot reuse a vault manifest");
     sharedFrom = parsed.manifest;
   }
   const client = createPublicClient({

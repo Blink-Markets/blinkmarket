@@ -6,7 +6,7 @@ import {
   type PublicClient,
   type Hex,
 } from "viem";
-import type { ProtocolDeployment } from "@blink/schemas";
+import { hasHouseContracts, type ProtocolDeployment } from "@blink/schemas";
 import type {
   TrackedContract,
   TxReceiptReader,
@@ -15,7 +15,7 @@ import type {
 import { protocolAbiFor } from "./protocol-abi-generations.js";
 
 // The function name is decoded from the manifest's ABI of the contract the transaction targets.
-/** The tracked contract at `to`: the current generation's, the faucet or the anchor; else null. */
+/** The tracked contract at `to`: the current generation's, the anchor or the faucet where there is one; else null. */
 export function trackedContract(
   manifest: ProtocolDeployment,
   to: string | null,
@@ -26,9 +26,9 @@ export function trackedContract(
     ["jurors", manifest.generation.jurors],
     ["markets", manifest.generation.markets],
     ["resolution", manifest.generation.resolution],
-    ["faucet", manifest.shared.faucet],
     ["anchor", manifest.shared.anchor],
   ];
+  if (hasHouseContracts(manifest)) slots.push(["faucet", manifest.shared.faucet]);
   return (
     slots.find(([, address]) => address.toLowerCase() === to.toLowerCase())?.[0] ??
     null

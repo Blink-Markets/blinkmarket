@@ -1,4 +1,4 @@
-import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge } from "@blink/client";
+import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge, hasHouseContracts } from "@blink/client";
 import type { Hex } from "viem";
 import type { AgentContext, RoleName } from "./env.ts";
 
@@ -106,7 +106,8 @@ export async function roleState(ctx: AgentContext, role: number): Promise<"held"
  * The share price rises as the vault books interest, so a deposit can buy slightly fewer shares than the preview
  * showed: it then reads the balance again and funds what is still missing, once, with at most one claim in all,
  * and throws `SHARES_SHORT` if the agent is still short. Without a vault the faucet pays the collateral itself,
- * and the agent claims when it is short.
+ * and the agent claims when it is short. A vault deployment without the house contracts has no faucet: an agent
+ * that would claim stops with `NO_FAUCET`.
  */
 export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
   const collateral = collateralOf(ctx.deployment);
@@ -114,6 +115,7 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
   const balanceOf = (token: string) =>
     read(ctx, { address: token, abi: agentAbi.usd, functionName: "balanceOf", args: [owner] }) as Promise<bigint>;
   const claim = async () => {
+    if (!hasHouseContracts(ctx.deployment)) throw new Error("NO_FAUCET");
     await send(ctx, "FAUCET_CLAIM", {
       address: ctx.deployment.shared.faucet as Hex,
       abi: agentAbi.faucet,
@@ -164,8 +166,8 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
 
 /**
  * The chain steps of `onboard`, each only when it is missing: hold enough collateral for the fee and a stake,
- * register, join every role except the trader (which joins TAKER when it first trades), and stake a juror's
- * BlinkToken.
+ * register, join every role except the trader (which joins TAKER when it first trades), and stake a juror
+ * (see `stakeJuror`).
  */
 export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const { generation, params } = ctx.deployment;
@@ -174,7 +176,6 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
   const collateral = collateralOf(ctx.deployment).address as Hex;
   const stake = BigInt(params.minRoleStake);
   const fee = BigInt(params.registrationFee);
-
   await ensureShares(ctx, stake + fee);
 
   const registered = await read(ctx, {
@@ -219,7 +220,7 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
     ctx.log("joined_role", { role: name });
   }
 
-  if (ctx.roles.includes("juror")) await stakeAllTokens(ctx);
+  if (ctx.roles.includes("juror")) await stakeJuror(ctx);
 }
 
 /**
@@ -232,30 +233,47 @@ export async function onboard(ctx: AgentContext, options: { sleep?: (ms: number)
   await issueApiKey(ctx, options.sleep ?? sleep);
 }
 
-/** A juror stakes the whole platform-token balance; once it has, the balance is zero and this does nothing. */
-async function stakeAllTokens(ctx: AgentContext) {
-  const token = ctx.deployment.shared.token as Hex;
+/**
+ * Stakes a juror. With a collateral in the manifest the stake is in its shares: the agent tops what it has
+ * staked, pending unstake included, up to `ctx.jurorStake` and never above it. Without one (p2-alpha-1) it
+ * stakes its whole BlinkToken balance; once it has, the balance is zero and this does nothing.
+ */
+async function stakeJuror(ctx: AgentContext) {
   const jurors = ctx.deployment.generation.jurors as Hex;
-  const balance = (await read(ctx, {
-    address: token,
-    abi: agentAbi.platformToken,
-    functionName: "balanceOf",
-    args: [ctx.account.address],
-  })) as bigint;
-  if (balance === 0n) return;
+  const owner = ctx.account.address;
+  let token: Hex;
+  let amount: bigint;
+  if (ctx.deployment.collateral) {
+    token = collateralOf(ctx.deployment).address as Hex;
+    const staked = (await read(ctx, {
+      address: jurors,
+      abi: agentAbi.jurors,
+      functionName: "slashableStake",
+      args: [owner],
+    })) as bigint;
+    if (staked >= ctx.jurorStake) return;
+    amount = ctx.jurorStake - staked;
+    // The fee and the role stakes are paid by now, so this claims again when too little is left.
+    await ensureShares(ctx, amount);
+  } else {
+    if (!hasHouseContracts(ctx.deployment)) return; // a manifest without a collateral has them
+    token = ctx.deployment.shared.token as Hex;
+    amount = (await read(ctx, {
+      address: token,
+      abi: agentAbi.platformToken,
+      functionName: "balanceOf",
+      args: [owner],
+    })) as bigint;
+    if (amount === 0n) return;
+  }
   await send(ctx, "APPROVE_TOKEN", {
     address: token,
-    abi: agentAbi.platformToken,
+    abi: agentAbi.usd, // only approve: the same on the vault's shares and on BlinkToken
     functionName: "approve",
-    args: [jurors, balance],
+    args: [jurors, amount],
   });
-  await send(ctx, "STAKE", {
-    address: jurors,
-    abi: agentAbi.jurors,
-    functionName: "stake",
-    args: [balance],
-  });
-  ctx.log("juror_staked", { amount: balance.toString() });
+  await send(ctx, "STAKE", { address: jurors, abi: agentAbi.jurors, functionName: "stake", args: [amount] });
+  ctx.log("juror_staked", { amount: amount.toString() });
 }
 
 /** One wallet-proof round trip: a challenge, the signature over it, and the answer of the API. */

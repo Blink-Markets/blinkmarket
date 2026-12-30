@@ -226,26 +226,27 @@ export async function getAccount(address: string) {
 /**
  * What the dashboard needs of the manifest of GET /v1/deployment. The amounts are in 6-decimal bUSD, or in the
  * 18-decimal share of the testnet vault, as collateralOf reads it: any other collateral is refused rather than counted
- * in the wrong unit. The exit cooldown is how long a role's stake stays locked after the request to leave, and the
- * least role stake, in base units of that asset, is what a role needs to be used. The rest of the manifest is not
- * checked, as nothing here uses it. GET /v1/config names the asset too, but it is no route a browser on another origin
- * may read.
+ * in the wrong unit. Jurors stake that share too, or BlinkToken where there is no vault. The exit cooldown is how long
+ * a role's stake stays locked after the request to leave, and the least role stake, in base units of the asset, is what
+ * a role needs to be used. The rest of the manifest is not checked, as nothing here uses it. GET /v1/config names the
+ * asset too, but it is no route a browser on another origin may read.
  */
-const Deployment: Schema<{ asset: Asset; roleExitCooldown: number; minRoleStake: string }> = {
+const Deployment: Schema<{ asset: Asset; jurorAsset: Asset; roleExitCooldown: number; minRoleStake: string }> = {
   safeParse(value) {
     const manifest = (value as { deployment?: { schema?: unknown; collateral?: { decimals?: unknown }; params?: { roleExitCooldown?: unknown; minRoleStake?: unknown } } } | null)?.deployment;
     const roleExitCooldown = manifest?.params?.roleExitCooldown;
     const minRoleStake = Uint256.safeParse(manifest?.params?.minRoleStake);
     if (manifest?.schema === "blink.deployment/2" && typeof roleExitCooldown === "number" && Number.isSafeInteger(roleExitCooldown) && roleExitCooldown >= 0 && minRoleStake.success) {
       const params = { roleExitCooldown, minRoleStake: minRoleStake.data };
-      if (manifest.collateral === undefined) return { success: true, data: { asset: { symbol: "bUSD", decimals: 6 }, ...params } };
-      if (manifest.collateral?.decimals === 18) return { success: true, data: { asset: { symbol: "tvUSDC", decimals: 18 }, ...params } };
+      if (manifest.collateral === undefined) return { success: true, data: { asset: { symbol: "bUSD", decimals: 6 }, jurorAsset: { symbol: "BlinkToken", decimals: 18 }, ...params } };
+      const share = { symbol: "tvUSDC", decimals: 18 };
+      if (manifest.collateral?.decimals === 18) return { success: true, data: { asset: share, jurorAsset: share, ...params } };
     }
     return { success: false, error: "not a deployment with a known collateral, exit cooldown and least role stake" };
   },
 };
 
-/** The symbol and decimals of every amount of collateral in the deployment the API serves, its role exit cooldown and least role stake. */
+/** The symbol and decimals of the collateral and of the juror stake in the deployment the API serves, its role exit cooldown and least role stake. */
 export async function getDeployment() {
   return readJson("/v1/deployment", Deployment);
 }

@@ -200,6 +200,7 @@ export async function fakeAgent(chain: FakeLogChain, options: FakeAgentOptions =
     client: {},
     model: {},
     jurorMinClaim: 1_000_000n,
+    jurorStake: 10_000_000n,
     stateDir: dir,
     state: { data, save: () => saveState(dir, data) },
     log,

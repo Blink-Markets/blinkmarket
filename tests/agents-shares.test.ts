@@ -14,28 +14,49 @@ const FAUCET = "0x" + "ff".repeat(20);
 const REGISTRY = "0x" + "cc".repeat(20);
 const MARKETS = "0x" + "bb".repeat(20);
 const OWNER = "0x" + "aa".repeat(20);
+const JURORS = "0x" + "88".repeat(20);
+const TOKEN = "0x" + "77".repeat(20); // the platform token, which only p2-alpha-1 stakes
 const CLAIM = 1_000n * 10n ** 6n;
 
 const params = { registrationFee: "500000000000000000", minRoleStake: "5000000000000000000", feeBps: 100 };
 const legacyParams = { registrationFee: "10000000", minRoleStake: "100000000", feeBps: 100 };
-const shared = { busd: ASSET, faucet: FAUCET };
+const shared = { busd: ASSET, faucet: FAUCET, token: TOKEN };
 const vaultCollateral = { vault: VAULT, asset: ASSET, decimals: 18, rateWad: "0" };
 
 /**
  * `cents` is what one share is worth in cents of the asset: 100 is a price of exactly 1, 105 is 1.05. `booking`
  * changes the price right after each preview, as interest booked between a preview and the deposit does.
+ * `registered` and `held` are what the registry already records of the agent when it starts.
  */
-type Setup = { assets?: bigint; shares?: bigint; cents?: bigint; booking?: (cents: bigint) => bigint };
+type Setup = {
+  assets?: bigint;
+  shares?: bigint;
+  cents?: bigint;
+  booking?: (cents: bigint) => bigint;
+  registered?: boolean;
+  held?: boolean;
+  vaultOnly?: boolean;
+  /** What the juror already has staked or waiting to leave. */
+  staked?: bigint;
+  platformTokens?: bigint;
+};
 
 function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string[] = []) {
   const balances = new Map<string, bigint>();
   const token = kind === "shares" ? VAULT : ASSET;
   balances.set(ASSET, setup.assets ?? 0n);
   if (kind === "shares") balances.set(VAULT, setup.shares ?? 0n);
+  balances.set(TOKEN, setup.platformTokens ?? 0n);
+  let jurorsToken = "";
+  const pay = (from: string, amount: bigint) => {
+    const held = balances.get(from) ?? 0n;
+    if (held < amount) throw new Error("the fake chain: balance too low");
+    balances.set(from, held - amount);
+  };
   const calls: { to: string; fn: string; args: readonly unknown[] }[] = [];
   const events: string[] = [];
-  let registered = false;
-  const joined = new Set<number>();
+  let registered = setup.registered ?? false;
+  const joined = new Set<number>(setup.held ? Object.values(ROLE) : []);
   let cents = setup.cents ?? 100n;
   const scale = 100n * 1_000_000_000_000n; // a price of 1: one share (18 decimals) is worth one bUSD (6)
   const publicClient = {
@@ -48,8 +69,9 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
         return assets;
       }
       if (functionName === "isRegistered") return registered;
-      // As in BlinkRegistry: a juror's stake is the platform token, so registration alone holds the JUROR role.
+      // As in BlinkRegistry: a juror stakes in the jurors contract, so registration alone holds the JUROR role.
       if (functionName === "hasRole") return args[1] === ROLE.JUROR ? registered : joined.has(args[1] as number);
+      if (functionName === "slashableStake") return setup.staked ?? 0n;
       throw new Error("unexpected read " + functionName);
     },
     // The registry refuses `joinRole(JUROR)` (`JurorUsesToken`), so the estimate that comes before a send reverts.
@@ -62,8 +84,16 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
   const walletClient = {
     writeContract: async ({ address, functionName, args }: { address: string; functionName: string; args: readonly unknown[] }) => {
       calls.push({ to: address, fn: functionName, args });
-      if (functionName === "register") registered = true;
-      if (functionName === "joinRole") joined.add(args[0] as number);
+      if (functionName === "approve" && args[0] === JURORS) jurorsToken = address;
+      if (functionName === "stake") pay(jurorsToken, args[0] as bigint);
+      if (functionName === "register") {
+        pay(token, BigInt(deployment.params.registrationFee));
+        registered = true;
+      }
+      if (functionName === "joinRole") {
+        pay(token, args[1] as bigint);
+        joined.add(args[0] as number);
+      }
       if (functionName === "claim") balances.set(ASSET, (balances.get(ASSET) ?? 0n) + CLAIM);
       if (functionName === "deposit") {
         const assets = args[0] as bigint;
@@ -75,8 +105,8 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
   };
   const log = Object.assign((event: string) => void events.push(event), { redact: () => undefined });
   const deployment = {
-    shared,
-    generation: { registry: REGISTRY, markets: MARKETS },
+    shared: setup.vaultOnly ? { anchor: "0x" + "99".repeat(20) } : shared,
+    generation: { registry: REGISTRY, markets: MARKETS, jurors: JURORS },
     params: kind === "shares" ? params : legacyParams,
     ...(kind === "shares" ? { collateral: vaultCollateral } : {}),
   };
@@ -84,6 +114,7 @@ function fakeAgent(kind: "shares" | "busd", setup: Setup = {}, rolesList: string
     account: { address: OWNER },
     deployment,
     roles: rolesList,
+    jurorStake: 10n * 10n ** 18n,
     publicClient,
     walletClient,
     log,
@@ -179,16 +210,17 @@ test("onboarding approves the registration fee and the maker's stake in shares, 
   const agent = fakeAgent("shares", { shares: 100n * 10n ** 18n }, ["maker", "juror", "trader"]);
   await joinOnChain(agent.ctx);
   const approvals = agent.calls.filter((c) => c.fn === "approve");
-  // The fee, then one stake for the maker. A juror holds its role by registration, and the trader joins on its first
-  // trade.
+  // The fee, one stake for the maker, then the juror's stake, to the jurors. A juror holds its role by registration,
+  // and the trader joins on its first trade.
   assert.deepEqual(
     approvals.map((c) => [c.to, c.args[0], c.args[1]]),
     [
       [VAULT, REGISTRY, 500_000_000_000_000_000n],
       [VAULT, REGISTRY, 5_000_000_000_000_000_000n],
+      [VAULT, JURORS, 10_000_000_000_000_000_000n],
     ],
   );
-  assert.deepEqual(names(agent.calls), ["approve", "register", "approve", "joinRole"]);
+  assert.deepEqual(names(agent.calls), ["approve", "register", "approve", "joinRole", "approve", "stake"]);
   assert.equal(agent.calls[3]!.args[0], ROLE.MAKER);
 });
 
@@ -196,7 +228,7 @@ test("onboarding turns the claim into shares before it approves, and approves th
   const fresh = fakeAgent("shares", {}, ["maker"]);
   await joinOnChain(fresh.ctx);
   assert.deepEqual(names(fresh.calls).slice(0, 3), ["claim", "approve", "deposit"]);
-  assert.equal(fresh.balances.get(VAULT), CLAIM * 10n ** 12n);
+  assert.equal(fresh.balances.get(VAULT), CLAIM * 10n ** 12n - BigInt(params.registrationFee) - BigInt(params.minRoleStake));
   const legacy = fakeAgent("busd", { assets: 0n }, ["maker"]);
   await joinOnChain(legacy.ctx);
   assert.deepEqual(
@@ -207,4 +239,70 @@ test("onboarding turns the claim into shares before it approves, and approves th
     ],
   );
   assert.equal(names(legacy.calls)[0], "claim");
+});
+
+test("on a vault deployment an agent deposits its asset and never calls a faucet", async () => {
+  const funded = fakeAgent("shares", { vaultOnly: true, assets: 50n * 10n ** 6n });
+  await ensureFunds(funded.ctx, "10");
+  assert.deepEqual(names(funded.calls), ["approve", "deposit"]);
+  const short = fakeAgent("shares", { vaultOnly: true, assets: 0n });
+  await assert.rejects(ensureFunds(short.ctx, "10"), /NO_FAUCET/);
+  assert.deepEqual(short.calls, [], "nothing is sent");
+});
+
+const SHARE = 10n ** 18n;
+const stakeCalls = (amount: bigint) => [
+  { to: VAULT, fn: "approve", args: [JURORS, amount] },
+  { to: JURORS, fn: "stake", args: [amount] },
+];
+const joined = { registered: true, held: true } as const;
+
+test("with a collateral in the manifest a juror stakes BLINK_JUROR_STAKE shares and no platform token", async () => {
+  // The manifest has both a vault and a platform token.
+  const juror = fakeAgent("shares", { ...joined, shares: 100n * SHARE, platformTokens: 1_000n * SHARE }, ["juror"]);
+  await joinOnChain(juror.ctx);
+  assert.deepEqual(juror.calls, stakeCalls(10n * SHARE));
+  assert.equal(juror.balances.get(TOKEN), 1_000n * SHARE);
+  // A deployment without the house contracts has no platform token at all.
+  const vaultOnly = fakeAgent("shares", { ...joined, vaultOnly: true, shares: 100n * SHARE }, ["juror"]);
+  await joinOnChain(vaultOnly.ctx);
+  assert.deepEqual(vaultOnly.calls, stakeCalls(10n * SHARE));
+});
+
+test("an agent that is juror and trader stakes the set amount and keeps the rest to trade with", async () => {
+  const agent = fakeAgent("shares", {}, ["juror", "trader"]);
+  await joinOnChain(agent.ctx);
+  assert.deepEqual(names(agent.calls), ["claim", "approve", "deposit", "approve", "register", "approve", "stake"]);
+  assert.equal(agent.balances.get(VAULT), CLAIM * 10n ** 12n - SHARE / 2n - 10n * SHARE);
+  const before = agent.calls.length;
+  await ensureFunds(agent.ctx, "10");
+  assert.equal(agent.calls.length, before, "the trade needs no new money");
+});
+
+test("after a restart a juror tops its stake up to BLINK_JUROR_STAKE and never above it", async () => {
+  const slashed = fakeAgent("shares", { ...joined, shares: 100n * SHARE, staked: 4n * SHARE }, ["juror"]);
+  await joinOnChain(slashed.ctx);
+  assert.deepEqual(slashed.calls, stakeCalls(6n * SHARE));
+  for (const staked of [10n * SHARE, 25n * SHARE]) {
+    const full = fakeAgent("shares", { ...joined, shares: 100n * SHARE, staked }, ["juror"]);
+    await joinOnChain(full.ctx);
+    assert.deepEqual(full.calls, [], `${staked} is staked`);
+  }
+});
+
+test("a juror that is short of its stake after the fee and the role stakes claims again", async () => {
+  // Enough for the fee and two roles, not for the stake on top: 16 - 0.5 - 10 = 5.5.
+  const agent = fakeAgent("shares", { shares: 16n * SHARE }, ["maker", "proposer", "juror"]);
+  await joinOnChain(agent.ctx);
+  assert.deepEqual(names(agent.calls).slice(-5), ["claim", "approve", "deposit", "approve", "stake"]);
+  assert.deepEqual(agent.calls.at(-1)!.args, [10n * SHARE]);
+});
+
+test("on p2-alpha-1 a juror stakes its whole platform-token balance", async () => {
+  const juror = fakeAgent("busd", { ...joined, assets: 500_000_000n, platformTokens: 1_000n * SHARE }, ["juror"]);
+  await joinOnChain(juror.ctx);
+  assert.deepEqual(juror.calls, [
+    { to: TOKEN, fn: "approve", args: [JURORS, 1_000n * SHARE] },
+    { to: JURORS, fn: "stake", args: [1_000n * SHARE] },
+  ]);
 });
