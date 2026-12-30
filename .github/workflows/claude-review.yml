@@ -51,6 +51,15 @@ jobs:
           node "$RUNNER_TEMP/main/scripts/review-checks.mjs" --base "$BASE_SHA" --cwd "$GITHUB_WORKSPACE" > "$into/checks.txt"
           # Last, since the list of checks counts untracked files as part of the change.
           mv -T "$into" .claude-review
+      - name: Temporary, which key is this
+        env:
+          KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          echo "::notice::fingerprint $(printf %s "$KEY" | sha256sum | cut -c1-8), trimmed $(printf %s "$KEY" | tr -d '[:space:]' | sha256sum | cut -c1-8), length ${#KEY}"
+          for model in claude-haiku-5-5 claude-sonnet-5-5; do
+            curl -s -o "$RUNNER_TEMP/answer" -D "$RUNNER_TEMP/head" -w "::notice::$model %{http_code}\n" https://api.anthropic.com/v1/messages -H "x-api-key: $KEY" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" -d "{\"model\":\"$model\",\"max_tokens\":10,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+            echo "::notice::organization $(tr -d '\r' < "$RUNNER_TEMP/head" | awk 'tolower($1)=="anthropic-organization-id:"{printf "%s",$2}' | sha256sum | cut -c1-8), $(jq -r '.error.message // "ok"' "$RUNNER_TEMP/answer")"
+          done
       - id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
