@@ -91,7 +91,7 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
     { name: "an error", response: { status: 503, body: {} }, shown: "live-markets-error" },
   ];
   for (const { name, response, shown } of listCases) {
-    test(`on ${device} the markets page does not jump when it is given ${name}`, async ({ page }) => {
+    test(`on ${device} the markets page does not jump when it is given ${name}`, { tag: "@own-size" }, async ({ page }) => {
       await page.setViewportSize(size);
       const shifts = await watchShifts(page);
       const list = held(() => response);
@@ -117,7 +117,7 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
     { name: "an error", response: { abort: true }, shown: "live-error" },
   ];
   for (const { name, response, shown } of marketCases) {
-    test(`on ${device} the market page does not jump when it is given ${name}`, async ({ page }) => {
+    test(`on ${device} the market page does not jump when it is given ${name}`, { tag: "@own-size" }, async ({ page }) => {
       await page.setViewportSize(size);
       const shifts = await watchShifts(page);
       const market = held(() => response);
@@ -136,7 +136,7 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
 }
 
 for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as const) {
-  test(`on ${device} the market page does not jump when the notes and then the trade reasoning arrive`, async ({ page }) => {
+  test(`on ${device} the market page does not jump when the notes and then the trade reasoning arrive`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize(size);
     const shifts = await watchShifts(page);
     const detail = `0x${"d".repeat(64)}`;
@@ -161,7 +161,7 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
 const openOrFinished = forty.map((item) => (item.market.marketId === "40" ? item : listItem(item.market.marketId, { title: `Testnet question ${item.market.marketId}`, state: "FINAL", finalOutcome: "YES" })));
 for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as const) {
   for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
-    test(`on ${device} ${name} draws the sentence about its list at once, and nothing moves when the list arrives`, async ({ page, request }) => {
+    test(`on ${device} ${name} draws the sentence about its list at once, and nothing moves when the list arrives`, { tag: "@own-size" }, async ({ page, request }) => {
       expect(await (await request.get(path)).text()).toContain("Newest first");
       await page.setViewportSize(size);
       const shifts = await watchShifts(page);
@@ -198,7 +198,7 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
 // what is under it are measured: on the home page, text above the section may break differently in the stand-in.
 for (const width of [375, 1440]) {
   for (const [name, path] of [["the markets page", "./markets"], ["the home page", "./"]] as const) {
-    test(`at ${width} px on ${name} the web font arriving moves nothing under the sentence about the list`, async ({ page }) => {
+    test(`at ${width} px on ${name} the web font arriving moves nothing under the sentence about the list`, { tag: "@own-size" }, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       let arrive: () => void = () => undefined;
       const until = new Promise<void>((resolve) => (arrive = resolve));
@@ -260,7 +260,7 @@ test("the placeholder is hidden from assistive technology and still under reduce
   expect(await animations()).toBe("none");
 });
 
-test("on a phone every bar of the placeholders has a height and stays inside the page", async ({ page }) => {
+test("on a phone every bar of the placeholders has a height and stays inside the page", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize(PHONE);
   await stubApi(page, { "/v1/markets": held(() => ({})).handler, "/v1/markets/7": held(() => ({})).handler, "/v1/markets/7/freshness": held(() => ({})).handler, "/v1/markets/7/forecast-windows": held(() => ({})).handler });
   for (const path of ["./markets", "./markets/live/?id=7"]) {
@@ -321,7 +321,7 @@ async function scrollToRow(page: Page, title: string) {
   return { row, at };
 }
 
-test("on a phone, Back from a market returns to the same place in the list, drawn at once", async ({ page }) => {
+test("on a phone, Back from a market returns to the same place in the list, drawn at once", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize(PHONE);
   const api = await stubApi(page, { ...listRoutes(), ...liveRoutes("20") });
   const { row, at } = await scrollToRow(page, "Testnet question 20");
@@ -350,7 +350,7 @@ test("on a phone, Back from a market returns to the same place in the list, draw
   expect(api.requests.slice(before)).toEqual([]);
 });
 
-test("a list older than 30 seconds is read again in the background, and stays when that fails", async ({ page }) => {
+test("a list older than 30 seconds is read again in the background, and stays when that fails", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize(PHONE);
   await page.clock.install();
   let answer: () => StubResponse = () => ({ body: marketsPageBody(forty) });
@@ -383,7 +383,7 @@ test("a list older than 30 seconds is read again in the background, and stays wh
   expect(api.requests.slice(before).map((r) => r.path)).toEqual(["/v1/markets", "/v1/markets/freshness"]);
 });
 
-test("a market opened again is drawn at once with its reasoning, and survives a failing API", async ({ page }) => {
+test("a market opened again is drawn at once with its reasoning, and survives a failing API", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize(PHONE);
   await page.clock.install();
   let broken = false;
@@ -428,7 +428,7 @@ test("a market opened again is drawn at once with its reasoning, and survives a 
   await expect(page.getByTestId("live-error")).toBeVisible();
 });
 
-test("a market opened again has its full height from the first time the page is measured", async ({ page }) => {
+test("a market opened again has its full height from the first time the page is measured", { tag: "@own-size" }, async ({ page }) => {
   // A browser that keeps what is on screen in place (scroll anchoring) moves the page when its height changes between
   // two measurements, also when nothing was painted in between. So the first one must find the final height.
   await page.setViewportSize(PHONE);
@@ -544,7 +544,7 @@ test("the room stays until the last note has been read", async ({ page }) => {
   await expect.poll(reserved).toBe("");
 });
 
-test("a market opened again after a newer and shorter window has closed keeps no room of the old one", async ({ page }) => {
+test("a market opened again after a newer and shorter window has closed keeps no room of the old one", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize(PHONE);
   await page.clock.install();
   let later = false;
@@ -1004,7 +1004,7 @@ test("a group with no market says so, and one between open and finished is offer
   await expect(rows(page)).toHaveCount(0);
 });
 
-test("on a phone the group buttons are at least 44 px high and fit the screen, and the keyboard works them", async ({ page }) => {
+test("on a phone the group buttons are at least 44 px high and fit the screen, and the keyboard works them", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await stubApi(page, listRoutes());
   await page.goto("./markets");
@@ -1039,7 +1039,7 @@ test("finished markets show their last consensus and no freshness, for the 20 ne
 // ---- The chart ----
 
 for (const width of [1440, 375]) {
-  test(`at ${width} px a single window is drawn in the middle of the chart, with its label and tooltip`, async ({ page }) => {
+  test(`at ${width} px a single window is drawn in the middle of the chart, with its label and tooltip`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const one = freshnessWindow({ scheduledAt: FIRST_DEADLINE, consensusBps: 6150 });
     await stubApi(page, { ...liveRoutes(), "/v1/markets/7/freshness": { body: freshnessBody([one]) } });

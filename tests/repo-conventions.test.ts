@@ -16,6 +16,7 @@ import {
 } from "../scripts/check-doc-paths.ts";
 import { chineseLines, hanPattern } from "../scripts/check-english.ts";
 import { judge, type Mode } from "../scripts/check-observe.ts";
+import { findBrowserTests, OWN_SIZE_TAG } from "../scripts/check-own-size.ts";
 import {
   compareWithAllowlist,
   findFocusAndSkips,
@@ -1626,6 +1627,68 @@ test("a skip is named by its test's title, or by its reason outside a test", () 
     [`beforeEach((t) => t.skip("why"));`, "why"],
   ];
   for (const [body, subject] of forms) assert.deepEqual(subjects(body), [subject], body);
+});
+
+// --- A browser test that sets its own page size runs once for each browser -------------------
+
+const browserSpecs = trackedFiles.filter((path) => /^tests\/browser\/.*\.spec\.ts$/.test(path));
+
+// Observing (docs/VERIFICATION.md): a copy that runs costs time and hides nothing. The other direction blocks at once: a
+// wrong tag drops a run that nothing else makes, and to refuse it blocks no work, because the test runs without the tag.
+const untaggedCopyMode: Mode = "observe";
+
+test("only a browser test whose mobile run copies its desktop run leaves the mobile projects", () => {
+  const found = browserSpecs.flatMap((path) => findBrowserTests(path, readText(path)).map((entry) => ({ path, ...entry })));
+  assert.ok(found.length > 150, `browser tests found: ${found.length}`);
+  const at = (entries: typeof found) => entries.map((entry) => `${entry.path}:${entry.line} ${entry.title}`);
+  assert.deepEqual(
+    at(found.filter((entry) => entry.tagged && !entry.ownSize)),
+    [],
+    `${OWN_SIZE_TAG} drops the mobile run, and here that run is not a copy of the desktop one. Remove the tag, or set ` +
+      "the size as the first thing the test does with the page, and read neither the size nor the project.",
+  );
+  judge(
+    untaggedCopyMode,
+    "browser-test-copies",
+    at(found.filter((entry) => entry.ownSize && !entry.tagged)),
+    `This test sets its own page size first, so its mobile run repeats the desktop one. Give it { tag: "${OWN_SIZE_TAG}" }.`,
+  );
+});
+
+test("the own-size finder takes only a test that nothing but its own size can reach", () => {
+  const own = (code: string) => findBrowserTests("a.spec.ts", `import { test } from "@playwright/test";\n${code}`).map((entry) => entry.ownSize);
+  const size = "await page.setViewportSize({ width: 375, height: 812 });";
+  for (const body of [
+    `${size} await page.goto("./");`,
+    `await stub(); ${size} await page.goto("./");`,
+    `for (const width of [1440, 375]) { await page.setViewportSize({ width, height: 800 }); await page.goto("./"); }`,
+  ]) {
+    assert.deepEqual(own(`test("a", async ({ page }) => { ${body} });`), [true], body);
+  }
+  for (const body of [
+    `await page.goto("./"); ${size}`,
+    `await open(page); ${size}`,
+    `if (wide) ${size} await page.goto("./");`,
+    `for (const width of widths) { await page.setViewportSize({ width, height: 800 }); }`,
+    `for (const width of []) { await page.setViewportSize({ width, height: 800 }); }`,
+    `const later = async () => { ${size} }; await page.goto("./");`,
+    `page.setViewportSize({ width: 375, height: 812 }); await page.goto("./");`,
+    `await page.setViewportSize({ width: page.viewportSize()!.width, height: 812 });`,
+    `${size} await page.goto("./"); if (page.viewportSize()!.width > 700) return;`,
+    `${size} const other = await page.context().newPage();`,
+    `${size} const other = page.waitForEvent("popup");`,
+    `${size} if (test.info().project.name.endsWith("-mobile")) return;`,
+    `await page.goto("./");`,
+  ]) {
+    assert.deepEqual(own(`test("a", async ({ page }) => { ${body} });`), [false], body);
+  }
+  // The project, and a page of its size, also come as an argument.
+  for (const parameters of ["{ page }, info", "{ page, context }", "{ page, browser }", "{ page, viewport }", "{ page: other }", "fixtures"]) {
+    assert.deepEqual(own(`test("a", async (${parameters}) => { ${size} });`), [false], parameters);
+  }
+  // A hook that may open a page before the test sets the size.
+  assert.deepEqual(own(`test.beforeEach(async ({ page }) => { await page.goto("./"); });\ntest("a", async ({ page }) => { ${size} });`), [false]);
+  assert.deepEqual(own(`test.beforeEach(async ({ page }) => { await stubApi(page, {}); });\ntest("a", async ({ page }) => { ${size} });`), [true]);
 });
 
 // --- Checks stay honest: no sleep and no retry ------------------------------------------------
