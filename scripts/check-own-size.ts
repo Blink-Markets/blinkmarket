@@ -1,9 +1,6 @@
 import ts from "typescript";
 
-/** The tag of a browser test that runs in the desktop projects only (tests/browser/playwright.config.ts). */
-export const OWN_SIZE_TAG = "@own-size";
-
-export type BrowserTest = { line: number; title: string; tagged: boolean; ownSize: boolean };
+export type BrowserTest = { line: number; title: string; ownSize: boolean };
 
 // What could tell the two projects of one browser apart after the page has its size: the size or the project that is
 // read, and another page, which opens at the project's size.
@@ -69,9 +66,25 @@ export function findBrowserTests(path: string, text: string): BrowserTest[] {
     tests.push({
       line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
       title: node.arguments[0]!.getText(file),
-      tagged: node.arguments.length > 2 && words(node.arguments[1]!).has(OWN_SIZE_TAG),
       ownSize: onlyPage && ts.isBlock(body.body) && setsItsSizeFirst(body.body) && ![...tellsProjectsApart].some((word) => said.has(word)),
     });
   });
   return hooksOnlyStub ? tests : tests.map((found) => ({ ...found, ownSize: false }));
+}
+
+/**
+ * From the output of `playwright test --list`: the tests that some project does not run, as `file:line` with the
+ * projects that leave it out. It reads what Playwright decided, so it does not matter how a test was left out.
+ */
+export function leftOut(list: string): Map<string, string[]> {
+  const projects = new Map<string, Set<string>>();
+  for (const [, project, place] of list.matchAll(/^\s*\[([^\]]+)\] › (\S+?:\d+):\d+ › /gm)) {
+    projects.set(project!, (projects.get(project!) ?? new Set()).add(place!));
+  }
+  const out = new Map<string, string[]>();
+  for (const place of new Set([...projects.values()].flatMap((places) => [...places]))) {
+    const without = [...projects].filter(([, places]) => !places.has(place)).map(([project]) => project);
+    if (without.length > 0) out.set(place, without);
+  }
+  return out;
 }

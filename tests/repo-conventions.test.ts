@@ -16,7 +16,7 @@ import {
 } from "../scripts/check-doc-paths.ts";
 import { chineseLines, hanPattern } from "../scripts/check-english.ts";
 import { judge, type Mode } from "../scripts/check-observe.ts";
-import { findBrowserTests, OWN_SIZE_TAG } from "../scripts/check-own-size.ts";
+import { findBrowserTests, leftOut } from "../scripts/check-own-size.ts";
 import {
   compareWithAllowlist,
   findFocusAndSkips,
@@ -1638,21 +1638,36 @@ const browserSpecs = trackedFiles.filter((path) => /^tests\/browser\/.*\.spec\.t
 const untaggedCopyMode: Mode = "observe";
 
 test("only a browser test whose mobile run copies its desktop run leaves the mobile projects", () => {
-  const found = browserSpecs.flatMap((path) => findBrowserTests(path, readText(path)).map((entry) => ({ path, ...entry })));
+  // What Playwright will run, so a tag on a group, in a title or in a constant counts as well. `--list` starts no browser.
+  const suite = ["test", "-c", "tests/browser/playwright.config.ts", "--list", "--reporter=list"];
+  const out = leftOut(execFileSync("node_modules/.bin/playwright", suite, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
+  const found = browserSpecs.flatMap((path) =>
+    findBrowserTests(path, readText(path)).map((entry) => ({ place: `${path.replace("tests/browser/", "")}:${entry.line}`, ...entry })),
+  );
   assert.ok(found.length > 150, `browser tests found: ${found.length}`);
-  const at = (entries: typeof found) => entries.map((entry) => `${entry.path}:${entry.line} ${entry.title}`);
+  const copies = new Set(found.filter((entry) => entry.ownSize).map((entry) => entry.place));
   assert.deepEqual(
-    at(found.filter((entry) => entry.tagged && !entry.ownSize)),
+    [...out].filter(([place, projects]) => !copies.has(place) || !projects.every((project) => project.endsWith("-mobile"))),
     [],
-    `${OWN_SIZE_TAG} drops the mobile run, and here that run is not a copy of the desktop one. Remove the tag, or set ` +
-      "the size as the first thing the test does with the page, and read neither the size nor the project.",
+    "These tests do not run in the projects named, and those runs are not copies of another. Remove the @own-size tag, or " +
+      "set the size as the first thing the test does with the page, and read neither the size nor the project.",
   );
   judge(
     untaggedCopyMode,
     "browser-test-copies",
-    at(found.filter((entry) => entry.ownSize && !entry.tagged)),
-    `This test sets its own page size first, so its mobile run repeats the desktop one. Give it { tag: "${OWN_SIZE_TAG}" }.`,
+    found.filter((entry) => entry.ownSize && !out.has(entry.place)).map((entry) => `${entry.place} ${entry.title}`),
+    'This test sets its own page size first, so its mobile run repeats the desktop one. Give it { tag: "@own-size" }.',
   );
+});
+
+test("the reader of Playwright's list names each test that a project leaves out, and the project", () => {
+  const line = (project: string, place: string) => `  [${project}] › ${place}:3 › at 375 px › a test @own-size`;
+  const all = [line("a-desktop", "x.spec.ts:1"), line("a-desktop", "x.spec.ts:9"), line("a-mobile", "x.spec.ts:1"), line("b-mobile", "x.spec.ts:9")];
+  assert.deepEqual([...leftOut(["Listing tests:", ...all, "Total: 4 tests in 1 file"].join("\n"))], [
+    ["x.spec.ts:1", ["b-mobile"]],
+    ["x.spec.ts:9", ["a-mobile"]],
+  ]);
+  assert.deepEqual([...leftOut([line("a-desktop", "x.spec.ts:1"), line("a-mobile", "x.spec.ts:1")].join("\n"))], []);
 });
 
 test("the own-size finder takes only a test that nothing but its own size can reach", () => {

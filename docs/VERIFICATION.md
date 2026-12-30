@@ -58,8 +58,8 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
 - A browser test runs in six projects: three browsers, each opening pages at a desktop and at a
   mobile size. A test that sets a page size of its own before anything else has the tag `@own-size`
   and runs in the desktop projects only, because its mobile run would be the same run again.
-  `scripts/check-own-size.ts` finds those tests, and `tests/repo-conventions.test.ts` refuses the
-  tag on any other test.
+  `scripts/check-own-size.ts` finds those tests, and `tests/repo-conventions.test.ts` compares them
+  with Playwright's own list: no other test may be missing from a project.
 
 The change is everything the pull request would bring to `main`: the diff from its merge base with
 `main`, whatever branch it is based on. A stacked pull request therefore runs what its whole stack
@@ -297,7 +297,7 @@ below run when the change reaches what they read
 | --- | --- | --- |
 | No focused test; a skip, `todo` or expected failure only when listed | `tests/repo-conventions.test.ts` | Blocks |
 | Fixed waits and retries in tests | `tests/repo-conventions.test.ts` | Observes |
-| `@own-size` only on a browser test that sets its own page size before anything else | `tests/repo-conventions.test.ts` | Blocks |
+| A browser test runs in every project, unless it sets its own page size before anything else (`@own-size`) | `tests/repo-conventions.test.ts` | Blocks |
 | A browser test that does so without the tag, and so runs twice the same | `tests/repo-conventions.test.ts` | Observes |
 | Scripts, tests and images run the Node version in `.nvmrc` | `tests/toolchain.test.ts` | Blocks |
 | Paths and line numbers named in Markdown exist (plans and specs excepted), and paths named in the reliability checks' text | `tests/repo-conventions.test.ts` | Observes |
