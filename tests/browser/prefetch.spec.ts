@@ -255,7 +255,7 @@ test("a tap in the phone menu finds its page fetched, and fetches nothing more",
   await context.close();
 });
 
-test("links of the header, the footer and the docs that are reached and not followed leave no preload unused", async ({ page }) => {
+test("links of the header, the footer and the docs that are reached and not followed leave no preload unused", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const requests = pageRequests(page);
   await page.goto("./docs");
@@ -293,7 +293,7 @@ test("every page, and what is fetched for a link to it, names the same styleshee
   await Promise.all([...paths, "/markets/live/", "/no-such-page"].map(check));
 });
 
-test("going through the header leaves no preload unused and fetches no page twice, and Back and Forward work", async ({ page }) => {
+test("going through the header leaves no preload unused and fetches no page twice, and Back and Forward work", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await stubMarkets(page);
   const requests = pageRequests(page);

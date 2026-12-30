@@ -51,7 +51,7 @@ test("home hero is fully visible immediately with reduced motion", async ({ page
   expect(underline.clip.replace(/\s+/g, "")).toContain("inset(90%");
 });
 
-test("the video sits inline under the hero: controls, poster, muted, no transcript, fits a phone", async ({ page, request }) => {
+test("the video sits inline under the hero: controls, poster, muted, no transcript, fits a phone", { tag: "@own-size" }, async ({ page, request }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("./");
   const video = page.locator("video");
@@ -205,7 +205,7 @@ test("when the API cannot be read the home page says so in the section and keeps
   await expect(section.getByRole("link", { name: "All testnet markets →" })).toBeVisible();
 });
 
-test("the last section says what an agent does here and leads to the agent guide, then the API reference", async ({ page }) => {
+test("the last section says what an agent does here and leads to the agent guide, then the API reference", { tag: "@own-size" }, async ({ page }) => {
   for (const width of [1440, 375, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("./");

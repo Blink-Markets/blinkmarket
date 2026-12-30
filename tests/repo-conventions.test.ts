@@ -16,6 +16,7 @@ import {
 } from "../scripts/check-doc-paths.ts";
 import { chineseLines, hanPattern } from "../scripts/check-english.ts";
 import { judge, type Mode } from "../scripts/check-observe.ts";
+import { findBrowserTests, projectsOf } from "../scripts/check-own-size.ts";
 import {
   compareWithAllowlist,
   findFocusAndSkips,
@@ -25,6 +26,7 @@ import {
   type WaitKind,
 } from "../scripts/check-test-hygiene.ts";
 import { checks as reliabilityChecks } from "../scripts/reliability-checks.mjs";
+import browserConfig from "./browser/playwright.config.ts";
 import { actions, shapeOfStep, workflowFiles, type Job, type Step, type Workflow } from "./helpers/ci-workflow.ts";
 
 // Conventions that AGENTS.md and CONTRIBUTING.md used to state only in prose. Each test names the
@@ -1626,6 +1628,115 @@ test("a skip is named by its test's title, or by its reason outside a test", () 
     [`beforeEach((t) => t.skip("why"));`, "why"],
   ];
   for (const [body, subject] of forms) assert.deepEqual(subjects(body), [subject], body);
+});
+
+// --- A browser test that sets its own page size runs once for each browser -------------------
+
+const browserSpecs = trackedFiles.filter((path) => /^tests\/browser\/.*\.spec\.ts$/.test(path));
+
+// Observing (docs/VERIFICATION.md): a copy that runs costs time and hides nothing. The other direction blocks at once: a
+// wrong tag drops a run that nothing else makes, and to refuse it blocks no work, because the test runs without the tag.
+const untaggedCopyMode: Mode = "observe";
+
+const browserEngines = ["chromium", "firefox", "webkit"];
+const desktopProjects = browserEngines.map((engine) => `${engine}-desktop`);
+
+test("the projects of the browser suite differ in the browser and the page size only, and leave out nothing but @own-size", () => {
+  // A mobile run of a test that sets its own size is a copy only while this holds. A filter would take a test out of the
+  // list that the next test reads.
+  const { testDir, testMatch, projects, ...rest } = browserConfig;
+  assert.deepEqual({ testDir, testMatch }, { testDir: ".", testMatch: "*.spec.ts" });
+  for (const filter of ["grep", "grepInvert", "testIgnore", "shard", "tsconfig"]) assert.ok(!(filter in rest), `${filter} for the whole suite`);
+  assert.deepEqual(
+    projects,
+    browserEngines.flatMap((browserName) => [
+      { name: `${browserName}-desktop`, use: { browserName, viewport: { width: 1440, height: 900 } } },
+      { name: `${browserName}-mobile`, grepInvert: /@own-size/, use: { browserName, viewport: { width: 375, height: 812 } } },
+    ]),
+  );
+});
+
+test("only a browser test whose mobile run copies its desktop run leaves the mobile projects", () => {
+  // What Playwright will run, so a tag on a group, in a title or in a constant counts as well. `--list` starts no browser.
+  const suite = ["test", "-c", "tests/browser/playwright.config.ts", "--list", "--reporter=list"];
+  const listed = projectsOf(execFileSync("node_modules/.bin/playwright", suite, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
+  const helpers = trackedFiles.filter((path) => /^tests\/browser\/(?!playwright\.config).*(?<!\.spec)\.ts$/.test(path)).map(readText);
+  assert.ok(helpers.length > 0, "the helpers of the specs");
+  const found = browserSpecs.flatMap((path) =>
+    findBrowserTests(path, readText(path), helpers).map((entry) => ({ place: `${path.replace("tests/browser/", "")}:${entry.line}`, ...entry })),
+  );
+  assert.ok(found.length > 150, `browser tests found: ${found.length}`);
+  const places = new Set([...listed.values()].map((entry) => entry.place));
+  assert.deepEqual(found.filter((entry) => !places.has(entry.place)), [], "These tests run in no project.");
+  const copies = new Set(found.filter((entry) => entry.ownSize).map((entry) => entry.place));
+  const everywhere = desktopProjects.length * 2;
+  assert.deepEqual(
+    [...listed].filter(([, { place, projects }]) => {
+      if (projects.length === everywhere) return false;
+      return !copies.has(place) || !desktopProjects.every((project) => projects.includes(project));
+    }),
+    [],
+    "These tests run only in the projects named, and the runs left out are not copies of those. Remove the @own-size tag, " +
+      "or set the size as the first thing the test does with the page, and read neither the size nor the project, nor open another page.",
+  );
+  const twice = new Set([...listed.values()].filter((entry) => entry.projects.length === everywhere).map((entry) => entry.place));
+  judge(
+    untaggedCopyMode,
+    "browser-test-copies",
+    found.filter((entry) => entry.ownSize && twice.has(entry.place)).map((entry) => `${entry.place} ${entry.title}`),
+    'This test sets its own page size first, so its mobile run repeats the desktop one. Give it { tag: "@own-size" }.',
+  );
+});
+
+test("the reader of Playwright's list keeps apart the tests that a loop writes on one line", () => {
+  const line = (project: string, title: string) => `  [${project}] › x.spec.ts:9:3 › a group › ${title}`;
+  const list = ["Listing tests:", line("a-desktop", "one"), line("a-desktop", "two"), line("a-mobile", "one"), "Total: 3 tests in 1 file"];
+  assert.deepEqual([...projectsOf(list.join("\n"))], [
+    ["x.spec.ts:9:3 › a group › one", { place: "x.spec.ts:9", projects: ["a-desktop", "a-mobile"] }],
+    ["x.spec.ts:9:3 › a group › two", { place: "x.spec.ts:9", projects: ["a-desktop"] }],
+  ]);
+});
+
+test("the own-size finder takes only a test that nothing but its own size can reach", () => {
+  const own = (code: string) => findBrowserTests("a.spec.ts", `import { test } from "@playwright/test";\n${code}`).map((entry) => entry.ownSize);
+  const size = "await page.setViewportSize({ width: 375, height: 812 });";
+  for (const body of [
+    `${size} await page.goto("./");`,
+    `await stub(); ${size} await page.goto("./");`,
+    `for (const width of [1440, 375]) { await page.setViewportSize({ width, height: 800 }); await page.goto("./"); }`,
+  ]) {
+    assert.deepEqual(own(`test("a", async ({ page }) => { ${body} });`), [true], body);
+  }
+  for (const body of [
+    `await page.goto("./"); ${size}`,
+    `await open(page); ${size}`,
+    `if (wide) ${size} await page.goto("./");`,
+    `for (const width of widths) { await page.setViewportSize({ width, height: 800 }); }`,
+    `for (const width of []) { await page.setViewportSize({ width, height: 800 }); }`,
+    `const later = async () => { ${size} }; await page.goto("./");`,
+    `page.setViewportSize({ width: 375, height: 812 }); await page.goto("./");`,
+    `await page.setViewportSize({ width: page.viewportSize()!.width, height: 812 });`,
+    `${size} await page.goto("./"); if (page.viewportSize()!.width > 700) return;`,
+    `${size} const other = await page.context().newPage();`,
+    `${size} const other = page.waitForEvent("popup");`,
+    `${size} if (test.info().project.name.endsWith("-mobile")) return;`,
+    `await page.goto("./");`,
+  ]) {
+    assert.deepEqual(own(`test("a", async ({ page }) => { ${body} });`), [false], body);
+  }
+  // The project, and a page of its size, also come as an argument.
+  for (const parameters of ["{ page }, info", "{ page, context }", "{ page, browser }", "{ page, viewport }", "{ page: other }", "fixtures"]) {
+    assert.deepEqual(own(`test("a", async (${parameters}) => { ${size} });`), [false], parameters);
+  }
+  // What a helper does counts, in the spec or in a module it shares, also through another helper.
+  const opens = `const open = (page) => page.context().newPage();\nasync function twice(page) { await open(page); }`;
+  const calls = `test("a", async ({ page }) => { ${size} await twice(page); });`;
+  assert.deepEqual(own(`${opens}\n${calls}`), [false]);
+  assert.deepEqual(findBrowserTests("a.spec.ts", calls, [`export ${opens.replace("async function", "export async function")}`]).map((entry) => entry.ownSize), [false]);
+  assert.deepEqual(own(`async function twice(page) { await page.goto("./"); }\n${calls}`), [true]);
+  // A hook that may open a page before the test sets the size.
+  assert.deepEqual(own(`test.beforeEach(async ({ page }) => { await page.goto("./"); });\ntest("a", async ({ page }) => { ${size} });`), [false]);
+  assert.deepEqual(own(`test.beforeEach(async ({ page }) => { await stubApi(page, {}); });\ntest("a", async ({ page }) => { ${size} });`), [true]);
 });
 
 // --- Checks stay honest: no sleep and no retry ------------------------------------------------
