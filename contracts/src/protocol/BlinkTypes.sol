@@ -9,12 +9,12 @@ enum DisputeKind { CREATION, RESULT }
 
 struct GenerationAddresses {
     address registry; address jurors; address markets; address resolution; // this generation, predicted
-    address collateral; address token; address priceSource; address treasury; address previousRegistry; // pre-existing (previousRegistry may be 0)
+    address collateral; address treasury; address previousRegistry; // pre-existing (previousRegistry may be 0)
 }
 
 struct Params {
     uint256 registrationFee;        // collateral base units, paid to treasury, not refundable
-    uint256 minRoleStake;           // collateral base units per role (JUROR excluded: juror stake is the token)
+    uint256 minRoleStake;           // collateral base units per role (JUROR excluded: juror stake is held by BlinkJurors)
     uint64 roleExitCooldown;
     uint16 feeBps;                  // charged on the taker payment, at least minTakerFee per fill; the maker pays a share of it on the notional
     uint16 treasuryShareBps; uint16 creatorShareBps; uint16 resolutionShareBps; uint16 jurorShareBps; uint16 bountyShareBps; // sum == 10000

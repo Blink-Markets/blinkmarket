@@ -31,7 +31,7 @@ import {
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import { listAll } from "../lib/resolution.ts";
-import { ensureShares, gasWithHeadroom, roleState, send } from "../lib/session.ts";
+import { ensureShares, ensureVaultShares, gasWithHeadroom, roleState, send } from "../lib/session.ts";
 import { traderQuantityOf } from "../lib/sizes.ts";
 import type { PendingFill } from "../lib/state.ts";
 
@@ -220,11 +220,12 @@ async function takerRole(ctx: AgentContext, memory: RoleMemory): Promise<"held" 
   return "refused";
 }
 
-/** Joins TAKER, just before the first trade; the stake is approved exactly. */
+/** Joins TAKER, just before the first trade; the stake is approved exactly. An agent on a vault that cannot pay it sends nothing. */
 async function joinTaker(ctx: AgentContext) {
   const { generation, params } = ctx.deployment;
   const registry = generation.registry as Hex;
   const stake = BigInt(params.minRoleStake);
+  await ensureVaultShares(ctx, stake);
   await send(ctx, "APPROVE_STAKE", {
     address: collateralOf(ctx.deployment).address as Hex,
     abi: agentAbi.usd,
@@ -240,7 +241,7 @@ async function joinTaker(ctx: AgentContext) {
   ctx.log("joined_role", { role: "trader" });
 }
 
-/** Gets the collateral for the most one fill can cost: claims and deposits when the agent holds less (see `ensureShares`). */
+/** Gets the collateral for the most one fill can cost, when the agent holds less (see `ensureShares`). */
 export async function ensureFunds(ctx: AgentContext, quantity: string) {
   const collateral = collateralOf(ctx.deployment);
   // All shares at nearly one whole unit each, plus the fee.

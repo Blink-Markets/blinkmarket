@@ -111,7 +111,7 @@ for (const [name, link] of [
   ["a heading's # mark", (page: Page) => page.locator(`h2#${PLACE} a.docs-anchor`)],
   ["a link in the text to its own page", (page: Page) => page.locator(`.docs-article p a[href$="#${PLACE}"], .docs-article li a[href$="#${PLACE}"]`).first()],
 ] as const) {
-  test(`after ${name}, a visitor who leaves by the header gets the page with Back and Team with Forward`, async ({ page }) => {
+  test(`after ${name}, a visitor who leaves by the header gets the page with Back and Team with Forward`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 800 });
     await page.goto("./docs/trust");
     await page.waitForLoadState("networkidle");
@@ -171,7 +171,7 @@ for (const [path, heading] of [["trust", `h2#${PLACE}`], ["client", "h3#reading-
   });
 }
 
-test("the docs sidebar and the contents list stay below the site header while the page scrolls", async ({ page }) => {
+test("the docs sidebar and the contents list stay below the site header while the page scrolls", { tag: "@own-size" }, async ({ page }) => {
   // Both lists stand still on wide screens only; the lowest of these heights scrolls the sidebar inside itself.
   for (const height of [900, 600]) {
     await page.setViewportSize({ width: 1440, height });
@@ -204,7 +204,7 @@ test("a link reached backwards with the keyboard is not hidden by the site heade
   expect(reached).toBe(3);
 });
 
-test("the contents list reached backwards from the footer is not hidden by the site header", async ({ page }) => {
+test("the contents list reached backwards from the footer is not hidden by the site header", { tag: "@own-size" }, async ({ page }) => {
   // The list is shown on wide screens only.
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("./docs/agents");

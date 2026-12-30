@@ -135,7 +135,7 @@ packages/
   runtime/     共用的 HTTP 啟動、健康檢查、錯誤處理與平台無私鑰檢查
   client/      Private 型別化 SDK、報價驗證與同 key 重試
 examples/      獨立參考 agent 與選用的 LLM 示範
-contracts/     協定合約（src/protocol）、BlinkTestUSD、Foundry 測試、生成的 ABI 與 bytecode
+contracts/     協定合約（src/protocol）、本地測試資產 MockUSDC、Foundry 測試、生成的 ABI 與 bytecode
 infra/         本機 PostgreSQL（Docker Compose）與 API、worker、indexer 容器範本
 deployments/   發布 manifest 範本與已記錄的 p2-alpha-1 manifest
 fixtures/      REPLAY 測試資料

@@ -45,12 +45,13 @@ test("claimRewards adds gas for the timestamp cliff on top of the 25 percent hea
   );
 });
 
-test("another function gets only the 25 percent headroom", async () => {
+const sentGas = async (functionName: string) => {
+  let gas: unknown;
   await send(
     {
       account,
-      walletClient: { writeContract: async (request: unknown) => {
-        assert.deepEqual(request, { functionName: "stake", gas: 153_784n });
+      walletClient: { writeContract: async (request: { gas: unknown }) => {
+        gas = request.gas;
         return "0x" + "ab".repeat(32);
       } },
       publicClient: {
@@ -58,9 +59,18 @@ test("another function gets only the 25 percent headroom", async () => {
         waitForTransactionReceipt: async () => ({ status: "success", logs: [] }),
       },
     } as unknown as AgentContext,
-    "STAKE",
-    { functionName: "stake" } as never,
+    "SEND",
+    { functionName } as never,
   );
+  return gas;
+};
+
+test("a stake adds gas for the booking of the reward stream", async () => {
+  assert.equal(await sentGas("stake"), 153_784n + 150_000n);
+});
+
+test("another function gets only the 25 percent headroom", async () => {
+  assert.equal(await sentGas("register"), 153_784n);
 });
 
 test("a success receipt is returned", async () => {

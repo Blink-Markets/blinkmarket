@@ -69,8 +69,6 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
     address private immutable jurors;
     address private immutable markets;
     address private immutable resolution;
-    address private immutable token;
-    address private immutable priceSource;
     address private immutable treasury;
     address private immutable previousRegistry;
 
@@ -90,8 +88,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
         if (a.registry != address(this)) revert WrongAddress();
         if (
             a.jurors == address(0) || a.markets == address(0) || a.resolution == address(0)
-                || a.collateral == address(0) || a.treasury == address(0) || a.token == address(0)
-                || a.priceSource == address(0)
+                || a.collateral == address(0) || a.treasury == address(0)
         ) revert InvalidAddress();
         if (a.previousRegistry != address(0) && a.previousRegistry.code.length == 0) revert InvalidAddress();
         _validate(p);
@@ -100,8 +97,6 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
         jurors = a.jurors;
         markets = a.markets;
         resolution = a.resolution;
-        token = a.token;
-        priceSource = a.priceSource;
         treasury = a.treasury;
         previousRegistry = a.previousRegistry;
     }
@@ -210,7 +205,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
     }
 
     function hasRole(address account, Role role) external view returns (bool) {
-        if (role == Role.JUROR) return _registered[account]; // juror stake is the token, registration is enough
+        if (role == Role.JUROR) return _registered[account]; // juror stake is held by BlinkJurors, registration is enough
         RoleAccount storage r = _roles[account][role];
         return r.status == RoleStatus.ACTIVE && r.stake >= _params.minRoleStake; // a slashed role waits for a top-up
     }
@@ -363,8 +358,6 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
             markets: markets,
             resolution: resolution,
             collateral: address(collateral),
-            token: token,
-            priceSource: priceSource,
             treasury: treasury,
             previousRegistry: previousRegistry
         });

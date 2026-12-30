@@ -40,6 +40,7 @@ contract ProtocolHandler is ProtocolScenario {
     mapping(uint256 => bool) public lateUnchallenged;
     uint256 public lateFinalizations;
     bool public securityViolation;
+    uint256 public notifications;
 
     function _params() internal pure override returns (Params memory q) {
         q = defaultParams();
@@ -305,6 +306,35 @@ contract ProtocolHandler is ProtocolScenario {
         vm.prank(seed % 2 == 0 ? j1 : j2); jurors.claimRewards();
     }
 
+    // A reward that was sent is always accepted: a refusal would leave a market that cannot finalize.
+    function notify(uint256 seed, uint96 amount) external {
+        uint256 reward = uint256(amount) % (5 * ONE) + 1;
+        address funder = actor("reward funder");
+        fundCollateral(funder);
+        vm.prank(funder); shares.transfer(address(jurors), reward);
+        vm.prank(seed % 2 == 0 ? address(markets) : address(resolution)); jurors.notifyReward(reward);
+        ++notifications;
+    }
+
+    // Whatever the contract holds beyond its four sums is all that may be notified: one base unit more is refused.
+    function notifyUnfunded(uint96 extra) external {
+        uint256 covered = jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed() + jurors.rewardsOwed();
+        uint256 amount = shares.balanceOf(address(jurors)) - covered + 1 + uint256(extra) % (5 * ONE);
+        vm.prank(address(markets));
+        try jurors.notifyReward(amount) {
+            require(false, "unfunded reward accepted");
+        } catch (bytes memory reason) {
+            require(bytes4(reason) == BlinkJurors.RewardNotFunded.selector, "unexpected notify failure");
+        }
+    }
+
+    // Slashes as resolution makes them, without a dispute in front of each: kept by the contract or sent away.
+    function slash(uint256 seed, uint96 amount) external {
+        address who = seed % 2 == 0 ? j1 : j2;
+        address to = seed % 4 < 2 ? address(jurors) : treasury;
+        vm.prank(address(resolution)); jurors.slash(who, uint256(amount) % (5 * ONE) + 1, to);
+    }
+
     function assertSolvency() public view {
         uint256 marketLiability = free[maker] + free[maker2];
         uint256 resolutionLiability;
@@ -327,9 +357,7 @@ contract ProtocolHandler is ProtocolScenario {
         require(markets.makerFree(maker) == free[maker] && markets.makerFree(maker2) == free[maker2], "ghost free mismatch");
         require(shares.balanceOf(address(markets)) >= marketLiability, "markets insolvent");
         require(shares.balanceOf(address(resolution)) >= resolutionLiability, "resolution insolvent");
-        require(stakeToken.balanceOf(address(jurors)) >= jurors.totalStaked() + jurors.totalPending() + jurors.undistributedSlashed(),
-            "juror token insolvent");
-        require(shares.balanceOf(address(jurors)) >= jurors.rewardsOwed(), "juror rewards insolvent");
+        require(jurorsCovered(jurors), "jurors insolvent");
     }
 
     // The per-level eligible stake counts every juror whose credit now meets the level's threshold (a bit is set whenever a
@@ -417,7 +445,7 @@ contract ProtocolInvariantTest {
     struct FuzzSelector { address addr; bytes4[] selectors; }
 
     function targetSelectors() public view returns (FuzzSelector[] memory selected) {
-        bytes4[] memory selectors = new bytes4[](15);
+        bytes4[] memory selectors = new bytes4[](18);
         selectors[0] = handler.create.selector; selectors[1] = handler.register.selector;
         selectors[2] = handler.stake.selector; selectors[3] = handler.unstake.selector;
         selectors[4] = handler.withdraw.selector; selectors[5] = handler.fill.selector;
@@ -426,6 +454,8 @@ contract ProtocolInvariantTest {
         selectors[10] = handler.redeem.selector; selectors[11] = handler.claim.selector;
         selectors[12] = handler.progress.selector; selectors[13] = handler.progress.selector;
         selectors[14] = handler.finalizeLate.selector;
+        selectors[15] = handler.notify.selector; selectors[16] = handler.notifyUnfunded.selector;
+        selectors[17] = handler.slash.selector;
         selected = new FuzzSelector[](1); selected[0] = FuzzSelector(address(handler), selectors);
     }
 
@@ -448,6 +478,17 @@ contract ProtocolInvariantTest {
         require(handler.lateFinalizations() == 1 && handler.lateUnchallenged(1), "late finalization coverage");
         handler.finish();
         invariant_protocolSolvency(); invariant_aLateUnchallengedProposalStands();
+    }
+
+    function test_handlerFundsNotifiesAndSlashes() public {
+        handler.notify(0, 1e18);
+        handler.slash(0, 1e18);
+        handler.notifyUnfunded(0);
+        handler.unstake(0, type(uint96).max);
+        handler.notify(1, 1e18);
+        require(handler.notifications() == 2, "notify coverage");
+        handler.finish();
+        invariant_protocolSolvency();
     }
 
     function test_handlerReachesAppealAndRedemption() public {

@@ -245,7 +245,7 @@ test("an earlier window shows its own trade reasoning when it is asked for", asy
 });
 
 for (const size of [{ width: 375, height: 812 }, { width: 320, height: 640 }]) {
-  test(`at ${size.width} px long unbroken words and line breaks stay inside the trade reasoning's boxes`, async ({ page }) => {
+  test(`at ${size.width} px long unbroken words and line breaks stay inside the trade reasoning's boxes`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize(size);
     const long = `Long${"unbroken".repeat(120)}`;
     const tradeTheses = { ...TRADE, makerThesis: long, takerThesis: `a${"\n".repeat(1998)}b` };

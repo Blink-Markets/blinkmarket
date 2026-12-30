@@ -211,6 +211,96 @@ Verification of the update: `check-changed` against the branch of Task 1 passed 
 
 **Update to `main`, 2026-12-29.** The branch first took the final head of #132 (`fab595e`), so that the squash of stage 1 and #132 no longer conflicted with their own commits, and then `main` at `e94a4c8`. Only this record conflicted, and no source or test of this task had to change: the diff of the task is the one from before. The results are in the pull request.
 
+### Task 3. The manifest's two shapes
+
+**Status.** Implemented, in pull request #148.
+
+**Scope.** `blink.deployment/2` accepts the house shape and the vault shape, plus the mixed shape of stage 1's deployer until Task 5 removes it. Every reader handles a vault manifest. The hosted API, worker and indexer, and agents' clients, must run this code before anyone registers a vault manifest.
+
+**Verification.** `pnpm test` 2,460 passed; `pnpm test:contracts` 431; `pnpm test:anvil` 93; `check-changed`, builds, the pages check and the autonomous drill on PGlite passed. Not complete locally: `pnpm test:postgres` (the database container stopped responding; only the new suite ran), `drill:restore:test`, `alpha:local`, and most of `test:browsers` (missing system libraries). CI runs them.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Lows:
+- For Task 5: an already onboarded agent that restarts short of shares and asset on a vault stops with `NO_FAUCET`, even if it needs nothing.
+- For Task 5: the guard in `stakeAllTokens` is unreachable; `collateralOf` type-accepts an anchor-only deployment without `collateral`; no test pins that the house shape refuses `collateral`.
+- For Task 6: `tests/anvil/vault-shares.test.ts` can be off by one unit, because `owed` is read before the block that redeems.
+- For Task 6: `ResolutionDispute.t.sol` reads `block.timestamp` where the suites use `clock.now_()`.
+
+**Update to the branch of Task 2, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-freeze-house-abis` at `4fcbba2`, which has `main` up to #115. Besides this record, two files had textual conflicts:
+- The comment on `ensureShares` keeps the retry and `SHARES_SHORT` from the base and adds the `NO_FAUCET` sentence of this task.
+- The fake agent of the shares test now keeps its own registry state. It starts from the `registered` and `held` of a test's setup, so the two vault-manifest tests prove what they did.
+
+One test also had to change: the tracked-store stub in the shape tests answers `tracked`, which the store gained on `main`. No source had to change. The Low about `vault-shares.test.ts` is fixed by `f6facb8`, which came in with this update: the redemption test states the assets at the redeeming block. The other Lows still apply. `docs/DEVELOPMENT.md` now also says that the deployer reads a previous registry with the current ABI (a Nit of the review of #133).
+
+Verification of the update: `check-changed` against the branch of Task 2 passed (96 test files, with the contract compile, type checks, lint and boundaries), all 103 Anvil tests passed, and `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check passed. `pnpm test:postgres` (51 passed), `pnpm drill:restore:test`, `pnpm alpha:local` and the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped) passed. No contract differs from the base, so the Foundry suites were not run for this update. Firefox, WebKit and the autonomous drill test were not run locally; CI runs the first two, and the drill nightly.
+
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 2 with its update to `main` at `e94a4c8`. `packages/client/src/index.ts` conflicted, where both sides export one more function; both are kept. The results are in the pull request.
+
+### Task 4. Jurors stake shares
+
+**Status.** Merged into the branch of #148 in #149 (`a8f7ee8`), so #148 brings Tasks 3 and 4 to `main` together.
+
+**Scope.** `BlinkJurors` holds one token, the collateral: stakes, withdrawals, slashes and rewards all move it, and `notifyReward` requires the balance to cover all four sums. The attack cost is counted in shares, so the security bound needs no price. The deployer refuses a previous registry whose `addresses()` answer is not 7 words. A juror agent on a vault stakes `BLINK_JUROR_STAKE`.
+
+**Verification.** `pnpm test:contracts` 438 passed; both invariant seeds; `pnpm test` 2,465; `pnpm test:anvil` 94; `pnpm test:postgres` 49; `drill:restore:test`, `alpha:local`, the autonomous drill, builds, the pages check and `check-changed` passed. Faults put into `BlinkJurors` one at a time were each caught. `test:browsers` could not launch Chromium (missing system libraries); `tests/cdp` was not run (credentials).
+
+**Plan corrections.** Read with the new ABI, `p2-alpha-1`'s platform token would pass as the treasury (not its price source). `MockYieldVault` ignores transfers, so a donation cannot move the share price.
+
+**Review.** One adversarial round (Opus), approved with no Critical, High or Medium finding. Three Lows, all for Task 5:
+- `session.ts` has no extra gas for `stake`: a top-up right after a reward notification can run out of gas until a restart.
+- A juror that cannot fund a top-up, or is fully staked and restarts on a vault, stops with `NO_FAUCET` before its loop starts, so a reveal can be missed. It must log and continue when it already has stake.
+- Stale text: a comment in `BlinkRegistry.sol` still says the juror stake is the token; the deployer's comment before the shape check names `p2-alpha-1` twice.
+
+**Update to the branch of Task 3, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-manifest-shapes` with its own update, which brings `main` up to #115. Besides this record, the textual conflicts were:
+- `BlinkJurors` takes no price source here, and emits `RewardNotified` with the rate and end of the stream, as on `main`.
+- The unit harness drops the price override with the price source.
+- The deployer keeps the rate check of a reused vault from `main`.
+- The agents' README, the CDP check and the fake agent of the shares test keep both sides.
+
+Two tests from `main` took the platform token or a price source for granted and merged without a conflict:
+- The differential test now stakes vault shares. Stakes, rewards and slashes are collateral, so its ledger moves them and the balance comparison covers the slashes sent to the treasury, which it compared on their own before. The seed, the 100 scenarios, the 4,548 actions and the coverage counts are those of the branch of Task 3.
+- In `VaultCollateral.t.sol`, the bound test of the configured cap counts the attack cost in shares (4,000 to attack 40,000 staked). The test of a price source that counts in 6 decimals is removed: no generation contract takes a price source.
+
+The three Lows of the review still apply.
+
+Verification of the update: 447 Foundry tests and both invariant seeds passed; all 104 Anvil tests; the autonomous drill on PGlite; `pnpm q13:invariants` (10,000 scenarios, seed 1); `pnpm build:services`, `pnpm test:service-build` (4 passed), `pnpm build`, `pnpm build:pages` and the pages export check; `pnpm test:postgres` (51 passed), `pnpm drill:restore:test` and `pnpm alpha:local`; the Chromium projects of `pnpm test:browsers` (124 passed, 4 skipped); and `check-changed` against the branch of Task 3. Firefox, WebKit and `tests/cdp` were not run locally; CI runs the browsers, and `tests/cdp` needs credentials.
+
+**Review of the update, 2026-12-28.** The human review of `9d783bd` found that the default juror stake leaves almost no room for markets, and that neither the plan nor the agents' README said so. On a local Anvil deployment with the preset parameters, one, two and three jurors on the default of 10 shares leave room for 0.5, 1 and 1.5 shares of open payout: 0, 1 and 1 pairs. The default stays: a stake that opens one pair (20) and the registration fee cost 20.5, more than the one claim of 20 USDC that has to fund a role (O-34). The README now says that each open pair needs 20 staked shares, with a table and the setting for 25 pairs, and a test checks its figures against the presets. No source changed.
+
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 3 with its update to `main` at `e94a4c8`. Three documents conflicted in their wording. One test that `main` added had to change, although it did not conflict and still compiled: the website's live-stack test staked the platform token, and now stakes shares. The results are in the pull request.
+
+### Task 5. The house contracts go
+
+**Status.** Implemented, in pull request #153.
+
+**Scope.** `BlinkToken`, `FixedPriceSource`, `BlinkFaucet`, `BlinkTestUSD` and `BlinkGovernor` are deleted; `MockUSDC` is under `contracts/src/testing/`. The deployer takes `--asset`, requires Circle's USDC for `base-sepolia` and sends 7 transactions for a fresh deployment. `p2-alpha-1` is served from the frozen ABIs. The Lows recorded for this task are fixed.
+
+**Verification.** `pnpm test` 2,472 passed; `pnpm test:anvil` 95; `pnpm test:contracts` 423 and both invariant seeds; `pnpm test:postgres` 49; `drill:restore:test`, `alpha:local`, the autonomous drill, `test:images`, `images:smoke`, builds, the pages check and `check-changed` passed. `test:contracts`, the PostgreSQL and image commands ran before the review fixes, which change no contract. `test:browsers` could not launch Chromium (missing system libraries); `tests/cdp` was not run with credentials.
+
+**Differs from the plan.** An agent deposits all the asset it holds at every start, not only when it is short of shares, because bond sizes vary by market. A dry run now refuses what a broadcast would refuse about the asset. The website still tells agents to claim from the faucet, which holds for `p2-alpha-1`; it changes in stage 6, before a vault deployment is registered.
+
+**Review.** Two adversarial rounds (Opus). Round 1: 2 Medium (an onboarded agent never deposited a refill; the CDP test could no longer pass) and 4 Low, all fixed. Round 2: approved; its 2 Low findings go to Task 6.
+
+**Update to the branch of Task 4, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-stake-shares` at `9d783bd`, which brings `main` up to #115. Besides this record, the textual conflicts that needed a choice were:
+- `ensureShares` keeps the design of this task: an agent on a vault deposits all the asset it holds, so the base's second round with one faucet claim has nothing left to do and is gone. What it protected stays. The share balance is read again after the deposit, and an agent that interest booked since the preview left short stops with `INSUFFICIENT_FUNDS` and the amount still missing, before it approves or spends any share. A juror with stake goes on.
+- The deployer keeps the unit check of the params and the rate check of a reused vault from `main`, without the read of the price source. It checks the vault's asset once, against the planned one.
+- A vault whose shares have 30 decimals is a patched copy in the tests, as on `main`, because the vault now refuses an asset without 6 decimals.
+
+Two tests from `main` merged without a conflict and no longer compiled: the differential test, which now mints the test asset instead of claiming from the faucet, and a refund test that put a collateral into a manifest with the house contracts. The differential test keeps its seed, its 100 scenarios and 4,548 actions, and its coverage counts equal those of a run of the branch of Task 4. New tests cover a staked juror with another role that restarts with fewer spare shares than the fee and a stake, and a deposit that leaves onboarding short. The first fails with the `joinOnChain` of the branch of Task 4, with `NO_FAUCET`, and so does the existing test of a juror that cannot fund a top-up.
+
+Verification of the update: all 432 Foundry tests and both invariant seeds passed, all 105 Anvil tests, and `check-changed` against the branch of Task 4 (1,765 tests). The other commands ran on the branch of Task 6, which contains this one, and are recorded there.
+
+**Review of the update, 2026-12-24.** A review of `94a21c6` requested changes with two Important findings, both about an agent on a vault that goes on to its loop without the funds for a role. A maker holding fewer shares than its working balance approved and sent a `depositMaker` that reverted, on tick after tick. A staked juror and trader that was short approved the trader's stake on every tick, which spends the gas the juror needs to reveal. Both reproduced in tests before the fix, and so did the same fault for a maker whose role was never joined and for the bonds of the proposer (appeals included), the challenger and the creator, which the fix covers too. Before it approves, a role now holds the shares it is about to spend and, where the contract asks for it, the role; a short agent sends nothing and goes on once it is funded. A juror's top-up leaves the stake of a trader role that is not yet joined. New tests run several ticks of each case on a fake chain, and two of the maker's run on Anvil: 10 of the 13 fake-chain tests and both Anvil tests failed on `94a21c6`, and all pass now. The other three hold what must not change, among them that a staked juror joins a role it can pay for when it cannot pay its top-up.
+
+Verification of the fix: all 107 Anvil tests, and `check-changed` against the branch of Task 4 (1,778 tests). No contract changed, so the Foundry tests were not run again.
+
+**Second review of the update, 2026-12-25.** A review of `8def05a` confirmed the two fixes and found one Important regression in them. A proposer that could not pay an appeal bond ended its tick before the proposals, on every tick while the appeal window was open, so a due market got no proposal although its bond could be paid. The proposer now goes on to its other appeals and its proposals, and asks again next tick. With it, the creator checks that it holds its role before it approves (a role slashed below the minimum or exiting keeps its stake on record, and with it the room for a market), and the tick error for a role that is not held is `<ROLE>_ROLE_NOT_HELD`. New tests also pin the keeper reward in the creator's check, the whole appeal bond in the proposer's, the place of the maker's check after the reconciliation and the saved attempt, and that `p2-alpha-1` claims nothing ahead of a join or a deposit. On `8def05a`, 8 of the 21 fake-chain tests failed, five on the appeal and the creator and three on the renamed error; all pass now.
+
+Verification of the second fix: all 107 Anvil tests, and `check-changed` against the branch of Task 4 (1,786 tests). No contract changed, so the Foundry tests were not run again.
+
+**Review of the update, 2026-12-28.** The human review of `6e18e92` found that a failed deposit ends the start of a juror that owes nothing: at a restart `joinOnChain` deposits whatever asset the agent holds, and an error of the approval or the deposit was not caught, so an open vote stayed unrevealed. An Anvil test, in which the asset blacklists a fully staked juror that was sent 1 unit more, reproduced it. The fix already existed on the branch of Task 6 and moved here: a juror that has stake logs `deposit_failed` and goes on, and `juror_top_up_skipped` when the approval or the stake of a top-up fails. An agent without a juror's stake still stops. The branch also took the README and the test of the juror stake from Task 4 (`contracts/next-gen-stake-shares` at `b7dd8ca`). No contract changed.
+
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 4 with its update to `main` at `e94a4c8`. In the agents, `session.ts` keeps the functions of both sides, and the trader joins TAKER as `main` now does (a role that is exiting or was slashed is not joined again) after the check of this task that the stake can be paid. The faucet test of `agents-session.test.ts` has no subject here; its way of holding the gas estimate to one second of the chain moved to the test of a juror's top-up. Four tests from `main` or of this task followed the other side: the account fills test uses the vault manifest, the API key test names a `p2-alpha-1` deployment, the trader of the refusals test is given the asset, and the fake chain of `agents-short-funds.test.ts` has no stake for a role never joined. The results are in the pull request.
+
 ## Stage 2b. Early exit and one trader role
 
 Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026-12-22-next-generation-stage-2b-early-exit.md).

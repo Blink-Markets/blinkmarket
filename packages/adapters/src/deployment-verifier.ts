@@ -1,6 +1,7 @@
 import {
   bytesToHex,
   encodeAbiParameters,
+  erc20Abi,
   getAddress,
   hexToBytes,
   keccak256,
@@ -17,17 +18,20 @@ import {
 } from "viem";
 import {
   collateralOf,
+  hasHouseContracts,
   requireDeployment,
   type ProtocolDeployment,
 } from "@blink/schemas";
 import { protocolAbiFor } from "./protocol-abi-generations.js";
 import {
+  ANCHOR_CONTRACT,
+  ASSET_DECIMALS,
   fromChain,
   generationIndexOf,
   GENERATION_SLOT_CONTRACTS,
   loadProtocolArtifacts,
   paramsTupleOf,
-  SHARED_SLOT_CONTRACTS,
+  requiredAssetOf,
   VAULT_CONTRACT,
   VAULT_DECIMALS_OFFSET,
   type ProtocolArtifact,
@@ -171,6 +175,16 @@ export const manifestDigest = (manifest: ProtocolDeployment): Hex =>
 const sameAddress = (a: string, b: string) =>
   a.toLowerCase() === b.toLowerCase();
 
+// Which contract each shared slot holds; all but the anchor are p2-alpha-1's house contracts.
+const SHARED_SLOT_CONTRACTS = {
+  faucet: "BlinkFaucet",
+  busd: "BlinkTestUSD",
+  token: "BlinkToken",
+  priceSource: "FixedPriceSource",
+  governor: "BlinkGovernor",
+  anchor: ANCHOR_CONTRACT,
+} as const;
+
 // The vault's own getters; the share's decimals are the asset's plus VAULT_DECIMALS_OFFSET.
 const vaultReads = parseAbi([
   "function asset() view returns (address)",
@@ -233,7 +247,7 @@ export function expectedImmutables(
   self: string,
   manifest: ProtocolDeployment,
 ): Record<string, Hex> {
-  const { shared, generation, chainId } = manifest;
+  const { generation, chainId } = manifest;
   const a = addressWord;
   const links = {
     registry: a(generation.registry),
@@ -243,28 +257,6 @@ export function expectedImmutables(
     collateral: a(collateralOf(manifest).address),
   };
   switch (name) {
-    case "BlinkFaucet":
-      return {
-        "BlinkFaucet.busd": a(shared.busd),
-        "BlinkFaucet.token": a(shared.token),
-      };
-    case "BlinkTestUSD":
-      return { "BlinkTestUSD.minter": a(shared.faucet) };
-    case "BlinkToken":
-      return {
-        "BlinkToken.minter": a(shared.faucet),
-        ...eip712Immutables("Blink Test Token", "1", chainId, self),
-      };
-    case "FixedPriceSource":
-      return {
-        "FixedPriceSource.tokenPriceMicros": word(BigInt(manifest.tokenPriceMicros)),
-      };
-    case "BlinkGovernor":
-      return {
-        "BlinkGovernor.adoptionDelay": word(manifest.governor.adoptionDelay),
-        "GovernorVotes._token": a(shared.token),
-        ...eip712Immutables("Blink Governor", "1", chainId, self),
-      };
     case "BlinkAnchor":
       return {};
     case "MockYieldVault": {
@@ -284,8 +276,6 @@ export function expectedImmutables(
         "BlinkRegistry.jurors": links.jurors,
         "BlinkRegistry.markets": links.markets,
         "BlinkRegistry.resolution": links.resolution,
-        "BlinkRegistry.token": a(shared.token),
-        "BlinkRegistry.priceSource": a(shared.priceSource),
         "BlinkRegistry.treasury": a(manifest.treasury),
         "BlinkRegistry.previousRegistry": a(
           generation.previousRegistry ?? zeroAddress,
@@ -296,9 +286,7 @@ export function expectedImmutables(
         "BlinkJurors.registry": links.registry,
         "BlinkJurors.markets": links.markets,
         "BlinkJurors.resolution": links.resolution,
-        "BlinkJurors.token": a(shared.token),
         "BlinkJurors.collateral": links.collateral,
-        "BlinkJurors.priceSource": a(shared.priceSource),
         "BlinkJurors.treasury": a(manifest.treasury),
       };
     case "BlinkMarkets":
@@ -358,7 +346,8 @@ function runtimeDifference(
 
 /**
  * Checks a manifest v2 against the chain: code against the artifacts, registry params and
- * address cross-links, faucet-created assets and their minters, the governor and the anchor.
+ * address cross-links, the anchor, and for a deployment with the house contracts the faucet-created
+ * assets and their minters, the governor and the price source.
  * Every check runs against one head block; a failing check never stops the others.
  */
 export async function verifyProtocolDeployment(
@@ -466,11 +455,11 @@ export async function verifyProtocolDeployment(
   // Each slot is backed by exactly the record of the contract that belongs there.
   await check("slots", async () => {
     const wrong = [
-      ...Object.entries(SHARED_SLOT_CONTRACTS).map(
-        ([slot, name]) =>
+      ...Object.entries(manifest.shared).map(
+        ([slot, address]) =>
           [
-            name,
-            manifest.shared[slot as keyof typeof manifest.shared],
+            SHARED_SLOT_CONTRACTS[slot as keyof typeof SHARED_SLOT_CONTRACTS],
+            address,
           ] as const,
       ),
       ...Object.entries(GENERATION_SLOT_CONTRACTS).map(
@@ -493,6 +482,14 @@ export async function verifyProtocolDeployment(
   });
 
   const { shared, generation } = manifest;
+  const house = hasHouseContracts(manifest) ? manifest : undefined;
+  // What only p2-alpha-1 is linked to: with a vault, jurors stake its shares.
+  const houseLinks: [string, string][] = house
+    ? [
+        ["token", house.shared.token],
+        ["priceSource", house.shared.priceSource],
+      ]
+    : [];
   const collateral = collateralOf(manifest);
   // Every contract is read with the ABI of this deployment (by its abiHash), not the current one.
   const abis = protocolAbiFor(manifest);
@@ -533,8 +530,9 @@ export async function verifyProtocolDeployment(
       ["markets", a.markets, generation.markets],
       ["resolution", a.resolution, generation.resolution],
       ["collateral", a.collateral, collateral.address],
-      ["token", a.token, shared.token],
-      ["priceSource", a.priceSource, shared.priceSource],
+      ...houseLinks.map(
+        ([k, expected]): [string, string, string] => [k, a[k as "token" | "priceSource"], expected],
+      ),
       ["treasury", a.treasury, manifest.treasury],
       [
         "previousRegistry",
@@ -556,9 +554,8 @@ export async function verifyProtocolDeployment(
         ["registry", generation.registry],
         ["markets", generation.markets],
         ["resolution", generation.resolution],
-        ["token", shared.token],
+        ...houseLinks,
         ["collateral", collateral.address],
-        ["priceSource", shared.priceSource],
         ["treasury", manifest.treasury],
       ],
     ],
@@ -609,8 +606,12 @@ export async function verifyProtocolDeployment(
       const asset = await readOrUndefined(vault.vault, vaultReads, "asset");
       if (typeof asset !== "string" || !sameAddress(asset, vault.asset))
         issues.push("asset() is " + asset + ", expected " + vault.asset);
-      if (!sameAddress(vault.asset, shared.busd))
-        issues.push("the asset is not shared.busd");
+      const assetDecimals = await readOrUndefined(vault.asset, erc20Abi, "decimals");
+      if (assetDecimals !== ASSET_DECIMALS)
+        issues.push("the asset counts in " + assetDecimals + " decimals, expected " + ASSET_DECIMALS);
+      const required = requiredAssetOf(manifest.params);
+      if (required && !sameAddress(vault.asset, required))
+        issues.push("the asset " + vault.asset + " is not Circle's USDC " + required);
       const decimals = await readOrUndefined(vault.vault, vaultReads, "decimals");
       if (decimals !== vault.decimals)
         issues.push("decimals() is " + decimals + ", expected " + vault.decimals);
@@ -626,81 +627,71 @@ export async function verifyProtocolDeployment(
         issues.push("markets.UNIT() is " + unit + ", expected " + collateral.unit);
       if (issues.length) return issues.join("; ");
     });
-  await check("faucet", async () =>
-    firstFailure([
-      expectAddress(
-        "faucet",
-        shared.faucet,
-        abis.faucet,
-        "busd",
-        shared.busd,
-      ),
-      expectAddress(
-        "faucet",
-        shared.faucet,
-        abis.faucet,
-        "token",
-        shared.token,
-      ),
-      expectAddress(
-        "busd",
-        shared.busd,
-        abis.busd,
-        "minter",
-        shared.faucet,
-      ),
-      expectAddress(
-        "token",
-        shared.token,
-        abis.token,
-        "minter",
-        shared.faucet,
-      ),
-    ]),
-  );
-  await check("governor", async () => {
-    const wrongToken = await expectAddress(
-      "governor",
-      shared.governor,
-      abis.governor,
-      "token",
-      shared.token,
+  if (house) {
+    await check("faucet", async () =>
+      firstFailure([
+        expectAddress(
+          "faucet",
+          house.shared.faucet,
+          abis.faucet,
+          "busd",
+          house.shared.busd,
+        ),
+        expectAddress(
+          "faucet",
+          house.shared.faucet,
+          abis.faucet,
+          "token",
+          house.shared.token,
+        ),
+        expectAddress(
+          "busd",
+          house.shared.busd,
+          abis.busd,
+          "minter",
+          house.shared.faucet,
+        ),
+        expectAddress(
+          "token",
+          house.shared.token,
+          abis.token,
+          "minter",
+          house.shared.faucet,
+        ),
+      ]),
     );
-    if (wrongToken) return wrongToken;
-    for (const [fn, expected] of [
-      ["votingDelay", BigInt(manifest.governor.votingDelay)],
-      ["votingPeriod", BigInt(manifest.governor.votingPeriod)],
-      ["proposalThreshold", BigInt(manifest.governor.proposalThreshold)],
-      ["adoptionDelay", BigInt(manifest.governor.adoptionDelay)],
-    ] as const)
-      if (
-        (await read(shared.governor, abis.governor, fn)) !==
-        expected
-      )
-        return "governor." + fn + " differs from the manifest";
-  });
-  await check("priceSource", async () => {
-    if (
-      (await read(
-        shared.priceSource,
-        abis.priceSource,
-        "tokenPriceMicros",
-      )) !== BigInt(manifest.tokenPriceMicros)
-    )
-      return "tokenPriceMicros differs from the manifest";
-    // With a vault the price must count one token as one unit of its shares, or the security bound compares
-    // amounts of different scale.
-    if (
-      manifest.collateral &&
-      BigInt(manifest.tokenPriceMicros) !== collateralOf(manifest).unit
-    )
-      return (
-        "tokenPriceMicros is " +
-        manifest.tokenPriceMicros +
-        ", the collateral's unit is " +
-        collateralOf(manifest).unit
+    await check("governor", async () => {
+      const wrongToken = await expectAddress(
+        "governor",
+        house.shared.governor,
+        abis.governor,
+        "token",
+        house.shared.token,
       );
-  });
+      if (wrongToken) return wrongToken;
+      for (const [fn, expected] of [
+        ["votingDelay", BigInt(house.governor.votingDelay)],
+        ["votingPeriod", BigInt(house.governor.votingPeriod)],
+        ["proposalThreshold", BigInt(house.governor.proposalThreshold)],
+        ["adoptionDelay", BigInt(house.governor.adoptionDelay)],
+      ] as const)
+        if (
+          (await read(house.shared.governor, abis.governor, fn)) !==
+          expected
+        )
+          return "governor." + fn + " differs from the manifest";
+    });
+    await check("priceSource", async () => {
+      if (
+        (await read(
+          house.shared.priceSource,
+          abis.priceSource,
+          "tokenPriceMicros",
+        )) !== BigInt(house.tokenPriceMicros)
+      )
+        return "tokenPriceMicros differs from the manifest";
+    });
+  }
   await check("anchor", async () => {
     const code = await client.getCode({
       address: shared.anchor as Address,

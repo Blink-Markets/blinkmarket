@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:net";
 import { test } from "node:test";
 import {
   encodeFunctionData,
@@ -26,6 +28,7 @@ import {
 } from "../../packages/client/src/index.ts";
 import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { quoteTypes, type QuoteFields } from "../../packages/schemas/src/index.ts";
+import { stakeSharesCalls } from "../helpers/shares.ts";
 import { rebuildChainProjection } from "../../packages/application/src/chain-indexer.ts";
 import { postgresProtocolIndexStore } from "../../packages/adapters/src/protocol-index-store.ts";
 import {
@@ -36,6 +39,7 @@ import {
   type LocalAlpha,
   type PlatformName,
 } from "../../scripts/local-alpha.ts";
+import { jumpChainTo } from "../helpers/chain-jump.ts";
 import { contractWalletArtifacts } from "../helpers/contract-wallet.ts";
 // The interruption and reaper tests: they register themselves and run before the lifecycle.
 import "../helpers/alpha-platform-interrupts.ts";
@@ -154,6 +158,26 @@ async function deployWallet(alpha: LocalAlpha, owner: LocalAccount) {
   return receipt.contractAddress as Address;
 }
 
+test("a platform starts while another process holds the worker's default port", { timeout: 180_000 }, async () => {
+  assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
+  const holder = createServer();
+  // Taken already, by whoever: just as good.
+  const held = once(holder, "listening").catch((error: NodeJS.ErrnoException) => assert.equal(error.code, "EADDRINUSE"));
+  holder.listen(3002, "127.0.0.1");
+  await held;
+  try {
+    const alpha = await startLocalAlpha({ adminUrl });
+    try {
+      assert.notEqual(new URL(alpha.workerUrl).port, "3002");
+      assert.equal((await fetch(alpha.workerUrl + "/health/ready")).status, 200);
+    } finally {
+      await alpha.stop();
+    }
+  } finally {
+    holder.close();
+  }
+});
+
 test(
   "infrastructure alone serves a normal market lifecycle for independent actors",
   { skip, timeout: 900_000 },
@@ -208,32 +232,17 @@ async function scenario(alpha: LocalAlpha) {
   const forecasterA = accounts.taker2;
   const forecasterB = taker; // the taker also forecasts, with a second role
 
-  /** Moves the chain clock to `seconds` and returns once the index holds a block of that time. */
-  const jumpChainTo = async (seconds: bigint) => {
-    // Anvil refuses a timestamp behind its head, and a heartbeat block can pass one that is near.
-    if ((await alpha.chainNow()) < seconds - 2n) {
-      await anvil.setNextTimestamp(seconds);
-      await anvil.mine();
-    }
-    await alpha.waitForChainTime(seconds);
-    const { number } = await anvil.publicClient.getBlock();
-    await wait(`the index at block ${number} after a chain jump`, async () => {
-      const { index } = await anonymous.getDeployment();
-      return !index.stale && BigInt(index.indexedBlock) >= number;
-    });
-  };
+  const jumpTo = (seconds: bigint) => jumpChainTo({ anvil, client: anonymous, pollMs: POLL_MS }, seconds);
 
-  // --- Identity and roles (faucet claim, registration, role stakes) -------------------------------
+  // --- Identity and roles (shares from the local asset, registration, role stakes) -------------------------------
   assert.equal((await anonymous.getConfig()).chainId, 84532);
   assert.deepEqual((await anonymous.getDeployment()).deployment.generation, d.generation);
   await alpha.onboard(creator, ROLE.CREATOR);
   // Market creation is bounded by what the jurors have at stake: the stake that carries a level-0 round costs a tenth
-  // of its value, so the market of 100 pairs needs 2,000 tokens, two faucet grants.
-  const stake = 1000n * 10n ** 18n;
+  // of its value, so two jurors' 900 shares leave room for 90 pairs.
   for (const staker of [juror, secondJuror]) {
     await alpha.onboard(staker, null);
-    await write(staker, d.shared.token, erc20Abi as Abi, "approve", [d.generation.jurors, stake]);
-    await write(staker, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);
+    for (const [address, abi, fn, args] of stakeSharesCalls(d)) await write(staker, address as Address, abi, fn, args);
   }
 
   // --- A human suggestion, claimed by the creator and linked by suggestionId ----------------------
@@ -334,7 +343,7 @@ async function scenario(alpha: LocalAlpha) {
   assert.deepEqual(await anonymous.getMarketSpec(ref, specHash).then((s) => s.suggestionId), suggestionId);
 
   // --- Open ----------------------------------------------------------------------------------------
-  await jumpChainTo(openAt);
+  await jumpTo(openAt);
   await write(keeper, markets, protocolAbi.markets, "open", [marketId]);
   await wait("market OPEN", async () => (await anonymous.getMarket(ref)).market.state === "OPEN");
 
@@ -504,7 +513,7 @@ async function scenario(alpha: LocalAlpha) {
   assert.equal(anchored.by.toLowerCase(), keeper.address.toLowerCase());
 
   // --- Propose, finalize unchallenged, distribute fees, redeem -------------------------------------
-  await jumpChainTo(closeAt);
+  await jumpTo(closeAt);
   await requireRemaining(alpha, "proposal", proposalDeadline, PROPOSE_SECONDS);
   const proposed = await write(proposer, d.generation.resolution, protocolAbi.resolution, "propose", [
     marketId,
@@ -518,7 +527,7 @@ async function scenario(alpha: LocalAlpha) {
     return found.market.state === "PROPOSED" ? found : null;
   });
   assert.equal(proposal.proposal?.outcome, "YES");
-  await jumpChainTo(challengeEnd);
+  await jumpTo(challengeEnd);
   await write(keeper, d.generation.resolution, protocolAbi.resolution, "finalizeUnchallenged", [marketId]);
   await wait("market FINAL", async () => (await anonymous.getMarket(ref)).market.state === "FINAL");
   const distributed = await write(keeper, markets, protocolAbi.markets, "distributeFees", [marketId]);

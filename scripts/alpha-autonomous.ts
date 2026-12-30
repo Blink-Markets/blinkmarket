@@ -83,7 +83,7 @@ export async function waitFor<T>(what: string, until: number, read: () => Promis
 
 async function startActors(world: World, worldPath: string, apiUrl: string, rpcUrl: string, stateDir: string, actors: Actor[]): Promise<void> {
   const roster = Object.entries(world.agents);
-  // Juror stake must precede creation-dispute snapshots; send handles the faucet checkpoint gas race.
+  // Juror stake must precede creation-dispute snapshots.
   const ordered = roster.map(([name, actor]) => ({ name, actor, slot: roster.findIndex(([other]) => other === name) }))
     .sort((a, b) => Number(a.actor.roles.includes("creator")) - Number(b.actor.roles.includes("creator")) || Number(b.actor.roles.includes("juror")) - Number(a.actor.roles.includes("juror")));
   for (const { name, actor, slot } of ordered) {
@@ -99,6 +99,8 @@ async function startActors(world: World, worldPath: string, apiUrl: string, rpcU
       BLINK_AGENT_STATE_DIR: join(stateDir, name),
       // The local chain mines one block a second: the agents read events to the head, as the drill's timings assume.
       BLINK_LOG_CONFIRMATIONS: "0",
+      // The drill opens 25 pairs, which need 500 staked shares: its three jurors stake 600.
+      ...(actor.roles.includes("juror") ? { BLINK_JUROR_STAKE: "200" } : {}),
     };
     const child = spawn(process.execPath, ["--import", "tsx", "examples/agents/src/main.ts"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     const tail: string[] = [];
@@ -365,9 +367,8 @@ async function main() {
     if (failure) throw failure;
 
     if (agentExited) {
-      const nextClaimAt = await platform.anvil.publicClient.readContract({ address: deployment.shared.faucet as Address, abi: agentAbi.faucet, functionName: "nextClaimAt", args: [agentExited.account.address] });
-      const balance = await platform.anvil.publicClient.readContract({ address: collateral.address as Address, abi: agentAbi.usd, functionName: "balanceOf", args: [agentExited.account.address] });
-      failure = new Error(`AGENT_EXIT:${agentExited.name}:${agentExited.child.exitCode}:address=${agentExited.account.address}:faucetNext=${nextClaimAt}:collateralBalance=${balance}`);
+      const balanceOf = (token: string) => platform!.anvil.publicClient.readContract({ address: token as Address, abi: agentAbi.usd, functionName: "balanceOf", args: [agentExited!.account.address] });
+      failure = new Error(`AGENT_EXIT:${agentExited.name}:${agentExited.child.exitCode}:address=${agentExited.account.address}:assetBalance=${await balanceOf(collateral.asset!)}:collateralBalance=${await balanceOf(collateral.address)}`);
     }
 
     for (const actor of actors) for (const role of actor.roles) if (roleId[role] !== undefined) {

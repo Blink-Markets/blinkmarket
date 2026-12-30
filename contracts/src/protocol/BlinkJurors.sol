@@ -4,7 +4,6 @@ pragma solidity 0.8.30;
 import {IBlinkJurors} from "./interfaces/IBlinkJurors.sol";
 import {IBlinkRegistry} from "./interfaces/IBlinkRegistry.sol";
 import {IBlinkMarkets} from "./interfaces/IBlinkMarkets.sol";
-import {IBlinkPriceSource} from "./interfaces/IBlinkPriceSource.sol";
 import {GenerationAddresses, Params, Role} from "./BlinkTypes.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
@@ -13,8 +12,9 @@ import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
-/// @dev Token held here splits three ways, tracked apart: staked (checkpointed), pending unstakes, and slashed
-/// tokens awaiting `reward`. token.balanceOf(this) >= totalStaked() + totalPending + undistributedSlashed.
+/// @dev Stakes and rewards are one token, the collateral. The one solvency rule: the balance covers four sums,
+/// collateral.balanceOf(this) >= totalStaked() + totalPending + undistributedSlashed + rewardsOwed.
+/// A balance alone therefore says nothing: every payout lowers the sum it is paid from.
 contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     using SafeERC20 for IERC20;
     using Checkpoints for Checkpoints.Trace208;
@@ -67,9 +67,7 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     IBlinkRegistry public immutable registry;
     address public immutable markets;
     address public immutable resolution;
-    IERC20 public immutable token;
     IERC20 public immutable collateral;
-    IBlinkPriceSource public immutable priceSource;
     address public immutable treasury;
 
     // A juror's checkpoint packs its stake in the low STAKE_BITS bits and, above them, the mask of the levels whose
@@ -93,14 +91,13 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     // jurors with a vote in an unsettled dispute cannot withdraw (resolution locks and unlocks)
     mapping(address => uint256) public openVotes;
 
-    // bUSD streams linearly over REWARD_STREAM_SECONDS (Synthetix StakingRewards); rewardRate is scaled by RATE_PRECISION
+    // Rewards stream linearly over REWARD_STREAM_SECONDS (Synthetix StakingRewards); rewardRate is scaled by RATE_PRECISION
     uint256 public rewardPerTokenStored;
     uint256 public rewardRate;
     uint256 public periodFinish;
     uint256 public lastUpdateTime;
     uint256 private forfeitRemainder; // sub-micro part of stream time that elapsed with nothing staked
-    // notified bUSD not yet claimed by jurors nor sent to the treasury: accrued-unclaimed + unstreamed + dust.
-    // collateral.balanceOf(this) >= rewardsOwed
+    // notified rewards not yet claimed by jurors nor sent to the treasury: accrued-unclaimed + unstreamed + dust.
     uint256 public rewardsOwed;
     mapping(address => uint256) public userRewardPerTokenPaid;
     mapping(address => uint256) public rewards;
@@ -109,15 +106,12 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         if (block.chainid != 84532) revert WrongChain();
         if (
             a.jurors != address(this) || a.registry == address(0) || a.markets == address(0)
-                || a.resolution == address(0) || a.collateral == address(0) || a.token == address(0)
-                || a.priceSource == address(0) || a.treasury == address(0)
+                || a.resolution == address(0) || a.collateral == address(0) || a.treasury == address(0)
         ) revert WrongAddress();
         registry = IBlinkRegistry(a.registry);
         markets = a.markets;
         resolution = a.resolution;
-        token = IERC20(a.token);
         collateral = IERC20(a.collateral);
-        priceSource = IBlinkPriceSource(a.priceSource);
         treasury = a.treasury;
     }
 
@@ -127,7 +121,7 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         _settle(msg.sender);
         (uint256 current,) = _unpack(_stake[msg.sender].latest());
         _setStake(msg.sender, current + amount, _maskNow(msg.sender));
-        token.safeTransferFrom(msg.sender, address(this), amount);
+        collateral.safeTransferFrom(msg.sender, address(this), amount);
         emit Staked(msg.sender, amount);
     }
 
@@ -156,7 +150,7 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         if (openVotes[msg.sender] > 0) revert OpenVotes();
         delete pendingUnstake[msg.sender];
         totalPending -= u.amount;
-        token.safeTransfer(msg.sender, u.amount);
+        collateral.safeTransfer(msg.sender, u.amount);
         emit UnstakeWithdrawn(msg.sender, u.amount);
     }
 
@@ -223,14 +217,10 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
         return _totalStake.latest();
     }
 
-    /// @dev The cost of the stake that can carry a level-0 round: just over half of the level-0 quorum, not half of all
-    /// stake. Multiplied first, divided once, so it rounds down (the conservative side).
-    /// The result is in the unit of `priceSource.tokenPriceMicros()`, and createMarket and requestUnstake compare it with
-    /// payouts in collateral base units. So the price must be collateral base units per 1e18 token units: 1e6 a unit for
-    /// the 6-decimal bUSD, 1e18 a unit for 18-decimal shares. No contract checks it. A price in 6 decimals on an
-    /// 18-decimal collateral blocks every market; one in 18 decimals on a 6-decimal collateral removes the bound silently.
+    /// @dev The cost, in collateral base units, of the stake that can carry a level-0 round: just over half of the
+    /// level-0 quorum, not half of all stake. Multiplied first, divided once, so it rounds down (the conservative side).
     function attackCostMicros() public view returns (uint256) {
-        return totalStaked() * priceSource.tokenPriceMicros() * registry.params().quorumBps[0] / (1e18 * 10_000 * 2);
+        return totalStaked() * registry.params().quorumBps[0] / (10_000 * 2);
     }
 
     /// @dev Streams the amount. With no stream running it starts a full REWARD_STREAM_SECONDS period. A running
@@ -238,25 +228,28 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     /// top-up cannot push the end back; only when less than MIN_STREAM_SECONDS remain is the end moved out to that
     /// minimum, so the amount never streams in a rush. With nothing staked the amount goes straight to the
     /// treasury, as does stream time that elapses with nothing staked, so a later staker never collects a past
-    /// window.
-    function notifyReward(uint256 busdAmount) external nonReentrant {
+    /// window. The amount must have arrived on top of the stakes, pending unstakes, slashed stake and rewards owed.
+    function notifyReward(uint256 amount) external nonReentrant {
         if (msg.sender != markets && msg.sender != resolution) revert UnauthorizedCaller();
-        if (busdAmount == 0) return; // a zero juror share must not block the caller's settlement
+        if (amount == 0) return; // a zero juror share must not block the caller's settlement
         _accrue();
-        if (collateral.balanceOf(address(this)) < rewardsOwed + busdAmount) revert RewardNotFunded();
-        if (_totalStake.latest() == 0) {
-            _toTreasury(busdAmount);
+        uint256 staked = _totalStake.latest();
+        if (collateral.balanceOf(address(this)) < staked + totalPending + undistributedSlashed + rewardsOwed + amount) {
+            revert RewardNotFunded();
+        }
+        if (staked == 0) {
+            _toTreasury(amount);
             return;
         }
-        rewardsOwed += busdAmount;
+        rewardsOwed += amount;
         uint256 remaining = block.timestamp < periodFinish ? periodFinish - block.timestamp : 0;
         uint256 leftover = remaining * rewardRate;
         uint256 duration = remaining == 0 ? REWARD_STREAM_SECONDS : Math.max(remaining, MIN_STREAM_SECONDS);
         // the rate rounds down, so the stream never pays more than was notified; the dust stays in rewardsOwed
-        rewardRate = (busdAmount * RATE_PRECISION + leftover) / duration;
+        rewardRate = (amount * RATE_PRECISION + leftover) / duration;
         lastUpdateTime = block.timestamp;
         periodFinish = block.timestamp + duration;
-        emit RewardNotified(msg.sender, busdAmount, rewardPerTokenStored, rewardRate, periodFinish);
+        emit RewardNotified(msg.sender, amount, rewardPerTokenStored, rewardRate, periodFinish);
     }
 
     function unstreamedRewards() external view returns (uint256) {
@@ -264,8 +257,8 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
     }
 
     /// @dev Takes from stake first, then from a pending unstake so requesting an exit cannot dodge a slash.
-    /// Capped at what the juror still has so a slash never reverts resolution. Tokens sent to this contract
-    /// stay here as undistributedSlashed.
+    /// Capped at what the juror still has so a slash never reverts resolution. Stake slashed to this contract
+    /// stays here as undistributedSlashed.
     function slash(address juror, uint256 amount, address to) external nonReentrant {
         if (msg.sender != resolution) revert UnauthorizedCaller();
         _settle(juror);
@@ -280,16 +273,16 @@ contract BlinkJurors is IBlinkJurors, ReentrancyGuard {
             totalPending -= fromPending;
         }
         if (to == address(this)) undistributedSlashed += taken;
-        else token.safeTransfer(to, taken);
+        else collateral.safeTransfer(to, taken);
         emit Slashed(juror, amount, taken, to);
     }
 
-    function reward(address juror, uint256 tokenAmount) external nonReentrant {
+    function reward(address juror, uint256 amount) external nonReentrant {
         if (msg.sender != resolution) revert UnauthorizedCaller();
-        if (tokenAmount > undistributedSlashed) revert InsufficientSlashed();
-        undistributedSlashed -= tokenAmount;
-        token.safeTransfer(juror, tokenAmount);
-        emit JurorRewarded(juror, tokenAmount);
+        if (amount > undistributedSlashed) revert InsufficientSlashed();
+        undistributedSlashed -= amount;
+        collateral.safeTransfer(juror, amount);
+        emit JurorRewarded(juror, amount);
     }
 
     function lockVote(address juror) external {

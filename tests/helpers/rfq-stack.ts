@@ -42,7 +42,7 @@ import { deployAlphaProtocol, startAnvil } from "./anvil.ts";
 import { contractWalletArtifacts } from "./contract-wallet.ts";
 import { createTestDatabase } from "./database.ts";
 import { seedProtocolDeployment } from "./protocol-index.ts";
-import { claimAsSharesCalls, type Call } from "./shares.ts";
+import { mintAssetCall, mintSharesCalls, stakeSharesCalls, type Call } from "./shares.ts";
 
 export const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, Abi>;
 export type Who =
@@ -217,11 +217,11 @@ export async function startRfqStack() {
     const vault = collateralOf(d).address;
     /**
      * The calls an account makes to join the protocol as `role`; sent by the account itself, and `holder` is that
-     * account: claim the bUSD, turn all of it into vault shares, approve the shares, register and join.
+     * account: mint the asset, turn all of it into vault shares, approve the shares, register and join.
      */
     const onboardingCalls = (role: number | null, holder: Address) => {
       const calls: Call[] = [
-        ...claimAsSharesCalls(d, holder),
+        ...mintSharesCalls(d, holder),
         ...[d.generation.registry, markets, d.generation.resolution].map(
           (spender): [string, Abi, string, readonly unknown[]] => [
             vault,
@@ -259,10 +259,16 @@ export async function startRfqStack() {
         await loop;
         if (syncError) throw syncError;
       },
-      /** An EOA joins the protocol (faucet, approvals, register, role). */
+      /** An EOA joins the protocol (shares, approvals, register, role). */
       async onboard(who: Who, role: number | null) {
         for (const [address, abi, fn, args] of onboardingCalls(role, anvil.accounts[who].address))
           await write(anvil.accounts[who], address, abi, fn, args);
+      },
+      /** The asset an agent needs before it starts: it claims from no faucet. */
+      async fundAsset(who: Who) {
+        const { asset } = collateralOf(d) as { asset: Address };
+        const [address, abi, fn, args] = mintAssetCall(asset, anvil.accounts[who].address);
+        await write(anvil.accounts[who], address as Address, abi, fn, args);
       },
       /** A contract wallet does the same through its owner. */
       async onboardWallet(wallet: Address, owner: LocalAccount, role: number | null) {
@@ -280,16 +286,12 @@ export async function startRfqStack() {
       },
       /**
        * createMarket is bounded by what the jurors have at stake: the stake that carries a level-0 round costs a tenth of
-       * its value, and the faucet grants 1,000 tokens an account, so three accounts stake the grant (room for 150 pairs).
+       * its value, and one claim buys under 1,000 shares, so three accounts stake 900 each (room for 135 pairs).
        */
       async stakeJurors() {
-        const stake = 1000n * 10n ** 18n;
-        for (const juror of [anvil.accounts.arbiter, anvil.account(10), anvil.account(11)]) {
-          for (const [address, abi, fn, args] of onboardingCalls(null, juror.address))
+        for (const juror of [anvil.accounts.arbiter, anvil.account(10), anvil.account(11)])
+          for (const [address, abi, fn, args] of [...onboardingCalls(null, juror.address), ...stakeSharesCalls(d)])
             await write(juror, address, abi, fn, args);
-          await write(juror, d.shared.token, erc20Abi as Abi, "approve", [d.generation.jurors, stake]);
-          await write(juror, d.generation.jurors, protocolAbi.jurors, "stake", [stake]);
-        }
       },
       /** A class-B market, open now, closing `closeIn` seconds from now; its spec is stored unless `readableSpec` is false; `maxPairs` counts against the jurors' security room and the creator's limit (25 pairs at the minimum stake). */
       async createOpenMarket(closeIn = 600n, readableSpec = true, maxPairs = 10n) {

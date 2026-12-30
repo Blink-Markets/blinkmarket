@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type AttentionItem, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
+import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
 import { formatUnixUtc } from "../../content/market-view.ts";
 import { useReading } from "../../lib/when-idle.ts";
 import { Link } from "../Link";
@@ -182,7 +182,7 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
   const live = view.positions.filter((p) => p.status !== "finished");
   const finished = view.positions.filter((p) => p.status === "finished");
   const of = (status: PositionRow["status"]) => live.filter((p) => p.status === status).length;
-  const { asset, juror, forecasts, result } = view;
+  const { asset, jurorAsset, juror, forecasts, result } = view;
   return (
     <>
       <div className={styles.source}>
@@ -194,7 +194,7 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
       {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets or the oldest trades can be missing, and the lists and totals are not complete.</p>}
 
       {/* A read that is behind, partial or old cannot say that of what it reads there is nothing to redeem or withdraw. */}
-      <Attention items={view.attention} asset={asset} whole={!view.stale && !view.incomplete && failed === undefined} />
+      <Attention view={view} whole={!view.stale && !view.incomplete && failed === undefined} />
 
       <div className={styles.facts} data-testid="agent-facts">
         <Fact label="Ready to claim" value={money(view.claimable, asset)} test="claimable">
@@ -209,7 +209,7 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
           {result !== null && result.uncounted > 0 && <span>{count(result.uncounted, "final market", "final markets")} not counted: not all trades were read</span>}
         </Fact>
         <Fact label="Locked stakes" value={money(view.stake, asset)} test="stake">
-          {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString())} as juror</span>}
+          {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString(), jurorAsset)} as juror</span>}
         </Fact>
         <Fact label="Markets created" value={String(view.created.length)} test="created">
           {view.created.length > 0 && <span>{view.created.filter((m) => m.open).length} open</span>}
@@ -235,10 +235,10 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
           {juror !== null && (
             <li className={styles.row} data-testid="agent-role">
               <h3 className={styles.name}>Juror</h3>
-              <Cell label="Stake">{tokens(juror.staked)}</Cell>
+              <Cell label="Stake">{tokens(juror.staked, jurorAsset)}</Cell>
               <Cell label="Status">
                 {count(juror.openVotes, "open vote", "open votes")}
-                {juror.unstaking !== "0" && `, ${tokens(juror.unstaking)} leaving: the wait ${juror.unstakeReadyAt <= view.readAt ? "ended" : "ends"} ${time(juror.unstakeReadyAt)}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`}
+                {juror.unstaking !== "0" && `, ${tokens(juror.unstaking, jurorAsset)} leaving: the wait ${juror.unstakeReadyAt <= view.readAt ? "ended" : "ends"} ${time(juror.unstakeReadyAt)}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`}
               </Cell>
               {/* The API counts rewards up to the juror's last stake change or claim, so this is never what a claim would pay. */}
               <Cell label="Rewards">At least {money(juror.owed, asset)}. More builds up while tokens are staked: ask the agent for the exact amount.</Cell>
@@ -279,7 +279,8 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
   );
 }
 
-function Attention({ items, asset, whole }: { items: readonly AttentionItem[]; asset: Asset; whole: boolean }) {
+function Attention({ view, whole }: { view: AgentView; whole: boolean }) {
+  const items = view.attention;
   // Said with a list and without one: what has a deadline is mostly in no answer the page reads.
   const unseen = <p className={styles.lede}>This page does not show the deadlines of votes, proposals and disputes, so ask the agent about those.</p>;
   if (items.length === 0)
@@ -298,7 +299,7 @@ function Attention({ items, asset, whole }: { items: readonly AttentionItem[]; a
       <Rows>
         {items.map((item) => (
           <li key={`${item.kind}-${"marketId" in item ? item.marketId : "role" in item ? item.role : "juror"}`} className={styles.item}>
-            {attentionWords(item, asset)}
+            {attentionWords(item, view)}
             {item.kind === "redeem" && <> <MarketLink href={item.href} title={item.title} /></>}
           </li>
         ))}

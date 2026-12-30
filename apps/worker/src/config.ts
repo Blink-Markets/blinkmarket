@@ -9,6 +9,8 @@ import {
 export interface WorkerConfig {
   enabled: boolean;
   databaseUrl: string | null;
+  /** The health listener, on loopback only. */
+  port: number;
 }
 
 /** The worker is off unless WORKER_ENABLED=true, and then it needs its own database login. */
@@ -20,7 +22,10 @@ export function workerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
   const enabled = flag === "true";
   const databaseUrl = env.WORKER_DATABASE_URL?.trim() || null;
   if (enabled && !databaseUrl) throw new Error("WORKER_CONFIGURATION_REQUIRED");
-  return { enabled, databaseUrl };
+  const port = Number(env.WORKER_PORT ?? "3002");
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error("INVALID_WORKER_PORT");
+  return { enabled, databaseUrl, port };
 }
 
 /** http(s) without embedded credentials: the shape every worker service/RPC URL must have. */

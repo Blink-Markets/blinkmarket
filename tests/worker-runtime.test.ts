@@ -12,10 +12,11 @@ import { workerConfig } from "../apps/worker/src/config.js";
 import { migratedPglite } from "./helpers/serial-pglite-pool.js";
 
 test("the worker is disabled by default and enabling it needs its own database login", () => {
-  assert.deepEqual(workerConfig({}), { enabled: false, databaseUrl: null });
+  assert.deepEqual(workerConfig({}), { enabled: false, databaseUrl: null, port: 3002 });
   assert.deepEqual(workerConfig({ WORKER_ENABLED: "false" }), {
     enabled: false,
     databaseUrl: null,
+    port: 3002,
   });
   assert.throws(
     () => workerConfig({ WORKER_ENABLED: "true" }),
@@ -30,8 +31,15 @@ test("the worker is disabled by default and enabling it needs its own database l
       WORKER_ENABLED: "true",
       WORKER_DATABASE_URL: " postgresql://blink_worker@db/blink ",
     }),
-    { enabled: true, databaseUrl: "postgresql://blink_worker@db/blink" },
+    { enabled: true, databaseUrl: "postgresql://blink_worker@db/blink", port: 3002 },
   );
+});
+
+test("the worker listens on WORKER_PORT, and refuses a value that is no port", () => {
+  assert.equal(workerConfig({ WORKER_PORT: "41234" }).port, 41234);
+  assert.equal(workerConfig({ WORKER_PORT: "65535" }).port, 65535);
+  for (const value of ["", "0", "-1", "65536", "3002.5", "worker"])
+    assert.throws(() => workerConfig({ WORKER_PORT: value }), /INVALID_WORKER_PORT/, value);
 });
 
 test("a service is not ready unless it says so", async () => {

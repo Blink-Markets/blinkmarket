@@ -6,7 +6,6 @@ import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
-import {BlinkGovernor} from "../../src/protocol/BlinkGovernor.sol";
 import {IBlinkMarkets} from "../../src/protocol/interfaces/IBlinkMarkets.sol";
 import {IBlinkResolution} from "../../src/protocol/interfaces/IBlinkResolution.sol";
 import {Params, Role, QuestionClass, MarketState, Outcome} from "../../src/protocol/BlinkTypes.sol";
@@ -20,7 +19,6 @@ abstract contract ProtocolScenario is ProtocolBase {
     BlinkJurors internal jurors;
     BlinkMarkets internal markets;
     BlinkResolution internal resolution;
-    BlinkGovernor internal gov;
     Params internal p;
     address internal creator;
     address internal maker;
@@ -62,7 +60,6 @@ abstract contract ProtocolScenario is ProtocolBase {
 
     function _setupGeneration(Params memory params) internal {
         p = params;
-        gov = new BlinkGovernor(token, 1 days, 3 days, 10e18, 4, 2 days);
         (registry, jurors, markets, resolution) = deployGeneration(p, address(0));
         creator = _role(actor("lifecycle creator"), Role.CREATOR);
         maker = _role(vm.addr(MAKER_KEY), Role.MAKER);
@@ -198,13 +195,14 @@ contract LifecycleTest is ProtocolScenario {
         vm.warp(clock.now_() + 7 days);
         vm.prank(j1); jurors.claimRewards();
         vm.prank(j2); jurors.claimRewards();
-        eq(shares.balanceOf(creator), 890_037_500 * MICRO);
-        eq(shares.balanceOf(maker), 884_975_000 * MICRO); // pays 5 * ONE and a 25_000 * MICRO maker fee
-        eq(shares.balanceOf(maker2), 894_975_000 * MICRO);
-        eq(shares.balanceOf(taker), 889_900_000 * MICRO);
-        eq(shares.balanceOf(proposer), 890_021_375 * MICRO);
-        eq(shares.balanceOf(challenger), 890 * ONE);
-        eq(shares.balanceOf(keeper), 990_001_125 * MICRO);
+        // Every identity starts with 2,000 shares: 1,000 of collateral and 1,000 to stake.
+        eq(shares.balanceOf(creator), 1_890_037_500 * MICRO);
+        eq(shares.balanceOf(maker), 1_884_975_000 * MICRO); // pays 5 * ONE and a 25_000 * MICRO maker fee
+        eq(shares.balanceOf(maker2), 1_894_975_000 * MICRO);
+        eq(shares.balanceOf(taker), 1_889_900_000 * MICRO);
+        eq(shares.balanceOf(proposer), 1_890_021_375 * MICRO);
+        eq(shares.balanceOf(challenger), 1_890 * ONE);
+        eq(shares.balanceOf(keeper), 1_990_001_125 * MICRO);
         eq(shares.balanceOf(treasury), 90_045_000 * MICRO);
         eq(shares.balanceOf(address(registry)), 600 * ONE);
         eq(shares.balanceOf(address(markets)), 0);
@@ -214,13 +212,13 @@ contract LifecycleTest is ProtocolScenario {
             + shares.balanceOf(taker) + shares.balanceOf(proposer) + shares.balanceOf(challenger)
             + shares.balanceOf(j1) + shares.balanceOf(j2) + shares.balanceOf(keeper)
             + shares.balanceOf(treasury) + shares.balanceOf(address(registry)) + shares.balanceOf(address(jurors));
-        eq(total, 9 * 1_000 * ONE);
+        eq(total, 9 * 2_000 * ONE);
         eq(total + shares.balanceOf(vault.BURN()), shares.totalSupply()); // the vault's seed is the only other share
         // The 45,000-micro stream splits 51/49; rate and claim flooring retain two base units, one from each juror.
-        eq(shares.balanceOf(j1), 990 * ONE + 22_950 * MICRO - 1);
-        eq(shares.balanceOf(j2), 990 * ONE + 22_050 * MICRO - 1);
-        eq(shares.balanceOf(address(jurors)), 2);
-        eq(shares.balanceOf(address(jurors)), jurors.rewardsOwed());
+        eq(shares.balanceOf(j1), 1_480 * ONE + 22_950 * MICRO - 1); // 510 are staked
+        eq(shares.balanceOf(j2), 1_500 * ONE + 22_050 * MICRO - 1); // 490 are staked
+        eq(shares.balanceOf(address(jurors)), 1_000 * ONE + 2); // the stakes and the two units of dust
+        eq(shares.balanceOf(address(jurors)), jurors.totalStaked() + jurors.rewardsOwed());
     }
 
     function test_disputeWithAppeal() public {
@@ -311,19 +309,6 @@ contract LifecycleTest is ProtocolScenario {
         _fill(id, MAKER_KEY, taker, 0, 100); _fill(id, MAKER_KEY, taker, 1, 100); // 1_500_000 * MICRO of fees reach the 200 * ONE cap
         _unchallenged(id);
         (BlinkRegistry next,,,) = deployGeneration(p, address(registry));
-        vm.prank(creator); token.delegate(creator);
-        vm.warp(clock.now_() + 1);
-        address[] memory targets = new address[](1); targets[0] = address(gov);
-        uint256[] memory values = new uint256[](1);
-        bytes[] memory calls = new bytes[](1); calls[0] = abi.encodeCall(gov.adoptSuccessor, (address(next)));
-        vm.prank(creator); uint256 proposal = gov.propose(targets, values, calls, "adopt real generation two");
-        vm.warp(gov.proposalSnapshot(proposal) + 1);
-        vm.prank(creator); gov.castVote(proposal, 1);
-        vm.warp(gov.proposalDeadline(proposal) + 1);
-        vm.prank(keeper); gov.execute(targets, values, calls, keccak256("adopt real generation two"));
-        require(gov.successor() == address(0), "adoption delay");
-        vm.warp(gov.successorEffectiveAt());
-        require(gov.successor() == address(next), "governance adopted real registry");
         uint256 before = shares.balanceOf(creator);
         vm.prank(creator); next.register();
         vm.prank(creator); next.importCredit();

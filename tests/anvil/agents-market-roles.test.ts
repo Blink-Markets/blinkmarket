@@ -30,17 +30,27 @@ import { creator } from "../../examples/agents/src/roles/creator.ts";
 import { forecaster } from "../../examples/agents/src/roles/forecaster.ts";
 import { maker, makerStop } from "../../examples/agents/src/roles/maker.ts";
 import { createTrader } from "../../examples/agents/src/roles/trader.ts";
-import { claimAsSharesCalls } from "../helpers/shares.ts";
+import { jumpChainTo } from "../helpers/chain-jump.ts";
+import { mintSharesCalls, stakeSharesCalls } from "../helpers/shares.ts";
 import { HEARTBEAT_MS, startAlphaPlatform, waitFor, type AlphaPlatform } from "../../scripts/alpha/platform.ts";
 import type { RoleTick } from "../../examples/agents/src/lib/loop.ts";
 
-// One platform for the file. Agents run their ticks in process, on the wall clock of the platform:
-// the windows of the alpha preset (60 s creation window, 30 s extra for a new template, 60 s result
-// challenge) are waited out, never skipped. The chain is not moved ahead because the API and the
-// indexer would not follow. Wallet challenges spent: 7, one per onboarded agent (a fresh state
+// One platform for the file. Agents run their ticks in process. The chain clock jumps over the periods
+// of the alpha preset (60 s creation window, 30 s extra for a new template, 60 s result challenge) and
+// to the market's close (`jumpTo`); no agent runs during a jump, and each jump waits for the index. The
+// makers, the trader and the creators read the chain clock. The forecaster and its windows are on the
+// real one, so the file has a window schedule of its own (`FORECAST_SCHEDULE`). Wallet challenges spent: 7, one per onboarded agent (a fresh state
 // directory has no earlier key to revoke); the API allows 30 per IP per hour.
 // One vault share: the unit of the platform's deployment.
 const UNIT = 10n ** 18n;
+/** The gross margin markets, from the end of their creation window (90 s) to their close. */
+const GM_CLOSE_SECONDS = 420;
+/**
+ * The PRE_CLOSE window of those markets, in real time from their creation: it opens 10 s before (510 less
+ * twice 260), so it is open as soon as the worker plans it, and it closes 250 s after, which is what the
+ * tests up to the forecaster's have.
+ */
+const FORECAST_SCHEDULE = { preCloseLeadSeconds: 260, openSeconds: 260 };
 const TEXT_S1 = "Will the sample company report a GAAP gross margin below 40 percent?";
 const TEXT_S2 = "Will the sample company report a GAAP gross margin below 45 percent?";
 
@@ -65,8 +75,8 @@ const worldJson = (crashTitle: string) => ({
     questions: {
       crash: { spec: classB(crashTitle), closeInSeconds: 240, maxPairs: 2 },
       clamp: { spec: classB("Clamp market"), closeInSeconds: 600, maxPairs: 100 },
-      gm: { spec: classA("Gross margin below 40", 4000), closeInSeconds: 240, maxPairs: 10 },
-      gm2: { spec: classA("Gross margin below 45", 4500), closeInSeconds: 240, maxPairs: 5 },
+      gm: { spec: classA("Gross margin below 40", 4000), closeInSeconds: GM_CLOSE_SECONDS, maxPairs: 10 },
+      gm2: { spec: classA("Gross margin below 45", 4500), closeInSeconds: GM_CLOSE_SECONDS, maxPairs: 5 },
       sugg: { spec: classB("Suggested market"), closeInSeconds: 600, maxPairs: 5 },
     },
     suggestions: { [TEXT_S1]: "sugg", [TEXT_S2]: "sugg" },
@@ -105,8 +115,8 @@ const accounts = new Proxy({} as AlphaPlatform["accounts"], {
 const markets = () => platform.deployment.generation.markets as Hex;
 
 before(async () => {
-  // Four accounts beyond the ten named ones hold juror stake (see `stakeJurors`).
-  platform = await startAlphaPlatform({ backend: "pglite", accountCount: 14 });
+  // Five accounts beyond the ten named ones hold juror stake (see `stakeJurors`).
+  platform = await startAlphaPlatform({ backend: "pglite", accountCount: 15, forecastSchedule: FORECAST_SCHEDULE });
   anonymous = createBlinkClient(platform.apiUrl);
 });
 after(async () => {
@@ -188,39 +198,36 @@ const chainRead = <T>(address: string, abi: Abi, functionName: string, args: unk
   platform.anvil.publicClient.readContract({ address: address as Hex, abi, functionName, args } as never) as Promise<T>;
 const chainMarket = (id: string) =>
   chainRead<{ maxPairs: bigint; specHash: Hex; openAt: bigint; closeAt: bigint }>(markets(), agentAbi.markets, "getMarket", [BigInt(id)]);
-const chainNow = async () => (await platform.anvil.publicClient.getBlock()).timestamp;
-const untilChainTime = (seconds: bigint) =>
-  waitFor("chain time " + seconds, async () => (await chainNow()) >= seconds, 400_000, 500);
+const jumpTo = (seconds: bigint) => jumpChainTo({ anvil: platform.anvil, client: anonymous }, seconds);
 
-/** Platform tokens each juror account holds: the faucet's grant. */
-const FAUCET_TOKENS = 1_000n * 10n ** 18n;
-/** Tokens a staker has not staked yet; an account is in the map once it has claimed and registered. */
+/** Shares each juror account can stake: what one claim buys, less the registration fee. */
+const STAKER_SHARES = 999n * 10n ** 18n;
+/** Shares a staker has not staked yet; an account is in the map once it has claimed and registered. */
 const unstaked = new Map<string, bigint>();
 /**
- * The jurors stake platform tokens: createMarket is bounded by what they have at stake, and the stake that carries a
- * level-0 round costs a tenth of its value. The faucet grants 1,000 tokens an account, so the stake comes from the arbiter
- * and then from four accounts beyond the named ones, 5,000 tokens at most (room for 250 pairs).
+ * The jurors stake shares: createMarket is bounded by what they have at stake, and the stake that carries a level-0
+ * round costs a tenth of its value. One claim buys under 1,000 shares, so the stake comes from the arbiter and then
+ * from five accounts beyond the named ones.
  */
-async function stakeJurors(tokens: bigint) {
-  const { shared, generation, params } = platform.deployment;
-  let left = tokens;
-  for (const name of ["arbiter", "10", "11", "12", "13"]) {
+async function stakeJurors(shares: bigint) {
+  const { generation, params } = platform.deployment;
+  let left = shares;
+  for (const name of ["arbiter", "10", "11", "12", "13", "14"]) {
     if (left === 0n) break;
     const juror = name === "arbiter" ? accounts.arbiter : platform.anvil.account(Number(name));
     if (!unstaked.has(name)) {
-      for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, juror.address)) await write(juror, address, abi, fn, [...args]);
+      for (const [address, abi, fn, args] of mintSharesCalls(platform.deployment, juror.address)) await write(juror, address, abi, fn, [...args]);
       await write(juror, collateralOf(platform.deployment).address, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee)]);
       await write(juror, generation.registry, agentAbi.registry as Abi, "register");
-      unstaked.set(name, FAUCET_TOKENS);
+      unstaked.set(name, STAKER_SHARES);
     }
     const amount = left < unstaked.get(name)! ? left : unstaked.get(name)!;
     if (amount === 0n) continue;
-    await write(juror, shared.token, agentAbi.platformToken as Abi, "approve", [generation.jurors, amount]);
-    await write(juror, generation.jurors, agentAbi.jurors as Abi, "stake", [amount]);
+    for (const [address, abi, fn, args] of stakeSharesCalls(platform.deployment, amount)) await write(juror, address, abi, fn, [...args]);
     unstaked.set(name, unstaked.get(name)! - amount);
     left -= amount;
   }
-  assert.equal(left, 0n, "the stakers hold enough tokens");
+  assert.equal(left, 0n, "the stakers hold enough shares");
 }
 
 const eventsOf = (agent: Agent, name: string) => agent.lines.filter((l) => l.event === name);
@@ -262,9 +269,9 @@ const marketsWithSuggestion = async (suggestionId: string) =>
     (i) => i.spec.ok && i.spec.spec.suggestionId === suggestionId,
   );
 
-/** Waits for the creation window, then opens the market as a keeper would, and for the index to show it. */
+/** Jumps over the creation window, then opens the market as a keeper would, and for the index to show it. */
 async function openMarket(id: string) {
-  await untilChainTime((await chainMarket(id)).openAt);
+  await jumpTo((await chainMarket(id)).openAt);
   await write(accounts.keeper, markets(), agentAbi.markets as Abi, "open", [BigInt(id)]);
   await waitFor("market " + id + " open in the index", async () => (await anonymous.getMarket({ marketId: id })).market.state === "OPEN", 120_000);
 }
@@ -282,7 +289,7 @@ test("creator clamps maxPairs to the security bound", { timeout: 300_000 }, asyn
   assert.equal(eventsOf(clamper, "cap_exhausted").length, 1);
   assert.equal(eventsOf(clamper, "market_created").length, 0);
 
-  // 50 tokens at 1 bUSD each: the stake that carries a level-0 round costs 5 bUSD, over the 2x multiple that leaves room for 2 pairs.
+  // 50 shares staked: the stake that carries a level-0 round costs 5 bUSD, over the 2x multiple that leaves room for 2 pairs.
   await stakeJurors(50n * 10n ** 18n);
   await tick(creator, clamper.ctx);
   const made = eventsOf(clamper, "market_created");
@@ -559,7 +566,6 @@ test("forecaster submits one signed forecast per window and the API verifies it"
       return realSubmit(ref, input, key);
     },
   };
-  // The scheduler plans the PRE_CLOSE window 160 s to 80 s before the market closes.
   await waitFor("an open forecast window", async () =>
     (await anonymous.listForecastWindows({ marketId: ids.gm! })).items.some((w) => w.status === "OPEN"), 400_000, 1000);
   await tick(forecaster, agent.ctx);
@@ -621,14 +627,14 @@ test("trader redeems after FINAL and the payout equals getPosition", { timeout: 
   const { generation, params } = platform.deployment;
   const proposer = accounts.proposer;
   const collateral = collateralOf(platform.deployment).address;
-  for (const [address, abi, fn, args] of claimAsSharesCalls(platform.deployment, proposer.address)) await write(proposer, address, abi, fn, [...args]);
+  for (const [address, abi, fn, args] of mintSharesCalls(platform.deployment, proposer.address)) await write(proposer, address, abi, fn, [...args]);
   await write(proposer, collateral, agentAbi.usd as Abi, "approve", [generation.registry, BigInt(params.registrationFee) + BigInt(params.minRoleStake)]);
   await write(proposer, generation.registry, agentAbi.registry as Abi, "register");
   await write(proposer, generation.registry, agentAbi.registry as Abi, "joinRole", [ROLE.PROPOSER, BigInt(params.minRoleStake)]);
   await write(proposer, collateral, agentAbi.usd as Abi, "approve", [generation.resolution, 10n * UNIT]);
 
   // The market closes, the proposer says YES, nobody challenges, a keeper finalizes.
-  await untilChainTime((await chainMarket(ids.gm!)).closeAt);
+  await jumpTo((await chainMarket(ids.gm!)).closeAt);
   const proposed = await write(proposer, generation.resolution, agentAbi.resolution as Abi, "propose", [
     BigInt(ids.gm!), 0, keccak256("0x1234"), "ipfs://evidence",
   ]);
@@ -642,7 +648,7 @@ test("trader redeems after FINAL and the payout equals getPosition", { timeout: 
     }
   }
   assert.ok(challengeEnd > 0n);
-  await untilChainTime(challengeEnd);
+  await jumpTo(challengeEnd);
   await write(accounts.keeper, generation.resolution, agentAbi.resolution as Abi, "finalizeUnchallenged", [BigInt(ids.gm!)]);
   await waitFor("the market FINAL in the index", async () => (await anonymous.getMarket({ marketId: ids.gm! })).market.state === "FINAL", 120_000);
 

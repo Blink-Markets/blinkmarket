@@ -7,7 +7,7 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: ".",
   testMatch: "*.live.ts",
-  // One stack at a time: the worker listens on a fixed port.
+  // One stack at a time: each starts every service and builds the site.
   workers: 1,
   // The browser steps only; the stack and the site build have their own limit in the fixture.
   timeout: 90_000,

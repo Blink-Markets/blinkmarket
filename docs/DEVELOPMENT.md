@@ -53,7 +53,7 @@ Standalone backend bundles: `pnpm build:services` (API, worker and indexer). To 
 | `pnpm alpha:local` | The infrastructure-only local alpha: real API, indexer and worker, independent actors, one full market. Needs `TEST_POSTGRES_ADMIN_URL`; about two minutes |
 | `pnpm drill:restore:test` | The `pg_dump` and restore drill. Needs `TEST_POSTGRES_ADMIN_URL` and Docker |
 | `pnpm build`, `pnpm build:pages` | The Web build. After `build:pages`, `node scripts/check-pages-export.mjs` checks the export's files and links |
-| `pnpm test:browsers` | Playwright suites for the Web in Chromium, Firefox and WebKit, at desktop and mobile sizes. It builds the Web first. Needs the Playwright browsers (`pnpm exec playwright install`) |
+| `pnpm test:browsers` | Playwright suites for the Web in Chromium, Firefox and WebKit, at desktop and mobile sizes; a test tagged `@own-size` sets its own size and runs in the desktop projects only. It builds the Web first. Needs the Playwright browsers (`pnpm exec playwright install`) |
 | `pnpm test:browsers:live` | The Web build against the real local stack in Chromium, with no stubbed response. Needs `TEST_POSTGRES_ADMIN_URL` and the Playwright browsers; about a minute and a half |
 | `pnpm test:images`, `pnpm images:smoke` | The container images and a Compose smoke. Need Docker. No CI workflow runs them |
 | `pnpm lint` | ESLint over `tests/`, the few rules of `eslint.config.mjs`; part of `pnpm check` and of every `pnpm check:changed` run, so of every pull request's `check` job ([Verification](VERIFICATION.md#static-checks)). About half a minute |
@@ -64,10 +64,10 @@ A PostgreSQL 17.6 container (the same image as CI) is enough for the PostgreSQL 
 
 ## Protocol ABI generations
 
-`protocolAbi` (`packages/adapters/src/protocol-abi.ts`) describes the contracts in `contracts/src`. A deployed generation keeps the ABI it was built with: the indexer (its log reader and receipt reader), `scripts/rebuild-chain-index.ts` and the deployment verifier pick the ABI of each contract (the four generation contracts and the six house contracts: faucet, test bUSD, token, price source, governor, anchor) by the `abiHash` in the deployment manifest through `protocolAbiFor`. A hash that no frozen entry lists is the current ABI. The deployer reads the contracts it creates with the current ABI, and the price source it reuses with the ABI its manifest names.
+`protocolAbi` (`packages/adapters/src/protocol-abi.ts`) describes the contracts in `contracts/src`. A deployed generation keeps the ABI it was built with: the indexer (its log reader and receipt reader), `scripts/rebuild-chain-index.ts` and the deployment verifier pick the ABI of each contract (the four generation contracts, the anchor, and the house contracts of `p2-alpha-1`: faucet, test bUSD, token, price source, governor) by the `abiHash` in the deployment manifest through `protocolAbiFor`. A hash that no frozen entry lists is the current ABI. The house contracts are not in the source tree, so only their frozen ABIs exist. The deployer reads the contracts it creates or reuses, and a previous registry's `addresses()`, with the current ABI.
 
 - The p2-alpha-1 ABIs are frozen in `packages/adapters/src/protocol-abi-p2-alpha-1.ts`, as the solc JSON that `scripts/check-contracts.mjs` writes (`JSON.stringify(artifact.abi)`, whose keccak256 is the manifest hash). Never reformat or regenerate them; `tests/protocol-abi-generations.test.ts` checks every literal against the committed manifest.
-- Before a change to the ABI of a contract that a deployed generation uses, freeze the old ABI the same way and add it to the table in `protocol-abi-generations.ts`. Do the same for a house contract whose ABI is about to change. All ten contracts of p2-alpha-1 are frozen today, and the agents' `agentAbi` (`packages/client`, which imports nothing from `@blink/adapters`) is compared with the frozen entries in `tests/client-agent-kit.test.ts`.
+- Before a change to the ABI of a contract that a deployed generation uses, freeze the old ABI the same way and add it to the table in `protocol-abi-generations.ts`. All ten contracts of p2-alpha-1 are frozen today, and the agents' `agentAbi` (`packages/client`, which imports nothing from `@blink/adapters`) is compared with the frozen entries in `tests/client-agent-kit.test.ts`.
 - To verify a historical deployment against its manifest, compile the contracts from the manifest's `releaseCommit` in a separate checkout. The deployment verifier compares with the current artifacts.
 
 The frozen p2-alpha-1 entries may be removed once all of these hold:
@@ -104,7 +104,7 @@ packages/
   adapters/           DB transaction/migrations, local object store, protocol ABI, indexer store, deployment tooling
   runtime/            shared HTTP startup, health, error handling, platform-key guard
   client/             Private typed responses, quote verification and same-key retry
-contracts/            protocol contracts (src/protocol), BlinkTestUSD, Foundry tests, generated ABI/bytecode artifacts
+contracts/            protocol contracts (src/protocol), the local test asset MockUSDC, Foundry tests, generated ABI/bytecode artifacts
 examples/agents/      Reference agents (shared runtime and all eight roles)
 infra/                local PostgreSQL and container templates
 deployments/          release manifest template and the recorded p2-alpha-1 manifest
