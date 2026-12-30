@@ -830,6 +830,41 @@ test("several wallets are listed by name, as plain text, and only the chosen one
   expect([log.asked, log.touched]).toEqual([[["b", ASK]], 0]);
 });
 
+test("wallets that show the same name are told apart by a number, and the one chosen by it is asked", async ({ page }) => {
+  await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet" }, { uuid: "b", name: "Test\u200b wallet", answers: [{ accounts: [OTHER] }] }, { uuid: "c", name: "Another" }] });
+  await stubApi(page, { ...agentRoutes(), ...otherRoutes });
+  await page.goto("./dashboard/");
+  await useWallet(page).click();
+  const wallet = page.getByTestId("wallet");
+  await expect(wallet.getByRole("button")).toHaveText(["Use my wallet", "Test wallet (1)", "Test wallet (2)", "Another"]);
+  // By the name that assistive technology is given.
+  await wallet.getByRole("button", { name: "Test wallet (2)", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`\\?address=${OTHER}$`));
+  expect((await walletLog(page)).asked).toEqual([["b", ASK]]);
+});
+
+test("no wallet is asked when the page is left while the wallets are still being looked for", async ({ page }) => {
+  await page.clock.install();
+  await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: [{ accounts: [AGENT] }] }] });
+  await stubApi(page, agentRoutes());
+  await page.goto("./dashboard/");
+  await expect(useWallet(page)).toBeEnabled();
+  // The click and the leaving in one step: the search takes a moment, and the page is left before its end.
+  await useWallet(page).evaluate((button: HTMLElement) => {
+    button.click();
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+  });
+  await page.clock.runFor(1000);
+  const log = await walletLog(page);
+  expect([log.searches, log.asked]).toEqual([1, []]);
+  await expect(walletStatus(page)).toHaveText("");
+  // Clicked again, and this time not left: the wallet is asked.
+  await useWallet(page).click();
+  await page.clock.runFor(1000);
+  await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}$`));
+  expect((await walletLog(page)).asked).toEqual([["a", ASK]]);
+});
+
 test("a wallet chosen after another is the one whose answer counts", async ({ page }) => {
   const addresses = await stubWallets(page, { announced: [{ uuid: "a", name: "One", answers: ["hold"] }, { uuid: "b", name: "Two", answers: ["hold"] }] });
   await stubApi(page, { ...agentRoutes(), ...otherRoutes });
@@ -1048,6 +1083,10 @@ const rises = (page: Page) =>
     return [[part, style.animationName === "none" ? null : parseFloat(style.animationDelay), parseFloat(style.animationDuration)] as const];
   }), PARTS);
 const animations = (page: Page) => page.evaluate(() => document.getAnimations().length);
+/** How solid each part is drawn. */
+const opacities = (page: Page) => page.evaluate((parts) => parts.map((part) => getComputedStyle(document.querySelector(`[data-testid=${part}]`)!).opacity), PARTS);
+/** Brings every motion under way in the page's content to its end. (The header and the footer have motions without one.) */
+const finishAnimations = (page: Page) => page.evaluate(() => document.querySelector("main")!.getAnimations({ subtree: true }).forEach((animation) => animation.finish()));
 /** Routes whose second and later reads of the positions show the payout of market 9 as redeemed. */
 function redeeming(after: (read: number) => boolean = (read) => read > 1) {
   const routes = agentRoutes();
@@ -1091,6 +1130,9 @@ test("an agent's data comes in part after part when it arrives, and not again on
   expect(delays[1]!).toBeGreaterThan(delays[0]!);
   // Short: everything is in within a second.
   for (const [part, delay, duration] of first) expect(delay! + duration, part).toBeLessThanOrEqual(1);
+  // Once in, they are there to be seen: the motion ends on each part as it is drawn anyway.
+  await finishAnimations(page);
+  expect(await opacities(page)).toEqual(PARTS.map(() => "1"));
   await refreshed(page);
   expect((await rises(page)).map(([, delay]) => delay)).toEqual(PARTS.map(() => null));
   await page.getByTestId("agent-positions").getByRole("link", { name: MARKET_TITLE }).click();
@@ -1118,7 +1160,7 @@ test("with reduced motion nothing moves, and everything is there at once", async
   await expect(page.getByTestId("agent-facts")).toBeVisible();
   expect(await animations(page)).toBe(0);
   expect((await rises(page)).map(([part, delay]) => [part, delay])).toEqual(PARTS.map((part) => [part, null]));
-  expect(await page.evaluate((parts) => parts.map((part) => getComputedStyle(document.querySelector(`[data-testid=${part}]`)!).opacity), PARTS)).toEqual(PARTS.map(() => "1"));
+  expect(await opacities(page)).toEqual(PARTS.map(() => "1"));
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByRole("button", { name: "Reading" })).toBeDisabled();
   expect(await animations(page)).toBe(0);
@@ -1177,6 +1219,17 @@ test("after Refresh a fact that changed is marked, with the real number at once"
   await expect(marked).toHaveCount(0);
 });
 
+test("a Refresh that fails marks nothing", async ({ page }) => {
+  const routes = agentRoutes();
+  let reads = 0;
+  await stubApi(page, { ...routes, [`${account}/positions`]: () => (++reads > 1 ? { status: 503, body: {} } : routes[`${account}/positions`]!) });
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  await refreshed(page);
+  await expect(page.getByTestId("agent-not-refreshed")).toBeVisible();
+  await expect(page.getByTestId("agent-facts").locator("[data-changed]")).toHaveCount(0);
+});
+
 const JUMPS = [
   ["claimable", "positions"],
   ["positions", "positions"],
@@ -1222,25 +1275,40 @@ test("each fact with a section leads to it, below the header, and the link keeps
   expect(errors).toEqual([]);
 });
 
-test("a figure leads to its section smoothly, unless less motion is asked for", async ({ page }) => {
-  await page.addInitScript(() => {
-    const scrolls: unknown[] = [];
+/** Records each call that scrolls the page to an element: the element's id, and the options. */
+const recordScrolls = (page: Page) =>
+  page.addInitScript(() => {
+    const scrolls: [string, unknown][] = [];
     Object.assign(window, { scrolls });
     const scroll = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function (options) {
-      scrolls.push(options ?? null);
+      scrolls.push([this.id, options ?? null]);
       return scroll.call(this, options);
     };
   });
+const scrolls = (page: Page) => page.evaluate(() => (window as unknown as { scrolls: [string, unknown][] }).scrolls);
+
+test("a figure leads to its section smoothly, unless less motion is asked for", async ({ page }) => {
+  await recordScrolls(page);
   await stubApi(page, agentRoutes());
   await page.goto(open(AGENT));
   const jump = page.getByTestId("agent-fact-created").getByRole("link");
-  const scrolled = () => page.evaluate(() => (window as unknown as { scrolls: unknown[] }).scrolls.at(-1));
   await jump.click();
-  expect(await scrolled()).toEqual({ behavior: "smooth" });
+  expect((await scrolls(page)).at(-1)).toEqual(["created", { behavior: "smooth" }]);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await jump.click();
-  expect(await scrolled()).toBeNull();
+  expect((await scrolls(page)).at(-1)).toEqual(["created", null]);
+});
+
+test("a link to a place on another page scrolls there at once: only a link that asks for it is smooth", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await recordScrolls(page);
+  await page.goto("./docs/trust");
+  await page.waitForLoadState("networkidle");
+  const place = "is-arbitration-secure-on-this-testnet";
+  await page.locator(`h2#${place} a.docs-anchor`).click();
+  await expect(page.locator(`h2#${place}`)).toBeFocused();
+  expect(await scrolls(page)).toEqual([[place, null]]);
 });
 
 test("a result that no market has leads nowhere", async ({ page }) => {
@@ -1312,4 +1380,165 @@ test("the line on where agents are kept arrives with the agent, so nothing moves
   await page.goto(open(AGENT));
   await expect(page.getByTestId("agent-facts")).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { together: boolean }).together)).toBe(true);
+});
+
+// ---- A link to a section ----
+
+/** AGENT's dashboard, whose answers wait until `release` is called; each call of `hold` makes the next reads wait again. */
+async function heldAgent(page: Page, routes: Parameters<typeof stubApi>[1] = agentRoutes()) {
+  let release = () => {};
+  let held = Promise.resolve();
+  const hold = () => {
+    held = new Promise<void>((resolve) => (release = resolve));
+  };
+  hold();
+  await stubApi(page, routes);
+  await page.route(new RegExp(`${account}/positions`), async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await recordScrolls(page);
+  return { hold, release: () => release() };
+}
+/** The script is in and waits for the held read: the browser has looked for the place the URL names by now. */
+const reading = async (page: Page) => {
+  await page.waitForLoadState("load");
+  await expect(page.getByRole("status").filter({ hasText: "Reading the agent" })).toBeVisible();
+};
+/** The agent is on screen, and two frames have passed: what was about to happen has happened. */
+const drawn = async (page: Page) => {
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+};
+const topOf = (page: Page, id: string) => page.evaluate((id) => document.getElementById(id)!.getBoundingClientRect().top, id);
+const scrolled = (page: Page) => page.evaluate(() => window.scrollY);
+/** A screen low enough that any section can be brought to its top, and that the page scrolls while it is still read. */
+const lowScreen = (page: Page, height: number) => page.setViewportSize({ width: page.viewportSize()!.width, height });
+
+test("a dashboard opened or reloaded at a section goes to it, at once and below the header, when the agent is there", async ({ page }) => {
+  await lowScreen(page, 500);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const agent = await heldAgent(page);
+  const arrived = beforeLeaving(page);
+  await page.goto(`${open(AGENT)}#trades`);
+  for (const how of ["opened", "reloaded"]) {
+    if (how === "reloaded") {
+      agent.hold();
+      await arrived();
+      await page.reload();
+    }
+    await reading(page);
+    // As in a browser that does not hold the place on screen when something comes in above it.
+    await page.addStyleTag({ content: "* { overflow-anchor: none !important }" });
+    agent.release();
+    await drawn(page);
+    await finishAnimations(page);
+    const header = (await page.locator("header").first().boundingBox())!;
+    const top = await topOf(page, "trades");
+    expect(top, how).toBeGreaterThanOrEqual(header.y + header.height);
+    // Its scroll margin, 96px, and nothing else.
+    expect(Math.abs(top - 96), `${how}: ${top}`).toBeLessThanOrEqual(1);
+    expect(await scrolls(page), how).toEqual([["trades", null]]);
+  }
+  // Not again on Refresh. Pressed without a pointer, so that this is not for the visitor having done something.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByRole("button", { name: "Refresh" }).evaluate((button: HTMLElement) => button.click());
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  await drawn(page);
+  expect([await scrolls(page), await scrolled(page)]).toEqual([[["trades", null]], 0]);
+});
+
+// Where Back puts such a page is the browser's choice (for a URL with a place in it): the page adds no jump of its own.
+test("a dashboard that went to its section does not go there again when it is reached with Back", async ({ page }) => {
+  await lowScreen(page, 500);
+  const agent = await heldAgent(page, { ...agentRoutes(), ...liveRoutes() });
+  const arrived = beforeLeaving(page);
+  await page.goto(`${open(AGENT)}#trades`);
+  await reading(page);
+  agent.release();
+  await drawn(page);
+  await arrived();
+  // After a reload the page goes to the section wherever the browser has put it, so only "once" keeps it from going again.
+  agent.hold();
+  await page.reload();
+  await reading(page);
+  agent.release();
+  await drawn(page);
+  expect(await scrolls(page)).toEqual([["trades", null]]);
+  // Left and reached again without a pointer or a key.
+  await page.getByTestId("agent-positions").getByRole("link", { name: MARKET_TITLE }).evaluate((element: HTMLElement) => element.click());
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
+  await page.goBack();
+  await drawn(page);
+  expect((await scrolls(page)).filter(([id]) => id === "trades")).toHaveLength(1);
+});
+
+for (const [name, move] of [
+  [
+    "scrolled by the scrollbar",
+    async (page: Page) => {
+      await page.evaluate(() => window.scrollTo(0, 40));
+    },
+  ],
+  [
+    "turned the wheel and went back to the top",
+    async (page: Page) => {
+      await page.mouse.move(100, 150);
+      await page.mouse.wheel(0, 40);
+      await expect.poll(() => scrolled(page)).toBeGreaterThan(0);
+      await page.evaluate(() => window.scrollTo(0, 0));
+    },
+  ],
+  [
+    "pressed a key",
+    async (page: Page) => {
+      await page.keyboard.press("Shift");
+    },
+  ],
+] as const) {
+  test(`a person who ${name} before the agent arrived is not moved to the section`, async ({ page }) => {
+    await lowScreen(page, 300);
+    const agent = await heldAgent(page);
+    await page.goto(`${open(AGENT)}#trades`);
+    await reading(page);
+    await move(page);
+    agent.release();
+    await drawn(page);
+    expect(await scrolls(page)).toEqual([]);
+    await expect(page.locator("section#trades")).not.toBeInViewport();
+  });
+}
+
+test("a dashboard left before its agent arrived does not go to the section when it is reached again with Back", async ({ page }) => {
+  await lowScreen(page, 500);
+  const agent = await heldAgent(page);
+  await page.goto(`${open(AGENT)}#trades`);
+  await reading(page);
+  // Within the same document.
+  await page.locator("footer").getByRole("link", { name: "Roles", exact: true }).click();
+  await expect(page).toHaveURL(/\/docs\/roles\/?$/);
+  await page.goBack();
+  agent.release();
+  await drawn(page);
+  expect((await scrolls(page)).filter(([id]) => id === "trades")).toEqual([]);
+  // And from another document, where the browser is the one to put the page back.
+  agent.hold();
+  await page.reload();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.goto("./team/");
+  await page.goBack();
+  await reading(page);
+  agent.release();
+  await drawn(page);
+  expect(await scrolls(page)).toEqual([]);
+});
+
+test("only a section of the dashboard is gone to, not another place that the URL names", async ({ page }) => {
+  await lowScreen(page, 500);
+  const agent = await heldAgent(page);
+  await page.goto(`${open(AGENT)}#trades-h`);
+  await reading(page);
+  agent.release();
+  await drawn(page);
+  expect([await scrolls(page), await scrolled(page)]).toEqual([[], 0]);
 });

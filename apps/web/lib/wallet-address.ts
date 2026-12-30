@@ -1,7 +1,9 @@
 // The one place on the website that talks to a browser wallet, and the one thing it asks for: the public address, after a
 // click. No signature, transaction, chain or permission is asked for, nothing listens for a change of account, and nothing
-// about a wallet is kept (design decision U29). tests/web-no-wallet.test.ts holds this file to that, and every other file
-// of the website away from wallets. Everything a wallet says is untrusted.
+// about a wallet is kept (design decision U29). The address is then treated like one typed in: it is in the URL, sent to
+// the public API, and remembered in this browser if the agent is registered. The wallet itself may keep the site in its
+// list of connected sites until the person removes it there. tests/web-no-wallet.test.ts holds this file to the one
+// request, and every other file of the website away from wallets. Everything a wallet says is untrusted.
 
 import { isAddress } from "../content/agent-view.ts";
 
@@ -62,6 +64,21 @@ function announcedWallet(detail: unknown): Wallet | null {
   }
 }
 
+/** Wallets that would be listed under one name are numbered, "Name (1)", so that they can be told apart. */
+function numbered(wallets: Wallet[]): Wallet[] {
+  const names = wallets.map((w) => w.name);
+  // Every name a wallet announced, and every number given: no number may make two alike again.
+  const taken = new Set(names);
+  return wallets.map((wallet) => {
+    const { name } = wallet;
+    if (names.indexOf(name) === names.lastIndexOf(name)) return wallet;
+    let n = 1;
+    while (taken.has(`${name} (${n})`)) n++;
+    taken.add(`${name} (${n})`);
+    return { ...wallet, name: `${name} (${n})` };
+  });
+}
+
 /**
  * The wallets that announce themselves (EIP-6963), each once. Only when none does, the provider that a browser wallet
  * puts in window.ethereum. Asks no wallet for anything. To be called on a click, never on load.
@@ -76,7 +93,7 @@ export async function findWallets(): Promise<Wallet[]> {
   window.dispatchEvent(new Event("eip6963:requestProvider"));
   await new Promise((resolve) => setTimeout(resolve, ANNOUNCE_MS));
   window.removeEventListener("eip6963:announceProvider", announced);
-  if (found.size > 0) return [...found.values()];
+  if (found.size > 0) return numbered([...found.values()]);
   try {
     const injected = window.ethereum;
     return isProvider(injected) ? [walletOf("injected", "Browser wallet", injected)] : [];

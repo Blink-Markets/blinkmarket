@@ -12,11 +12,11 @@ test("the website depends on no wallet or chain library", () => {
 /** The one file that may talk to a browser wallet, and only to ask for its public address (design decision U29). */
 const WALLET_FILE = "apps/web/lib/wallet-address.ts";
 /** Signing, sending, switching a chain, asking for a permission or reading accounts unasked: banned everywhere. */
-const NEVER = /eth_sign|personal_|wallet_|eth_send\w*Transaction|eth_accounts|signTypedData|signMessage|signTransaction|sendTransaction|sendRawTransaction|writeContract|accountsChanged|chainChanged/;
+const NEVER = /eth_sign|personal_|wallet_|eth_send\w*Transaction|eth_accounts|signTypedData|signMessage|signTransaction|sendTransaction|sendRawTransaction|writeContract|accountsChanged|chainChanged|\.\s*(?:enable|send|sendAsync)\s*(?:\?\.\s*)?\(/;
 /** Any other way to a wallet or to one of its methods: only WALLET_FILE may name these. */
-const ASKING = /eth_\w+|\??\.\s*ethereum\b(?!\.org)|\[\s*["'`]ethereum["'`]\s*\]|\{[^{}]*\bethereum\b[^{}]*\}\s*=|eip6963|\.\s*request\b|\[\s*["'`]request["'`]\s*\]/;
+const ASKING = /eth_\w+|\??\.\s*ethereum\b(?!\.org)|["'`]ethereum["'`]|\{[^{}]*\bethereum\b[^{}]*\}\s*(?::[^=]{0,200})?=|eip6963|\.\s*request\b|\[\s*["'`]request["'`]\s*\]/;
 /** In WALLET_FILE: other ways to call a provider, to take its method along, to listen to it or to keep something about it. */
-const BEYOND_ASKING = /\[\s*["'`]request["'`]\s*\]|\{[^{}]*\brequest\b[^{}]*\}\s*=|(?<![.\w])request\s*\(|\bReflect\b|\.\s*(?:send|sendAsync|enable|on|call|apply|bind)\s*(?:\?\.\s*)?\(|localStorage|sessionStorage|indexedDB|\.cookie\b/;
+const BEYOND_ASKING = /\[\s*["'`](?:request|send|sendAsync|enable|on|once|addListener|call|apply|bind)["'`]\s*\]|\{[^{}]*\brequest\b[^{}]*\}\s*(?::[^=]{0,200})?=|(?<![.\w])request\s*\(|\bReflect\b|\.\s*(?:on|once|addListener|call|apply|bind)\s*(?:\?\.\s*)?\(|localStorage|sessionStorage|indexedDB|\.cookie\b/;
 /** Looking whether a provider has the method calls nothing. */
 const LOOK = /typeof \([^()]*\)\.request === "function"/g;
 
@@ -97,6 +97,49 @@ test("the wallet guard refuses every other request, wherever it is written", () 
   for (const planted of ["window.ethereum", "(window as any).ethereum", 'globalThis["ethereum"]', "const { ethereum } = window;", '"eip6963:requestProvider"', '"eth_requestAccounts"'])
     assert.throws(() => assertOnlyTheAddressIsAsked(changed(other.path, `${other.source}\n${planted}`)), planted);
   assert.throws(() => assertOnlyTheAddressIsAsked(files.filter((f) => f.path !== WALLET_FILE)), "the file is gone");
+});
+
+// Ways an ordinary line of code reaches a wallet without the words the plain cases use. A static scan cannot stop code
+// that hides on purpose, a name put together from pieces say; review does.
+test("the wallet guard sees a wallet reached in other ordinary ways", () => {
+  const files = websiteSources();
+  const wallet = files.find((f) => f.path === WALLET_FILE)!;
+  const other = files.find((f) => f.path !== WALLET_FILE)!;
+  const passes = ({ path, source }: Source, planted: string) => {
+    try {
+      assertOnlyTheAddressIsAsked(files.map((f) => (f.path === path ? { path, source: `${source}\n${planted}` } : f)));
+      return true;
+    } catch (error) {
+      assert.ok(error instanceof assert.AssertionError);
+      return false;
+    }
+  };
+  const elsewhere = [
+    "const { ethereum }: Window = window; (ethereum as any).enable();",
+    'const { ethereum: e }: any = window; const { request: r }: any = e; r({ method: "web3_clientVersion" })',
+    'Reflect.get(window, "ethereum").enable()',
+    'const key = "ethereum"; (window as any)[key].enable()',
+    "const name = 'ethereum';",
+    "wallet.enable();",
+    "provider.send(args);",
+    "provider?.sendAsync?.(args);",
+  ];
+  const inTheWalletFile = [
+    "const { request: r }: Provider = provider; r({ method: asked })",
+    'provider["send"](args)',
+    'provider["sendAsync"](args)',
+    'provider["enable"]()',
+    'provider["on"](name, read)',
+    "provider.addListener(name, read)",
+    'provider["addListener"](name, read)',
+    "provider.once(name, read)",
+    "provider['once'](name, read)",
+  ];
+  assert.deepEqual(
+    [...elsewhere.filter((planted) => passes(other, planted)), ...inTheWalletFile.filter((planted) => passes(wallet, planted))],
+    [],
+    "got past the guard",
+  );
 });
 
 test("no website source imports @blink/client or a chain library, and the browser reader exists", () => {

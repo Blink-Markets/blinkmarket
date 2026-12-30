@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import styles from "./AgentDashboard.module.css";
 
-/** The sections of the dashboard a figure can lead to, by their id. */
-export type SectionId = "positions" | "roles" | "created" | "finished" | "trades";
+/** The sections of the dashboard, by their id: a figure can lead to one, and so can a link to the page. */
+export const SECTIONS = ["positions", "roles", "created", "finished", "trades"] as const;
+export type SectionId = (typeof SECTIONS)[number];
 
 /**
  * One figure at the top of the dashboard. With a section, the whole of it is a link to that place on the page, which keeps

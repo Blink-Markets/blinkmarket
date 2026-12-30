@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNod
 import { useSearchParams } from "next/navigation";
 import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type AttentionItem, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
 import { formatUnixUtc } from "../../content/market-view.ts";
+import { land } from "../../lib/landing.ts";
 import { useReading } from "../../lib/when-idle.ts";
 import { Link } from "../Link";
 import { failureMessage, failureOf, type Failure } from "../markets/read-failure.ts";
@@ -11,7 +12,7 @@ import { RecentReads } from "../markets/recent-reads.ts";
 import { TransactionLink } from "../markets/TransactionLink";
 import { Bone, Placeholder } from "../markets/Skeleton";
 import { AddressForm } from "./AddressForm";
-import { Fact, type SectionId } from "./Fact";
+import { Fact, SECTIONS, type SectionId } from "./Fact";
 import { OpenedAgents } from "./OpenedAgents";
 import { rememberAgent } from "./opened-agents.ts";
 import { UseMyWallet } from "./UseMyWallet";
@@ -193,6 +194,12 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
   // What was shown before this answer, when a Refresh brought it.
   const [seen, setSeen] = useState<{ view: AgentView; before: AgentView | null; round: number }>({ view, before: null, round: 0 });
   if (seen.view !== view) setSeen({ view, before: refreshed ? seen.view : null, round: seen.round + 1 });
+  // A link to one of the sections finds it only now (lib/landing.ts). A frame later, when what arrives with the agent
+  // above it (the line in OpenedAgents) is in place.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => land(SECTIONS));
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const values = factValues(view);
   const before = seen.before === null ? null : factValues(seen.before);
   const fact = (name: keyof typeof values) => ({ test: name, value: values[name], changed: before !== null && before[name] !== values[name], round: seen.round });

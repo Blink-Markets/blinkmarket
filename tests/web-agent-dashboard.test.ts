@@ -571,6 +571,12 @@ test("what wallets announce is untrusted: what is malformed or twice over is lef
   assert.deepEqual(injected.asked, [], "finding wallets asks them nothing");
 });
 
+test("wallets that would show the same name are numbered, and no number makes two alike again", async (t) => {
+  browser(t, [announced("a", "Same"), announced("b", "Other"), announced("c", " Same\u200b "), announced("d", "Same (1)"), announced("e", `${"x".repeat(40)}1`), announced("f", `${"x".repeat(40)}2`)]);
+  const cut = "x".repeat(40);
+  assert.deepEqual((await findWallets()).map((w) => w.name), ["Same (2)", "Other", "Same (3)", "Same (1)", `${cut} (1)`, `${cut} (2)`]);
+});
+
 test("the browser's own provider is taken only when no wallet announces itself", async (t) => {
   const injected = provider(() => [AGENT]);
   browser(t, [announced("one", "One")], injected);
