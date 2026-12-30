@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:net";
 import { test } from "node:test";
 import {
   encodeFunctionData,
@@ -154,6 +156,26 @@ async function deployWallet(alpha: LocalAlpha, owner: LocalAccount) {
   assert.equal(receipt.status, "success");
   return receipt.contractAddress as Address;
 }
+
+test("a platform starts while another process holds the worker's default port", { timeout: 180_000 }, async () => {
+  assert.ok(adminUrl, "TEST_POSTGRES_ADMIN_URL_REQUIRED");
+  const holder = createServer();
+  // Taken already, by whoever: just as good.
+  const held = once(holder, "listening").catch((error: NodeJS.ErrnoException) => assert.equal(error.code, "EADDRINUSE"));
+  holder.listen(3002, "127.0.0.1");
+  await held;
+  try {
+    const alpha = await startLocalAlpha({ adminUrl });
+    try {
+      assert.notEqual(new URL(alpha.workerUrl).port, "3002");
+      assert.equal((await fetch(alpha.workerUrl + "/health/ready")).status, 200);
+    } finally {
+      await alpha.stop();
+    }
+  } finally {
+    holder.close();
+  }
+});
 
 test(
   "infrastructure alone serves a normal market lifecycle for independent actors",

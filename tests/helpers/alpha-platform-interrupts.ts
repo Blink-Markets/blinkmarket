@@ -2,8 +2,7 @@
  * How a platform that is interrupted or stopped is cleaned up by its reaper (scripts/alpha). These
  * tests need no market and no clock, so this file also runs on its own:
  * `node --import tsx --test tests/helpers/alpha-platform-interrupts.ts`. The alpha-local suite
- * (tests/alpha/local-alpha.test.ts) imports it, so `pnpm alpha:local` runs both, one after the other:
- * the platform's worker port is fixed.
+ * (tests/alpha/local-alpha.test.ts) imports it, so `pnpm alpha:local` runs both, one after the other.
  */
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
