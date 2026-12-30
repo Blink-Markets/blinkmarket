@@ -85,11 +85,14 @@ import { isReaperPlan, type ReaperMessage, type ReaperPlan } from "./reaper-mess
  * 30 second lag gate while Anvil would otherwise sit idle. The platform itself sets neither the clock
  * offset (`blink.test_clock_offset_seconds`, which the API and the worker refuse at startup) nor a
  * chain timestamp, and a scenario waits for chain time with `waitForChainTime`. The one exception a
- * caller may make is a single forward jump of the chain clock (`anvil.setNextTimestamp`), as
- * tests/alpha/web-live does to skip a market's creation window. The index stays fresh across it: the
- * lag gate compares two chain timestamps, and the age of a sync two database times. Forecast windows
- * open and close on the database clock. The chain stays ahead of that clock afterwards, so a caller
- * that compares a chain time with a database time has to allow for the jump.
+ * caller may make is to jump the chain clock forward (`anvil.setNextTimestamp`), once, as
+ * tests/alpha/web-live does to skip a market's creation window, or several times, as
+ * tests/alpha/local-alpha.test.ts does for `openAt`, `closeAt` and the challenge end. The jumps add
+ * up. After each one the index counts as stale until it holds a block of the new time, because the
+ * lag gate compares the head's timestamp with the indexed block's (the age of a sync compares two
+ * database times), so a caller waits for that before it uses the API. The database clock is never
+ * moved, and forecast windows open and close on it. The chain stays ahead of that clock afterwards,
+ * so a caller that compares a chain time with a database time has to allow for the jumps.
  *
  * Interruption. A process that ends without `stop` (signalled, killed, or a test runner's
  * process.exit) leaves no database, login, spec directory or service process of the postgres backend:

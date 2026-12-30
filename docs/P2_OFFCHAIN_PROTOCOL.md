@@ -213,7 +213,7 @@ Forecasts
 - A window root is anchored on chain only if an agent anchors it. Progress, Task 10.
 
 Local alpha and tooling
-- The alpha protocol windows are 60 seconds, so the scenario runs in real time (about five and a half minutes). No clock offset is used: the API and worker refuse `blink.test_clock_offset_seconds`. Progress, Task 11.
+- The scenario takes about two minutes. It jumps the Anvil clock to `openAt`, `closeAt` and the challenge end; the forecast window runs in real time on the database clock. That clock has no offset: the API and worker refuse `blink.test_clock_offset_seconds`. Progress, Task 11, ran it all in real time; #273 added the jumps.
 - The worker's health listener is fixed at port 3002, so the harness refuses to start when it is taken (`ALPHA_WORKER_PORT_IN_USE`). Progress, Task 11.
 - The live-environment key check reads `/proc/<pid>/environ` and therefore runs on Linux only. Progress, Task 11.
 - `assertNoRoleKeys` is a name and shape rule. No legitimate configuration value is a bare 32-byte hex string today, and none can be passed through the environment. Progress, Task 11.
