@@ -23,9 +23,9 @@ import {
   type ProtocolEvent,
   type ProtocolProjection,
 } from "@blink/ports";
-import { type ProtocolContractName } from "./protocol-abi.js";
 import {
   protocolAbiFor,
+  type ManifestContractName,
   resolutionRulesOf,
 } from "./protocol-abi-generations.js";
 const causes = (error: unknown): unknown[] => {
@@ -68,7 +68,7 @@ export function protocolLogReader(
   const house = hasHouseContracts(deployment);
   const { registry, jurors, markets, resolution } = deployment.generation;
   // A vault deployment has no faucet and no governor, so it has no address for them here.
-  const slots: Partial<Record<ProtocolContractName, string>> = {
+  const slots: Partial<Record<ManifestContractName, string>> = {
     registry,
     jurors,
     markets,
@@ -111,7 +111,7 @@ export function protocolLogReader(
     };
   };
   const read = async (
-    contract: ProtocolContractName,
+    contract: ManifestContractName,
     functionName: string,
     args: readonly unknown[],
     blockHash: string,

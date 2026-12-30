@@ -60,8 +60,8 @@ import {
 } from "../../packages/application/src/index.ts";
 import type { WindowSchedule } from "../../packages/domain/src/forecast-windows.ts";
 import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
-import { collateralOf, presets, type MixedDeployment } from "../../packages/schemas/src/index.ts";
-import { startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
+import { collateralOf, presets, type VaultDeployment } from "../../packages/schemas/src/index.ts";
+import { deployTestAsset, startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
 import { createTestDatabase } from "../../tests/helpers/database.ts";
 import { freePort } from "../../tests/helpers/free-port.ts";
 import { isReaperPlan, type ReaperMessage, type ReaperPlan } from "./reaper-messages.ts";
@@ -497,18 +497,7 @@ async function startPostgresPlatform(
     cleanups.push(() => anvil.stop());
     heartbeat = startHeartbeat(anvil);
     const { accounts } = anvil;
-    const plan = await planProtocolDeployment({
-      deployer: anvil.deployer.address,
-      nonce: await anvil.publicClient.getTransactionCount({ address: anvil.deployer.address }),
-      params: presets.alpha,
-      treasury: accounts.keeper.address,
-    });
-    const deployment: MixedDeployment = await deployProtocol(
-      anvil.wallet(anvil.deployer),
-      anvil.publicClient,
-      plan,
-      { deploymentId: DEPLOYMENT_ID, releaseCommit: "0".repeat(40) },
-    );
+    const deployment: VaultDeployment = await deployAlphaGeneration(anvil);
     const registrar = pool("deployment");
     await registerProtocolDeployment(
       registrar,
@@ -591,14 +580,19 @@ async function startPostgresPlatform(
   }
 }
 
-/** Anvil and the alpha generation, deployed by a key that is not one of the actors. */
+/**
+ * The test asset and the alpha generation on it, deployed by a key that is not one of the actors. Every funded
+ * account gets some of the asset: an agent has no faucet and deposits what it holds.
+ */
 async function deployAlphaGeneration(anvil: Anvil) {
   const { accounts } = anvil;
+  const asset = await deployTestAsset(anvil, Object.values(accounts).map((account) => account.address));
   const plan = await planProtocolDeployment({
     deployer: anvil.deployer.address,
     nonce: await anvil.publicClient.getTransactionCount({ address: anvil.deployer.address }),
     params: presets.alpha,
     treasury: accounts.keeper.address,
+    asset,
   });
   return deployProtocol(anvil.wallet(anvil.deployer), anvil.publicClient, plan, {
     deploymentId: DEPLOYMENT_ID,
@@ -636,7 +630,7 @@ async function startPglitePlatform(
     const database = await createTestDatabase();
     cleanups.push(["database", () => database.close()]);
     const { pool } = database;
-    const deployment: MixedDeployment = await deployAlphaGeneration(anvil);
+    const deployment: VaultDeployment = await deployAlphaGeneration(anvil);
     await registerProtocolDeployment(pool, deployment, await verifyProtocolDeployment(anvil.publicClient, deployment));
 
     const apiPort = await freePort();
@@ -812,7 +806,7 @@ export type AlphaPlatform = {
   stop(): Promise<void>;
   /** The local node, its funded public test accounts and the deployed generation, for the harness. */
   anvil: Anvil;
-  deployment: MixedDeployment;
+  deployment: VaultDeployment;
   accounts: Anvil["accounts"];
 };
 export type PostgresPlatform = Awaited<ReturnType<typeof startPostgresPlatform>>;

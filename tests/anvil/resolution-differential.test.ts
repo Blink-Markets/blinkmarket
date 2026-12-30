@@ -49,6 +49,7 @@ import {
   type Address,
   type Hex,
   type TransactionReceipt,
+  erc20Abi,
 } from "viem";
 import { loadProtocolArtifacts } from "../../packages/adapters/src/protocol-deployer.ts";
 import {
@@ -69,7 +70,7 @@ import {
 import { collateralOf, creditUnitOf, presets, type ProtocolParams } from "../../packages/schemas/src/index.ts";
 import { Prng, scenarioSeed } from "../../scripts/q13/prng.ts";
 import { deployAlphaProtocol, startAnvil, type Anvil } from "../helpers/anvil.ts";
-import { claimAsSharesCalls } from "../helpers/shares.ts";
+import { mintSharesCalls } from "../helpers/shares.ts";
 
 const RUN_SEED = BigInt(process.env.DIFFERENTIAL_SEED ?? "20261223");
 const SCENARIOS = 100;
@@ -150,8 +151,8 @@ const CREDITED = {
 interface Chain {
   anvil: Anvil;
   reads: ReturnType<typeof createPublicClient>;
-  abis: { registry: Abi; jurors: Abi; markets: Abi; resolution: Abi; busd: Abi; faucet: Abi; all: Abi };
-  at: { registry: Address; jurors: Address; markets: Address; resolution: Address; collateral: Address; faucet: Address; treasury: Address };
+  abis: { registry: Abi; jurors: Abi; markets: Abi; resolution: Abi; erc20: Abi; all: Abi };
+  at: { registry: Address; jurors: Address; markets: Address; resolution: Address; collateral: Address; treasury: Address };
   who: Record<Actor, Address>;
   templateId: Hex;
   finalizedSlot: Hex;
@@ -226,8 +227,7 @@ async function deploy(anvil: Anvil): Promise<Chain> {
     jurors: artifacts.BlinkJurors.abi,
     markets: artifacts.BlinkMarkets.abi,
     resolution: artifacts.BlinkResolution.abi,
-    busd: artifacts.BlinkTestUSD.abi,
-    faucet: artifacts.BlinkFaucet.abi,
+    erc20: erc20Abi as Abi,
     all: [] as unknown as Abi,
   };
   abis.all = [...abis.registry, ...abis.jurors, ...abis.markets, ...abis.resolution];
@@ -237,7 +237,6 @@ async function deploy(anvil: Anvil): Promise<Chain> {
     markets: deployment.generation.markets as Address,
     resolution: deployment.generation.resolution as Address,
     collateral: collateralOf(deployment).address as Address,
-    faucet: deployment.shared.faucet as Address,
     treasury: deployment.treasury as Address,
   };
   const who = Object.fromEntries(ACTORS.map((name) => [name, anvil.account(INDEX[name]).address])) as Record<Actor, Address>;
@@ -247,9 +246,9 @@ async function deploy(anvil: Anvil): Promise<Chain> {
   const max = 2n ** 256n - 1n;
   for (const name of ACTORS) {
     const from = who[name];
-    // Claim the faucet's bUSD and put all of it in the vault: a little under 1,000 shares each.
-    for (const [address, abi, functionName, args] of claimAsSharesCalls(deployment, from)) await must(c, from, address as Address, abi, functionName, args);
-    for (const spender of [at.registry, at.jurors, at.markets, at.resolution]) await must(c, from, at.collateral, abis.busd, "approve", [spender, max]);
+    // Mint the test asset and put all of it in the vault: a little under 1,000 shares each.
+    for (const [address, abi, functionName, args] of mintSharesCalls(deployment, from)) await must(c, from, address as Address, abi, functionName, args);
+    for (const spender of [at.registry, at.jurors, at.markets, at.resolution]) await must(c, from, at.collateral, abis.erc20, "approve", [spender, max]);
     await must(c, from, at.registry, abis.registry, "register");
     const stake = STAKES[name];
     if (stake !== undefined) await must(c, from, at.jurors, abis.jurors, "stake", [stake]);
@@ -542,7 +541,7 @@ class Scenario {
 
     const algebra = new IntegerAlgebra();
     this.ledger = new ShareLedger<bigint>(algebra);
-    for (const account of this.accounts()) this.ledger.mint(account, await read<bigint>(at.collateral, abis.busd, "balanceOf", [account]));
+    for (const account of this.accounts()) this.ledger.mint(account, await read<bigint>(at.collateral, abis.erc20, "balanceOf", [account]));
     this.host = new SimpleResolutionHost({ hasStakeOf: () => false, boundSharesOf: () => 0n });
     const maxPayout = options.maxPairs * chain.unit;
     this.same("the market's maxPayout, a pair paying one unit of the collateral", await read<bigint>(at.markets, abis.markets, "maxPayout", [this.marketId]), maxPayout);
@@ -1028,7 +1027,7 @@ class Scenario {
       resolution<number>("proposedOutcome", [this.marketId]),
       resolution<boolean>("undecided", [this.marketId]),
       resolution<Address>("bountyWinner", [this.marketId]),
-      Promise.all(accounts.map((a) => read<bigint>(at.collateral, abis.busd, "balanceOf", [a]))),
+      Promise.all(accounts.map((a) => read<bigint>(at.collateral, abis.erc20, "balanceOf", [a]))),
       Promise.all(jurors.map((a) => read<bigint>(at.jurors, abis.jurors, "slashableStake", [who[a]]))),
       this.disputeId === undefined ? undefined : resolution<[any, any]>("getDispute", [this.disputeId]),
     ]);

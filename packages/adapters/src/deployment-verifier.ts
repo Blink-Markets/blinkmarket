@@ -1,6 +1,7 @@
 import {
   bytesToHex,
   encodeAbiParameters,
+  erc20Abi,
   getAddress,
   hexToBytes,
   keccak256,
@@ -23,12 +24,14 @@ import {
 } from "@blink/schemas";
 import { protocolAbiFor } from "./protocol-abi-generations.js";
 import {
+  ANCHOR_CONTRACT,
+  ASSET_DECIMALS,
   fromChain,
   generationIndexOf,
   GENERATION_SLOT_CONTRACTS,
   loadProtocolArtifacts,
   paramsTupleOf,
-  SHARED_SLOT_CONTRACTS,
+  requiredAssetOf,
   VAULT_CONTRACT,
   VAULT_DECIMALS_OFFSET,
   type ProtocolArtifact,
@@ -172,6 +175,16 @@ export const manifestDigest = (manifest: ProtocolDeployment): Hex =>
 const sameAddress = (a: string, b: string) =>
   a.toLowerCase() === b.toLowerCase();
 
+// Which contract each shared slot holds; all but the anchor are p2-alpha-1's house contracts.
+const SHARED_SLOT_CONTRACTS = {
+  faucet: "BlinkFaucet",
+  busd: "BlinkTestUSD",
+  token: "BlinkToken",
+  priceSource: "FixedPriceSource",
+  governor: "BlinkGovernor",
+  anchor: ANCHOR_CONTRACT,
+} as const;
+
 // The vault's own getters; the share's decimals are the asset's plus VAULT_DECIMALS_OFFSET.
 const vaultReads = parseAbi([
   "function asset() view returns (address)",
@@ -227,13 +240,6 @@ const eip712Immutables = (
   };
 };
 
-/**
- * The manifest of a generation that holds its own platform token and price source: p2-alpha-1, which has the house
- * contracts and no vault. A manifest with both (a vault over the house contracts) names them only as shared contracts.
- */
-const pricedOf = (manifest: ProtocolDeployment) =>
-  hasHouseContracts(manifest) && !manifest.collateral ? manifest : undefined;
-
 // The value each constructor writes into each immutable, from the manifest alone. Names follow
 // scripts/check-contracts.mjs ("DeclaringContract.variable").
 export function expectedImmutables(
@@ -243,12 +249,6 @@ export function expectedImmutables(
 ): Record<string, Hex> {
   const { generation, chainId } = manifest;
   const a = addressWord;
-  const house = hasHouseContracts(manifest) ? manifest : undefined;
-  const priced = pricedOf(manifest);
-  const required = () => {
-    if (!house) throw new Error("NO_HOUSE_CONTRACTS_IN_MANIFEST: " + name);
-    return house;
-  };
   const links = {
     registry: a(generation.registry),
     jurors: a(generation.jurors),
@@ -257,28 +257,6 @@ export function expectedImmutables(
     collateral: a(collateralOf(manifest).address),
   };
   switch (name) {
-    case "BlinkFaucet":
-      return {
-        "BlinkFaucet.busd": a(required().shared.busd),
-        "BlinkFaucet.token": a(required().shared.token),
-      };
-    case "BlinkTestUSD":
-      return { "BlinkTestUSD.minter": a(required().shared.faucet) };
-    case "BlinkToken":
-      return {
-        "BlinkToken.minter": a(required().shared.faucet),
-        ...eip712Immutables("Blink Test Token", "1", chainId, self),
-      };
-    case "FixedPriceSource":
-      return {
-        "FixedPriceSource.tokenPriceMicros": word(BigInt(required().tokenPriceMicros)),
-      };
-    case "BlinkGovernor":
-      return {
-        "BlinkGovernor.adoptionDelay": word(required().governor.adoptionDelay),
-        "GovernorVotes._token": a(required().shared.token),
-        ...eip712Immutables("Blink Governor", "1", chainId, self),
-      };
     case "BlinkAnchor":
       return {};
     case "MockYieldVault": {
@@ -298,10 +276,6 @@ export function expectedImmutables(
         "BlinkRegistry.jurors": links.jurors,
         "BlinkRegistry.markets": links.markets,
         "BlinkRegistry.resolution": links.resolution,
-        ...(priced && {
-          "BlinkRegistry.token": a(priced.shared.token),
-          "BlinkRegistry.priceSource": a(priced.shared.priceSource),
-        }),
         "BlinkRegistry.treasury": a(manifest.treasury),
         "BlinkRegistry.previousRegistry": a(
           generation.previousRegistry ?? zeroAddress,
@@ -312,10 +286,6 @@ export function expectedImmutables(
         "BlinkJurors.registry": links.registry,
         "BlinkJurors.markets": links.markets,
         "BlinkJurors.resolution": links.resolution,
-        ...(priced && {
-          "BlinkJurors.token": a(priced.shared.token),
-          "BlinkJurors.priceSource": a(priced.shared.priceSource),
-        }),
         "BlinkJurors.collateral": links.collateral,
         "BlinkJurors.treasury": a(manifest.treasury),
       };
@@ -513,12 +483,11 @@ export async function verifyProtocolDeployment(
 
   const { shared, generation } = manifest;
   const house = hasHouseContracts(manifest) ? manifest : undefined;
-  // What only a generation that counts in bUSD (p2-alpha-1) is linked to: with a vault, jurors stake its shares.
-  const priced = pricedOf(manifest);
-  const houseLinks: [string, string][] = priced
+  // What only p2-alpha-1 is linked to: with a vault, jurors stake its shares.
+  const houseLinks: [string, string][] = house
     ? [
-        ["token", priced.shared.token],
-        ["priceSource", priced.shared.priceSource],
+        ["token", house.shared.token],
+        ["priceSource", house.shared.priceSource],
       ]
     : [];
   const collateral = collateralOf(manifest);
@@ -637,8 +606,12 @@ export async function verifyProtocolDeployment(
       const asset = await readOrUndefined(vault.vault, vaultReads, "asset");
       if (typeof asset !== "string" || !sameAddress(asset, vault.asset))
         issues.push("asset() is " + asset + ", expected " + vault.asset);
-      if (house && !sameAddress(vault.asset, house.shared.busd))
-        issues.push("the asset is not shared.busd");
+      const assetDecimals = await readOrUndefined(vault.asset, erc20Abi, "decimals");
+      if (assetDecimals !== ASSET_DECIMALS)
+        issues.push("the asset counts in " + assetDecimals + " decimals, expected " + ASSET_DECIMALS);
+      const required = requiredAssetOf(manifest.params);
+      if (required && !sameAddress(vault.asset, required))
+        issues.push("the asset " + vault.asset + " is not Circle's USDC " + required);
       const decimals = await readOrUndefined(vault.vault, vaultReads, "decimals");
       if (decimals !== vault.decimals)
         issues.push("decimals() is " + decimals + ", expected " + vault.decimals);
@@ -717,17 +690,6 @@ export async function verifyProtocolDeployment(
         )) !== BigInt(house.tokenPriceMicros)
       )
         return "tokenPriceMicros differs from the manifest";
-      // With a vault the manifest records a price of one unit of its shares, though no generation contract reads it.
-      if (
-        house.collateral &&
-        BigInt(house.tokenPriceMicros) !== collateralOf(house).unit
-      )
-        return (
-          "tokenPriceMicros is " +
-          house.tokenPriceMicros +
-          ", the collateral's unit is " +
-          collateralOf(house).unit
-        );
     });
   }
   await check("anchor", async () => {

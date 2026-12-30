@@ -13,11 +13,11 @@ import {
   presets,
   hasHouseContracts,
   parseProtocolDeployment,
-  type HouseDeployment,
-  type MixedDeployment,
+  type VaultDeployment,
 } from "../packages/schemas/src/index.js";
 import {
   assertDeployerTreasurySeparation,
+  assertProtocolAsset,
   assertProtocolDeployChain,
   deployProtocol,
   planProtocolDeployment,
@@ -28,7 +28,7 @@ import { verifyProtocolDeployment } from "../packages/adapters/src/deployment-ve
 // Dry run by default. Only --broadcast reads DEPLOYER_PRIVATE_KEY and sends transactions, and
 // only on Anvil (31337) or Base Sepolia (84532): assertProtocolDeployChain refuses every other chain.
 const usage =
-  "Usage: DEPLOY_RPC_URL=<url> pnpm contracts:deploy -- --params alpha|base-sepolia --treasury <addr> --deployment-id <id> [--shared-from <manifest>] [--previous-registry <addr>] [--deployer <addr>] [--out <file>] [--allow-dirty] [--allow-shared-treasury] [--broadcast]";
+  "Usage: DEPLOY_RPC_URL=<url> pnpm contracts:deploy -- --params alpha|base-sepolia --treasury <addr> --deployment-id <id> (--asset <address> | --shared-from <manifest>) [--previous-registry <addr>] [--deployer <addr>] [--out <file>] [--allow-dirty] [--allow-shared-treasury] [--broadcast]";
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const paramsByName = {
   alpha: presets.alpha,
@@ -72,6 +72,7 @@ try {
       params: { type: "string" },
       treasury: { type: "string" },
       "deployment-id": { type: "string" },
+      asset: { type: "string" },
       "shared-from": { type: "string" },
       "previous-registry": { type: "string" },
     },
@@ -93,15 +94,15 @@ try {
     )
       throw new Error("OUTPUT_DIRECTORY_MISSING");
   }
-  let sharedFrom: HouseDeployment | MixedDeployment | undefined;
+  let sharedFrom: VaultDeployment | undefined;
   if (values["shared-from"]) {
     const parsed = parseProtocolDeployment(
       JSON.parse(await readFile(values["shared-from"], "utf8")),
     );
     if (!parsed.ok)
       throw new Error("SHARED_MANIFEST_INVALID: " + parsed.reason);
-    if (!hasHouseContracts(parsed.manifest))
-      throw new Error("SHARED_WITHOUT_HOUSE_CONTRACTS: this deployer cannot reuse a vault manifest");
+    if (hasHouseContracts(parsed.manifest))
+      throw new Error("SHARED_WITHOUT_VAULT: a manifest with the house contracts cannot be reused");
     sharedFrom = parsed.manifest;
   }
   const client = createPublicClient({
@@ -142,15 +143,12 @@ try {
     ...(values["previous-registry"]
       ? { previousRegistry: values["previous-registry"] as Address }
       : {}),
-    // A manifest without a vault is refused by the planner, before anything is sent.
-    ...(sharedFrom
-      ? {
-          shared: sharedFrom.shared,
-          ...(sharedFrom.collateral ? { collateral: sharedFrom.collateral } : {}),
-        }
-      : {}),
+    ...(values.asset ? { asset: values.asset as Address } : {}),
+    ...(sharedFrom ? { shared: sharedFrom.shared, collateral: sharedFrom.collateral } : {}),
   });
   if (!account) {
+    // The broadcast repeats this; a dry run that prints a plan has passed it.
+    await assertProtocolAsset(client, plan);
     console.log(json({ mode: "DRY_RUN", deploymentId, releaseCommit, plan }));
   } else {
     const manifest = await deployProtocol(

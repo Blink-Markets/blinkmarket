@@ -1,0 +1,28 @@
+{
+  "schema": "blink.deployment/2",
+  "deploymentId": null,
+  "chainId": 84532,
+  "deployer": null,
+  "treasury": null,
+  "shared": {
+    "anchor": null
+  },
+  "generation": {
+    "index": null,
+    "registry": null,
+    "jurors": null,
+    "markets": null,
+    "resolution": null,
+    "previousRegistry": null
+  },
+  "params": null,
+  "collateral": {
+    "vault": null,
+    "asset": null,
+    "decimals": null,
+    "rateWad": null
+  },
+  "contracts": {},
+  "startBlock": null,
+  "releaseCommit": null
+}

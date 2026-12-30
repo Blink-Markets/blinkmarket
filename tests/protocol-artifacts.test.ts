@@ -8,7 +8,10 @@ test("compiles protocol contracts within EIP-170", () => {
     encoding: "utf8",
   });
   assert.equal(run.status, 0, run.stderr);
-  assert.ok(existsSync("contracts/artifacts/BlinkFaucet.json"));
+  assert.ok(existsSync("contracts/artifacts/BlinkAnchor.json"));
+  assert.ok(existsSync("contracts/artifacts/MockUSDC.json"));
+  // A checkout that compiled the removed house contracts keeps no artifact of them.
+  assert.ok(!existsSync("contracts/artifacts/BlinkFaucet.json"));
 });
 
 // The forced-recompile path is not repeated here: it costs a full ~50 s solc-js compile, and it
@@ -24,8 +27,8 @@ test("protocol contracts expose no privileged functions", () => {
   const names = readdirSync("contracts/src/protocol")
     .filter((name) => name.endsWith(".sol"))
     .map((name) => name.slice(0, -4))
-    .filter((name) => name !== "BlinkGovernor" && name !== "BlinkTypes");
-  assert.ok(names.length >= 7, "scan the concrete protocol contract set");
+    .filter((name) => name !== "BlinkTypes");
+  assert.ok(names.length >= 6, "scan the concrete protocol contract set");
   for (const name of names) {
     const artifact = JSON.parse(
       readFileSync(`contracts/artifacts/${name}.json`, "utf8"),

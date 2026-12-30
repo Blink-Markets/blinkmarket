@@ -205,7 +205,7 @@ contract BlinkRegistry is IBlinkRegistry, ReentrancyGuard {
     }
 
     function hasRole(address account, Role role) external view returns (bool) {
-        if (role == Role.JUROR) return _registered[account]; // juror stake is the token, registration is enough
+        if (role == Role.JUROR) return _registered[account]; // juror stake is held by BlinkJurors, registration is enough
         RoleAccount storage r = _roles[account][role];
         return r.status == RoleStatus.ACTIVE && r.stake >= _params.minRoleStake; // a slashed role waits for a top-up
     }

@@ -4,7 +4,7 @@ pragma solidity 0.8.30;
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {ProtocolBase} from "./ProtocolBase.sol";
-import {MockUSDC} from "./MockUSDC.sol";
+import {MockUSDC} from "../../src/testing/MockUSDC.sol";
 import {MockYieldVault} from "../../src/protocol/MockYieldVault.sol";
 import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";

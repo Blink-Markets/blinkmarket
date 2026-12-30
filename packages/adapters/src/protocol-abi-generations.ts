@@ -4,8 +4,8 @@ import { protocolAbi, type ProtocolContractName } from "./protocol-abi.js";
 import { p2Alpha1Abi } from "./protocol-abi-p2-alpha-1.js";
 
 // The contracts whose ABI is picked by the manifest's abiHash, by their manifest name: the four a
-// generation redeploys and the six house contracts (faucet, test bUSD, token, price source,
-// governor, anchor). Any other slot has one ABI.
+// generation redeploys, p2-alpha-1's house contracts (faucet, test bUSD, token, price source,
+// governor) and the anchor. Any other slot has one ABI.
 const slotContracts = {
   registry: "BlinkRegistry",
   jurors: "BlinkJurors",
@@ -18,6 +18,15 @@ const slotContracts = {
   governor: "BlinkGovernor",
   anchor: "BlinkAnchor",
 } as const;
+export type ManifestContractName = keyof typeof slotContracts;
+// The house contracts have no current source: their frozen ABIs are the only ones.
+const house = {
+  faucet: p2Alpha1Abi.faucet,
+  busd: p2Alpha1Abi.busd,
+  token: p2Alpha1Abi.token,
+  priceSource: p2Alpha1Abi.priceSource,
+  governor: p2Alpha1Abi.governor,
+} satisfies Record<Exclude<ManifestContractName, ProtocolContractName>, Abi>;
 // Frozen ABIs by manifest abiHash (keccak256 of the JSON ABI). A hash that is not listed here is
 // the current generation: registration already checks it against the compiled artifact.
 const frozen: Record<string, Abi> = {
@@ -43,17 +52,20 @@ const frozen: Record<string, Abi> = {
     p2Alpha1Abi.anchor,
 };
 
-/** The ABIs of one deployment: each contract by its manifest abiHash (a hash no frozen entry lists is the current ABI). */
+/**
+ * The ABIs of one deployment: each contract by its manifest abiHash. A hash that no frozen entry lists is
+ * the current ABI; a house contract has only its frozen one.
+ */
 export function protocolAbiFor(
   deployment: Pick<ProtocolDeployment, "contracts">,
-): Record<ProtocolContractName, Abi> {
-  const abi: Record<string, Abi> = { ...(protocolAbi as Record<string, Abi>) };
+): Record<ManifestContractName, Abi> {
+  const abi: Record<string, Abi> = { ...(protocolAbi as Record<string, Abi>), ...(house as Record<string, Abi>) };
   for (const [slot, name] of Object.entries(slotContracts)) {
     const hash = deployment.contracts[name]?.abiHash.toLowerCase();
     const pinned = hash === undefined ? undefined : frozen[hash];
     if (pinned) abi[slot] = pinned;
   }
-  return abi as Record<ProtocolContractName, Abi>;
+  return abi as Record<ManifestContractName, Abi>;
 }
 
 /** The rules one deployment's contracts apply: p2-alpha-1 by its pinned abiHash, the rest current. */

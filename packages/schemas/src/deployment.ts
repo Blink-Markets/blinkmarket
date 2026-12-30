@@ -81,8 +81,7 @@ function checkAddresses(
       code: "custom",
       message: "Duplicate contract address across slots",
     });
-  // The token inside the vault may be a shared contract (the local case wraps the test bUSD), but it is
-  // neither the vault nor a contract of the generation.
+  // The token inside the vault is neither the vault nor a contract of the generation.
   if (m.collateral) {
     const asset = m.collateral.asset.toLowerCase();
     const own = [
@@ -126,24 +125,6 @@ export const HouseDeployment = z
   .superRefine(checkAddresses);
 export type HouseDeployment = z.infer<typeof HouseDeployment>;
 
-/**
- * TEMPORARY: the house contracts and a vault, as the stage 1 deployer writes them. It was never deployed
- * and goes with that deployer (stage 2, Task 5).
- */
-export const MixedDeployment = z
-  .strictObject({
-    ...Head,
-    shared: HouseShared,
-    generation: Generation,
-    params: ProtocolParams,
-    governor: GovernorSettings,
-    collateral: Collateral,
-    tokenPriceMicros: TokenPrice,
-    ...Tail,
-  })
-  .superRefine(checkAddresses);
-export type MixedDeployment = z.infer<typeof MixedDeployment>;
-
 /** A vault and no house contract: of the shared contracts only the anchor is left. */
 export const VaultDeployment = z
   .strictObject({
@@ -161,7 +142,6 @@ export type VaultDeployment = z.infer<typeof VaultDeployment>;
 
 export const ProtocolDeployment = z.union([
   HouseDeployment,
-  MixedDeployment,
   VaultDeployment,
 ]);
 export type ProtocolDeployment = z.infer<typeof ProtocolDeployment>;
@@ -169,19 +149,13 @@ export type ProtocolDeployment = z.infer<typeof ProtocolDeployment>;
 /** Whether the deployment has the house contracts; false is the vault shape. */
 export function hasHouseContracts(
   deployment: ProtocolDeployment,
-): deployment is HouseDeployment | MixedDeployment {
+): deployment is HouseDeployment {
   return "faucet" in deployment.shared;
 }
 
 // The one shape the input is meant to have, so that an error names the wrong field instead of the union.
 function shapeOf(input: unknown) {
-  if (typeof input !== "object" || input === null || !("collateral" in input))
-    return HouseDeployment;
-  const shared = "shared" in input ? input.shared : undefined;
-  // TEMPORARY second test, gone with the mixed shape.
-  return typeof shared === "object" && shared !== null && "faucet" in shared
-    ? MixedDeployment
-    : VaultDeployment;
+  return typeof input === "object" && input !== null && "collateral" in input ? VaultDeployment : HouseDeployment;
 }
 
 /** What the deployment counts in: its address, decimals, and `unit`, the base units of one whole collateral token. */
@@ -199,14 +173,14 @@ export type CollateralInfo =
  * The collateral of a deployment. A manifest without `collateral` is 6-decimal bUSD (every generation
  * until the vault), so the answer for those never changes. No caller has a default unit: it comes from here.
  */
-export function collateralOf(deployment: {
-  shared: { anchor: string; busd?: string | undefined };
-  collateral?: z.infer<typeof Collateral> | undefined;
-}): CollateralInfo {
+export function collateralOf(
+  deployment:
+    | { shared: { busd: string }; collateral?: undefined }
+    | { shared: object; collateral: z.infer<typeof Collateral> },
+): CollateralInfo {
+  if (!deployment.collateral)
+    return { address: deployment.shared.busd, decimals: 6, unit: 10n ** 6n };
   const { collateral } = deployment;
-  // A shape without a vault is the house shape, which has `shared.busd`.
-  if (!collateral)
-    return { address: deployment.shared.busd!, decimals: 6, unit: 10n ** 6n };
   return {
     address: collateral.vault,
     asset: collateral.asset,

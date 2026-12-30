@@ -234,7 +234,7 @@ async function scenario(alpha: LocalAlpha) {
 
   const jumpTo = (seconds: bigint) => jumpChainTo({ anvil, client: anonymous, pollMs: POLL_MS }, seconds);
 
-  // --- Identity and roles (faucet claim, registration, role stakes) -------------------------------
+  // --- Identity and roles (shares from the local asset, registration, role stakes) -------------------------------
   assert.equal((await anonymous.getConfig()).chainId, 84532);
   assert.deepEqual((await anonymous.getDeployment()).deployment.generation, d.generation);
   await alpha.onboard(creator, ROLE.CREATOR);

@@ -33,6 +33,7 @@ test(
     const stateDir = await mkdtemp(join(tmpdir(), "blink-trader-edge-"));
     let running = true;
     try {
+      await stack.fundAsset("taker");
       const { accounts } = stack.anvil;
       await stack.onboard("admin", 0);
       await stack.onboard("maker", 1);

@@ -27,7 +27,7 @@ import { collateralOf, quoteTypes, RoleName } from "../../packages/schemas/src/i
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
 import { createTestDatabase } from "../helpers/database.ts";
 import { seedProtocolDeployment } from "../helpers/protocol-index.ts";
-import { claimAsSharesCalls, JUROR_SHARES, stakeSharesCalls } from "../helpers/shares.ts";
+import { mintSharesCalls, JUROR_SHARES, stakeSharesCalls } from "../helpers/shares.ts";
 import { UNIT_18 } from "../helpers/units.ts";
 
 const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, Abi>;
@@ -176,7 +176,7 @@ test(
         ["arbiter", 6],
         ["minter", 6],
       ] as const) {
-        for (const [address, abi, fn, args] of claimAsSharesCalls(d, anvil.accounts[who].address))
+        for (const [address, abi, fn, args] of mintSharesCalls(d, anvil.accounts[who].address))
           await write(who, address, abi, fn, [...args]);
         for (const spender of [
           d.generation.registry,
@@ -499,7 +499,7 @@ test(
         ["arbiter", 6],
         ["minter", 6],
       ] as const) {
-        for (const [address, abi, fn, args] of claimAsSharesCalls(d, A[who].address))
+        for (const [address, abi, fn, args] of mintSharesCalls(d, A[who].address))
           await write(who, address, abi, fn, [...args]);
         for (const spender of [d.generation.registry, d.generation.markets, d.generation.resolution])
           await write(who, collateralOf(d).address, erc20Abi, "approve", [spender, 2n ** 256n - 1n]);

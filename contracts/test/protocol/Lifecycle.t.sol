@@ -6,7 +6,6 @@ import {BlinkRegistry} from "../../src/protocol/BlinkRegistry.sol";
 import {BlinkJurors} from "../../src/protocol/BlinkJurors.sol";
 import {BlinkMarkets} from "../../src/protocol/BlinkMarkets.sol";
 import {BlinkResolution} from "../../src/protocol/BlinkResolution.sol";
-import {BlinkGovernor} from "../../src/protocol/BlinkGovernor.sol";
 import {IBlinkMarkets} from "../../src/protocol/interfaces/IBlinkMarkets.sol";
 import {IBlinkResolution} from "../../src/protocol/interfaces/IBlinkResolution.sol";
 import {Params, Role, QuestionClass, MarketState, Outcome} from "../../src/protocol/BlinkTypes.sol";
@@ -20,7 +19,6 @@ abstract contract ProtocolScenario is ProtocolBase {
     BlinkJurors internal jurors;
     BlinkMarkets internal markets;
     BlinkResolution internal resolution;
-    BlinkGovernor internal gov;
     Params internal p;
     address internal creator;
     address internal maker;
@@ -62,7 +60,6 @@ abstract contract ProtocolScenario is ProtocolBase {
 
     function _setupGeneration(Params memory params) internal {
         p = params;
-        gov = new BlinkGovernor(token, 1 days, 3 days, 10e18, 4, 2 days);
         (registry, jurors, markets, resolution) = deployGeneration(p, address(0));
         creator = _role(actor("lifecycle creator"), Role.CREATOR);
         maker = _role(vm.addr(MAKER_KEY), Role.MAKER);
@@ -312,20 +309,6 @@ contract LifecycleTest is ProtocolScenario {
         _fill(id, MAKER_KEY, taker, 0, 100); _fill(id, MAKER_KEY, taker, 1, 100); // 1_500_000 * MICRO of fees reach the 200 * ONE cap
         _unchallenged(id);
         (BlinkRegistry next,,,) = deployGeneration(p, address(registry));
-        fundPlatformToken(creator); // the governor counts votes in the platform token
-        vm.prank(creator); token.delegate(creator);
-        vm.warp(clock.now_() + 1);
-        address[] memory targets = new address[](1); targets[0] = address(gov);
-        uint256[] memory values = new uint256[](1);
-        bytes[] memory calls = new bytes[](1); calls[0] = abi.encodeCall(gov.adoptSuccessor, (address(next)));
-        vm.prank(creator); uint256 proposal = gov.propose(targets, values, calls, "adopt real generation two");
-        vm.warp(gov.proposalSnapshot(proposal) + 1);
-        vm.prank(creator); gov.castVote(proposal, 1);
-        vm.warp(gov.proposalDeadline(proposal) + 1);
-        vm.prank(keeper); gov.execute(targets, values, calls, keccak256("adopt real generation two"));
-        require(gov.successor() == address(0), "adoption delay");
-        vm.warp(gov.successorEffectiveAt());
-        require(gov.successor() == address(next), "governance adopted real registry");
         uint256 before = shares.balanceOf(creator);
         vm.prank(creator); next.register();
         vm.prank(creator); next.importCredit();

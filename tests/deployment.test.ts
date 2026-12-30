@@ -196,74 +196,56 @@ test("deployment verification rejects wrong bytecode, roles, ABI and reorg", asy
 
 const DEPLOYER = "0x" + "d".repeat(40);
 const TREASURY = "0x" + "e".repeat(40);
+const ASSET = ("0x" + "a".repeat(40)) as `0x${string}`;
+// https://developers.circle.com/stablecoins/usdc-contract-addresses
+const CIRCLE_USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
 const planInput = {
   deployer: DEPLOYER as `0x${string}`,
   nonce: 7,
   params: presets.alpha,
   treasury: TREASURY as `0x${string}`,
+  asset: ASSET,
 };
+const reuse = (first: ReturnType<typeof planProtocolDeployment>) => ({
+  ...planInput,
+  asset: undefined,
+  shared: first.shared,
+  collateral: first.collateral,
+});
 
-test("a protocol plan lists the shared contracts, the vault steps and the generation with consecutive nonces", () => {
+test("a protocol plan lists the anchor, the vault steps and the generation with consecutive nonces", () => {
   const plan = planProtocolDeployment(planInput);
   assert.deepEqual(
     plan.transactions.map((t) => [t.name, t.kind, t.phase, t.nonce]),
     [
-      ["BlinkFaucet", "create", "shared", 7],
-      ["FixedPriceSource", "create", "shared", 8],
-      ["BlinkGovernor", "create", "shared", 9],
-      ["BlinkAnchor", "create", "shared", 10],
-      ["BlinkFaucet.claim", "call", "shared", 11],
-      ["BlinkTestUSD.approve", "call", "shared", 12],
-      ["MockYieldVault", "create", "shared", 13],
-      ["BlinkRegistry", "create", "generation", 14],
-      ["BlinkJurors", "create", "generation", 15],
-      ["BlinkMarkets", "create", "generation", 16],
-      ["BlinkResolution", "create", "generation", 17],
+      ["BlinkAnchor", "create", "shared", 7],
+      ["Asset.approve", "call", "shared", 8],
+      ["MockYieldVault", "create", "shared", 9],
+      ["BlinkRegistry", "create", "generation", 10],
+      ["BlinkJurors", "create", "generation", 11],
+      ["BlinkMarkets", "create", "generation", 12],
+      ["BlinkResolution", "create", "generation", 13],
     ],
   );
   // Only a creation produces an address of its own; a call names the contract it is sent to.
   for (const t of plan.transactions.filter((t) => t.kind === "create"))
-    assert.equal(
-      t.address,
-      getContractAddress({ from: plan.deployer, nonce: BigInt(t.nonce) }),
-      t.name,
-    );
+    assert.equal(t.address, getContractAddress({ from: plan.deployer, nonce: BigInt(t.nonce) }), t.name);
   const call = (name: string) => plan.transactions.find((t) => t.name === name)!;
-  assert.equal(call("BlinkFaucet.claim").address, plan.shared.faucet);
-  assert.equal(call("BlinkTestUSD.approve").address, plan.shared.busd);
-  // The vault is the creation at the deployer's sixth step, and the generation follows it.
-  assert.equal(plan.collateral.vault, call("MockYieldVault").address);
-  assert.equal(plan.collateral.asset, plan.shared.busd);
-  assert.equal(plan.collateral.decimals, 18);
-  assert.equal(plan.collateral.rateWad, "40000000000000000");
-  assert.equal(
-    plan.generation.registry,
-    getContractAddress({ from: plan.deployer, nonce: 14n }),
-  );
-  // BlinkFaucet creates bUSD then the platform token: its CREATE nonces 1 and 2.
-  assert.equal(
-    plan.shared.busd,
-    getContractAddress({
-      from: plan.shared.faucet as `0x${string}`,
-      nonce: 1n,
-    }),
-  );
-  assert.equal(
-    plan.shared.token,
-    getContractAddress({
-      from: plan.shared.faucet as `0x${string}`,
-      nonce: 2n,
-    }),
-  );
+  assert.equal(call("Asset.approve").address, getAddress(ASSET));
+  assert.deepEqual(plan.shared, { anchor: call("BlinkAnchor").address });
+  assert.deepEqual(plan.collateral, {
+    vault: call("MockYieldVault").address,
+    asset: getAddress(ASSET),
+    decimals: 18,
+    rateWad: "40000000000000000",
+  });
+  assert.equal(plan.generation.registry, getContractAddress({ from: plan.deployer, nonce: 10n }));
   assert.deepEqual(planProtocolDeployment(planInput), plan);
   for (const t of plan.transactions)
-    assert.match(
-      t.kind === "create" ? t.constructorArgsHash : t.dataHash,
-      /^0x[0-9a-f]{64}$/,
-    );
+    assert.match(t.kind === "create" ? t.constructorArgsHash : t.dataHash, /^0x[0-9a-f]{64}$/);
 });
 
-test("the vault is built on bUSD with a seed of 1 and a reserve of 100, and the approval covers both", () => {
+test("the vault is built on the asset with a seed of 1 and a reserve of 100, and the approval covers both", () => {
   const plan = planProtocolDeployment(planInput);
   const hashOf = (name: string) => {
     const row = plan.transactions.find((t) => t.name === name)!;
@@ -272,14 +254,16 @@ test("the vault is built on bUSD with a seed of 1 and a reserve of 100, and the 
   assert.equal(
     hashOf("MockYieldVault"),
     keccak256(
-      encodeAbiParameters(
-        parseAbiParameters("address, uint256, uint256, uint256"),
-        [plan.shared.busd as `0x${string}`, 40_000_000_000_000_000n, 1_000_000n, 100_000_000n],
-      ),
+      encodeAbiParameters(parseAbiParameters("address, uint256, uint256, uint256"), [
+        ASSET,
+        40_000_000_000_000_000n,
+        1_000_000n,
+        100_000_000n,
+      ]),
     ),
   );
   assert.equal(
-    hashOf("BlinkTestUSD.approve"),
+    hashOf("Asset.approve"),
     keccak256(
       encodeFunctionData({
         abi: parseAbi(["function approve(address spender, uint256 value) returns (bool)"]),
@@ -288,24 +272,13 @@ test("the vault is built on bUSD with a seed of 1 and a reserve of 100, and the 
       }),
     ),
   );
-  assert.equal(
-    hashOf("BlinkFaucet.claim"),
-    keccak256(encodeFunctionData({ abi: parseAbi(["function claim()"]), functionName: "claim" })),
-  );
-  // The price source counts one platform token as one share.
-  assert.equal(
-    hashOf("FixedPriceSource"),
-    keccak256(encodeAbiParameters(parseAbiParameters("uint256"), [10n ** 18n])),
-  );
 });
 
 test("a plan that reuses shared contracts lists the generation only, and keeps the vault", () => {
   const first = planProtocolDeployment(planInput);
   const second = planProtocolDeployment({
-    ...planInput,
+    ...reuse(first),
     nonce: 20,
-    shared: first.shared,
-    collateral: first.collateral,
     previousRegistry: first.generation.registry,
   });
   assert.deepEqual(
@@ -321,21 +294,40 @@ test("a plan that reuses shared contracts lists the generation only, and keeps t
   assert.deepEqual(second.collateral, first.collateral);
   assert.equal(second.previousRegistry, first.generation.registry);
   // The registry hash covers the previous registry; generation 1's does not.
-  const registry = (plan: typeof first) =>
-    plan.transactions.find((t) => t.name === "BlinkRegistry")!;
+  const registry = (plan: typeof first) => plan.transactions.find((t) => t.name === "BlinkRegistry")!;
   assert.notEqual(
     (registry(second) as { constructorArgsHash: string }).constructorArgsHash,
     (registry(first) as { constructorArgsHash: string }).constructorArgsHash,
   );
 });
 
+test("a fresh plan needs the asset, and a plan that reuses a vault takes none", () => {
+  const first = planProtocolDeployment(planInput);
+  assert.throws(() => planProtocolDeployment({ ...planInput, asset: undefined }), /ASSET_REQUIRED/);
+  assert.throws(() => planProtocolDeployment({ ...reuse(first), asset: ASSET }), /ASSET_WITH_SHARED/);
+  assert.throws(() => planProtocolDeployment({ ...planInput, asset: "0x12" as `0x${string}` }), /INVALID_ADDRESS/);
+});
+
+test("with the base-sepolia parameters the asset is Circle's USDC and no other", () => {
+  const input = { ...planInput, params: presets.baseSepolia };
+  assert.throws(() => planProtocolDeployment(input), /ASSET_NOT_CIRCLE_USDC/);
+  const plan = planProtocolDeployment({ ...input, asset: CIRCLE_USDC });
+  assert.equal(plan.collateral.asset, CIRCLE_USDC);
+  // A vault that is reused is held to the same rule.
+  const test_ = planProtocolDeployment(planInput);
+  assert.throws(
+    () => planProtocolDeployment({ ...reuse(test_), params: presets.baseSepolia }),
+    /ASSET_NOT_CIRCLE_USDC/,
+  );
+});
+
 test("shared contracts without a vault are refused before anything is listed", () => {
   const first = planProtocolDeployment(planInput);
   assert.throws(
-    () => planProtocolDeployment({ ...planInput, shared: first.shared }),
+    () => planProtocolDeployment({ ...reuse(first), collateral: undefined }),
     /SHARED_WITHOUT_VAULT/,
   );
-  // The committed p2-alpha-1 manifest has no collateral: its price source counts in 6 decimals.
+  // The committed p2-alpha-1 manifest has no collateral: its juror stake is a platform token.
   const frozen = parseProtocolDeployment(
     JSON.parse(readFileSync("deployments/base-sepolia/p2-alpha-1.manifest.json", "utf8")),
   );
@@ -344,6 +336,7 @@ test("shared contracts without a vault are refused before anything is listed", (
     () =>
       planProtocolDeployment({
         ...planInput,
+        asset: undefined,
         shared: (frozen.manifest as HouseDeployment).shared,
         previousRegistry: frozen.manifest.generation.registry as `0x${string}`,
       }),
@@ -462,5 +455,16 @@ test("the v2 template is not a deployable manifest", () => {
     readFileSync("deployments/base-sepolia/manifest.template.json", "utf8"),
   );
   assert.equal(template.schema, "blink.deployment/2");
+  assert.equal(parseProtocolDeployment(template).ok, false);
+});
+
+test("the vault template stands next to the house one and is not a deployable manifest", () => {
+  const template = JSON.parse(
+    readFileSync("deployments/base-sepolia/manifest-vault.template.json", "utf8"),
+  );
+  assert.equal(template.schema, "blink.deployment/2");
+  assert.deepEqual(Object.keys(template.shared), ["anchor"]);
+  assert.deepEqual(Object.keys(template.collateral), ["vault", "asset", "decimals", "rateWad"]);
+  assert.equal("tokenPriceMicros" in template || "governor" in template, false);
   assert.equal(parseProtocolDeployment(template).ok, false);
 });

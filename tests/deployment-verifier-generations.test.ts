@@ -15,6 +15,7 @@ import {
   presets,
   type HouseDeployment,
   type ProtocolDeployment,
+  type VaultDeployment,
 } from "../packages/schemas/src/index.ts";
 import { expectedImmutables, verifyProtocolDeployment } from "../packages/adapters/src/deployment-verifier.ts";
 import { protocolAbi } from "../packages/adapters/src/protocol-abi.ts";
@@ -24,6 +25,7 @@ import {
   paramsTupleOf,
   toChain,
 } from "../packages/adapters/src/protocol-deployer.ts";
+import { vaultManifest } from "./helpers/protocol-index.ts";
 
 const p2Alpha1 = (): HouseDeployment => {
   const parsed = parseProtocolDeployment(
@@ -177,12 +179,9 @@ test("the verifier expects the collateral address and BlinkMarkets.UNIT of the d
   const bUsd = immutablesOf(frozen);
   assert.equal(bUsd.markets["BlinkMarkets.UNIT"], word(10n ** 6n));
   assert.equal(bUsd.markets["BlinkMarkets.collateral"], pad(frozen.shared.busd.toLowerCase() as `0x${string}`));
-  const vault = "0x" + "5a".repeat(20);
-  const shares: ProtocolDeployment = {
-    ...frozen,
-    collateral: { vault, asset: frozen.shared.busd, decimals: 18, rateWad: "40000000000000000" },
-  };
-  const inShares = immutablesOf(shares);
+  const manifest = vaultManifest();
+  const { vault, asset } = manifest.collateral;
+  const inShares = immutablesOf(manifest);
   assert.equal(inShares.markets["BlinkMarkets.UNIT"], word(10n ** 18n));
   for (const [what, value] of [
     [inShares.markets["BlinkMarkets.collateral"], "markets"],
@@ -190,21 +189,16 @@ test("the verifier expects the collateral address and BlinkMarkets.UNIT of the d
     [inShares.resolution["BlinkResolution.collateral"], "resolution"],
   ] as const)
     assert.equal(what, pad(vault as `0x${string}`), value);
-  // The faucet keeps minting the asset, not the shares.
+  // The vault holds the asset, not its own shares.
   assert.equal(
-    expectedImmutables("BlinkFaucet", frozen.shared.faucet, shares)["BlinkFaucet.busd"],
-    pad(frozen.shared.busd.toLowerCase() as `0x${string}`),
+    expectedImmutables("MockYieldVault", vault, manifest)["ERC4626._asset"],
+    pad(asset as `0x${string}`),
   );
 });
 
 test("the verifier checks the collateral the registry reports against the vault of the deployment", async () => {
-  const frozen = p2Alpha1();
-  const vault = "0x" + "5a".repeat(20);
-  const manifest: ProtocolDeployment = {
-    ...frozen,
-    collateral: { vault, asset: frozen.shared.busd, decimals: 18, rateWad: "40000000000000000" },
-  };
-  const { generation, shared } = manifest;
+  const manifest = vaultManifest();
+  const { generation, collateral: { vault, asset } } = manifest;
   // What registry.addresses() answers: every slot as the manifest has it, except the collateral given.
   const addressesCheck = async (collateral: string) => {
     const client = {
@@ -219,8 +213,8 @@ test("the verifier checks the collateral the registry reports against the vault 
           markets: generation.markets,
           resolution: generation.resolution,
           collateral,
-          token: shared.token,
-          priceSource: shared.priceSource,
+          token: "0x" + "00".repeat(20),
+          priceSource: "0x" + "00".repeat(20),
           treasury: manifest.treasury,
           previousRegistry: generation.previousRegistry ?? "0x" + "00".repeat(20),
         };
@@ -232,43 +226,51 @@ test("the verifier checks the collateral the registry reports against the vault 
   };
   // A registry built on the vault passes; one built on the asset the vault wraps does not.
   assert.deepEqual(await addressesCheck(vault), { name: "registry.addresses", ok: true });
-  const wrong = await addressesCheck(shared.busd);
+  const wrong = await addressesCheck(asset);
   assert.equal(wrong?.ok, false);
   assert.match(wrong?.detail ?? "", /collateral/);
 });
 
-test("the verifier names a vault that does not match the manifest, and a markets contract whose UNIT does not", async () => {
-  const frozen = p2Alpha1();
-  const vault = "0x" + "5a".repeat(20);
-  const manifest: ProtocolDeployment = {
-    ...frozen,
-    collateral: { vault, asset: frozen.shared.busd, decimals: 18, rateWad: "40000000000000000" },
-  };
-  const collateralCheck = async (answers: Record<string, unknown>) => {
-    const client = {
-      getChainId: async () => manifest.chainId,
-      getBlock: async () => ({ number: 1_000_000n, hash: "0x" + "11".repeat(32) }),
-      getCode: async () => "0x",
-      readContract: async ({ functionName }: { functionName: string }) => {
-        if (!(functionName in answers)) throw new Error("NOT_STUBBED");
-        return answers[functionName];
-      },
-    } as unknown as PublicClient;
-    return (await verifyProtocolDeployment(client, manifest)).checks.find((c) => c.name === "collateral");
-  };
-  const right = { asset: frozen.shared.busd, decimals: 18, rateWad: 40_000_000_000_000_000n, UNIT: 10n ** 18n };
-  assert.deepEqual(await collateralCheck(right), { name: "collateral", ok: true });
+// The reads of the collateral check: the asset and the vault both answer decimals().
+const collateralCheck = async (manifest: VaultDeployment, answers: Record<string, unknown>) => {
+  const client = {
+    getChainId: async () => manifest.chainId,
+    getBlock: async () => ({ number: 1_000_000n, hash: "0x" + "11".repeat(32) }),
+    getCode: async () => "0x",
+    readContract: async ({ address, functionName }: { address: string; functionName: string }) => {
+      const name =
+        functionName === "decimals" && address === manifest.collateral.asset ? "assetDecimals" : functionName;
+      if (!(name in answers)) throw new Error("NOT_STUBBED");
+      return answers[name];
+    },
+  } as unknown as PublicClient;
+  return (await verifyProtocolDeployment(client, manifest)).checks.find((c) => c.name === "collateral");
+};
+const rightAnswers = (asset: string) => ({
+  asset,
+  decimals: 18,
+  assetDecimals: 6,
+  rateWad: 40_000_000_000_000_000n,
+  UNIT: 10n ** 18n,
+});
+
+test("the verifier names a vault or an asset that does not match, and a markets contract whose UNIT does not", async () => {
+  const manifest = vaultManifest();
+  const right = rightAnswers(manifest.collateral.asset);
+  assert.deepEqual(await collateralCheck(manifest, right), { name: "collateral", ok: true });
   for (const [change, expected] of [
     [{ asset: "0x" + "77".repeat(20) }, /asset\(\) is 0x7777/],
     [{ decimals: 6 }, /decimals\(\) is 6, expected 18/],
+    [{ assetDecimals: 18 }, /the asset counts in 18 decimals, expected 6/],
     [{ rateWad: 1n }, /rateWad\(\) is 1/],
     [{ UNIT: 10n ** 6n }, /markets\.UNIT\(\) is 1000000, expected 1000000000000000000/],
   ] as const) {
-    const found = await collateralCheck({ ...right, ...change });
+    const found = await collateralCheck(manifest, { ...right, ...change });
     assert.equal(found?.ok, false, JSON.stringify(change, (_, v) => (typeof v === "bigint" ? String(v) : v)));
     assert.match(found?.detail ?? "", expected);
   }
   // A manifest without a collateral gets no such check: the report of p2-alpha-1 keeps its checks.
+  const frozen = p2Alpha1();
   const withoutCollateral = await verifyProtocolDeployment(
     {
       getChainId: async () => frozen.chainId,
@@ -281,4 +283,14 @@ test("the verifier names a vault that does not match the manifest, and a markets
     frozen,
   );
   assert.equal(withoutCollateral.checks.some((c) => c.name === "collateral"), false);
+});
+
+test("with the base-sepolia parameters the verifier wants Circle's USDC as the asset", async () => {
+  const circle = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+  const base = { ...vaultManifest(), params: presets.baseSepolia };
+  const other = await collateralCheck(base, rightAnswers(base.collateral.asset));
+  assert.equal(other?.ok, false);
+  assert.match(other?.detail ?? "", /not Circle's USDC 0x036CbD/);
+  const withCircle = { ...base, collateral: { ...base.collateral, asset: circle } };
+  assert.deepEqual(await collateralCheck(withCircle, rightAnswers(circle)), { name: "collateral", ok: true });
 });
