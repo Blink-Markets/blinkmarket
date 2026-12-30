@@ -1690,7 +1690,8 @@ const specOf = (question: string) => ({
 });
 /** A question whose spec, as uploaded, is `bytes` long. */
 const sizedQuestion = (key: string, bytes: number) => {
-  const spec = specOf("a".repeat(bytes - Buffer.byteLength(JSON.stringify(specOf("")))));
+  // The first character is 3 bytes in UTF-8, so a count of characters falls short of the limit.
+  const spec = specOf("\u6e2c" + "a".repeat(bytes - Buffer.byteLength(JSON.stringify(specOf("\u6e2c")))));
   assert.equal(Buffer.byteLength(JSON.stringify(spec)), bytes);
   return { key, spec, closeInSeconds: 60, maxPairs: 2 };
 };
@@ -1713,6 +1714,41 @@ test("a draft over the size limit is reported once, saved nowhere and does not s
   assert.equal(logged[0]?.key, "large");
   assert.equal(logged[0]?.bytes, MARKET_SPEC_MAX_BYTES + 1);
   assert.equal(agent.ctx.state.data.intents?.["draft:large"], undefined);
+});
+
+/** What an agent without the size check saved for `sizedQuestion(key, bytes)`. */
+const savedLarge = (key: string) => {
+  const { spec, closeInSeconds, maxPairs } = sizedQuestion(key, MARKET_SPEC_MAX_BYTES + 1);
+  const text = JSON.stringify(spec);
+  return { key, specHash: keccak256(new TextEncoder().encode(text)), spec: text, closeInSeconds, maxPairs };
+};
+
+test("a saved intent over the size limit that was never sent is reported once and does not stop the next one", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  agent.ctx.state.data.intents = { "draft:old": savedLarge("old") };
+  Object.assign(agent.ctx as object, { model: { questions: async () => [sizedQuestion("next", 500)] } });
+  await creator(agent.ctx);
+  await creator(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["next"]);
+  assert.equal(uploads.length, 1);
+  assert.equal(createsOf(agent).length, 1);
+  assert.equal(events(agent, "spec_too_large").length, 1);
+  assert.equal(events(agent, "spec_too_large")[0]?.key, "old");
+});
+
+test("a saved attempt over the size limit is still sent again: its transaction may be in the pool", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const { attempt } = seedReferencedAttempt(agent, chain, nextAt(chain));
+  agent.ctx.state.data.intents = { "draft:old": { ...savedLarge("old"), attempt } };
+  Object.assign(agent.ctx as object, { model: { questions: async () => [] } });
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), ["createMarket:5"]);
+  assert.equal(events(agent, "spec_too_large").length, 0);
 });
 
 test("a suggestion whose write-up is over the size limit only with its suggestionId is neither claimed nor created", async () => {

@@ -128,22 +128,25 @@ const reportedSize = new WeakMap<AgentContext, Set<string>>();
 /** The exact text of a spec whose keccak256 goes on chain: what is measured is what is uploaded. */
 const textOf = (spec: MarketSpecV02) => JSON.stringify(spec);
 
-/** True when `spec`, as it would be uploaded, is within the size the API and the client read. Asked when `wordingAgrees` is. */
-function sizeFits(ctx: AgentContext, id: string, draft: QuestionDraft, spec: MarketSpecV02): boolean {
-  const bytes = Buffer.byteLength(textOf(spec));
+/**
+ * True when the text of a spec, as it would be uploaded, is within the size the API and the client read. Asked when
+ * `wordingAgrees` is, and again before a saved intent is created: an earlier version of the agent did not ask.
+ */
+function sizeFits(ctx: AgentContext, id: string, key: string, text: string): boolean {
+  const bytes = Buffer.byteLength(text);
   if (bytes <= MARKET_SPEC_MAX_BYTES) return true;
   const reported = reportedSize.get(ctx) ?? new Set<string>();
   reportedSize.set(ctx, reported);
   if (!reported.has(id)) {
     reported.add(id);
-    ctx.log("spec_too_large", { key: draft.key, bytes, maxBytes: MARKET_SPEC_MAX_BYTES });
+    ctx.log("spec_too_large", { key, bytes, maxBytes: MARKET_SPEC_MAX_BYTES });
   }
   return false;
 }
 
 /** What is asked of the spec before anything is saved, claimed or created for it. */
 const canCreate = (ctx: AgentContext, id: string, draft: QuestionDraft, spec: MarketSpecV02) =>
-  wordingAgrees(ctx, id, draft) && sizeFits(ctx, id, draft, spec);
+  wordingAgrees(ctx, id, draft) && sizeFits(ctx, id, draft.key, textOf(spec));
 
 const intentsOf = (ctx: AgentContext) => (ctx.state.data.intents ??= {});
 const actedOn = (ctx: AgentContext, action: string) => (ctx.state.data.acted[action] ??= []);
@@ -321,7 +324,7 @@ async function refuseIfPast(ctx: AgentContext, spec: MarketSpecV02) {
 }
 
 /** Creates the market of a saved intent unless this creator already has one with its hash. */
-async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outcome> {
+async function createFor(ctx: AgentContext, id: string, intent: CreateIntent): Promise<Outcome> {
   const { params, generation } = ctx.deployment;
   const markets = generation.markets as Hex;
   const bytes = new TextEncoder().encode(intent.spec);
@@ -370,6 +373,8 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
       await ctx.state.save();
     }
   }
+  // Nothing of this item is in flight here. The bytes are frozen, so the intent stays and is never sent.
+  if (!sizeFits(ctx, id, intent.key, intent.spec)) return "waiting";
   // Before the room is read: an item that is past is reported as past, not as having no room.
   await refuseIfPast(ctx, spec);
   const { pairs, roomMicros } = await pairsAvailable(ctx, intent.maxPairs);
@@ -503,7 +508,7 @@ async function finish(ctx: AgentContext, id: string, intent: CreateIntent, done:
   if (intent.attempt === undefined && reported.has(id)) return;
   let outcome: Outcome;
   try {
-    outcome = await createFor(ctx, intent);
+    outcome = await createFor(ctx, id, intent);
   } catch (error) {
     // One frozen past intent must not stop the drafts and suggestions that follow it in this tick.
     if (!(error instanceof ReferenceRefusedError)) throw error;
