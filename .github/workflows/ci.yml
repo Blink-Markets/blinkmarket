@@ -240,7 +240,7 @@ jobs:
     if: needs.changes.outputs.alpha-local != 'false'
     runs-on: ubuntu-latest
     # The infrastructure-only local alpha: real API, indexer and worker against PostgreSQL and
-    # Anvil, about five and a half minutes in real time.
+    # Anvil, about two minutes.
     timeout-minutes: 20
     services:
       postgres:

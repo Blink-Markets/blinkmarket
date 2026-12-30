@@ -11,7 +11,7 @@ import { startAlphaPlatform, waitFor } from "../scripts/alpha/platform.ts";
 import { receive, type ReaperState } from "../scripts/alpha/reaper-messages.ts";
 
 // What the reaper of the local alpha (scripts/alpha/reaper.ts) accepts. Against a real server:
-// tests/alpha/local-alpha.test.ts.
+// tests/helpers/alpha-platform-interrupts.ts.
 
 const planFor = (suffix: string) => ({
   adminUrl: "postgresql://admin@127.0.0.1:5432/postgres",
