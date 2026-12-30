@@ -11,6 +11,7 @@
 // latest block without a number or timestamp is `reference_unchecked`: both leave the item unsent.
 // A new spec whose title, question and rules disagree about the threshold itself ("above" over ">=") is
 // logged once as `spec_inconsistent` and not saved, claimed or created; a corrected draft is taken later.
+// So is one over the size limit (`spec_too_large`), whose market nobody could read.
 //
 // What is to be created is written to the saved state, with its exact spec bytes and hash, before
 // anything is sent. A later tick (or a restarted process) reuses those bytes, looks for a market of
@@ -39,6 +40,7 @@ import { decodeEventLog, keccak256, type Hex } from "viem";
 import {
   BlinkApiError,
   GM_LT_V1,
+  MARKET_SPEC_MAX_BYTES,
   QUESTION_CLASS,
   ROLE,
   agentAbi,
@@ -119,6 +121,29 @@ function wordingAgrees(ctx: AgentContext, id: string, draft: QuestionDraft): boo
   }
   return false;
 }
+
+/** The items (by intent id) whose spec was refused for its size and already reported: said once per process. */
+const reportedSize = new WeakMap<AgentContext, Set<string>>();
+
+/** The exact text of a spec whose keccak256 goes on chain: what is measured is what is uploaded. */
+const textOf = (spec: MarketSpecV02) => JSON.stringify(spec);
+
+/** True when `spec`, as it would be uploaded, is within the size the API and the client read. Asked when `wordingAgrees` is. */
+function sizeFits(ctx: AgentContext, id: string, draft: QuestionDraft, spec: MarketSpecV02): boolean {
+  const bytes = Buffer.byteLength(textOf(spec));
+  if (bytes <= MARKET_SPEC_MAX_BYTES) return true;
+  const reported = reportedSize.get(ctx) ?? new Set<string>();
+  reportedSize.set(ctx, reported);
+  if (!reported.has(id)) {
+    reported.add(id);
+    ctx.log("spec_too_large", { key: draft.key, bytes, maxBytes: MARKET_SPEC_MAX_BYTES });
+  }
+  return false;
+}
+
+/** What is asked of the spec before anything is saved, claimed or created for it. */
+const canCreate = (ctx: AgentContext, id: string, draft: QuestionDraft, spec: MarketSpecV02) =>
+  wordingAgrees(ctx, id, draft) && sizeFits(ctx, id, draft, spec);
 
 const intentsOf = (ctx: AgentContext) => (ctx.state.data.intents ??= {});
 const actedOn = (ctx: AgentContext, action: string) => (ctx.state.data.acted[action] ??= []);
@@ -458,7 +483,7 @@ async function intentFor(
 }
 
 const intentOf = (draft: QuestionDraft, spec: MarketSpecV02, suggestionId?: string): CreateIntent => {
-  const text = JSON.stringify(spec);
+  const text = textOf(spec);
   return {
     key: draft.key,
     specHash: keccak256(new TextEncoder().encode(text)),
@@ -510,7 +535,7 @@ async function createDrafts(ctx: AgentContext) {
     if (created.includes(key)) continue;
     const id = `draft:${key}`;
     const draft = listed.get(key);
-    const intent = await intentFor(ctx, id, async () => (draft && wordingAgrees(ctx, id, draft) ? intentOf(draft, draft.spec) : null));
+    const intent = await intentFor(ctx, id, async () => (draft && canCreate(ctx, id, draft, draft.spec) ? intentOf(draft, draft.spec) : null));
     if (intent) await finish(ctx, id, intent, created, key);
   }
 }
@@ -528,7 +553,7 @@ async function claimSuggestions(ctx: AgentContext) {
   for (const item of page.items) {
     if (claimed.includes(item.id) || skipped.includes(item.id)) continue;
     const draft = await ctx.model.fromSuggestion(item.text);
-    if (draft === null || !wordingAgrees(ctx, `suggestion:${item.id}`, draft)) continue;
+    if (draft === null || !canCreate(ctx, `suggestion:${item.id}`, draft, { ...draft.spec, suggestionId: item.id })) continue;
     try {
       await ctx.client.claimSuggestion(item.id);
     } catch (error) {
@@ -551,7 +576,9 @@ async function createClaimed(ctx: AgentContext) {
     const id = `suggestion:${suggestionId}`;
     const intent = await intentFor(ctx, id, async () => {
       const draft = await ctx.model.fromSuggestion((await ctx.client.getSuggestion(suggestionId)).text);
-      return draft === null || !wordingAgrees(ctx, id, draft) ? null : intentOf(draft, { ...draft.spec, suggestionId }, suggestionId);
+      if (draft === null) return null;
+      const spec = { ...draft.spec, suggestionId };
+      return canCreate(ctx, id, draft, spec) ? intentOf(draft, spec, suggestionId) : null;
     });
     if (intent) await finish(ctx, id, intent, done, suggestionId);
   }

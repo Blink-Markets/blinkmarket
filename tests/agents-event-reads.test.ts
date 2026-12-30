@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { ContractFunctionRevertedError, encodeErrorResult, keccak256, type Hex } from "viem";
-import { QUESTION_CLASS, agentAbi, templateIdFor } from "../packages/client/src/index.ts";
+import { MARKET_SPEC_MAX_BYTES, QUESTION_CLASS, agentAbi, templateIdFor } from "../packages/client/src/index.ts";
 import { GENERIC_TEMPLATE_URI, creator } from "../examples/agents/src/roles/creator.ts";
 import { juror } from "../examples/agents/src/roles/juror.ts";
 import { maker } from "../examples/agents/src/roles/maker.ts";
@@ -1678,4 +1678,61 @@ test("a suggestion claimed earlier is not created while its write-up is inconsis
   title = "Will the price be at least $47,000?";
   await creator(agent.ctx);
   assert.equal(createsOf(agent).length, 1);
+});
+
+// ---- a spec over the size limit is never created: the API would list its market without a readable spec ----
+
+const specOf = (question: string) => ({
+  class: "B",
+  title: "Will the fixture happen?",
+  question,
+  resolution: { yes: "It happened.", no: "It did not." },
+});
+/** A question whose spec, as uploaded, is `bytes` long. */
+const sizedQuestion = (key: string, bytes: number) => {
+  const spec = specOf("a".repeat(bytes - Buffer.byteLength(JSON.stringify(specOf("")))));
+  assert.equal(Buffer.byteLength(JSON.stringify(spec)), bytes);
+  return { key, spec, closeInSeconds: 60, maxPairs: 2 };
+};
+
+test("a draft over the size limit is reported once, saved nowhere and does not stop the next one", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  Object.assign(agent.ctx as object, {
+    model: { questions: async () => [sizedQuestion("large", MARKET_SPEC_MAX_BYTES + 1), sizedQuestion("largest", MARKET_SPEC_MAX_BYTES)] },
+  });
+  await creator(agent.ctx);
+  await creator(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["largest"]);
+  assert.equal(uploads.length, 1);
+  assert.equal(createsOf(agent).length, 1);
+  const logged = events(agent, "spec_too_large");
+  assert.equal(logged.length, 1, "said once, not on every tick");
+  assert.equal(logged[0]?.key, "large");
+  assert.equal(logged[0]?.bytes, MARKET_SPEC_MAX_BYTES + 1);
+  assert.equal(agent.ctx.state.data.intents?.["draft:large"], undefined);
+});
+
+test("a suggestion whose write-up is over the size limit only with its suggestionId is neither claimed nor created", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const claims: string[] = [];
+  withClient(agent, {
+    listSuggestions: async () => ({ items: [{ id: "s1", text: "Will it happen?" }] }),
+    getSuggestion: async () => ({ text: "Will it happen?" }),
+    claimSuggestion: async (id: string) => void claims.push(id),
+  });
+  Object.assign(agent.ctx as object, {
+    model: { questions: async () => [], fromSuggestion: async () => sizedQuestion("large", MARKET_SPEC_MAX_BYTES) },
+  });
+  await creator(agent.ctx);
+  assert.deepEqual(claims, []);
+  // One claimed by an earlier version of the agent.
+  agent.ctx.state.data.acted["creator.claimed"] = ["s1"];
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), []);
+  assert.equal(events(agent, "spec_too_large").length, 1);
 });

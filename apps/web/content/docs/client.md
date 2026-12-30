@@ -178,7 +178,7 @@ The check is not sent by `BlinkMarkets`, so a wallet whose answer depends on who
 | `voteCommitment({ disputeId, round, juror, choice, salt })` | The hash a juror commits, which `revealVote` recomputes |
 | `forecastTypedData`, `forecastDigest`, `forecastLeaf`, `FORECAST_HORIZONS`, `NO_CONTENT_HASH` | What a forecaster signs and the leaf `BlinkAnchor` may anchor |
 | `GM_LT_V1`, `gmLtV1Outcome`, `parseGrossMargin` | The class A template and its computation. `gmLtV1Outcome` accepts only `{"thresholdBps": <int 1..9999>}` |
-| `parseMarketSpec` | Reads the bytes of a MarketSpec without importing the schemas package. Refuses one over 8 KiB (`SPEC_TOO_LARGE`) |
+| `parseMarketSpec` | Reads the bytes of a MarketSpec without importing the schemas package. Refuses one over `MARKET_SPEC_MAX_BYTES`, 8 KiB (`SPEC_TOO_LARGE`) |
 | `findThresholdConflicts(spec)` | The thresholds at which the title, the question and the YES and NO rules of a spec disagree, such as "above $47,000" over `>= 47000`: a list of `{ threshold, inclusive, strict }` with the names of the texts on each side. Empty when they agree or when it reads no threshold. The reference creator calls it before it saves a spec |
 | `parseMarketReference(value)` | Reads the `reference` of a stored spec with the market spec's own schema: `{ ok: true, reference }` (the reference is `undefined` when absent) or `{ ok: false }` for a value the schema refuses. Call it before `referenceIsPast` on a value you did not just validate |
 | `referenceIsPast(reference, head)` | True when a set `block` is at or before the head block, or a set `time` is at or before the head timestamp. An absent `reference` is false. The reference creator calls it before `createMarket` |

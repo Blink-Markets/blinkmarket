@@ -151,6 +151,7 @@ test("the parse result keeps the input bytes", () => {
 });
 
 test("a spec may hold MARKET_SPEC_MAX_BYTES bytes and not one more", () => {
+  assert.equal(MARKET_SPEC_MAX_BYTES, 8192, "the creator and client guides give this number");
   // Bytes, not characters: each of these characters is 3 bytes in UTF-8.
   const wide = { ...specB, question: "\u6e2c".repeat(2000) };
   const url = "https://example.com/";
