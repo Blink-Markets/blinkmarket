@@ -30,17 +30,27 @@ import { creator } from "../../examples/agents/src/roles/creator.ts";
 import { forecaster } from "../../examples/agents/src/roles/forecaster.ts";
 import { maker, makerStop } from "../../examples/agents/src/roles/maker.ts";
 import { createTrader } from "../../examples/agents/src/roles/trader.ts";
+import { jumpChainTo } from "../helpers/chain-jump.ts";
 import { claimAsSharesCalls } from "../helpers/shares.ts";
 import { HEARTBEAT_MS, startAlphaPlatform, waitFor, type AlphaPlatform } from "../../scripts/alpha/platform.ts";
 import type { RoleTick } from "../../examples/agents/src/lib/loop.ts";
 
-// One platform for the file. Agents run their ticks in process, on the wall clock of the platform:
-// the windows of the alpha preset (60 s creation window, 30 s extra for a new template, 60 s result
-// challenge) are waited out, never skipped. The chain is not moved ahead because the API and the
-// indexer would not follow. Wallet challenges spent: 7, one per onboarded agent (a fresh state
+// One platform for the file. Agents run their ticks in process. The chain clock jumps over the periods
+// of the alpha preset (60 s creation window, 30 s extra for a new template, 60 s result challenge) and
+// to the market's close (`jumpTo`); no agent runs during a jump, and each jump waits for the index. The
+// makers, the trader and the creators read the chain clock. The forecaster and its windows are on the
+// real one, so the file has a window schedule of its own (`FORECAST_SCHEDULE`). Wallet challenges spent: 7, one per onboarded agent (a fresh state
 // directory has no earlier key to revoke); the API allows 30 per IP per hour.
 // One vault share: the unit of the platform's deployment.
 const UNIT = 10n ** 18n;
+/** The gross margin markets, from the end of their creation window (90 s) to their close. */
+const GM_CLOSE_SECONDS = 420;
+/**
+ * The PRE_CLOSE window of those markets, in real time from their creation: it opens 10 s before (510 less
+ * twice 260), so it is open as soon as the worker plans it, and it closes 250 s after, which is what the
+ * tests up to the forecaster's have.
+ */
+const FORECAST_SCHEDULE = { preCloseLeadSeconds: 260, openSeconds: 260 };
 const TEXT_S1 = "Will the sample company report a GAAP gross margin below 40 percent?";
 const TEXT_S2 = "Will the sample company report a GAAP gross margin below 45 percent?";
 
@@ -65,8 +75,8 @@ const worldJson = (crashTitle: string) => ({
     questions: {
       crash: { spec: classB(crashTitle), closeInSeconds: 240, maxPairs: 2 },
       clamp: { spec: classB("Clamp market"), closeInSeconds: 600, maxPairs: 100 },
-      gm: { spec: classA("Gross margin below 40", 4000), closeInSeconds: 240, maxPairs: 10 },
-      gm2: { spec: classA("Gross margin below 45", 4500), closeInSeconds: 240, maxPairs: 5 },
+      gm: { spec: classA("Gross margin below 40", 4000), closeInSeconds: GM_CLOSE_SECONDS, maxPairs: 10 },
+      gm2: { spec: classA("Gross margin below 45", 4500), closeInSeconds: GM_CLOSE_SECONDS, maxPairs: 5 },
       sugg: { spec: classB("Suggested market"), closeInSeconds: 600, maxPairs: 5 },
     },
     suggestions: { [TEXT_S1]: "sugg", [TEXT_S2]: "sugg" },
@@ -106,7 +116,7 @@ const markets = () => platform.deployment.generation.markets as Hex;
 
 before(async () => {
   // Four accounts beyond the ten named ones hold juror stake (see `stakeJurors`).
-  platform = await startAlphaPlatform({ backend: "pglite", accountCount: 14 });
+  platform = await startAlphaPlatform({ backend: "pglite", accountCount: 14, forecastSchedule: FORECAST_SCHEDULE });
   anonymous = createBlinkClient(platform.apiUrl);
 });
 after(async () => {
@@ -188,9 +198,7 @@ const chainRead = <T>(address: string, abi: Abi, functionName: string, args: unk
   platform.anvil.publicClient.readContract({ address: address as Hex, abi, functionName, args } as never) as Promise<T>;
 const chainMarket = (id: string) =>
   chainRead<{ maxPairs: bigint; specHash: Hex; openAt: bigint; closeAt: bigint }>(markets(), agentAbi.markets, "getMarket", [BigInt(id)]);
-const chainNow = async () => (await platform.anvil.publicClient.getBlock()).timestamp;
-const untilChainTime = (seconds: bigint) =>
-  waitFor("chain time " + seconds, async () => (await chainNow()) >= seconds, 400_000, 500);
+const jumpTo = (seconds: bigint) => jumpChainTo({ anvil: platform.anvil, client: anonymous }, seconds);
 
 /** Platform tokens each juror account holds: the faucet's grant. */
 const FAUCET_TOKENS = 1_000n * 10n ** 18n;
@@ -262,9 +270,9 @@ const marketsWithSuggestion = async (suggestionId: string) =>
     (i) => i.spec.ok && i.spec.spec.suggestionId === suggestionId,
   );
 
-/** Waits for the creation window, then opens the market as a keeper would, and for the index to show it. */
+/** Jumps over the creation window, then opens the market as a keeper would, and for the index to show it. */
 async function openMarket(id: string) {
-  await untilChainTime((await chainMarket(id)).openAt);
+  await jumpTo((await chainMarket(id)).openAt);
   await write(accounts.keeper, markets(), agentAbi.markets as Abi, "open", [BigInt(id)]);
   await waitFor("market " + id + " open in the index", async () => (await anonymous.getMarket({ marketId: id })).market.state === "OPEN", 120_000);
 }
@@ -559,7 +567,6 @@ test("forecaster submits one signed forecast per window and the API verifies it"
       return realSubmit(ref, input, key);
     },
   };
-  // The scheduler plans the PRE_CLOSE window 160 s to 80 s before the market closes.
   await waitFor("an open forecast window", async () =>
     (await anonymous.listForecastWindows({ marketId: ids.gm! })).items.some((w) => w.status === "OPEN"), 400_000, 1000);
   await tick(forecaster, agent.ctx);
@@ -628,7 +635,7 @@ test("trader redeems after FINAL and the payout equals getPosition", { timeout: 
   await write(proposer, collateral, agentAbi.usd as Abi, "approve", [generation.resolution, 10n * UNIT]);
 
   // The market closes, the proposer says YES, nobody challenges, a keeper finalizes.
-  await untilChainTime((await chainMarket(ids.gm!)).closeAt);
+  await jumpTo((await chainMarket(ids.gm!)).closeAt);
   const proposed = await write(proposer, generation.resolution, agentAbi.resolution as Abi, "propose", [
     BigInt(ids.gm!), 0, keccak256("0x1234"), "ipfs://evidence",
   ]);
@@ -642,7 +649,7 @@ test("trader redeems after FINAL and the payout equals getPosition", { timeout: 
     }
   }
   assert.ok(challengeEnd > 0n);
-  await untilChainTime(challengeEnd);
+  await jumpTo(challengeEnd);
   await write(accounts.keeper, generation.resolution, agentAbi.resolution as Abi, "finalizeUnchallenged", [BigInt(ids.gm!)]);
   await waitFor("the market FINAL in the index", async () => (await anonymous.getMarket({ marketId: ids.gm! })).market.state === "FINAL", 120_000);
 
