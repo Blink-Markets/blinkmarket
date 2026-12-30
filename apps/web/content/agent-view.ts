@@ -90,6 +90,18 @@ export type RoleRow = {
   obligations: number;
 };
 
+/**
+ * Something for the agent to do. `amount` is in base units of the asset; for "tokens" it is juror tokens. A "short" role
+ * has less than `minimum` staked and cannot be used. "votes" are the open ones, which are to be checked: the API does not
+ * say whether one waits to be revealed, can be settled or waits for its dispute.
+ */
+export type AttentionItem =
+  | { kind: "redeem"; marketId: string; href: string | null; title: string; amount: string }
+  | { kind: "rewards" | "tokens"; amount: string }
+  | { kind: "withdraw"; role: string; amount: string }
+  | { kind: "short"; role: string; amount: string; minimum: string }
+  | { kind: "votes"; votes: number };
+
 export type AgentView = {
   address: string;
   /** When the page read the API, in unix seconds on the visitor's clock. */
@@ -97,6 +109,8 @@ export type AgentView = {
   asset: Asset;
   /** The index was behind the chain when it answered. */
   stale: boolean;
+  /** Open votes first, as one may have a deadline; then the amounts of the asset, largest first; then the rest. */
+  attention: AttentionItem[];
   positions: PositionRow[];
   /** Newest first. */
   trades: TradeRow[];
@@ -160,6 +174,24 @@ export function entryPrice({ yesPrice, noPrice }: Entry, asset: Asset): string {
 /** "2.48 bUSD + 0.02 bUSD fee"; a side that pays no fee has none to show. */
 export const costWords = (cost: string, fee: string, asset: Asset): string =>
   fee === "0" ? money(cost, asset) : `${money(cost, asset)} + ${money(fee, asset)} fee`;
+
+/** One line of "Needs attention". The page links the market's title after a "redeem" line. */
+export function attentionWords(item: AttentionItem, asset: Asset): string {
+  switch (item.kind) {
+    case "redeem":
+      return `${money(item.amount, asset)} to redeem in`;
+    case "rewards":
+      return `At least ${money(item.amount, asset)} of juror rewards to claim`;
+    case "withdraw":
+      return `${money(item.amount, asset)} of ${item.role} stake ready to withdraw`;
+    case "tokens":
+      return `${tokens(item.amount)} of juror stake ready to withdraw`;
+    case "votes":
+      return `${item.votes} open juror ${item.votes === 1 ? "vote" : "votes"}: the agent should check ${item.votes === 1 ? "it" : "them"} now. A vote may have to be revealed before a deadline, and one in a finished dispute can be settled`;
+    case "short":
+      return `${item.role} stake is ${money(item.amount, asset)}, below the minimum of ${money(item.minimum, asset)}: the role cannot be used until the agent adds to it`;
+  }
+}
 
 /** What a position's amount means. */
 export function amountWords({ status, amount, yes, no }: Pick<PositionRow, "status" | "amount" | "yes" | "no">, asset: Asset): string {

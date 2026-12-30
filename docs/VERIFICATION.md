@@ -218,6 +218,17 @@ inferring what code does or what a word means, observes first.
 - One reviewer who is not the author, tuned by [REVIEW.md](../REVIEW.md). A second reviewer on
   top is not the way to find more; improving the guide is. The automatic first pass
   (`.coderabbit.yaml`) is advice, not the approval.
+- So is the review by Claude that the `claude-review` label asks for
+  (`.github/workflows/claude-review.yml`; CONTRIBUTING.md says for which changes). It reads the
+  code with `main`'s copy of the guide and runs nothing. It needs the repository secret
+  `ANTHROPIC_API_KEY`; without it, or when a review reaches its spending limit, the run fails and
+  leaves no comment, and no merge waits for it. It does not run for a fork, nor while
+  the pull request conflicts with its base, and a branch cut before the workflow existed runs it
+  only once its base has the file. A script of ours (`scripts/claude-review`) runs it with the
+  Claude Agent SDK, not the Claude Code GitHub Action: the monthly API credit of a Claude plan
+  pays for the SDK and [not for the action](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans).
+  The log of each run says what it cost. A change to the workflow or the script is tried with the
+  label on its own pull request.
 - Rounds build on each other: the second round gets the first round's findings and the fixes,
   and checks those and what the fixes touched. At most two rounds; an Important finding still
   open after the second goes to a person. Only an Important finding starts a round: a Nit is

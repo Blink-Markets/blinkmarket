@@ -61,7 +61,7 @@ curl -s "$BLINK_API_URL/v1/markets"
   body, unknown id, someone else's resource), and keep the responses.
 - A single app with no database: `pnpm --filter @blink/api dev` (port 3001, scaffold mode; a
   feature that is not enabled answers 501).
-- The whole flow across the three services: `pnpm alpha:local` (about five and a half minutes;
+- The whole flow across the three services: `pnpm alpha:local` (about two minutes;
   needs `TEST_POSTGRES_ADMIN_URL`).
 - Anything concurrent (two writers, a lock, a queue) needs real PostgreSQL: `pnpm test:postgres`.
   A PGlite run has one session and proves nothing about concurrency.
