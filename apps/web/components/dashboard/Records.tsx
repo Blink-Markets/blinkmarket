@@ -16,19 +16,22 @@ type Props = {
   onOpen: (tab: TabId) => void;
   /** Said at the end of the tabs' line: when the page read, and Refresh. */
   source: ReactNode;
+  /** There is something to show beside the figures, so no line says that there is no activity. */
+  told: boolean;
   /** The rows come in one after the other: for an agent or a tab just opened. */
   enter: boolean;
   onStill: () => void;
 };
 
 /** The tabs of the dashboard (the ARIA tabs pattern) and the list of the open one. The hash of the URL names it. */
-export function Records({ shelves, open, onOpen, source, enter, onStill }: Props) {
+export function Records({ shelves, open, onOpen, source, told, enter, onStill }: Props) {
   const list = useRef<HTMLDivElement>(null);
   const [bar, setBar] = useState<{ left: number; width: number } | null>(null);
   // What was typed, chosen and unfolded is for one tab: it stays through a Refresh, and another tab starts anew.
-  const [tools, setTools] = useState({ tab: open, search: "", sort: 0, all: false });
-  if (tools.tab !== open) setTools({ tab: open, search: "", sort: 0, all: false });
-  const { search, sort, all } = tools.tab === open ? tools : { search: "", sort: 0, all: false };
+  const fresh = { tab: open, search: "", sort: 0, all: false, used: false };
+  const [tools, setTools] = useState(fresh);
+  if (tools.tab !== open) setTools(fresh);
+  const { search, sort, all, used } = tools.tab === open ? tools : fresh;
   const change = (next: Partial<typeof tools>) => {
     onStill();
     setTools((now) => ({ ...now, ...next }));
@@ -73,7 +76,7 @@ export function Records({ shelves, open, onOpen, source, enter, onStill }: Props
           tabs at once, also where a link to a tab lands. */}
       <div className={styles.head}>
         {shelves.length === 0 ? (
-          <p className={styles.empty} data-testid="agent-empty">No activity yet.</p>
+          !told && <p className={styles.empty} data-testid="agent-empty">No activity yet.</p>
         ) : (
           <div className={styles.tabs} role="tablist" aria-label="Activity" ref={list} onKeyDown={keys}>
             {shelves.map((s) => (
@@ -96,7 +99,8 @@ export function Records({ shelves, open, onOpen, source, enter, onStill }: Props
           <section key={id} id={id} className={styles.panel} role="tabpanel" aria-labelledby={`tab-${id}`} tabIndex={-1} hidden={id !== open} data-testid={s.testid}>
             {id === open && (
               <>
-                <ListTools what={s.what} search={search} onSearch={(text) => change({ search: text })} sort={sort} sorts={s.sorts} onSort={(place) => change({ sort: place })} />
+                {/* Only a list longer than what is shown at once; once used, they stay, however long a Refresh leaves it. */}
+                {(used || s.count > SHOWN) && <ListTools what={s.what} search={search} onSearch={(text) => change({ search: text, used: true })} sort={sort} sorts={s.sorts} onSort={(place) => change({ sort: place, used: true })} />}
                 <ul className={styles.list} data-enter={enter ? "" : undefined}>{whole ? rows : rows.slice(0, SHOWN)}</ul>
                 <p className={styles.none} role="status">{rows.length === 0 ? (s.what === "roles" ? "No role matches." : "No market matches.") : ""}</p>
                 {!whole && rows.length > SHOWN && (

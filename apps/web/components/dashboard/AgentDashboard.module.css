@@ -54,6 +54,8 @@
 
 .cards { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; }
 .cards[data-single] { grid-template-columns: minmax(0, 1fr); }
+/* Without a chart each card is as high as what it says. */
+.cards[data-held] { align-items: start; }
 .bones { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 44px; }
 
 .source { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }

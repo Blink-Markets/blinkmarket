@@ -32,8 +32,9 @@
 .held { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; line-height: 1.5; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .held > * + * { padding-top: 16px; border-top: 1px solid var(--rule); }
 .part p + p { margin-top: 4px; }
-.stakes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; list-style: none; margin: 0; padding: 0; }
+.stakes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; list-style: none; margin: 0; padding-inline: 0; }
 .stakes p { font-size: 14px; color: var(--ink-soft); }
+.stakes .total { font-size: clamp(34px, 4.6vw, 54px); color: var(--ink); }
 .stakes .stake { font-size: 22px; font-weight: 700; letter-spacing: -0.03em; color: var(--ink); }
 @media (hover: hover) {
   .card:hover { border-color: var(--ink); }

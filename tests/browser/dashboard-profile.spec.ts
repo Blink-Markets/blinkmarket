@@ -43,6 +43,36 @@ function history(overrides: Record<string, StubResponse> = {}): Record<string, S
   });
 }
 
+/**
+ * More than six rows in every tab: eight finished markets (results −0.4, +0.8, −0.1, +0.3, −0.5, +0.6, −0.2 and +0.1 bUSD,
+ * closed a day apart, the last one newest), seven open ones of one share each, their trades, all fifteen markets created
+ * by the agent, and every role.
+ */
+function crowd(overrides: Record<string, StubResponse> = {}): Record<string, StubResponse> {
+  const done = [[4000, false], [2000, true], [1000, false], [7000, true], [5000, false], [4000, true], [2000, false], [9000, true]].map(([bps, won], i) => over(String(i + 1), bps as number, won as boolean));
+  const live = Array.from({ length: 7 }, (_, i) => String(i + 11)).map((id, i) => ({ position: agentPosition(id, { yesShares: "1" }), fill: agentFill(id, { priceBps: 9700 - 100 * i }) }));
+  const all = [...done, ...live];
+  const markets = all.map(({ position }) => {
+    const id = Number(position.marketId);
+    const item = listItem(String(id), { title: `Testnet question ${id}`, closeAt: id > 8 ? now + id * DAY : now - (9 - id) * DAY });
+    return { ...item, market: { ...item.market, creator: AGENT } };
+  });
+  const roles = Object.fromEntries(Object.keys(accountBody().roles).map((name) => [name, staked]));
+  return agentRoutes({
+    [account]: { body: accountBody({ juror: JUROR, roles }) },
+    [`${account}/positions`]: { body: positionsBody(all.map((m) => m.position)) },
+    [`${account}/fills`]: { body: fillsBody(all.map((m) => m.fill).reverse()) },
+    "/v1/markets": { body: marketsPageBody(markets) },
+    ...overrides,
+  });
+}
+/** What an element shows: its words without those that are only for assistive technology. */
+const seen = (part: Locator) => part.evaluate((element) => {
+  const copy = element.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll(".visually-hidden").forEach((hidden) => hidden.remove());
+  return copy.textContent!.replace(/\s+/g, " ").trim();
+});
+
 /** An agent whose roles are all empty, with no market, position, trade or scored forecast, and then what is given. */
 function bare(o: { roles?: Record<string, object>; juror?: typeof JUROR; routes?: Record<string, StubResponse> } = {}): Record<string, StubResponse> {
   const empty = accountBody().roles.MAKER;
@@ -234,6 +264,14 @@ test("a range in which no market closed says so and has no step to point at", as
   await expect(chart(page)).toHaveAccessibleName("Trading result added up by when each market closed: no market closed in this time");
 });
 
+test("the times under a line that spans two days carry the date", async ({ page }) => {
+  await shown(page, history());
+  await page.getByRole("button", { name: "1D", exact: true }).click();
+  const times = await chart(page).locator("text").filter({ hasText: ":" }).allTextContents();
+  expect(times.length).toBeGreaterThan(1);
+  for (const words of times) expect(words).toMatch(/^(19|20) Dec \d\d:\d\d$/);
+});
+
 test("the arrow keys, the pointer and a finger move a crosshair to a step, which says its value, time and market", async ({ page }) => {
   await shown(page, history());
   const cross = page.getByTestId("agent-crosshair");
@@ -351,15 +389,15 @@ test("a tab without rows is not shown, also when the link names it", async ({ pa
 });
 
 test("a search finds titles in any case, the menu sorts, and Refresh keeps both", async ({ page }) => {
-  const { requests } = await shown(page, agentRoutes(), "#created");
+  const { requests } = await shown(page, crowd(), "#created");
   const rows = page.getByTestId("agent-created");
   await expect(rows).toHaveCount(6);
   const search = page.getByRole("searchbox", { name: "Search markets" });
   const sort = page.getByRole("combobox", { name: "Sort" });
   const read = requests.length;
   await search.fill("QUESTION 1");
-  // All it finds: 10 to 16.
-  await expect(rows).toHaveCount(7);
+  // All it finds: 1, and 11 to 17.
+  await expect(rows).toHaveCount(8);
   await expect(page.getByRole("button", { name: /^Show all/ })).toHaveCount(0);
   await search.fill("no such market");
   await expect(rows).toHaveCount(0);
@@ -368,38 +406,72 @@ test("a search finds titles in any case, the menu sorts, and Refresh keeps both"
   await tab(page, "Trades").click();
   await expect(search).toHaveValue("");
   const trades = page.getByTestId("agent-trade");
-  expect(await titles(trades)).toEqual(["Testnet question 10", "Testnet question 9", "Testnet question 8", MARKET_TITLE]);
+  await search.fill("question 1");
+  const named = (ids: number[]) => ids.map((id) => `Testnet question ${id}`);
+  expect(await titles(trades)).toEqual(named([17, 16, 15, 14, 13, 12, 11, 1]));
   await sort.selectOption("Largest");
-  expect(await titles(trades)).toEqual([MARKET_TITLE, "Testnet question 10", "Testnet question 9", "Testnet question 8"]);
-  await search.fill("testnet");
-  expect(await titles(trades)).toEqual(["Testnet question 10", "Testnet question 9", "Testnet question 8"]);
+  expect(await titles(trades)).toEqual(named([11, 12, 13, 14, 15, 16, 17, 1]));
   // What was typed and chosen went nowhere and is kept nowhere.
   expect(requests).toHaveLength(read);
   expect(await page.evaluate(() => [Object.values(localStorage).join(), Object.values(sessionStorage).join(), document.cookie, location.search + location.hash].join("|"))).not.toMatch(/testnet|Largest|question/i);
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
   expect(requests.length).toBeGreaterThan(read);
-  await expect(search).toHaveValue("testnet");
+  await expect(search).toHaveValue("question 1");
   await expect(sort.locator("option:checked")).toHaveText("Largest");
-  expect(await titles(trades)).toEqual(["Testnet question 10", "Testnet question 9", "Testnet question 8"]);
+  expect(await titles(trades)).toEqual(named([11, 12, 13, 14, 15, 16, 17, 1]));
 });
 
 test("each tab has its own ways to sort", async ({ page }) => {
-  await shown(page, history(), "#finished");
+  await shown(page, crowd(), "#finished");
   const rows = page.getByTestId("agent-finished").getByTestId("agent-position");
   const sort = page.getByRole("combobox", { name: "Sort" });
   await expect(sort.getByRole("option")).toHaveText(["Newest", "Largest gain", "Largest loss"]);
-  const numbers = async () => (await titles(rows)).map((title) => title.at(-1));
-  expect(await numbers()).toEqual(["4", "3", "2", "1"]);
+  const numbers = async () => (await titles(rows)).map((title) => Number(title.split(" ").at(-1)));
+  expect(await numbers()).toEqual([8, 7, 6, 5, 4, 3]);
   await sort.selectOption("Largest gain");
-  expect(await numbers()).toEqual(["2", "4", "3", "1"]);
+  expect(await numbers()).toEqual([2, 6, 4, 8, 3, 7]);
   await sort.selectOption("Largest loss");
-  expect(await numbers()).toEqual(["1", "3", "4", "2"]);
+  expect(await numbers()).toEqual([5, 1, 7, 3, 8, 4]);
   for (const [name, options] of [["Trades", ["Newest", "Largest"]], ["Markets created", ["Newest", "Most traded"]], ["Roles", ["By role", "Largest stake"]]] as const) {
     await tab(page, name).click();
     await expect(sort.getByRole("option")).toHaveText([...options]);
   }
   await expect(page.getByRole("searchbox", { name: "Search roles" })).toBeVisible();
+});
+
+test("a tab of six rows or fewer has no search and no sort, and a Refresh across six keeps what was typed", async ({ page }) => {
+  const routes = agentRoutes();
+  const ten = routes["/v1/markets"] as { body: { items: unknown[] } };
+  let markets = 10;
+  await shown(page, { ...routes, "/v1/markets": async () => ({ body: { ...ten.body, items: ten.body.items.slice(0, markets) } }) }, "#trades");
+  const tools = [page.getByRole("searchbox"), page.getByRole("combobox")];
+  const refresh = async () => {
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  };
+  await expect(page.getByTestId("agent-trade")).toHaveCount(4);
+  for (const tool of tools) await expect(tool).toHaveCount(0);
+  await tab(page, "Markets created").click();
+  const [search, sort] = tools as [Locator, Locator];
+  await search.fill("question 1");
+  await sort.selectOption("Most traded");
+  markets = 6;
+  await refresh();
+  await expect(tab(page, "Markets created")).toHaveText("Markets created 6");
+  await expect(search).toHaveValue("question 1");
+  await expect(sort).toBeVisible();
+  // Cleared by hand, the box does not go from under the finger.
+  await search.fill("");
+  await expect(search).toBeFocused();
+  await expect(page.getByTestId("agent-created")).toHaveCount(6);
+  await tab(page, "Trades").click();
+  await tab(page, "Markets created").click();
+  for (const tool of tools) await expect(tool).toHaveCount(0);
+  markets = 10;
+  await refresh();
+  await expect(search).toHaveValue("");
+  await expect(page.getByTestId("agent-created")).toHaveCount(6);
 });
 
 // ---- The rows ----
@@ -430,6 +502,58 @@ test("a close is said in short words, and in full to the pointer, the keyboard a
   expect((await box(full)).width).toBeGreaterThan(100);
 });
 
+test("amounts end where the list ends, and the arrow of a row comes in beside them", { tag: "@own-size" }, async ({ page }) => {
+  // The narrowest width that has the arrow: the gutter beside the list is narrowest there.
+  await page.setViewportSize({ width: 861, height: 900 });
+  await still(page);
+  await shown(page, agentRoutes());
+  const row = page.getByTestId("agent-position").first();
+  const figure = row.locator("b");
+  // Pointing at the row below the fold would scroll, and the boxes are compared on the screen.
+  await row.scrollIntoViewIfNeeded();
+  const [list, before] = [await box(page.getByRole("tabpanel").getByRole("list")), await box(figure)];
+  expect(Math.abs(before.x + before.width - (list.x + list.width))).toBeLessThan(1);
+  const arrow = row.getByText("→");
+  await expect(arrow).toHaveCSS("opacity", "0");
+  await row.hover();
+  await expect(arrow).toHaveCSS("opacity", "1");
+  expect(await box(figure)).toEqual(before);
+  const at = await box(arrow);
+  expect(at.x).toBeGreaterThanOrEqual(list.x + list.width);
+  expect(at.x + at.width).toBeLessThanOrEqual(861);
+  expect(await overflow(page)).toBe(0);
+  // A phone has no arrow, and the numbers end where the list does there too.
+  await page.setViewportSize({ width: 375, height: 812 });
+  const [narrow, end] = [await box(page.getByRole("tabpanel").getByRole("list")), await box(figure)];
+  expect(Math.abs(end.x + end.width - (narrow.x + narrow.width))).toBeLessThan(1);
+  await expect(arrow).toBeHidden();
+});
+
+test("a price is shown to three decimals on one line, and in full to assistive technology", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await shown(page, agentRoutes({
+    [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "3", noShares: "2" })]) },
+    [`${account}/fills`]: { body: fillsBody([agentFill("7", { n: 1, quantity: "3", priceBps: 6433 }), agentFill("7", { n: 2, side: "NO", quantity: "2", priceBps: 3100 })]) },
+  }));
+  const terms = page.getByTestId("agent-position").getByTestId("agent-terms");
+  expect(await seen(terms)).toBe("Entry YES 0.643, NO 0.31 Pays up to 3 bUSD");
+  await expect(terms).toContainText("Entry YES 0.6433 bUSD, NO 0.31 bUSD");
+  expect((await box(terms)).height).toBeLessThan(24);
+  await tab(page, "Trades").click();
+  const trade = page.getByTestId("agent-trade").first().getByTestId("agent-terms");
+  expect(await seen(trade)).toBe("Price 0.643");
+  await expect(trade).toContainText("Price 0.6433 bUSD");
+});
+
+test("a market created says how much of it was traded once", async ({ page }) => {
+  await shown(page, agentRoutes(), "#created");
+  const row = page.getByTestId("agent-created").first();
+  expect((await row.textContent())!.match(/sets/g)).toHaveLength(1);
+  await expect(row).toContainText("0 of 1,000 sets");
+  const [terms, list] = [await box(row.getByTestId("agent-terms")), await box(page.getByRole("tabpanel").getByRole("list"))];
+  expect(Math.abs(terms.x + terms.width - (list.x + list.width))).toBeLessThan(1);
+});
+
 test("a bar shows what was paid of the most a position can pay, and a result's side of zero", async ({ page }) => {
   await still(page);
   await shown(page, agentRoutes({ [`${account}/fills`]: { body: fillsBody([agentFill("7", { quantity: "4", priceBps: 5500, feeMicros: "11000" })]) } }));
@@ -457,6 +581,7 @@ test("a bar shows what was paid of the most a position can pay, and a result's s
 // ---- One layout for every role ----
 
 test("a juror that never traded sees the stake, the open votes and the rewards", async ({ page }) => {
+  await still(page);
   await shown(page, bare({ juror: JUROR }));
   const held = page.getByTestId("agent-held-juror");
   await expect(held).toContainText("500 BlinkToken");
@@ -464,24 +589,29 @@ test("a juror that never traded sees the stake, the open votes and the rewards",
   await expect(held).toContainText("At least 0.25 bUSD. More builds up while tokens are staked: ask the agent for the exact amount.");
   await expect(chart(page)).toHaveCount(0);
   await expect(chips(page)).toHaveText(["Juror"]);
-  await expect(page.getByTestId("agent-facts").locator(":scope > div")).toHaveCount(3);
-  await expect(page.getByTestId("agent-fact-gains")).toHaveCount(0);
+  // The stake is beside them, so the figures leave it out, and the two left share the row.
+  const facts = page.getByTestId("agent-facts").locator(":scope > div");
+  await expect(facts).toHaveCount(2);
+  const [first, second] = [await box(facts.nth(0)), await box(facts.nth(1))];
+  expect([first.y === second.y, Math.abs(first.width - second.width) < 1, first.width + second.width > (await box(card(page))).width * 0.8]).toEqual([true, true, true]);
   await expect(page.getByRole("tab")).toHaveText(["Roles 1"]);
 });
 
-test("a forecaster that never traded sees its score, and that there is no activity yet", async ({ page }) => {
+test("a forecaster that never traded sees its score once, with nothing said of activity under it", async ({ page }) => {
   await shown(page, bare({ routes: forecaster }));
   const held = page.getByTestId("agent-held-forecaster");
   await expect(held).toContainText("0.200");
   await expect(held).toContainText("Mean Brier score of 5 scored answers");
-  await expect(page.getByTestId("agent-facts").locator(":scope > div")).toHaveCount(4);
+  await expect(page.getByTestId("agent-facts").locator(":scope > div")).toHaveCount(3);
+  await expect(page.getByTestId("agent-fact-forecasts")).toHaveCount(0);
   await expect(page.getByRole("tab")).toHaveCount(0);
   await expect(page.getByRole("tablist")).toHaveCount(0);
-  await expect(page.getByTestId("agent-empty")).toHaveText("No activity yet.");
+  await expect(page.getByTestId("agent-empty")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
 });
 
 test("a creator sees its stake, status and duties, and its markets first", async ({ page }) => {
+  await still(page);
   await page.clock.setFixedTime(NOW);
   const markets = ["7", "8"].map((id) => ({ ...listItem(id), market: { ...listItem(id).market, creator: AGENT } }));
   await shown(page, bare({ roles: { CREATOR: { ...staked, openObligations: 2 } }, routes: { "/v1/markets": { body: marketsPageBody(markets) }, [`/v1/forecasters/${AGENT}`]: { status: 404, body: {} } } }));
@@ -490,6 +620,10 @@ test("a creator sees its stake, status and duties, and its markets first", async
   await expect(page.getByRole("tab")).toHaveText(["Markets created 2", "Roles 1"]);
   await expect(tab(page, "Markets created")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("agent-fact-created")).toContainText("2");
+  await expect(page.getByTestId("agent-fact-stake")).toHaveCount(0);
+  // One role alone is shown large, and neither card is stretched to the other's height.
+  expect(parseFloat(await held.getByText("100 bUSD").evaluate((element) => getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(34);
+  expect((await box(page.getByTestId("agent-result"))).height).toBeLessThan((await box(card(page))).height - 20);
   // Nothing traded yet: no part of a bar is filled.
   await expect(page.getByTestId("agent-created").first()).toContainText("0 of 1,000 sets");
   await expect(page.getByTestId("agent-bar")).toHaveCount(0);
@@ -515,6 +649,13 @@ test("an agent with several roles and no trade shows each, the juror first", asy
   await shown(page, bare({ juror: JUROR, roles: { CREATOR: staked, PROPOSER: staked }, routes: forecaster }));
   const parts = page.getByTestId("agent-result").getByRole("heading", { level: 2 });
   await expect(parts).toHaveText(["Juror stake", "Forecast score", "Creator", "Proposer"]);
+  await expect(page.getByTestId("agent-facts").locator(":scope > div")).toHaveCount(3);
+  // The total the figures no longer show is still said.
+  await expect(page.getByTestId("agent-result")).toContainText("Locked stakes in all: 200 bUSD");
+  // The small blocks have the same space under their rule as the parts above them.
+  const space = (part: Locator) => part.evaluate((element) => parseFloat(getComputedStyle(element).paddingTop));
+  const small = page.getByTestId("agent-result").getByRole("list");
+  expect([await space(small), await space(page.getByTestId("agent-held-forecaster"))]).toEqual([16, 16]);
 });
 
 test("an agent that trades and holds every role keeps the chart, and has its other roles in the figures and the Roles tab", async ({ page }) => {
@@ -542,7 +683,7 @@ test("the pages without a forecast record answer without an error", async ({ pag
 
 test("rows come in for a tab and the line is drawn for a range, and neither for a search, a sort or a Refresh", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await shown(page, history());
+  await shown(page, crowd());
   const moving = (selector: string) => page.locator(selector).first().evaluate((element) => getComputedStyle(element).animationName !== "none");
   const [row, line] = ['[role="tabpanel"]:not([hidden]) li', '[data-testid="agent-line-above"]'];
   expect([await moving(row), await moving(line)]).toEqual([true, true]);

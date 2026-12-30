@@ -1,15 +1,12 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { dayWords, type Step } from "../../content/agent-view.ts";
-import { scaleTicks, tickWords } from "../../content/chart-scale.ts";
+import type { Step } from "../../content/agent-view.ts";
+import { CHARACTER, scaleTicks, tickWords, timeLabels } from "../../content/chart-scale.ts";
 import styles from "./ResultCard.module.css";
 
 const HEIGHT = 210;
 const [TOP, RIGHT, BOTTOM] = [10, 8, 26];
-/** The width of one character of the axis labels (11px monospace). */
-const CHARACTER = 6.6;
-const DAY = 86_400;
 
 type Props = {
   /** The markets in the range, in the order they closed. */
@@ -60,9 +57,6 @@ export function ResultChart({ steps, start, end, decimals, at, onAt, words, draw
   const here = chosen ?? last;
   const dot = chosen === null ? { x: x(end), value: values[last] ?? 0, below: (steps[last]?.total ?? "0").startsWith("-") } : { x: x(steps[chosen]!.at), value: values[chosen]!, below: steps[chosen]!.total.startsWith("-") };
 
-  const count = width < 420 ? 3 : 5;
-  const timeLabel = (time: number) => (end - start <= 2 * DAY ? new Date(time * 1000).toISOString().slice(11, 16) : dayWords(time));
-
   const nearest = (event: PointerEvent<SVGSVGElement>) => {
     if (steps.length === 0) return;
     const pointer = event.clientX - event.currentTarget.getBoundingClientRect().left;
@@ -108,10 +102,9 @@ export function ResultChart({ steps, start, end, decimals, at, onAt, words, draw
               <text x={left - 8} y={y(tick) + 4} textAnchor="end">{labels[i]}</text>
             </g>
           ))}
-          {Array.from({ length: count }, (_, i) => {
-            const time = start + ((end - start) * (i + 0.5)) / count;
-            return <text key={i} x={x(time)} y={HEIGHT - 6} textAnchor="middle">{timeLabel(time)}</text>;
-          })}
+          {timeLabels(start, end, width - left - RIGHT).map(({ at: time, words: said }) => (
+            <text key={time} x={x(time)} y={HEIGHT - 6} textAnchor="middle">{said}</text>
+          ))}
           {([["above", styles.above], ["below", styles.below]] as const).map(([side, colour]) => (
             <g key={side} className={colour} clipPath={`url(#${side}${id})`}>
               <path className={styles.wash} d={`${line}V${zero}Z`} />

@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { amountWords, closeWords, costWords, entryPrice, formatUnits, holding, jurorWords, money, rewardsWords, roleWords, signedMoney, tokens, type AgentView, type PositionRow, type RoleRow, type TradeRow, type CreatedRow } from "../../content/agent-view.ts";
+import { amountWords, closeWords, costWords, entryPrice, entryWords, formatUnits, holding, jurorWords, money, priceWords, rewardsWords, roleWords, signedMoney, tokens, type AgentView, type PositionRow, type RoleRow, type TradeRow, type CreatedRow } from "../../content/agent-view.ts";
 import { TransactionLink } from "../markets/TransactionLink";
 import { TABS, type TabId } from "./figures.ts";
-import { Balance, Bar, Row, Side, When } from "./Row";
+import { Balance, Bar, Row, Said, Side, When } from "./Row";
 import styles from "./Records.module.css";
 
 // What each tab of the dashboard lists: its rows, the ways to order them and how one is drawn.
@@ -88,8 +88,8 @@ function position(view: AgentView) {
         }
         middle={
           <>
-            <span className={styles.terms}>
-              <span>{p.entry === null ? NOT_READ : `Entry ${entryPrice(p.entry, asset)}`}</span>{" "}
+            <span className={styles.terms} data-testid="agent-terms">
+              {p.entry === null ? <span>{NOT_READ}</span> : <Said seen={`Entry ${entryWords(p.entry, asset)}`} said={`Entry ${entryPrice(p.entry, asset)}`} />}{" "}
               <span>{amountWords(p, asset)}</span>
             </span>
             {cost !== null && <Bar part={cost} whole={most} />}
@@ -123,7 +123,7 @@ function finished(view: AgentView, rows: readonly PositionRow[]) {
           <Sides {...p} />
           <span>{p.state}</span>
           {p.closeAt !== null && <When at={p.closeAt} verb="closed" />}
-          {p.entry !== null && <span>entry {entryPrice(p.entry, asset)}</span>}
+          {p.entry !== null && <Said seen={`entry ${entryWords(p.entry, asset)}`} said={`entry ${entryPrice(p.entry, asset)}`} />}
         </>
       }
       middle={p.result === null ? <span>{NOT_READ}</span> : <Balance result={BigInt(p.result)} most={most} />}
@@ -151,8 +151,8 @@ function trade({ asset }: AgentView) {
       }
       middle={
         <>
-          <span className={styles.terms}>
-            <span>Price {money(t.price, asset)}</span>
+          <span className={styles.terms} data-testid="agent-terms">
+            <Said seen={`Price ${priceWords(t.price, asset)}`} said={`Price ${money(t.price, asset)}`} />
           </span>
           <Bar part={BigInt(t.price)} whole={unit} />
         </>
@@ -184,14 +184,13 @@ function created({ readAt }: AgentView) {
       }
       middle={
         <>
-          <span className={styles.terms}>
+          <span className={styles.terms} data-testid="agent-terms">
             <span>Traded</span>{" "}
             <span>{formatUnits(m.traded, 0)} of {formatUnits(m.cap, 0)} sets</span>
           </span>
           <Bar part={BigInt(m.traded)} whole={BigInt(m.cap)} />
         </>
       }
-      figure={`${formatUnits(m.traded, 0)} sets`}
     />
   );
 }

@@ -27,13 +27,26 @@ export function Row({ testid, status, place, title, href, meta, middle, figure, 
         <h3 className={styles.name}>{href === null ? title : <Link href={href}>{title}</Link>}</h3>
         <div className={styles.meta}>{meta}</div>
       </div>
-      <div className={styles.middle}>{middle}</div>
-      <div className={styles.figure}>
-        <b>{figure}</b>
-        <span className={styles.note}>{note}</span>
-      </div>
+      {/* A row without a number on the right takes that room for its bar. */}
+      <div className={styles.middle} data-wide={figure === undefined ? "" : undefined}>{middle}</div>
+      {figure !== undefined && (
+        <div className={styles.figure}>
+          <b>{figure}</b>
+          <span className={styles.note}>{note}</span>
+        </div>
+      )}
       {href !== null && <span className={styles.arrow} aria-hidden="true">→</span>}
     </li>
+  );
+}
+
+/** Words for the eye that leave out a unit, digits or part of a sentence, with all of them for assistive technology. */
+export function Said({ seen, said }: { seen: string; said: string }) {
+  return (
+    <span>
+      <span aria-hidden="true">{seen}</span>
+      <span className="visually-hidden">{said}</span>
+    </span>
   );
 }
 

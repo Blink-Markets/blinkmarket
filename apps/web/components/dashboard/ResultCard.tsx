@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { count, jurorWords, money, resultSeries, rewardsWords, roleWords, showsForecastScore, signedMoney, timeWords, tokens, type AgentView } from "../../content/agent-view.ts";
-import { hasTraded } from "./figures.ts";
+import { hasTraded, stakesListed } from "./figures.ts";
 import { ResultChart } from "./ResultChart";
 import styles from "./ResultCard.module.css";
 
@@ -107,6 +107,8 @@ function Held({ view }: { view: AgentView }) {
   const { asset, jurorAsset, juror, forecasts, roles, readAt } = view;
   // The panel of the score stands for the role that only forecasts; a Trader has a stake beside its score.
   const others = roles.filter((r) => r.role !== "Forecaster");
+  // One role and nothing beside it: its stake takes the size of a total.
+  const alone = juror === null && !showsForecastScore(view) && others.length === 1;
   return (
     <div className={styles.held}>
       {juror !== null && (
@@ -129,12 +131,14 @@ function Held({ view }: { view: AgentView }) {
           {others.map((r) => (
             <li key={r.role} data-testid="agent-held-role">
               <h2 className={`mono ${styles.label}`}>{r.role}</h2>
-              <p className={styles.stake}>{money(r.stake, asset)}</p>
+              <p className={alone ? styles.total : styles.stake}>{money(r.stake, asset)}</p>
               <p>{roleWords(r)}</p>
             </li>
           ))}
         </ul>
       )}
+      {/* The figures leave the total out here. Each part above has its own stake, and their sum is said too. */}
+      {stakesListed(view) && others.length > 1 && <p className="visually-hidden">Locked stakes in all: {money(view.stake, asset)}</p>}
     </div>
   );
 }

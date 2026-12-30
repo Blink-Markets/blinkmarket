@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { markDots } from "../apps/web/content/agent-mark.ts";
-import { closeWords, dayWords, resultSeries, type PositionRow } from "../apps/web/content/agent-view.ts";
-import { scaleTicks, tickWords } from "../apps/web/content/chart-scale.ts";
+import { closeWords, dayWords, entryWords, priceWords, resultSeries, type PositionRow } from "../apps/web/content/agent-view.ts";
+import { scaleTicks, tickWords, timeLabels } from "../apps/web/content/chart-scale.ts";
 
 // The pure parts of the agent dashboard's cards: the line of the trading result, its scale, the words for a close time
 // and the mark drawn from an address. The page itself is exercised in tests/browser/dashboard*.spec.ts.
@@ -95,4 +95,33 @@ test("the mark is drawn from the address alone: the same for the same address, m
     assert.ok(dots.some((other) => other.x === 76 - dot.x && other.y === dot.y && other.r === dot.r && other.warm === dot.warm), "mirrored");
   }
   assert.ok(dots.some((dot) => dot.warm) && dots.some((dot) => !dot.warm));
+});
+
+test("a price is shown to at most three decimals, and never rounded to nothing or to a whole token", () => {
+  const busd = { symbol: "bUSD", decimals: 6 };
+  const of = (price: string) => priceWords(price, busd);
+  assert.deepEqual(
+    ["643333", "643500", "310000", "500000", "1000", "500", "499", "1", "999499", "999500", "999999"].map(of),
+    ["0.643", "0.644", "0.31", "0.5", "0.001", "0.001", "<0.001", "<0.001", "0.999", ">0.999", ">0.999"],
+  );
+  assert.equal(priceWords("123456789000000000", { symbol: "tvUSDC", decimals: 18 }), "0.123");
+  assert.equal(entryWords({ cost: "0", fees: "0", yesPrice: "643333", noPrice: "310000" }, busd), "YES 0.643, NO 0.31");
+  assert.equal(entryWords({ cost: "0", fees: "0", yesPrice: null, noPrice: "433333" }, busd), "0.433");
+});
+
+test("the times under the line carry the date once it spans two days, and never touch", () => {
+  const at = (day: number, hour: number) => Date.UTC(2026, 11, day, hour) / 1000;
+  const words = (start: number, end: number, room: number) => timeLabels(start, end, room).map((label) => label.words);
+  assert.deepEqual(words(at(28, 2), at(28, 22), 500), ["04:00", "08:00", "12:00", "16:00", "20:00"]);
+  assert.deepEqual(words(at(28, 12), at(29, 12), 500), ["28 Dec 14:24", "28 Dec 19:12", "29 Dec 00:00", "29 Dec 04:48", "29 Dec 09:36"]);
+  assert.deepEqual(words(at(1, 0), at(31, 0), 500), ["4 Dec", "10 Dec", "16 Dec", "22 Dec", "28 Dec"]);
+  for (const [start, end] of [[at(28, 2), at(28, 22)], [at(28, 12), at(29, 12)], [at(1, 0), at(31, 0)], [at(27, 0), at(29, 0)]] as const) {
+    for (const room of [60, 200, 280, 340, 500, 900]) {
+      const labels = timeLabels(start, end, room);
+      assert.ok(labels.length >= 1 && labels.length <= 5, `${room}`);
+      // Centred a slot apart: the widest, at 6.6px a character, leaves a space in its slot.
+      if (labels.length > 1) assert.ok(Math.max(...labels.map((label) => label.words.length)) * 6.6 + 12 <= room / labels.length, `${start} ${end} ${room}`);
+      assert.equal(new Set(labels.map((label) => label.words)).size, labels.length, `${room}: ${labels.map((label) => label.words)}`);
+    }
+  }
 });

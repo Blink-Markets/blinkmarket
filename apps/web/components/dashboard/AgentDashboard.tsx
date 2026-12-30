@@ -240,7 +240,7 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
       {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets or the oldest trades can be missing, and the lists and totals are not complete.</p>}
 
-      <div className={styles.cards} data-single={right ? undefined : ""}>
+      <div className={styles.cards} data-single={right ? undefined : ""} data-held={hasTraded(view) ? undefined : ""}>
         <AgentCard view={view} figures={figures} changed={changed} round={seen.round} onOpen={show} enter={enter} />
         {right && <ResultCard view={view} enter={enter} />}
       </div>
@@ -253,6 +253,7 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
         onOpen={choose}
         enter={rowsEnter}
         onStill={() => setRowsEnter(false)}
+        told={right}
         source={
           <div className={styles.source}>
             <p className={`mono ${styles.updated}`} data-testid="agent-source">Updated {timeWords(view.readAt)}</p>

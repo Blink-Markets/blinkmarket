@@ -27,12 +27,13 @@
 .search { flex: 1; min-width: 0; }
 .sort { flex: none; max-width: 55%; }
 .list { list-style: none; margin: 0; padding: 0; }
+.list:first-child { margin-top: 6px; }
 .none { padding: 40px 0; text-align: center; color: var(--ink-soft); }
 .none:empty { padding: 0; }
 
-.row { position: relative; z-index: 0; display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1.1fr) minmax(0, 0.8fr) 28px; gap: 24px; align-items: center; padding-block: 16px; border-bottom: 1px solid var(--rule); }
-/* The colour of a row under the pointer or the keyboard reaches a little past it on both sides. */
-.row::before { content: ""; position: absolute; z-index: -1; inset: 0 -12px; background: var(--cobalt-tint); opacity: 0; pointer-events: none; }
+.row { position: relative; z-index: 0; display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1.1fr) minmax(0, 0.8fr); gap: 24px; align-items: center; padding-block: 16px; border-bottom: 1px solid var(--rule); }
+/* The colour of a row under the pointer or the keyboard reaches a little past it, and under its arrow. */
+.row::before { content: ""; position: absolute; z-index: -1; inset: 0 -30px 0 -12px; background: var(--cobalt-tint); opacity: 0; pointer-events: none; }
 .row:focus-within::before { opacity: 1; }
 .row[data-status="claim"]::after { content: ""; position: absolute; left: -12px; top: 14px; bottom: 14px; width: 3px; background: var(--terracotta); pointer-events: none; }
 .about { grid-column: 1; min-width: 0; }
@@ -53,6 +54,7 @@
 .full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
 .row:focus-within .full { width: auto; height: auto; clip-path: none; top: calc(100% + 4px); left: 0; z-index: 2; padding: 2px 7px; background: var(--ink); color: var(--paper); font-size: 12px; }
 
+.middle[data-wide] { grid-column: 2 / -1; }
 .middle { min-width: 0; font-size: 14px; line-height: 1.45; color: var(--ink-soft); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .terms { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; }
 .track { display: block; height: 8px; margin-top: 6px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--cobalt) 15%, transparent); }
@@ -66,7 +68,8 @@
 .note { display: block; font-size: 13px; line-height: 1.45; color: var(--ink-soft); }
 /* A transaction's link lies above the row's, and is high enough for a finger. */
 .note a { position: relative; z-index: 1; display: inline-block; padding-block: 12px; margin-block: -12px; }
-.arrow { color: var(--cobalt); opacity: 0; }
+/* In the gutter beside the list, so that the numbers end where the list does and nothing moves for it. */
+.arrow { position: absolute; top: calc(50% - 0.7em); right: -24px; color: var(--cobalt); opacity: 0; pointer-events: none; }
 @media (hover: hover) {
   .row:hover::before { opacity: 1; }
   .row:hover .arrow { opacity: 1; }
@@ -83,7 +86,8 @@
   .tabs { flex-basis: 100%; gap: 22px; }
   .head > :last-child { flex: 1 0 100%; }
   .row { grid-template-columns: minmax(0, 1fr) fit-content(45%); gap: 10px 16px; align-items: start; }
-  .middle { grid-column: 1 / -1; grid-row: 2; }
+  .row::before { inset: 0 -12px; }
+  .middle, .middle[data-wide] { grid-column: 1 / -1; grid-row: 2; }
   .middle:empty { display: none; }
   .figure { grid-column: 2; grid-row: 1; }
   .arrow { display: none; }

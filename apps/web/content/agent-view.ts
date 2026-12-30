@@ -175,6 +175,24 @@ export function entryPrice({ yesPrice, noPrice }: Entry, asset: Asset): string {
   return money(yesPrice ?? noPrice ?? "0", asset);
 }
 
+/**
+ * A price of a share as a row shows it: to at most three decimals, and without the unit, which the row says on the right.
+ * One that would round to nothing or to a whole token says which side of it it is on.
+ */
+export function priceWords(price: string, { decimals }: Asset): string {
+  const units = BigInt(price);
+  const one = 10n ** BigInt(decimals);
+  const thousandths = (units * 1000n + one / 2n) / one;
+  if (thousandths === 0n && units > 0n) return "<0.001";
+  if (thousandths === 1000n && units < one) return ">0.999";
+  return formatUnits((thousandths * (one / 1000n)).toString(), decimals);
+}
+/** The entry price of a position as a row shows it (priceWords); `entryPrice` has it in full. */
+export function entryWords({ yesPrice, noPrice }: Entry, asset: Asset): string {
+  if (yesPrice !== null && noPrice !== null) return `YES ${priceWords(yesPrice, asset)}, NO ${priceWords(noPrice, asset)}`;
+  return priceWords(yesPrice ?? noPrice ?? "0", asset);
+}
+
 /** "2.48 bUSD + 0.02 bUSD fee"; a side that pays no fee has none to show. */
 export const costWords = (cost: string, fee: string, asset: Asset): string =>
   fee === "0" ? money(cost, asset) : `${money(cost, asset)} + ${money(fee, asset)} fee`;

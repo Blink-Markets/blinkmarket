@@ -6,6 +6,7 @@ import type { AgentView } from "../../content/agent-view.ts";
 import { shortHex } from "../markets/TransactionLink";
 import { AgentMark } from "./AgentMark";
 import type { Figure, TabId } from "./figures.ts";
+import { Said } from "./Row";
 import styles from "./AgentCard.module.css";
 
 /** How long "Copied", or that the copy was refused, stays. */
@@ -95,7 +96,7 @@ export function AgentCard({ view, figures, changed, round, onOpen, enter }: Prop
                 <a className={styles.jump} href={`#${to}`} data-smooth="" onClick={() => flushSync(() => onOpen(to))}>{figure}</a>
               )}
               {notes.map((note) => (
-                <span key={note} className={styles.note}>{note}</span>
+                <span key={typeof note === "string" ? note : note.said} className={styles.note}>{typeof note === "string" ? note : <Said {...note} />}</span>
               ))}
             </div>
           );

@@ -248,7 +248,7 @@ const COOLDOWN = 86_400;
 // A deployment lists only the roles it has: TAKER and FORECASTER on p2-alpha-1, one TRADER after it. The page takes the
 // names from the answer. The answers here are built around the schema, which has one list of names at a time.
 const answerWith = (roles: Record<string, object>): View["account"] => ({ ...AccountResponse.parse(accountBody()), roles: roles as View["account"]["roles"] });
-const viewWith = (roles: Record<string, object>, forecaster: View["forecaster"] = null) =>
+const viewWith = (roles: Record<string, object>, forecaster: View["forecaster"] = null, traded = false) =>
   toAgentView(
     {
       asset: BUSD,
@@ -256,7 +256,7 @@ const viewWith = (roles: Record<string, object>, forecaster: View["forecaster"] 
       roleExitCooldown: 86_400,
       minRoleStake: "100000000",
       account: answerWith(roles),
-      positions: { items: [], more: false, stale: false },
+      positions: { items: traded ? PositionsPage.parse(positionsBody([agentPosition("7", { yesShares: "4" })])).items : [], more: false, stale: false },
       fills: { items: [], more: false, stale: false },
       markets: { items: [], more: false, stale: false },
       forecaster,
@@ -267,6 +267,7 @@ const none = { hasRole: false, active: false, stakeMicros: "0", exitRequestedAt:
 const held = { hasRole: true, active: true, stakeMicros: "100000000", exitRequestedAt: null, openObligations: 0, credit: 0 };
 const scored = { address: AGENT, n: 3, meanBrier: 0.2, weightNumerator: "1", weightDenominator: "10" };
 const scoreOf = (view: ReturnType<typeof viewWith>) => figuresOf(view, []).filter((f) => f.test === "forecasts").map((f) => [f.value, ...f.notes]);
+const figuresShown = (view: ReturnType<typeof viewWith>) => figuresOf(view, []).map((f) => f.test);
 
 test("each role is named as the answer names it, and a role the answer lacks is not there", () => {
   const view = viewWith({ MAKER: held, TRADER: { ...held, hasRole: false, stakeMicros: "90000000" } });
@@ -279,15 +280,30 @@ test("each role is named as the answer names it, and a role the answer lacks is 
 });
 
 test("the forecast score is shown once, for a scored forecast or a role that forecasts, and for no other", () => {
+  const note = { seen: "3 answers, lower is better", said: "Mean Brier score of 3 answers; 0 is perfect, lower is better" };
   for (const role of ["FORECASTER", "TRADER"]) {
-    assert.deepEqual(scoreOf(viewWith({ [role]: held })), [["None yet"]], role);
-    assert.deepEqual(scoreOf(viewWith({ [role]: held }, scored)), [["0.200", "Mean Brier score of 3 answers; 0 is perfect, lower is better"]], role);
+    assert.deepEqual(scoreOf(viewWith({ [role]: held }, null, true)), [["None yet"]], role);
+    assert.deepEqual(scoreOf(viewWith({ [role]: held }, scored, true)), [["0.200", note]], role);
     assert.equal(showsForecastScore(viewWith({ [role]: held })), true, role);
   }
   // A score stays when the role is gone.
-  assert.equal(scoreOf(viewWith({ TRADER: none }, scored)).length, 1);
-  assert.deepEqual(scoreOf(viewWith({ TAKER: held, MAKER: held })), []);
+  assert.equal(scoreOf(viewWith({ TRADER: none }, scored, true)).length, 1);
+  assert.deepEqual(scoreOf(viewWith({ TAKER: held, MAKER: held }, null, true)), []);
   assert.equal(showsForecastScore(viewWith({ TRADER: none })), false);
+});
+
+test("for an agent that never traded the figures leave out what the card beside them shows", () => {
+  const always = ["claimable", "positions"];
+  // The card beside shows the score and each stake of these.
+  assert.deepEqual(figuresShown(viewWith({ PROPOSER: held })), always);
+  assert.deepEqual(figuresShown(viewWith({ TRADER: held }, scored)), always);
+  // It lists no stake of a role that only forecasts, so the stakes stay; so does a 0 when it shows none.
+  assert.deepEqual(figuresShown(viewWith({ FORECASTER: held }, scored)), [...always, "stake"]);
+  assert.deepEqual(figuresShown(viewWith({ PROPOSER: held, FORECASTER: held })), [...always, "stake"]);
+  assert.deepEqual(figuresShown(viewWith({}, scored)), [...always, "stake"]);
+  assert.deepEqual(figuresShown(viewWith({})), [...always, "stake"]);
+  // An agent that traded has a chart beside the figures, and keeps them all.
+  assert.deepEqual(figuresShown(viewWith({ TRADER: held }, scored, true)), [...always, "gains", "stake", "forecasts"]);
 });
 
 /** The account's roles with some replaced. */
