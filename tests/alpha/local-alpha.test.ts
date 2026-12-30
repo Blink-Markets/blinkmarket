@@ -36,6 +36,7 @@ import {
   type LocalAlpha,
   type PlatformName,
 } from "../../scripts/local-alpha.ts";
+import { jumpChainTo } from "../helpers/chain-jump.ts";
 import { contractWalletArtifacts } from "../helpers/contract-wallet.ts";
 // The interruption and reaper tests: they register themselves and run before the lifecycle.
 import "../helpers/alpha-platform-interrupts.ts";
@@ -208,20 +209,7 @@ async function scenario(alpha: LocalAlpha) {
   const forecasterA = accounts.taker2;
   const forecasterB = taker; // the taker also forecasts, with a second role
 
-  /** Moves the chain clock to `seconds` and returns once the index holds a block of that time. */
-  const jumpChainTo = async (seconds: bigint) => {
-    // Anvil refuses a timestamp behind its head, and a heartbeat block can pass one that is near.
-    if ((await alpha.chainNow()) < seconds - 2n) {
-      await anvil.setNextTimestamp(seconds);
-      await anvil.mine();
-    }
-    await alpha.waitForChainTime(seconds);
-    const { number } = await anvil.publicClient.getBlock();
-    await wait(`the index at block ${number} after a chain jump`, async () => {
-      const { index } = await anonymous.getDeployment();
-      return !index.stale && BigInt(index.indexedBlock) >= number;
-    });
-  };
+  const jumpTo = (seconds: bigint) => jumpChainTo({ anvil, client: anonymous, pollMs: POLL_MS }, seconds);
 
   // --- Identity and roles (faucet claim, registration, role stakes) -------------------------------
   assert.equal((await anonymous.getConfig()).chainId, 84532);
@@ -334,7 +322,7 @@ async function scenario(alpha: LocalAlpha) {
   assert.deepEqual(await anonymous.getMarketSpec(ref, specHash).then((s) => s.suggestionId), suggestionId);
 
   // --- Open ----------------------------------------------------------------------------------------
-  await jumpChainTo(openAt);
+  await jumpTo(openAt);
   await write(keeper, markets, protocolAbi.markets, "open", [marketId]);
   await wait("market OPEN", async () => (await anonymous.getMarket(ref)).market.state === "OPEN");
 
@@ -504,7 +492,7 @@ async function scenario(alpha: LocalAlpha) {
   assert.equal(anchored.by.toLowerCase(), keeper.address.toLowerCase());
 
   // --- Propose, finalize unchallenged, distribute fees, redeem -------------------------------------
-  await jumpChainTo(closeAt);
+  await jumpTo(closeAt);
   await requireRemaining(alpha, "proposal", proposalDeadline, PROPOSE_SECONDS);
   const proposed = await write(proposer, d.generation.resolution, protocolAbi.resolution, "propose", [
     marketId,
@@ -518,7 +506,7 @@ async function scenario(alpha: LocalAlpha) {
     return found.market.state === "PROPOSED" ? found : null;
   });
   assert.equal(proposal.proposal?.outcome, "YES");
-  await jumpChainTo(challengeEnd);
+  await jumpTo(challengeEnd);
   await write(keeper, d.generation.resolution, protocolAbi.resolution, "finalizeUnchallenged", [marketId]);
   await wait("market FINAL", async () => (await anonymous.getMarket(ref)).market.state === "FINAL");
   const distributed = await write(keeper, markets, protocolAbi.markets, "distributeFees", [marketId]);
