@@ -16,6 +16,7 @@ import { JUROR, accountBody, agentFill, agentPosition, deploymentBody, fillsBody
 
 const BUSD = { symbol: "bUSD", decimals: 6 };
 const VAULT_SHARE = { symbol: "tvUSDC", decimals: 18 };
+const BLINK_TOKEN = { symbol: "BlinkToken", decimals: 18 };
 const AGENT = `0x${"ab".repeat(20)}`;
 const NOW = Date.UTC(2026, 11, 2) / 1000;
 const LATER = NOW + 86_400;
@@ -25,6 +26,7 @@ function viewOf(o: { asset?: typeof BUSD; account?: object; positions?: ReturnTy
   return toAgentView(
     {
       asset: o.asset ?? BUSD,
+      jurorAsset: o.asset ?? BLINK_TOKEN,
       roleExitCooldown: 86_400,
       minRoleStake: o.minRoleStake ?? "100000000",
       account: AccountResponse.parse({ ...accountBody(), ...o.account }),
@@ -204,8 +206,8 @@ test("amounts are exact, cut and never rounded up, and dust is not nothing", () 
   assert.equal(formatUnits("1", 6), "0.000001");
   assert.equal(formatUnits("0", 6), "0");
   assert.equal(formatUnits("1500", 0), "1,500");
-  assert.equal(tokens("1999999999999999999999"), "1,999.99 BlinkToken");
-  assert.equal(tokens("1"), "<0.01 BlinkToken");
+  assert.equal(tokens("1999999999999999999999", BLINK_TOKEN), "1,999.99 BlinkToken");
+  assert.equal(tokens("1", BLINK_TOKEN), "<0.01 BlinkToken");
   for (const value of ["0", "7", "999999", "1000000", "123456789012345678901234567890"]) {
     const [whole, part = ""] = formatUnits(value, 6).replaceAll(",", "").split(".");
     assert.equal(BigInt(whole! + part.padEnd(6, "0")), BigInt(value));
@@ -219,13 +221,16 @@ test("every amount is counted and named in the unit of the deployment, 6 decimal
   roles["TAKER"] = { hasRole: true, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
   const view = viewOf({
     asset: VAULT_SHARE,
-    account: { roles },
+    account: { roles, juror: juror({ staked: String(10n * share), pendingUnstake: String(2n * share), unstakeReadyAt: NOW }) },
     positions: [agentPosition("1", { yesShares: "4" }), agentPosition("2", { yesShares: "3", marketState: "FINAL", finalOutcome: "YES", payoutMicros: String(3n * share) })],
     fills: [agentFill("2", { quantity: "3", priceBps: 6200, unit: share })],
   });
   assert.deepEqual([money(view.trades[0]!.price, view.asset), signedMoney(view.result!.total, view.asset)], ["0.62 tvUSDC", "+1.14 tvUSDC"]);
   assert.deepEqual(view.positions.map((p) => amountWords(p, view.asset)), ["3 tvUSDC ready to claim", "Pays up to 4 tvUSDC"]);
   assert.deepEqual([money(view.stake, view.asset), money(view.claimable, view.asset)], ["5 tvUSDC", "3 tvUSDC"]);
+  // A vault deployment stakes its jurors in the collateral, not in BlinkToken.
+  assert.equal(tokens(view.juror!.staked, view.jurorAsset), "10 tvUSDC");
+  assert.ok(lines(view).includes("2 tvUSDC of juror stake ready to withdraw"));
   assert.equal(money(String(share / 3n), view.asset), "0.333333 tvUSDC");
   assert.equal(money("1", view.asset), "<0.000001 tvUSDC");
   assert.equal(money("1", BUSD), "0.000001 bUSD");
@@ -235,7 +240,7 @@ const COOLDOWN = 86_400;
 /** The account's roles with some replaced. */
 const rolesOf = (roles: Record<string, object>) => ({ ...accountBody().roles, ...roles });
 const juror = (o: Partial<typeof JUROR>) => ({ ...JUROR, address: AGENT, openVotes: 0, rewardsOwed: "0", ...o });
-const lines = (view: ReturnType<typeof viewOf>) => view.attention.map((item) => `${attentionWords(item, view.asset)}${item.kind === "redeem" ? ` ${item.title}` : ""}`);
+const lines = (view: ReturnType<typeof viewOf>) => view.attention.map((item) => `${attentionWords(item, view)}${item.kind === "redeem" ? ` ${item.title}` : ""}`);
 
 test("what needs attention lists what the reads show the agent can act on, the largest amount of collateral first", () => {
   const view = viewOf({
@@ -379,11 +384,11 @@ test("an address is read in lower case, and a text that is none makes no request
   assert.equal(calls.length, 1);
 });
 
-test("the asset, the exit cooldown and the least role stake are the ones the API names for that manifest, and an unknown collateral is refused", async () => {
+test("the assets, the exit cooldown and the least role stake are the ones the API names for that manifest, and an unknown collateral is refused", async () => {
   for (const collateral of [undefined, { decimals: 18 }]) {
     const calls = stub(() => ({ body: deploymentBody(collateral) }));
     const { symbol, decimals } = configResponse("m2-markets", { decimals: collateral ? 18 : 6 }).asset;
-    assert.deepEqual(await getDeployment(), { asset: { symbol, decimals }, roleExitCooldown: 86_400, minRoleStake: String(100n * 10n ** BigInt(decimals)) });
+    assert.deepEqual(await getDeployment(), { asset: { symbol, decimals }, jurorAsset: collateral ? VAULT_SHARE : BLINK_TOKEN, roleExitCooldown: 86_400, minRoleStake: String(100n * 10n ** BigInt(decimals)) });
     assert.deepEqual(calls.map((u) => u.pathname), ["/v1/deployment"]);
   }
   const without = (params: unknown) => ({ deployment: { ...deploymentBody().deployment, params } });

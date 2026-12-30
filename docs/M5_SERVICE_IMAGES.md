@@ -11,7 +11,7 @@ This slice makes the four backend services container images that build reproduci
 | Image | File | Listener | Notes |
 | --- | --- | --- | --- |
 | `blink-api` | `infra/Dockerfile.api` | 3001 (`API_PORT`) | `BLINK_API_MODE` selects the layers; `trading` needs the database, signer, RPC and object directories |
-| `blink-worker` | `infra/Dockerfile.worker` | 3002, loopback only | Health listener is fixed in code; reachable only by the container's own healthcheck |
+| `blink-worker` | `infra/Dockerfile.worker` | 3002 (`WORKER_PORT`), loopback only | Health listener, reachable only by the container's own healthcheck |
 | `blink-indexer` | `infra/Dockerfile.indexer` | 3003 (`INDEXER_PORT`) | `CHAIN_INDEXER_ENABLED`, creation polling and tx tracking each have their own switch |
 | `blink-signer` | [infra/Dockerfile.signer] | 3004 (`SIGNER_PORT`) | The only listener is the internal sign port; keep it on a private network |
 

@@ -321,7 +321,7 @@ contract ResolutionBasicTest is ProtocolBase {
         resolution.finalizeTimeout(2);
         _assertFinal(2, Outcome.INVALID);
         eq(shares.balanceOf(challenger), challengerBefore);
-        eq(shares.balanceOf(address(jurors)), 0);
+        eq(shares.balanceOf(address(jurors)), 100e18); // the juror's stake and nothing else
         eq(jurors.rewardsOwed(), 0);
         eq(shares.balanceOf(address(resolution)), 0);
         vm.prank(challenger);
@@ -556,7 +556,7 @@ contract ResolutionBasicTest is ProtocolBase {
         resolution.finalizeTimeout(1);
         eq(shares.balanceOf(challenger), before);
         eq(jurors.rewardsOwed(), 0);
-        eq(shares.balanceOf(address(jurors)), 0);
+        eq(shares.balanceOf(address(jurors)), 100e18); // the juror's stake and nothing else
         eq(shares.balanceOf(address(resolution)), 0);
     }
 

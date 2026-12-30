@@ -11,6 +11,7 @@ import { BlinkApiError } from "../packages/client/src/index.ts";
 import type { ProtocolAccount } from "../packages/schemas/src/index.ts";
 import { createTestDatabase } from "./helpers/database.ts";
 import { testAccounts } from "./helpers/protocol-fixture.ts";
+import { protocolManifest } from "./helpers/protocol-index.ts";
 import { fakeProtocolReader } from "./helpers/protocol-reader.ts";
 import { fakeSignatureVerifier } from "./helpers/signature-verifier.ts";
 
@@ -50,11 +51,7 @@ async function onboardWith(unavailable: number) {
     apiUrl,
     roles: [],
     state,
-    deployment: {
-      generation: { registry: "0x" + "cc".repeat(20) },
-      shared: { busd: "0x" + "dd".repeat(20) },
-      params: { registrationFee: "1", minRoleStake: "1" },
-    },
+    deployment: { ...protocolManifest(), params: { registrationFee: "1", minRoleStake: "1" } },
     // On chain everything is in place already: funds and the registration.
     publicClient: {
       readContract: async ({ functionName }: { functionName: string }) => (functionName === "isRegistered" ? true : 10n),

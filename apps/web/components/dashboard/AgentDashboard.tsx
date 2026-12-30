@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type AttentionItem, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
+import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
 import { formatUnixUtc } from "../../content/market-view.ts";
 import { land } from "../../lib/landing.ts";
 import { useReading } from "../../lib/when-idle.ts";
@@ -186,7 +186,7 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
   const live = view.positions.filter((p) => p.status !== "finished");
   const finished = view.positions.filter((p) => p.status === "finished");
   const of = (status: PositionRow["status"]) => live.filter((p) => p.status === status).length;
-  const { asset, juror, forecasts, result } = view;
+  const { asset, jurorAsset, juror, forecasts, result } = view;
   // Only the first answer comes in: parts of a later one are in place or added without motion.
   const [first] = useState(view);
   const rises = arrives && view === first;
@@ -212,7 +212,7 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
       {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets or the oldest trades can be missing, and the lists and totals are not complete.</p>}
 
-      <Attention items={view.attention} asset={asset} rises={rises} />
+      <Attention view={view} rises={rises} />
 
       <div {...risesAt(1, styles.facts, rises)} data-testid="agent-facts">
         <Fact label="Ready to claim" {...fact("claimable")} to="positions">
@@ -228,7 +228,7 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
           {result !== null && result.uncounted > 0 && <span>{count(result.uncounted, "final market", "final markets")} not counted: not all trades were read</span>}
         </Fact>
         <Fact label="Locked stakes" {...fact("stake")} to="roles">
-          {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString())} as juror</span>}
+          {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString(), jurorAsset)} as juror</span>}
         </Fact>
         <Fact label="Markets created" {...fact("created")} to="created">
           {view.created.length > 0 && <span>{view.created.filter((m) => m.open).length} open</span>}
@@ -254,10 +254,10 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
           {juror !== null && (
             <li className={styles.row} data-testid="agent-role">
               <h3 className={styles.name}>Juror</h3>
-              <Cell label="Stake">{tokens(juror.staked)}</Cell>
+              <Cell label="Stake">{tokens(juror.staked, jurorAsset)}</Cell>
               <Cell label="Status">
                 {count(juror.openVotes, "open vote", "open votes")}
-                {juror.unstaking !== "0" && `, ${tokens(juror.unstaking)} leaving: the wait ${juror.unstakeReadyAt <= view.readAt ? "ended" : "ends"} ${time(juror.unstakeReadyAt)}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`}
+                {juror.unstaking !== "0" && `, ${tokens(juror.unstaking, jurorAsset)} leaving: the wait ${juror.unstakeReadyAt <= view.readAt ? "ended" : "ends"} ${time(juror.unstakeReadyAt)}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`}
               </Cell>
               {/* The API counts rewards up to the juror's last stake change or claim, so this is never what a claim would pay. */}
               <Cell label="Rewards">At least {money(juror.owed, asset)}. More builds up while tokens are staked: ask the agent for the exact amount.</Cell>
@@ -299,7 +299,8 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
 }
 
 /** With nothing listed there is no block: a read may be behind or partial, so the page claims nothing then. */
-function Attention({ items, asset, rises }: { items: readonly AttentionItem[]; asset: Asset; rises: boolean }) {
+function Attention({ view, rises }: { view: AgentView; rises: boolean }) {
+  const items = view.attention;
   if (items.length === 0) return null;
   return (
     <section {...risesAt(0, styles.attention, rises)} aria-labelledby="attention-h" data-testid="agent-attention">
@@ -307,7 +308,7 @@ function Attention({ items, asset, rises }: { items: readonly AttentionItem[]; a
       <Rows>
         {items.map((item) => (
           <li key={`${item.kind}-${"marketId" in item ? item.marketId : "role" in item ? item.role : "juror"}`} className={styles.item}>
-            {attentionWords(item, asset)}
+            {attentionWords(item, view)}
             {item.kind === "redeem" && <> <MarketLink href={item.href} title={item.title} /></>}
           </li>
         ))}

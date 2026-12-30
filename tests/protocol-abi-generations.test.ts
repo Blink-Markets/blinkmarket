@@ -18,6 +18,7 @@ import {
 import {
   parseProtocolDeployment,
   presets,
+  type HouseDeployment,
   type ProtocolDeployment,
 } from "../packages/schemas/src/index.ts";
 import { foldProtocolEvents } from "../packages/domain/src/protocol-reducer.ts";
@@ -44,6 +45,8 @@ const HOUSE = [
   ["governor", "BlinkGovernor"],
   ["anchor", "BlinkAnchor"],
 ] as const;
+// The current module holds none of the house contracts, so whatever reads p2-alpha-1 here reads a frozen ABI.
+const current = protocolAbi as Record<string, Abi | undefined>;
 const MANIFEST_DIR = "deployments/base-sepolia/";
 const abiHashOf = (abi: unknown) => keccak256(toBytes(JSON.stringify(abi)));
 const artifactAbiHash = (name: string) =>
@@ -62,12 +65,12 @@ const v2Manifests = (): [string, ProtocolDeployment][] =>
 const p2Alpha1 = () => {
   const found = v2Manifests().find(([f]) => f === "p2-alpha-1.manifest.json");
   assert.ok(found, "p2-alpha-1 manifest parses as v2");
-  return found[1];
+  return found[1] as HouseDeployment;
 };
-const withHashes = (
-  base: ProtocolDeployment,
+const withHashes = <T extends ProtocolDeployment>(
+  base: T,
   hashes: Record<string, string>,
-): ProtocolDeployment => ({
+): T => ({
   ...base,
   contracts: Object.fromEntries(
     Object.entries(base.contracts).map(([name, record]) => [
@@ -94,7 +97,7 @@ test("every committed v2 manifest resolves each slot contract to a frozen or the
       const hash = manifest.contracts[name]?.abiHash;
       const frozen = hash === abiHashOf(p2Alpha1Abi[slot]);
       assert.ok(frozen || hash === artifactAbiHash(name), `${file} ${name}`);
-      assert.equal(abi[slot], frozen ? p2Alpha1Abi[slot] : protocolAbi[slot]);
+      assert.equal(abi[slot], frozen ? p2Alpha1Abi[slot] : current[slot]);
     }
   }
 });
@@ -110,7 +113,7 @@ test("every contract in the p2-alpha-1 manifest resolves to an ABI whose hash eq
     assert.equal(abiHashOf(abi[slot]), manifest.contracts[name]?.abiHash, name);
 });
 
-test("a frozen hash selects the frozen ABI, an unknown or missing hash the current one", () => {
+test("a frozen hash selects the frozen ABI, an unknown or missing hash the current one or, without one, the frozen", () => {
   const manifest = p2Alpha1();
   const frozen = protocolAbiFor(manifest);
   const unknown = protocolAbiFor(
@@ -125,19 +128,12 @@ test("a frozen hash selects the frozen ABI, an unknown or missing hash the curre
   assert.equal(unknown.markets, protocolAbi.markets);
   assert.equal(unknown.jurors, p2Alpha1Abi.jurors);
   for (const [slot] of SLOTS) assert.equal(missing[slot], protocolAbi[slot]);
-  for (const [slot] of HOUSE) {
+  assert.equal(missing.anchor, protocolAbi.anchor);
+  for (const [slot] of HOUSE.filter(([slot]) => slot !== "anchor")) {
+    assert.equal(current[slot], undefined, slot);
     assert.equal(frozen[slot], p2Alpha1Abi[slot]);
-    assert.equal(missing[slot], protocolAbi[slot]);
+    assert.equal(missing[slot], p2Alpha1Abi[slot]);
   }
-  const house = protocolAbiFor(
-    withHashes(manifest, {
-      BlinkFaucet: "0x" + "ab".repeat(32),
-      BlinkTestUSD: "0x" + "ab".repeat(32),
-    }),
-  );
-  assert.equal(house.faucet, protocolAbi.faucet);
-  assert.equal(house.busd, protocolAbi.busd);
-  assert.equal(house.token, p2Alpha1Abi.token);
 });
 
 test("the log reader decodes p2-alpha-1 market events the reducer then projects", async () => {
@@ -207,17 +203,6 @@ test("the log reader decodes p2-alpha-1 market events the reducer then projects"
   assert.equal(foldProtocolEvents(events, presets.baseSepolia, UNIT_6).markets.get("1")?.state, "OPEN");
 });
 
-// Takes the house entries out of the current module while `run` works, then puts them back.
-async function withoutCurrentHouseEntries<T>(run: () => Promise<T>): Promise<T> {
-  const current = protocolAbi as unknown as Record<string, unknown>;
-  const saved = Object.fromEntries(HOUSE.map(([slot]) => [slot, current[slot]]));
-  for (const [slot] of HOUSE) delete current[slot];
-  try {
-    return await run();
-  } finally {
-    Object.assign(current, saved);
-  }
-}
 const chainHeader = {
   number: 10n,
   hash: "0x" + "22".repeat(32),
@@ -225,7 +210,7 @@ const chainHeader = {
   timestamp: 1000n,
 };
 
-test("without the current house ABIs the log reader decodes p2-alpha-1 faucet, anchor and governor events", async () => {
+test("with no current house ABI the log reader decodes p2-alpha-1 faucet, anchor and governor events", async () => {
   const manifest = p2Alpha1();
   const account = "0x" + "11".repeat(20);
   const root = ("0x" + "aa".repeat(32)) as Hex;
@@ -263,9 +248,7 @@ test("without the current house ABIs the log reader decodes p2-alpha-1 faucet, a
     ],
     getBlock: async () => chainHeader,
   } as unknown as PublicClient;
-  const events = await withoutCurrentHouseEntries(() =>
-    protocolLogReader(client, manifest).logs("", 10n, 11n),
-  );
+  const events = await protocolLogReader(client, manifest).logs("", 10n, 11n);
   assert.deepEqual(
     events.map((e) => [e.contract, e.name]),
     [
@@ -276,7 +259,7 @@ test("without the current house ABIs the log reader decodes p2-alpha-1 faucet, a
   );
 });
 
-test("without the current house ABIs the receipt reader names p2-alpha-1 faucet and anchor calls", async () => {
+test("with no current house ABI the receipt reader names p2-alpha-1 faucet and anchor calls", async () => {
   const manifest = p2Alpha1();
   const hash = "0x" + "44".repeat(32);
   const observe = async (to: string, input: Hex) => {
@@ -294,24 +277,22 @@ test("without the current house ABIs the receipt reader names p2-alpha-1 faucet 
         hash: "0x" + "66".repeat(32),
       }),
     } as unknown as PublicClient;
-    const observed = await withoutCurrentHouseEntries(() =>
-      txReceiptReader(client).read(
-        {
-          id: "t",
-          deploymentId: manifest.deploymentId,
-          txHash: hash,
-          agentId: "agent",
-          wallet: "0x" + "55".repeat(20),
-          action: null,
-          marketId: null,
-          status: "UNKNOWN",
-          rejectReason: null,
-          receiptBlockHash: null,
-          receiptBlockNumber: null,
-          version: "0",
-        },
-        manifest,
-      ),
+    const observed = await txReceiptReader(client).read(
+      {
+        id: "t",
+        deploymentId: manifest.deploymentId,
+        txHash: hash,
+        agentId: "agent",
+        wallet: "0x" + "55".repeat(20),
+        action: null,
+        marketId: null,
+        status: "UNKNOWN",
+        rejectReason: null,
+        receiptBlockHash: null,
+        receiptBlockNumber: null,
+        version: "0",
+      },
+      manifest,
     );
     return [observed.transaction?.contract, observed.transaction?.action];
   };
@@ -333,7 +314,7 @@ test("without the current house ABIs the receipt reader names p2-alpha-1 faucet 
 
 // A chain of p2-alpha-1 house contracts: the answers are encoded with the frozen ABIs and decoded
 // with whichever ABI the verifier passes, so a missing or wrong ABI fails the read.
-function houseChain(manifest: ProtocolDeployment, overrides: Record<string, unknown> = {}) {
+function houseChain(manifest: HouseDeployment, overrides: Record<string, unknown> = {}) {
   const { shared, governor } = manifest;
   const abiAt = new Map<string, Abi>(
     [
@@ -370,12 +351,12 @@ function houseChain(manifest: ProtocolDeployment, overrides: Record<string, unkn
     },
   } as unknown as PublicClient;
 }
-const houseChecks = async (client: PublicClient, manifest: ProtocolDeployment) =>
-  (await withoutCurrentHouseEntries(() => verifyProtocolDeployment(client, manifest))).checks.filter(
+const houseChecks = async (client: PublicClient, manifest: HouseDeployment) =>
+  (await verifyProtocolDeployment(client, manifest)).checks.filter(
     (c) => ["faucet", "governor", "priceSource"].includes(c.name),
   );
 
-test("without the current house ABIs the verifier's faucet, governor and price source checks pass for p2-alpha-1", async () => {
+test("with no current house ABI the verifier's faucet, governor and price source checks pass for p2-alpha-1", async () => {
   const manifest = p2Alpha1();
   assert.deepEqual(await houseChecks(houseChain(manifest), manifest), [
     { name: "faucet", ok: true },
@@ -384,7 +365,7 @@ test("without the current house ABIs the verifier's faucet, governor and price s
   ]);
 });
 
-test("without the current house ABIs the verifier still reports a wrong link of p2-alpha-1", async () => {
+test("with no current house ABI the verifier still reports a wrong link of p2-alpha-1", async () => {
   const manifest = p2Alpha1();
   const checks = await houseChecks(
     houseChain(manifest, { [`${manifest.shared.busd}:minter`]: "0x" + "99".repeat(20) }),

@@ -143,7 +143,7 @@ function isRangeRefusal(error: unknown): boolean {
 }
 
 /** A short code for the log, with no URL and no message text: a code-like message, else the HTTP status, else the error's code, else its name. */
-function failureCode(error: unknown): string {
+export function failureCode(error: unknown): string {
   for (let e = error as { message?: unknown; status?: unknown; code?: unknown; name?: unknown; cause?: unknown } | undefined, depth = 0; e && depth < 8; e = e.cause as typeof e, depth++) {
     const match = /^[A-Z][A-Z0-9_]{2,63}$/.exec(String(e.message ?? ""));
     if (match) return match[0];

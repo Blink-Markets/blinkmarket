@@ -470,7 +470,7 @@ test("a note that arrives after the id changed is not shown on the next market",
 
 // Item 1: an agent's text cannot make its answer as tall as it likes.
 for (const size of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
-  test(`at ${size.width} px a reasoning of line breaks scrolls inside its box, and normal ones are not cut`, async ({ page }) => {
+  test(`at ${size.width} px a reasoning of line breaks scrolls inside its box, and normal ones are not cut`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize(size);
     await stubApi(page, liveRoutes());
     await page.goto(live("7"));

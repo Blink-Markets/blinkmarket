@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { freePort } from "../helpers/free-port.js";
 import { withDatabase } from "../helpers/postgres-database.js";
 
 function start(service: string, env: Record<string, string>) {
@@ -87,12 +88,12 @@ test(
   { timeout: 180000 },
   async () => {
     await withDatabase(async ({ name, owner, login }) => {
-      for (const [service, role, port, env, path] of [
+      const port = await freePort();
+      for (const [service, role, env, path] of [
         [
           "worker",
           "blink_worker",
-          3002,
-          { WORKER_ENABLED: "true" },
+          { WORKER_ENABLED: "true", WORKER_PORT: String(port) },
           "/health/ready",
         ],
       ] as const) {
