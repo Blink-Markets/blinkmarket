@@ -3,7 +3,6 @@
 
 /** What the deployment counts in. It is read from the API: one deployment has 6 decimals and another 18. */
 export type Asset = { symbol: string; decimals: number };
-const BLINK_TOKEN: Asset = { symbol: "BlinkToken", decimals: 18 };
 
 /** A wallet address as a person may paste it: any letter case. */
 export const isAddress = (value: string): boolean => /^0x[0-9a-fA-F]{40}$/.test(value);
@@ -91,7 +90,7 @@ export type RoleRow = {
 };
 
 /**
- * Something for the agent to do. `amount` is in base units of the asset; for "tokens" it is juror tokens. A "short" role
+ * Something for the agent to do. `amount` is in base units of the asset; for "tokens" it is in those of `jurorAsset`. A "short" role
  * has less than `minimum` staked and cannot be used. "votes" are the open ones, which are to be checked: the API does not
  * say whether one waits to be revealed, can be settled or waits for its dispute.
  */
@@ -107,6 +106,8 @@ export type AgentView = {
   /** When the page read the API, in unix seconds on the visitor's clock. */
   readAt: number;
   asset: Asset;
+  /** What jurors stake: BlinkToken, or the asset on a deployment with a collateral vault. */
+  jurorAsset: Asset;
   /** The index was behind the chain when it answered. */
   stale: boolean;
   /** Open votes first, as one may have a deadline; then the amounts of the asset, largest first; then the rest. */
@@ -157,7 +158,8 @@ export function signedMoney(value: string, asset: Asset): string {
   if (units === 0n) return money("0", asset);
   return units < 0n ? `−${money((-units).toString(), asset)}` : `+${money(value, asset)}`;
 }
-export const tokens = (value: string): string => `${formatUnits(value, BLINK_TOKEN.decimals, 2)} ${BLINK_TOKEN.symbol}`;
+/** A juror's stake, to at most two places. */
+export const tokens = (value: string, { symbol, decimals }: Asset): string => `${formatUnits(value, decimals, 2)} ${symbol}`;
 
 /** The shares of a position: "4 YES", or both sides when it holds both. Redeeming takes them away. */
 export function holding({ yes, no }: Pick<PositionRow, "yes" | "no">): string {
@@ -176,7 +178,7 @@ export const costWords = (cost: string, fee: string, asset: Asset): string =>
   fee === "0" ? money(cost, asset) : `${money(cost, asset)} + ${money(fee, asset)} fee`;
 
 /** One line of "Needs attention". The page links the market's title after a "redeem" line. */
-export function attentionWords(item: AttentionItem, asset: Asset): string {
+export function attentionWords(item: AttentionItem, { asset, jurorAsset }: Pick<AgentView, "asset" | "jurorAsset">): string {
   switch (item.kind) {
     case "redeem":
       return `${money(item.amount, asset)} to redeem in`;
@@ -185,7 +187,7 @@ export function attentionWords(item: AttentionItem, asset: Asset): string {
     case "withdraw":
       return `${money(item.amount, asset)} of ${item.role} stake ready to withdraw`;
     case "tokens":
-      return `${tokens(item.amount)} of juror stake ready to withdraw`;
+      return `${tokens(item.amount, jurorAsset)} of juror stake ready to withdraw`;
     case "votes":
       return `${item.votes} open juror ${item.votes === 1 ? "vote" : "votes"}: the agent should check ${item.votes === 1 ? "it" : "them"} now. A vote may have to be revealed before a deadline, and one in a finished dispute can be settled`;
     case "short":

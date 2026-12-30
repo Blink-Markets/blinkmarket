@@ -98,13 +98,15 @@ test("a pasted address shows the agent's payouts, positions, stakes, markets and
 });
 
 test("amounts are in the unit of the deployment the API serves", async ({ page }) => {
-  await stubApi(page, agentRoutes({ "/v1/deployment": { body: deploymentBody({ decimals: 18 }) }, [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "4" })]) }, [`${account}/fills`]: { body: fillsBody([agentFill("7", { quantity: "4", unit: 10n ** 18n })]) } }));
+  await stubApi(page, agentRoutes({ "/v1/deployment": { body: deploymentBody({ decimals: 18 }) }, [account]: { body: accountBody({ juror: JUROR }) }, [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "4" })]) }, [`${account}/fills`]: { body: fillsBody([agentFill("7", { quantity: "4", unit: 10n ** 18n })]) } }));
   await page.goto(open(AGENT));
   await expect(page.getByTestId("agent-position")).toContainText(/0\.5 tvUSDC\s*Paid 2 tvUSDC/);
   await expect(page.getByTestId("agent-position")).toContainText("Pays up to 4 tvUSDC");
   await expect(page.getByTestId("agent-fact-result")).toContainText("None yet");
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("0 tvUSDC");
-  await expect(page.getByRole("main")).not.toContainText("bUSD");
+  await expect(page.getByTestId("agent-role").filter({ hasText: "Juror" })).toContainText("500 tvUSDC");
+  await expect(page.getByTestId("agent-fact-stake")).toContainText("and 500 tvUSDC as juror");
+  await expect(page.getByRole("main")).not.toContainText(/bUSD|BlinkToken/);
 });
 
 test("a market opens from the dashboard, and Back finds the agent as it was, without reading again", async ({ page }) => {
