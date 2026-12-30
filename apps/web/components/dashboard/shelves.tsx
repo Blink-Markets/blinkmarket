@@ -252,25 +252,30 @@ function role(view: AgentView) {
   };
 }
 
+/** The latest close first, one without a close last. The rows come newest market first, which holds for the same close. */
+const latestClose = (a: { closeAt: number | null }, b: { closeAt: number | null }) => (b.closeAt ?? 0) - (a.closeAt ?? 0);
+
 /** The tabs that have rows, in their order. */
 export function shelvesOf(view: AgentView): Shelf[] {
   const live = view.positions.filter((p) => p.status !== "finished");
   const done = view.positions.filter((p) => p.status === "finished");
   const held: Held[] = [...view.roles.map((r) => ({ role: r })), ...(view.juror === null ? [] : [{ juror: view.juror }])];
   const title = ({ title }: { title: string }) => title;
+  // What is open comes first, the nearest close first; then what has closed, the latest first.
+  const soon = ({ closeAt }: PositionRow) => (closeAt === null ? Infinity : closeAt > view.readAt ? closeAt - view.readAt : 1e12 + view.readAt - closeAt);
   const all: Record<TabId, Shelf> = {
     positions: shelf({
       id: "positions", label: "Positions", what: "markets", testid: "agent-positions", items: live, title, row: position(view),
       sorts: [
         { label: "To claim first", by: null },
-        { label: "Closing soon", by: (a, b) => (a.closeAt ?? Infinity) - (b.closeAt ?? Infinity) },
+        { label: "Closing soon", by: (a, b) => soon(a) - soon(b) },
         { label: "Largest", by: largest(paid) },
       ],
     }),
     finished: shelf({
       id: "finished", label: "Finished", what: "markets", testid: "agent-finished", items: done, title, row: finished(view, done),
       sorts: [
-        { label: "Newest", by: null },
+        { label: "Newest", by: latestClose },
         { label: "Largest gain", by: largest(resultOf) },
         { label: "Largest loss", by: largest((p) => (p.result === null ? null : -BigInt(p.result))) },
       ],
@@ -281,7 +286,7 @@ export function shelvesOf(view: AgentView): Shelf[] {
     }),
     created: shelf({
       id: "created", label: "Markets created", what: "markets", testid: "agent-created-list", items: view.created, title, row: created(view),
-      sorts: [{ label: "Newest", by: null }, { label: "Most traded", by: largest((m) => BigInt(m.traded)) }],
+      sorts: [{ label: "Newest", by: latestClose }, { label: "Most traded", by: largest((m) => BigInt(m.traded)) }],
     }),
     roles: shelf({
       id: "roles", label: "Roles", what: "roles", testid: "agent-roles", items: held, title: roleName, row: role(view),

@@ -1082,16 +1082,18 @@ test("a late answer does nothing once the form was sent", async ({ page }) => {
   expect(requests.filter((r) => r.path.includes(THIRD))).toEqual([]);
 });
 
-test("a wallet's address that is the one on screen is said to be, and adds no step to Back", async ({ page }) => {
-  await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: [{ accounts: [AGENT] }] }] });
-  await stubApi(page, agentRoutes());
-  await page.goto(open(AGENT));
-  await expect(page.getByTestId("agent-facts")).toBeVisible();
-  const steps = await page.evaluate(() => history.length);
-  await useWallet(page).click();
-  await expect(walletStatus(page)).toHaveText("That is your wallet's address, and this page already shows it.");
-  expect(await page.evaluate(() => history.length)).toBe(steps);
-});
+for (const [how, shownAs] of [["", AGENT], [", also when the URL has capitals", `0x${AGENT.slice(2).toUpperCase()}`]] as const) {
+  test(`a wallet's address that is the one on screen is said to be, and adds no step to Back${how}`, async ({ page }) => {
+    await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: [{ accounts: [AGENT] }] }] });
+    await stubApi(page, agentRoutes());
+    await page.goto(open(shownAs));
+    await expect(page.getByTestId("agent-facts")).toBeVisible();
+    const steps = await page.evaluate(() => history.length);
+    await useWallet(page).click();
+    await expect(walletStatus(page)).toHaveText("That is your wallet's address, and this page already shows it.");
+    expect(await page.evaluate(() => history.length)).toBe(steps);
+  });
+}
 
 test("a wallet's address that nobody registered says it may be the person's own", async ({ page }) => {
   await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: [{ accounts: [THIRD] }] }] });

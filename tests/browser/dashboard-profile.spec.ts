@@ -98,6 +98,8 @@ const still = (page: Page) => page.emulateMedia({ reducedMotion: "reduce" });
 async function shown(page: Page, routes: Parameters<typeof stubApi>[1], hash = "") {
   await page.clock.setFixedTime(NOW);
   const api = await stubApi(page, routes);
+  // A new document also when only the hash differs from what is open: that alone would keep what was read before.
+  await page.goto("about:blank");
   await page.goto(`${open(AGENT)}${hash}`);
   await expect(card(page)).toBeVisible();
   return api;
@@ -120,6 +122,7 @@ test("the button beside the address copies it in full and says so", async ({ pag
     Object.assign(window, { copied });
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
   });
+  await page.clock.install();
   await shown(page, agentRoutes());
   const said = page.getByTestId("agent-copied");
   await expect(said).toHaveText("");
@@ -127,6 +130,9 @@ test("the button beside the address copies it in full and says so", async ({ pag
   await page.getByRole("button", { name: "Copy address" }).press("Enter");
   await expect(said).toHaveText("Copied");
   expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([AGENT]);
+  // The words go again after six seconds.
+  await page.clock.runFor(6_000);
+  await expect(said).toHaveText("");
 });
 
 for (const [name, clipboard] of [["refuses", "refused"], ["has no clipboard", "absent"]] as const) {
@@ -326,11 +332,22 @@ test("the arrow keys, the pointer and a finger move a crosshair to a step, which
   await page.keyboard.press("ArrowRight");
   await expect(totalOf(page)).toHaveText("Closed 2026-12-15 12:00 UTC · 2 markets · +0.7 bUSD");
   await expect(total(page)).toHaveText("+0.3 bUSD");
+  await expect(chart(page)).toHaveAttribute("aria-valuenow", "2");
   await page.keyboard.press("End");
   await expect(total(page)).toHaveText("+0.6 bUSD");
+  await expect(chart(page)).toHaveAttribute("aria-valuenow", "3");
   await expect(cross).toHaveCount(1);
   await page.keyboard.press("ArrowLeft");
   await expect(total(page)).toHaveText("+0.3 bUSD");
+  await expect(chart(page)).toHaveAttribute("aria-valuenow", "2");
+  // Once the chart is left, the headline is the whole result again.
+  await chart(page).blur();
+  await expect(cross).toHaveCount(0);
+  await expect(totalOf(page)).toHaveText("All final markets");
+  await expect(total(page)).toHaveText("+0.6 bUSD");
+  await chart(page).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(cross).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(cross).toHaveCount(0);
   await expect(totalOf(page)).toHaveText("All final markets");
@@ -382,6 +399,9 @@ test("one very large result of 18 decimals is added exactly and fits", async ({ 
   await expect(total(page)).toContainText(/^\+123,?444,?443,?\d*\.?\d* tvUSDC$/);
   await expect(chart(page)).toHaveAttribute("aria-valuemax", "1");
   expect(await overflow(page)).toBe(0);
+  // Set smaller than a total of the usual length, which is clamp(34px, 4.6vw, 54px).
+  const usual = Math.min(54, Math.max(34, page.viewportSize()!.width * 0.046));
+  expect(parseFloat(await total(page).evaluate((element) => getComputedStyle(element).fontSize))).toBeLessThan(usual);
 });
 
 // ---- The tabs ----
@@ -518,6 +538,30 @@ test("a tab of six rows or fewer has no search and no sort, and a Refresh across
   await expect(page.getByTestId("agent-created")).toHaveCount(6);
 });
 
+// ---- The order of a list ----
+
+const numbersOf = (rows: Locator) => async () => (await rows.getByRole("heading").allTextContents()).map((title) => Number(title.split(" ").at(-1)));
+
+test("finished markets are newest by their close, the one with the higher id first in a tie, one without a close last", async ({ page }) => {
+  const closed: readonly Closed[] = [["1", 4000, false, now - DAY], ["2", 2000, true, now - 3 * DAY], ["3", 1000, false, now - 2 * DAY], ["4", 7000, true, now - 2 * DAY], ["5", 5000, true, now]];
+  // Market 5 was not read, so its close is not known.
+  await shown(page, history({ "/v1/markets": { body: marketsPageBody(closed.slice(0, 4).map(([id, , , closeAt]) => listItem(id, { closeAt, title: `Testnet question ${id}` }))) } }, closed), "#finished");
+  await expect.poll(numbersOf(page.getByTestId("agent-finished").getByTestId("agent-position"))).toEqual([1, 4, 3, 2, 5]);
+});
+
+test("closing soon lists what is open, the nearest close first, then what has closed, then what has no close", async ({ page }) => {
+  const closes = { "7": 2 * DAY, "8": -DAY, "9": 3600, "10": -3 * DAY, "11": -2 * DAY, "13": 3 * DAY };
+  const positions = Object.keys(closes).map((id) => agentPosition(id, id === "10" ? { yesShares: "1", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "1000000" } : { yesShares: "1" }));
+  const markets = Object.entries(closes).map(([id, left]) => listItem(id, { closeAt: now + left, title: `Testnet question ${id}` }));
+  await shown(page, agentRoutes({
+    [`${account}/positions`]: { body: positionsBody([...positions, agentPosition("12", { yesShares: "1" })]) },
+    "/v1/markets": { body: marketsPageBody(markets) },
+  }));
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("Closing soon");
+  await page.getByRole("button", { name: "Show all 7" }).click();
+  await expect.poll(numbersOf(page.getByTestId("agent-position"))).toEqual([9, 7, 13, 8, 11, 10, 12]);
+});
+
 // ---- The rows ----
 
 test("the whole row opens its market, and a transaction link is its own", async ({ page }) => {
@@ -563,6 +607,49 @@ test("a close is said in short words, and in full to the pointer, the keyboard a
   await page.mouse.move(1, 1);
   await row.getByRole("link").focus();
   await widened();
+});
+
+test("on a phone the number keeps to the right of the title, and the words about it take a line of their own", { tag: "@own-size" }, async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await still(page);
+  await shown(page, agentRoutes({ [`${account}/fills`]: { body: fillsBody([agentFill("7", { quantity: "4", priceBps: 5500, feeMicros: "11000" })]) } }));
+  for (const [name, id, words] of [["Positions", "agent-position", /paid .* fee/], ["Trades", "agent-trade", /fee/]] as const) {
+    await tab(page, name).click();
+    const row = page.getByTestId(id).filter({ hasText: words });
+    const [whole, title, bar, note] = [await box(row), await box(row.getByRole("heading")), await box(row.getByTestId("agent-bar")), await box(row.getByText(words).last())];
+    expect(title.width / whole.width, name).toBeGreaterThan(0.6);
+    expect(note.y, name).toBeGreaterThanOrEqual(bar.y + bar.height);
+  }
+});
+
+test("the search field and the menu are the same height, square, and drawn by the page", { tag: "@own-size" }, async ({ page }) => {
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    await shown(page, crowd());
+    // Higher on a narrow screen, for a finger.
+    const height = width > 860 ? 42 : 44;
+    for (const control of [page.getByRole("searchbox"), page.getByRole("combobox")]) {
+      expect((await box(control)).height, `${width}`).toBe(height);
+      await expect(control).toHaveCSS("border-top-left-radius", "0px");
+      // Without this an engine may keep its own shape, whatever height and radius are asked for.
+      await expect(control).toHaveCSS("appearance", "none");
+    }
+    // The menu's arrow is the page's too.
+    await expect(page.getByRole("combobox")).toHaveCSS("background-image", /gradient/);
+  }
+});
+
+test("a market created says whether its close is to come or has passed", async ({ page }) => {
+  const markets = [["7", DAY], ["8", -DAY]].map(([id, left]) => {
+    const item = listItem(id as string, { closeAt: now + (left as number), title: `Testnet question ${id}` });
+    return { ...item, market: { ...item.market, creator: AGENT } };
+  });
+  await shown(page, agentRoutes({ "/v1/markets": { body: marketsPageBody(markets) } }), "#created");
+  const rows = page.getByTestId("agent-created");
+  await expect(rows.filter({ hasText: "question 7" })).toContainText("closes 2026-12-21 12:00 UTC");
+  await expect(rows.filter({ hasText: "question 8" })).toContainText("closed 2026-12-19 12:00 UTC");
+  // "Newest" goes by the close that a row shows, not by the number of the market.
+  await expect.poll(numbersOf(rows)).toEqual([7, 8]);
 });
 
 test("amounts end where the list ends, and the arrow of a row comes in beside them", { tag: "@own-size" }, async ({ page }) => {
@@ -623,8 +710,15 @@ test("a bar shows what was paid of the most a position can pay, and a result's s
   const bars = page.getByTestId("agent-bar");
   // Only the position whose entry is known has one: 2.211 paid of the 4 that four shares can pay.
   await expect(bars).toHaveCount(1);
-  const share = await bars.evaluate((fill) => fill.getBoundingClientRect().width / fill.parentElement!.getBoundingClientRect().width);
-  expect(share).toBeCloseTo(0.553, 1);
+  const share = () => bars.evaluate((fill) => fill.getBoundingClientRect().width / fill.parentElement!.getBoundingClientRect().width);
+  expect(await share()).toBeCloseTo(0.553, 1);
+  // Of both sides only one can win: 2.55 paid of the 3 that the larger side can pay, not of 5.
+  await shown(page, agentRoutes({
+    [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "3", noShares: "2" })]) },
+    [`${account}/fills`]: { body: fillsBody([agentFill("7", { n: 1, quantity: "3", priceBps: 6433 }), agentFill("7", { n: 2, side: "NO", quantity: "2", priceBps: 3100 })]) },
+  }));
+  await expect(bars).toHaveCount(1);
+  expect(await share()).toBeCloseTo(0.85, 2);
   await shown(page, history(), "#finished");
   const rows = page.getByTestId("agent-finished").getByTestId("agent-position");
   for (const [title, sign, part] of [["4", "gain", 0.3 / 0.8], ["3", "loss", 0.1 / 0.8], ["2", "gain", 1], ["1", "loss", 0.4 / 0.8]] as const) {

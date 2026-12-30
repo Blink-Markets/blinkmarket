@@ -23,9 +23,11 @@
 /* Where a link to a tab lands: the row of tabs stays on screen, below the sticky header, which is under 96px. */
 .panel { scroll-margin-top: 168px; }
 .tools { display: flex; gap: 10px; margin: 18px 0 6px; }
-.search, .sort { height: 42px; border: 1px solid var(--rule); border-radius: 0; background-color: #fff; color: var(--ink); font: inherit; font-size: 15px; padding: 0 12px; }
+/* Drawn by the page: left to itself an engine may keep its own height and corners. */
+.search, .sort { appearance: none; height: 42px; border: 1px solid var(--rule); border-radius: 0; background-color: #fff; color: var(--ink); font: inherit; font-size: 15px; padding: 0 12px; }
 .search { flex: 1; min-width: 0; }
-.sort { flex: none; max-width: 55%; }
+.sort { flex: none; max-width: 55%; padding-right: 34px; background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%), linear-gradient(135deg, var(--ink) 50%, transparent 50%); background-position: right 17px center, right 12px center; background-size: 5px 5px; background-repeat: no-repeat; }
+@media (forced-colors: active) { .sort { appearance: auto; background-image: none; } }
 .list { list-style: none; margin: 0; padding: 0; }
 .list:first-child { margin-top: 6px; }
 .none { padding: 40px 0; text-align: center; color: var(--ink-soft); }
@@ -90,6 +92,9 @@
   .middle, .middle[data-wide] { grid-column: 1 / -1; grid-row: 2; }
   .middle:empty { display: none; }
   .figure { grid-column: 2; grid-row: 1; }
+  .figure[data-long] { display: contents; }
+  .figure[data-long] b { grid-column: 2; grid-row: 1; }
+  .figure[data-long] .note { grid-column: 1 / -1; grid-row: 3; }
   .arrow { display: none; }
 }
 

@@ -78,7 +78,7 @@ test("the website has no form controls but the dashboard's address field and the
   }
 });
 
-test("the search and sort of the dashboard's lists send and keep nothing", () => {
+test("the search and sort of the dashboard's lists hold their two controls and their handlers, and nothing else", () => {
   const source = readFileSync(LIST_TOOLS, "utf8");
   assertListTools(source);
   for (const [found, planted] of [
@@ -99,8 +99,20 @@ test("the search and sort of the dashboard's lists send and keep nothing", () =>
     ["return (", "window.name = search;\n  return ("],
     ["import styles", 'import { keep } from "./keep.ts";\nimport styles'],
     ["return (", "useEffect(() => {}, [search]);\n  return ("],
+    // Each of these passed while the guard listed what was banned.
+    ["return (", "new Image ().src = search;\n  return ("],
+    ["<div ", "<object data={search} /><div "],
+    ["className={styles.tools}", "className={styles.tools} style={{ backgroundImage: `url(/find?q=${search})` }}"],
+    ["return (", "caches.open(search);\n  return ("],
+    ["return (", "self.name = search;\n  return ("],
+    ["return (", 'self["fet" + "ch"](search);\n  return ('],
+    ["return (", "new Worker(search);\n  return ("],
+    [`<div className={styles.tools}>`, `<Wrap method="get">`],
+    // Nor can anything be tucked into the one comment.
+    ["export function", "caches.open(\"all\");\nexport function"],
   ] as const) {
-    const changed = source.replace(found, planted);
+    // Through replaceAll's function, so that a "$" in what is planted stays one.
+    const changed = source.replace(found, () => planted);
     // A plant that found nothing would prove nothing.
     assert.notEqual(changed, source, planted);
     assert.throws(() => assertListTools(changed), planted);

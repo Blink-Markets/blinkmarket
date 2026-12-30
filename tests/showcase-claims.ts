@@ -27,24 +27,35 @@ export function assertAddressForm(source: string): void {
 
 /**
  * The one other place with a form control: the search and the sort menu over the dashboard's lists (components/dashboard/
- * ListTools.tsx). They only filter and order rows that are on the page: assertListTools holds them to a search field and a
- * menu in no form, without a name, that hand what is typed or chosen to the list and nothing else.
+ * ListTools.tsx). They only filter and order rows that are on the page.
  */
 export const LIST_TOOLS = "apps/web/components/dashboard/ListTools.tsx";
 
-/** The only handlers of the two controls. */
-const HANDLERS = ["onChange={(event) => onSearch(event.target.value)}", "onChange={(event) => onSort(Number(event.target.value))}"];
+/**
+ * All that the file may hold, apart from the comment over its function: the import of its style sheet, and a function
+ * that returns a box with a search field and a menu, in no form and without a name, whose only two handlers give what is
+ * typed or chosen back to the list. A list of what is allowed, as a list of what is banned cannot be complete.
+ */
+const LIST_TOOLS_LINES = [
+  'import styles from "./Records.module.css";',
+  'export function ListTools({ what, search, onSearch, sort, sorts, onSort }: { what: "markets" | "roles"; search: string; onSearch: (text: string) => void; sort: number; sorts: readonly string[]; onSort: (place: number) => void }) {',
+  "return (",
+  "<div className={styles.tools}>",
+  '<input className={styles.search} type="search" aria-label={`Search ${what}`} placeholder={`Search ${what}`} autoComplete="off" value={search} onChange={(event) => onSearch(event.target.value)} />',
+  '<select className={styles.sort} aria-label="Sort" autoComplete="off" value={sort} onChange={(event) => onSort(Number(event.target.value))}>',
+  "{sorts.map((label, place) => (",
+  "<option key={label} value={place}>{label}</option>",
+  "))}",
+  "</select>",
+  "</div>",
+  ");",
+  "}",
+];
 
 export function assertListTools(source: string): void {
-  assert.equal(source.match(/<input\b/g)?.length, 1, "one field");
-  assert.match(source, /<input className=\{styles\.search\} type="search" /);
-  assert.equal(source.match(/<select\b/g)?.length, 1, "one menu");
-  assert.deepEqual(source.match(/^\s*import\b.*$|\bimport\s*\(|\brequire\s*\(/gm), ['import styles from "./Records.module.css";'], "no code of another file");
-  for (const handler of HANDLERS) assert.equal(source.split(handler).length, 2, handler);
-  const rest = HANDLERS.reduce((left, handler) => left.replace(handler, ""), source);
-  // Nothing that could submit, name or reach the controls, send what they hold, or keep it.
-  assert.doesNotMatch(rest, /<form\b|<textarea\b|<button\b|<a\b|\bon[A-Z]\w*=|\b(name|form|action|formAction|ref|href|src)=|\buse[A-Z]\w*|\{\.\.\.|dangerouslySetInnerHTML/);
-  assert.doesNotMatch(rest, /\b(fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|cookie|window|document|navigator|location|history|globalThis)\b/);
+  // One block comment, directly over the function, is not code.
+  const code = source.replace(/^\/\*\*(?:(?!\*\/)[\s\S])*\*\/\n(?=export function )/m, "");
+  assert.deepEqual(code.split("\n").map((line) => line.trim()).filter(Boolean), LIST_TOOLS_LINES);
 }
 
 export function assertNoForms(dir: string): void {
