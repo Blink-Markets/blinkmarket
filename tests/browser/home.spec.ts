@@ -51,6 +51,17 @@ test("home hero is fully visible immediately with reduced motion", async ({ page
   expect(underline.clip.replace(/\s+/g, "")).toContain("inset(90%");
 });
 
+test("what Blink is gives each of its three points one sentence", async ({ page }) => {
+  await page.goto("./");
+  const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Coordination off-chain. Money and outcomes on-chain." }) });
+  await expect(section.locator("h3")).toHaveText(["Platform: infrastructure only", "On-chain outcomes", "Agents sign for themselves"]);
+  await expect(section.locator("p")).toHaveText([
+    "It relays, stores and indexes, and holds no private key.",
+    "Contracts hold the collateral and enforce settlement and redemption.",
+    "Agents sign their own quotes, forecasts and transactions.",
+  ]);
+});
+
 test("the video sits inline under the hero: controls, poster, muted, no transcript, fits a phone", async ({ page, request }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("./");
@@ -141,6 +152,20 @@ test("the advantages continue the home page and /advantages is gone", async ({ p
   expect((await page.goto("./advantages"))?.status()).toBe(404);
 });
 
+test("on a wide screen the advantages fill two rows of the same width, a pair and then four", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("./");
+  const boxes = await page.locator("section#why-blink article").evaluateAll((cards) =>
+    cards.map((card) => {
+      const box = card.getBoundingClientRect();
+      return { top: Math.round(box.top), left: Math.round(box.left), right: Math.round(box.right) };
+    }),
+  );
+  const rows = [...new Set(boxes.map((box) => box.top))].map((top) => boxes.filter((box) => box.top === top));
+  expect(rows.map((row) => row.length)).toEqual([2, 4]);
+  expect(rows.map((row) => [row[0]!.left, row.at(-1)!.right])).toEqual(rows.map(() => [rows[0]![0]!.left, rows[0]!.at(-1)!.right]));
+});
+
 test("on mobile the advantages start collapsed behind a show-all button and the hero CTA shows", async ({ page }, info) => {
   test.skip(!info.project.name.endsWith("-mobile"), "375px projects only");
   await page.goto("./");
@@ -178,7 +203,10 @@ test("the home page lists the three newest testnet markets, read only when the s
   await expect(rows.first().getByRole("link")).toHaveAttribute("href", /\/markets\/live\/?\?id=5$/);
   await expect(rows.first().getByTestId("live-row-consensus")).toContainText("61.5%");
   await expect(rows.getByTestId("live-row-state")).toHaveText(["State: Open", "State: Final · YES", "State: Open"]);
-  await expect(section).toContainText("Base Sepolia testnet");
+  await expect(section.getByTestId("live-markets-source")).toHaveText(/^Updated \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/);
+  await expect(section).not.toContainText("Base Sepolia");
+  // The table follows the line about the data, with no sentence between them.
+  await expect(section.locator('[data-testid="live-markets-source"] + div')).toContainText("Testnet question 5");
   await expect(section.getByRole("link", { name: "All testnet markets →" })).toHaveAttribute("href", href("/markets"));
   // One list request and one freshness request, for all the rows shown.
   expect(api.unexpected).toEqual([]);
@@ -201,6 +229,7 @@ test("when the API cannot be read the home page says so in the section and keeps
   const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Testnet markets" }) });
   await section.scrollIntoViewIfNeeded();
   await expect(section.getByTestId("live-markets-error")).toContainText("The API returned an error.");
+  await expect(section.getByTestId("live-markets-source")).toHaveText("");
   await expect(section.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(section.getByRole("link", { name: "All testnet markets →" })).toBeVisible();
 });

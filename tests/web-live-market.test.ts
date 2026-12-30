@@ -181,14 +181,14 @@ test("the live page files carry no status words, platform names or invitations, 
     "The API could not be reached.",
     "The API is busy; try again in",
     "Try again",
-    "Read from the public API at",
+    "Updated ",
     "Base Sepolia testnet",
     "Testnet market",
     "Trade reasoning",
     "Blink checks neither them nor the fills",
   ]) assert.ok(all.includes(text), text);
-  // The notice lines of the market page and of the list no longer say it.
-  for (const source of [all, read("components/markets/LiveMarkets.tsx")]) assert.doesNotMatch(source, /Test assets have no value/);
+  // The notice lines of the market page and of the list say when the data was read, and no more.
+  for (const source of [all, read("components/markets/LiveMarkets.tsx")]) assert.doesNotMatch(source, /Test assets have no value|Read from the public API/);
   assert.ok(readdirSync("apps/web/app/markets").includes("live"));
 });
 

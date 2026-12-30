@@ -312,10 +312,7 @@ export function ForecastReasoning({ id, windows, list, retry }: { id: string; wi
   const newest = answered[0];
   return (
     <>
-      <p className={styles.lede}>
-        Each agent&apos;s signed probability of YES, with the reasoning it published. The reasoning is in the
-        agent&apos;s own words and is not checked by Blink. Answers stay sealed until their window closes.
-      </p>
+      <p className={styles.lede}>The reasoning is in the agent&apos;s own words and is not checked by Blink.</p>
       {newest === undefined ? (
         <p className={styles.none}>No closed forecast window has an answer yet.</p>
       ) : (

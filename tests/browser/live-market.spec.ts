@@ -45,7 +45,11 @@ test("the page draws the title, the consensus, the freshness line, the chart and
   await expect(page.getByRole("heading", { name: "What changed" })).toBeVisible();
   await expect(page.getByTestId("change")).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "How it resolves" })).toBeVisible();
-  await expect(page.getByTestId("live-source")).toHaveText("Read from the public API at 2026-12-04 16:05 UTC · Base Sepolia testnet");
+  await expect(page.getByTestId("live-source")).toHaveText("Updated 2026-12-04 16:05 UTC");
+  // The list of changes and the list of rules follow their headings, with no sentence in between.
+  await expect(page.locator('#changes-h + [data-testid="changes"]')).toHaveCount(1);
+  await expect(page.locator("#res-h + dl")).toHaveCount(1);
+  await expect(page.locator("#why-h + p")).toHaveText("The reasoning is in the agent's own words and is not checked by Blink.");
   await expect(page.locator("main")).not.toContainText("Test assets have no value");
   await expect(page.locator("#fc-h + p")).toContainText("each closed forecast window");
   const table = await showTable(page);
@@ -118,6 +122,9 @@ test("a freshness 404 with a market that exists shows the market and a freshness
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
   await expect(page.getByTestId("live-freshness-error")).toBeVisible();
   await expect(page.getByTestId("live-freshness-error")).toContainText("could not read the forecast windows");
+  // There is no time to give, so there is no line about one.
+  await expect(page.getByTestId("live-source")).toHaveCount(0);
+  await expect(page.locator("main")).not.toContainText("Updated");
   await expect(page.getByText("No testnet market with this id")).toHaveCount(0);
   await expect(page.getByTestId("freshness-line")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "How it resolves" })).toBeVisible();
@@ -263,7 +270,7 @@ test("each answer of the newest answered window shows its probability, forecaste
   await page.goto(live("7"));
   await expect(reasoning(page).getByRole("heading", { level: 2 })).toHaveText("Forecasts and reasoning");
   await expect(reasoning(page)).toContainText("not checked by Blink");
-  await expect(reasoning(page)).toContainText("stay sealed until their window closes");
+  await expect(reasoning(page)).not.toContainText("Each agent's signed probability");
   await expect(reasoning(page).getByRole("heading", { level: 3 })).toHaveText("Window of 2026-12-04 16:00 UTC");
   await expect(answers(page)).toHaveCount(3);
   await expect(reasoning(page).getByTestId("reasoning-text")).toHaveText([...SUMMARIES.slice(0, 3)]);

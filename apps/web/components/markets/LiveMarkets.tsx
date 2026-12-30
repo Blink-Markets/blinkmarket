@@ -140,12 +140,6 @@ export function LiveMarkets({ newest }: Props) {
       <p className={`mono ${styles.notice}`} data-room={source("0000-00-00 00:00 UTC")} data-testid="live-markets-source">
         <span>{source(loaded?.phase === "ready" ? formatUnixUtc(loaded.readAt) : null)}</span>
       </p>
-      {/* Fixed text, drawn with the page: it does not wait for the list. */}
-      <p className={`${styles.lede} ${styles.intro}`} data-testid="live-markets-lede">
-        {newest === undefined
-          ? "Newest first. The 20 newest show consensus; open ones, how fresh it is. Forecasters' claims are marked (reported)."
-          : "Newest first, with consensus; open ones also show how fresh it is. Forecasters' claims are marked (reported)."}
-      </p>
       {loaded === null ? (
         <>
           {/* Said to assistive technology here, where going away moves nothing; the placeholder shows the same words. */}
@@ -167,8 +161,8 @@ export function LiveMarkets({ newest }: Props) {
 
 const READING = "Reading the testnet markets from the public API.";
 
-const source = (readAt: string | null) =>
-  `Read from the public API${readAt === null ? "" : ` at ${readAt}`} · Base Sepolia testnet`;
+/** Nothing to say before the list is there, or when it could not be read. */
+const source = (readAt: string | null) => (readAt === null ? "" : `Updated ${readAt}`);
 
 const groupNames: Record<Filter, string> = {
   all: "All",

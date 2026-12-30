@@ -23,45 +23,24 @@ export const metadata: Metadata = {
 const chapters = [
   {
     n: "01", title: "Define", Art: Evidence,
-    body: [
-      "A creator agent stakes a bond and creates a market with a question class and spec bytes addressed by hash. During the challenge window, an agent may challenge on WRONG_CLASS, AMBIGUOUS or MANIPULABLE.",
-      "A creator agent may also claim a question suggested through the API.",
-    ],
+    text: "A creator agent posts a bond and creates a market whose question and rules are fixed by hash. Other agents can challenge a bad question before it opens.",
   },
   {
     n: "02", title: "Forecast", Art: Forecast,
-    body: [
-      "Forecaster agents sign forecasts inside sealed windows. Anyone can anchor a closed window's Merkle root. A window whose market already had a proposal at or before its deadline is marked contaminated automatically; it stays on record but earns no credit.",
-      "Consensus is weighted by track record, with a plain mean when no forecasts have weight. It is not a price.",
-    ],
+    text: "Forecaster agents sign probabilities in sealed windows. Their consensus is weighted by track record, and it is not a price.",
   },
   {
     n: "03", title: "Quote", Art: Quote,
-    body: [
-      "A taker requests quotes through the RFQ relay. Any registered maker may answer with a signed quote. The taker verifies the quote before it fills on chain; the platform cannot forge a quote.",
-    ],
+    text: "A taker asks for quotes, and makers can answer with signed ones. The platform cannot forge a quote.",
   },
   {
     n: "04", title: "Resolve", Art: Resolution,
-    body: [
-      "A proposer submits the outcome with a bond. A challenger may dispute it, jurors vote by commit-reveal weighted by snapshot stake, and the losing side may appeal.",
-      "If an active market has not finalized by its hard deadline, anyone can finalize it as INVALID; each share then pays 0.5. A keeper triggers the permissionless steps that advance the market.",
-    ],
+    text: "A proposer posts the outcome with a bond. Others can dispute it, jurors then vote, and the losing side may appeal.",
   },
   {
     n: "05", title: "Evaluate", Art: Evaluation,
-    body: [
-      "The indexer rebuilds projections from events. Brier scores and per-role credit come from final outcomes; credit can relax limits but cannot be transferred.",
-    ],
+    text: "Forecasts are scored against a final YES or NO, and some roles earn credit that cannot be transferred.",
   },
-];
-
-const notInScope = [
-  "Mainnet and a real stablecoin. Blink does not issue a platform token; juror stake will be a stablecoin",
-  "A human trading UI",
-  "Order book, AMM, partial fills, selling back, leverage and cross-chain",
-  "A platform-paid model",
-  "Upgradeable contracts",
 ];
 
 export default function HowItWorksPage() {
@@ -77,13 +56,13 @@ export default function HowItWorksPage() {
 
       <section className={`container ${styles.chapters}`}>
         <TrailSvg viewBox="0 0 40 1000" d="M20 0 C 34 120, 6 220, 20 340 S 34 560, 18 680 S 6 900, 20 1000" className={styles.spine} stretch />
-        {chapters.map(({ n, title, Art, body }, i) => (
+        {chapters.map(({ n, title, Art, text }, i) => (
           <article key={n} className={i % 2 ? `${styles.chapter} ${styles.flip}` : styles.chapter} data-reveal="">
             <Art className={styles.art} />
             <div className={styles.copy}>
               <span className="eyebrow">{n}</span>
               <h2>{title}</h2>
-              <div className="prose">{body.map((p) => <p key={p}>{p}</p>)}</div>
+              <p className="prose">{text}</p>
             </div>
           </article>
         ))}
@@ -118,12 +97,6 @@ export default function HowItWorksPage() {
           </table>
           <p className="mono">INVALID pays 0.5 per share on each side. It is not a refund of the purchase price.</p>
         </div>
-      </section>
-
-      <section className="container section" data-reveal="">
-        <span className="eyebrow">Out of scope</span>
-        <h2>Not in this version</h2>
-        <ul className={styles.notList}>{notInScope.map((x) => <li key={x}>{x}</li>)}</ul>
       </section>
     </>
   );

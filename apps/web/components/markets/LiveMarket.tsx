@@ -201,9 +201,9 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
       <Crumb id={id} />
       <div className={styles.tags}>
         <span className="tag">{m.replay ? "REPLAY" : "LIVE"}</span>
-        <span className={`mono ${styles.notice}`} data-testid="live-source">
-          {asOf === null ? "Read from the public API" : `Read from the public API at ${asOf}`} · Base Sepolia testnet
-        </span>
+        {asOf !== null && (
+          <span className={`mono ${styles.notice}`} data-testid="live-source">Updated {asOf}</span>
+        )}
       </div>
       <h1 className={styles.title}>{spec.ok ? spec.spec.title : `Market ${id}`}</h1>
       {!spec.ok ? (
@@ -307,7 +307,6 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
       <section className={styles.section} aria-labelledby="res-h">
         {/* The link at the top of the page lands here, and the focus moves with it. */}
         <h2 id="res-h" className={`${styles.h2} ${styles.target}`} tabIndex={-1}>How it resolves</h2>
-        <p className={styles.lede}>A proposer posts a bond with its result. A challenger can dispute it; jurors vote by commit and reveal, and a keeper can settle and finalize after the relevant deadlines.</p>
         <dl className={styles.kv}>
           {spec.ok && (
             <>
