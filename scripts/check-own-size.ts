@@ -4,7 +4,7 @@ export type BrowserTest = { line: number; title: string; ownSize: boolean };
 
 // What could tell the two projects of one browser apart after the page has its size: the size or the project that is
 // read, and another page, which opens at the project's size.
-const tellsProjectsApart = new Set(["viewportSize", "project", "info", "testInfo", "context", "browser", "newPage", "newContext", "popup"]);
+const tellsProjectsApart = ["viewportSize", "project", "info", "testInfo", "context", "browser", "newPage", "newContext", "popup"];
 
 const walk = (node: ts.Node, visit: (node: ts.Node) => void): void => {
   visit(node);
@@ -17,6 +17,29 @@ const words = (node: ts.Node): Set<string> => {
   });
   return found;
 };
+
+/** What each function and constant declared at the top of these files says, by its name. */
+function declaredWords(files: readonly ts.SourceFile[]): Map<string, Set<string>> {
+  const declared = new Map<string, Set<string>>();
+  const add = (name: string, node: ts.Node) => declared.set(name, new Set([...(declared.get(name) ?? []), ...words(node)]));
+  for (const statement of files.flatMap((file) => [...file.statements])) {
+    if (ts.isFunctionDeclaration(statement) && statement.name !== undefined) add(statement.name.text, statement);
+    if (ts.isVariableStatement(statement)) {
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        if (ts.isIdentifier(name) && initializer !== undefined) add(name.text, initializer);
+      }
+    }
+  }
+  return declared;
+}
+
+/** The words of `body` and of everything declared that it names, and that those name in turn. */
+function reachableWords(body: ts.Node, declared: Map<string, Set<string>>): Set<string> {
+  const reached = words(body);
+  // A set visits what is added while it is walked.
+  for (const word of reached) for (const next of declared.get(word) ?? []) reached.add(next);
+  return reached;
+}
 
 /** Whether every run of `body` sets the page's size, to a value of its own, before it does anything else with the page. */
 function setsItsSizeFirst(body: ts.Block): boolean {
@@ -42,10 +65,13 @@ function setsItsSizeFirst(body: ts.Block): boolean {
 
 /**
  * The tests of a browser spec, and for each whether its run is the same in the desktop and the mobile project of a
- * browser. The projects differ in the size a page opens at, and in nothing else.
+ * browser. The projects differ in the size a page opens at, and in nothing else. `helpers` are the texts of the
+ * modules the specs share, so that what a helper does with the page counts too.
  */
-export function findBrowserTests(path: string, text: string): BrowserTest[] {
-  const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+export function findBrowserTests(path: string, text: string, helpers: readonly string[] = []): BrowserTest[] {
+  const parse = (name: string, source: string) => ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
+  const file = parse(path, text);
+  const declared = declaredWords([file, ...helpers.map((source, index) => parse(`helper-${index}.ts`, source))]);
   const tests: BrowserTest[] = [];
   let hooksOnlyStub = true;
   walk(file, (node) => {
@@ -62,29 +88,27 @@ export function findBrowserTests(path: string, text: string): BrowserTest[] {
     const [fixtures, ...more] = body.parameters;
     const names = fixtures !== undefined && ts.isObjectBindingPattern(fixtures.name) ? fixtures.name.elements.map((e) => e.getText(file)) : [];
     const onlyPage = more.length === 0 && names.includes("page") && names.every((name) => name === "page" || name === "request");
-    const said = words(body.body);
+    const said = reachableWords(body.body, declared);
     tests.push({
       line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
       title: node.arguments[0]!.getText(file),
-      ownSize: onlyPage && ts.isBlock(body.body) && setsItsSizeFirst(body.body) && ![...tellsProjectsApart].some((word) => said.has(word)),
+      ownSize: onlyPage && ts.isBlock(body.body) && setsItsSizeFirst(body.body) && !tellsProjectsApart.some((word) => said.has(word)),
     });
   });
   return hooksOnlyStub ? tests : tests.map((found) => ({ ...found, ownSize: false }));
 }
 
 /**
- * From the output of `playwright test --list`: the tests that some project does not run, as `file:line` with the
- * projects that leave it out. It reads what Playwright decided, so it does not matter how a test was left out.
+ * From the output of `playwright test --list`: each test by its place and full title, with the projects that run it. It
+ * reads what Playwright decided, so it does not matter how a test was left out of one. A test written in a loop is one
+ * entry for each of its titles.
  */
-export function leftOut(list: string): Map<string, string[]> {
-  const projects = new Map<string, Set<string>>();
-  for (const [, project, place] of list.matchAll(/^\s*\[([^\]]+)\] › (\S+?:\d+):\d+ › /gm)) {
-    projects.set(project!, (projects.get(project!) ?? new Set()).add(place!));
+export function projectsOf(list: string): Map<string, { place: string; projects: string[] }> {
+  const tests = new Map<string, { place: string; projects: string[] }>();
+  for (const [, project, name, place] of list.matchAll(/^\s*\[([^\]]+)\] › ((\S+?:\d+):\d+ › .*)$/gm)) {
+    const known = tests.get(name!) ?? { place: place!, projects: [] };
+    known.projects.push(project!);
+    tests.set(name!, known);
   }
-  const out = new Map<string, string[]>();
-  for (const place of new Set([...projects.values()].flatMap((places) => [...places]))) {
-    const without = [...projects].filter(([, places]) => !places.has(place)).map(([project]) => project);
-    if (without.length > 0) out.set(place, without);
-  }
-  return out;
+  return tests;
 }

@@ -59,7 +59,8 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
   mobile size. A test that sets a page size of its own before anything else has the tag `@own-size`
   and runs in the desktop projects only, because its mobile run would be the same run again.
   `scripts/check-own-size.ts` finds those tests, and `tests/repo-conventions.test.ts` compares them
-  with Playwright's own list: no other test may be missing from a project.
+  with Playwright's own list: no other test may be missing from a project. It also holds that the two
+  projects of a browser differ in the page size and in nothing else.
 
 The change is everything the pull request would bring to `main`: the diff from its merge base with
 `main`, whatever branch it is based on. A stacked pull request therefore runs what its whole stack
