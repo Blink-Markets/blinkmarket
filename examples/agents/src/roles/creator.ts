@@ -381,7 +381,6 @@ async function createFor(ctx: AgentContext, id: string, intent: CreateIntent): P
   if (pairs < 1n) {
     const reported = reportedRoom.get(ctx) ?? new Map<string, bigint>();
     reportedRoom.set(ctx, reported);
-    const id = intent.suggestionId ?? intent.key;
     if (reported.get(id) !== roomMicros) {
       reported.set(id, roomMicros);
       ctx.log("cap_exhausted", { key: intent.key, wantedPairs: intent.maxPairs });

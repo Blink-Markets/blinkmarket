@@ -1751,6 +1751,21 @@ test("a saved attempt over the size limit is still sent again: its transaction m
   assert.equal(events(agent, "spec_too_large").length, 0);
 });
 
+test("an attempt over the size limit whose nonce went to a reverted creation is dropped and not made again", async () => {
+  const chain = new FakeLogChain();
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const { attempt } = seedReferencedAttempt(agent, chain, nextAt(chain));
+  agent.ctx.state.data.intents = { "draft:old": { ...savedLarge("old"), attempt } };
+  // The nonce of the attempt is used, and no market of this creator has its hash.
+  chain.nonceHistory = [[0, attempt.nonce + 1]];
+  chain.nonce = attempt.nonce + 1;
+  Object.assign(agent.ctx as object, { model: { questions: async () => [] } });
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.equal(events(agent, "spec_too_large").length, 1);
+  assert.deepEqual(createsOf(agent), []);
+});
+
 test("a suggestion whose write-up is over the size limit only with its suggestionId is neither claimed nor created", async () => {
   const chain = new FakeLogChain();
   startNonce(chain);
@@ -1770,5 +1785,6 @@ test("a suggestion whose write-up is over the size limit only with its suggestio
   agent.ctx.state.data.acted["creator.claimed"] = ["s1"];
   await creator(agent.ctx);
   assert.deepEqual(createsOf(agent), []);
+  assert.equal(agent.ctx.state.data.intents?.["suggestion:s1"], undefined, "no bytes are frozen, so a corrected write-up can follow");
   assert.equal(events(agent, "spec_too_large").length, 1);
 });
