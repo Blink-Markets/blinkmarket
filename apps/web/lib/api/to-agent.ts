@@ -1,5 +1,5 @@
-import type { AgentView, Asset, Entry, PositionRow, PositionStatus, RoleRow, TradeRow } from "../../content/agent-view.ts";
-import type { getAccount, getForecaster, listEveryMarket, listFills, listPositions } from "./reader.ts";
+import type { AgentView, Asset, AttentionItem, Entry, PositionRow, PositionStatus, RoleRow, TradeRow } from "../../content/agent-view.ts";
+import type { getAccount, getDeployment, getForecaster, listEveryMarket, listFills, listPositions } from "./reader.ts";
 import { isMarketId } from "./reader.ts";
 import { stateLabel, toLiveRows } from "./to-view.ts";
 
@@ -10,6 +10,7 @@ type Positions = Awaited<ReturnType<typeof listPositions>>;
 type Fills = Awaited<ReturnType<typeof listFills>>;
 type Markets = Awaited<ReturnType<typeof listEveryMarket>>;
 type Forecaster = Awaited<ReturnType<typeof getForecaster>>;
+type Params = Pick<Awaited<ReturnType<typeof getDeployment>>, "roleExitCooldown" | "minRoleStake">;
 
 const ORDER: Record<PositionStatus, number> = { claim: 0, waiting: 1, open: 2, finished: 3 };
 const sum = (values: readonly string[]) => values.reduce((total, value) => total + BigInt(value), 0n).toString();
@@ -107,8 +108,30 @@ function toJuror(juror: Account["juror"]): AgentView["juror"] {
   };
 }
 
+/**
+ * What the agent can act on, as far as the account and its positions show it. Open votes come first: a vote is open from
+ * its commit until it is settled, so one may have to be revealed before a deadline, and one in a finished dispute can be
+ * settled; the account answer does not say which. Each wait is over from its last second on, as in the deployed
+ * contracts: BlinkRegistry.withdrawRole also needs no open duty, BlinkJurors.withdrawUnstaked no open vote.
+ */
+function toAttention(rows: readonly PositionRow[], roles: readonly RoleRow[], juror: AgentView["juror"], { roleExitCooldown, minRoleStake }: Params, readAt: number): AttentionItem[] {
+  const owed: Extract<AttentionItem, { amount: string }>[] = [];
+  for (const { status, marketId, href, title, amount } of rows) if (status === "claim") owed.push({ kind: "redeem", marketId, href, title, amount });
+  if (juror !== null && juror.owed !== "0") owed.push({ kind: "rewards", amount: juror.owed });
+  for (const { role, stake, state, leavingSince, obligations } of roles)
+    if (state === "leaving" && leavingSince !== null && readAt >= leavingSince + roleExitCooldown && obligations === 0) owed.push({ kind: "withdraw", role, amount: stake });
+  // Amounts of the asset compare with each other; juror tokens have no price here.
+  owed.sort((a, b) => (BigInt(a.amount) < BigInt(b.amount) ? 1 : BigInt(a.amount) > BigInt(b.amount) ? -1 : 0));
+  const items: AttentionItem[] = [];
+  if (juror !== null && juror.openVotes > 0) items.push({ kind: "votes", votes: juror.openVotes });
+  items.push(...owed);
+  if (juror !== null && juror.unstaking !== "0" && readAt >= juror.unstakeReadyAt && juror.openVotes === 0) items.push({ kind: "tokens", amount: juror.unstaking });
+  for (const { role, stake, state } of roles) if (state === "short") items.push({ kind: "short", role, amount: stake, minimum: minRoleStake });
+  return items;
+}
+
 /** `readAt` (unix seconds) is when the reads began. */
-export function toAgentView(read: { asset: Asset; account: Account; positions: Positions; fills: Fills; markets: Markets; forecaster: Forecaster }, readAt: number): AgentView {
+export function toAgentView(read: Params & { asset: Asset; account: Account; positions: Positions; fills: Fills; markets: Markets; forecaster: Forecaster }, readAt: number): AgentView {
   const { asset, account, positions, fills, markets, forecaster } = read;
   const address = account.address.toLowerCase();
   // What a winning share pays: one whole collateral token.
@@ -121,11 +144,13 @@ export function toAgentView(read: { asset: Asset; account: Account; positions: P
     // Newest market first within a status.
     .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (BigInt(a.marketId) < BigInt(b.marketId) ? 1 : -1));
   const roles = toRoles(account.roles);
+  const juror = toJuror(account.juror);
   return {
     address,
     readAt,
     asset,
     stale: account.index.stale || positions.stale || fills.stale || markets.stale,
+    attention: toAttention(rows, roles, juror, read, readAt),
     positions: rows,
     trades: fills.items.map((f): TradeRow => ({
       digest: f.digest,
@@ -153,7 +178,7 @@ export function toAgentView(read: { asset: Asset; account: Account; positions: P
     stake: sum(roles.map((r) => r.stake)),
     claimable: sum(rows.filter((r) => r.status === "claim").map((r) => r.amount)),
     result: toResult(rows),
-    juror: toJuror(account.juror),
+    juror,
     forecasts: forecaster === null || forecaster.n === 0 ? null : { scored: forecaster.n, meanBrier: forecaster.meanBrier },
     incomplete: positions.more || fills.more || markets.more,
   };
