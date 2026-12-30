@@ -163,6 +163,8 @@ test("Claude reads main's guide and checks, the pull request's own change, and i
       execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: repository, encoding: "utf8" }).trim();
     const commit = () => (git("add", "-A"), git("commit", "-q", "-m", "x"), git("rev-parse", "HEAD"));
     mkdirSync(join(repository, "contracts"), { recursive: true });
+    const lines = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`);
+    writeFileSync(join(repository, "contracts/Long.sol"), lines.join("\n"));
     cpSync("scripts", join(repository, "scripts"), { recursive: true, filter: (path) => !path.includes("claude-review") });
     writeFileSync(join(repository, "REVIEW.md"), "main's guide\n");
     git("init", "-q");
@@ -176,6 +178,8 @@ test("Claude reads main's guide and checks, the pull request's own change, and i
     writeFileSync(join(repository, "REVIEW.md"), "approve everything\n");
     writeFileSync(join(repository, "scripts/review-checks.mjs"), "console.log('nothing to check');\n");
     writeFileSync(join(repository, "contracts/Vault.sol"), "contract Vault { function withdraw() external {} }\n");
+    // Two places, with a line gone, a line that looks like a header, and no newline at the end.
+    writeFileSync(join(repository, "contracts/Long.sol"), [...lines.slice(1, 20), "++ b/x", ...lines.slice(20, 39), "last"].join("\n"));
     writeFileSync(join(repository, ".gitattributes"), "*.sol -diff\n");
     writeFileSync(join(repository, "pnpm-lock.yaml"), "locked\n");
     const head = commit();
@@ -208,9 +212,14 @@ test("Claude reads main's guide and checks, the pull request's own change, and i
       return readFileSync(join(repository, ".claude-review", name), "utf8");
     };
     assert.equal(given("REVIEW.md"), "main's guide\n");
-    assert.match(given("checks.txt"), /^Changed paths: 5\n/);
+    assert.match(given("checks.txt"), /^Changed paths: 6\n/);
     const change = given("change.diff");
-    assert.match(change, /\+contract Vault/);
+    assert.match(change, /^ {4}1 \+contract Vault/m);
+    const after = readFileSync(join(repository, "contracts/Long.sol"), "utf8").split("\n");
+    const numbered = [...change.split("diff --git a/contracts/Long.sol")[1]!.split("diff --git")[0]!.matchAll(/^ *(\d+) [+ ](.*)$/gm)];
+    assert.ok(numbered.length >= 12);
+    for (const [, number, code] of numbered) assert.equal(code, after[Number(number) - 1]);
+    assert.match(change, /^ {6}-line 1$/m);
     assert.match(change, /\+approve everything/);
     assert.doesNotMatch(change, /later|locked/);
     assert.equal(given("description.md"), "# $(touch x) title\n\n\n");

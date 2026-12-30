@@ -53,7 +53,13 @@ jobs:
           git archive origin/main REVIEW.md scripts | tar -x -C "$RUNNER_TEMP/main"
           cp "$RUNNER_TEMP/main/REVIEW.md" "$into/REVIEW.md"
           jq -r '.pull_request | "# \(.title)\n\n\(.body // "")"' "$GITHUB_EVENT_PATH" > "$into/description.md"
-          git diff --no-ext-diff "$BASE_SHA...HEAD" -- . ':(exclude)pnpm-lock.yaml' > "$into/change.diff"
+          # Each line that is in the file after the change gets its number there: Claude names a line by
+          # the number it sees, and would otherwise take the line of change.diff.
+          git diff --no-ext-diff "$BASE_SHA...HEAD" -- . ':(exclude)pnpm-lock.yaml' | awk '
+            /^diff / { head = 1 }
+            /^@@ / { head = 0; split($3, at, /[+,]/); line = at[2]; print; next }
+            head || /^[-\\]/ { print (head ? "" : "      ") $0; next }
+            { printf "%5d %s\n", line++, $0 }' > "$into/change.diff"
           node "$RUNNER_TEMP/main/scripts/review-checks.mjs" --base "$BASE_SHA" --cwd "$GITHUB_WORKSPACE" > "$into/checks.txt"
           # Last, since the list of checks counts untracked files as part of the change.
           mv -T "$into" .claude-review
