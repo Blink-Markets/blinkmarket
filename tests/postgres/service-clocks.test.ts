@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { freePort } from "../../scripts/alpha/platform.js";
+import { freePort } from "../helpers/free-port.js";
 import { withDatabase } from "../helpers/postgres-database.js";
 
 function start(service: string, env: Record<string, string>) {

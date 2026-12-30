@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,6 +63,7 @@ import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { collateralOf, presets, type ProtocolDeployment } from "../../packages/schemas/src/index.ts";
 import { startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
 import { createTestDatabase } from "../../tests/helpers/database.ts";
+import { freePort } from "../../tests/helpers/free-port.ts";
 import { isReaperPlan, type ReaperMessage, type ReaperPlan } from "./reaper-messages.ts";
 
 /**
@@ -183,14 +184,6 @@ function startHeartbeat(anvil: Anvil): Heartbeat {
  * a long window leaves the submitting actor time even when the plan lands late.
  */
 export const ALPHA_FORECAST_SCHEDULE = { preCloseLeadSeconds: 80, openSeconds: 80 } as const;
-
-export async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const { port } = probe.address() as { port: number };
-  await new Promise<void>((resolve, reject) => probe.close((e) => (e ? reject(e) : resolve())));
-  return port;
-}
 
 /** Polls `read` until it returns a value; the failure names what was awaited. */
 export async function waitFor<T>(
