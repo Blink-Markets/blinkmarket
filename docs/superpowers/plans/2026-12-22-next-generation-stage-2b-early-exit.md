@@ -127,7 +127,7 @@ Contract tests, each failing before the change:
 - [ ] A sale records its fee under the seller in `feesPaidBy`. The fixture has only the pool.
 - [ ] A sale reverts below `minCost`, above the shares held, at `closeAt`, in every state but `OPEN`, with an old epoch, and with a digest that was used or cancelled.
 - [ ] A maker without the role cannot buy; a seller without a role can sell.
-- [ ] A trader at the cap sells and opens again. A full market has room again after a merge. A close by buying the other side works in a full market when the escrow does not grow: the pair cost at least one unit, or the maker merges the whole quantity too. Otherwise it reverts, and a sale still works.
+- [ ] A trader at the cap sells and opens again. A full market has room again after a merge. A close by buying the other side works in a full market when the escrow after both merges is within the cap: the pair cost at least one unit, or the maker merges enough pairs too, which can be fewer than the whole quantity. Otherwise it reverts, and a sale still works.
 - [ ] An account with only a refund-only claim, or only a deferred one, cannot vote on the market and can redeem.
 - [ ] A signature for domain version 0.2, or for the other action, is refused.
 - [ ] The invariant suite adds sales and merges to its random calls and checks I-26 to I-29. Its check that costs add up to the escrow becomes I-26.

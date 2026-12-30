@@ -228,7 +228,7 @@ Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026
 - The checks that `check:changed` selects: all typechecks, `check:contracts` and `check:boundaries` pass, and the 34 selected test files pass with 872 tests. `pnpm q13:invariants -- --scenarios 10000 --seed 1` passes.
 
 **Found on the way.**
-- Buying the other side does not always close a position in a full market. When the pair cost less than one unit, the difference stays in the escrow, so the fill reverts unless the maker merges the whole quantity too. A sale always works. The plan's test list for Task 3 now says so.
+- Buying the other side does not always close a position in a full market. When the pair cost less than one unit, the difference stays in the escrow, so the fill reverts unless the maker merges enough pairs too to keep the escrow within the cap. A sale always works. The plan's test list for Task 3 now says so.
 - When a call breaks two rules, the model answers with the check that comes first in `fillQuote` today: the caps before the maker's balance.
 
 **For Task 2.** Stage 2 makes an agent count one stake for each role it does not hold yet. With one role for forecasting and trading, it must count that stake once.
