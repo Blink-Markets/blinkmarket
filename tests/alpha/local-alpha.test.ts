@@ -87,17 +87,19 @@ const MIN_OPEN_SECONDS = WINDOW_PLAN_SECONDS + FORECAST_BUDGET_SECONDS + 2n * RF
 const OPEN_FOR_SECONDS = MIN_OPEN_SECONDS + FLOW_SLACK_SECONDS;
 /** From creation to `openAt`: the class window (60 s) plus the first-use extra window (30 s). */
 const CREATION_SECONDS = 90n;
-/**
- * Real time from the market's creation to the forecast window's deadline: the plan, the forecasts,
- * and a margin for the creation, linking and opening steps before the market is OPEN.
- */
-const FORECAST_WINDOW_SECONDS = WINDOW_PLAN_SECONDS + FORECAST_BUDGET_SECONDS + 10n;
-const FORECAST_LEAD = CREATION_SECONDS + OPEN_FOR_SECONDS - FORECAST_WINDOW_SECONDS;
+/** Real time for the creation, linking and opening steps, before the market is OPEN and the worker plans it. */
+const MARKET_SETUP_SECONDS = 10n;
+/** A number of its own, not derived from the budgets, so that the assertion below can fail. */
+const FORECAST_LEAD = 170n;
 /** As long as the lead, so the window is open already when the worker plans it. */
 const FORECAST_SCHEDULE = { preCloseLeadSeconds: Number(FORECAST_LEAD), openSeconds: Number(FORECAST_LEAD) };
 // The forecasts must fit between the market's creation and the window's deadline: the chain jumps to
 // `openAt`, so on the database clock the market opens right after it is created.
-assert.ok(CREATION_SECONDS + OPEN_FOR_SECONDS - FORECAST_LEAD >= WINDOW_PLAN_SECONDS + FORECAST_BUDGET_SECONDS);
+assert.ok(
+  CREATION_SECONDS + OPEN_FOR_SECONDS - FORECAST_LEAD >=
+    MARKET_SETUP_SECONDS + WINDOW_PLAN_SECONDS + FORECAST_BUDGET_SECONDS,
+  "the forecast window closes too soon after the market is created",
+);
 assert.ok(QUOTE_TTL_SECONDS > RFQ_FLOW_SECONDS);
 
 /** The business clock in whole seconds, rounded up so that a guard never overstates what is left. */
