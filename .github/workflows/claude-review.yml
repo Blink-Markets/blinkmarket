@@ -62,7 +62,8 @@ jobs:
             { printf "%5d %s\n", line++, $0 }' > "$into/change.diff"
           node "$RUNNER_TEMP/main/scripts/review-checks.mjs" --base "$BASE_SHA" --cwd "$GITHUB_WORKSPACE" > "$into/checks.txt"
           # Last, since the list of checks counts untracked files as part of the change.
-          mv -T "$into" .claude-review
+          rm -rf .claude-review
+          mv "$into" .claude-review
       - run: npm ci --ignore-scripts --prefix "$RUNNER_TEMP/script"
       - id: claude
         env:
