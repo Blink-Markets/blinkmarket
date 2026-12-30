@@ -688,6 +688,14 @@ test("a JSON file is found by its directory, as other data files are", () => {
   assert.ok(selected(["packages/adapters/migrations/checksums.json"], graph).includes("tests/db.test.ts"));
 });
 
+test("a change to the browser suite runs the test that holds the parts of the browsers job to the whole suite", () => {
+  const parts = "tests/ci-workflow.test.ts";
+  for (const path of ["tests/browser/playwright.config.ts", "tests/browser/home.spec.ts", "tests/browser/helpers.ts", "tests/browser/new.spec.ts"]) {
+    assert.ok(real(path).includes(parts), path);
+  }
+  assert.ok(!real("packages/domain/src/protocol-reducer.ts").includes(parts), "a change that adds and removes no browser test");
+});
+
 // Traced while running: these read the tree by listing directories, walking every tracked file
 // or reading files named only at run time, so no import or literal says which changes matter.
 test("the tests whose inputs the graph cannot see run for every change that could reach them", () => {
@@ -695,7 +703,7 @@ test("the tests whose inputs the graph cannot see run for every change that coul
   const chosen = (path: string) => planCheck([path], graph, docsOnly).tests;
   for (const entry of alwaysRunTests) {
     assert.ok(graph.exists.has(entry.file), `${entry.file} exists`);
-    const triggers = ["scripts/new-tool.ts", "eslint.config.mjs"];
+    const triggers = ["scripts/new-tool.ts", "eslint.config.mjs", "tests/browser/playwright.config.ts"];
     const path = entry.when === undefined ? "packages/notifications/src/index.ts" : triggers.find((name) => entry.when!.test(name))!;
     const found = chosen(path).find((test) => test.file === entry.file);
     assert.ok(found?.reasons.includes(`always runs, ${entry.reason}`), entry.file);
@@ -704,6 +712,7 @@ test("the tests whose inputs the graph cannot see run for every change that coul
     alwaysRunTests.map((entry) => entry.file).sort(),
     [
       "tests/check-changed.test.ts",
+      "tests/ci-workflow.test.ts",
       "tests/deploy-preflight.test.ts",
       "tests/eslint.test.ts",
       "tests/mechanism-model-isolation.test.ts",
