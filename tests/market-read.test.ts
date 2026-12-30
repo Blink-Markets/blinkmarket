@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildApi } from "../apps/api/src/server.js";
+import { MAX_BODY_BYTES } from "../apps/web/lib/api/reader.ts";
 import { createMarketReadService } from "../packages/application/src/market-read.js";
 import {
   apiContracts,
   collateralOf,
+  MARKET_SPEC_MAX_BYTES,
   presets,
   type ProtocolDeployment,
   type ProtocolMarket,
@@ -30,15 +32,16 @@ const SPEC = {
 const NOW = 1_000_000;
 
 /** Spec bytes by market id: valid, invalid JSON, missing, and damaged (the store throws). */
-function content(): Pick<ContentStore, "get"> {
-  const stored: Record<string, Uint8Array> = {
+function content(
+  stored: Record<string, Uint8Array> = {
     [hash(1)]: encode(SPEC),
     [hash(2)]: encode("{not json"),
-  };
+  },
+): Pick<ContentStore, "get"> {
   return {
     async get(h) {
-      if (h === hash(4)) throw new Error("CONTENT_DAMAGED");
       const bytes = stored[h];
+      if (!bytes && h === hash(4)) throw new Error("CONTENT_DAMAGED");
       return bytes
         ? { object: { hash: h, size: bytes.length, mediaType: "application/json" }, bytes }
         : null;
@@ -53,12 +56,13 @@ function api(
   options: Parameters<typeof buildApi>[0] = {},
   manifest: ProtocolDeployment = protocolManifest(),
   readDeployment: () => Promise<ProtocolDeployment | null> = async () => manifest,
+  specs = content(),
 ) {
   return buildApi({
     services: [
       createMarketReadService({
         reader,
-        content: content(),
+        content: specs,
         deployment: readDeployment,
         unit: collateralOf(manifest).unit,
         now: () => NOW,
@@ -110,6 +114,43 @@ test("market with invalid spec bytes still listed with parse error", async () =>
   } finally {
     await app.close();
   }
+});
+
+/** SPEC with its one source URL padded until the document is `bytes` long. */
+const specOfSize = (bytes: number) => {
+  const url = SPEC.sources[0]!;
+  const spec = encode({ ...SPEC, sources: [url + "a".repeat(bytes - encode(SPEC).length)] });
+  assert.equal(spec.length, bytes);
+  return spec;
+};
+
+test("a full page of markets fits the website's limit, whatever size their specs are", async () => {
+  const ids = Array.from({ length: 100 }, (_, i) => i + 1);
+  const page = async (sizeOf: (id: number) => number) => {
+    const specs = content(Object.fromEntries(ids.map((id) => [hash(id), specOfSize(sizeOf(id))])));
+    const state = { ...readerContractState(), markets: ids.map((id) => readMarket(id)) as ProtocolMarket[] };
+    const app = api(fakeProtocolReader(state), {}, protocolManifest(), undefined, specs);
+    try {
+      const list = await app.inject("/v1/markets?limit=100");
+      assert.equal(list.statusCode, 200);
+      const size = list.rawPayload.length;
+      assert.ok(size <= MAX_BODY_BYTES, `the page is ${size} bytes, over ${MAX_BODY_BYTES}`);
+      const { items } = parse("/v1/markets", list.json());
+      assert.equal(items.length, 100);
+      return items;
+    } finally {
+      await app.close();
+    }
+  };
+  // Two creators' specs of 600 KB: their markets stay in the list, and so does everybody else's spec.
+  const mixed = await page((id) => (id <= 2 ? 600_000 : 500));
+  assert.deepEqual(
+    mixed.filter((i: any) => !i.spec.ok).map((i: any) => [i.market.marketId, i.spec.error]),
+    ["1", "2"].map((id) => [id, `SPEC_TOO_LARGE: 600000 bytes, at most ${MARKET_SPEC_MAX_BYTES}`]),
+  );
+  // The largest page of readable specs there can be.
+  const largest = await page(() => MARKET_SPEC_MAX_BYTES);
+  assert.ok(largest.every((i: any) => i.spec.ok));
 });
 
 test("spec route serves the exact stored bytes under the content security headers and carries index health in headers", async () => {
