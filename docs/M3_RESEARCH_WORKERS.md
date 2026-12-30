@@ -14,7 +14,7 @@ Platform agents act through the public HTTP API with their own invited keys (`@b
 | Prompts and constants | [packages/domain/src/prompts.ts] (`DISCOVERY_PROMPT_V1`, `FORECAST_PROMPT_A_V1`, `FORECAST_PROMPT_B_V1`, `BASELINE_PROMPT_V1`, `discoveryPrompt`, `forecastPrompt`) |
 | Model output schemas | `packages/schemas/src/research.ts` |
 | Ports | [packages/ports/src/research.ts] (`DiscoveryStore`, `PlatformRunStore`, `DiscoveryApi`, `ForecastApi`) |
-| Application | [discovery.ts], [platform-forecaster.ts], `api-failure.ts` |
+| Application | [discovery.ts], [platform-forecaster.ts], [api-failure.ts] |
 | Adapters | [discovery-store.ts], [platform-run-store.ts], [model-fixtures.ts], `content-hash.ts` |
 | Client | `submitForecast` and `listForecastWindows` added; `createCandidate` and `getMarket` already existed |
 | Worker | `apps/worker/src/{config,research,handlers,main}.ts` |
@@ -90,6 +90,7 @@ Run on 2026-10-14.
 [packages/domain/src/prompts.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/domain/src/prompts.ts
 [packages/ports/src/research.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/ports/src/research.ts
 [discovery.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/application/src/discovery.ts
+[api-failure.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/application/src/api-failure.ts
 [platform-forecaster.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/application/src/platform-forecaster.ts
 [discovery-store.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/adapters/src/discovery-store.ts
 [platform-run-store.ts]: https://github.com/Blink-Markets/blinkmarket/blob/aacc5a7/packages/adapters/src/platform-run-store.ts

@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 
 /**
  * PW_BASE_URL runs the suite against the GitHub Pages export (e.g. http://127.0.0.1:3300/, served by
@@ -107,3 +107,31 @@ export async function stubApi(
   });
   return { requests, unexpected };
 }
+
+export type PagePart = { path: string; part: string | undefined; prefetch: boolean; answered: boolean };
+
+/** The parts of pages that the browser fetches for a link. (Before them, the static export is asked for the page's headers.) */
+export function pageRequests(page: Page): PagePart[] {
+  const requests: PagePart[] = [];
+  const parts = new Map<Request, PagePart>();
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.resourceType() !== "fetch" || request.method() === "HEAD" || url.origin !== new URL(page.url()).origin) return;
+    const headers = request.headers();
+    const part = { path: url.pathname, part: headers["next-router-segment-prefetch"], prefetch: headers["next-router-prefetch"] !== undefined, answered: false };
+    requests.push(part);
+    parts.set(request, part);
+  });
+  page.on("requestfinished", (request) => {
+    const part = parts.get(request);
+    if (part !== undefined) part.answered = true;
+  });
+  return requests;
+}
+
+/** The pages whose content was fetched, one entry for each time. The content is asked for last, with the part all pages share. */
+export const contents = (requests: PagePart[]) =>
+  requests.filter((r) => r.part?.endsWith("__PAGE__")).map((r) => r.path.replace(BASE_PATH, "").replace(/\/(__next\..*)?$/, "")).sort();
+/** Waits until these pages are fetched and every answer is in: a click before that asks for the page itself. */
+export const haveArrived = (requests: PagePart[], pages: readonly string[]) =>
+  expect.poll(() => ({ pages: contents(requests), open: requests.filter((r) => !r.answered).length }), { intervals: [50] }).toEqual({ pages: [...pages].sort(), open: 0 });

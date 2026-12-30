@@ -21,7 +21,6 @@ export {
   registerProtocolDeployment,
   loadProtocolDeployment,
 } from "./deployment-registry.js";
-export { evidenceIntegrity } from "./evidence-integrity.js";
 export {
   planProtocolDeployment,
   deployProtocol,

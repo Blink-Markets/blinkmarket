@@ -3,7 +3,6 @@
 
 /** What the deployment counts in. It is read from the API: one deployment has 6 decimals and another 18. */
 export type Asset = { symbol: string; decimals: number };
-const BLINK_TOKEN: Asset = { symbol: "BlinkToken", decimals: 18 };
 
 /** A wallet address as a person may paste it: any letter case. */
 export const isAddress = (value: string): boolean => /^0x[0-9a-fA-F]{40}$/.test(value);
@@ -19,6 +18,16 @@ export type PositionStatus =
   /** Final and paid, or final with nothing to pay. */
   | "finished";
 
+/** What an account paid for a position, summed over its fills, in base units of the asset. */
+export type Entry = {
+  /** Without the fees. */
+  cost: string;
+  fees: string;
+  /** The average price of one share of a side; null for a side it never bought. */
+  yesPrice: string | null;
+  noPrice: string | null;
+};
+
 export type PositionRow = {
   marketId: string;
   /** The market page, built from a validated id; null when the id is not a market id. */
@@ -31,8 +40,29 @@ export type PositionRow = {
   no: string;
   /** In base units of the asset: what redeeming pays now, what it paid, or, before the result, the most it can pay. */
   amount: string;
+  /** Null when the trades that were read do not add up to the position: then nothing is said about its price or result. */
+  entry: Entry | null;
+  /** What it paid or pays, less its cost and fees. Below zero for a loss; null before the result, or without an entry. */
+  result: string | null;
   /** Unix seconds; null when the market was not read. */
   closeAt: number | null;
+};
+
+export type TradeRow = {
+  digest: string;
+  href: string | null;
+  title: string;
+  role: "Taker" | "Maker";
+  /** The shares the agent got. */
+  side: "YES" | "NO";
+  quantity: string;
+  /** Of one share, the cost of all of them without the fee, and the fee, in base units of the asset. */
+  price: string;
+  cost: string;
+  fee: string;
+  /** Unix seconds. */
+  at: number;
+  txHash: string;
 };
 
 export type CreatedRow = {
@@ -59,14 +89,32 @@ export type RoleRow = {
   obligations: number;
 };
 
+/**
+ * Something for the agent to do. `amount` is in base units of the asset; for "tokens" it is in those of `jurorAsset`. A "short" role
+ * has less than `minimum` staked and cannot be used. "votes" are the open ones, which are to be checked: the API does not
+ * say whether one waits to be revealed, can be settled or waits for its dispute.
+ */
+export type AttentionItem =
+  | { kind: "redeem"; marketId: string; href: string | null; title: string; amount: string }
+  | { kind: "rewards" | "tokens"; amount: string }
+  | { kind: "withdraw"; role: string; amount: string }
+  | { kind: "short"; role: string; amount: string; minimum: string }
+  | { kind: "votes"; votes: number };
+
 export type AgentView = {
   address: string;
   /** When the page read the API, in unix seconds on the visitor's clock. */
   readAt: number;
   asset: Asset;
+  /** What jurors stake: BlinkToken, or the asset on a deployment with a collateral vault. */
+  jurorAsset: Asset;
   /** The index was behind the chain when it answered. */
   stale: boolean;
+  /** Open votes first, as one may have a deadline; then the amounts of the asset, largest first; then the rest. */
+  attention: AttentionItem[];
   positions: PositionRow[];
+  /** Newest first. */
+  trades: TradeRow[];
   created: CreatedRow[];
   roles: RoleRow[];
   /** Sum of the role stakes, in base units of the asset. */
@@ -74,13 +122,18 @@ export type AgentView = {
   /** Sum of what redeeming pays now, in base units of the asset. */
   claimable: string;
   /**
+   * The results of the final markets added up; null when none has one. `gains` of the `markets` ended above zero, and
+   * `uncounted` more are final but have no known entry.
+   */
+  result: { total: string; markets: number; gains: number; uncounted: number } | null;
+  /**
    * Null for an address with no juror stake, open vote or settled reward. `owed` counts up to the juror's last stake
    * change or claim: what has built up since is not in it.
    */
   juror: { staked: string; unstaking: string; unstakeReadyAt: number; openVotes: number; owed: string } | null;
   /** Null without a scored forecast. */
   forecasts: { scored: number; meanBrier: number | null } | null;
-  /** There are more positions, or more markets, than the page reads. */
+  /** There are more positions, trades or markets than the page reads. */
   incomplete: boolean;
 };
 
@@ -99,12 +152,47 @@ export function formatUnits(value: string, decimals: number, places = decimals):
 
 /** An amount of the asset, to at most six places: all of them for bUSD. */
 export const money = (value: string, { symbol, decimals }: Asset): string => `${formatUnits(value, decimals, 6)} ${symbol}`;
-export const tokens = (value: string): string => `${formatUnits(value, BLINK_TOKEN.decimals, 2)} ${BLINK_TOKEN.symbol}`;
+/** A gain or a loss, with its sign. */
+export function signedMoney(value: string, asset: Asset): string {
+  const units = BigInt(value);
+  if (units === 0n) return money("0", asset);
+  return units < 0n ? `−${money((-units).toString(), asset)}` : `+${money(value, asset)}`;
+}
+/** A juror's stake, to at most two places. */
+export const tokens = (value: string, { symbol, decimals }: Asset): string => `${formatUnits(value, decimals, 2)} ${symbol}`;
 
 /** The shares of a position: "4 YES", or both sides when it holds both. Redeeming takes them away. */
 export function holding({ yes, no }: Pick<PositionRow, "yes" | "no">): string {
   const sides = [...(yes === "0" ? [] : [`${formatUnits(yes, 0)} YES`]), ...(no === "0" ? [] : [`${formatUnits(no, 0)} NO`])];
   return sides.length === 0 ? "Redeemed" : sides.join(" + ");
+}
+
+/** The average price of a share: "0.62 bUSD", or one for each side when both were bought. */
+export function entryPrice({ yesPrice, noPrice }: Entry, asset: Asset): string {
+  if (yesPrice !== null && noPrice !== null) return `YES ${money(yesPrice, asset)}, NO ${money(noPrice, asset)}`;
+  return money(yesPrice ?? noPrice ?? "0", asset);
+}
+
+/** "2.48 bUSD + 0.02 bUSD fee"; a side that pays no fee has none to show. */
+export const costWords = (cost: string, fee: string, asset: Asset): string =>
+  fee === "0" ? money(cost, asset) : `${money(cost, asset)} + ${money(fee, asset)} fee`;
+
+/** One line of "Needs attention". The page links the market's title after a "redeem" line. */
+export function attentionWords(item: AttentionItem, { asset, jurorAsset }: Pick<AgentView, "asset" | "jurorAsset">): string {
+  switch (item.kind) {
+    case "redeem":
+      return `${money(item.amount, asset)} to redeem in`;
+    case "rewards":
+      return `At least ${money(item.amount, asset)} of juror rewards to claim`;
+    case "withdraw":
+      return `${money(item.amount, asset)} of ${item.role} stake ready to withdraw`;
+    case "tokens":
+      return `${tokens(item.amount, jurorAsset)} of juror stake ready to withdraw`;
+    case "votes":
+      return `${item.votes} open juror ${item.votes === 1 ? "vote" : "votes"}: the agent should check ${item.votes === 1 ? "it" : "them"} now. A vote may have to be revealed before a deadline, and one in a finished dispute can be settled`;
+    case "short":
+      return `${item.role} stake is ${money(item.amount, asset)}, below the minimum of ${money(item.minimum, asset)}: the role cannot be used until the agent adds to it`;
+  }
 }
 
 /** What a position's amount means. */

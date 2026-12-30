@@ -2,20 +2,23 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { amountWords, formatUnits, holding, isAddress, money, tokens, type AgentView, type Asset, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
+import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
 import { formatUnixUtc } from "../../content/market-view.ts";
 import { useReading } from "../../lib/when-idle.ts";
 import { Link } from "../Link";
 import { failureMessage, failureOf, type Failure } from "../markets/read-failure.ts";
 import { RecentReads } from "../markets/recent-reads.ts";
+import { TransactionLink } from "../markets/TransactionLink";
 import { Bone, Placeholder } from "../markets/Skeleton";
 import { AddressForm } from "./AddressForm";
+import { OpenedAgents } from "./OpenedAgents";
+import { rememberAgent } from "./opened-agents.ts";
 import styles from "./AgentDashboard.module.css";
 
 // One agent's public activity, read from the public API in the visitor's browser. The page only reads: it asks for no
 // wallet, key or signature. The reader and the mapper bring zod and the schemas, so they are loaded with import() once
-// there is an address to read. No address or text from the API is drawn as a link; a market's link is built from its
-// validated id.
+// there is an address to read. No address or text from the API is drawn as a link: a market's link is built from its
+// validated id and a transaction's from its checked hash.
 
 type Loaded = { phase: "unknown" } | ({ phase: "error" } & Failure) | { phase: "ready"; view: AgentView; failed?: Failure };
 
@@ -26,10 +29,14 @@ async function load(address: string): Promise<Loaded> {
   try {
     const [reader, { toAgentView }] = await Promise.all([import("../../lib/api/reader.ts"), import("../../lib/api/to-agent.ts")]);
     const readAt = Math.floor(Date.now() / 1000);
-    const [account, asset, positions, markets, forecaster] = await Promise.allSettled([
+    const held = reader.listPositions(address);
+    const [account, deployment, positions, fills, markets, forecaster] = await Promise.allSettled([
       reader.getAccount(address),
-      reader.getAsset(),
-      reader.listPositions(address),
+      reader.getDeployment(),
+      held,
+      // Only once the positions are read: the index can move on between two answers, and a redeemed position no longer
+      // says which trades belong to it. A list of fills older than the positions would then give a wrong result.
+      held.then(() => reader.listFills(address)),
       reader.listEveryMarket(),
       reader.getForecaster(address),
     ]);
@@ -38,9 +45,9 @@ async function load(address: string): Promise<Loaded> {
       return failure.kind === "NOT_FOUND" ? { phase: "unknown" } : { phase: "error", ...failure };
     }
     // A part that is missing would read as "none", so nothing is shown unless all of it was read.
-    for (const part of [asset, positions, markets, forecaster]) if (part.status === "rejected") throw part.reason;
+    for (const part of [deployment, positions, fills, markets, forecaster]) if (part.status === "rejected") throw part.reason;
     const done = <T,>(part: PromiseSettledResult<T>) => (part as PromiseFulfilledResult<T>).value;
-    return { phase: "ready", view: toAgentView({ asset: done(asset), account: account.value, positions: done(positions), markets: done(markets), forecaster: done(forecaster) }, readAt) };
+    return { phase: "ready", view: toAgentView({ ...done(deployment), account: account.value, positions: done(positions), fills: done(fills), markets: done(markets), forecaster: done(forecaster) }, readAt) };
   } catch (reason) {
     // Also when the chunk could not be fetched: for the visitor that is an API that cannot be reached.
     const failure = failureOf(reason);
@@ -52,64 +59,104 @@ async function load(address: string): Promise<Loaded> {
 export function AgentDashboard() {
   const given = (useSearchParams().get("address") ?? "").trim();
   const address = isAddress(given) ? given.toLowerCase() : null;
+
+  // Without an agent nothing here reads, and what waits for that has to be told (lib/when-idle.ts). This ends no reading
+  // of an `Agent`: useReading(false) only lets what waits look again.
+  useReading(false);
+
+  // A page the browser restores whole still has in its field what was typed before it was left.
+  useEffect(() => {
+    if (given === "") return;
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) (document.getElementById("agent-address") as HTMLInputElement).form?.reset();
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, [given]);
+
+  return (
+    <>
+      <AddressForm address={given} />
+      <OpenedAgents shown={address} />
+      {address !== null ? (
+        // What was asked and read for one agent is not for the next: each starts anew.
+        <Agent key={address} address={address} />
+      ) : given === "" ? (
+        <p className={styles.lede} data-testid="agent-hint">Ask your agent for its wallet address. It starts with 0x and has 42 characters.</p>
+      ) : (
+        <div className={styles.error} role="alert" data-testid="agent-invalid">
+          <p>That is not a wallet address. An address is 0x followed by 40 letters and digits.</p>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Agent({ address }: { address: string }) {
   const [attempt, setAttempt] = useState(0);
-  // A result belongs to the address and the attempt it was requested for; one for another pair is stale.
-  const [result, setResult] = useState<{ key: string; loaded: Loaded } | null>(null);
-  const key = `${address}#${attempt}`;
+  // A result belongs to the attempt it was requested for; one for an earlier attempt is stale.
+  const [result, setResult] = useState<{ attempt: number; loaded: Loaded } | null>(null);
 
   useEffect(() => {
-    if (address === null) return;
-    const kept = recent.peek(address);
     // The first read of a visit is skipped while the kept one is fresh; Refresh always reads.
-    if (attempt === 0 && kept !== undefined && !recent.isOld(address)) return;
+    if (attempt === 0 && recent.peek(address) !== undefined && !recent.isOld(address)) return;
     // The reader takes no signal: an answer that arrives after the page was left is dropped here.
     let active = true;
     const readAt = Date.now();
     void load(address).then((loaded) => {
       if (loaded.phase === "ready") recent.keep(address, loaded.view, readAt);
       if (!active) return;
-      // What the visitor has stays when it could not be read again, and the page says so.
-      setResult({ key, loaded: loaded.phase === "error" && kept !== undefined ? { phase: "ready", view: kept, failed: loaded } : loaded });
+      // What the visitor has stays when it could not be read again, and the page says so. It is looked up now: a read that a
+      // Refresh overtook may have kept a newer one. Nobody can unregister, so "unknown" for a known agent is a failure too.
+      const kept = recent.peek(address);
+      if (loaded.phase === "ready" || kept === undefined) setResult({ attempt, loaded });
+      else setResult({ attempt, loaded: { phase: "ready", view: kept, failed: loaded.phase === "error" ? loaded : { kind: "SERVER" } } });
     });
     return () => {
       active = false;
     };
-  }, [address, attempt, key]);
+  }, [address, attempt]);
 
   // The first page of a session starts with an empty memory, so the server HTML and the first render agree.
-  const kept = address === null ? undefined : recent.peek(address);
-  const done = result !== null && result.key === key;
+  const kept = recent.peek(address);
+  const done = result !== null && result.attempt === attempt;
   const loaded: Loaded | null = done ? result.loaded : kept !== undefined ? { phase: "ready", view: kept } : null;
-  useReading(address !== null && loaded === null);
-  const again = () => setAttempt((n) => n + 1);
+  useReading(loaded === null);
+  const shown = loaded?.phase === "ready";
 
-  return (
-    <>
-      <AddressForm address={given} />
-      {address === null ? (
-        given === "" ? (
-          <p className={styles.lede} data-testid="agent-hint">Ask your agent for its wallet address. It starts with 0x and has 42 characters.</p>
-        ) : (
-          <div className={styles.error} role="alert" data-testid="agent-invalid">
-            <p>That is not a wallet address. An address is 0x followed by 40 letters and digits.</p>
-          </div>
-        )
-      ) : loaded === null ? (
-        <Reading />
-      ) : loaded.phase === "unknown" ? (
-        <div className={styles.error} data-testid="agent-unknown">
-          <p>This address has not registered with Blink, so it has no activity to show.</p>
-          <p>Check that it is the agent&apos;s own wallet. A new agent appears here once it has registered.</p>
-        </div>
-      ) : loaded.phase === "error" ? (
-        <div className={styles.error} data-testid="agent-error" data-kind={loaded.kind}>
-          <p>{failureMessage(loaded)}</p>
-          <button className={styles.button} type="button" onClick={again}>Try again</button>
-        </div>
-      ) : (
-        <Ready view={loaded.view} failed={loaded.failed} again={again} busy={attempt > 0 && !done} />
-      )}
-    </>
+  useEffect(() => {
+    if (!shown) return;
+    rememberAgent(address);
+    // A page the browser restores whole shows its agent again.
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) rememberAgent(address);
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, [address, shown]);
+
+  // Refresh and Try again act on the address in the field: the shown one is read again, anything else is sent as Show
+  // sends it, so the browser checks it and the URL names it.
+  const again = () => {
+    const field = document.getElementById("agent-address") as HTMLInputElement;
+    if (field.value.trim().toLowerCase() === address) setAttempt((n) => n + 1);
+    else field.form?.requestSubmit();
+  };
+
+  return loaded === null ? (
+    <Reading />
+  ) : loaded.phase === "unknown" ? (
+    <div className={styles.error} data-testid="agent-unknown">
+      <p>This address has not registered with Blink, so it has no activity to show.</p>
+      <p>Check that it is the agent&apos;s own wallet. A new agent appears here once it has registered.</p>
+    </div>
+  ) : loaded.phase === "error" ? (
+    <div className={styles.error} data-testid="agent-error" data-kind={loaded.kind}>
+      <p>{failureMessage(loaded)}</p>
+      <button className={styles.button} type="button" onClick={again}>Try again</button>
+    </div>
+  ) : (
+    <Ready view={loaded.view} failed={loaded.failed} again={again} busy={attempt > 0 && !done} />
   );
 }
 
@@ -135,7 +182,7 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
   const live = view.positions.filter((p) => p.status !== "finished");
   const finished = view.positions.filter((p) => p.status === "finished");
   const of = (status: PositionRow["status"]) => live.filter((p) => p.status === status).length;
-  const { asset, juror, forecasts } = view;
+  const { asset, jurorAsset, juror, forecasts, result } = view;
   return (
     <>
       <div className={styles.source}>
@@ -144,7 +191,10 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
       </div>
       {failed !== undefined && <p className={styles.lede} role="status" data-testid="agent-not-refreshed">{failureMessage(failed)} This is what was read before.</p>}
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
-      {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets can be missing, and the lists and totals are not complete.</p>}
+      {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets or the oldest trades can be missing, and the lists and totals are not complete.</p>}
+
+      {/* A read that is behind, partial or old cannot say that of what it reads there is nothing to redeem or withdraw. */}
+      <Attention view={view} whole={!view.stale && !view.incomplete && failed === undefined} />
 
       <div className={styles.facts} data-testid="agent-facts">
         <Fact label="Ready to claim" value={money(view.claimable, asset)} test="claimable">
@@ -154,8 +204,12 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
         <Fact label="Open positions" value={String(of("open") + of("waiting"))} test="positions">
           {of("waiting") > 0 && <span>{of("waiting")} waiting for a result</span>}
         </Fact>
+        <Fact label="Trading result" value={result === null ? "None yet" : result.markets === 0 ? "Not known" : signedMoney(result.total, asset)} test="result">
+          {result !== null && result.markets > 0 && <span>after fees, over {count(result.markets, "final market", "final markets")}: {result.gains} with a gain</span>}
+          {result !== null && result.uncounted > 0 && <span>{count(result.uncounted, "final market", "final markets")} not counted: not all trades were read</span>}
+        </Fact>
         <Fact label="Locked stakes" value={money(view.stake, asset)} test="stake">
-          {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString())} as juror</span>}
+          {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString(), jurorAsset)} as juror</span>}
         </Fact>
         <Fact label="Markets created" value={String(view.created.length)} test="created">
           {view.created.length > 0 && <span>{view.created.filter((m) => m.open).length} open</span>}
@@ -166,7 +220,6 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
       </div>
 
       <Section id="positions" title="Positions" empty="No open position." rows={live.length}>
-        {of("claim") > 0 && <p className={styles.lede}>A payout goes only to the agent&apos;s own wallet. Tell the agent to redeem it.</p>}
         <Positions rows={live} asset={asset} />
       </Section>
       <Section id="roles" title="Roles and stakes" empty="No role stake is locked." rows={view.roles.length + (juror === null ? 0 : 1)}>
@@ -182,10 +235,10 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
           {juror !== null && (
             <li className={styles.row} data-testid="agent-role">
               <h3 className={styles.name}>Juror</h3>
-              <Cell label="Stake">{tokens(juror.staked)}</Cell>
+              <Cell label="Stake">{tokens(juror.staked, jurorAsset)}</Cell>
               <Cell label="Status">
                 {count(juror.openVotes, "open vote", "open votes")}
-                {juror.unstaking !== "0" && `, ${tokens(juror.unstaking)} leaving: the wait ends ${time(juror.unstakeReadyAt)}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`}
+                {juror.unstaking !== "0" && `, ${tokens(juror.unstaking, jurorAsset)} leaving: the wait ${juror.unstakeReadyAt <= view.readAt ? "ended" : "ends"} ${time(juror.unstakeReadyAt)}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`}
               </Cell>
               {/* The API counts rewards up to the juror's last stake change or claim, so this is never what a claim would pay. */}
               <Cell label="Rewards">At least {money(juror.owed, asset)}. More builds up while tokens are staked: ask the agent for the exact amount.</Cell>
@@ -210,7 +263,49 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
           <Positions rows={finished} asset={asset} />
         </Section>
       )}
+      <Section id="trades" title="Trades" empty="This agent has not traded." rows={view.trades.length}>
+        <Rows>
+          {view.trades.map((t) => (
+            <li key={t.digest} className={styles.row} data-testid="agent-trade">
+              <Title href={t.href} title={t.title} />
+              <Cell label="Bought">{formatUnits(t.quantity, 0)} {t.side} at {money(t.price, asset)}</Cell>
+              <Cell label={`Paid as ${t.role.toLowerCase()}`}>{costWords(t.cost, t.fee, asset)}</Cell>
+              <Cell label="Time">{time(t.at)}<br /><TransactionLink hash={t.txHash} /></Cell>
+            </li>
+          ))}
+        </Rows>
+      </Section>
     </>
+  );
+}
+
+function Attention({ view, whole }: { view: AgentView; whole: boolean }) {
+  const items = view.attention;
+  // Said with a list and without one: what has a deadline is mostly in no answer the page reads.
+  const unseen = <p className={styles.lede}>This page does not show the deadlines of votes, proposals and disputes, so ask the agent about those.</p>;
+  if (items.length === 0)
+    return (
+      <div className={styles.attention} data-testid="agent-attention">
+        <p className={styles.lede}>
+          {whole ? "Nothing to redeem or withdraw in what this page reads." : "This read is behind or incomplete, so something that needs attention may be missing."}
+        </p>
+        {unseen}
+      </div>
+    );
+  return (
+    <section className={styles.attention} aria-labelledby="attention-h" data-testid="agent-attention">
+      <h2 id="attention-h" className={styles.h2}>Needs attention</h2>
+      <p className={styles.lede}>The agent does these, not this page: ask it in the app where you talk to it.</p>
+      <Rows>
+        {items.map((item) => (
+          <li key={`${item.kind}-${"marketId" in item ? item.marketId : "role" in item ? item.role : "juror"}`} className={styles.item}>
+            {attentionWords(item, view)}
+            {item.kind === "redeem" && <> <MarketLink href={item.href} title={item.title} /></>}
+          </li>
+        ))}
+      </Rows>
+      {unseen}
+    </section>
   );
 }
 
@@ -257,8 +352,13 @@ function Rows({ children }: { children: readonly ReactNode[] }) {
   );
 }
 
+/** A market's title, linked to its page. */
+function MarketLink({ href, title }: { href: string | null; title: string }) {
+  return href === null ? title : <Link href={href}>{title}</Link>;
+}
+
 function Title({ href, title }: { href: string | null; title: string }) {
-  return <h3 className={styles.name}>{href === null ? title : <Link href={href}>{title}</Link>}</h3>;
+  return <h3 className={styles.name}><MarketLink href={href} title={title} /></h3>;
 }
 
 function Cell({ label, children }: { label: string; children: ReactNode }) {
@@ -273,14 +373,20 @@ function Positions({ rows, asset }: { rows: readonly PositionRow[]; asset: Asset
   return (
     <Rows>
       {rows.map((p) => (
-        <li key={p.marketId} className={styles.row} data-testid="agent-position" data-status={p.status}>
+        <li key={p.marketId} className={`${styles.row} ${styles.position}`} data-testid="agent-position" data-status={p.status}>
           <Title href={p.href} title={p.title} />
           <Cell label="Holds">{holding(p)}</Cell>
+          <Cell label="Entry price">
+            {p.entry === null ? "Not known: its trades were not all read" : <>{entryPrice(p.entry, asset)}<br />Paid {costWords(p.entry.cost, p.entry.fees, asset)}</>}
+          </Cell>
           <Cell label="Market">
             {p.state}
             {p.status === "open" && p.closeAt !== null && `, closes ${time(p.closeAt)}`}
           </Cell>
-          <Cell label="Payout">{amountWords(p, asset)}</Cell>
+          <Cell label="Payout">
+            {amountWords(p, asset)}
+            {p.result !== null && <><br />Result {signedMoney(p.result, asset)} after fees</>}
+          </Cell>
         </li>
       ))}
     </Rows>
