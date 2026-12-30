@@ -73,6 +73,7 @@ test("a position is claimable, waiting, open or finished by its market's state, 
 test("a position's entry is the average of its fills, and its result is what it pays less cost and fees", () => {
   const final = { marketState: "FINAL" };
   const view = viewOf({
+    markets: ["1", "2", "3", "4", "5"].map((id) => listItem(id)),
     positions: [
       // Two buys of YES at 0.4 and 0.7, and one of NO.
       agentPosition("1", { yesShares: "4", noShares: "1" }),
@@ -112,13 +113,18 @@ test("fills that do not add up to the position give no price and no result, and 
   ];
   const fills = [agentFill("4", { priceBps: 9000 }), agentFill("3", { quantity: "2" }), agentFill("2", { quantity: "2" }), agentFill("1", { quantity: "4", side: "NO" })];
   const known = (view: ReturnType<typeof viewOf>) => view.positions.filter((p) => p.entry !== null).map((p) => p.marketId);
-  const whole = viewOf({ positions, fills });
+  const markets = ["1", "2", "3", "4"].map((id) => listItem(id));
+  const whole = viewOf({ markets, positions, fills });
   assert.deepEqual(known(whole), ["4", "3"]);
   assert.deepEqual(whole.result, { total: "1100000", markets: 2, gains: 2, uncounted: 1 });
   // A list that goes on may lack older fills of a redeemed position, whose shares can no longer be compared.
-  const part = viewOf({ positions, fills, moreFills: true });
+  const part = viewOf({ markets, positions, fills, moreFills: true });
   assert.deepEqual(known(part), ["4"]);
   assert.deepEqual(part.result, { total: "100000", markets: 1, gains: 1, uncounted: 2 });
+  // A market that was not read has no close: it has its own result, and is in no total.
+  const unlisted = viewOf({ markets: markets.slice(0, 3), positions, fills });
+  assert.equal(unlisted.positions.find((p) => p.marketId === "4")!.result, "100000");
+  assert.deepEqual(unlisted.result, { total: "1000000", markets: 1, gains: 1, uncounted: 2 });
   assert.deepEqual(viewOf({ positions: positions.slice(2, 3) }).result, { total: "0", markets: 0, gains: 0, uncounted: 1 });
   assert.equal(viewOf({ positions: positions.slice(0, 1), fills }).result, null);
 });
@@ -221,6 +227,7 @@ test("every amount is counted and named in the unit of the deployment, 6 decimal
   roles["TAKER"] = { hasRole: true, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
   const view = viewOf({
     asset: VAULT_SHARE,
+    markets: [listItem("2")],
     account: { roles, juror: juror({ staked: String(10n * share), pendingUnstake: String(2n * share), unstakeReadyAt: NOW }) },
     positions: [agentPosition("1", { yesShares: "4" }), agentPosition("2", { yesShares: "3", marketState: "FINAL", finalOutcome: "YES", payoutMicros: String(3n * share) })],
     fills: [agentFill("2", { quantity: "3", priceBps: 6200, unit: share })],

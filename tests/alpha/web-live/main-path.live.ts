@@ -331,6 +331,9 @@ test("the site lists a market of the local stack and shows it as the API returns
   await expect(own).toHaveCount(1);
   await expect(own).toContainText("Open");
   await expect(own.getByRole("link", { name: listed!.spec.spec.title })).toBeVisible();
-  await expect(page.getByTestId("agent-role").filter({ hasText: "Creator" })).toContainText(`Stake ${(BigInt(account.roles.CREATOR.stakeMicros) / 10n ** BigInt(asset.decimals)).toLocaleString("en-US")} ${asset.symbol}`);
-  await expect(page.getByTestId("agent-positions")).toContainText("No open position.");
+  // A creator that never traded has no tab for positions, and its stake under Roles.
+  await expect(page.getByRole("tab", { name: /^Positions/ })).toHaveCount(0);
+  await page.getByRole("tab", { name: /^Roles/ }).click();
+  const staked = `${(BigInt(account.roles.CREATOR.stakeMicros) / 10n ** BigInt(asset.decimals)).toLocaleString("en-US")} ${asset.symbol}`;
+  await expect(page.getByTestId("agent-role").filter({ hasText: "Creator" })).toContainText(new RegExp(`${staked}\\s*stake`));
 });

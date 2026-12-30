@@ -11,12 +11,16 @@ test("the website depends on no wallet or chain library", () => {
 
 /** The one file that may talk to a browser wallet, and only to ask for its public address (design decision U29). */
 const WALLET_FILE = "apps/web/lib/wallet-address.ts";
-/** Signing, sending, switching a chain, asking for a permission or reading accounts unasked: banned everywhere. */
-const NEVER = /eth_sign|personal_|wallet_|eth_send\w*Transaction|eth_accounts|signTypedData|signMessage|signTransaction|sendTransaction|sendRawTransaction|writeContract|accountsChanged|chainChanged|\.\s*(?:enable|send|sendAsync)\s*(?:\?\.\s*)?\(/;
+/**
+ * Signing, sending, switching a chain, asking for a permission or reading accounts unasked: banned everywhere. `enable`,
+ * `send` and `sendAsync` are refused on any object, called or taken out of it: a text scan cannot tell whether the object
+ * came from a wallet.
+ */
+const NEVER = /eth_sign|personal_|wallet_|eth_send\w*Transaction|eth_accounts|signTypedData|signMessage|signTransaction|sendTransaction|sendRawTransaction|writeContract|accountsChanged|chainChanged|\.\s*(?:enable|send|sendAsync)\s*(?:\?\.\s*)?\(|[{,]\s*(?:enable|send|sendAsync)\s*(?=[,}:=])[^{}]*\}\s*(?::[^=]{0,200})?=(?![=>])/;
 /** Any other way to a wallet or to one of its methods: only WALLET_FILE may name these. */
-const ASKING = /eth_\w+|\??\.\s*ethereum\b(?!\.org)|["'`]ethereum["'`]|\{[^{}]*\bethereum\b[^{}]*\}\s*(?::[^=]{0,200})?=|eip6963|\.\s*request\b|\[\s*["'`]request["'`]\s*\]/;
+const ASKING = /eth_\w+|\??\.\s*ethereum\b(?!\.org)|["'`]ethereum["'`]|\{[^{}]*\bethereum\b[^{}]*\}\s*(?::[^=]{0,200})?=|\bethereum\s*:\s*\{|eip6963|\.\s*request\b|\[\s*["'`]request["'`]\s*\]/;
 /** In WALLET_FILE: other ways to call a provider, to take its method along, to listen to it or to keep something about it. */
-const BEYOND_ASKING = /\[\s*["'`](?:request|send|sendAsync|enable|on|once|addListener|call|apply|bind)["'`]\s*\]|\{[^{}]*\brequest\b[^{}]*\}\s*(?::[^=]{0,200})?=|(?<![.\w])request\s*\(|\bReflect\b|\.\s*(?:on|once|addListener|call|apply|bind)\s*(?:\?\.\s*)?\(|localStorage|sessionStorage|indexedDB|\.cookie\b/;
+const BEYOND_ASKING = /\bethereum\s*:\s*\{|\[\s*["'`](?:request|send|sendAsync|enable|on|once|addListener|call|apply|bind)["'`]\s*\]|\{[^{}]*\brequest\b[^{}]*\}\s*(?::[^=]{0,200})?=|(?<![.\w])request\s*\(|\bReflect\b|\.\s*(?:on|once|addListener|call|apply|bind)\s*(?:\?\.\s*)?\(|localStorage|sessionStorage|indexedDB|\.cookie\b/;
 /** Looking whether a provider has the method calls nothing. */
 const LOOK = /typeof \([^()]*\)\.request === "function"/g;
 
@@ -123,6 +127,10 @@ test("the wallet guard sees a wallet reached in other ordinary ways", () => {
     "wallet.enable();",
     "provider.send(args);",
     "provider?.sendAsync?.(args);",
+    "const { ethereum: { request: r } }: any = window; r({ method: asked })",
+    "const { ethereum: { enable } }: any = window; enable()",
+    "const { enable } = provider as any; enable()",
+    "const { send: post, sendAsync }: any = provider; post(args)",
   ];
   const inTheWalletFile = [
     "const { request: r }: Provider = provider; r({ method: asked })",
@@ -134,6 +142,10 @@ test("the wallet guard sees a wallet reached in other ordinary ways", () => {
     'provider["addListener"](name, read)',
     "provider.once(name, read)",
     "provider['once'](name, read)",
+    "const { ethereum: { request: r } }: any = window; r({ method: asked })",
+    "const { ethereum: { enable } }: any = window; enable()",
+    "const { enable } = provider as any; enable()",
+    "const { sendAsync }: any = provider; sendAsync(args)",
   ];
   assert.deepEqual(
     [...elsewhere.filter((planted) => passes(other, planted)), ...inTheWalletFile.filter((planted) => passes(wallet, planted))],

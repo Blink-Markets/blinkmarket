@@ -4,6 +4,8 @@
 /** What the deployment counts in. It is read from the API: one deployment has 6 decimals and another 18. */
 export type Asset = { symbol: string; decimals: number };
 
+import { formatUnixUtc } from "./market-view.ts";
+
 /** A wallet address as a person may paste it: any letter case. */
 export const isAddress = (value: string): boolean => /^0x[0-9a-fA-F]{40}$/.test(value);
 
@@ -122,8 +124,8 @@ export type AgentView = {
   /** Sum of what redeeming pays now, in base units of the asset. */
   claimable: string;
   /**
-   * The results of the final markets added up; null when none has one. `gains` of the `markets` ended above zero, and
-   * `uncounted` more are final but have no known entry.
+   * The results of the final markets added up; null when no market is final. `gains` of the `markets` ended above zero,
+   * and `uncounted` more are final but have no known entry or close.
    */
   result: { total: string; markets: number; gains: number; uncounted: number } | null;
   /**
@@ -209,3 +211,82 @@ export function amountWords({ status, amount, yes, no }: Pick<PositionRow, "stat
       return amount === "0" ? "Paid nothing" : `Paid ${money(amount, asset)}`;
   }
 }
+
+// The trading result added up by market close: what the dashboard's line is drawn from and what its total says.
+// Amounts stay whole numbers in base units, so that nothing is lost at 18 decimals.
+
+/** The markets that closed in one second. */
+export type Step = {
+  /** Unix seconds. */
+  at: number;
+  /** The result of all markets up to here, and of these alone, in base units of the asset. */
+  total: string;
+  change: string;
+  markets: number;
+  /** The title of the first of them. */
+  title: string;
+};
+
+export type ResultSeries = {
+  steps: Step[];
+  total: string;
+  /** The final markets in the line, and those of them that ended above zero. */
+  counted: number;
+  gains: number;
+  /** Final markets of any time that are in no line: their trades were not all read, or their close was not. */
+  uncounted: number;
+};
+
+/** The final markets that closed at `from` (unix seconds) or later, in the order they closed. */
+export function resultSeries(rows: readonly PositionRow[], from = 0): ResultSeries {
+  const final = rows.filter((r) => r.status === "claim" || r.status === "finished");
+  const known = final.flatMap((r) => (r.result === null || r.closeAt === null ? [] : [{ at: r.closeAt, result: BigInt(r.result), title: r.title, id: BigInt(r.marketId) }]));
+  const inRange = known.filter((r) => r.at >= from).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+  const steps: Step[] = [];
+  let total = 0n;
+  for (const { at, result, title } of inRange) {
+    total += result;
+    const last = steps.at(-1);
+    if (last?.at === at) Object.assign(last, { total: total.toString(), change: (BigInt(last.change) + result).toString(), markets: last.markets + 1 });
+    else steps.push({ at, total: total.toString(), change: result.toString(), markets: 1, title });
+  }
+  return { steps, total: total.toString(), counted: inRange.length, gains: inRange.filter((r) => r.result > 0n).length, uncounted: final.length - known.length };
+}
+
+export const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+/** A moment in full, as the page writes it. */
+export const timeWords = (seconds: number): string => formatUnixUtc(seconds) ?? "Not available";
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** The day of a moment, in UTC: "29 Dec". The full time is said beside it. */
+export function dayWords(seconds: number): string {
+  const day = new Date(seconds * 1000);
+  return `${day.getUTCDate()} ${MONTHS[day.getUTCMonth()]}`;
+}
+
+/** How a market's close stands to the moment the page read it: "closes in 7 h", or "closed 29 Dec". */
+export function closeWords(closeAt: number, readAt: number): string {
+  const left = closeAt - readAt;
+  if (left <= 0) return `closed ${dayWords(closeAt)}`;
+  if (left < 3600) return `closes in ${Math.max(1, Math.floor(left / 60))} min`;
+  if (left < 86_400) return `closes in ${Math.round(left / 3600)} h`;
+  return `closes in ${Math.round(left / 86_400)} d`;
+}
+
+export function roleWords({ state, leavingSince, obligations }: RoleRow): string {
+  const status =
+    state === "active" ? "Active" : state === "short" ? "Stake below the minimum" : leavingSince === null ? "Leaving" : `Leaving since ${timeWords(leavingSince)}`;
+  return obligations === 0 ? status : `${status}, ${count(obligations, "open duty", "open duties")}`;
+}
+
+/** A juror's open votes, and the tokens on their way out with what they still wait for. */
+export function jurorWords({ juror, jurorAsset, readAt }: Pick<AgentView, "jurorAsset" | "readAt"> & { juror: NonNullable<AgentView["juror"]> }): string {
+  const votes = count(juror.openVotes, "open vote", "open votes");
+  if (juror.unstaking === "0") return votes;
+  const wait = `the wait ${juror.unstakeReadyAt <= readAt ? "ended" : "ends"} ${timeWords(juror.unstakeReadyAt)}`;
+  return `${votes}, ${tokens(juror.unstaking, jurorAsset)} leaving: ${wait}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`;
+}
+
+/** The API counts rewards up to the juror's last stake change or claim, so this is never what a claim would pay. */
+export const rewardsWords = (owed: string, asset: Asset): string =>
+  `At least ${money(owed, asset)}. More builds up while tokens are staked: ask the agent for the exact amount.`;

@@ -1,0 +1,98 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { markDots } from "../apps/web/content/agent-mark.ts";
+import { closeWords, dayWords, resultSeries, type PositionRow } from "../apps/web/content/agent-view.ts";
+import { scaleTicks, tickWords } from "../apps/web/content/chart-scale.ts";
+
+// The pure parts of the agent dashboard's cards: the line of the trading result, its scale, the words for a close time
+// and the mark drawn from an address. The page itself is exercised in tests/browser/dashboard*.spec.ts.
+
+const row = (marketId: string, o: Partial<PositionRow> = {}): PositionRow => ({
+  marketId, href: null, title: `Question ${marketId}`, state: "Final · YES", status: "finished", yes: "0", no: "0", amount: "0",
+  entry: { cost: "0", fees: "0", yesPrice: null, noPrice: null }, result: "1000000", closeAt: 1_000, ...o,
+});
+
+test("the line adds the results up by market close, and markets that close in the same second are one step", () => {
+  const series = resultSeries([
+    row("3", { closeAt: 300, result: "-5" }),
+    row("1", { closeAt: 100, result: "10" }),
+    row("2", { closeAt: 200, result: "4" }),
+    row("4", { closeAt: 200, result: "-1", status: "claim" }),
+  ]);
+  assert.deepEqual(series.steps, [
+    { at: 100, total: "10", change: "10", markets: 1, title: "Question 1" },
+    { at: 200, total: "13", change: "3", markets: 2, title: "Question 2" },
+    { at: 300, total: "8", change: "-5", markets: 1, title: "Question 3" },
+  ]);
+  assert.deepEqual([series.total, series.counted, series.gains, series.uncounted], ["8", 4, 2, 0]);
+});
+
+test("a final market without a known entry or close time is not in the line, and is said to be not counted", () => {
+  const series = resultSeries([
+    row("1", { closeAt: 100, result: "10" }),
+    row("2", { closeAt: 200, result: null, entry: null }),
+    row("3", { closeAt: null, result: "7" }),
+    // Not final: neither counted nor missing.
+    row("4", { closeAt: 50, status: "open", result: null }),
+    row("5", { closeAt: 60, status: "waiting", result: null }),
+  ]);
+  assert.deepEqual(series.steps.map((s) => s.at), [100]);
+  assert.deepEqual([series.total, series.counted, series.uncounted], ["10", 1, 2]);
+});
+
+test("a range takes the markets that closed from its start on, and starts again at zero", () => {
+  const rows = [row("1", { closeAt: 100, result: "10" }), row("2", { closeAt: 200, result: "-3" }), row("3", { closeAt: 300, result: "1" })];
+  const series = resultSeries(rows, 200);
+  assert.deepEqual(series.steps.map((s) => [s.at, s.total]), [[200, "-3"], [300, "-2"]]);
+  assert.equal(series.total, "-2");
+  assert.deepEqual([series.counted, series.gains, series.uncounted], [2, 1, 0]);
+  const none = resultSeries(rows, 301);
+  assert.deepEqual([none.steps, none.total, none.counted], [[], "0", 0]);
+});
+
+test("one final market, and markets that all close at one time, are one step", () => {
+  assert.equal(resultSeries([row("1")]).steps.length, 1);
+  const together = resultSeries([row("1", { result: "2" }), row("2", { result: "3" }), row("3", { result: "-9" })]);
+  assert.deepEqual(together.steps, [{ at: 1_000, total: "-4", change: "-4", markets: 3, title: "Question 1" }]);
+});
+
+test("amounts of 18 decimals add up exactly, however large or small", () => {
+  const large = 123_456_789n * 10n ** 18n;
+  const series = resultSeries([row("1", { closeAt: 1, result: large.toString() }), row("2", { closeAt: 2, result: "1" }), row("3", { closeAt: 3, result: (-large).toString() })]);
+  assert.deepEqual(series.steps.map((s) => s.total), [large.toString(), (large + 1n).toString(), "1"]);
+  assert.equal(series.total, "1");
+});
+
+test("the scale has few ticks, holds zero and every value, also when all of them are zero", () => {
+  for (const [low, high] of [[0, 0], [-3.7, 9.1], [-1e-12, 0], [0, 123_456_789], [-5, -2], [0.001, 0.0011]] as const) {
+    const { min, max, ticks } = scaleTicks(low, high);
+    assert.ok(min <= Math.min(0, low) && max >= Math.max(0, high) && max > min, `${low} ${high}`);
+    assert.ok(ticks.length >= 2 && ticks.length <= 6, `${low} ${high}: ${ticks}`);
+    assert.ok(ticks.includes(0), `${ticks}`);
+  }
+  assert.deepEqual(scaleTicks(-3.7, 9.1).ticks, [-5, 0, 5, 10]);
+  assert.deepEqual([0, 8, -4, 2.5, 12_000_000, -1500, 2e-12].map(tickWords), ["0", "8", "−4", "2.5", "12M", "−1.5K", "2e-12"]);
+});
+
+test("a close is worded from when the page read, and by its day once it has passed", () => {
+  const at = Date.UTC(2026, 11, 29, 12, 14) / 1000;
+  assert.deepEqual(
+    [59, 60 * 59, 3600, 7 * 3600 + 100, 86_399, 86_400, 16 * 86_400].map((left) => closeWords(at, at - left)),
+    ["closes in 1 min", "closes in 59 min", "closes in 1 h", "closes in 7 h", "closes in 24 h", "closes in 1 d", "closes in 16 d"],
+  );
+  assert.deepEqual([closeWords(at, at), closeWords(at, at + 5)], ["closed 29 Dec", "closed 29 Dec"]);
+  assert.equal(dayWords(at), "29 Dec");
+});
+
+test("the mark is drawn from the address alone: the same for the same address, mirrored, in two colours", () => {
+  const address = "0x3e8490269696839349b989f72e8debc0a56f715e";
+  const dots = markDots(address);
+  assert.equal(dots.length, 36);
+  assert.deepEqual(markDots(address.toUpperCase().replace("0X", "0x")), dots);
+  assert.notDeepEqual(markDots(`0x${"0".repeat(40)}`), dots);
+  for (const dot of dots) {
+    assert.ok(dot.x >= 8 && dot.x <= 68 && dot.y >= 8 && dot.y <= 68 && dot.r >= 1.4 && dot.r <= 6, JSON.stringify(dot));
+    assert.ok(dots.some((other) => other.x === 76 - dot.x && other.y === dot.y && other.r === dot.r && other.warm === dot.warm), "mirrored");
+  }
+  assert.ok(dots.some((dot) => dot.warm) && dots.some((dot) => !dot.warm));
+});

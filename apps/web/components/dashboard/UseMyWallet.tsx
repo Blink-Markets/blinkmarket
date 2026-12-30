@@ -87,27 +87,43 @@ export function UseMyWallet({ shown }: { shown: string | null }) {
   return (
     <div className={styles.wallet} data-testid="wallet">
       <button ref={button} className={styles.button} type="button" onClick={start} disabled={shown === null}>Use my wallet address</button>
-      {/* There from the start, so that what comes into it is announced. */}
-      <p className={styles.walletStatus} role="status">{WORDS[state.step]}</p>
-      {state.step === "choose" && (
-        <ul className={styles.choices}>
-          {state.wallets.map((wallet) => (
-            <li key={wallet.id}>
-              <button
-                className={styles.button}
-                type="button"
-                onClick={() => {
-                  // The list goes, and the focus would go with it.
-                  button.current?.focus();
-                  void ask(wallet);
-                }}
-              >
-                {wallet.name}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* Beside an agent this opens over what is under the row, so that the cards are not pushed about. */}
+      <div className={state.step === "idle" ? styles.quiet : styles.said}>
+        {/* There from the start, so that what comes into it is announced. */}
+        <p className={styles.walletStatus} role="status">{WORDS[state.step]}</p>
+        {state.step === "choose" && (
+          <ul className={styles.choices}>
+            {state.wallets.map((wallet) => (
+              <li key={wallet.id}>
+                <button
+                  className={styles.button}
+                  type="button"
+                  onClick={() => {
+                    // The list goes, and the focus would go with it.
+                    button.current?.focus();
+                    void ask(wallet);
+                  }}
+                >
+                  {wallet.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {/* Beside an agent the words lie over the page: what is not being waited for can be put away. */}
+        {state.step !== "idle" && state.step !== "waiting" && (
+          <button
+            className={`${styles.button} ${styles.close}`}
+            type="button"
+            onClick={() => {
+              button.current?.focus();
+              setState({ step: "idle" });
+            }}
+          >
+            Close
+          </button>
+        )}
+      </div>
     </div>
   );
 }
