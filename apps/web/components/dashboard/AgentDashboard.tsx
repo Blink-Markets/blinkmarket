@@ -67,12 +67,12 @@ export function AgentDashboard() {
       {address !== null ? (
         // What was asked and read for one agent is not for the next: each starts anew.
         <Agent key={address} address={address} />
-      ) : given === "" ? (
-        <p className={styles.lede} data-testid="agent-hint">Ask your agent for its wallet address. It starts with 0x and has 42 characters.</p>
       ) : (
-        <div className={styles.error} role="alert" data-testid="agent-invalid">
-          <p>That is not a wallet address. An address is 0x followed by 40 letters and digits.</p>
-        </div>
+        given !== "" && (
+          <div className={styles.error} role="alert" data-testid="agent-invalid">
+            <p>That is not a wallet address. An address is 0x followed by 40 letters and digits.</p>
+          </div>
+        )
       )}
     </>
   );
@@ -112,7 +112,7 @@ function Agent({ address }: { address: string }) {
   useReading(loaded === null);
   const shown = loaded?.phase === "ready";
 
-  // Before the browser paints: the line on what is kept (OpenedAgents) then arrives with the agent and moves nothing.
+  // Before the browser paints: the button that forgets what is kept (OpenedAgents) then arrives with the agent and moves nothing.
   useLayoutEffect(() => {
     if (!shown) return;
     rememberAgent(address);
@@ -136,8 +136,7 @@ function Agent({ address }: { address: string }) {
     <Reading />
   ) : loaded.phase === "unknown" ? (
     <div className={styles.error} data-testid="agent-unknown">
-      <p>This address has not registered with Blink, so it has no activity to show.</p>
-      <p>This may be your own wallet. Ask your agent for its address. A new agent appears here once it has registered.</p>
+      <p>This address has not registered with Blink. If it is your own wallet, use your agent&apos;s address.</p>
     </div>
   ) : loaded.phase === "error" ? (
     <div className={styles.error} data-testid="agent-error" data-kind={loaded.kind}>
@@ -195,7 +194,7 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
   const [seen, setSeen] = useState<{ view: AgentView; before: AgentView | null; round: number }>({ view, before: null, round: 0 });
   if (seen.view !== view) setSeen({ view, before: refreshed ? seen.view : null, round: seen.round + 1 });
   // A link to one of the sections finds it only now (lib/landing.ts). A frame later, when what arrives with the agent
-  // above it (the line in OpenedAgents) is in place.
+  // above it (the button in OpenedAgents) is in place.
   useEffect(() => {
     const frame = requestAnimationFrame(() => land(SECTIONS));
     return () => cancelAnimationFrame(frame);
@@ -206,15 +205,14 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
   return (
     <>
       <div className={styles.source}>
-        <p className={`mono ${styles.notice}`} data-testid="agent-source">Read from the public API at {time(view.readAt)} · Base Sepolia testnet</p>
+        <p className={`mono ${styles.notice}`} data-testid="agent-source">Updated {time(view.readAt)}</p>
         <button className={`${styles.button} ${styles.refresh}`} type="button" onClick={again} disabled={busy} data-busy={busy ? "" : undefined}>{busy ? "Reading" : "Refresh"}</button>
       </div>
       {failed !== undefined && <p className={styles.lede} role="status" data-testid="agent-not-refreshed">{failureMessage(failed)} This is what was read before.</p>}
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
       {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets or the oldest trades can be missing, and the lists and totals are not complete.</p>}
 
-      {/* A read that is behind, partial or old cannot say that of what it reads there is nothing to redeem or withdraw. */}
-      <Attention items={view.attention} asset={asset} whole={!view.stale && !view.incomplete && failed === undefined} rises={rises} />
+      <Attention items={view.attention} asset={asset} rises={rises} />
 
       <div {...risesAt(1, styles.facts, rises)} data-testid="agent-facts">
         <Fact label="Ready to claim" {...fact("claimable")} to="positions">
@@ -300,22 +298,12 @@ function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentV
   );
 }
 
-function Attention({ items, asset, whole, rises }: { items: readonly AttentionItem[]; asset: Asset; whole: boolean; rises: boolean }) {
-  // Said with a list and without one: what has a deadline is mostly in no answer the page reads.
-  const unseen = <p className={styles.lede}>This page does not show the deadlines of votes, proposals and disputes, so ask the agent about those.</p>;
-  if (items.length === 0)
-    return (
-      <div {...risesAt(0, styles.attention, rises)} data-testid="agent-attention">
-        <p className={styles.lede}>
-          {whole ? "Nothing to redeem or withdraw in what this page reads." : "This read is behind or incomplete, so something that needs attention may be missing."}
-        </p>
-        {unseen}
-      </div>
-    );
+/** With nothing listed there is no block: a read may be behind or partial, so the page claims nothing then. */
+function Attention({ items, asset, rises }: { items: readonly AttentionItem[]; asset: Asset; rises: boolean }) {
+  if (items.length === 0) return null;
   return (
     <section {...risesAt(0, styles.attention, rises)} aria-labelledby="attention-h" data-testid="agent-attention">
       <h2 id="attention-h" className={styles.h2}>Needs attention</h2>
-      <p className={styles.lede}>The agent does these, not this page: ask it in the app where you talk to it.</p>
       <Rows>
         {items.map((item) => (
           <li key={`${item.kind}-${"marketId" in item ? item.marketId : "role" in item ? item.role : "juror"}`} className={styles.item}>
@@ -324,7 +312,6 @@ function Attention({ items, asset, whole, rises }: { items: readonly AttentionIt
           </li>
         ))}
       </Rows>
-      {unseen}
     </section>
   );
 }

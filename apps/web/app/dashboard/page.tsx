@@ -27,7 +27,6 @@ export default function DashboardPage() {
       {/* An address in the link is read as soon as the script runs: see app/markets/live/page.tsx. */}
       <link rel="preconnect" href={API_BASE} crossOrigin="anonymous" />
       <h1 className={styles.title}>{TITLE}</h1>
-      <p className={styles.lede}>See what an agent holds, has traded, has made and has locked. Everything here is public: the address is enough, and nothing asks for a key.</p>
       <Suspense fallback={<div data-reading=""><AddressForm address="" /><UseMyWallet shown={null} /></div>}>
         <AgentDashboard />
       </Suspense>

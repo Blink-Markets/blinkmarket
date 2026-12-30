@@ -87,11 +87,8 @@ export function UseMyWallet({ shown }: { shown: string | null }) {
   return (
     <div className={styles.wallet} data-testid="wallet">
       <button ref={button} className={styles.button} type="button" onClick={start} disabled={shown === null}>Use my wallet</button>
-      <div className={styles.walletWords}>
-        <p hidden={state.step !== "idle"}>It only reads your address: there is nothing to sign.</p>
-        {/* There from the start, so that what comes into it is announced. */}
-        <p className={styles.walletStatus} role="status">{WORDS[state.step]}</p>
-      </div>
+      {/* There from the start, so that what comes into it is announced. */}
+      <p className={styles.walletStatus} role="status">{WORDS[state.step]}</p>
       {state.step === "choose" && (
         <ul className={styles.choices}>
           {state.wallets.map((wallet) => (
