@@ -12,8 +12,9 @@
 .button:enabled:hover { background: var(--ink); color: var(--paper); }
 .button:disabled { opacity: 0.6; cursor: default; }
 
-/* The button and, beside it, how it went. */
-.wallet { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; row-gap: 8px; margin-top: 12px; max-width: 720px; }
+/* The button and, beside it, how it went. They share a first line, so that words of several lines run on downwards
+   and the button stays where it was clicked. */
+.wallet { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; row-gap: 8px; margin-top: 12px; max-width: 720px; }
 .walletStatus { flex: 1 1 240px; min-width: 0; font-size: 14px; line-height: 1.5; color: var(--ink); }
 /* With nothing to say it stays beside the button: on a line of its own it would leave a gap under it. */
 .walletStatus:empty { flex-basis: 0; }

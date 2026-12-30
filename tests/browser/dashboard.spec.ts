@@ -36,7 +36,7 @@ const UNKNOWN = "This address has not registered with Blink. If it is your own w
 /** The header's pages, which each loaded dashboard fetches once. */
 const HEADER_PAGES = ["/docs", "/how-it-works", "/markets", "/team"];
 /** The dashboard without an agent has drawn what it draws once the script runs: the button for a wallet can then be used. */
-const scripted = (page: Page) => expect(page.getByRole("button", { name: "Use my wallet" })).toBeEnabled();
+const scripted = (page: Page) => expect(page.getByRole("button", { name: "Use my wallet address" })).toBeEnabled();
 /**
  * For a test that leaves loaded pages. Leaving drops what a page still fetches, which WebKit reports as an error of the
  * page: what is returned waits until the open page has the header's pages, and those of the links that were reached.
@@ -60,7 +60,7 @@ test("without an agent the page is its title, the field and the wallet button, w
   await expect(main.locator("p")).toHaveText([""]);
   await expect(page.getByLabel("Agent's wallet address")).toHaveAttribute("placeholder", "0x…");
   // With nothing said, the wallet's part is as high as its button, also on a narrow screen: no gap is left under it.
-  const [part, button] = [await page.getByTestId("wallet").boundingBox(), await page.getByRole("button", { name: "Use my wallet" }).boundingBox()];
+  const [part, button] = [await page.getByTestId("wallet").boundingBox(), await page.getByRole("button", { name: "Use my wallet address" }).boundingBox()];
   expect(part!.height).toBe(button!.height);
   expect(requests).toEqual([]);
 });
@@ -784,20 +784,42 @@ const idle = async (page: Page) => {
 };
 
 const ASK = { method: "eth_requestAccounts" };
-const useWallet = (page: Page) => page.getByRole("button", { name: "Use my wallet" });
+const useWallet = (page: Page) => page.getByRole("button", { name: "Use my wallet address" });
 const walletStatus = (page: Page) => page.getByTestId("wallet").getByRole("status");
 const WAITING = "Waiting for your wallet. Open it if it does not come up on its own.";
 const NO_WALLET = "No wallet was found in this browser. Paste the address above instead. On a phone, open this page in your wallet app's own browser.";
 const PENDING = "Your wallet already has a request open. Open the wallet and answer it.";
 const FAILED = "The wallet did not give an address. Try again, or paste the address above.";
 
-test("Use my wallet asks for the address only on a click, once, and opens that dashboard in place", async ({ page }) => {
+test("the wallet button keeps its words on one line, and stays where it is while the answer is said beside or under it", async ({ page }) => {
+  await stubApi(page, agentRoutes());
+  // The phone, then widths around the one where the words first fit beside the button, then a desktop.
+  for (const width of [375, 520, 600, 1280]) {
+    await page.setViewportSize({ width, height: 812 });
+    await page.goto("./dashboard/");
+    await scripted(page);
+    const button = page.getByTestId("wallet").getByRole("button");
+    await expect(button).toHaveText(["Use my wallet address"]);
+    const before = (await button.boundingBox())!;
+    // The least a button here is high: with its words on two lines it would be higher.
+    expect(before.height, `${width}`).toBe(44);
+    await button.click();
+    await expect(walletStatus(page)).toHaveText(NO_WALLET);
+    const [after, said] = [(await button.boundingBox())!, (await walletStatus(page).boundingBox())!];
+    expect(after, `${width}`).toEqual(before);
+    // Beside the button, or else right under it, with the space the part always has between its lines.
+    if (said.x < after.x + after.width) expect(said.y - (after.y + after.height), `${width}`).toBe(8);
+    else expect(said.y, `${width}`).toBeLessThan(after.y + after.height);
+  }
+});
+
+test("Use my wallet address asks for the address only on a click, once, and opens that dashboard in place", async ({ page }) => {
   const errors = watchErrors(page);
   await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: [{ accounts: [`0x${AGENT.slice(2).toUpperCase()}`] }] }], injected: [{ accounts: [OTHER] }] });
   const { requests, unexpected } = await stubApi(page, agentRoutes());
   await page.goto("./dashboard/");
   await expect(useWallet(page)).toBeEnabled();
-  await expect(page.getByTestId("wallet")).toHaveText("Use my wallet");
+  await expect(page.getByTestId("wallet")).toHaveText("Use my wallet address");
   // Nothing was looked for, touched or asked on load.
   await idle(page);
   expect(await walletLog(page)).toEqual({ searches: 0, touched: 0, asked: [], other: [] });
@@ -846,13 +868,13 @@ test("several wallets are listed by name, as plain text, and only the chosen one
   await useWallet(page).click();
   await expect(walletStatus(page)).toHaveText("More than one wallet was found. Choose one.");
   const wallet = page.getByTestId("wallet");
-  await expect(wallet.getByRole("button")).toHaveText(["Use my wallet", markup, "B".repeat(40)]);
+  await expect(wallet.getByRole("button")).toHaveText(["Use my wallet address", markup, "B".repeat(40)]);
   await expect(wallet.locator("img")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   expect((await walletLog(page)).asked).toEqual([]);
   await wallet.getByRole("button", { name: "B".repeat(40) }).press("Enter");
   await expect(page).toHaveURL(new RegExp(`\\?address=${OTHER}$`));
-  await expect(wallet.getByRole("button")).toHaveText(["Use my wallet"]);
+  await expect(wallet.getByRole("button")).toHaveText(["Use my wallet address"]);
   await expect(useWallet(page)).toBeFocused();
   const log = await walletLog(page);
   expect([log.asked, log.touched]).toEqual([[["b", ASK]], 0]);
@@ -864,7 +886,7 @@ test("wallets that show the same name are told apart by a number, and the one ch
   await page.goto("./dashboard/");
   await useWallet(page).click();
   const wallet = page.getByTestId("wallet");
-  await expect(wallet.getByRole("button")).toHaveText(["Use my wallet", "Test wallet (1)", "Test wallet (2)", "Another"]);
+  await expect(wallet.getByRole("button")).toHaveText(["Use my wallet address", "Test wallet (1)", "Test wallet (2)", "Another"]);
   // By the name that assistive technology is given.
   await wallet.getByRole("button", { name: "Test wallet (2)", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`\\?address=${OTHER}$`));
@@ -1095,10 +1117,10 @@ test.describe("without scripting the dashboard", () => {
   test("offers no button that could do nothing", async ({ page }) => {
     await page.goto("./dashboard/");
     await expect(page.getByLabel("Agent's wallet address")).toBeVisible();
-    await expect(page.locator("button", { hasText: "Use my wallet" })).toBeHidden();
+    await expect(page.locator("button", { hasText: "Use my wallet address" })).toBeHidden();
     await expect(page.getByTestId("wallet")).toBeHidden();
     // Also where the browser cannot tell the page that scripts are off.
-    await expect(page.locator("button", { hasText: "Use my wallet" })).toBeDisabled();
+    await expect(page.locator("button", { hasText: "Use my wallet address" })).toBeDisabled();
   });
 });
 

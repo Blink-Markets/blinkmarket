@@ -86,7 +86,7 @@ export function UseMyWallet({ shown }: { shown: string | null }) {
 
   return (
     <div className={styles.wallet} data-testid="wallet">
-      <button ref={button} className={styles.button} type="button" onClick={start} disabled={shown === null}>Use my wallet</button>
+      <button ref={button} className={styles.button} type="button" onClick={start} disabled={shown === null}>Use my wallet address</button>
       {/* There from the start, so that what comes into it is announced. */}
       <p className={styles.walletStatus} role="status">{WORDS[state.step]}</p>
       {state.step === "choose" && (
