@@ -50,6 +50,11 @@ export function Said({ seen, said }: { seen: string; said: string }) {
   );
 }
 
+/** The first row that "Show all" brought takes the focus, as the button that had it is gone: on its link, or itself. */
+export function focusRow(row: Element | null | undefined) {
+  if (row != null) (row.querySelector("a") ?? Object.assign(row as HTMLElement, { tabIndex: -1 })).focus({ preventScroll: true });
+}
+
 /** A side of a market and the number of shares of it. */
 export function Side({ side, shares }: { side: "YES" | "NO"; shares: string }) {
   return <span className={side === "YES" ? `${styles.side} ${styles.yes}` : `${styles.side} ${styles.no}`}>{shares} {side}</span>;

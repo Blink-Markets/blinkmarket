@@ -22,13 +22,15 @@ type Props = {
   words: (step: number) => string;
   /** The line is drawn from left to right. */
   draw: boolean;
+  /** Changes with the range: a new drawing, so that its line is drawn again. The width known stays, so no frame is empty. */
+  run: number;
 };
 
 /**
  * A step line of the results added up by market close: cobalt above zero, terracotta below. The pointer, a finger or the
  * arrow keys move a crosshair to the nearest step. Numbers here only place pixels.
  */
-export function ResultChart({ steps, start, end, decimals, at, onAt, words, draw }: Props) {
+export function ResultChart({ steps, start, end, decimals, at, onAt, words, draw, run }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -53,9 +55,8 @@ export function ResultChart({ steps, start, end, decimals, at, onAt, words, draw
   line += `H${x(end)}`;
 
   const last = steps.length - 1;
-  const chosen = at === null || at > last ? null : at;
-  const here = chosen ?? last;
-  const dot = chosen === null ? { x: x(end), value: values[last] ?? 0, below: (steps[last]?.total ?? "0").startsWith("-") } : { x: x(steps[chosen]!.at), value: values[chosen]!, below: steps[chosen]!.total.startsWith("-") };
+  const here = at ?? last;
+  const dot = at === null ? { x: x(end), value: values[last] ?? 0, below: (steps[last]?.total ?? "0").startsWith("-") } : { x: x(steps[at]!.at), value: values[at]!, below: steps[at]!.total.startsWith("-") };
 
   const nearest = (event: PointerEvent<SVGSVGElement>) => {
     if (steps.length === 0) return;
@@ -75,6 +76,7 @@ export function ResultChart({ steps, start, end, decimals, at, onAt, words, draw
     <div className={styles.plot} ref={box}>
       {width > 0 && (
         <svg
+          key={run}
           width={width}
           height={HEIGHT}
           viewBox={`0 0 ${width} ${HEIGHT}`}
@@ -111,7 +113,7 @@ export function ResultChart({ steps, start, end, decimals, at, onAt, words, draw
               <path className={styles.line} d={line} pathLength={1} data-testid={`agent-line-${side}`} />
             </g>
           ))}
-          {chosen !== null && <line className={styles.cross} data-testid="agent-crosshair" x1={dot.x} x2={dot.x} y1={TOP} y2={HEIGHT - BOTTOM} />}
+          {at !== null && <line className={styles.cross} data-testid="agent-crosshair" x1={dot.x} x2={dot.x} y1={TOP} y2={HEIGHT - BOTTOM} />}
           {steps.length > 0 && <circle className={dot.below ? `${styles.dot} ${styles.below}` : `${styles.dot} ${styles.above}`} cx={dot.x} cy={y(dot.value)} r="5" />}
         </svg>
       )}

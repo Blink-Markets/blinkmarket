@@ -18,7 +18,6 @@ const total = (page: Page) => page.getByTestId("agent-total");
 const totalOf = (page: Page) => page.getByTestId("agent-total-of");
 const card = (page: Page) => page.getByTestId("agent-card");
 const chips = (page: Page) => page.getByTestId("agent-chips").getByRole("listitem");
-const titles = (rows: Locator) => rows.getByRole("heading").allTextContents();
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 const box = async (part: Locator) => (await part.boundingBox())!;
 
@@ -28,17 +27,20 @@ const over = (id: string, bps: number, won: boolean) => ({
   fill: agentFill(id, { priceBps: bps }),
 });
 
+/** One YES share of a final market, as `over`, and when the market closed. */
+type Closed = readonly [id: string, bps: number, won: boolean, closeAt: number];
+const FOUR: readonly Closed[] = [["1", 4000, false, now - 30 * DAY], ["2", 2000, true, now - 5 * DAY], ["3", 1000, false, now - 5 * DAY], ["4", 7000, true, now - 7200]];
+
 /**
- * Four final markets: −0.4 a month ago, +0.8 and −0.1 in one second five days ago, +0.3 two hours ago. So the line has
- * three steps, −0.4, +0.3 and +0.6 bUSD.
+ * Final markets, by default four: −0.4 a month ago, +0.8 and −0.1 in one second five days ago, +0.3 two hours ago. So the
+ * line has three steps, −0.4, +0.3 and +0.6 bUSD.
  */
-function history(overrides: Record<string, StubResponse> = {}): Record<string, StubResponse> {
-  const markets = [over("1", 4000, false), over("2", 2000, true), over("3", 1000, false), over("4", 7000, true)];
-  const closes = [now - 30 * DAY, now - 5 * DAY, now - 5 * DAY, now - 7200];
+function history(overrides: Record<string, StubResponse> = {}, closed: readonly Closed[] = FOUR): Record<string, StubResponse> {
+  const markets = closed.map(([id, bps, won]) => over(id, bps, won));
   return agentRoutes({
     [`${account}/positions`]: { body: positionsBody(markets.map((m) => m.position)) },
     [`${account}/fills`]: { body: fillsBody(markets.map((m) => m.fill).reverse()) },
-    "/v1/markets": { body: marketsPageBody(closes.map((closeAt, i) => listItem(String(i + 1), { closeAt, title: `Testnet question ${i + 1}` }))) },
+    "/v1/markets": { body: marketsPageBody(closed.map(([id, , , closeAt]) => listItem(id, { closeAt, title: `Testnet question ${id}` }))) },
     ...overrides,
   });
 }
@@ -267,9 +269,49 @@ test("a range in which no market closed says so and has no step to point at", as
 test("the times under a line that spans two days carry the date", async ({ page }) => {
   await shown(page, history());
   await page.getByRole("button", { name: "1D", exact: true }).click();
-  const times = await chart(page).locator("text").filter({ hasText: ":" }).allTextContents();
-  expect(times.length).toBeGreaterThan(1);
-  for (const words of times) expect(words).toMatch(/^(19|20) Dec \d\d:\d\d$/);
+  const times = chart(page).locator("text").filter({ hasText: ":" });
+  await expect.poll(() => times.count()).toBeGreaterThan(1);
+  for (const words of await times.allTextContents()) expect(words).toMatch(/^(19|20) Dec \d\d:\d\d$/);
+});
+
+test("a range just picked has its line in the first frame", async ({ page }) => {
+  await shown(page, history());
+  await expect(page.getByTestId("agent-line-above")).toBeAttached();
+  // Looked at once React has drawn the click, before the browser lays anything out: a ResizeObserver cannot have answered.
+  const drawn = await page.getByRole("button", { name: "1D", exact: true }).evaluate((button: HTMLElement) => new Promise((resolve) => {
+    button.click();
+    queueMicrotask(() => resolve([document.querySelector('[data-testid="agent-chart"]')?.getAttribute("aria-valuemax") ?? null, document.querySelector('[data-testid="agent-line-above"]') !== null]));
+  }));
+  expect(drawn).toEqual(["1", true]);
+});
+
+test("the crosshair stays with its close through a Refresh, and goes when the close is no longer in the line", async ({ page }) => {
+  let current = history();
+  await shown(page, Object.fromEntries(Object.keys(current).map((path) => [path, () => current[path]!])));
+  const cross = page.getByTestId("agent-crosshair");
+  const chosen = "Closed 2026-12-15 12:00 UTC · 2 markets · +0.7 bUSD";
+  await chart(page).focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
+  await expect(totalOf(page)).toHaveText(chosen);
+  // Pressed without taking the focus, as a tap does on some phones, so the chart keeps what it pointed at.
+  const refresh = async (closed: readonly Closed[], steps: string) => {
+    current = history({}, closed);
+    await page.getByRole("button", { name: "Refresh" }).dispatchEvent("click");
+    await expect(chart(page)).toHaveAttribute("aria-valuemax", steps);
+  };
+  // A market that closed before the chosen one came with this read.
+  await refresh([["5", 9000, true, now - 40 * DAY], ...FOUR], "4");
+  await expect(totalOf(page)).toHaveText(chosen);
+  await expect(total(page)).toHaveText("+0.4 bUSD");
+  await expect(chart(page)).toHaveAttribute("aria-valuenow", "3");
+  await refresh([FOUR[0]!, FOUR[3]!], "2");
+  await expect(cross).toHaveCount(0);
+  await expect(totalOf(page)).toHaveText("All final markets");
+  // Once gone it does not come back by itself.
+  await refresh(FOUR, "3");
+  await expect(cross).toHaveCount(0);
+  await expect(totalOf(page)).toHaveText("All final markets");
 });
 
 test("the arrow keys, the pointer and a finger move a crosshair to a step, which says its value, time and market", async ({ page }) => {
@@ -293,16 +335,18 @@ test("the arrow keys, the pointer and a finger move a crosshair to a step, which
   await expect(cross).toHaveCount(0);
   await expect(totalOf(page)).toHaveText("All final markets");
 
-  const at = await box(chart(page));
-  await page.mouse.move(at.x + 50, at.y + 100);
+  // By hover, which scrolls to the chart: a focus need not have (Firefox leaves a chart that is partly in view).
+  const { width } = await box(chart(page));
+  await chart(page).hover({ position: { x: 50, y: 100 } });
   await expect(total(page)).toHaveText("−0.4 bUSD");
-  await page.mouse.move(at.x + at.width - 10, at.y + 100);
+  await chart(page).hover({ position: { x: width - 10, y: 100 } });
   await expect(total(page)).toHaveText("+0.6 bUSD");
   await page.mouse.move(1, 1);
   await expect(cross).toHaveCount(0);
 
   // A finger scrolls the page as anywhere else; what it pointed at stays once it is lifted.
   expect(await chart(page).evaluate((element) => getComputedStyle(element).touchAction)).toBe("pan-y");
+  const at = await box(chart(page));
   const touch = { pointerType: "touch", clientX: at.x + 50, clientY: at.y + 100, bubbles: true };
   await chart(page).dispatchEvent("pointerdown", touch);
   await chart(page).dispatchEvent("pointerout", touch);
@@ -408,9 +452,9 @@ test("a search finds titles in any case, the menu sorts, and Refresh keeps both"
   const trades = page.getByTestId("agent-trade");
   await search.fill("question 1");
   const named = (ids: number[]) => ids.map((id) => `Testnet question ${id}`);
-  expect(await titles(trades)).toEqual(named([17, 16, 15, 14, 13, 12, 11, 1]));
+  await expect(trades.getByRole("heading")).toHaveText(named([17, 16, 15, 14, 13, 12, 11, 1]));
   await sort.selectOption("Largest");
-  expect(await titles(trades)).toEqual(named([11, 12, 13, 14, 15, 16, 17, 1]));
+  await expect(trades.getByRole("heading")).toHaveText(named([11, 12, 13, 14, 15, 16, 17, 1]));
   // What was typed and chosen went nowhere and is kept nowhere.
   expect(requests).toHaveLength(read);
   expect(await page.evaluate(() => [Object.values(localStorage).join(), Object.values(sessionStorage).join(), document.cookie, location.search + location.hash].join("|"))).not.toMatch(/testnet|Largest|question/i);
@@ -419,7 +463,7 @@ test("a search finds titles in any case, the menu sorts, and Refresh keeps both"
   expect(requests.length).toBeGreaterThan(read);
   await expect(search).toHaveValue("question 1");
   await expect(sort.locator("option:checked")).toHaveText("Largest");
-  expect(await titles(trades)).toEqual(named([11, 12, 13, 14, 15, 16, 17, 1]));
+  await expect(trades.getByRole("heading")).toHaveText(named([11, 12, 13, 14, 15, 16, 17, 1]));
 });
 
 test("each tab has its own ways to sort", async ({ page }) => {
@@ -427,12 +471,12 @@ test("each tab has its own ways to sort", async ({ page }) => {
   const rows = page.getByTestId("agent-finished").getByTestId("agent-position");
   const sort = page.getByRole("combobox", { name: "Sort" });
   await expect(sort.getByRole("option")).toHaveText(["Newest", "Largest gain", "Largest loss"]);
-  const numbers = async () => (await titles(rows)).map((title) => Number(title.split(" ").at(-1)));
-  expect(await numbers()).toEqual([8, 7, 6, 5, 4, 3]);
+  const numbers = async () => (await rows.getByRole("heading").allTextContents()).map((title) => Number(title.split(" ").at(-1)));
+  await expect.poll(numbers).toEqual([8, 7, 6, 5, 4, 3]);
   await sort.selectOption("Largest gain");
-  expect(await numbers()).toEqual([2, 6, 4, 8, 3, 7]);
+  await expect.poll(numbers).toEqual([2, 6, 4, 8, 3, 7]);
   await sort.selectOption("Largest loss");
-  expect(await numbers()).toEqual([5, 1, 7, 3, 8, 4]);
+  await expect.poll(numbers).toEqual([5, 1, 7, 3, 8, 4]);
   for (const [name, options] of [["Trades", ["Newest", "Largest"]], ["Markets created", ["Newest", "Most traded"]], ["Roles", ["By role", "Largest stake"]]] as const) {
     await tab(page, name).click();
     await expect(sort.getByRole("option")).toHaveText([...options]);
@@ -483,10 +527,28 @@ test("the whole row opens its market, and a transaction link is its own", async 
   await link.scrollIntoViewIfNeeded();
   const at = await box(link);
   expect(await page.evaluate(([x, y]) => (document.elementFromPoint(x!, y!) as HTMLAnchorElement | null)?.href, [at.x + at.width / 2, at.y + at.height / 2])).toContain("sepolia.basescan.org/tx/");
-  const whole = await box(row);
-  await page.mouse.click(whole.x + whole.width / 2, whole.y + whole.height / 2);
+  // In the middle of the row, where the title's link reaches.
+  await row.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
 });
+
+test("Show all by the keyboard goes on to the first row that came, also one without a link", async ({ page }) => {
+  await shown(page, crowd(), "#roles");
+  await page.getByRole("button", { name: "Show all 7" }).press("Enter");
+  await expect(page.getByTestId("agent-role").nth(6)).toBeFocused();
+});
+
+for (const [claims, what] of [[7, "one without a link"], [10, "one with a link"]] as const) {
+  test(`Show all over what needs attention goes on to the first line that came, ${what}`, async ({ page }) => {
+    const positions = Array.from({ length: claims }, (_, i) => agentPosition(String(i + 7), { yesShares: "1", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "1000000" }));
+    await shown(page, agentRoutes({ [`${account}/positions`]: { body: positionsBody(positions) }, [account]: { body: accountBody({ juror: JUROR }) } }));
+    const list = page.getByTestId("agent-attention");
+    await list.getByRole("button", { name: /^Show all/ }).press("Enter");
+    const ninth = list.getByRole("listitem").nth(8);
+    await expect(ninth.getByRole("link")).toHaveCount(claims === 10 ? 1 : 0);
+    await expect(claims === 10 ? ninth.getByRole("link") : ninth).toBeFocused();
+  });
+}
 
 test("a close is said in short words, and in full to the pointer, the keyboard and assistive technology", async ({ page }) => {
   await shown(page, agentRoutes({ "/v1/markets": { body: marketsPageBody([listItem("7", { closeAt: now + 7 * 3600, title: "Testnet question 7" })]) } }));
@@ -495,11 +557,12 @@ test("a close is said in short words, and in full to the pointer, the keyboard a
   await expect(row).toContainText("closes 2026-12-20 19:00 UTC");
   const full = row.getByText("closes 2026-12-20 19:00 UTC");
   expect((await box(full)).width).toBeLessThanOrEqual(1);
+  const widened = () => expect.poll(async () => (await box(full)).width).toBeGreaterThan(100);
   await row.hover();
-  expect((await box(full)).width).toBeGreaterThan(100);
+  await widened();
   await page.mouse.move(1, 1);
   await row.getByRole("link").focus();
-  expect((await box(full)).width).toBeGreaterThan(100);
+  await widened();
 });
 
 test("amounts end where the list ends, and the arrow of a row comes in beside them", { tag: "@own-size" }, async ({ page }) => {

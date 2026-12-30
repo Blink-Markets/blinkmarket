@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { TABS, type TabId } from "./figures.ts";
 import { ListTools } from "./ListTools";
+import { focusRow } from "./Row";
 import type { Shelf } from "./shelves";
 import styles from "./Records.module.css";
 
@@ -57,7 +58,7 @@ export function Records({ shelves, open, onOpen, source, told, enter, onStill }:
   useEffect(() => {
     if (!more) return;
     setMore(false);
-    document.querySelector<HTMLElement>(`#${open} li:nth-child(${SHOWN + 1}) a`)?.focus({ preventScroll: true });
+    focusRow(document.querySelector(`#${open} li:nth-child(${SHOWN + 1})`));
   }, [more, open]);
 
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {

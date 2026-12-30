@@ -30,13 +30,17 @@ function Trading({ view, enter }: { view: AgentView; enter: boolean }) {
   const [range, setRange] = useState(2);
   // The line is drawn again for a range that was just picked, and not for an answer that a Refresh brought.
   const [picked, setPicked] = useState<AgentView | null>(null);
+  // The close the crosshair is on, in unix seconds: a Refresh can bring closes before it.
   const [at, setAt] = useState<number | null>(null);
 
   const ever = resultSeries(view.positions);
   const { span, words } = RANGES[range]!;
   const series = span === null ? ever : resultSeries(view.positions, readAt - span);
   const { steps } = series;
-  const chosen = at === null ? undefined : steps[at];
+  const on = steps.findIndex((step) => step.at === at);
+  // A close that is no longer in the line is let go, so that it does not come back by itself.
+  if (at !== null && on < 0) setAt(null);
+  const chosen = steps[on];
   const label = <h2 className={`mono ${styles.label}`}>Trading result after fees</h2>;
   const missing = ever.uncounted > 0 && (
     <p className={styles.missing} data-testid="agent-uncounted">{count(ever.uncounted, "final market", "final markets")} not counted: not all trades or markets were read</p>
@@ -96,7 +100,7 @@ function Trading({ view, enter }: { view: AgentView; enter: boolean }) {
       <p className={styles.sub} data-testid="agent-total-of">
         {chosen === undefined ? words : `Closed ${timeWords(chosen.at)} · ${chosen.markets > 1 ? `${chosen.markets} markets` : chosen.title} · ${signedMoney(chosen.change, asset)}`}
       </p>
-      <ResultChart key={range} steps={steps} start={start} end={end} decimals={asset.decimals} at={at} onAt={setAt} words={stepWords} draw={enter || picked === view} />
+      <ResultChart run={range} steps={steps} start={start} end={end} decimals={asset.decimals} at={chosen === undefined ? null : on} onAt={(step) => setAt(step === null ? null : steps[step]!.at)} words={stepWords} draw={enter || picked === view} />
       {missing}
     </>
   );
