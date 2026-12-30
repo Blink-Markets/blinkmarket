@@ -290,20 +290,25 @@ export const AGENT = address;
 const role = { hasRole: false, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
 const staked = { ...role, hasRole: true, active: true, stakeMicros: "100000000" };
 
-/** The part of GET /v1/deployment that says what the amounts are in: no `collateral` is 6-decimal bUSD. */
+/** The parts of GET /v1/deployment the dashboard reads: no `collateral` is 6-decimal bUSD. */
 export function deploymentBody(collateral?: { decimals: number }) {
-  return { deployment: { schema: "blink.deployment/2", ...(collateral && { collateral }) }, index };
+  return { deployment: { schema: "blink.deployment/2", ...(collateral && { collateral }), params: { roleExitCooldown: DAY, minRoleStake: String(100n * 10n ** BigInt(collateral?.decimals ?? 6)) } }, index };
 }
 
 /** A juror whose rewards were last counted at 0.25 of a 6-decimal token. */
 export const JUROR = { address, staked: `500${"0".repeat(18)}`, pendingUnstake: "0", unstakeReadyAt: 0, openVotes: 1, rewardsOwed: "250000" };
 
-export function accountBody(overrides: { index?: typeof index; juror?: typeof JUROR } = {}) {
+/** A role the address is leaving since `since`: the contract takes it as inactive from the request on. */
+export const leavingRole = (since: number, o: { stakeMicros?: string; openObligations?: number } = {}) => ({ ...staked, hasRole: false, active: false, exitRequestedAt: since, ...o });
+/** A role whose stake a slash has taken below the minimum. */
+export const shortRole = (stakeMicros = "90000000") => ({ ...staked, hasRole: false, stakeMicros });
+
+export function accountBody(overrides: { index?: typeof index; juror?: typeof JUROR; roles?: Record<string, typeof role | ReturnType<typeof leavingRole>> } = {}) {
   return {
     address,
     registered: true,
     creditAt: FIRST_DEADLINE,
-    roles: { CREATOR: staked, MAKER: role, TAKER: staked, FORECASTER: role, PROPOSER: role, CHALLENGER: role, JUROR: { ...role, hasRole: true } },
+    roles: { CREATOR: staked, MAKER: role, TAKER: staked, FORECASTER: role, PROPOSER: role, CHALLENGER: role, JUROR: { ...role, hasRole: true }, ...overrides.roles },
     juror: overrides.juror ?? null,
     index: overrides.index ?? index,
   };
@@ -335,5 +340,28 @@ export function agentPosition(marketId: string, o: PositionOptions = {}) {
 }
 
 export function positionsBody(items: ReturnType<typeof agentPosition>[], next: string | null = null) {
+  return { items, next, index };
+}
+
+/** One fill of the agent: `quantity` shares of `side` at `priceBps`, in a deployment whose share pays `unit`. */
+export function agentFill(marketId: string, o: { n?: number; role?: "TAKER" | "MAKER"; side?: "YES" | "NO"; quantity?: string; priceBps?: number; feeMicros?: string; filledAt?: number; unit?: bigint } = {}) {
+  const { n = Number(marketId), quantity = "1", priceBps = 5000, unit = 1_000_000n } = o;
+  return {
+    marketId,
+    digest: hash(1000 + n),
+    txHash: hash(2000 + n),
+    blockNumber: String(100 + n),
+    filledAt: o.filledAt ?? FIRST_DEADLINE + n,
+    role: o.role ?? "TAKER",
+    counterparty: `0x${"cd".repeat(20)}`,
+    side: o.side ?? "YES",
+    quantity,
+    priceBps,
+    costMicros: ((BigInt(quantity) * unit * BigInt(priceBps)) / 10_000n).toString(),
+    feeMicros: o.feeMicros ?? "0",
+  };
+}
+
+export function fillsBody(items: ReturnType<typeof agentFill>[], next: string | null = null) {
   return { items, next, index };
 }

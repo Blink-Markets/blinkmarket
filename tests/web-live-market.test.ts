@@ -146,13 +146,21 @@ test("the reasoning section draws an agent's words as text: no link, no HTML, no
   assert.match(read("components/markets/ForecastReasoning.module.css"), /white-space:\s*pre-line;[^}]*overflow-wrap:\s*anywhere/);
 });
 
-// The trade reasoning block is the one place with a link built from published data: a fill's transaction.
-test("the trade reasoning block draws text as text, and its one link has a constant host", () => {
-  const source = read("components/markets/TradeReasoning.tsx");
-  assert.deepEqual([...source.matchAll(/\bhref=\S+/g)].map((match) => match[0]), ["href={`${TRANSACTION_URL}${fill.tx}`}"]);
-  assert.match(source, /const TRANSACTION_URL = "https:\/\/sepolia\.basescan\.org\/tx\/";/);
-  assert.doesNotMatch(source, /<Link\b|dangerouslySetInnerHTML|innerHTML|markdown-it|react-markdown/);
-  assert.match(source, /dir="auto"/);
+// A fill's transaction is the one link built from published data, and TransactionLink the one place that builds it.
+test("a transaction's link has a constant host, and the pages that show one build no other link from data", () => {
+  const link = read("components/markets/TransactionLink.tsx");
+  assert.deepEqual([...link.matchAll(/\bhref=\S+/g)].map((match) => match[0]), ["href={`${TRANSACTION_URL}${hash}`}"]);
+  assert.match(link, /const TRANSACTION_URL = "https:\/\/sepolia\.basescan\.org\/tx\/";/);
+  const reasoning = read("components/markets/TradeReasoning.tsx");
+  assert.doesNotMatch(reasoning, /\bhref=|<a\b|<Link\b/);
+  assert.match(reasoning, /dir="auto"/);
+  const dashboard = read("components/dashboard/AgentDashboard.tsx");
+  // A market's link: to-agent.ts builds its path from an id that isMarketId accepted.
+  assert.deepEqual([...dashboard.matchAll(/<(?:a|Link)\b[^>]*>/g)].map((match) => match[0]), ["<Link href={href}>"]);
+  for (const source of [link, reasoning, dashboard]) {
+    assert.doesNotMatch(source, /dangerouslySetInnerHTML|innerHTML|markdown-it|react-markdown/);
+    for (const match of source.matchAll(/<TransactionLink\b[^>]*>/g)) assert.match(match[0], /^<TransactionLink hash=\{(?:fill\.tx|t\.txHash)\} \/>$/);
+  }
 });
 
 test("the export check lists the live page", () => {
