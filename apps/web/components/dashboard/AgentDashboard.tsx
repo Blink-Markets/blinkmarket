@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type AttentionItem, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
 import { formatUnixUtc } from "../../content/market-view.ts";
@@ -11,14 +11,16 @@ import { RecentReads } from "../markets/recent-reads.ts";
 import { TransactionLink } from "../markets/TransactionLink";
 import { Bone, Placeholder } from "../markets/Skeleton";
 import { AddressForm } from "./AddressForm";
+import { Fact, type SectionId } from "./Fact";
 import { OpenedAgents } from "./OpenedAgents";
 import { rememberAgent } from "./opened-agents.ts";
+import { UseMyWallet } from "./UseMyWallet";
 import styles from "./AgentDashboard.module.css";
 
 // One agent's public activity, read from the public API in the visitor's browser. The page only reads: it asks for no
-// wallet, key or signature. The reader and the mapper bring zod and the schemas, so they are loaded with import() once
-// there is an address to read. No address or text from the API is drawn as a link: a market's link is built from its
-// validated id and a transaction's from its checked hash.
+// key or signature, and of a browser wallet only its address, when the visitor says so (UseMyWallet.tsx). The reads bring
+// zod and the schemas, so read-agent.ts is loaded with import() once there is an address to read. No address or text from
+// the API is drawn as a link: a market's link is built from its validated id and a transaction's from its checked hash.
 
 type Loaded = { phase: "unknown" } | ({ phase: "error" } & Failure) | { phase: "ready"; view: AgentView; failed?: Failure };
 
@@ -27,31 +29,13 @@ const recent = new RecentReads<AgentView>(5);
 
 async function load(address: string): Promise<Loaded> {
   try {
-    const [reader, { toAgentView }] = await Promise.all([import("../../lib/api/reader.ts"), import("../../lib/api/to-agent.ts")]);
-    const readAt = Math.floor(Date.now() / 1000);
-    const held = reader.listPositions(address);
-    const [account, deployment, positions, fills, markets, forecaster] = await Promise.allSettled([
-      reader.getAccount(address),
-      reader.getDeployment(),
-      held,
-      // Only once the positions are read: the index can move on between two answers, and a redeemed position no longer
-      // says which trades belong to it. A list of fills older than the positions would then give a wrong result.
-      held.then(() => reader.listFills(address)),
-      reader.listEveryMarket(),
-      reader.getForecaster(address),
-    ]);
-    if (account.status === "rejected") {
-      const failure = failureOf(account.reason);
-      return failure.kind === "NOT_FOUND" ? { phase: "unknown" } : { phase: "error", ...failure };
-    }
-    // A part that is missing would read as "none", so nothing is shown unless all of it was read.
-    for (const part of [deployment, positions, fills, markets, forecaster]) if (part.status === "rejected") throw part.reason;
-    const done = <T,>(part: PromiseSettledResult<T>) => (part as PromiseFulfilledResult<T>).value;
-    return { phase: "ready", view: toAgentView({ ...done(deployment), account: account.value, positions: done(positions), fills: done(fills), markets: done(markets), forecaster: done(forecaster) }, readAt) };
+    const { readAgent } = await import("./read-agent.ts");
+    const view = await readAgent(address);
+    return view === null ? { phase: "unknown" } : { phase: "ready", view };
   } catch (reason) {
     // Also when the chunk could not be fetched: for the visitor that is an API that cannot be reached.
     const failure = failureOf(reason);
-    // "Not found" is about the account alone, which was found.
+    // "Not found" says that the address is not registered, which only the account can say: it was found.
     return { phase: "error", ...failure, kind: failure.kind === "NOT_FOUND" ? "SERVER" : failure.kind };
   }
 }
@@ -77,6 +61,7 @@ export function AgentDashboard() {
   return (
     <>
       <AddressForm address={given} />
+      <UseMyWallet shown={given} />
       <OpenedAgents shown={address} />
       {address !== null ? (
         // What was asked and read for one agent is not for the next: each starts anew.
@@ -96,6 +81,8 @@ function Agent({ address }: { address: string }) {
   const [attempt, setAttempt] = useState(0);
   // A result belongs to the attempt it was requested for; one for an earlier attempt is stale.
   const [result, setResult] = useState<{ attempt: number; loaded: Loaded } | null>(null);
+  // Data that was still to be read comes in part by part; what was kept, as for Back, is simply there.
+  const [arrives] = useState(() => recent.peek(address) === undefined);
 
   useEffect(() => {
     // The first read of a visit is skipped while the kept one is fresh; Refresh always reads.
@@ -124,7 +111,8 @@ function Agent({ address }: { address: string }) {
   useReading(loaded === null);
   const shown = loaded?.phase === "ready";
 
-  useEffect(() => {
+  // Before the browser paints: the line on what is kept (OpenedAgents) then arrives with the agent and moves nothing.
+  useLayoutEffect(() => {
     if (!shown) return;
     rememberAgent(address);
     // A page the browser restores whole shows its agent again.
@@ -148,7 +136,7 @@ function Agent({ address }: { address: string }) {
   ) : loaded.phase === "unknown" ? (
     <div className={styles.error} data-testid="agent-unknown">
       <p>This address has not registered with Blink, so it has no activity to show.</p>
-      <p>Check that it is the agent&apos;s own wallet. A new agent appears here once it has registered.</p>
+      <p>This may be your own wallet. Ask your agent for its address. A new agent appears here once it has registered.</p>
     </div>
   ) : loaded.phase === "error" ? (
     <div className={styles.error} data-testid="agent-error" data-kind={loaded.kind}>
@@ -156,7 +144,7 @@ function Agent({ address }: { address: string }) {
       <button className={styles.button} type="button" onClick={again}>Try again</button>
     </div>
   ) : (
-    <Ready view={loaded.view} failed={loaded.failed} again={again} busy={attempt > 0 && !done} />
+    <Ready view={loaded.view} failed={loaded.failed} again={again} busy={attempt > 0 && !done} refreshed={attempt > 0} arrives={arrives} />
   );
 }
 
@@ -178,51 +166,77 @@ function Reading() {
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const time = (seconds: number) => formatUnixUtc(seconds) ?? "Not available";
 
-function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure | undefined; again: () => void; busy: boolean }) {
+/** The figures at the top, as they are written. */
+function factValues({ claimable, positions, result, asset, stake, created, forecasts }: AgentView) {
+  return {
+    claimable: money(claimable, asset),
+    positions: String(positions.filter((p) => p.status === "open" || p.status === "waiting").length),
+    result: result === null ? "None yet" : result.markets === 0 ? "Not known" : signedMoney(result.total, asset),
+    stake: money(stake, asset),
+    created: String(created.length),
+    forecasts: forecasts?.meanBrier == null ? "None yet" : forecasts.meanBrier.toFixed(3),
+  };
+}
+
+/** Says where a part of the page stands in the order they come in. */
+const risesAt = (place: number, style: string | undefined, rises: boolean) =>
+  rises ? { className: `${style} ${styles.rise}`, style: { "--place": place } as CSSProperties } : { className: style };
+
+function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentView; failed: Failure | undefined; again: () => void; busy: boolean; refreshed: boolean; arrives: boolean }) {
   const live = view.positions.filter((p) => p.status !== "finished");
   const finished = view.positions.filter((p) => p.status === "finished");
   const of = (status: PositionRow["status"]) => live.filter((p) => p.status === status).length;
   const { asset, juror, forecasts, result } = view;
+  // Only the first answer comes in: parts of a later one are in place or added without motion.
+  const [first] = useState(view);
+  const rises = arrives && view === first;
+  // What was shown before this answer, when a Refresh brought it.
+  const [seen, setSeen] = useState<{ view: AgentView; before: AgentView | null; round: number }>({ view, before: null, round: 0 });
+  if (seen.view !== view) setSeen({ view, before: refreshed ? seen.view : null, round: seen.round + 1 });
+  const values = factValues(view);
+  const before = seen.before === null ? null : factValues(seen.before);
+  const fact = (name: keyof typeof values) => ({ test: name, value: values[name], changed: before !== null && before[name] !== values[name], round: seen.round });
   return (
     <>
       <div className={styles.source}>
         <p className={`mono ${styles.notice}`} data-testid="agent-source">Read from the public API at {time(view.readAt)} · Base Sepolia testnet</p>
-        <button className={styles.button} type="button" onClick={again} disabled={busy}>{busy ? "Reading" : "Refresh"}</button>
+        <button className={`${styles.button} ${styles.refresh}`} type="button" onClick={again} disabled={busy} data-busy={busy ? "" : undefined}>{busy ? "Reading" : "Refresh"}</button>
       </div>
       {failed !== undefined && <p className={styles.lede} role="status" data-testid="agent-not-refreshed">{failureMessage(failed)} This is what was read before.</p>}
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
       {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets or the oldest trades can be missing, and the lists and totals are not complete.</p>}
 
       {/* A read that is behind, partial or old cannot say that of what it reads there is nothing to redeem or withdraw. */}
-      <Attention items={view.attention} asset={asset} whole={!view.stale && !view.incomplete && failed === undefined} />
+      <Attention items={view.attention} asset={asset} whole={!view.stale && !view.incomplete && failed === undefined} rises={rises} />
 
-      <div className={styles.facts} data-testid="agent-facts">
-        <Fact label="Ready to claim" value={money(view.claimable, asset)} test="claimable">
+      <div {...risesAt(1, styles.facts, rises)} data-testid="agent-facts">
+        <Fact label="Ready to claim" {...fact("claimable")} to="positions">
           {of("claim") > 0 && <span>from {count(of("claim"), "position", "positions")}</span>}
           {juror !== null && (juror.staked !== "0" || juror.owed !== "0") && <span>Juror rewards come on top</span>}
         </Fact>
-        <Fact label="Open positions" value={String(of("open") + of("waiting"))} test="positions">
+        <Fact label="Open positions" {...fact("positions")} to="positions">
           {of("waiting") > 0 && <span>{of("waiting")} waiting for a result</span>}
         </Fact>
-        <Fact label="Trading result" value={result === null ? "None yet" : result.markets === 0 ? "Not known" : signedMoney(result.total, asset)} test="result">
+        {/* The result of each final market is in its position: a finished one, or one to claim. */}
+        <Fact label="Trading result" {...fact("result")} to={result === null ? undefined : finished.length > 0 ? "finished" : "positions"}>
           {result !== null && result.markets > 0 && <span>after fees, over {count(result.markets, "final market", "final markets")}: {result.gains} with a gain</span>}
           {result !== null && result.uncounted > 0 && <span>{count(result.uncounted, "final market", "final markets")} not counted: not all trades were read</span>}
         </Fact>
-        <Fact label="Locked stakes" value={money(view.stake, asset)} test="stake">
+        <Fact label="Locked stakes" {...fact("stake")} to="roles">
           {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString())} as juror</span>}
         </Fact>
-        <Fact label="Markets created" value={String(view.created.length)} test="created">
+        <Fact label="Markets created" {...fact("created")} to="created">
           {view.created.length > 0 && <span>{view.created.filter((m) => m.open).length} open</span>}
         </Fact>
-        <Fact label="Forecast score" value={forecasts?.meanBrier == null ? "None yet" : forecasts.meanBrier.toFixed(3)} test="forecasts">
+        <Fact label="Forecast score" {...fact("forecasts")}>
           {forecasts !== null && <span>Mean Brier score of {count(forecasts.scored, "answer", "answers")}; 0 is perfect, lower is better</span>}
         </Fact>
       </div>
 
-      <Section id="positions" title="Positions" empty="No open position." rows={live.length}>
+      <Section id="positions" place={2} rises={rises} title="Positions" empty="No open position." rows={live.length}>
         <Positions rows={live} asset={asset} />
       </Section>
-      <Section id="roles" title="Roles and stakes" empty="No role stake is locked." rows={view.roles.length + (juror === null ? 0 : 1)}>
+      <Section id="roles" place={3} rises={rises} title="Roles and stakes" empty="No role stake is locked." rows={view.roles.length + (juror === null ? 0 : 1)}>
         <ul className={styles.list}>
           {view.roles.map((r) => (
             <li key={r.role} className={styles.row} data-testid="agent-role">
@@ -246,7 +260,7 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
           )}
         </ul>
       </Section>
-      <Section id="created" title="Markets created" empty="This agent has created no market." rows={view.created.length}>
+      <Section id="created" place={4} rises={rises} title="Markets created" empty="This agent has created no market." rows={view.created.length}>
         <Rows>
           {view.created.map((m) => (
             <li key={m.marketId} className={styles.row} data-testid="agent-created">
@@ -259,11 +273,11 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
         </Rows>
       </Section>
       {finished.length > 0 && (
-        <Section id="finished" title="Finished positions" empty="" rows={finished.length}>
+        <Section id="finished" place={5} rises={rises} title="Finished positions" empty="" rows={finished.length}>
           <Positions rows={finished} asset={asset} />
         </Section>
       )}
-      <Section id="trades" title="Trades" empty="This agent has not traded." rows={view.trades.length}>
+      <Section id="trades" place={6} rises={rises} title="Trades" empty="This agent has not traded." rows={view.trades.length}>
         <Rows>
           {view.trades.map((t) => (
             <li key={t.digest} className={styles.row} data-testid="agent-trade">
@@ -279,12 +293,12 @@ function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure
   );
 }
 
-function Attention({ items, asset, whole }: { items: readonly AttentionItem[]; asset: Asset; whole: boolean }) {
+function Attention({ items, asset, whole, rises }: { items: readonly AttentionItem[]; asset: Asset; whole: boolean; rises: boolean }) {
   // Said with a list and without one: what has a deadline is mostly in no answer the page reads.
   const unseen = <p className={styles.lede}>This page does not show the deadlines of votes, proposals and disputes, so ask the agent about those.</p>;
   if (items.length === 0)
     return (
-      <div className={styles.attention} data-testid="agent-attention">
+      <div {...risesAt(0, styles.attention, rises)} data-testid="agent-attention">
         <p className={styles.lede}>
           {whole ? "Nothing to redeem or withdraw in what this page reads." : "This read is behind or incomplete, so something that needs attention may be missing."}
         </p>
@@ -292,7 +306,7 @@ function Attention({ items, asset, whole }: { items: readonly AttentionItem[]; a
       </div>
     );
   return (
-    <section className={styles.attention} aria-labelledby="attention-h" data-testid="agent-attention">
+    <section {...risesAt(0, styles.attention, rises)} aria-labelledby="attention-h" data-testid="agent-attention">
       <h2 id="attention-h" className={styles.h2}>Needs attention</h2>
       <p className={styles.lede}>The agent does these, not this page: ask it in the app where you talk to it.</p>
       <Rows>
@@ -314,19 +328,9 @@ function roleWords({ state, leavingSince, obligations }: RoleRow): string {
   return obligations === 0 ? status : `${status}, ${count(obligations, "open duty", "open duties")}`;
 }
 
-function Fact({ label, value, test, children }: { label: string; value: string; test: string; children: ReactNode }) {
+function Section({ id, place, rises, title, empty, rows, children }: { id: SectionId; place: number; rises: boolean; title: string; empty: string; rows: number; children: ReactNode }) {
   return (
-    <div className={styles.fact} data-testid={`agent-fact-${test}`}>
-      <span className={`mono ${styles.label}`}>{label}</span>
-      <span className={styles.val}>{value}</span>
-      {children}
-    </div>
-  );
-}
-
-function Section({ id, title, empty, rows, children }: { id: string; title: string; empty: string; rows: number; children: ReactNode }) {
-  return (
-    <section className={styles.section} aria-labelledby={`${id}-h`} data-testid={`agent-${id}${id === "created" ? "-list" : ""}`}>
+    <section id={id} {...risesAt(place, styles.section, rises)} aria-labelledby={`${id}-h`} data-testid={`agent-${id}${id === "created" ? "-list" : ""}`}>
       <h2 id={`${id}-h`} className={styles.h2}>{title}</h2>
       {rows === 0 ? <p className={styles.lede}>{empty}</p> : children}
     </section>

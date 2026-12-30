@@ -12,6 +12,17 @@
 .button:enabled:hover { background: var(--ink); color: var(--paper); }
 .button:disabled { opacity: 0.6; cursor: default; }
 
+/* The button and, beside it, what it does or how it went. */
+.wallet { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; row-gap: 8px; margin-top: 12px; max-width: 720px; }
+/* One place for both lines: the status is empty, and takes no height, while the note is shown. */
+.walletWords { flex: 1 1 240px; min-width: 0; font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
+.walletStatus { color: var(--ink); }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; list-style: none; margin: 0; padding: 0; }
+.choices li { max-width: 100%; }
+.choices button { max-width: 100%; text-transform: none; overflow-wrap: anywhere; }
+/* Without scripting the button could do nothing. */
+@media (scripting: none) { .wallet { display: none; } }
+
 .opened { margin-top: 12px; }
 .others { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
 .agents { display: flex; flex-wrap: wrap; column-gap: 4px; list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 14px; }
@@ -37,9 +48,18 @@
   .fact:not(:nth-child(3n + 1)) { padding-left: 16px; border-left: 1px solid var(--rule); }
   .fact:nth-child(n + 4) { border-top: 1px solid var(--rule); }
 }
-.val { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--ink); }
+.val { justify-self: start; max-width: 100%; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--ink); }
+/* A figure that leads to its section: its link covers the whole of it. */
+.fact { position: relative; }
+.jump { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; color: inherit; text-decoration: none; }
+.jump::after { content: ""; position: absolute; inset: 0; }
+.jump:focus-visible { outline: none; }
+.jump:focus-visible::after { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+.jump:focus-visible .val { color: var(--cobalt); }
+.arrow { display: inline-block; margin-left: 0.5em; color: var(--cobalt); }
 
-.section { margin-top: clamp(40px, 6vw, 64px); }
+/* Where a figure's link lands: below the sticky header, which is under 96px at every width. */
+.section { margin-top: clamp(40px, 6vw, 64px); scroll-margin-top: 96px; }
 .h2 { font-size: clamp(24px, 2.6vw, 32px); letter-spacing: -0.03em; line-height: 1.15; }
 .list { list-style: none; margin: 20px 0 0; padding: 0; border-top: 2px solid var(--ink); }
 .more summary { min-height: 44px; padding-block: 12px; font-family: var(--font-mono); font-size: 13px; cursor: pointer; color: var(--cobalt); }
@@ -59,3 +79,40 @@
   .row, .position { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .name { grid-column: 1 / -1; }
 }
+
+/* A row, or a line of what needs attention, shows where the pointer or the keyboard is. The colour reaches a little past
+   the row on both sides, painted by shadows so that nothing moves. */
+.row, .item { --lit: color-mix(in srgb, var(--cobalt) 6%, var(--paper)); }
+.row:focus-within, .item:focus-within { background-color: var(--lit); box-shadow: -10px 0 0 var(--lit), 10px 0 0 var(--lit); }
+.row[data-status="claim"]:focus-within { box-shadow: -10px 0 0 var(--lit), -13px 0 0 var(--terracotta), 10px 0 0 var(--lit); }
+@media (hover: hover) {
+  .row:hover, .item:hover { background-color: var(--lit); box-shadow: -10px 0 0 var(--lit), 10px 0 0 var(--lit); }
+  .row[data-status="claim"]:hover { box-shadow: -10px 0 0 var(--lit), -13px 0 0 var(--terracotta), 10px 0 0 var(--lit); }
+  .jump:hover .val { color: var(--cobalt); }
+}
+
+/* All motion of the page is here, for those who have not asked for less of it. Nothing is hidden without it: each
+   animation ends on the element as it is drawn anyway. */
+@media (prefers-reduced-motion: no-preference) {
+  /* An agent's data comes in, part after part; --place is where a part stands. */
+  .rise { animation: rise 0.45s var(--ease-out) backwards; animation-delay: calc(min(var(--place), 5) * 60ms); }
+  /* A figure that the last Refresh changed. */
+  .changed { animation: changed 2.4s var(--ease-out); }
+  .row, .item { transition: background-color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out); }
+  .val { transition: color 0.2s var(--ease-out); }
+  .arrow { transition: transform 0.2s var(--ease-out); }
+  .jump:hover .arrow, .jump:focus-visible .arrow { transform: translateY(3px); }
+  /* Refresh at work: a line runs along the foot of the button. */
+  .refresh { position: relative; overflow: hidden; }
+  .refresh[data-busy]::after { content: ""; position: absolute; left: 0; bottom: 0; width: 40%; height: 2px; background: var(--cobalt); animation: working 1s ease-in-out infinite; }
+  /* The rest of a list opens to its height, where a browser can animate that. It is clipped above and below only: a row
+     that can be claimed has its bar to the left of the list. */
+  @supports (interpolate-size: allow-keywords) {
+    .more { interpolate-size: allow-keywords; }
+    .more::details-content { block-size: 0; clip-path: inset(0 -16px); transition: block-size 0.3s var(--ease-out), content-visibility 0.3s allow-discrete; }
+    .more[open]::details-content { block-size: auto; }
+  }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes changed { 0%, 30% { background-color: color-mix(in srgb, var(--terracotta) 30%, transparent); } 100% { background-color: transparent; } }
+@keyframes working { from { transform: translateX(-100%); } to { transform: translateX(250%); } }

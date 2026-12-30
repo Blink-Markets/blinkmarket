@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AddressForm } from "../../components/dashboard/AddressForm";
 import { AgentDashboard } from "../../components/dashboard/AgentDashboard";
+import { UseMyWallet } from "../../components/dashboard/UseMyWallet";
 import styles from "../../components/dashboard/AgentDashboard.module.css";
 import { API_BASE } from "../../lib/api/config.ts";
 import { openGraphFor, twitterFor } from "../../lib/seo.ts";
@@ -27,7 +28,7 @@ export default function DashboardPage() {
       <link rel="preconnect" href={API_BASE} crossOrigin="anonymous" />
       <h1 className={styles.title}>{TITLE}</h1>
       <p className={styles.lede}>See what an agent holds, has traded, has made and has locked. Everything here is public: the address is enough, and nothing asks for a key.</p>
-      <Suspense fallback={<div data-reading=""><AddressForm address="" /></div>}>
+      <Suspense fallback={<div data-reading=""><AddressForm address="" /><UseMyWallet shown={null} /></div>}>
         <AgentDashboard />
       </Suspense>
     </div>

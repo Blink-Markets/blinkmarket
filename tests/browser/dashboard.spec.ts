@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { AGENT, JUROR, MARKET_TITLE, accountBody, agentFill, agentPosition, deploymentBody, fillsBody, leavingRole, listItem, liveRoutes, marketsPageBody, positionsBody, shortRole } from "./live-fixtures.ts";
 import { API_ORIGIN, haveArrived, pageRequests, stubApi, watchErrors, type StubResponse } from "./helpers.ts";
 
@@ -194,6 +194,8 @@ test("a text that is no address is refused without a request, and an address nob
   expect(requests).toEqual([]);
   await page.goto(open(AGENT));
   await expect(page.getByTestId("agent-unknown")).toContainText("has not registered");
+  // A person who is not registered may have given their own wallet: an agent has one of its own.
+  await expect(page.getByTestId("agent-unknown")).toContainText("This may be your own wallet. Ask your agent for its address.");
 });
 
 test("a part that cannot be read is an error, never an empty list, and Try again reads anew", async ({ page }) => {
@@ -690,4 +692,624 @@ test("the header's pages wait while an agent is read", async ({ page }) => {
   await haveArrived(parts, ["/docs/roles"]);
   release();
   await haveArrived(parts, ["/docs/roles", ...HEADER_PAGES]);
+});
+
+// ---- The address from a browser wallet ----
+
+/** What a stubbed wallet answers to one request: the accounts, an error code, or nothing until the test releases it. */
+type Answer = { accounts: unknown } | { code: number } | "hold";
+type Stub = { announced?: { uuid: unknown; name: unknown; answers?: Answer[] }[]; injected?: Answer[] };
+type WalletLog = { searches: number; touched: number; asked: [string, unknown][]; other: string[] };
+type Stubbed = Window & { walletLog: WalletLog; release: (answer: Answer) => void };
+
+/**
+ * Stands in for browser wallets on every document: each announces itself as EIP-6963 has it, and `injected` is the older
+ * window.ethereum. What is asked, looked for and touched is recorded, and so is every address the page's history gets.
+ */
+async function stubWallets(page: Page, stub: Stub): Promise<string[]> {
+  const addresses: string[] = [];
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) addresses.push(frame.url());
+  });
+  await page.addInitScript((stub: Stub) => {
+    const log: WalletLog = { searches: 0, touched: 0, asked: [], other: [] };
+    const held: ((answer: Answer) => void)[] = [];
+    Object.assign(window, { walletLog: log, release: (answer: Answer) => held.shift()!(answer) });
+    const provider = (name: string, answers: Answer[]) => {
+      let n = 0;
+      const other = (method: string) => () => void log.other.push(method);
+      return {
+        async request(args: unknown) {
+          log.asked.push([name, args]);
+          let answer = answers[Math.min(n++, answers.length - 1)]!;
+          if (answer === "hold") answer = await new Promise<Answer>((resolve) => held.push(resolve));
+          if (typeof answer === "object" && "code" in answer) throw Object.assign(new Error("refused"), { code: answer.code });
+          return (answer as { accounts: unknown }).accounts;
+        },
+        on: other("on"),
+        enable: other("enable"),
+        send: other("send"),
+        sendAsync: other("sendAsync"),
+      };
+    };
+    const announced = (stub.announced ?? []).map((w) => ({
+      info: { uuid: w.uuid, name: w.name, icon: "data:image/svg+xml,<svg/>", rdns: "test.wallet" },
+      provider: provider(String(w.uuid), w.answers ?? [{ accounts: [] }]),
+    }));
+    window.addEventListener("eip6963:requestProvider", () => {
+      log.searches++;
+      for (const detail of announced) window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail }));
+    });
+    if (stub.injected !== undefined) {
+      const injected = provider("injected", stub.injected);
+      Object.defineProperty(window, "ethereum", { configurable: true, get: () => (log.touched++, injected) });
+    }
+  }, stub);
+  return addresses;
+}
+const walletLog = (page: Page) => page.evaluate(() => (window as unknown as Stubbed).walletLog);
+const release = (page: Page, answer: Answer) => page.evaluate((answer) => (window as unknown as Stubbed).release(answer), answer);
+/** The browser has been idle since, twice, where it can say so: what was about to happen has happened. */
+const idle = async (page: Page) => {
+  for (let i = 0; i < 2; i++) await page.evaluate(() => new Promise((resolve) => (window.requestIdleCallback ?? window.setTimeout)(resolve)));
+};
+
+const ASK = { method: "eth_requestAccounts" };
+const useWallet = (page: Page) => page.getByRole("button", { name: "Use my wallet" });
+const walletStatus = (page: Page) => page.getByTestId("wallet").getByRole("status");
+const WAITING = "Waiting for your wallet. Open it if it does not come up on its own.";
+const NO_WALLET = "No wallet was found in this browser. Paste the address above instead. On a phone, open this page in your wallet app's own browser.";
+const PENDING = "Your wallet already has a request open. Open the wallet and answer it.";
+const FAILED = "The wallet did not give an address. Try again, or paste the address above.";
+const NOTHING_TO_SIGN = "It only reads your address: there is nothing to sign.";
+
+test("Use my wallet asks for the address only on a click, once, and opens that dashboard in place", async ({ page }) => {
+  const errors = watchErrors(page);
+  await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: [{ accounts: [`0x${AGENT.slice(2).toUpperCase()}`] }] }], injected: [{ accounts: [OTHER] }] });
+  const { requests, unexpected } = await stubApi(page, agentRoutes());
+  await page.goto("./dashboard/");
+  await expect(useWallet(page)).toBeEnabled();
+  await expect(page.getByTestId("wallet")).toContainText(NOTHING_TO_SIGN);
+  // Nothing was looked for, touched or asked on load.
+  await idle(page);
+  expect(await walletLog(page)).toEqual({ searches: 0, touched: 0, asked: [], other: [] });
+  await page.evaluate(() => void (document.documentElement.dataset["same"] = "yes"));
+  await useWallet(page).click();
+  await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}$`));
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  // The same document: no page was loaded anew.
+  await expect(page.locator("html")).toHaveAttribute("data-same", "yes");
+  await expect(page.getByLabel("Agent's wallet address")).toHaveValue(AGENT);
+  await expect(walletStatus(page)).toHaveText("");
+  expect(await walletLog(page)).toEqual({ searches: 1, touched: 0, asked: [["a", ASK]], other: [] });
+  // Nothing about the wallet is kept: the browser has the list of agents opened, as for any of them.
+  expect(await page.evaluate(() => [Object.keys(localStorage), Object.keys(sessionStorage).filter((k) => !k.startsWith("__next")), document.cookie])).toEqual([["blink-agents"], [], ""]);
+  expect(requests.filter((r) => r.method !== "GET")).toEqual([]);
+  expect(unexpected).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a browser wallet that does not announce itself is asked for the address all the same", async ({ page }) => {
+  await stubWallets(page, { injected: [{ accounts: [AGENT] }] });
+  await stubApi(page, agentRoutes());
+  await page.goto("./dashboard/");
+  await idle(page);
+  expect((await walletLog(page)).touched).toBe(0);
+  await useWallet(page).click();
+  await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}$`));
+  const log = await walletLog(page);
+  expect([log.asked, log.other]).toEqual([[["injected", ASK]], []]);
+});
+
+test("several wallets are listed by name, as plain text, and only the chosen one is asked", async ({ page }) => {
+  const markup = 'First <img src="x" onerror="alert(1)">';
+  await stubWallets(page, {
+    announced: [
+      { uuid: "a", name: markup },
+      { uuid: "b", name: "B".repeat(500), answers: [{ accounts: [OTHER] }] },
+      { uuid: "a", name: "The first again" },
+      { uuid: 5, name: "A number for an id" },
+      { uuid: "c", name: "" },
+    ],
+    injected: [{ accounts: [AGENT] }],
+  });
+  await stubApi(page, { ...agentRoutes(), ...otherRoutes });
+  await page.goto("./dashboard/");
+  await useWallet(page).click();
+  await expect(walletStatus(page)).toHaveText("More than one wallet was found. Choose one.");
+  const wallet = page.getByTestId("wallet");
+  await expect(wallet.getByRole("button")).toHaveText(["Use my wallet", markup, "B".repeat(40)]);
+  await expect(wallet.locator("img")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+  expect((await walletLog(page)).asked).toEqual([]);
+  await wallet.getByRole("button", { name: "B".repeat(40) }).press("Enter");
+  await expect(page).toHaveURL(new RegExp(`\\?address=${OTHER}$`));
+  await expect(wallet.getByRole("button")).toHaveText(["Use my wallet"]);
+  await expect(useWallet(page)).toBeFocused();
+  const log = await walletLog(page);
+  expect([log.asked, log.touched]).toEqual([[["b", ASK]], 0]);
+});
+
+test("a wallet chosen after another is the one whose answer counts", async ({ page }) => {
+  const addresses = await stubWallets(page, { announced: [{ uuid: "a", name: "One", answers: ["hold"] }, { uuid: "b", name: "Two", answers: ["hold"] }] });
+  await stubApi(page, { ...agentRoutes(), ...otherRoutes });
+  await page.goto("./dashboard/");
+  for (const name of ["One", "Two"]) {
+    await useWallet(page).click();
+    await page.getByTestId("wallet").getByRole("button", { name }).click();
+    await expect(walletStatus(page)).toHaveText(WAITING);
+  }
+  await release(page, { accounts: [AGENT] });
+  await idle(page);
+  await expect(walletStatus(page)).toHaveText(WAITING);
+  await release(page, { accounts: [OTHER] });
+  await expect(page).toHaveURL(new RegExp(`\\?address=${OTHER}$`));
+  expect(addresses.filter((url) => url.includes(AGENT))).toEqual([]);
+});
+
+test("each way a wallet gives no address is said in plain words, and the button works again", async ({ page }) => {
+  const answers: [Answer, string][] = [
+    [{ code: -32603 }, FAILED],
+    // The person said no: nothing is said.
+    [{ code: 4001 }, ""],
+    [{ code: -32002 }, PENDING],
+    [{ accounts: [] }, FAILED],
+    [{ accounts: ["0x12"] }, FAILED],
+    [{ accounts: AGENT }, FAILED],
+    ["hold", WAITING],
+  ];
+  const errors = watchErrors(page);
+  await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: answers.map(([answer]) => answer) }] });
+  const { requests } = await stubApi(page, agentRoutes());
+  await page.goto("./dashboard/");
+  for (const [i, [, words]] of answers.entries()) {
+    await useWallet(page).click();
+    await expect.poll(async () => (await walletLog(page)).asked.length).toBe(i + 1);
+    await expect(walletStatus(page)).toHaveText(words);
+    await expect(page.getByText(NOTHING_TO_SIGN)).toBeVisible({ visible: words === "" });
+    await expect(useWallet(page)).toBeEnabled();
+  }
+  await release(page, { code: 4001 });
+  await expect(walletStatus(page)).toHaveText("");
+  expect((await walletLog(page)).asked.map(([, args]) => args)).toEqual(answers.map(() => ASK));
+  await expect(page.getByTestId("agent-hint")).toBeVisible();
+  expect(requests).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("without a wallet the page says what to do instead, and the field still works", async ({ page }) => {
+  await stubApi(page, agentRoutes());
+  const parts = pageRequests(page);
+  await page.goto("./dashboard/");
+  await useWallet(page).click();
+  await expect(walletStatus(page)).toHaveText(NO_WALLET);
+  await useWallet(page).click();
+  await expect(walletStatus(page)).toHaveText(NO_WALLET);
+  await haveArrived(parts, HEADER_PAGES);
+  await page.getByLabel("Agent's wallet address").fill(AGENT);
+  await page.getByRole("button", { name: "Show" }).click();
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+});
+
+test("a second click while the wallet holds the first request says so, and the first answer still counts", async ({ page }) => {
+  await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: ["hold", { code: -32002 }] }] });
+  await stubApi(page, agentRoutes());
+  await page.goto("./dashboard/");
+  await useWallet(page).click();
+  await expect(walletStatus(page)).toHaveText(WAITING);
+  await useWallet(page).click();
+  await expect(walletStatus(page)).toHaveText(PENDING);
+  await release(page, { accounts: [AGENT] });
+  await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}$`));
+});
+
+test("a late answer does nothing once another agent was opened or the page was left", async ({ page }) => {
+  const addresses = await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: ["hold"] }] });
+  const { requests } = await stubApi(page, { ...agentRoutes(), ...otherRoutes });
+  const arrived = beforeLeaving(page);
+  await page.goto(open(OTHER));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  await arrived();
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  const ask = async () => {
+    await useWallet(page).click();
+    await expect(walletStatus(page)).toHaveText(WAITING);
+  };
+  const late = async () => {
+    await release(page, { accounts: [THIRD] });
+    await idle(page);
+  };
+  const gone = () => expect(addresses.filter((url) => url.includes(THIRD))).toEqual([]);
+
+  // Another agent, from the list.
+  await ask();
+  await before(page).getByRole("link", { name: short(OTHER) }).click();
+  await expect(page).toHaveURL(new RegExp(`\\?address=${OTHER}$`));
+  await expect(walletStatus(page)).toHaveText("");
+  await late();
+  await expect(page).toHaveURL(new RegExp(`\\?address=${OTHER}$`));
+  gone();
+
+  // Back.
+  await ask();
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}$`));
+  await expect(walletStatus(page)).toHaveText("");
+  await late();
+  await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}$`));
+  gone();
+
+  // The page goes into the browser's memory of pages.
+  await ask();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+  await expect(walletStatus(page)).toHaveText("");
+  await late();
+  gone();
+
+  // Another page whose content is still on its way.
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route(/\/docs\/roles/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await ask();
+  await page.locator("footer").getByRole("link", { name: "Roles", exact: true }).click();
+  await late();
+  await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}$`));
+  gone();
+  arrive();
+  await expect(page).toHaveURL(/\/docs\/roles\/?$/);
+  expect(requests.filter((r) => r.path.includes(THIRD))).toEqual([]);
+});
+
+test("a late answer does nothing once the form was sent", async ({ page }) => {
+  const addresses = await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: ["hold"] }] });
+  const { requests } = await stubApi(page, { ...agentRoutes(), ...otherRoutes });
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route(new RegExp(`/dashboard/?\\?address=${OTHER}`), async (route) => {
+    if (route.request().resourceType() === "document") await held;
+    await route.continue();
+  });
+  const parts = pageRequests(page);
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  await useWallet(page).click();
+  await expect(walletStatus(page)).toHaveText(WAITING);
+  await haveArrived(parts, HEADER_PAGES);
+  await page.getByLabel("Agent's wallet address").fill(OTHER);
+  const asked = page.waitForRequest((request) => request.resourceType() === "document");
+  // The wallet answers in the same step: a page whose next one is on its way takes no more calls from the test.
+  await page.evaluate(async (answer) => {
+    document.querySelector("form")!.requestSubmit();
+    (window as unknown as Stubbed).release(answer);
+    for (let i = 0; i < 2; i++) await new Promise((resolve) => (window.requestIdleCallback ?? window.setTimeout)(resolve));
+  }, { accounts: [THIRD] });
+  await asked;
+  expect(addresses.filter((url) => url.includes(THIRD))).toEqual([]);
+  arrive();
+  await expect(page).toHaveURL(new RegExp(`\\?address=${OTHER}$`));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  expect(addresses.filter((url) => url.includes(THIRD))).toEqual([]);
+  expect(requests.filter((r) => r.path.includes(THIRD))).toEqual([]);
+});
+
+test("a wallet's address that is the one on screen is said to be, and adds no step to Back", async ({ page }) => {
+  await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: [{ accounts: [AGENT] }] }] });
+  await stubApi(page, agentRoutes());
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  const steps = await page.evaluate(() => history.length);
+  await useWallet(page).click();
+  await expect(walletStatus(page)).toHaveText("That is your wallet's address, and this page already shows it.");
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+});
+
+test("a wallet's address that nobody registered says it may be the person's own", async ({ page }) => {
+  await stubWallets(page, { announced: [{ uuid: "a", name: "Test wallet", answers: [{ accounts: [THIRD] }] }] });
+  const missing = { status: 404, body: {} };
+  await stubApi(page, {
+    [`/v1/accounts/${THIRD}`]: missing,
+    "/v1/deployment": { body: deploymentBody() },
+    [`/v1/accounts/${THIRD}/positions`]: { body: positionsBody([]) },
+    [`/v1/accounts/${THIRD}/fills`]: { body: fillsBody([]) },
+    "/v1/markets": { body: marketsPageBody([]) },
+    [`/v1/forecasters/${THIRD}`]: missing,
+  });
+  await page.goto("./dashboard/");
+  await useWallet(page).click();
+  await expect(page.getByTestId("agent-unknown")).toContainText("This may be your own wallet. Ask your agent for its address.");
+  expect(await page.evaluate((key) => localStorage.getItem(key), KEY)).toBeNull();
+});
+
+test.describe("without scripting the dashboard", () => {
+  test.use({ javaScriptEnabled: false });
+  test("offers no button that could do nothing", async ({ page }) => {
+    await page.goto("./dashboard/");
+    await expect(page.getByLabel("Agent's wallet address")).toBeVisible();
+    await expect(page.locator("button", { hasText: "Use my wallet" })).toBeHidden();
+    await expect(page.getByText(NOTHING_TO_SIGN)).toBeHidden();
+    // Also where the browser cannot tell the page that scripts are off.
+    await expect(page.locator("button", { hasText: "Use my wallet" })).toBeDisabled();
+  });
+});
+
+// ---- Motion and interaction ----
+
+const PARTS = ["agent-attention", "agent-facts", "agent-positions", "agent-roles", "agent-created-list", "agent-finished", "agent-trades"];
+/** For each part of a shown agent, the seconds it waits before it comes in; null where it does not come in. */
+const rises = (page: Page) =>
+  page.evaluate((parts) => parts.flatMap((part) => {
+    const element = document.querySelector(`[data-testid=${part}]`);
+    if (element === null) return [];
+    const style = getComputedStyle(element);
+    return [[part, style.animationName === "none" ? null : parseFloat(style.animationDelay), parseFloat(style.animationDuration)] as const];
+  }), PARTS);
+const animations = (page: Page) => page.evaluate(() => document.getAnimations().length);
+/** Routes whose second and later reads of the positions show the payout of market 9 as redeemed. */
+function redeeming(after: (read: number) => boolean = (read) => read > 1) {
+  const routes = agentRoutes();
+  let reads = 0;
+  return {
+    ...routes,
+    [`${account}/positions`]: () =>
+      after(++reads)
+        ? {
+            body: positionsBody([
+              agentPosition("7", { yesShares: "4" }),
+              agentPosition("8", { noShares: "2", marketState: "PROPOSED" }),
+              agentPosition("9", { marketState: "FINAL", finalOutcome: "YES", payoutMicros: "0", redeemedPayoutMicros: "3000000" }),
+              agentPosition("10", { marketState: "FINAL", finalOutcome: "NO", payoutMicros: "0", redeemedPayoutMicros: "5000000" }),
+            ]),
+          }
+        : routes[`${account}/positions`]!,
+  };
+}
+/** Opens the rest of a list and says how high it is at once, and what the whole of it takes. */
+const openRest = (summary: Locator) =>
+  summary.evaluate((element: HTMLElement) => {
+    const details = element.parentElement!;
+    element.click();
+    return { atOnce: details.getBoundingClientRect().height, whole: element.getBoundingClientRect().height + details.querySelector("ul")!.getBoundingClientRect().height };
+  });
+const refreshed = async (page: Page) => {
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+};
+
+test("an agent's data comes in part after part when it arrives, and not again on Refresh or Back", async ({ page }) => {
+  await stubApi(page, { ...redeeming(), ...liveRoutes() });
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  const first = await rises(page);
+  expect(first.map(([part]) => part)).toEqual(PARTS);
+  const delays = first.map(([, delay]) => delay);
+  expect(delays).not.toContain(null);
+  expect(delays).toEqual([...delays].sort((a, b) => a! - b!));
+  expect(delays[1]!).toBeGreaterThan(delays[0]!);
+  // Short: everything is in within a second.
+  for (const [part, delay, duration] of first) expect(delay! + duration, part).toBeLessThanOrEqual(1);
+  await refreshed(page);
+  expect((await rises(page)).map(([, delay]) => delay)).toEqual(PARTS.map(() => null));
+  await page.getByTestId("agent-positions").getByRole("link", { name: MARKET_TITLE }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
+  await page.goBack();
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  expect((await rises(page)).map(([, delay]) => delay)).toEqual(PARTS.map(() => null));
+});
+
+test("with reduced motion nothing moves, and everything is there at once", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const routes = redeeming();
+  const positions = routes[`${account}/positions`] as () => StubResponse;
+  let reads = 0;
+  await stubApi(page, {
+    ...routes,
+    [`${account}/positions`]: async () => {
+      if (++reads > 1) await held;
+      return positions();
+    },
+  });
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  expect(await animations(page)).toBe(0);
+  expect((await rises(page)).map(([part, delay]) => [part, delay])).toEqual(PARTS.map((part) => [part, null]));
+  expect(await page.evaluate((parts) => parts.map((part) => getComputedStyle(document.querySelector(`[data-testid=${part}]`)!).opacity), PARTS)).toEqual(PARTS.map(() => "1"));
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("button", { name: "Reading" })).toBeDisabled();
+  expect(await animations(page)).toBe(0);
+  release();
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("0 bUSD");
+  expect(await animations(page)).toBe(0);
+  const { atOnce, whole } = await openRest(page.getByTestId("agent-created-list").locator("summary"));
+  expect(atOnce).toBeGreaterThanOrEqual(whole);
+  await expect(page.getByTestId("agent-created").last()).toBeVisible();
+  await page.getByTestId("agent-trade").first().hover();
+  expect(await animations(page)).toBe(0);
+});
+
+test("after Refresh a fact that changed is marked, with the real number at once", async ({ page }) => {
+  await page.clock.install();
+  let claimed = false;
+  await stubApi(page, { ...redeeming(() => claimed), ...liveRoutes() });
+  await page.goto(open(AGENT));
+  const value = page.getByTestId("agent-fact-claimable");
+  await expect(value).toContainText("3 bUSD");
+  const marked = page.getByTestId("agent-facts").locator("[data-changed]");
+  await expect(marked).toHaveCount(0);
+  await refreshed(page);
+  await expect(marked).toHaveCount(0);
+  // Every text the figure has from here on is recorded: no number that was never true is among them.
+  await value.evaluate((fact) => {
+    const texts: string[] = [];
+    Object.assign(window, { texts });
+    new MutationObserver(() => {
+      const text = fact.querySelector("a > span:last-child")!.textContent!;
+      if (texts.at(-1) !== text) texts.push(text);
+    }).observe(fact, { subtree: true, childList: true, characterData: true });
+  });
+  claimed = true;
+  await refreshed(page);
+  await expect(marked).toHaveText(["0 bUSD"]);
+  expect(await page.evaluate(() => (window as unknown as { texts: string[] }).texts)).toEqual(["0 bUSD"]);
+  const mark = () => marked.evaluate((element) => element.getAnimations().length);
+  expect(await mark()).toBe(1);
+  // The next change is marked as well, also once the first mark has faded.
+  await marked.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
+  expect(await mark()).toBe(0);
+  claimed = false;
+  await refreshed(page);
+  await expect(marked).toHaveText(["3 bUSD"]);
+  expect(await mark()).toBe(1);
+  await refreshed(page);
+  await expect(marked).toHaveCount(0);
+  // Read again in the background on the way Back, which is no Refresh.
+  await page.getByTestId("agent-positions").getByRole("link", { name: MARKET_TITLE }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
+  await page.clock.fastForward(31_000);
+  claimed = true;
+  await page.goBack();
+  await expect(value).toContainText("0 bUSD");
+  await expect(marked).toHaveCount(0);
+});
+
+const JUMPS = [
+  ["claimable", "positions"],
+  ["positions", "positions"],
+  ["result", "finished"],
+  ["stake", "roles"],
+  ["created", "created"],
+] as const;
+
+test("each fact with a section leads to it, below the header, and the link keeps the address", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const errors = watchErrors(page);
+  const { requests } = await stubApi(page, agentRoutes());
+  await page.goto(open(AGENT));
+  for (const [fact, section] of JUMPS) {
+    const link = page.getByTestId(`agent-fact-${fact}`).getByRole("link");
+    await expect(link).toHaveAttribute("href", `#${section}`);
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`\\?address=${AGENT}#${section}$`));
+    const target = page.locator(`section#${section}`);
+    await expect(target).toBeFocused();
+    const [header, box] = [await page.locator("header").first().boundingBox(), await target.boundingBox()];
+    expect(box!.y, section).toBeGreaterThanOrEqual(header!.y + header!.height);
+    expect(box!.y, section).toBeLessThan(page.viewportSize()!.height);
+    await page.evaluate(() => window.scrollTo(0, 0));
+  }
+  await expect(page.getByTestId("agent-fact-forecasts").getByRole("link")).toHaveCount(0);
+  // The whole figure is the link, also below its words, and the keyboard sees where it is.
+  const words = page.getByTestId("agent-fact-claimable").getByText("from 1 position");
+  await page.evaluate(() => window.history.replaceState(null, "", window.location.search));
+  await words.scrollIntoViewIfNeeded();
+  const more = await words.boundingBox();
+  await page.mouse.click(more!.x + 4, more!.y + more!.height / 2);
+  await expect(page).toHaveURL(new RegExp(`#positions$`));
+  const stake = page.getByTestId("agent-fact-stake").getByRole("link");
+  await stake.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(stake).toBeFocused();
+  expect(await stake.evaluate((element) => getComputedStyle(element, "::after").outlineStyle)).toBe("solid");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("section#roles")).toBeFocused();
+  expect(requests.filter((r) => r.path === account)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("a figure leads to its section smoothly, unless less motion is asked for", async ({ page }) => {
+  await page.addInitScript(() => {
+    const scrolls: unknown[] = [];
+    Object.assign(window, { scrolls });
+    const scroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      scrolls.push(options ?? null);
+      return scroll.call(this, options);
+    };
+  });
+  await stubApi(page, agentRoutes());
+  await page.goto(open(AGENT));
+  const jump = page.getByTestId("agent-fact-created").getByRole("link");
+  const scrolled = () => page.evaluate(() => (window as unknown as { scrolls: unknown[] }).scrolls.at(-1));
+  await jump.click();
+  expect(await scrolled()).toEqual({ behavior: "smooth" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await jump.click();
+  expect(await scrolled()).toBeNull();
+});
+
+test("a result that no market has leads nowhere", async ({ page }) => {
+  await stubApi(page, agentRoutes(NOTHING_OWED));
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-fact-result")).toContainText("None yet");
+  await expect(page.getByTestId("agent-fact-result").getByRole("link")).toHaveCount(0);
+  await expect(page.getByTestId("agent-fact-stake").getByRole("link")).toHaveCount(1);
+});
+
+test("the rest of a list opens smoothly where the browser can, a row answers the pointer and the keyboard, and Refresh shows that it works", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const routes = agentRoutes();
+  let reads = 0;
+  await stubApi(page, {
+    ...routes,
+    [`${account}/positions`]: async () => {
+      if (++reads > 1) await held;
+      return routes[`${account}/positions`]!;
+    },
+  });
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  const can = await page.evaluate(() => CSS.supports("interpolate-size", "allow-keywords") && CSS.supports("selector(::details-content)"));
+  const summary = page.getByTestId("agent-created-list").locator("summary");
+  const { atOnce, whole } = await openRest(summary);
+  // Where it can be animated it starts closed, and ends with the whole of it either way.
+  expect(atOnce < whole).toBe(can);
+  const height = () => summary.evaluate((element) => element.parentElement!.getBoundingClientRect().height);
+  await expect.poll(height).toBeGreaterThanOrEqual(whole);
+  await expect(page.getByTestId("agent-created").last()).toBeVisible();
+
+  const colour = (row: Locator) => row.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const [hovered, focused] = [page.getByTestId("agent-trade").nth(1), page.getByTestId("agent-position").nth(2)];
+  const rest = await colour(hovered);
+  await hovered.hover();
+  await expect.poll(() => colour(hovered)).not.toBe(rest);
+  await focused.getByRole("link").focus();
+  await expect.poll(() => colour(focused)).not.toBe(rest);
+
+  const bar = () => page.getByRole("button", { name: /^(Refresh|Reading)$/ }).evaluate((button) => getComputedStyle(button, "::after").animationName);
+  expect(await bar()).toBe("none");
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("button", { name: "Reading" })).toBeDisabled();
+  expect(await bar()).not.toBe("none");
+  release();
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  expect(await bar()).toBe("none");
+
+  // Last, as it takes a while: the list closes the same way: slowed down, it is found on its way, not still whole and not closed at once.
+  await page.addStyleTag({ content: "details::details-content { transition-duration: 20s !important }" });
+  const [opened, closed] = [await height(), (await summary.boundingBox())!.height];
+  await summary.click();
+  await expect.poll(height).toBeLessThan(opened);
+  expect((await height()) > closed).toBe(can);
+});
+
+test("the line on where agents are kept arrives with the agent, so nothing moves down after it", async ({ page }) => {
+  await page.addInitScript(() => {
+    // Looked at in the same step as the change that first shows the figures: nothing is painted in between.
+    new MutationObserver((_, observer) => {
+      if (document.querySelector("[data-testid=agent-facts]") === null) return;
+      observer.disconnect();
+      Object.assign(window, { together: document.querySelector("[data-testid=agent-opened]") !== null });
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await stubApi(page, agentRoutes());
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { together: boolean }).together)).toBe(true);
 });

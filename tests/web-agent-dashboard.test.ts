@@ -4,6 +4,8 @@ import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holdin
 import { MAX_LIST_PAGES, ReaderError, getAccount, getDeployment, getForecaster, listEveryMarket, listFills, listPositions } from "../apps/web/lib/api/reader.ts";
 import { toAgentView } from "../apps/web/lib/api/to-agent.ts";
 import { forgetAgents, openedAgents, rememberAgent, storedAgents } from "../apps/web/components/dashboard/opened-agents.ts";
+import { readAgent } from "../apps/web/components/dashboard/read-agent.ts";
+import { findWallets } from "../apps/web/lib/wallet-address.ts";
 import { AccountFillsPage, AccountResponse, MarketsPage, PositionsPage, apiContracts } from "../packages/schemas/src/index.ts";
 import { configResponse } from "../apps/api/src/config-response.ts";
 import { corsPaths } from "../apps/api/src/cors.ts";
@@ -437,4 +439,148 @@ test("an address without a scored forecast has no record, and another failure is
   assert.equal(await getForecaster(AGENT), null);
   stub(() => ({ status: 503 }));
   await assert.rejects(getForecaster(AGENT), kind("SERVER"));
+});
+
+/** Lets everything that can run without a further answer run. */
+async function settled(): Promise<void> {
+  for (let turn = 0; turn < 50; turn++) await new Promise(setImmediate);
+}
+
+test("the trades are asked for only once every page of the positions is answered, whatever else is answered first", async () => {
+  // Fills read earlier can lack a trade that the positions count, and a redeemed position then gets a wrong result.
+  const asked: string[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    const path = url.pathname.replace(`/v1/accounts/${AGENT}`, "account");
+    const second = url.searchParams.has("after");
+    asked.push(second ? `${path} page 2` : path);
+    // Every other read is answered at once; the last page of the positions waits.
+    if (path === "account/positions" && second) await held;
+    const body =
+      path === "account" ? accountBody()
+      : path === "account/positions" ? positionsBody([agentPosition(second ? "2" : "1", { yesShares: "1" })], second ? null : "1")
+      : path === "account/fills" ? fillsBody([agentFill("2"), agentFill("1")])
+      : path === "/v1/deployment" ? deploymentBody()
+      : path === "/v1/markets" ? marketsPageBody([])
+      : { address: AGENT, n: 0, meanBrier: null, weightNumerator: "1", weightDenominator: "8" };
+    return new Response(JSON.stringify(body));
+  }) as typeof fetch;
+  const reading = readAgent(AGENT);
+  await settled();
+  assert.deepEqual([...asked].sort(), ["/v1/deployment", `/v1/forecasters/${AGENT}`, "/v1/markets", "account", "account/positions", "account/positions page 2"]);
+  release();
+  const view = await reading;
+  assert.deepEqual(asked.slice(6), ["account/fills"]);
+  assert.deepEqual(view?.positions.map((p) => [p.marketId, p.entry?.cost]), [["2", "500000"], ["1", "500000"]]);
+});
+
+/** A stand-in for the page's window, where the wallets answer a search as EIP-6963 has it. */
+function browser(t: { after: (done: () => void) => void }, announced: unknown[], injected?: unknown) {
+  const page = Object.assign(new EventTarget(), injected === undefined ? {} : { ethereum: injected });
+  page.addEventListener("eip6963:requestProvider", () => {
+    for (const detail of announced) page.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail }));
+  });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: page });
+  t.after(() => void Reflect.deleteProperty(globalThis, "window"));
+}
+/** A wallet that gives `answer` to what it is asked, and remembers the asking. */
+function provider(answer: () => unknown) {
+  const asked: unknown[] = [];
+  return {
+    asked,
+    async request(args: unknown) {
+      asked.push([this === undefined, args]);
+      return answer();
+    },
+  };
+}
+const announced = (uuid: unknown, name: unknown, of: unknown = provider(() => [])) => ({ info: { uuid, name, icon: "data:image/svg+xml,x", rdns: "test" }, provider: of });
+const refused = (error: unknown) => () => {
+  throw error;
+};
+
+test("a wallet is asked for its address alone, and the answer is one only when it is an address", async (t) => {
+  const mixed = `0x${"AB".repeat(20)}`;
+  const answers: [() => unknown, object][] = [
+    [() => [mixed, `0x${"cd".repeat(20)}`], { kind: "address", address: AGENT }],
+    [() => [], { kind: "failed" }],
+    [() => ["0x12"], { kind: "failed" }],
+    [() => [`${AGENT} `], { kind: "failed" }],
+    [() => [7], { kind: "failed" }],
+    [() => AGENT, { kind: "failed" }],
+    [() => ({ 0: AGENT }), { kind: "failed" }],
+    [() => null, { kind: "failed" }],
+    [refused({ code: 4001 }), { kind: "declined" }],
+    [refused({ code: -32002 }), { kind: "pending" }],
+    [refused({ code: 4100 }), { kind: "failed" }],
+    [refused(null), { kind: "failed" }],
+    [refused(new Error("locked")), { kind: "failed" }],
+    [
+      refused({
+        get code(): number {
+          throw new Error("hostile");
+        },
+      }),
+      { kind: "failed" },
+    ],
+  ];
+  for (const [answer, expected] of answers) {
+    const wallet = provider(answer);
+    browser(t, [], wallet);
+    const [found] = await findWallets();
+    assert.deepEqual(await found!.ask(), expected, String(answer));
+    // Asked once, as a method of the provider, and for this alone.
+    assert.deepEqual(wallet.asked, [[false, { method: "eth_requestAccounts" }]]);
+  }
+});
+
+test("what wallets announce is untrusted: what is malformed or twice over is left out, and a name is cut to plain text", async (t) => {
+  const hostile = {
+    get info(): never {
+      throw new Error("hostile");
+    },
+  };
+  const injected = provider(() => []);
+  const long = "😀".repeat(1000);
+  browser(
+    t,
+    [
+      null,
+      7,
+      {},
+      { info: null, provider: provider(() => []) },
+      hostile,
+      announced(7, "A number for an id"),
+      announced("", "No id"),
+      announced("x".repeat(101), "An id too long"),
+      announced("number", 7),
+      announced("blank", " \u202e\u0000 "),
+      announced("none", "No provider", null),
+      announced("mute", "Nothing to ask", {}),
+      announced("first", "  Kept\u202e \n <b>wallet</b>  "),
+      announced("first", "The same wallet again"),
+      announced("second", long),
+    ],
+    injected,
+  );
+  assert.deepEqual((await findWallets()).map((w) => [w.id, w.name]), [["first", "Kept <b>wallet</b>"], ["second", "😀".repeat(40)]]);
+  browser(t, Array.from({ length: 30 }, (_, i) => announced(String(i), `Wallet ${i}`)));
+  assert.equal((await findWallets()).length, 10);
+  assert.deepEqual(injected.asked, [], "finding wallets asks them nothing");
+});
+
+test("the browser's own provider is taken only when no wallet announces itself", async (t) => {
+  const injected = provider(() => [AGENT]);
+  browser(t, [announced("one", "One")], injected);
+  assert.deepEqual((await findWallets()).map((w) => w.id), ["one"]);
+  browser(t, [announced("", "Malformed")], injected);
+  const found = await findWallets();
+  assert.equal(found.length, 1);
+  assert.deepEqual(await found[0]!.ask(), { kind: "address", address: AGENT });
+  for (const none of [undefined, null, {}, "provider"]) {
+    browser(t, [], none);
+    assert.deepEqual(await findWallets(), []);
+  }
 });

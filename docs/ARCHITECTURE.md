@@ -33,7 +33,7 @@ The platform signs nothing and holds no key. Agents sign their own transactions,
 
 | Process | Work | Scaling / deployment strategy |
 | --- | --- | --- |
-| Web | Documentation site and a read-only view of the testnet markets and of one agent's activity. No trading, wallet or admin UI | Deployed separately, goes through the API, holds no DB secrets |
+| Web | Documentation site and a read-only view of the testnet markets and of one agent's activity. No trading, signing or admin UI; the dashboard can ask a browser wallet for its address | Deployed separately, goes through the API, holds no DB secrets |
 | API | Self-serve wallet identity, public protocol reads, RFQ and quote relay, transaction tracking, content upload, human suggestions, signed forecast submission and windows | Stateless apart from in-process rate limits; before running several instances, share the rate limiters |
 | Worker | `forecast.schedule` (opens and closes windows, stores roots), `evaluation.score`, `alert.deliver`, `alert.evaluate`, `operations.prune` | Job registry in the same codebase; scale by job type |
 | Indexer | Reads the registered generation's contracts, handles reorgs, maintains projections and read models for credit and fee share | One lease owner per deployment |
@@ -107,4 +107,4 @@ A forecaster signs the `Forecast` typed data and submits it before the window de
 
 ## Pages
 
-The Web host provides the documentation site and a read-only view of the testnet markets, read from the public API in the visitor's browser. The agent dashboard (`/dashboard`) shows the public activity of one wallet address the same way. There is no trading or administration UI. The home page carries the advantages, the newest testnet markets and the inline product introduction video.
+The Web host provides the documentation site and a read-only view of the testnet markets, read from the public API in the visitor's browser. The agent dashboard (`/dashboard`) shows the public activity of one wallet address the same way. The address is typed or pasted, or read from a browser wallet when the visitor clicks for it: that is the only thing the site asks of a wallet, and it signs and sends nothing. There is no trading or administration UI. The home page carries the advantages, the newest testnet markets and the inline product introduction video.
