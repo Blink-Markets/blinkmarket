@@ -1736,6 +1736,9 @@ test("the own-size finder takes only a test that nothing but its own size can re
   assert.deepEqual(own(`async function twice(page) { await page.goto("./"); }\n${calls}`), [true]);
   // A hook that may open a page before the test sets the size.
   assert.deepEqual(own(`test.beforeEach(async ({ page }) => { await page.goto("./"); });\ntest("a", async ({ page }) => { ${size} });`), [false]);
+  for (const hook of ["test.beforeEach(openHome);", 'test.beforeEach("opens", openHome);', "test.beforeAll(hooks.openHome);", "test.beforeEach(withPage(openHome));"]) {
+    assert.deepEqual(own(`async function openHome({ page }) { await page.goto("./"); }\n${hook}\ntest("a", async ({ page }) => { ${size} });`), [false], hook);
+  }
   assert.deepEqual(own(`test.beforeEach(async ({ page }) => { await stubApi(page, {}); });\ntest("a", async ({ page }) => { ${size} });`), [true]);
 });
 

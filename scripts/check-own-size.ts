@@ -78,12 +78,16 @@ export function findBrowserTests(path: string, text: string, helpers: readonly s
     if (!ts.isCallExpression(node)) return;
     const callee = node.expression.getText(file);
     const body = node.arguments.at(-1);
-    if (body === undefined || !(ts.isArrowFunction(body) || ts.isFunctionExpression(body))) return;
+    const inline = body !== undefined && (ts.isArrowFunction(body) || ts.isFunctionExpression(body));
     if (/^test\.(before|after)(Each|All)$/.test(callee)) {
-      walk(body.body, (n) => {
-        if (ts.isCallExpression(n) && !["stubApi", "marketsPageBody"].includes(n.expression.getText(file))) hooksOnlyStub = false;
-      });
+      // A hook given by name, or made by a call, is not read: it may open a page.
+      if (!inline) hooksOnlyStub = false;
+      else
+        walk(body.body, (n) => {
+          if (ts.isCallExpression(n) && !["stubApi", "marketsPageBody"].includes(n.expression.getText(file))) hooksOnlyStub = false;
+        });
     }
+    if (!inline) return;
     if (callee !== "test") return;
     const [fixtures, ...more] = body.parameters;
     const names = fixtures !== undefined && ts.isObjectBindingPattern(fixtures.name) ? fixtures.name.elements.map((e) => e.getText(file)) : [];

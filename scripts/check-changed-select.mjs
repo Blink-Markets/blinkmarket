@@ -36,6 +36,11 @@ export const alwaysRunTests = [
     reason: "because it reads the source of every script the runbook names",
     when: /^scripts\/[^/]+\.ts$/,
   },
+  {
+    file: "tests/ci-workflow.test.ts",
+    reason: "because it lists the browser tests through Playwright, to hold the parts of the browsers job to the whole suite",
+    when: /^tests\/browser\//,
+  },
 ];
 
 /**
