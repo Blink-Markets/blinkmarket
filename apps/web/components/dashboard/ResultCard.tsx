@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { count, jurorWords, money, resultSeries, rewardsWords, roleWords, signedMoney, timeWords, tokens, type AgentView } from "../../content/agent-view.ts";
+import { count, jurorWords, money, resultSeries, rewardsWords, roleWords, showsForecastScore, signedMoney, timeWords, tokens, type AgentView } from "../../content/agent-view.ts";
 import { hasTraded } from "./figures.ts";
 import { ResultChart } from "./ResultChart";
 import styles from "./ResultCard.module.css";
@@ -105,7 +105,7 @@ function Trading({ view, enter }: { view: AgentView; enter: boolean }) {
 /** What the roles of an agent that never traded have, the juror first; with nothing at all, that there is no activity. */
 function Held({ view }: { view: AgentView }) {
   const { asset, jurorAsset, juror, forecasts, roles, readAt } = view;
-  const forecaster = forecasts !== null || roles.some((r) => r.role === "Forecaster");
+  // The panel of the score stands for the role that only forecasts; a Trader has a stake beside its score.
   const others = roles.filter((r) => r.role !== "Forecaster");
   return (
     <div className={styles.held}>
@@ -117,7 +117,7 @@ function Held({ view }: { view: AgentView }) {
           <p>Rewards: {rewardsWords(juror.owed, asset)}</p>
         </div>
       )}
-      {forecaster && (
+      {showsForecastScore(view) && (
         <div className={styles.part} data-testid="agent-held-forecaster">
           <h2 className={`mono ${styles.label}`}>Forecast score</h2>
           <p className={styles.total}>{forecasts?.meanBrier == null ? "None yet" : forecasts.meanBrier.toFixed(3)}</p>

@@ -273,6 +273,13 @@ export function closeWords(closeAt: number, readAt: number): string {
   return `closes in ${Math.round(left / 86_400)} d`;
 }
 
+/**
+ * Whether the page speaks of a forecast score: there is a scored forecast, or the agent holds a role that forecasts
+ * (FORECASTER on p2-alpha-1, TRADER on the contracts after it). Role names are those the answer lists.
+ */
+export const showsForecastScore = ({ forecasts, roles }: Pick<AgentView, "forecasts" | "roles">): boolean =>
+  forecasts !== null || roles.some(({ role }) => role === "Forecaster" || role === "Trader");
+
 export function roleWords({ state, leavingSince, obligations }: RoleRow): string {
   const status =
     state === "active" ? "Active" : state === "short" ? "Stake below the minimum" : leavingSince === null ? "Leaving" : `Leaving since ${timeWords(leavingSince)}`;

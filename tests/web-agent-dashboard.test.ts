@@ -1,8 +1,9 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens } from "../apps/web/content/agent-view.ts";
+import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, showsForecastScore, signedMoney, tokens } from "../apps/web/content/agent-view.ts";
 import { MAX_LIST_PAGES, ReaderError, getAccount, getDeployment, getForecaster, listEveryMarket, listFills, listPositions } from "../apps/web/lib/api/reader.ts";
 import { toAgentView } from "../apps/web/lib/api/to-agent.ts";
+import { figuresOf } from "../apps/web/components/dashboard/figures.ts";
 import { forgetAgents, openedAgents, rememberAgent, storedAgents } from "../apps/web/components/dashboard/opened-agents.ts";
 import { readAgent } from "../apps/web/components/dashboard/read-agent.ts";
 import { findWallets } from "../apps/web/lib/wallet-address.ts";
@@ -244,6 +245,51 @@ test("every amount is counted and named in the unit of the deployment, 6 decimal
 });
 
 const COOLDOWN = 86_400;
+// A deployment lists only the roles it has: TAKER and FORECASTER on p2-alpha-1, one TRADER after it. The page takes the
+// names from the answer. The answers here are built around the schema, which has one list of names at a time.
+const answerWith = (roles: Record<string, object>): View["account"] => ({ ...AccountResponse.parse(accountBody()), roles: roles as View["account"]["roles"] });
+const viewWith = (roles: Record<string, object>, forecaster: View["forecaster"] = null) =>
+  toAgentView(
+    {
+      asset: BUSD,
+      jurorAsset: BLINK_TOKEN,
+      roleExitCooldown: 86_400,
+      minRoleStake: "100000000",
+      account: answerWith(roles),
+      positions: { items: [], more: false, stale: false },
+      fills: { items: [], more: false, stale: false },
+      markets: { items: [], more: false, stale: false },
+      forecaster,
+    },
+    NOW,
+  );
+const none = { hasRole: false, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
+const held = { hasRole: true, active: true, stakeMicros: "100000000", exitRequestedAt: null, openObligations: 0, credit: 0 };
+const scored = { address: AGENT, n: 3, meanBrier: 0.2, weightNumerator: "1", weightDenominator: "10" };
+const scoreOf = (view: ReturnType<typeof viewWith>) => figuresOf(view, []).filter((f) => f.test === "forecasts").map((f) => [f.value, ...f.notes]);
+
+test("each role is named as the answer names it, and a role the answer lacks is not there", () => {
+  const view = viewWith({ MAKER: held, TRADER: { ...held, hasRole: false, stakeMicros: "90000000" } });
+  assert.deepEqual(view.roles.map((r) => [r.role, r.state]), [["Maker", "active"], ["Trader", "short"]]);
+  assert.match(view.attention.map((item) => attentionWords(item, view)).join(), /^Trader stake is 90 bUSD, below the minimum of 100 bUSD/);
+  assert.equal(view.stake, "190000000");
+  assert.doesNotMatch(JSON.stringify([view, figuresOf(view, ["roles"])]), /undefined|Taker|Forecaster/);
+  // Two roles on p2-alpha-1, and two they stay: who only forecasts cannot trade.
+  assert.deepEqual(viewWith({ TAKER: held, FORECASTER: held }).roles.map((r) => r.role), ["Taker", "Forecaster"]);
+});
+
+test("the forecast score is shown once, for a scored forecast or a role that forecasts, and for no other", () => {
+  for (const role of ["FORECASTER", "TRADER"]) {
+    assert.deepEqual(scoreOf(viewWith({ [role]: held })), [["None yet"]], role);
+    assert.deepEqual(scoreOf(viewWith({ [role]: held }, scored)), [["0.200", "Mean Brier score of 3 answers; 0 is perfect, lower is better"]], role);
+    assert.equal(showsForecastScore(viewWith({ [role]: held })), true, role);
+  }
+  // A score stays when the role is gone.
+  assert.equal(scoreOf(viewWith({ TRADER: none }, scored)).length, 1);
+  assert.deepEqual(scoreOf(viewWith({ TAKER: held, MAKER: held })), []);
+  assert.equal(showsForecastScore(viewWith({ TRADER: none })), false);
+});
+
 /** The account's roles with some replaced. */
 const rolesOf = (roles: Record<string, object>) => ({ ...accountBody().roles, ...roles });
 const juror = (o: Partial<typeof JUROR>) => ({ ...JUROR, address: AGENT, openVotes: 0, rewardsOwed: "0", ...o });

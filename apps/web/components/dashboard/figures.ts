@@ -1,4 +1,4 @@
-import { count, formatUnits, tokens, type AgentView } from "../../content/agent-view.ts";
+import { count, formatUnits, showsForecastScore, tokens, type AgentView } from "../../content/agent-view.ts";
 
 // The figures of the left card: today's numbers and the words under them, and the tab each one opens.
 
@@ -57,7 +57,7 @@ export function figuresOf(view: AgentView, present: readonly TabId[]): Figure[] 
   });
   if (created.length > 0 || has("Creator"))
     figures.push({ test: "created", label: "Markets created", value: String(created.length), to: to("created"), notes: created.length > 0 ? [`${created.filter((m) => m.open).length} open`] : [] });
-  if (forecasts !== null || has("Forecaster"))
+  if (showsForecastScore(view))
     figures.push({
       test: "forecasts",
       label: "Forecast score",
