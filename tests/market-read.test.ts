@@ -153,6 +153,42 @@ test("a full page of markets fits the website's limit, whatever size their specs
   assert.ok(largest.every((i: any) => i.spec.ok));
 });
 
+test("a specURI too long for the list is left out of it, and a full page of the largest markets fits the website's limit", async () => {
+  const ids = Array.from({ length: 100 }, (_, i) => i + 1);
+  const max = (2n ** 256n - 1n).toString();
+  // The most an accepted URI takes in JSON, and one byte more: a control character is 6 bytes there, a quote 2.
+  const kept = "\u0001".repeat(84) + '"' + "a".repeat(4);
+  assert.equal(Buffer.byteLength(JSON.stringify(kept)), 512);
+  const large = {
+    maxPairs: max,
+    mintedPairs: max,
+    escrowMicros: max,
+    feePoolMicros: max,
+    state: "CANCELLED",
+    finalOutcome: "INVALID",
+  };
+  const uriOf = (id: number) => (id === 1 ? kept + "a" : id === 2 ? "x".repeat(22_000) : kept);
+  const state = { ...readerContractState(), markets: ids.map((id) => readMarket(id, { ...large, specUri: uriOf(id) })) as ProtocolMarket[] };
+  const specs = content(Object.fromEntries(ids.map((id) => [hash(id), specOfSize(MARKET_SPEC_MAX_BYTES)])));
+  const app = api(fakeProtocolReader(state), {}, protocolManifest(), undefined, specs);
+  try {
+    const list = await app.inject("/v1/markets?limit=100");
+    assert.equal(list.statusCode, 200);
+    const { items } = parse("/v1/markets", list.json());
+    // Ids only: the difference between two whole lists is too large for the test runner to report.
+    const withUri = (uri: string) => items.filter((i: any) => i.market.specUri === uri).map((i: any) => i.market.marketId);
+    assert.deepEqual(withUri(""), ["1", "2"]);
+    assert.equal(withUri(kept).length, 98);
+    assert.ok(items.every((i: any) => i.spec.ok));
+    assert.ok(list.rawPayload.length <= MAX_BODY_BYTES, `the page is ${list.rawPayload.length} bytes, over ${MAX_BODY_BYTES}`);
+    // One market has it in full.
+    const detail = parse("/v1/markets/:id", (await app.inject("/v1/markets/2")).json());
+    assert.equal(detail.market.specUri, uriOf(2));
+  } finally {
+    await app.close();
+  }
+});
+
 test("spec route serves the exact stored bytes under the content security headers and carries index health in headers", async () => {
   const reader = fakeProtocolReader({
     ...seeded(),

@@ -71,7 +71,7 @@ The client has 39 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 
 | Method | Calls | Notes |
 | --- | --- | --- |
-| `listMarkets(query?)` | `GET /v1/markets` | `{ state, after, limit, order }`; a page of markets with their parsed spec. `order` is `asc` or `desc` and defaults to `asc` when omitted. `desc` returns the newest market ids first, and `after` then returns strictly smaller ids |
+| `listMarkets(query?)` | `GET /v1/markets` | `{ state, after, limit, order }`; a page of markets with their parsed spec. A `specUri` over 512 bytes as JSON is an empty string here; `getMarket` has it in full. `order` is `asc` or `desc` and defaults to `asc` when omitted. `desc` returns the newest market ids first, and `after` then returns strictly smaller ids |
 | `getMarket({ marketId })` | `GET /v1/markets/{id}` | The market, the parse of its spec bytes, its proposal (null before one) and the index health |
 | `getMarketSpec({ marketId }, specHash)` | `GET /v1/markets/{id}/spec` | Returns the parsed spec only if the keccak256 of the bytes equals the `specHash` you trust; otherwise throws `SPEC_HASH_MISMATCH` |
 | `listDisputes({ marketId }, query?)` | `GET /v1/markets/{id}/disputes` | A market's disputes |
