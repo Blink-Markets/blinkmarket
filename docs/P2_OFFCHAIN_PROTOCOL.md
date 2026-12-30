@@ -214,7 +214,7 @@ Forecasts
 
 Local alpha and tooling
 - The scenario takes about two minutes. It jumps the Anvil clock to `openAt`, `closeAt` and the challenge end; the forecast window runs in real time on the database clock. That clock has no offset: the API and worker refuse `blink.test_clock_offset_seconds`. Progress, Task 11, ran it all in real time; #273 added the jumps.
-- The worker's health listener is fixed at port 3002, so the harness refuses to start when it is taken (`ALPHA_WORKER_PORT_IN_USE`). Progress, Task 11.
+- The worker's health listener is on port 3002 unless `WORKER_PORT` says otherwise. The harness gives each service a free port, so it also starts while another process holds 3002. Progress, Task 11, had a fixed port.
 - The live-environment key check reads `/proc/<pid>/environ` and therefore runs on Linux only. Progress, Task 11.
 - `assertNoRoleKeys` is a name and shape rule. No legitimate configuration value is a bare 32-byte hex string today, and none can be passed through the environment. Progress, Task 11.
 - A deployment on chain 31337 fails, because every constructor reverts `WrongChain` off 84532, so local nodes must use chain ID 84532. Task 4 report (not committed to the repository).
