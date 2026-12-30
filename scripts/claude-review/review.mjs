@@ -47,7 +47,7 @@ try {
   failure = error;
 }
 
-const spent = `${result?.total_cost_usd ?? 0} USD, ${result?.num_turns ?? 0} turns`;
+const spent = `${(result?.total_cost_usd ?? 0).toFixed(2)} USD, ${result?.num_turns ?? 0} turns`;
 if (result?.subtype === "success" && !result.is_error && result.structured_output) {
   const { summary, findings } = result.structured_output;
   // The next job gets the review in one environment variable, which Linux holds to 128 KiB.

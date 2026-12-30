@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,6 +23,42 @@ const found: Review = {
 };
 const { review, comment } = workflow.jobs;
 const claude = review.steps.find((step) => step.id === "claude")!;
+const prompt = readFileSync("scripts/claude-review/prompt.md", "utf8");
+
+/** Runs the workflow's review step with an SDK in place of the real one: it records what it is asked, then runs `answers`. */
+function ask(answers: string) {
+  const folder = mkdtempSync(join(tmpdir(), "claude-review-"));
+  try {
+    cpSync("scripts/claude-review", join(folder, "script"), { recursive: true, filter: (path) => !path.includes("node_modules") });
+    const sdk = join(folder, "script/node_modules/@anthropic-ai/claude-agent-sdk");
+    mkdirSync(sdk, { recursive: true });
+    writeFileSync(join(sdk, "package.json"), '{ "type": "module", "exports": "./sdk.js" }');
+    writeFileSync(
+      join(sdk, "sdk.js"),
+      `import { writeFileSync } from "node:fs";
+      export async function* query(asked) {
+        writeFileSync(${JSON.stringify(join(folder, "asked.json"))}, JSON.stringify(asked));
+        yield { type: "system" };
+        ${answers}
+      }`,
+    );
+    const output = join(folder, "output");
+    const run = spawnSync("bash", ["-e", "-c", claude.run!], {
+      env: { PATH: process.env.PATH, HOME: folder, RUNNER_TEMP: folder, GITHUB_OUTPUT: output, GITHUB_TOKEN: "t", ANTHROPIC_API_KEY: "the-key" },
+      encoding: "utf8",
+    });
+    const asked = JSON.parse(readFileSync(join(folder, "asked.json"), "utf8")) as {
+      prompt: string;
+      options: { env: Record<string, string>; outputFormat: { type: string; schema: Schema } } & Record<string, unknown>;
+    };
+    return { asked, code: run.status, log: run.stdout + run.stderr, output: existsSync(output) ? readFileSync(output, "utf8") : "" };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+type Schema = { type: string; required: string[]; properties: Record<string, Schema>; items: Schema };
+const answer = (result: object) => `yield ${JSON.stringify({ type: "result", total_cost_usd: 1.5, num_turns: 9, ...result })};`;
+const reviewed = (value: Review) => answer({ subtype: "success", is_error: false, structured_output: value });
 
 test("only the label on a branch of this repository starts a review", () => {
   assert.deepEqual(workflow.on, { pull_request: { types: ["labeled"] } });
@@ -38,8 +74,8 @@ test("only the label on a branch of this repository starts a review", () => {
 });
 
 test("the review of the pull request's head reaches the comment", () => {
-  assert.deepEqual(review.steps[0]!.with, { ref: "${{ github.event.pull_request.head.sha }}", "fetch-depth": 0 });
-  assert.deepEqual(review.outputs, { review: "${{ steps.claude.outputs.structured_output }}" });
+  assert.deepEqual(review.steps[0]!.with, { "fetch-depth": 0, "persist-credentials": false });
+  assert.deepEqual(review.outputs, { review: "${{ steps.claude.outputs.review }}" });
   assert.equal(comment.needs, "review");
   assert.deepEqual(comment.steps.at(-1)!.env, {
     GITHUB_TOKEN: "${{ github.token }}",
@@ -47,45 +83,76 @@ test("the review of the pull request's head reaches the comment", () => {
     PR_NUMBER: "${{ github.event.pull_request.number }}",
     PR_HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
   });
+  const { asked, code, log, output } = ask(reviewed(found));
+  assert.equal(code, 0, log);
+  assert.equal(output, `review=${JSON.stringify(found)}\n`);
+  assert.match(log, /^::notice::Reviewed for 1\.50 USD, 9 turns$/m);
   // The fields Claude must fill in are those the comment is made of.
-  const schema = JSON.parse(/^--json-schema '(.*)'$/m.exec(claude.with!.claude_args!)![1]!) as {
-    required: string[];
-    properties: { findings: { items: { required: string[] } } };
-  };
-  assert.deepEqual(schema.required.sort(), Object.keys(found).sort());
-  assert.deepEqual(schema.properties.findings.items.required.sort(), Object.keys(found.findings[0]!).sort());
+  const { type, schema } = asked.options.outputFormat;
+  const finding = schema.properties.findings!.items;
+  assert.equal(type, "json_schema");
+  for (const [fields, value] of [[schema, found], [finding, found.findings[0]!]] as const) {
+    assert.deepEqual([...fields.required].sort(), Object.keys(value).sort());
+    assert.deepEqual(Object.keys(fields.properties).sort(), Object.keys(value).sort());
+  }
+});
+
+test("a review of any length fits the one environment variable that carries it", () => {
+  const long = "\u4e2d".repeat(9_000);
+  const one = { severity: "Important" as const, file: long, line: 1, title: long, failure: long };
+  const { code, output } = ask(reviewed({ summary: long, findings: Array.from({ length: 50 }, () => one) }));
+  assert.equal(code, 0);
+  const kept = JSON.parse(output.slice("review=".length)) as Review;
+  assert.equal(kept.findings.length, 20);
+  // Linux's limit for one variable, with its name.
+  assert.ok(Buffer.byteLength(output) < 128 * 1024, `${Buffer.byteLength(output)} bytes`);
 });
 
 test("the job that reads the pull request cannot write, and the job that writes has no key", () => {
   assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.deepEqual(review.permissions, { contents: "read", "pull-requests": "read" });
+  assert.deepEqual(review.permissions, { contents: "read" });
   assert.deepEqual(comment.permissions, { contents: "read", "pull-requests": "write" });
-  // The key goes to the action alone: not to a step that runs a script, and not to the other job.
+  // The key goes to the review alone: not to the install or another step, and not to the other job.
   assert.equal(text.split("secrets.").length - 1, 1);
-  assert.equal(claude.with!.anthropic_api_key, "${{ secrets.ANTHROPIC_API_KEY }}");
-  // Without a token of its own the action would use the Claude GitHub App's, which can write.
-  assert.equal(claude.with!.github_token, "${{ github.token }}");
+  assert.deepEqual(claude.env, { ANTHROPIC_API_KEY: "${{ secrets.ANTHROPIC_API_KEY }}" });
 });
 
-test("Claude has only the tools that read, a spending limit, and an action pinned to a commit", () => {
-  // The whole list, since the last of two equal flags wins. No allow rule: it would open files outside the checkout,
-  // such as the process's own environment. No project settings: they are the pull request's.
-  assert.deepEqual(claude.with!.claude_args!.trim().split("\n").filter((line) => !line.startsWith("--json-schema ")), [
-    "--model sonnet",
-    "--max-turns 100",
-    "--max-budget-usd 5",
-    "--permission-mode dontAsk",
-    "--setting-sources user",
-    '--tools "Read,Grep,Glob"',
-  ]);
-  // Nor an input that prints what Claude reads into the public log, or that lets others start a run.
-  assert.deepEqual(Object.keys(claude.with!).sort(), ["anthropic_api_key", "claude_args", "github_token", "prompt"]);
-  assert.match(claude.uses!, /^anthropics\/claude-code-action@[0-9a-f]{40}$/);
+test("Claude has only the tools that read, a spending limit, and nothing of the runner but the key", () => {
+  const { outputFormat, env, ...options } = ask(reviewed(found)).asked.options;
+  assert.ok(outputFormat);
+  // The whole list. No allow rule: it would open files outside the checkout, such as the process's own environment.
+  // No settings sources: the project's are the pull request's.
+  assert.deepEqual(options, {
+    model: "sonnet",
+    maxTurns: 100,
+    maxBudgetUsd: 5,
+    systemPrompt: { type: "preset", preset: "claude_code" },
+    tools: ["Read", "Grep", "Glob"],
+    permissionMode: "dontAsk",
+    settingSources: [],
+    strictMcpConfig: true,
+    persistSession: false,
+  });
+  assert.deepEqual(Object.keys(env).sort(), ["ANTHROPIC_API_KEY", "HOME", "PATH"]);
+  assert.equal(env.ANTHROPIC_API_KEY, "the-key");
+});
+
+test("the SDK is installed from its lockfile, at one exact version, without install scripts", () => {
+  const install = review.steps.find((step) => step.run?.startsWith("npm "))!;
+  assert.equal(install.run, 'npm ci --ignore-scripts --prefix "$RUNNER_TEMP/script"');
+  const read = (name: string) => JSON.parse(readFileSync(`scripts/claude-review/${name}`, "utf8")) as unknown;
+  const { dependencies } = read("package.json") as { dependencies: Record<string, string> };
+  assert.deepEqual(Object.keys(dependencies), ["@anthropic-ai/claude-agent-sdk"]);
+  assert.match(dependencies["@anthropic-ai/claude-agent-sdk"]!, /^\d+\.\d+\.\d+$/);
+  const { packages } = read("package-lock.json") as { packages: Record<string, { dependencies?: object; integrity?: string }> };
+  const { "": root, ...installed } = packages;
+  assert.deepEqual(root!.dependencies, dependencies);
+  for (const [name, { integrity }] of Object.entries(installed)) assert.match(integrity ?? "", /^sha512-/, name);
 });
 
 test("no text of the pull request is put into a command", () => {
   for (const step of [...review.steps, ...comment.steps]) assert.doesNotMatch(step.run ?? "", /\$\{\{/);
-  assert.doesNotMatch(claude.with!.prompt!, /\$\{\{/);
+  assert.equal(ask(reviewed(found)).asked.prompt, prompt);
 });
 
 test("Claude reads main's guide and checks, the pull request's own change, and its description", () => {
@@ -109,20 +176,33 @@ test("Claude reads main's guide and checks, the pull request's own change, and i
     writeFileSync(join(repository, "contracts/Vault.sol"), "contract Vault { function withdraw() external {} }\n");
     writeFileSync(join(repository, ".gitattributes"), "*.sol -diff\n");
     writeFileSync(join(repository, "pnpm-lock.yaml"), "locked\n");
-    commit();
+    const head = commit();
+    // The runner starts at GitHub's merge of the two, the only place an older branch has the script in.
+    git("switch", "-q", "--detach", "refs/remotes/origin/main");
+    git("merge", "-q", "--no-edit", head);
     writeFileSync(join(folder, "event.json"), JSON.stringify({ pull_request: { title: "$(touch x) title", body: null } }));
-    execFileSync("bash", ["-e", "-c", review.steps.find((step) => step.name === "Collect what the review reads")!.run!], {
+    const collect = review.steps.find((step) => step.name === "Collect what the review reads")!;
+    assert.deepEqual(collect.env, {
+      BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+      HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+      GIT_ATTR_SOURCE: "origin/main",
+    });
+    execFileSync("bash", ["-e", "-c", collect.run!], {
       cwd: repository,
       env: {
         ...process.env,
         BASE_SHA: git("rev-parse", "origin/main"),
+        HEAD_SHA: head,
+        GIT_ATTR_SOURCE: collect.env.GIT_ATTR_SOURCE,
         RUNNER_TEMP: folder,
         GITHUB_WORKSPACE: repository,
         GITHUB_EVENT_PATH: join(folder, "event.json"),
       },
     });
+    assert.equal(git("rev-parse", "HEAD"), head);
+    assert.ok(existsSync(join(folder, "script/review.mjs")));
     const given = (name: string) => {
-      assert.ok(claude.with!.prompt!.includes(`.claude-review/${name}`), `the prompt names ${name}`);
+      assert.ok(prompt.includes(`.claude-review/${name}`), `the prompt names ${name}`);
       return readFileSync(join(repository, ".claude-review", name), "utf8");
     };
     assert.equal(given("REVIEW.md"), "main's guide\n");
@@ -137,26 +217,24 @@ test("Claude reads main's guide and checks, the pull request's own change, and i
   }
 });
 
-test("a failed review says why, in one line of the log", () => {
-  const folder = mkdtempSync(join(tmpdir(), "claude-review-"));
-  const why = (result: object) => {
-    writeFileSync(join(folder, "execution.json"), JSON.stringify([{ type: "system" }, { type: "result", ...result }]));
-    const step = review.steps.find((one) => one.name === "Say why the review failed")!;
-    assert.equal(step.if, "failure() && steps.claude.outputs.execution_file");
-    return execFileSync("bash", ["-e", "-c", step.run!], { env: { ...process.env, EXECUTION: join(folder, "execution.json") }, encoding: "utf8" });
+test("a failed review fails the step and says why, in one line of the log", () => {
+  const why = (answers: string) => {
+    const { code, log, output } = ask(answers);
+    assert.deepEqual([code, output], [1, ""]);
+    return log;
   };
-  try {
-    assert.equal(
-      why({ subtype: "success", is_error: true, total_cost_usd: 0, result: "Refused\n::warning::x" }),
-      "::error::success, 0 USD: Refused ::warning::x\n",
-    );
-    assert.equal(
-      why({ subtype: "error_max_budget_usd", total_cost_usd: 5.01, errors: ["Reached maximum budget"] }),
-      "::error::error_max_budget_usd, 5.01 USD: Reached maximum budget\n",
-    );
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
+  // The SDK gives the result and then throws.
+  assert.equal(
+    why(answer({ subtype: "success", is_error: true, total_cost_usd: 0, result: "Refused\n::warning::x" }) + 'throw new Error("exit 1");'),
+    "::error::success, 0.00 USD, 9 turns: Refused ::warning::x\n",
+  );
+  assert.equal(
+    why(answer({ subtype: "error_max_budget_usd", is_error: true, errors: ["Reached maximum budget"] })),
+    "::error::error_max_budget_usd, 1.50 USD, 9 turns: Reached maximum budget\n",
+  );
+  assert.equal(why('throw new Error("no program");'), "::error::no result, 0.00 USD, 0 turns: no program\n");
+  assert.equal(why(answer({ subtype: "success", is_error: false })), "::error::success, 1.50 USD, 9 turns: no review came back\n");
+  assert.equal(why(`throw new Error("x".repeat(900));`).length, "::error::".length + 500 + 1);
 });
 
 /** Runs the workflow's own command as a runner does, against a GitHub that answers `status`. */
