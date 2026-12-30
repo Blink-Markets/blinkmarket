@@ -50,7 +50,6 @@ export const actions = {
   configurePages: "actions/configure-pages@v5",
   uploadPages: "actions/upload-pages-artifact@v3",
   deployPages: "actions/deploy-pages@v4",
-  claude: "anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23",
 };
 
 /**
