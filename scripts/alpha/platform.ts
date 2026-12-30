@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,6 +63,7 @@ import { assertNoRoleKeys } from "../../packages/runtime/src/index.ts";
 import { collateralOf, presets, type VaultDeployment } from "../../packages/schemas/src/index.ts";
 import { deployTestAsset, startAnvil, type Anvil } from "../../tests/helpers/anvil.ts";
 import { createTestDatabase } from "../../tests/helpers/database.ts";
+import { freePort } from "../../tests/helpers/free-port.ts";
 import { isReaperPlan, type ReaperMessage, type ReaperPlan } from "./reaper-messages.ts";
 
 /**
@@ -112,8 +113,6 @@ const REAPER_READY_TIMEOUT_MS = 30_000;
 const OUTBOX_DISPATCH_MS = 1000;
 const SCHEDULE_MS = 15_000;
 const TX_TRACKING_MS = 2000;
-// ponytail: fixed worker port, one stack at a time; switch to an ephemeral port if P3 needs concurrent stacks.
-const WORKER_PORT = 3002; // fixed in apps/worker/src/main.ts
 
 /**
  * Runs every cleanup step in order, even after one fails, then reports all failures together. A
@@ -185,27 +184,6 @@ function startHeartbeat(anvil: Anvil): Heartbeat {
  * a long window leaves the submitting actor time even when the plan lands late.
  */
 export const ALPHA_FORECAST_SCHEDULE = { preCloseLeadSeconds: 80, openSeconds: 80 } as const;
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const { port } = probe.address() as { port: number };
-  await new Promise<void>((resolve, reject) => probe.close((e) => (e ? reject(e) : resolve())));
-  return port;
-}
-
-async function assertPortFree(port: number, code: string) {
-  const probe = createServer();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      probe.once("error", reject);
-      probe.listen(port, "127.0.0.1", resolve);
-    });
-  } catch {
-    throw new Error(code + ": 127.0.0.1:" + port + " is taken");
-  }
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-}
 
 /** Polls `read` until it returns a value; the failure names what was awaited. */
 export async function waitFor<T>(
@@ -365,6 +343,7 @@ function platformEnvs(input: {
   apiUrl: string;
   apiPort: number;
   indexerPort: number;
+  workerPort: number;
   specDirectory: string;
   schedule: WindowSchedule;
   publicReadLimit?: { capacity: number; refillPerSecond: number };
@@ -401,6 +380,7 @@ function platformEnvs(input: {
     worker: {
       ...common,
       WORKER_ENABLED: "true",
+      WORKER_PORT: String(input.workerPort),
       WORKER_DATABASE_URL: input.databaseUrl("worker"),
       BLINK_DEPLOYMENT_ID: DEPLOYMENT_ID,
       FORECAST_PRE_CLOSE_LEAD_SECONDS: String(input.schedule.preCloseLeadSeconds),
@@ -501,7 +481,6 @@ async function startPostgresPlatform(
     })());
 
   try {
-    await assertPortFree(WORKER_PORT, "ALPHA_WORKER_PORT_IN_USE");
     // Before the first CREATE, so that the reaper can wait for this session.
     reaper.tell({ controlBackend: (control as pg.Client & { processID: number }).processID });
 
@@ -529,6 +508,7 @@ async function startPostgresPlatform(
     // The platform: three processes, each with an explicit environment and no key.
     const apiPort = await freePort();
     const indexerPort = await freePort();
+    const workerPort = await freePort();
     const apiUrl = "http://127.0.0.1:" + apiPort;
     await mkdir(specDirectory, { mode: 0o700 });
     cleanups.push(() => rm(specDirectory, { recursive: true, force: true }));
@@ -537,6 +517,7 @@ async function startPostgresPlatform(
       apiUrl,
       apiPort,
       indexerPort,
+      workerPort,
       specDirectory,
       schedule,
       ...(options.publicReadLimit === undefined ? {} : { publicReadLimit: options.publicReadLimit }),
@@ -572,7 +553,7 @@ async function startPostgresPlatform(
     await Promise.all([
       ready("API ready", apiUrl + "/health/ready", "api"),
       ready("chain index health", `http://127.0.0.1:${indexerPort}/health/chain-index`, "indexer"),
-      ready("worker ready", `http://127.0.0.1:${WORKER_PORT}/health/ready`, "worker"),
+      ready("worker ready", `http://127.0.0.1:${workerPort}/health/ready`, "worker"),
     ]);
 
     return {
@@ -583,7 +564,7 @@ async function startPostgresPlatform(
       rpcUrl: anvil.url,
       deploymentId: DEPLOYMENT_ID,
       indexerUrl: `http://127.0.0.1:${indexerPort}`,
-      workerUrl: `http://127.0.0.1:${WORKER_PORT}`,
+      workerUrl: `http://127.0.0.1:${workerPort}`,
       processes: platform,
       /** A login of the indexer role, for verifying the index against the journal. */
       indexerPool: pool("indexer"),
@@ -663,6 +644,7 @@ async function startPglitePlatform(
         apiUrl,
         apiPort,
         indexerPort: 0,
+        workerPort: 0,
         specDirectory,
         schedule,
         ...(options.publicReadLimit === undefined ? {} : { publicReadLimit: options.publicReadLimit }),

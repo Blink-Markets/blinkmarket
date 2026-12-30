@@ -217,14 +217,14 @@ test("the freshness line counts the latest window's changed sources, with the on
   await expect(page.getByTestId("freshness-line")).toContainText("3 sources changed (reported)");
 });
 
-test("the facts row fits at 900 px", async ({ page }) => {
+test("the facts row fits at 900 px", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 900 });
   await openMarket(page);
   const tight = await page.locator('[class*="fact"]').evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className));
   expect(tight).toEqual([]);
 });
 
-test("the market page does not overflow at 375 px, also with a long unbroken word in a reasoning", async ({ page }) => {
+test("the market page does not overflow at 375 px, also with a long unbroken word in a reasoning", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const long = `Long${"unbroken".repeat(60)}`;
   // Registered after openMarket's stub, so it answers first.
@@ -295,7 +295,7 @@ async function drawnAtTrueSize(chart: Locator) {
 const overflowOfPage = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 
 for (const width of [375, 320]) {
-  test(`at ${width} px the chart draws points and labels at true size, with 1, 6 and 30 windows`, async ({ page }) => {
+  test(`at ${width} px the chart draws points and labels at true size, with 1, 6 and 30 windows`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 375 ? 812 : 640 });
     for (const shown of [windows.slice(0, 1), windows, thirty]) {
       const chart = await openMarket(page, "OPEN", shown);
@@ -321,7 +321,7 @@ for (const width of [375, 320]) {
     }
   });
 
-  test(`at ${width} px the chart's tooltip stays inside the chart and clear of the pointed window`, async ({ page }) => {
+  test(`at ${width} px the chart's tooltip stays inside the chart and clear of the pointed window`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 375 ? 812 : 640 });
     const chart = await openMarket(page, "OPEN", thirty);
     await drawnAtTrueSize(chart);
@@ -346,7 +346,7 @@ for (const width of [375, 320]) {
   });
 }
 
-test("the chart redraws when the window is resized and takes its wide shape back", async ({ page }) => {
+test("the chart redraws when the window is resized and takes its wide shape back", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const chart = await openMarket(page, "OPEN", thirty);
   await expect(chart).toHaveAttribute("viewBox", "0 0 1000 340");
