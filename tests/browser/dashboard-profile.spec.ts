@@ -183,6 +183,10 @@ test("nothing moves once it is on screen: not when the agent arrives, nor for a 
   await tab(page, "Trades").click();
   await expect(page.getByTestId("agent-trade").first()).toBeVisible();
   expect(await places()).toEqual(before);
+  // The line of the agents opened before keeps its height once it has nothing to say.
+  await page.getByRole("button", { name: "Forget opened agents" }).click();
+  await expect(page.getByRole("button", { name: "Forget opened agents" })).toHaveCount(0);
+  expect(await places()).toEqual(before);
 });
 
 // ---- The trading result ----
@@ -245,6 +249,8 @@ test("the arrow keys, the pointer and a finger move a crosshair to a step, which
   await page.keyboard.press("End");
   await expect(total(page)).toHaveText("+0.6 bUSD");
   await expect(cross).toHaveCount(1);
+  await page.keyboard.press("ArrowLeft");
+  await expect(total(page)).toHaveText("+0.3 bUSD");
   await page.keyboard.press("Escape");
   await expect(cross).toHaveCount(0);
   await expect(totalOf(page)).toHaveText("All final markets");
