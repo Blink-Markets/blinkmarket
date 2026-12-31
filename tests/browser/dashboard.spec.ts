@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { AGENT, FAR, JUROR, MARKET_TITLE, accountBody, agentFill, agentPosition, agentRoutes, deploymentBody, fillsBody, leavingRole, listItem, liveRoutes, marketsPageBody, positionsBody, shortRole } from "./live-fixtures.ts";
-import { API_ORIGIN, haveArrived, pageRequests, stubApi, watchErrors, type StubResponse } from "./helpers.ts";
+import { API_ORIGIN, haveArrived, pageRequests, stubApi, watchErrors, watchReads, type StubResponse } from "./helpers.ts";
 
 const open = (address: string) => `./dashboard/?address=${address}`;
 const UNKNOWN = "This address has not registered with Blink. If it is your own wallet, use your agent's address.";
@@ -352,6 +352,7 @@ test("an agent opened again after a while stays when it cannot be read anew, and
 
 test("a Refresh that fails falls back to the newest read, and an agent the API forgot stays", async ({ page }) => {
   await page.clock.install();
+  const readByPage = await watchReads(page);
   let reads = 0;
   const held: (() => void)[] = [];
   const answers = [{ body: accountBody() }, { body: accountBody({ juror: JUROR }) }, { status: 503, body: {} }, { status: 404, body: {} }];
@@ -371,10 +372,11 @@ test("a Refresh that fails falls back to the newest read, and an agent the API f
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect.poll(() => held.length).toBe(2);
   await expect(juror).toHaveCount(0);
-  // The overtaken read ends first and is kept; then the Refresh fails.
-  const overtaken = page.waitForResponse((r) => r.url().endsWith(account) && r.ok());
+  // The overtaken read ends first and is kept; then the Refresh fails. It is kept once the page has read all its parts,
+  // which is later than the network ends them. Of the Refresh only the account is held: its other parts are read too.
   held[0]?.();
-  await (await overtaken).finished();
+  const others = ["/v1/deployment", `${account}/positions`, `${account}/fills`, "/v1/markets", `/v1/forecasters/${AGENT}`];
+  await expect.poll(() => readByPage([account, ...others])).toEqual([2, 3, 3, 3, 3, 3]);
   held[1]?.();
   const notice = page.getByTestId("agent-not-refreshed");
   await expect(notice).toBeVisible();
@@ -1527,6 +1529,14 @@ test("a dashboard opened or reloaded at a section goes to it, at once and below 
   await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
   await drawn(page);
   expect([await scrolls(page), await scrolled(page)]).toEqual([[["trades", null]], 0]);
+});
+
+test("a dashboard opened at a section moves the focus to it, with no ring", async ({ page }) => {
+  await stubApi(page, agentRoutes());
+  await page.goto(`${open(AGENT)}#trades`);
+  const section = page.locator("section#trades");
+  await expect(section).toBeFocused();
+  await expect(section).toHaveCSS("outline-style", "none");
 });
 
 // Where Back puts such a page is the browser's choice (for a URL with a place in it): the page adds no jump of its own.

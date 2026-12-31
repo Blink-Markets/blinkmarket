@@ -1,20 +1,39 @@
 // A page opened or reloaded at "#place" has no such place until the API has answered, after the browser has looked for
 // it. So the page goes there itself, once for the load of the document, and not once the visitor has done anything
-// (leaving the page takes a click or a key, so Back within the document never jumps). Where the browser reached the
-// document through its history, it is the browser that puts the page back.
+// (leaving the page takes a click or a key, so Back within the document never jumps). That holds only when this file
+// listens before the page answers a click, so HashLinks, which every page has, imports it too. Where the browser
+// reached the document through its history, it is the browser that puts the page back.
 
 let open = false;
 let reloaded = false;
+// Where a visitor who had scrolled away from the named place was when they reloaded: above it, how far down the page;
+// past it, how far past, as a negative number. In a page that is still short the browser cannot always put them back
+// there, so the tab keeps that one number, until it is closed. (history.state does not keep what is written while a page
+// unloads.) Storage can be turned off.
+const LEFT = "blink-left";
+let left = NaN;
 if (typeof window !== "undefined") {
   const type = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
   open = type !== "back_forward";
   reloaded = type === "reload";
+  try {
+    if (reloaded) left = Number(window.sessionStorage.getItem(LEFT) ?? NaN);
+  } catch {}
+  window.addEventListener("pagehide", () => {
+    const place = document.getElementById(window.location.hash.slice(1));
+    try {
+      const below = place === null ? 0 : place.getBoundingClientRect().top - parseFloat(getComputedStyle(place).scrollMarginTop);
+      if (Math.abs(below) <= 1) window.sessionStorage.removeItem(LEFT);
+      // Past the place it is the distance from it that holds, as parts above it can still be on their way in.
+      else window.sessionStorage.setItem(LEFT, String(below < 0 ? below : window.scrollY));
+    } catch {}
+  });
   for (const event of ["wheel", "touchstart", "keydown", "pointerdown"]) {
     window.addEventListener(event, () => (open = false), { once: true, passive: true });
   }
 }
 
-/** To be called when what holds `places` is first drawn: goes to the one of them that the URL names, at once. */
+/** To be called when what holds `places` is first drawn: goes to the one of them that the URL names, at once. Each has a tabindex. */
 export function land(places: readonly string[]): void {
   if (!open) return;
   open = false;
@@ -26,4 +45,20 @@ export function land(places: readonly string[]): void {
   // A place that is still coming in is drawn off its spot, and the page would land beside it.
   place.getAnimations().forEach((animation) => animation.finish());
   place.scrollIntoView();
+  // A visitor who had scrolled away from it before a reload gets their own place back, not the one the address names.
+  if (!Number.isNaN(left)) return window.scrollTo({ top: left < 0 ? window.scrollY - left : left, behavior: "instant" });
+  focusPlace(place);
+}
+
+/** Moves the focus as a link to the place does, with no ring (globals.css): a visitor asked for none by opening a page. */
+function focusPlace(place: HTMLElement): void {
+  place.dataset["landed"] = "";
+  const onBlur = () => {
+    // The window losing the focus blurs the place too, and it still has the focus then.
+    if (document.activeElement === place) return;
+    delete place.dataset["landed"];
+    place.removeEventListener("blur", onBlur);
+  };
+  place.addEventListener("blur", onBlur);
+  place.focus({ preventScroll: true });
 }

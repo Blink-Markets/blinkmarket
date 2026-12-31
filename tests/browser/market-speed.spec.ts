@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, NO_CONTENT, SUMMARIES, agentNote, batchBody, batchItem, defaultWindows, forecastView, forecastWindowView, forecastsBody, forecastsByWindow, freshnessBody, freshnessWindow, listItem, liveRoutes, marketBody, marketsRoute, noteHash, windowIdOfDay } from "./live-fixtures.ts";
-import { expectPlace, noteMoves, placeOf, stubApi, type StubResponse } from "./helpers.ts";
+import { expectPlace, noteMoves, placeOf, stubApi, watchReads, type StubResponse } from "./helpers.ts";
 
 // How the market pages load, against a stubbed API: nothing jumps, a visitor who comes back finds the page as it
 // was left, and the API and the site are asked no more than needed.
@@ -46,42 +46,6 @@ function held(response: (url: URL) => StubResponse) {
   let release: () => void = () => undefined;
   const until = new Promise<void>((resolve) => (release = resolve));
   return { handler: async (url = new URL("https://api.blinkmarket.xyz/v1/markets")) => (await until, response(url)), release: () => release() };
-}
-
-type ReadEnds = { __readEnds: string[] };
-/**
- * Records the path of every response whose body the page's own code has read to its end. The end of a response on the
- * network says nothing about that: the page gets the body later. What the page does with the body follows without a
- * pause, so a read of this record from the test already finds it done. The function it returns says how
- * often each path was read.
- */
-async function watchReads(page: Page) {
-  await page.addInitScript(() => {
-    const ends: string[] = ((window as unknown as ReadEnds).__readEnds = []);
-    const send = window.fetch.bind(window);
-    window.fetch = async (...request) => {
-      const response = await send(...request);
-      const body = response.body;
-      if (body === null) return response;
-      const open = body.getReader.bind(body) as () => ReadableStreamDefaultReader<Uint8Array>;
-      const getReader = () => {
-        const reader = open();
-        const read = reader.read.bind(reader);
-        reader.read = async () => {
-          const part = await read();
-          if (part.done) ends.push(new URL(response.url).pathname);
-          return part;
-        };
-        return reader;
-      };
-      Object.defineProperty(body, "getReader", { value: getReader });
-      return response;
-    };
-  });
-  return async (paths: readonly string[]) => {
-    const ends = await page.evaluate(() => (window as unknown as ReadEnds).__readEnds);
-    return paths.map((path) => ends.filter((end) => end === path).length);
-  };
 }
 
 for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as const) {
