@@ -3,7 +3,6 @@ import type {
   IdentityPrincipal,
   KeyScope,
   ProtocolReader,
-  TrackedTransaction,
   TrackedUpdate,
   TxLookup,
   TxTrackingStore,

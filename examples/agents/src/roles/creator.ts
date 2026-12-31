@@ -9,6 +9,8 @@
 // logged once as `reference_past` and the tick continues with the others. The intent stays, and so
 // does a saved attempt. A stored reference the market spec would refuse is `reference_invalid`, and a
 // latest block without a number or timestamp is `reference_unchecked`: both leave the item unsent.
+// An item whose bond and keeper reward cannot be paid keeps its intent, saves no attempt and is asked again
+// next tick; the tick goes on with the others. No new suggestion is claimed in a tick that could not pay a draft.
 // A new spec whose title, question and rules disagree about the threshold itself ("above" over ">=") is
 // logged once as `spec_inconsistent` and not saved, claimed or created; a corrected draft is taken later.
 // So is one that `parseMarketSpec` refuses, for its size or another rule (`spec_unreadable`): nobody could read its market.
@@ -56,7 +58,7 @@ import type { AgentContext } from "../lib/env.ts";
 import { confirmedHead, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import type { QuestionDraft } from "../lib/model.ts";
-import { ensureRoleShares, gasWithHeadroom, send } from "../lib/session.ts";
+import { InsufficientFunds, ensureRoleShares, gasWithHeadroom, send } from "../lib/session.ts";
 import type { CreateAttempt, CreateIntent } from "../lib/state.ts";
 
 /** The template of every class B and C market: no parser, one per class, shared by every creator. */
@@ -498,37 +500,45 @@ const intentOf = (draft: QuestionDraft, spec: MarketSpecV02, suggestionId?: stri
   };
 };
 
-/** Creates the item and, only after the chain says the market exists, marks it done and drops its intent. */
-async function finish(ctx: AgentContext, id: string, intent: CreateIntent, done: string[], mark: string) {
+/**
+ * Creates the item and, only after the chain says the market exists, marks it done and drops its intent.
+ * False when its bond cannot be paid.
+ */
+async function finish(ctx: AgentContext, id: string, intent: CreateIntent, done: string[], mark: string): Promise<boolean> {
   const reported = reportedOf(ctx);
   // A past or malformed reference does not get better, and an intent with no saved attempt has nothing in
   // flight that a chain read could find: it is not read again until the process restarts. One with a
   // saved attempt is still read, because its transaction may have landed anyway.
-  if (intent.attempt === undefined && reported.has(id)) return;
+  if (intent.attempt === undefined && reported.has(id)) return true;
   let outcome: Outcome;
   try {
     outcome = await createFor(ctx, id, intent);
   } catch (error) {
+    // Already logged. No attempt is saved, and the next item may be cheaper.
+    if (error instanceof InsufficientFunds) return false;
     // One frozen past intent must not stop the drafts and suggestions that follow it in this tick.
     if (!(error instanceof ReferenceRefusedError)) throw error;
     if (error.code === "HEAD_UNKNOWN") {
       // Not permanent: the next tick reads the head again.
       ctx.log("reference_unchecked", { key: intent.key, code: error.code });
-      return;
+      return true;
     }
     if (!reported.has(id)) {
       reported.add(id);
       ctx.log(error.code === "REFERENCE_INVALID" ? "reference_invalid" : "reference_past", { key: intent.key, code: error.code });
     }
-    return;
+    return true;
   }
-  if (outcome === "exhausted" || outcome === "waiting") return;
+  if (outcome === "exhausted" || outcome === "waiting") return true;
   done.push(mark);
   delete intentsOf(ctx)[id];
   await ctx.state.save();
+  return true;
 }
 
-async function createDrafts(ctx: AgentContext) {
+/** False when the bond of a draft could not be paid. */
+async function createDrafts(ctx: AgentContext): Promise<boolean> {
+  let paid = true;
   const created = actedOn(ctx, DRAFTS);
   const listed = new Map((await ctx.model.questions()).map((draft) => [draft.key, draft]));
   // Drafts still pending from an earlier tick come first, listed by the model now or not.
@@ -540,8 +550,9 @@ async function createDrafts(ctx: AgentContext) {
     const id = `draft:${key}`;
     const draft = listed.get(key);
     const intent = await intentFor(ctx, id, async () => (draft && canCreate(ctx, id, draft, draft.spec) ? intentOf(draft, draft.spec) : null));
-    if (intent) await finish(ctx, id, intent, created, key);
+    if (intent && !(await finish(ctx, id, intent, created, key))) paid = false;
   }
+  return paid;
 }
 
 /**
@@ -590,7 +601,7 @@ async function createClaimed(ctx: AgentContext) {
 
 export const creator: RoleTick = (ctx) =>
   withScanBudget(ctx, async () => {
-    await createDrafts(ctx);
-    await claimSuggestions(ctx);
+    // A claim takes a suggestion out of the open queue: none is made while a draft waits for funds.
+    if (await createDrafts(ctx)) await claimSuggestions(ctx);
     await createClaimed(ctx);
   }, "creator");

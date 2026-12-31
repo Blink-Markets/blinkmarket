@@ -8,12 +8,13 @@
 import { OUTCOME, ROLE, resolutionAbiFor, resolutionRulesOf } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import { confirmedHead, scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
-import type { RoleTick } from "../lib/loop.ts";
+import { isBackoff, type RoleTick } from "../lib/loop.ts";
 import {
   actedOn,
   approveBond,
   attempt,
   bondOf,
+  canPay,
   chainSeconds,
   choiceFor,
   listAll,
@@ -22,7 +23,7 @@ import {
   uploadEvidence,
   viewOf,
 } from "../lib/resolution.ts";
-import { InsufficientFunds, ensureRoleShares, ensureVaultShares } from "../lib/session.ts";
+import { ensureRoleShares, ensureVaultShares } from "../lib/session.ts";
 
 /** Market ids this proposer has proposed on, and dispute ids it has appealed (`state.acted`). */
 const PROPOSED = "proposer.proposed";
@@ -44,7 +45,7 @@ async function proposeDue(ctx: AgentContext, now: number) {
     if (choice === undefined) continue;
     const evidenceHash = await uploadEvidence(ctx, answer.evidence);
     const bond = await bondOf(ctx, ROLE.PROPOSER, ctx.deployment.params.proposerBondBps, market.maxPairs);
-    await ensureRoleShares(ctx, "proposer", bond);
+    if (!(await canPay(ensureRoleShares(ctx, "proposer", bond)))) continue;
     await approveBond(ctx, bond);
     const fields = { marketId: market.marketId };
     const done = await attempt(
@@ -132,13 +133,8 @@ async function appealLost(ctx: AgentContext, now: number) {
       if (now + params.commitSeconds + params.revealSeconds + params.appealSeconds >= market.hardDeadline) continue;
       if (!view || !(await ctx.model.appeal(view))) continue;
       // No role check: whoever has posted in this dispute may appeal without the role. A bond that cannot be paid
-      // (already logged) leaves the other appeals and the proposals of this tick to go on; it is asked again next tick.
-      try {
-        await ensureVaultShares(ctx, d.lastBond * 2n);
-      } catch (error) {
-        if (!(error instanceof InsufficientFunds)) throw error;
-        continue;
-      }
+      // leaves the other appeals and the proposals of this tick to go on; it is asked again next tick.
+      if (!(await canPay(ensureVaultShares(ctx, d.lastBond * 2n)))) continue;
       await approveBond(ctx, d.lastBond * 2n);
       const fields = { marketId: market.marketId, disputeId: dispute.disputeId };
       // A saved intent prevents another appeal while its transaction may still be pending.
@@ -169,6 +165,14 @@ async function appealLost(ctx: AgentContext, now: number) {
 export const proposer: RoleTick = (ctx) =>
   withScanBudget(ctx, async () => {
     const now = await chainSeconds(ctx);
-    await appealLost(ctx, now);
+    // A failing appeal must not keep the due proposals from being sent: it is thrown after them. A backoff is not held.
+    let failed: { error: unknown } | undefined;
+    try {
+      await appealLost(ctx, now);
+    } catch (error) {
+      if (isBackoff(error)) throw error;
+      failed = { error };
+    }
     await proposeDue(ctx, now);
+    if (failed) throw failed.error;
   }, "proposer");

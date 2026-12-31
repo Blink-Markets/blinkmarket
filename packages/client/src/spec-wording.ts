@@ -30,6 +30,13 @@ const AFTER = new RegExp(
 );
 // "= 5", "equal to 5", "exactly 5", "at 5": a text that also says what happens at the number itself.
 const EXACT = new RegExp(`(?:(?<![<>!=])=|\\b(?:equals?(?:\\s+to)?|exactly|precisely|at|is))\\s*${NUMBER}`, "gi");
+// "more than three", "three or more": a number written as a word, one to twelve, read only to leave a bound out.
+const WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const WORD = `(?<word>${WORDS.join("|")})\\b`;
+const WORDED = [
+  new RegExp(`(?:[<>≥≤]=?|\\b(?:at least|at most|${UP}|${DOWN})\\b(?:${OR_EQUAL})?)\\s*(?:the\\s+)?${WORD}`, "gi"),
+  new RegExp(`\\b${WORD}\\s*(?:%|[a-z]+)?\\s+(?:or|and)\\s+(?:more|greater|higher|above|less|fewer|lower|below)\\b`, "gi"),
+];
 const EXPONENT: Record<string, string> = { thousand: "e3", million: "e6", billion: "e9", trillion: "e12", k: "e3", m: "e6", b: "e9", t: "e12" };
 
 function thresholdOf(groups: Record<string, string | undefined>): number {
@@ -64,6 +71,9 @@ function boundsOf(text: string): Bound[] {
   // for certain either, and then no bound on that number is.
   const exact = new Set([...text.matchAll(EXACT)].map(({ groups }) => thresholdOf(groups!)));
   for (const b of bounds) if (!b.inclusive && exact.has(b.threshold)) unread.add(b.threshold);
+  // "more than three" is not read, so whether another bound of this text on 3 says all it means is not known.
+  for (const worded of WORDED)
+    for (const { groups } of text.matchAll(worded)) unread.add(WORDS.indexOf(groups!.word!.toLowerCase()) + 1);
   return bounds.filter((b) => !unread.has(b.threshold));
 }
 

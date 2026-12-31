@@ -11,6 +11,7 @@ import {
   approveBond,
   attempt,
   bondOf,
+  canPay,
   chainSeconds,
   choiceFor,
   listAll,
@@ -37,7 +38,7 @@ async function challenge(
   args: readonly unknown[],
 ) {
   const bond = await bondOf(ctx, ROLE.CHALLENGER, ctx.deployment.params.challengeBondBps, maxPairs);
-  await ensureRoleShares(ctx, "challenger", bond);
+  if (!(await canPay(ensureRoleShares(ctx, "challenger", bond)))) return;
   await approveBond(ctx, bond);
   const fields = { marketId };
   const done = await attempt(

@@ -69,6 +69,33 @@ test("a text with a strict and an inclusive bound on one number is left out, als
     assert.deepEqual(findThresholdConflicts(spec("More than 3?", "more than 3?", yes, "3 or less.")), [], yes);
 });
 
+test("a comparison with a number written as a word only withholds that number from its text", () => {
+  for (const question of [
+    "More than three launches, confirmed by at least 3 sources?",
+    "Three or more sources confirm more than 3 launches?",
+    "> 3 launches, from >= three sources?",
+    "Above 3 launches, from no fewer than the three sources?",
+    "More than 3 launches, on below three or more than 3 pads?",
+  ]) {
+    assert.deepEqual(findThresholdConflicts(spec("More than 3 launches?", question, "It happens.", "It does not.")), [], question);
+    assert.deepEqual(findThresholdConflicts(spec("At least 3 launches?", question, "It happens.", "It does not.")), [], question);
+  }
+  const words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+  for (const [i, word] of words.entries()) {
+    const n = i + 1;
+    assert.deepEqual(findThresholdConflicts(spec(`More than ${n}?`, `more than ${word}, at least ${n}?`, "Yes.", "No.")), [], word);
+  }
+  // It withholds only its own number from its own text: the other texts, and other numbers, are compared.
+  assert.deepEqual(
+    findThresholdConflicts(spec("More than 3 launches?", "More than three launches?", "At least 3 launches.", "Fewer launches.")),
+    [{ threshold: 3, inclusive: ["resolution.yes"], strict: ["title"] }],
+  );
+  assert.deepEqual(
+    findThresholdConflicts(spec("More than 3 launches?", "At least 3 launches, from more than five sources?", "It happens.", "It does not.")),
+    [{ threshold: 3, inclusive: ["question"], strict: ["title"] }],
+  );
+});
+
 test("each field can be the one that disagrees, in both directions", () => {
   const strictOf = (s: ReturnType<typeof spec>) => findThresholdConflicts(s).map((c) => [c.threshold, c.strict, c.inclusive]);
   assert.deepEqual(strictOf(spec("At least 5?", "at least 5?", "> 5", "< 5")), [[5, ["resolution.yes"], ["title", "question", "resolution.no"]]]);

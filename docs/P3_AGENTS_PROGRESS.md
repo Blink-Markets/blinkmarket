@@ -369,6 +369,17 @@ The optional demo (`examples/llm-agent`) ran for the first time, against generat
   - A struct argument given as an object fails with an unclear message; as an array it works. Fixed in the code since: an object for a signature whose fields have no names is refused as `STRUCT_ARG`, which says to pass an array of the fields in order or to name the fields in the signature.
 - **Not covered by any run:** signing a quote, a fill, challenging, and voting as a juror. They need a second participant or a dispute.
 
+## A bond that cannot be paid, and a failing appeal — 2026-12-31
+
+Issue #301, reference creator, proposer and challenger on a deployment with a vault.
+
+- **One item, not the tick.** A bond that cannot be paid (`InsufficientFunds`, logged as `insufficient_funds`) used to end the role's tick, so later and cheaper items never got a turn. It now leaves that item to the next tick and goes on, as the appeal loop did. Such a tick logs no `tick_error`. A role that is not held, a node failure, a 429 and a revert end the tick as before. The creator keeps the saved intent and records no attempt. It claims no new suggestion in a tick in which a draft could not be paid, as before, because a claim takes the suggestion out of `OPEN`; claimed suggestions are still written up.
+- **Appeals and proposals.** A failure in the proposer's appeal part no longer keeps the due proposals from being sent. It is thrown after them, so it is still a `tick_error`; a `429` or `503 INDEX_STALE` is thrown at once.
+- **Resent creations.** Two checks after the resend of a saved attempt had no test: an attempt just sent again is not given up on as unsent, and after an attempt is dropped a past reference is refused before the upload and the approval. No code changed for this.
+- **Tests.** `tests/agents-short-funds.test.ts` and `tests/agents-event-reads.test.ts`. The tests of the new behaviour failed before the change; the others fail with the fault they are for planted.
+- **Verification.** `pnpm check:changed`, the Anvil suites and `tests/alpha/autonomous.test.ts` passed on this change. A creator with 1 share on the local contracts skipped the draft it could not pay, created the cheaper one and asked for the first again on later ticks, with no attempt recorded. No Anvil suite runs a short proposer or challenger, or a failing appeal: the fake chain covers those.
+- **Known limits.** A suggestion that is claimed and cannot be paid does not hold back further claims, as before. While a draft stays unpayable, no new suggestion is claimed. An item that cannot be paid still costs its uploads every tick (and a challenger or proposer its model call). When a proposal fails in the same tick as an appeal, only the proposal's failure is reported; the appeal is tried again next tick.
+
 [examples/agent/run.ts]: https://github.com/Blink-Markets/blinkmarket/blob/c1afd5f/examples/agent/run.ts
 [packages/domain/src/gm-parser.ts]: https://github.com/Blink-Markets/blinkmarket/blob/366376b/packages/domain/src/gm-parser.ts
 [examples/agent/]: https://github.com/Blink-Markets/blinkmarket/tree/c1afd5f/examples/agent
