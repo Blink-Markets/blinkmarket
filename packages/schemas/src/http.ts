@@ -305,7 +305,7 @@ const contracts = [
       order: z.enum(["asc", "desc"]).optional(),
     }),
     description:
-      "Markets in id order, paged by after/limit (at most 100). order is asc or desc and defaults to asc when omitted; desc returns the newest market ids first, and after then returns strictly smaller ids. state, after and limit combine with either order. Each item carries the parseMarketSpec result of its stored spec bytes, or the reason there is none (SPEC_UNAVAILABLE); an unreadable spec never hides a market.",
+      "Markets in id order, paged by after/limit (at most 100). order is asc or desc and defaults to asc when omitted; desc returns the newest market ids first, and after then returns strictly smaller ids. state, after and limit combine with either order. Each item carries the parseMarketSpec result of its stored spec bytes, or the reason there is none (SPEC_UNAVAILABLE); an unreadable spec never hides a market. A specUri over 512 bytes as JSON is an empty string here; GET /v1/markets/:id has it in full.",
   }),
   operation("GET", "/v1/markets/:id", MarketDetail, {
     query: noQuery,

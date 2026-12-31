@@ -11,7 +11,7 @@
 // latest block without a number or timestamp is `reference_unchecked`: both leave the item unsent.
 // A new spec whose title, question and rules disagree about the threshold itself ("above" over ">=") is
 // logged once as `spec_inconsistent` and not saved, claimed or created; a corrected draft is taken later.
-// So is one over the size limit (`spec_too_large`), whose market nobody could read.
+// So is one that `parseMarketSpec` refuses, for its size or another rule (`spec_unreadable`): nobody could read its market.
 //
 // What is to be created is written to the saved state, with its exact spec bytes and hash, before
 // anything is sent. A later tick (or a restarted process) reuses those bytes, looks for a market of
@@ -40,13 +40,13 @@ import { decodeEventLog, keccak256, type Hex } from "viem";
 import {
   BlinkApiError,
   GM_LT_V1,
-  MARKET_SPEC_MAX_BYTES,
   QUESTION_CLASS,
   ROLE,
   agentAbi,
   collateralOf,
   findThresholdConflicts,
   parseMarketReference,
+  parseMarketSpec,
   referenceIsPast,
   templateIdFor,
   type MarketReference,
@@ -122,31 +122,31 @@ function wordingAgrees(ctx: AgentContext, id: string, draft: QuestionDraft): boo
   return false;
 }
 
-/** The items (by intent id) whose spec was refused for its size and already reported: said once per process. */
-const reportedSize = new WeakMap<AgentContext, Set<string>>();
+/** The items (by intent id) whose spec nobody could read and already reported: said once per process. */
+const reportedUnreadable = new WeakMap<AgentContext, Set<string>>();
 
-/** The exact text of a spec whose keccak256 goes on chain: what is measured is what is uploaded. */
+/** The exact text of a spec whose keccak256 goes on chain: what is checked is what is uploaded. */
 const textOf = (spec: MarketSpecV02) => JSON.stringify(spec);
 
 /**
- * True when the text of a spec, as it would be uploaded, is within the size the API and the client read. Asked when
- * `wordingAgrees` is, and again before a saved intent is created: an earlier version of the agent did not ask.
+ * True when the text of a spec, as it would be uploaded, is one the API and the client read. Asked before anything is
+ * saved, and again before a saved intent is created: an earlier version of the agent did not ask.
  */
-function sizeFits(ctx: AgentContext, id: string, key: string, text: string): boolean {
-  const bytes = Buffer.byteLength(text);
-  if (bytes <= MARKET_SPEC_MAX_BYTES) return true;
-  const reported = reportedSize.get(ctx) ?? new Set<string>();
-  reportedSize.set(ctx, reported);
+function isReadable(ctx: AgentContext, id: string, key: string, text: string): boolean {
+  const parsed = parseMarketSpec(new TextEncoder().encode(text));
+  if (parsed.ok) return true;
+  const reported = reportedUnreadable.get(ctx) ?? new Set<string>();
+  reportedUnreadable.set(ctx, reported);
   if (!reported.has(id)) {
     reported.add(id);
-    ctx.log("spec_too_large", { key, bytes, maxBytes: MARKET_SPEC_MAX_BYTES });
+    ctx.log("spec_unreadable", { key, reason: parsed.reason });
   }
   return false;
 }
 
-/** What is asked of the spec before anything is saved, claimed or created for it. */
+/** What is asked of the spec before anything is saved, claimed or created for it. The wording is compared only once it can be read. */
 const canCreate = (ctx: AgentContext, id: string, draft: QuestionDraft, spec: MarketSpecV02) =>
-  wordingAgrees(ctx, id, draft) && sizeFits(ctx, id, draft.key, textOf(spec));
+  isReadable(ctx, id, draft.key, textOf(spec)) && wordingAgrees(ctx, id, draft);
 
 const intentsOf = (ctx: AgentContext) => (ctx.state.data.intents ??= {});
 const actedOn = (ctx: AgentContext, action: string) => (ctx.state.data.acted[action] ??= []);
@@ -373,10 +373,10 @@ async function createFor(ctx: AgentContext, id: string, intent: CreateIntent): P
       await ctx.state.save();
     }
   }
-  // Nothing of this item is in flight here. The bytes are frozen, so the intent stays and is never sent.
-  if (!sizeFits(ctx, id, intent.key, intent.spec)) return "waiting";
   // Before the room is read: an item that is past is reported as past, not as having no room.
   await refuseIfPast(ctx, spec);
+  // Nothing of this item is in flight here. The bytes are frozen, so the intent stays and is never sent.
+  if (!isReadable(ctx, id, intent.key, intent.spec)) return "waiting";
   const { pairs, roomMicros } = await pairsAvailable(ctx, intent.maxPairs);
   if (pairs < 1n) {
     const reported = reportedRoom.get(ctx) ?? new Map<string, bigint>();

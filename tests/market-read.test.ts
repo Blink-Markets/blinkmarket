@@ -153,6 +153,53 @@ test("a full page of markets fits the website's limit, whatever size their specs
   assert.ok(largest.every((i: any) => i.spec.ok));
 });
 
+test("a specURI too long for the list is left out of it, and a full page of the largest markets fits the website's limit", async () => {
+  const ids = Array.from({ length: 100 }, (_, i) => i + 1);
+  const max = (2n ** 256n - 1n).toString();
+  // The most an accepted URI takes in JSON, and one byte more: a control character is 6 bytes there, a quote 2.
+  const kept = "\u0001".repeat(84) + '"' + "a".repeat(4);
+  assert.equal(Buffer.byteLength(JSON.stringify(kept)), 512);
+  const large = {
+    maxPairs: max,
+    mintedPairs: max,
+    escrowMicros: max,
+    feePoolMicros: max,
+    state: "CANCELLED",
+    finalOutcome: "INVALID",
+  };
+  const specs = content(Object.fromEntries(ids.map((id) => [hash(id), specOfSize(MARKET_SPEC_MAX_BYTES)])));
+  /** Serves a page of markets with these URIs; answers the ids listed with a given one, and market 2 by itself. */
+  const page = async (uriOf: (id: number) => string) => {
+    const state = { ...readerContractState(), markets: ids.map((id) => readMarket(id, { ...large, specUri: uriOf(id) })) as ProtocolMarket[] };
+    const app = api(fakeProtocolReader(state), {}, protocolManifest(), undefined, specs);
+    try {
+      const list = await app.inject("/v1/markets?limit=100");
+      assert.equal(list.statusCode, 200);
+      const size = list.rawPayload.length;
+      assert.ok(size <= MAX_BODY_BYTES, `the page is ${size} bytes, over ${MAX_BODY_BYTES}`);
+      const { items } = parse("/v1/markets", list.json());
+      assert.ok(items.every((i: any) => i.spec.ok));
+      const second = parse("/v1/markets/:id", (await app.inject("/v1/markets/2")).json());
+      // Ids only: the difference between two whole lists is too large for the test runner to report.
+      const withUri = (uri: string) => items.filter((i: any) => i.market.specUri === uri).map((i: any) => i.market.marketId);
+      return { withUri, second };
+    } finally {
+      await app.close();
+    }
+  };
+  // Every market has a long one: in full, they take the page over the limit.
+  const long = await page(() => "x".repeat(2_000));
+  assert.equal(long.withUri("").length, 100);
+  // The size is in bytes: 200 of these characters take 602.
+  const wide = "\u5e02".repeat(200);
+  const uriOf = (id: number) => (id === 1 ? kept + "a" : id === 2 ? "x".repeat(22_000) : id === 3 ? wide : kept);
+  const mixed = await page(uriOf);
+  assert.deepEqual(mixed.withUri(""), ["1", "2", "3"]);
+  assert.equal(mixed.withUri(kept).length, 97);
+  // One market has it in full.
+  assert.equal(mixed.second.market.specUri, uriOf(2));
+});
+
 test("spec route serves the exact stored bytes under the content security headers and carries index health in headers", async () => {
   const reader = fakeProtocolReader({
     ...seeded(),
