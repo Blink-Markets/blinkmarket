@@ -1,6 +1,7 @@
 import { presets } from "../packages/schemas/src/index.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import {
   chainIndexHealth,
   createChainIndexer,
@@ -259,7 +260,7 @@ test("a range that fails half-way leaves nothing of it in memory", async () => {
     await assert.rejects(indexer.syncOnce(), /rate limited/);
     delete s.readerOptions.agrees;
     assert.equal((await indexer.syncOnce()).advancedTo, 15n);
-    assert.equal(reads.projections, 1);
+    assert.deepEqual(reads, { projections: 1, journals: 1 });
     await matches();
     // The database fails at the commit: whether it was stored is not known, so the rows are read again.
     s.chain.mine([quoteFilled(3), makerDeposited(5n)]);
@@ -287,8 +288,11 @@ test("the journal in parts is the whole journal, in order, up to a block", async
     assert.equal(all.length, 6800);
     const parts = await read(s.chain.head);
     assert.deepEqual(parts.map((part) => part.length), [5000, 1800]);
-    assert.deepEqual(parts.flat(), all);
-    assert.deepEqual((await read(16n)).flat(), all.filter((e) => e.blockNumber <= 16n));
+    // Not `deepEqual`: the report of a difference between thousands of events takes gigabytes of memory.
+    assert.ok(isDeepStrictEqual(parts.flat(), all));
+    const early = (await read(16n)).flat();
+    assert.equal(early.length, 3400);
+    assert.ok(isDeepStrictEqual(early, all.slice(0, 3400)));
   } finally {
     await s.close();
   }
