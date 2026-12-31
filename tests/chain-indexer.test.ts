@@ -636,6 +636,28 @@ test("mid-range branch changes leave cursor and journal untouched", async () => 
     await s.close();
   }
 });
+test("a branch that changes between the two reads of the headers commits nothing", async () => {
+  const s = await setup();
+  try {
+    await s.indexer.syncOnce();
+    s.chain.mine([quoteFilled(2)]);
+    s.chain.mine([quoteFilled(3)]);
+    s.readerOptions.agrees = () => true;
+    // Block 15 is not the end of the range, so its first read is the last one of the first pass.
+    s.readerOptions.afterBlock = (n) => {
+      if (n !== 15n) return;
+      delete s.readerOptions.afterBlock;
+      s.chain.rewind(14n);
+      s.chain.mineTo(16n);
+    };
+    assert.equal((await s.indexer.syncOnce()).advancedTo, null);
+    assert.equal(s.readerOptions.afterBlock, undefined);
+    assert.equal((await s.cursor())?.blockNumber, 14n);
+    assert.equal((await s.store.loadCanonicalEvents("d1")).length, 4);
+  } finally {
+    await s.close();
+  }
+});
 test("projection drift refolds the journal and repairs every changed row", async () => {
   const s = await setup();
   try {

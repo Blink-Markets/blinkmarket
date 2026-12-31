@@ -5,11 +5,13 @@ import {
   emptyProtocolProjection,
   foldProtocolEvents,
   foldProtocolEventsInto,
+  mapInParallel,
   projectionChanges,
   type ProtocolProjection,
   type ProtocolEvent,
 } from "@blink/domain";
 import type { FoldParams } from "@blink/schemas";
+import { CHAIN_READS_AT_ONCE } from "@blink/ports";
 import type {
   ChainBlock,
   ChainGateReason,
@@ -335,11 +337,15 @@ export function createChainIndexer(deps: {
         if (!finalizedBlock) return result(cursor.gateReason);
         headers.set(finalized, finalizedBlock);
       }
-      for (const event of events) {
-        if (headers.has(event.blockNumber)) continue;
-        const header = await reader.block(event.blockNumber);
+      const heights = [...new Set(events.map((e) => e.blockNumber))].filter(
+        (height) => !headers.has(height),
+      );
+      const found = await mapInParallel(heights, CHAIN_READS_AT_ONCE, (height) =>
+        reader.block(height),
+      );
+      for (const [i, header] of found.entries()) {
         if (!header) return result(cursor.gateReason);
-        headers.set(event.blockNumber, header);
+        headers.set(heights[i]!, header);
       }
       // A log whose block is not the header read for its height in this pass came from another branch.
       if (
@@ -357,11 +363,15 @@ export function createChainIndexer(deps: {
           h.hash,
         ]),
       ];
-      for (const [height, hash] of anchors) {
-        const again = await reader.block(height);
-        if (!again || !sameHash(again.hash, hash))
-          return result(cursor.gateReason);
-      }
+      const unchanged = await mapInParallel(
+        anchors,
+        CHAIN_READS_AT_ONCE,
+        async ([height, hash]) => {
+          const again = await reader.block(height);
+          return !!again && sameHash(again.hash, hash);
+        },
+      );
+      if (!unchanged.every(Boolean)) return result(cursor.gateReason);
 
       // The projection in memory is taken out while it changes, and put back only when it is known to match the cursor.
       const held =

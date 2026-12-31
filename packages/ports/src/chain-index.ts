@@ -40,6 +40,9 @@ export interface ChainBlock {
   timestamp: bigint;
 }
 
+/** The most calls the indexer has open at a provider at once. */
+export const CHAIN_READS_AT_ONCE = 8;
+
 export interface ChainLogReader {
   chainId(): Promise<number>;
   head(): Promise<{ number: bigint; hash: string; timestamp: bigint }>;
@@ -173,4 +176,5 @@ export {
   hasRole,
   creditAt,
   emptyProtocolProjection,
+  mapInParallel,
 } from "@blink/domain";
