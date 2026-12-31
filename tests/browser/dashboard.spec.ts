@@ -291,9 +291,10 @@ test("rewards of a juror with no stake left come on top too", async ({ page }) =
 test("a time past what a date can hold is said to be not available, and the page stays", async ({ page }) => {
   const errors = watchErrors(page);
   const PAST = 8_640_000_000_001;
-  const markets = ["7", "8", "9", "10"].map((id) => listItem(id, { closeAt: PAST }));
+  // Far enough past it, a close also puts the labels under the result line out of range.
+  const markets = ["7", "8", "9", "10"].map((id) => listItem(id, { closeAt: id === "10" ? 10_000_000_000_000 : PAST }));
   await stubApi(page, agentRoutes({
-    [account]: { body: accountBody({ juror: { ...JUROR, unstakeReadyAt: PAST }, roles: { MAKER: leavingRole(PAST) } }) },
+    [account]: { body: accountBody({ juror: { ...JUROR, pendingUnstake: JUROR.staked, unstakeReadyAt: PAST }, roles: { MAKER: leavingRole(PAST) } }) },
     "/v1/markets": { body: marketsPageBody(markets) },
     [`${account}/fills`]: {
       body: fillsBody([
@@ -306,8 +307,8 @@ test("a time past what a date can hold is said to be not available, and the page
   }));
   await page.goto(open(AGENT));
   await expect(page.locator('[data-testid="agent-position"][data-status="open"]')).toContainText("close time not available");
-  await expect(page.getByTestId("agent-uncounted")).toHaveText("2 final markets not counted: not all trades or markets were read");
-  for (const [name, row, words] of [["Finished", "agent-position", "close time not available"], ["Trades", "agent-trade", "time not available"], ["Markets created", "agent-created", "close time not available"], ["Roles", "agent-roles", "Leaving since Not available"]] as const) {
+  await expect(page.getByTestId("agent-uncounted")).toHaveText("2 final markets not counted: not all trades or closes could be read");
+  for (const [name, row, words] of [["Finished", "agent-position", "close time not available"], ["Trades", "agent-trade", "time not available"], ["Markets created", "agent-created", "close time not available"], ["Roles", "agent-roles", "Leaving since Not available"], ["Roles", "agent-roles", "the wait ends Not available"]] as const) {
     await tab(page, name).click();
     await expect(page.getByTestId(row).first()).toContainText(words);
     await expect(page.getByRole("main")).not.toContainText(/NaN|undefined|Invalid/);
