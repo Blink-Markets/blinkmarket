@@ -43,7 +43,7 @@ function Trading({ view, enter }: { view: AgentView; enter: boolean }) {
   const chosen = steps[on];
   const label = <h2 className={`mono ${styles.label}`}>Trading result after fees</h2>;
   const missing = ever.uncounted > 0 && (
-    <p className={styles.missing} data-testid="agent-uncounted">{count(ever.uncounted, "final market", "final markets")} not counted: not all trades or markets were read</p>
+    <p className={styles.missing} data-testid="agent-uncounted">{count(ever.uncounted, "final market", "final markets")} not counted: not all trades or closes could be read</p>
   );
 
   if (ever.counted === 0)

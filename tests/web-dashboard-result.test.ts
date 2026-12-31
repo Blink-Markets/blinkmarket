@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { markDots } from "../apps/web/content/agent-mark.ts";
-import { closeWords, dayWords, entryWords, priceWords, resultSeries, type PositionRow } from "../apps/web/content/agent-view.ts";
+import { closeWords, dayWords, entryWords, priceWords, resultSeries, timeWords, type PositionRow } from "../apps/web/content/agent-view.ts";
 import { scaleTicks, tickWords, timeLabels } from "../apps/web/content/chart-scale.ts";
 
 // The pure parts of the agent dashboard's cards: the line of the trading result, its scale, the words for a close time
@@ -82,6 +82,25 @@ test("a close is worded from when the page read, and by its day once it has pass
   );
   assert.deepEqual([closeWords(at, at), closeWords(at, at + 5)], ["closed 29 Dec", "closed 29 Dec"]);
   assert.equal(dayWords(at), "29 Dec");
+});
+
+/** The last second a Date holds, the one after it, and the first of the year 10000, which has no four-digit form. */
+const LAST_DATE = 8_640_000_000_000;
+const UNWRITABLE = [LAST_DATE + 1, LAST_DATE, Date.UTC(9999, 11, 31, 23, 59, 59) / 1000 + 1, Number.MAX_SAFE_INTEGER];
+
+test("a time that no date can write is said to be not available", () => {
+  for (const at of UNWRITABLE) {
+    assert.deepEqual([timeWords(at), dayWords(at), closeWords(at, 1_000)], ["Not available", "Not available", "close time not available"], `${at}`);
+  }
+  assert.equal(dayWords(UNWRITABLE[2]! - 1), "31 Dec");
+});
+
+test("a final market whose close no date can write is not in the line, and is said to be not counted", () => {
+  for (const closeAt of UNWRITABLE) {
+    const series = resultSeries([row("1", { closeAt: 100, result: "10" }), row("2", { closeAt, result: "7" })]);
+    assert.deepEqual(series.steps.map((s) => s.at), [100], `${closeAt}`);
+    assert.deepEqual([series.total, series.counted, series.gains, series.uncounted], ["10", 1, 1, 1], `${closeAt}`);
+  }
 });
 
 test("the mark is drawn from the address alone: the same for the same address, mirrored, in two colours", () => {

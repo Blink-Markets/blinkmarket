@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { AGENT, FAR, JUROR, MARKET_TITLE, accountBody, agentFill, agentPosition, agentRoutes, deploymentBody, fillsBody, leavingRole, liveRoutes, marketsPageBody, positionsBody, shortRole } from "./live-fixtures.ts";
+import { AGENT, FAR, JUROR, MARKET_TITLE, accountBody, agentFill, agentPosition, agentRoutes, deploymentBody, fillsBody, leavingRole, listItem, liveRoutes, marketsPageBody, positionsBody, shortRole } from "./live-fixtures.ts";
 import { API_ORIGIN, haveArrived, pageRequests, stubApi, watchErrors, type StubResponse } from "./helpers.ts";
 
 const open = (address: string) => `./dashboard/?address=${address}`;
@@ -286,6 +286,34 @@ test("rewards of a juror with no stake left come on top too", async ({ page }) =
   await stubApi(page, agentRoutes({ [account]: { body: accountBody({ juror: { ...JUROR, staked: "0", openVotes: 0 } }) } }));
   await page.goto(open(AGENT));
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("Juror rewards come on top");
+});
+
+test("a time past what a date can hold is said to be not available, and the page stays", async ({ page }) => {
+  const errors = watchErrors(page);
+  const PAST = 8_640_000_000_001;
+  // Far enough past it, a close also puts the labels under the result line out of range.
+  const markets = ["7", "8", "9", "10"].map((id) => listItem(id, { closeAt: id === "10" ? 10_000_000_000_000 : PAST }));
+  await stubApi(page, agentRoutes({
+    [account]: { body: accountBody({ juror: { ...JUROR, pendingUnstake: JUROR.staked, unstakeReadyAt: PAST }, roles: { MAKER: leavingRole(PAST) } }) },
+    "/v1/markets": { body: marketsPageBody(markets) },
+    [`${account}/fills`]: {
+      body: fillsBody([
+        agentFill("10", { side: "NO", quantity: "5", priceBps: 4000, filledAt: PAST }),
+        agentFill("9", { quantity: "3", priceBps: 6200, role: "MAKER", filledAt: PAST }),
+        agentFill("8", { side: "NO", quantity: "2", priceBps: 3000, filledAt: PAST }),
+        agentFill("7", { quantity: "4", priceBps: 5500, filledAt: PAST }),
+      ]),
+    },
+  }));
+  await page.goto(open(AGENT));
+  await expect(page.locator('[data-testid="agent-position"][data-status="open"]')).toContainText("close time not available");
+  await expect(page.getByTestId("agent-uncounted")).toHaveText("2 final markets not counted: not all trades or closes could be read");
+  for (const [name, row, words] of [["Finished", "agent-position", "close time not available"], ["Trades", "agent-trade", "time not available"], ["Markets created", "agent-created", "close time not available"], ["Roles", "agent-roles", "Leaving since Not available"], ["Roles", "agent-roles", "the wait ends Not available"]] as const) {
+    await tab(page, name).click();
+    await expect(page.getByTestId(row).first()).toContainText(words);
+    await expect(page.getByRole("main")).not.toContainText(/NaN|undefined|Invalid/);
+  }
+  expect(errors).toEqual([]);
 });
 
 test("a list longer than the page reads is said to be incomplete", async ({ page }) => {
