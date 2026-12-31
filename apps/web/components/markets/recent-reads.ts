@@ -23,6 +23,11 @@ export class RecentReads<T> {
     const entry = this.#entries.get(key);
     return entry === undefined || entry.incomplete || now - entry.readAt > FRESH_MS;
   }
+  /** Puts in place of a kept result one that holds more: it is as old as before, and as incomplete. */
+  add(key: string, value: T): void {
+    const known = this.#entries.get(key);
+    if (known !== undefined) known.value = value;
+  }
   /**
    * Keeps a result by the time its read began; a result of an earlier read never replaces a later one.
    * `incomplete` says that part of it could not be read.

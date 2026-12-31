@@ -235,6 +235,13 @@ test("list rows are newest first and link to the live page by a validated id", a
   for (const r of rows) assert.equal(r.read, null);
 });
 
+test("a page the API already answered newest first keeps its order", async () => {
+  const view = await load(TO_VIEW);
+  const items = [marketItem("12"), marketItem("11"), marketItem("10")];
+  assert.deepEqual(view.toLiveRows(items, 0, "desc").map((r: Loose) => r.id), ["12", "11", "10"]);
+  assert.deepEqual(items.map((item) => (item.market as Loose).marketId), ["12", "11", "10"], "the answer itself is left as it was");
+});
+
 test("a finished market's state names its outcome, in the list and on its page", async () => {
   const view = await load(TO_VIEW);
   const states = view.toLiveRows([
@@ -403,6 +410,21 @@ test("a kept read is old after 30 seconds, is not replaced by an earlier one, an
   // "b" is now the one kept longest ago.
   reads.keep("c", "c", 4_000);
   assert.deepEqual(["a", "b", "c"].map((key) => reads.peek(key)), ["second", undefined, "c"]);
+});
+
+test("rows added to a kept read change what it holds and not how old it is", async () => {
+  const { RecentReads } = await load("apps/web/components/markets/recent-reads.ts");
+  const reads = new RecentReads(2);
+  reads.add("a", "nothing was kept");
+  assert.equal(reads.peek("a"), undefined);
+  reads.keep("a", "one page", 1_000);
+  reads.add("a", "two pages");
+  assert.equal(reads.peek("a"), "two pages");
+  assert.equal(reads.isOld("a", 31_001), true);
+  assert.equal(reads.isOld("a", 31_000), false);
+  // A read that began after the one kept still replaces it.
+  reads.keep("a", "read anew", 1_001);
+  assert.equal(reads.peek("a"), "read anew");
 });
 
 test("an incomplete read is always old, and is kept in the order the reads began", async () => {

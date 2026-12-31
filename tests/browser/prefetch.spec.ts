@@ -1,7 +1,7 @@
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { batchBody, batchItem, liveRoutes, listItem, marketsPageBody } from "./live-fixtures.ts";
+import { batchBody, batchItem, liveRoutes, listItem, marketsRoute } from "./live-fixtures.ts";
 import { BASE_PATH, contents, haveArrived, href, IS_EXPORT, pageRequests, stubApi, type PagePart } from "./helpers.ts";
 
 // The pages of the header, and the market page where its rows are shown, are fetched once the open page has loaded and is
@@ -36,7 +36,7 @@ async function unusedPreloads(page: Page): Promise<string[]> {
 /** A list with two markets, and the page of market 7. */
 const stubMarkets = (page: Page) =>
   stubApi(page, {
-    "/v1/markets": { body: marketsPageBody([listItem("8", { title: "Testnet question 8" }), listItem("7", { title: "Testnet question 7" })]) },
+    "/v1/markets": marketsRoute([listItem("7", { title: "Testnet question 7" }), listItem("8", { title: "Testnet question 8" })]),
     "/v1/markets/freshness": { body: batchBody([batchItem("8"), batchItem("7")]) },
     ...liveRoutes(),
   });

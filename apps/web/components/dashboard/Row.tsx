@@ -30,7 +30,7 @@ export function Row({ testid, status, place, title, href, meta, middle, figure, 
       {/* A row without a number on the right takes that room for its bar. */}
       <div className={styles.middle} data-wide={figure === undefined ? "" : undefined}>{middle}</div>
       {figure !== undefined && (
-        // On a narrow screen more than a word about the number takes a line of its own (Records.module.css).
+        // On a narrow screen more than a word about the number is given more room under it (Records.module.css).
         <div className={styles.figure} data-long={typeof note === "string" && note.length < 6 ? undefined : ""}>
           <b>{figure}</b>
           <span className={styles.note}>{note}</span>

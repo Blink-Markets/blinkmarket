@@ -135,3 +135,35 @@ export const contents = (requests: PagePart[]) =>
 /** Waits until these pages are fetched and every answer is in: a click before that asks for the page itself. */
 export const haveArrived = (requests: PagePart[], pages: readonly string[]) =>
   expect.poll(() => ({ pages: contents(requests), open: requests.filter((r) => !r.answered).length }), { intervals: [50] }).toEqual({ pages: [...pages].sort(), open: 0 });
+
+/** Where the visitor is on the page, with what decides it: said in full when a test about it fails. */
+export async function placeOf(page: Page) {
+  return page.evaluate(() => {
+    const parts = [...document.querySelectorAll<HTMLElement>("main > *, main section, [data-testid=reasoning-room], main svg[role=img], main table, footer")];
+    const sizes = parts.map((el) => {
+      const { top, height } = el.getBoundingClientRect();
+      return `${el.dataset["testid"] ?? el.getAttribute("aria-labelledby") ?? el.tagName.toLowerCase()} top ${(top + window.scrollY).toFixed(1)} height ${height.toFixed(1)}`;
+    });
+    const moves = (window as unknown as { __moves?: string[] }).__moves ?? [];
+    return { y: window.scrollY, text: `scrollY ${window.scrollY}, page height ${document.documentElement.scrollHeight}\n  ${sizes.join("\n  ")}\n  moves: ${moves.slice(-12).join("; ")}` };
+  });
+}
+export type Place = Awaited<ReturnType<typeof placeOf>>;
+
+/** Notes each change of page and each scroll with the position and the page's height, for the message of a failure. */
+export const noteMoves = (page: Page) =>
+  page.addInitScript(() => {
+    const moves: string[] = [];
+    Object.assign(window, { __moves: moves });
+    for (const type of ["popstate", "scroll"]) {
+      window.addEventListener(type, () => moves.push(`${type} y ${window.scrollY.toFixed(1)} of ${document.documentElement.scrollHeight}`));
+    }
+  });
+
+/** The page is where it was left. A browser may restore a fraction of a pixel, so one pixel is allowed and no more. */
+export async function expectPlace(page: Page, left: Place) {
+  await expect(async () => {
+    const now = await placeOf(page);
+    expect(Math.abs(now.y - left.y), `the page was left at\n  ${left.text}\nand is at\n  ${now.text}`).toBeLessThanOrEqual(1);
+  }).toPass({ timeout: 5_000 });
+}

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, NO_CONTENT, SUMMARIES, agentNote, batchBody, batchItem, defaultWindows, forecastView, forecastWindowView, forecastsBody, forecastsByWindow, freshnessBody, freshnessWindow, listItem, liveRoutes, marketBody, marketsPageBody, noteHash, windowIdOfDay } from "./live-fixtures.ts";
-import { stubApi, type StubResponse } from "./helpers.ts";
+import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, NO_CONTENT, SUMMARIES, agentNote, batchBody, batchItem, defaultWindows, forecastView, forecastWindowView, forecastsBody, forecastsByWindow, freshnessBody, freshnessWindow, listItem, liveRoutes, marketBody, marketsRoute, noteHash, windowIdOfDay } from "./live-fixtures.ts";
+import { expectPlace, noteMoves, placeOf, stubApi, type StubResponse } from "./helpers.ts";
 
 // How the market pages load, against a stubbed API: nothing jumps, a visitor who comes back finds the page as it
 // was left, and the API and the site are asked no more than needed.
@@ -16,7 +16,7 @@ const forty = Array.from({ length: 40 }, (_, i) =>
   listItem(String(i + 1), { title: `Testnet question ${i + 1}`, state: states[i + 1] ?? "FINAL", ...(states[i + 1] === undefined ? { finalOutcome: "YES" } : {}) }),
 );
 const twenty = Array.from({ length: 20 }, (_, i) => batchItem(String(40 - i)));
-const listRoutes = () => ({ "/v1/markets": { body: marketsPageBody(forty) }, "/v1/markets/freshness": { body: batchBody(twenty) } });
+const listRoutes = () => ({ "/v1/markets": marketsRoute(forty), "/v1/markets/freshness": { body: batchBody(twenty) } });
 
 type Shifts = { __cls: number; __shifts: string[] };
 /** Adds up the layout shifts of the page; read() gives the total and what moved. Only Chromium reports them. */
@@ -42,10 +42,10 @@ async function watchShifts(page: Page) {
 }
 
 /** An answer that waits until `release` is called, so that the loading state is drawn first. */
-function held(response: () => StubResponse) {
+function held(response: (url: URL) => StubResponse) {
   let release: () => void = () => undefined;
   const until = new Promise<void>((resolve) => (release = resolve));
-  return { handler: async () => (await until, response()), release: () => release() };
+  return { handler: async (url = new URL("https://api.blinkmarket.xyz/v1/markets")) => (await until, response(url)), release: () => release() };
 }
 
 type ReadEnds = { __readEnds: string[] };
@@ -85,16 +85,16 @@ async function watchReads(page: Page) {
 }
 
 for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as const) {
-  const listCases: { name: string; response: StubResponse; shown: string }[] = [
-    { name: "a list", response: { body: marketsPageBody(forty) }, shown: "live-market-row" },
-    { name: "no market", response: { body: marketsPageBody([]) }, shown: "live-markets-empty" },
-    { name: "an error", response: { status: 503, body: {} }, shown: "live-markets-error" },
+  const listCases: { name: string; response: (url: URL) => StubResponse; shown: string }[] = [
+    { name: "a list", response: marketsRoute(forty), shown: "live-market-row" },
+    { name: "no market", response: marketsRoute([]), shown: "live-markets-empty" },
+    { name: "an error", response: () => ({ status: 503, body: {} }), shown: "live-markets-error" },
   ];
   for (const { name, response, shown } of listCases) {
     test(`on ${device} the markets page does not jump when it is given ${name}`, { tag: "@own-size" }, async ({ page }) => {
       await page.setViewportSize(size);
       const shifts = await watchShifts(page);
-      const list = held(() => response);
+      const list = held(response);
       await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
       await page.goto("./markets");
       await expect(page.getByTestId("skeleton")).toBeAttached();
@@ -167,7 +167,7 @@ for (const [device, size] of [["a phone", PHONE], ["a desktop", DESKTOP]] as con
       for (const text of ["Testnet markets", 'data-room="Updated 0000-00-00 00:00 UTC"', "Reading the testnet markets from the public API."]) expect(html).toContain(text);
       await page.setViewportSize(size);
       const shifts = await watchShifts(page);
-      const list = held(() => ({ body: marketsPageBody(openOrFinished) }));
+      const list = held(marketsRoute(openOrFinished));
       await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
       await page.goto(path);
       const heading = page.getByRole("heading", { level: 2, name: "Testnet markets" });
@@ -204,7 +204,7 @@ for (const width of [375, 1440]) {
       let arrive: () => void = () => undefined;
       const until = new Promise<void>((resolve) => (arrive = resolve));
       await page.route("**/*.woff2", async (route) => (await until, route.continue()));
-      const list = held(() => ({ body: marketsPageBody(forty) }));
+      const list = held(marketsRoute(forty));
       await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
       await page.goto(path, { waitUntil: "domcontentloaded" });
       const line = page.getByTestId("live-markets-source");
@@ -277,38 +277,6 @@ test("on a phone every bar of the placeholders has a height and stays inside the
 
 // ---- Coming back ----
 
-/** Where the visitor is on the page, with what decides it: said in full when a test about it fails. */
-async function placeOf(page: Page) {
-  return page.evaluate(() => {
-    const parts = [...document.querySelectorAll<HTMLElement>("main > *, main section, [data-testid=reasoning-room], main svg[role=img], main table, footer")];
-    const sizes = parts.map((el) => {
-      const { top, height } = el.getBoundingClientRect();
-      return `${el.dataset["testid"] ?? el.getAttribute("aria-labelledby") ?? el.tagName.toLowerCase()} top ${(top + window.scrollY).toFixed(1)} height ${height.toFixed(1)}`;
-    });
-    const moves = (window as unknown as { __moves?: string[] }).__moves ?? [];
-    return { y: window.scrollY, text: `scrollY ${window.scrollY}, page height ${document.documentElement.scrollHeight}\n  ${sizes.join("\n  ")}\n  moves: ${moves.slice(-12).join("; ")}` };
-  });
-}
-type Place = Awaited<ReturnType<typeof placeOf>>;
-
-/** Notes each change of page and each scroll with the position and the page's height, for the message of a failure. */
-const noteMoves = (page: Page) =>
-  page.addInitScript(() => {
-    const moves: string[] = [];
-    Object.assign(window, { __moves: moves });
-    for (const type of ["popstate", "scroll"]) {
-      window.addEventListener(type, () => moves.push(`${type} y ${window.scrollY.toFixed(1)} of ${document.documentElement.scrollHeight}`));
-    }
-  });
-
-/** The page is where it was left. A browser may restore a fraction of a pixel, so one pixel is allowed and no more. */
-async function expectPlace(page: Page, left: Place) {
-  await expect(async () => {
-    const now = await placeOf(page);
-    expect(Math.abs(now.y - left.y), `the page was left at\n  ${left.text}\nand is at\n  ${now.text}`).toBeLessThanOrEqual(1);
-  }).toPass({ timeout: 5_000 });
-}
-
 /** Opens the whole list, scrolls so that a row in its middle is on screen, and gives that row and the position. */
 async function scrollToRow(page: Page, title: string) {
   await noteMoves(page);
@@ -353,8 +321,8 @@ test("on a phone, Back from a market returns to the same place in the list, draw
 test("a list older than 30 seconds is read again in the background, and stays when that fails", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize(PHONE);
   await page.clock.install();
-  let answer: () => StubResponse = () => ({ body: marketsPageBody(forty) });
-  const api = await stubApi(page, { ...listRoutes(), ...liveRoutes("20"), "/v1/markets": () => answer() });
+  let answer: (url: URL) => StubResponse = marketsRoute(forty);
+  const api = await stubApi(page, { ...listRoutes(), ...liveRoutes("20"), "/v1/markets": (url) => answer(url) });
   const { row, at } = await scrollToRow(page, "Testnet question 20");
   await row.click();
   // Read to the end: what is kept of this visit decides what the next one asks for.
@@ -375,7 +343,7 @@ test("a list older than 30 seconds is read again in the background, and stays wh
   // The market is old too, and is read again behind its page: those requests are out before the list's are counted.
   const reread = ["/v1/markets/20", "/v1/markets/20/forecast-windows", "/v1/markets/20/forecasts", "/v1/markets/20/freshness"];
   await expect.poll(() => api.requests.slice(market).map((r) => r.path).sort()).toEqual(reread);
-  answer = () => ({ body: marketsPageBody([...forty, listItem("41", { title: "Testnet question 41" })]) });
+  answer = marketsRoute([...forty, listItem("41", { title: "Testnet question 41" })]);
   const before = api.requests.length;
   await page.goBack();
   await expect(rows(page)).toHaveCount(41);
@@ -879,7 +847,7 @@ test("on a phone the line that says when the list was read has its height, and s
   for (const width of [390, 320]) {
     await page.unrouteAll();
     await page.setViewportSize({ width, height: 844 });
-    const list = held(() => ({ body: marketsPageBody(forty) }));
+    const list = held(marketsRoute(forty));
     await stubApi(page, { ...listRoutes(), "/v1/markets": list.handler });
     await page.goto("./markets");
     await expect(page.getByTestId("skeleton")).toBeAttached();
@@ -978,7 +946,7 @@ test("a market whose close has passed is Closed and Resolving, on the list and o
   const asOf = FIRST_DEADLINE + 3 * DAY + 300;
   const one = (id: string, closeAt: number) => listItem(id, { title: `Testnet question ${id}`, closeAt });
   await stubApi(page, {
-    "/v1/markets": { body: marketsPageBody([one("7", asOf), one("8", asOf + 1)]) },
+    "/v1/markets": marketsRoute([one("7", asOf), one("8", asOf + 1)]),
     "/v1/markets/freshness": { body: batchBody([batchItem("8"), batchItem("7")]) },
     ...liveRoutes(),
     "/v1/markets/7": { body: marketBody({ closeAt: asOf }) },
@@ -999,7 +967,7 @@ test("a market whose close has passed is Closed and Resolving, on the list and o
 
 test("a group with no market says so, and one between open and finished is offered only when it has a market", async ({ page }) => {
   await stubApi(page, {
-    "/v1/markets": { body: marketsPageBody([listItem("1", { state: "FINAL", finalOutcome: "NO" }), listItem("2", { state: "PENDING" })]) },
+    "/v1/markets": marketsRoute([listItem("1", { state: "FINAL", finalOutcome: "NO" }), listItem("2", { state: "PENDING" })]),
     "/v1/markets/freshness": { body: batchBody([batchItem("2", { consensusBps: null, level: "NONE" }), batchItem("1")]) },
   });
   await page.goto("./markets");

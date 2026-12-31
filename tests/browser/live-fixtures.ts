@@ -260,6 +260,22 @@ export function marketsPageBody(items: ReturnType<typeof listItem>[], next: stri
   return { items, next, index };
 }
 
+/**
+ * GET /v1/markets as the API answers it, over `items` given oldest first: `order=desc` lists the newest first, `after`
+ * names the id that the page starts after in that order, and `next` is the last id of a page that is not the end.
+ */
+export function marketsRoute(items: ReturnType<typeof listItem>[]) {
+  return (url: URL) => {
+    const down = url.searchParams.get("order") === "desc";
+    const limit = Number(url.searchParams.get("limit") ?? 20);
+    const after = url.searchParams.get("after");
+    const ordered = down ? [...items].reverse() : items;
+    const rest = after === null ? ordered : ordered.filter(({ market }) => (down ? BigInt(market.marketId) < BigInt(after) : BigInt(market.marketId) > BigInt(after)));
+    const page = rest.slice(0, limit);
+    return { body: marketsPageBody(page, rest.length > limit ? page.at(-1)!.market.marketId : null) };
+  };
+}
+
 /** One entry of the batch route: the level of a market and the consensus of its latest answered window. */
 export function batchItem(
   id: string,
