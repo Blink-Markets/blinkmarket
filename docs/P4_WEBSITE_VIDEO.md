@@ -110,4 +110,4 @@ Added the deterministic sound-effect recipes and cue sheet, committed their gene
 
 **Results.** With the dependencies still installed, the demo's music levels and sound cues for runs of 1 to 80 events were identical before and after, and nine stills of the two compositions were identical too. Stills from an install in `video/` alone matched them.
 
-**Limits.** No check reads the types of the `.tsx` files or of the modules that no unit test imports. The installs have no lockfile. No render through `scripts/video-docker.sh` has completed since this change: in the run, its package install and Chrome Headless Shell download could not reach their hosts.
+**Limits.** No check reads the types of the `.tsx` files or of the modules that no unit test imports. The installs have no lockfile. A finished render through `scripts/video-docker.sh` was not run, and CI does not run one.
