@@ -125,7 +125,7 @@ test("a range the provider refuses is read in smaller parts, and the size comes 
     await s.close();
   }
 });
-test("a failure outside a range, and one of a single block, leave the size alone", async () => {
+test("a failure before a range is read, and an abort, leave the size alone", async () => {
   const sizes: number[] = [];
   const s = await setup({ empty: true, rangeSize: 8, reader: { onLogs: (from, to) => sizes.push(Number(to - from) + 1) } });
   try {
@@ -145,7 +145,7 @@ test("a failure outside a range, and one of a single block, leave the size alone
     delete s.readerOptions.afterLogs;
     assert.equal((await s.indexer.syncOnce()).advancedTo, 25n);
     assert.deepEqual(sizes, [8, 8, 8]);
-    // Down to one block, which cannot be made smaller: it is tried again until the provider answers.
+    // The last block before the head cannot be made smaller: it is tried again until the provider answers.
     s.chain.mine([makerDeposited(1n)]);
     s.readerOptions.maxLogs = 0;
     for (let i = 0; i < 30 && (await s.cursor())!.blockNumber < 40n; i++) await s.indexer.syncOnce().catch(() => undefined);
