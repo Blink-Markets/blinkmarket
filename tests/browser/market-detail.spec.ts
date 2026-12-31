@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { CHANGED_URL, FIRST_DEADLINE, MARKET_TITLE, agentNote, batchBody, batchItem, freshnessBody, freshnessWindow, listItem, marketBody, marketsPageBody, noteHash, reasoningRoutes } from "./live-fixtures.ts";
+import { CHANGED_URL, FIRST_DEADLINE, MARKET_TITLE, agentNote, batchBody, batchItem, freshnessBody, freshnessWindow, listItem, marketBody, marketsPageBody, marketsRoute, noteHash, reasoningRoutes } from "./live-fixtures.ts";
 import { stubApi } from "./helpers.ts";
 
 // The way from the markets list to a market, and the chart, the change list and the layout of its page,
@@ -23,7 +23,7 @@ const windows = [
 const changedDays = [{ day: 2, sources: 1 }, { day: 4, sources: 3 }];
 
 const routes = (state = "OPEN") => ({
-  "/v1/markets": { body: marketsPageBody([listItem("7")]) },
+  "/v1/markets": marketsRoute([listItem("7")]),
   "/v1/markets/freshness": { body: { items: [] } },
   "/v1/markets/7": { body: marketBody({ state }) },
   "/v1/markets/7/freshness": { body: freshnessBody(windows) },
@@ -59,7 +59,7 @@ test("the markets list shows only what the API returned, and says so when there 
 
 test("the markets list does not count an answer of unknown status as not analysed", async ({ page }) => {
   await stubApi(page, {
-    "/v1/markets": { body: marketsPageBody([1, 2, 3, 4].map((id) => listItem(String(id)))) },
+    "/v1/markets": marketsRoute([1, 2, 3, 4].map((id) => listItem(String(id)))),
     "/v1/markets/freshness": {
       body: batchBody([
         batchItem("4", { analysed: 0, noNote: 3 }),
@@ -94,7 +94,7 @@ test("the markets list does not count an answer of unknown status as not analyse
 
 test("the outcome of a finished market fits the State column on one line", async ({ page }) => {
   const outcomes = ["YES", "NO", "INVALID"];
-  await stubApi(page, { "/v1/markets": { body: marketsPageBody(outcomes.map((finalOutcome, i) => listItem(String(i + 1), { state: "FINAL", finalOutcome }))) } });
+  await stubApi(page, { "/v1/markets": marketsRoute(outcomes.map((finalOutcome, i) => listItem(String(i + 1), { state: "FINAL", finalOutcome }))) });
   await page.goto("./markets");
   const states = page.getByTestId("live-row-state");
   await expect(states).toHaveText(["State: Final · INVALID", "State: Final · NO", "State: Final · YES"]);

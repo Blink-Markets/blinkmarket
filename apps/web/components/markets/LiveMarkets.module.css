@@ -10,6 +10,13 @@
 .button { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; background: none; border: 1px solid var(--ink); padding: 8px 12px; cursor: pointer; color: var(--ink); }
 .button:hover { background: var(--ink); color: var(--paper); }
 
+/* The end of a list that has older markets, under the rows, so that nothing above moves when it changes or goes. */
+.older { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; margin-top: 20px; }
+.older p { margin: 0; max-width: 64ch; line-height: 1.55; color: var(--ink-soft); }
+/* The place of a failure is there before there is one, so that it is announced; empty, it takes no room. */
+.older .olderError:not(:empty) { margin-top: 12px; border-left: 3px solid var(--terracotta); padding-left: 14px; color: var(--ink); }
+.older .button { min-height: 44px; margin-top: 12px; }
+
 .filter { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; min-height: 44px; }
 .filter button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--rule); background: none; color: var(--ink); font-family: var(--font-mono); font-size: 13px; cursor: pointer; }
 .filter button:hover { border-color: var(--ink); }

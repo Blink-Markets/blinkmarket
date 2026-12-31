@@ -617,6 +617,8 @@ The `LIVE`/`REPLAY` tag follows section 2.9. A reviewer may prefer `TESTNET`.
 
 Updated 2026-12-23: the home page lists the newest testnet markets with the same component ([record](M4_WEB_SHOWCASE_DELIVERY.md#testnet-markets-on-the-home-page-2026-12-23)).
 
+Updated 2026-12-31: the list asks the route for the newest markets first ([record](#the-newest-markets-first-and-older-ones-on-request-issue-161-2026-12-31)).
+
 **Scope.** `/markets` gains a "Testnet markets" section above the sample ledger, read from the public API in the visitor's browser. It is stacked on Task 8 and, like Task 8, does not merge before gate G1 (the API deployed and checked from the site's origin), because the page calls routes the deployed API may not have yet. It is built against a stubbed API.
 - The page heading is "Markets", with two sections, "Testnet markets" and "Sample markets". The sample ledger keeps its notice ("Sample data · REPLAY only · Companies are fictional") and its rows; its intro no longer says that the page uses static samples, and says that the samples are fixed examples, not API data.
 - `components/markets/LiveMarkets.tsx` (`"use client"`) reads `GET /v1/markets?limit=100` and shows the rows newest first (the route is oldest first by id; OQ19 (a)). When the response has a `next`, a line says that the first 100 markets are shown. A row has the title (the spec's, else "Market N"), the mode tag (`replay` gives REPLAY, else LIVE), the state, the latest consensus, a freshness word and a link to `/markets/live/?id=N`, built only from an id that passes `isMarketId`. A row with an id that does not pass has no link. No address from the API is a link, and no forecaster or spec text is drawn as HTML.
@@ -676,6 +678,18 @@ Two consistency fixes in the batch freshness route, each with a test written fir
 - `pnpm test:postgres`: 46 pass (1 new, for the cutoff, against a real PostgreSQL).
 - `pnpm typecheck`, `pnpm build:services` and `pnpm test:service-build` (4 pass) pass.
 - Not run: `pnpm check`; CI runs it.
+
+### The newest markets first, and older ones on request (issue #161, 2026-12-31)
+
+**Scope.** The website part of #161. The API has taken `order=desc` since 2026-12-29, so the site no longer reads the oldest 100 markets and reverses them (OQ19 (a) under Task 9); it takes OQ19 (b). No API, client or schema change.
+
+- **Home page.** It asks for `order=desc&limit=3`. It has no line about the other markets; its link to all markets stays.
+- **`/markets`.** It asks for `order=desc&limit=100`. While `next` is not null, a line under the rows says how many of the newest markets are shown, and "Load older" adds the next page below. Filters count every loaded row. A failed page keeps the rows and offers "Try again" there. When the last page arrives, the line and the button go, the new count is announced, and a focus that was on the button moves to the first row that came.
+- **Kept lists.** Loaded rows stay through a visit to a market and Back. An old list is read again down to the oldest market it listed (one request more than the pages loaded when new markets have pushed rows down), so no row goes. Freshness stays one batch for the newest 20 rows.
+
+**Tests.** `tests/browser/markets-older.spec.ts` covers the newest 100 of 250, paging until every market is listed once, the filter, a slow and a failed page, Back, a list read again (also while an older page is on its way), a page that arrives after the visitor left, and 320 px. The home page's test about "the first 100" is replaced by one with 101 markets. The list stubs now answer `order`, `after` and `limit` as the route does (`marketsRoute` in `tests/browser/live-fixtures.ts`). The new node and browser tests failed before the change.
+
+**Limits.** Each older page is one request of up to 100 markets, and an old list is read again one page after another, so a visitor who loaded many pages waits for all of them before the new rows show. A market that was added after the list was read appears only when the list is read again.
 
 [apps/web/content/sample-freshness.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/content/sample-freshness.ts
 [apps/web/content/sample-markets.ts]: https://github.com/Blink-Markets/blinkmarket/blob/f5fe30d/apps/web/content/sample-markets.ts

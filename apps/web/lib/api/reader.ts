@@ -181,12 +181,12 @@ function marketPath(id: string, suffix = ""): string {
 
 // The functions are async so that a refused argument rejects the returned promise, as a failed read does.
 
-/** One page of GET /v1/markets (oldest first by id; `after` is the previous page's `next`). */
-export async function listMarkets(options: { limit?: number; after?: string } = {}) {
-  const { limit, after } = options;
+/** One page of GET /v1/markets (by id, oldest first unless `order` is "desc"; `after` is the previous page's `next`). */
+export async function listMarkets(options: { order?: "desc"; limit?: number; after?: string } = {}) {
+  const { order, limit, after } = options;
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100))
     throw new RangeError("limit must be an integer from 1 to 100");
-  return readJson(`/v1/markets${query({ limit, after })}`, MarketsPage);
+  return readJson(`/v1/markets${query({ order, limit, after })}`, MarketsPage);
 }
 
 /**
