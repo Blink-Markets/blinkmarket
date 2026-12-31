@@ -78,6 +78,9 @@ test("Load older adds the next page below until nothing older is left, and lists
   await expect(rows(page)).toHaveCount(100);
   const before = [await place(page, 250), await place(page, 151)];
 
+  // WebKit scrolls to what is focused only later: with the button already in view there is nothing to scroll to.
+  await button(page).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await expect(button(page)).toBeInViewport({ ratio: 1 });
   await button(page).focus();
   const scrolled = await page.evaluate(() => window.scrollY);
   await page.keyboard.press("Enter");
@@ -419,6 +422,73 @@ test("Try again for the forecasts keeps every loaded row while it reads, and whe
   await expect(rows(page)).toHaveCount(200);
   await expect(page.getByTestId("live-markets-error")).toHaveCount(0);
   await expect(button(page)).toHaveText("Load older");
+});
+
+for (const [first, second, pageFirst] of [
+  ["Load older", "Try again", false],
+  ["Try again", "Load older", false],
+  ["Try again", "Load older", true],
+] as const) {
+  test(`${first}, then ${second}, and the older page ${pageFirst ? "before" : "after"} the retry's answer: both buttons end ready`, async ({ page }) => {
+    const list = routes(markets(250));
+    let broken = true;
+    await stubApi(page, { ...list.routes, "/v1/markets/freshness": (url) => (broken ? { status: 503, body: {} } : list.routes["/v1/markets/freshness"](url)) });
+    await page.goto("./markets");
+    await expect(rows(page)).toHaveCount(100);
+    const retry = page.getByTestId("live-markets-retry");
+    await expect(retry).toHaveText("Try again");
+    const anew = hold(top);
+    const next = hold(older);
+    list.state.answer = async (url) => (await anew.answer(url)) ?? (await next.answer(url));
+    for (const press of [first, second]) await (press === "Try again" ? retry : button(page)).click();
+    await expect(retry).toHaveText("Reading the forecasts…");
+    await expect(button(page)).toHaveText("Reading older markets…");
+    if (pageFirst) {
+      next.release();
+      await expect(rows(page)).toHaveCount(200);
+      await expect(retry).toHaveText("Reading the forecasts…");
+      anew.release();
+    } else {
+      anew.release();
+      await expect(retry).toHaveText("Try again");
+      next.release();
+    }
+    await expect(rows(page)).toHaveCount(200);
+    await expect(button(page)).toHaveText("Load older");
+    await expect(retry).toHaveText("Try again");
+    await expect(retry).not.toHaveAttribute("aria-disabled", "true");
+    broken = false;
+    await retry.click();
+    await expect(page.getByTestId("live-markets-freshness-error")).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(200);
+    await expect(rows(page).first().getByTestId("live-row-consensus")).not.toContainText("Not shown");
+  });
+}
+
+test("a first read that fails after the visitor left says nothing over the list that a later visit read", async ({ page }) => {
+  const list = routes(markets(250));
+  const first = hold(() => true, () => ({ status: 503, body: {} }));
+  list.state.answer = first.answer;
+  const api = await stubApi(page, list.routes);
+  await page.goto("./markets");
+  await expect.poll(() => reads(api)).toHaveLength(1);
+  // Only that first read is held.
+  list.state.answer = async () => undefined;
+  const team = page.getByRole("heading", { level: 1, name: "The people behind Blink" });
+  await page.getByRole("contentinfo").getByRole("link", { name: "Team" }).click();
+  await expect(team).toBeVisible();
+  await page.goBack();
+  await expect(rows(page)).toHaveCount(100);
+  const failed = page.waitForResponse((r) => r.status() === 503);
+  first.release();
+  await failed;
+  await drawn(page);
+  // The next visit draws what is in the memory.
+  await page.goForward();
+  await expect(team).toBeVisible();
+  await page.goBack();
+  await expect(rows(page)).toHaveCount(100);
+  await expect(page.getByTestId("live-markets-freshness-error")).toHaveCount(0);
 });
 
 test("an old list with nothing new is read again with as many pages as before, and no more", async ({ page }) => {

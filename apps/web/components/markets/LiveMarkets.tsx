@@ -185,7 +185,8 @@ export function LiveMarkets({ newest }: Props) {
       const shown = recent.peek(name);
       let loaded: Loaded = read;
       if (read.phase === "error") {
-        if (shown !== undefined) {
+        // One that nobody waits for says nothing over a list that a later read may have filled.
+        if (active && shown !== undefined) {
           // A retry of the forecasts that cannot read the list again: the rows stay, as old as they were, under
           // the news of the failure.
           const { phase: _, ...freshnessFailure } = read;
@@ -219,8 +220,8 @@ export function LiveMarkets({ newest }: Props) {
     if (list === undefined) return;
     const added = withPage(list, page);
     recent.add(name, added);
-    // The result stays that of the attempt it was read for: a retry may still be running.
-    setResult({ attempt: result?.attempt ?? 0, loaded: { phase: "ready", ...added } });
+    // The result stays that of the attempt it was read for: a retry may still be running, or have ended since the press.
+    setResult((was) => ({ attempt: was?.attempt ?? 0, loaded: { phase: "ready", ...added } }));
   };
   // The whole list is at the top of its page, so it is read at once.
   useReading(loaded === null && (near || newest === undefined));
