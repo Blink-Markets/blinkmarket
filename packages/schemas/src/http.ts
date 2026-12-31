@@ -96,7 +96,7 @@ export const SuggestionRequest = z.strictObject({
           const url = new URL(v);
           return !url.username && !url.password;
         }, "No credentials in a source URL")
-        // The URL parser escapes a NUL, but the text is stored as it was sent.
+        // The URL parser drops or escapes a NUL, but the text that is stored still has it.
         .refine(
           (v) => !v.includes("\0"),
           "A source URL cannot hold a NUL character",
