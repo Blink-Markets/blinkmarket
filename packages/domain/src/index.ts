@@ -1,5 +1,6 @@
 export * from "./modules.ts";
 export * from "./protocol-reducer.ts";
+export * from "./parallel.ts";
 export * from "./execution.ts";
 export * from "./jobs.ts";
 export type { MarketRef, ChainCursor, Quote } from "@blink/schemas";
