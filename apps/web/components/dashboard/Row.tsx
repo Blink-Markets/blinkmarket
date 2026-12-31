@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { dayWords, timeWords } from "../../content/agent-view.ts";
+import { dayWords, isWritable, timeWords } from "../../content/agent-view.ts";
 import { Link } from "../Link";
 import styles from "./Records.module.css";
 
@@ -63,6 +63,7 @@ export function Side({ side, shares }: { side: "YES" | "NO"; shares: string }) {
 
 /** A close or a trade: short words, and the time in full for the pointer, the keyboard and assistive technology. */
 export function When({ at, words, verb }: { at: number; words?: string; verb?: "closes" | "closed" }) {
+  if (!isWritable(at)) return <span>{verb === undefined ? "time" : "close time"} not available</span>;
   return (
     <span className={styles.when}>
       <time dateTime={new Date(at * 1000).toISOString()}>{words ?? (verb === undefined ? dayWords(at) : `${verb} ${dayWords(at)}`)}</time>{" "}
