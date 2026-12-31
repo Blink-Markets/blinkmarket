@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { watchErrors } from "./helpers.ts";
+import { marketsPageBody } from "./live-fixtures.ts";
+import { stubApi, watchErrors } from "./helpers.ts";
 
 test("docs sidebar details is collapsible on mobile", async ({ page }, info) => {
   test.skip(!info.project.name.endsWith("-mobile"), "375px projects only");
@@ -204,6 +205,7 @@ for (const { from, link, shown } of [
   test(`going back from a docs page to ${shown} before the scripts have run gives no error`, async ({ page }) => {
     const heading = page.getByRole("heading", { level: 1 });
     const menu = page.locator("details.docs-nav");
+    await stubApi(page, { "/v1/markets": { body: marketsPageBody([]) } });
     await page.goto(from);
     const inMenu = page.getByRole("button", { name: "Menu", exact: true });
     if (link === "Docs" && (await inMenu.isVisible())) await inMenu.click();
