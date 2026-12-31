@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { watchErrors } from "./helpers.ts";
 
 test("docs sidebar details is collapsible on mobile", async ({ page }, info) => {
   test.skip(!info.project.name.endsWith("-mobile"), "375px projects only");
@@ -193,5 +194,49 @@ for (const width of [320, 390, 600, 768, 1024, 1440]) {
         expect(details!.y).toBeGreaterThanOrEqual(photo!.y + photo!.height - 1);
       }
     }
+  });
+}
+
+for (const { from, link, shown } of [
+  { from: "./markets", link: "Docs", shown: "Markets" },
+  { from: "./docs", link: "For agents", shown: "Overview" },
+]) {
+  test(`going back from a docs page to ${shown} before the scripts have run gives no error`, async ({ page }) => {
+    const heading = page.getByRole("heading", { level: 1 });
+    const menu = page.locator("details.docs-nav");
+    await page.goto(from);
+    const inMenu = page.getByRole("button", { name: "Menu", exact: true });
+    if (link === "Docs" && (await inMenu.isVisible())) await inMenu.click();
+    await page.getByRole("link", { name: link, exact: true }).first().click();
+    await expect(menu).toBeVisible();
+    await expect(heading).not.toHaveText(shown);
+
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/*.js", async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.reload({ waitUntil: "commit" });
+    const errors = watchErrors(page);
+    await expect(menu).toBeVisible();
+    const left = page.url();
+    // The browser changes the address at once; the document is still the one that was loaded.
+    await page.evaluate(() => history.back());
+    await expect.poll(() => page.url()).not.toBe(left);
+    // The page fetches the likely next ones once its scripts have run.
+    const drawn = page.waitForRequest((request) => request.headers()["next-router-prefetch"] !== undefined);
+    release();
+    await drawn;
+    // The router finds out about the step back with the Navigation API; without it the loaded page stays.
+    if (await page.evaluate(() => "navigation" in window)) {
+      await expect(heading).toHaveText(shown);
+      if (link === "For agents") {
+        await expect(menu.locator("summary")).toHaveText("Menu · Overview");
+        await expect(page.locator('.docs-seg [aria-current="page"]')).toHaveText("For humans");
+        await expect(menu.locator('a[aria-current="page"]')).toHaveText("Overview");
+      }
+    }
+    expect(errors).toEqual([]);
   });
 }
