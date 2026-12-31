@@ -96,6 +96,25 @@ test("a comparison with a number written as a word only withholds that number fr
   );
 });
 
+test("a word that is part of a larger number, or of a period after over, withholds nothing", () => {
+  for (const question of [
+    "At least 3 launches, reported by more than three hundred sources?",
+    "At least 3 launches, reported by three thousand or more sources?",
+    "At least 3 launches, by twenty-three or more teams?",
+    "At least 3 launches, from more than three-person teams?",
+    "At least 3 launches over three days?",
+    "At least 3 launches over three calendar days?",
+  ])
+    assert.deepEqual(
+      findThresholdConflicts(spec("More than 3 launches?", question, "It happens.", "It does not.")),
+      [{ threshold: 3, inclusive: ["question"], strict: ["title"] }],
+      question,
+    );
+  // A word on its own is still withheld: over that many of anything but a period, or more than a period of it.
+  for (const question of ["At least 3 launches, on over three pads?", "At least 3 launches, on more than three days?", "At least 3 launches, over three per day?"])
+    assert.deepEqual(findThresholdConflicts(spec("More than 3 launches?", question, "It happens.", "It does not.")), [], question);
+});
+
 test("each field can be the one that disagrees, in both directions", () => {
   const strictOf = (s: ReturnType<typeof spec>) => findThresholdConflicts(s).map((c) => [c.threshold, c.strict, c.inclusive]);
   assert.deepEqual(strictOf(spec("At least 5?", "at least 5?", "> 5", "< 5")), [[5, ["resolution.yes"], ["title", "question", "resolution.no"]]]);

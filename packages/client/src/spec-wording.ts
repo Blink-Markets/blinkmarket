@@ -16,11 +16,13 @@ const OR_EQUAL = "\\s*(?:or|/)\\s*equal(?:\\s+to)?";
 const NUMBER =
   "(?:the\\s+)?(?:usd?\\s*)?(?<currency>[$€£¥])?\\s*(?<number>-?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?(?:e[-+]?\\d+)?)" +
   "(?:\\s*(?<scale>thousand|million|billion|trillion)\\b|(?<letter>[kmbt])\\b)?";
+/** A period after a number: "3 days", "3 full days". */
+const PERIOD = "\\s*(?:(?!(?:per|an?|each|every)\\b)[a-z]+\\s+)?(?:second|minute|hour|day|week|month|year|h|hr|d)s?\\b";
 // "above 5", "not above 5", ">= 5", "at or above 5", "greater than or equal to 5".
 const BEFORE = new RegExp(
   "(?<not>\\b(?:no|not|never)\\s+(?:be\\s+)?|n['’]t\\s+(?:be\\s+)?)?(?:strictly\\s+)?" +
     "(?:(?<![-=])(?<symbol>>=|<=|≥|≤|>|<)|\\b(?<at>at least|at most)" +
-    `|\\b(?:(?<or>${EQUAL_OR})|(?<unread>[a-z]+(?:\\s+or|\\s*/)\\s*(?:is\\s+)?))?(?:(?<up>${UP})|(?<down>${DOWN}))\\b(?<equal>${OR_EQUAL})?)\\s*${NUMBER}(?<days>\\s*(?:(?!(?:per|an?|each|every)\\b)[a-z]+\\s+)?(?:second|minute|hour|day|week|month|year|h|hr|d)s?\\b)?`,
+    `|\\b(?:(?<or>${EQUAL_OR})|(?<unread>[a-z]+(?:\\s+or|\\s*/)\\s*(?:is\\s+)?))?(?:(?<up>${UP})|(?<down>${DOWN}))\\b(?<equal>${OR_EQUAL})?)\\s*${NUMBER}(?<days>${PERIOD})?`,
   "gi",
 );
 // "5 or more", "40 percent or less", "5 commits or more", "5 and above"; not the "5 or above" of "below 5 or above 10".
@@ -30,12 +32,13 @@ const AFTER = new RegExp(
 );
 // "= 5", "equal to 5", "exactly 5", "at 5": a text that also says what happens at the number itself.
 const EXACT = new RegExp(`(?:(?<![<>!=])=|\\b(?:equals?(?:\\s+to)?|exactly|precisely|at|is))\\s*${NUMBER}`, "gi");
-// "more than three", "three or more": a number written as a word, one to twelve, read only to leave a bound out.
+// "more than three", "three or more": a number written as a word, one to twelve, read only to leave a bound out. Only
+// a word that stands on its own: not the "three" of "twenty-three" or "three hundred".
 const WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-const WORD = `(?<word>${WORDS.join("|")})\\b`;
+const WORD = `(?<![-‐‑])\\b(?<word>${WORDS.join("|")})\\b(?![-‐‑])(?!\\s*(?:hundred|thousand|million|billion|trillion)s?\\b)`;
 const WORDED = [
-  new RegExp(`(?:[<>≥≤]=?|\\b(?:at least|at most|${UP}|${DOWN})\\b(?:${OR_EQUAL})?)\\s*(?:the\\s+)?${WORD}`, "gi"),
-  new RegExp(`\\b${WORD}\\s*(?:%|[a-z]+)?\\s+(?:or|and)\\s+(?:more|greater|higher|above|less|fewer|lower|below)\\b`, "gi"),
+  new RegExp(`(?:[<>≥≤]=?|\\b(?<up>at least|at most|${UP}|${DOWN})\\b(?:${OR_EQUAL})?)\\s*(?:the\\s+)?${WORD}(?<days>${PERIOD})?`, "gi"),
+  new RegExp(`${WORD}\\s*(?:%|[a-z]+)?\\s+(?:or|and)\\s+(?:more|greater|higher|above|less|fewer|lower|below)\\b`, "gi"),
 ];
 const EXPONENT: Record<string, string> = { thousand: "e3", million: "e6", billion: "e9", trillion: "e12", k: "e3", m: "e6", b: "e9", t: "e12" };
 
@@ -46,13 +49,15 @@ function thresholdOf(groups: Record<string, string | undefined>): number {
   return Number(scale === undefined || /e/i.test(digits) ? digits : digits + EXPONENT[scale.toLowerCase()]!);
 }
 
+/** "over 3 days" and "over three days" are periods, not thresholds. */
+const isPeriod = (g: Record<string, string | undefined>) => g.days !== undefined && g.up?.toLowerCase() === "over";
+
 function boundsOf(text: string): Bound[] {
   const bounds: Bound[] = [];
   const unread = new Set<number>();
   for (const { groups } of text.matchAll(BEFORE)) {
     const g = groups!;
-    // "over 3 days" is a period, not a threshold.
-    if (g.days !== undefined && g.up?.toLowerCase() === "over") continue;
+    if (isPeriod(g)) continue;
     // "<word> or exceeds 5": the word may include 5 itself, so the text is left out rather than guessed.
     if (g.unread !== undefined) {
       unread.add(thresholdOf(g));
@@ -73,7 +78,7 @@ function boundsOf(text: string): Bound[] {
   for (const b of bounds) if (!b.inclusive && exact.has(b.threshold)) unread.add(b.threshold);
   // "more than three" is not read, so whether another bound of this text on 3 says all it means is not known.
   for (const worded of WORDED)
-    for (const { groups } of text.matchAll(worded)) unread.add(WORDS.indexOf(groups!.word!.toLowerCase()) + 1);
+    for (const { groups } of text.matchAll(worded)) if (!isPeriod(groups!)) unread.add(WORDS.indexOf(groups!.word!.toLowerCase()) + 1);
   return bounds.filter((b) => !unread.has(b.threshold));
 }
 

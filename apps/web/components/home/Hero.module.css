@@ -41,13 +41,13 @@
 }
 
 /* A short window: the way to join stays in the first view. Less space, and a headline sized by the height too. */
-@media (min-width: 641px) and (max-height: 740px) {
+@media (min-width: 641px) and (max-height: 770px) {
   .hero { padding-top: 16px; }
   .headline { font-size: clamp(52px, min(11.5vw, 18vh), 176px); }
   .lede { margin-top: 16px; }
   .ctaRow { margin-top: 16px; }
 }
-@media (max-width: 640px) and (max-height: 600px) {
+@media (max-width: 640px) and (max-height: 620px) {
   .hero { padding-top: 16px; }
   .headline { font-size: clamp(36px, 11.5vw, 44px); }
   .lede { margin-top: 12px; }

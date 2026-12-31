@@ -8,7 +8,7 @@
 import { OUTCOME, ROLE, resolutionAbiFor, resolutionRulesOf } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import { confirmedHead, scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
-import { isBackoff, type RoleTick } from "../lib/loop.ts";
+import { isBackoff, logTickError, type RoleTick } from "../lib/loop.ts";
 import {
   actedOn,
   approveBond,
@@ -32,7 +32,8 @@ const APPEAL_INTENT = "proposer.appeal-intent";
 /** The cursor of this proposer's own `Appealed` events (`state.chain.scans`); its facts are dispute ids. */
 const APPEAL_SCAN = "proposer.appeals";
 
-async function proposeDue(ctx: AgentContext, now: number) {
+/** Proposes on the due markets. `aside` is what a proposal must leave: the bond of an appeal that failed this tick. */
+async function proposeDue(ctx: AgentContext, now: number, aside: bigint) {
   const proposed = actedOn(ctx, PROPOSED);
   for (const item of await listAll(ctx, "OPEN")) {
     const { market } = item;
@@ -45,7 +46,7 @@ async function proposeDue(ctx: AgentContext, now: number) {
     if (choice === undefined) continue;
     const evidenceHash = await uploadEvidence(ctx, answer.evidence);
     const bond = await bondOf(ctx, ROLE.PROPOSER, ctx.deployment.params.proposerBondBps, market.maxPairs);
-    if (!(await canPay(ensureRoleShares(ctx, "proposer", bond)))) continue;
+    if (!(await canPay(ensureRoleShares(ctx, "proposer", bond + aside)))) continue;
     await approveBond(ctx, bond);
     const fields = { marketId: market.marketId };
     const done = await attempt(
@@ -78,8 +79,11 @@ const appealsSpec = (ctx: AgentContext) => ({
 });
 const scanAppeals = (ctx: AgentContext, upTo: number) => scanEvents(ctx, appealsSpec(ctx), { upTo });
 
-/** Appeals a settled round that went against this agent's proposal, once per dispute, while the appeal window is open. */
-async function appealLost(ctx: AgentContext, now: number) {
+/**
+ * Appeals a settled round that went against this agent's proposal, once per dispute, while the appeal window is open.
+ * `keep.aside` holds the bond of an appeal from when it is payable until the node has it.
+ */
+async function appealLost(ctx: AgentContext, now: number, keep: { aside: bigint }) {
   const appealed = actedOn(ctx, APPEALED);
   const { params } = ctx.deployment;
   // Read every tick, so that the cursor stays at the head and an appeal window is never spent catching
@@ -117,7 +121,10 @@ async function appealLost(ctx: AgentContext, now: number) {
           await ctx.walletClient.writeContract({ address: resolutionAddress(ctx), abi: resolutionAbiFor(ctx.deployment),
             functionName: "appeal", args, nonce: existing.nonce, gas: 1_000_000n });
         } catch (error) {
-          if (!/already known|underpriced|nonce too low|nonce provided .* is lower/i.test(String(error))) throw error;
+          if (!/already known|underpriced|nonce too low|nonce provided .* is lower/i.test(String(error))) {
+            keep.aside = (await readDispute(ctx, BigInt(dispute.disputeId))).dispute.lastBond * 2n;
+            throw error;
+          }
         }
         continue;
       }
@@ -135,6 +142,7 @@ async function appealLost(ctx: AgentContext, now: number) {
       // No role check: whoever has posted in this dispute may appeal without the role. A bond that cannot be paid
       // leaves the other appeals and the proposals of this tick to go on; it is asked again next tick.
       if (!(await canPay(ensureVaultShares(ctx, d.lastBond * 2n)))) continue;
+      keep.aside = d.lastBond * 2n;
       await approveBond(ctx, d.lastBond * 2n);
       const fields = { marketId: market.marketId, disputeId: dispute.disputeId };
       // A saved intent prevents another appeal while its transaction may still be pending.
@@ -154,6 +162,7 @@ async function appealLost(ctx: AgentContext, now: number) {
         ["InvalidState", "DeadlineViolation"],
         fields,
       );
+      keep.aside = 0n;
       appealed.push(dispute.disputeId);
       ctx.state.data.acted[APPEAL_INTENT] = actedOn(ctx, APPEAL_INTENT).filter((value) => JSON.parse(value).disputeId !== dispute.disputeId);
       await ctx.state.save();
@@ -167,12 +176,19 @@ export const proposer: RoleTick = (ctx) =>
     const now = await chainSeconds(ctx);
     // A failing appeal must not keep the due proposals from being sent: it is thrown after them. A backoff is not held.
     let failed: { error: unknown } | undefined;
+    const keep = { aside: 0n };
     try {
-      await appealLost(ctx, now);
+      await appealLost(ctx, now, keep);
     } catch (error) {
       if (isBackoff(error)) throw error;
       failed = { error };
     }
-    await proposeDue(ctx, now);
+    try {
+      await proposeDue(ctx, now, keep.aside);
+    } catch (error) {
+      // Only one error goes on to the loop, so the appeal's is logged here.
+      if (failed) logTickError(ctx, failed.error);
+      throw error;
+    }
     if (failed) throw failed.error;
   }, "proposer");

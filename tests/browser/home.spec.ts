@@ -37,6 +37,9 @@ for (const { width, height, room } of [
   { width: 1280, height: 720, room: 24 },
   { width: 1024, height: 600, room: 0 },
   { width: 320, height: 568, room: 0 },
+  // Where the headline and the text at full size still did not leave room.
+  { width: 1920, height: 745, room: 0 },
+  { width: 320, height: 610, room: 0 },
 ]) {
   test(`at ${width}x${height} the button to join is wholly in the first view, and the trail runs clear of the text`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width, height });

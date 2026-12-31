@@ -69,6 +69,9 @@ test(
           [randomUUID(), DEPLOYMENT, now + 3600],
         );
 
+        // The cursor counts as stale 30 s after its last sync, however long the API takes to start.
+        const sync = () => owner.query("UPDATE chain.cursors SET synced_at=blink.now() WHERE deployment_id=$1", [DEPLOYMENT]);
+
         const api = await login({ memberOf: ["blink_api"] });
         const port = await freePort();
         const directory = await mkdtemp(join(tmpdir(), "blink-specs-"));
@@ -92,6 +95,7 @@ test(
           let notReady: unknown = "not asked";
           for (const deadline = Date.now() + 60_000; ; ) {
             assert.equal(child.exitCode, null, "the API did not start");
+            await sync();
             try {
               const ready = await fetch(origin + "/health/ready");
               if (ready.ok) break;
@@ -115,14 +119,17 @@ test(
             return `${response.status} ${((await response.json()) as { code?: string }).code}`;
           };
           const signature = "0x" + "11".repeat(65);
-          const quote = () =>
-            post(`/v1/rfqs/${rfqId}/quotes`, {
+          const quote = () => {
+            // One time for both ends of the quote's life: the setup is as old as the start was long.
+            const at = Math.floor(Date.now() / 1000);
+            return post(`/v1/rfqs/${rfqId}/quotes`, {
               quote: {
                 marketId: "1", specHash: hash(1), maker: wallet, taker, side: "0", quantity: "10", priceBps: "4000",
-                validAfter: String(now), expiresAt: String(Math.floor(Date.now() / 1000) + 30), nonce: "1", epoch: "3",
+                validAfter: String(at), expiresAt: String(at + 30), nonce: "1", epoch: "3",
               },
               signature,
             });
+          };
           const forecast = () =>
             post("/v1/markets/1/forecasts", {
               horizon: 0, scheduledAt: now + 3600, probabilityBps: 6000, contentHash: hash(2), signature,
@@ -132,6 +139,7 @@ test(
 
           // Both routes are asked in turn, far beyond one allowance. Each accepted answer spent one.
           const answers: string[] = [];
+          await sync();
           const from = performance.now();
           for (let i = 0; i < PER_KEY; i++) answers.push(await quote(), await forecast());
           const seconds = (performance.now() - from) / 1000;
