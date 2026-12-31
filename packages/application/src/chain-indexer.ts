@@ -128,7 +128,7 @@ export function createChainIndexer(deps: {
   const { store, reader, deploymentId, marketAddress, workerId } = deps;
   const rangeSize = BigInt(deps.rangeSize ?? 500);
   const leaseMs = deps.leaseMs ?? 30_000;
-  const auditMs = deps.auditMs ?? 600_000;
+  const auditMs = deps.auditMs ?? 3_600_000;
   if (rangeSize < 1n) throw new Error("INVALID_CHAIN_INDEXER_RANGE_SIZE");
   // The cursor starts at the block before the deployment block, so that block must exist.
   if (deps.deploymentBlock < 1n)

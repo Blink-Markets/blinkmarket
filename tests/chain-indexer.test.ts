@@ -211,13 +211,13 @@ test("the stored rows and the journal are read once, not for every range", async
     await s.close();
   }
 });
-test("the stored rows are read again after ten minutes, and what drifted is repaired", async () => {
+test("the stored rows are read again after an hour, and what drifted is repaired", async () => {
   const s = await setup();
   const { indexer, reads, matches } = counted(s);
   try {
     await indexer.syncOnce();
     await s.t.pool.query("DELETE FROM protocol.positions");
-    for (const [seconds, audits] of [[590, 1], [610, 2]] as const) {
+    for (const [seconds, audits] of [[3590, 1], [3610, 2]] as const) {
       await s.t.db.exec(`SET blink.test_clock_offset_seconds='${seconds}'`);
       s.chain.mine();
       assert.equal((await indexer.syncOnce()).gateReason, null);
@@ -237,7 +237,7 @@ test("an audit repairs a value that was changed in the database, though no event
       // The contracts are read only for what the events of a range name: nothing, for a range without events.
       s.readerOptions.agrees = () => true;
       await s.t.pool.query("UPDATE protocol.makers SET data=jsonb_set(data,'{freeMicros}','\"7\"')");
-      if (!restart) await s.t.db.exec("SET blink.test_clock_offset_seconds='601'");
+      if (!restart) await s.t.db.exec("SET blink.test_clock_offset_seconds='3601'");
       s.chain.mine();
       const { indexer, matches } = restart ? counted(s) : running;
       assert.equal((await indexer.syncOnce()).gateReason, null);
@@ -629,7 +629,7 @@ test("projection drift refolds the journal and repairs every changed row", async
     );
     await s.t.pool.query("DELETE FROM protocol.positions");
     s.chain.mine();
-    // A process that starts reads the stored rows; one that runs reads them again after ten minutes.
+    // A process that starts reads the stored rows; one that runs reads them again after an hour.
     assert.equal((await s.indexerFor().syncOnce()).gateReason, null);
     assert.deepEqual(
       await s.store.loadProjection("d1"),
