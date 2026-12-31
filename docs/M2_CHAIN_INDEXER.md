@@ -43,7 +43,7 @@ Anvil's `finalized` tag lags the head by 64 blocks (observed: 0 at head 5, 41 at
 | `BASE_SEPOLIA_RPC_URL` | none | Read endpoint; the process refuses chain ID 8453 (`MAINNET_REFUSED`) and any ID other than 84532 |
 | `INDEXER_DEPLOYMENT_ID` | none | Row of `markets.deployments`; its `market_address` and `manifest.deploymentBlock` are loaded at startup |
 | `INDEXER_CHAIN_POLL_MS` | `1000` | Delay between calls once caught up (a call that made progress is followed immediately by the next) |
-| `INDEXER_CHAIN_RANGE` | `500` | Blocks per `eth_getLogs` window, at most 10000 |
+| `INDEXER_CHAIN_RANGE` | `500` | The most blocks per `eth_getLogs` window, at most 10000. A range that fails is halved for the next call, down to one block, and each range that is stored doubles it again |
 | `BLINK_ALLOW_TEST_CLOCK` | unset | `1` lets a local harness start with a `blink.now()` offset; otherwise startup fails with `TEST_CLOCK_FORBIDDEN` |
 
 Startup order: runtime role check (the same non-privileged `blink_indexer` check the creation poller uses), `chain.cursors` installed, `assertProductionClock`, deployment load, chain ID check. The lease lasts 30 seconds and is not configurable by environment.

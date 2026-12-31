@@ -101,6 +101,68 @@ test("range size bounds progress and empty ranges advance", async () => {
     await s.close();
   }
 });
+test("a range the provider refuses is read in smaller parts, and the size comes back", async () => {
+  const sizes: number[] = [];
+  const s = await setup({
+    empty: true,
+    rangeSize: 64,
+    reader: { maxLogs: 3, onLogs: (from, to) => sizes.push(Number(to - from) + 1) },
+  });
+  try {
+    // Eight busy blocks, each at the limit, and a long quiet stretch after them.
+    for (let n = 0; n < 8; n++) s.chain.mine([1, 2, 3].map(() => makerDeposited(1n)));
+    s.chain.mineTo(400n);
+    let failures = 0;
+    for (let i = 0; i < 60 && (await s.cursor())?.blockNumber !== 400n; i++)
+      await s.indexer.syncOnce().catch(() => failures++);
+    assert.equal((await s.cursor())?.blockNumber, 400n);
+    assert.equal((await s.store.loadCanonicalEvents("d1")).length, 24);
+    assert.ok(failures > 0 && failures < 30, `${failures} refusals`);
+    assert.equal(Math.min(...sizes), 1);
+    assert.equal(Math.max(...sizes), 64);
+    assert.ok(sizes.lastIndexOf(64) > sizes.lastIndexOf(1), "the full size is used again after the busy part");
+  } finally {
+    await s.close();
+  }
+});
+test("a failure outside a range, and one of a single block, leave the size alone", async () => {
+  const sizes: number[] = [];
+  const s = await setup({ empty: true, rangeSize: 8, reader: { onLogs: (from, to) => sizes.push(Number(to - from) + 1) } });
+  try {
+    s.chain.mineTo(40n);
+    s.readerOptions.chainId = 1;
+    for (let i = 0; i < 3; i++) await assert.rejects(s.indexer.syncOnce(), /CHAIN_ID_MISMATCH/);
+    s.readerOptions.chainId = 84532;
+    await s.indexer.syncOnce();
+    assert.deepEqual(sizes, [8]);
+    // Down to one block, which cannot be made smaller: it is tried again until the provider answers.
+    s.chain.mine([makerDeposited(1n)]);
+    s.readerOptions.maxLogs = 0;
+    for (let i = 0; i < 30 && (await s.cursor())!.blockNumber < 40n; i++) await s.indexer.syncOnce().catch(() => undefined);
+    assert.equal((await s.cursor())!.blockNumber, 40n);
+    for (let i = 0; i < 3; i++) await assert.rejects(s.indexer.syncOnce(), /too many results/);
+    assert.equal(sizes.at(-1), 1);
+    delete s.readerOptions.maxLogs;
+    assert.equal((await s.indexer.syncOnce()).advancedTo, 41n);
+  } finally {
+    await s.close();
+  }
+});
+test("the projection is copied once for a range, however many events it has", async (t) => {
+  const copies = async (events: number) => {
+    const s = await setup({ empty: true });
+    const clone = t.mock.method(globalThis, "structuredClone");
+    try {
+      s.chain.mine(Array.from({ length: events }, () => makerDeposited(1n)));
+      assert.equal((await s.indexer.syncOnce()).advancedTo, 15n);
+      return clone.mock.callCount();
+    } finally {
+      clone.mock.restore();
+      await s.close();
+    }
+  };
+  assert.equal(await copies(200), await copies(1));
+});
 test("lease contention, token fencing and version fencing", async () => {
   const s = await setup();
   try {

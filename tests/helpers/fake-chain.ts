@@ -101,6 +101,10 @@ export interface FakeReaderOptions {
   afterLogs?: () => void | Promise<void>;
   /** Called after block(number) has been answered. */
   afterBlock?: (number: bigint) => void | Promise<void>;
+  /** Refuses a logs() call that would answer with more events, as a provider with a limit does. */
+  maxLogs?: number;
+  /** Called with the bounds of each logs() call. */
+  onLogs?: (from: bigint, to: bigint) => void;
   /** Answers every logs() call with nothing, as a misbehaving provider might. */
   omitLogs?: boolean;
 }
@@ -218,11 +222,14 @@ export class FakeChain {
       async logs(address, from, to) {
         if (address.toLowerCase() !== MARKET_ADDRESS)
           throw new Error("UNEXPECTED_ADDRESS");
+        options.onLogs?.(from, to);
         const lower = options.overlappingLogs ? 0n : from;
         const found = self
           .allEvents(to)
           .filter((event) => event.blockNumber >= lower)
           .map((event) => ({ ...event }));
+        if (found.length > (options.maxLogs ?? Infinity))
+          throw new Error("query returned too many results");
         await options.afterLogs?.();
         if (options.omitLogs) return [];
         return options.duplicateLogs
