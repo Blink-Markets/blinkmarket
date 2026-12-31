@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, agentNote, batchBody, batchItem, defaultWindows, freshnessBody, listItem, liveRoutes, marketBody, marketsRoute, noteHash } from "./live-fixtures.ts";
-import { stubApi, watchErrors } from "./helpers.ts";
+import { stubApi } from "./helpers.ts";
 
 // The top of a market's page: what stands under the title, the four facts, and the whole question and the
 // exact times under "How it resolves". Against a stubbed API.
@@ -158,12 +158,14 @@ test("a market opened or reloaded at #res-h lands on How it resolves below the h
 });
 
 // A browser draws a ring around what a script focuses on a page nobody has touched; a mouse visitor gets none here.
-test("a market opened at #res-h moves the focus there with no ring, and the link draws one for the keyboard as before", { tag: "@own-size" }, async ({ page }) => {
+test("a market opened or reloaded at #res-h moves the focus there with no ring, and the link draws one for the keyboard as before", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   await stubApi(page, { ...liveRoutes(), "/v1/markets/7": { body: body({ question: HUGE }) } });
-  await page.goto("./markets/live/?id=7#res-h");
-  await expect(rules(page)).toBeFocused();
-  await expect(rules(page)).toHaveCSS("outline-style", "none");
+  for (const load of [() => page.goto("./markets/live/?id=7#res-h"), () => page.reload()]) {
+    await load();
+    await expect(rules(page)).toBeFocused();
+    await expect(rules(page)).toHaveCSS("outline-style", "none");
+  }
   // What a browser sends when the window loses the focus: the heading still has it, and still no ring.
   await rules(page).dispatchEvent("blur");
   await expect(rules(page)).toHaveCSS("outline-style", "none");
@@ -255,104 +257,6 @@ test("a market left before the page had come to life and reached again with Back
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect(await page.evaluate(() => "takeTurns" in window), "it was not loaded anew").toBe(true);
   await expect(rules(page)).not.toBeInViewport();
-});
-
-// A reload keeps the place the visitor left, not the one the address names, when they had scrolled away from it.
-// A browser rounds where scrollIntoView lands: in some it is a pixel off the place's own spot.
-for (const [off, browser] of [[0, ""], [1, ", in a browser that lands a pixel past it"], [-1, ", in a browser that lands a pixel short of it"]] as const) {
-  test(`a market reloaded after the visitor scrolled away from #res-h stays where they were${browser}`, { tag: "@own-size" }, async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 700 });
-    if (off !== 0) {
-      await page.addInitScript((off) => {
-        const go = Element.prototype.scrollIntoView;
-        Element.prototype.scrollIntoView = function (this: Element, ...how) {
-          go.apply(this, how);
-          window.scrollBy({ top: off, behavior: "instant" });
-        };
-      }, off);
-    }
-    await stubApi(page, { ...liveRoutes(), "/v1/markets/7": { body: body({ question: HUGE }) } });
-    await page.goto("./markets/live/?id=7#res-h");
-    await expect(rules(page)).toBeFocused();
-    // A visitor who stayed there is where a fresh load would put them, focus and all.
-    await page.reload();
-    await expect(rules(page)).toBeFocused();
-    await expect(rules(page)).toBeInViewport({ ratio: 1 });
-    const there = await page.evaluate(() => window.scrollY);
-    // Above the rules and past them: the page is shorter while it loads than either of the last two.
-    for (const top of [0, 600, there + 100]) {
-      await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), top);
-      await page.reload();
-      await expect(page.getByTestId("live-state")).toBeVisible();
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await expect.poll(() => page.evaluate(() => window.scrollY), { message: `left at ${top}` }).toBe(top);
-    }
-  });
-}
-
-// Too near the end of the page to reach the top of the window, the place is where the page ends.
-test("in a window too tall for #res-h to reach the top, a reload keeps the focus of a visitor who stayed, and the place of one who scrolled up", { tag: "@own-size" }, async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 2200 });
-  await stubApi(page, { ...liveRoutes(), "/v1/markets/7": { body: body({ question: HUGE }) } });
-  await page.goto("./markets/live/?id=7#res-h");
-  await expect(rules(page)).toBeFocused();
-  const atEnd = () => page.evaluate(() => window.scrollY > 0 && window.scrollY >= document.documentElement.scrollHeight - window.innerHeight - 1);
-  expect(await atEnd(), "the page ends before the place reaches the top").toBe(true);
-  const header = (await page.locator("header").first().boundingBox())!;
-  expect((await rules(page).boundingBox())!.y).toBeGreaterThan(header.height + 100);
-  await page.reload();
-  await expect(rules(page)).toBeFocused();
-  await expect(rules(page)).toBeInViewport({ ratio: 1 });
-  expect(await atEnd()).toBe(true);
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-  await page.reload();
-  await expect(page.getByTestId("live-state")).toBeVisible();
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-  await expect(rules(page)).not.toBeFocused();
-});
-
-// What the tab keeps of a reload is for the address it was on, not for whatever page the document shows next.
-test("a reload of a docs page that was scrolled does not move a market reached from it with Back off #res-h", { tag: "@own-size" }, async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 700 });
-  await stubApi(page, { ...liveRoutes(), "/v1/markets/7": { body: body({ question: HUGE }) } });
-  await page.goto("./markets/live/?id=7#res-h");
-  await expect(rules(page)).toBeFocused();
-  await page.locator("header").getByRole("link", { name: "Docs", exact: true }).click();
-  await expect(page).toHaveURL(/\/docs\/?$/);
-  await page.locator('main a[href^="#"]').first().click();
-  await expect(page).toHaveURL(/\/docs\/?#/);
-  await page.evaluate(() => window.scrollBy({ top: 250, behavior: "instant" }));
-  await page.reload();
-  await page.goBack();
-  await expect(page).toHaveURL(/\/docs\/?$/);
-  await page.goBack();
-  await expect(page).toHaveURL(/id=7#res-h$/);
-  await expect(rules(page)).toBeFocused();
-  await expect(rules(page)).toBeInViewport({ ratio: 1 });
-  const header = (await page.locator("header").first().boundingBox())!;
-  expect((await rules(page).boundingBox())!.y).toBeLessThan(header.height + 100);
-});
-
-// A browser set to keep no data for a site throws when a page so much as reads its storage.
-test("where the browser refuses its storage, a market opened or reloaded at #res-h lands there with the focus and no error", { tag: "@own-size" }, async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 700 });
-  const errors = watchErrors(page);
-  await page.addInitScript(() => {
-    for (const name of ["sessionStorage", "localStorage"]) {
-      Object.defineProperty(window, name, { get: () => { throw new DOMException("The operation is insecure.", "SecurityError"); } });
-    }
-  });
-  await stubApi(page, { ...liveRoutes(), "/v1/markets/7": { body: body({ question: HUGE }) } });
-  await page.goto("./markets/live/?id=7#res-h");
-  await expect(rules(page)).toBeFocused();
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-  // An error thrown while a page unloads is not reported, so the same event is also sent to the page that stays.
-  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
-  await page.reload();
-  await expect(rules(page)).toBeFocused();
-  await expect(rules(page)).toBeInViewport({ ratio: 1 });
-  expect(errors).toEqual([]);
 });
 
 test("the facts are consensus, state, close and source; the deadlines are under How it resolves, to the second", async ({ page }) => {

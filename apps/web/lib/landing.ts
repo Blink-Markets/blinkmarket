@@ -6,34 +6,10 @@
 
 let open = false;
 let reloaded = false;
-// Where a visitor who had scrolled away from the named place was when they reloaded: above it, how far down the page;
-// past it, how far past, as a negative number. In a page that is still short the browser cannot always put them back
-// there, so the tab keeps that number and the address it goes with, until it is closed. (history.state does not keep
-// what is written while a page unloads.) Storage can be turned off.
-const LEFT = "blink-left";
-let left: { at: string; top: number } | null = null;
-const address = () => window.location.pathname + window.location.search + window.location.hash;
-/** How far down the window is from the spot the place is scrolled to: negative once past it. */
-const ahead = (place: HTMLElement) => place.getBoundingClientRect().top - parseFloat(getComputedStyle(place).scrollMarginTop);
 if (typeof window !== "undefined") {
   const type = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
   open = type !== "back_forward";
   reloaded = type === "reload";
-  try {
-    if (reloaded) left = JSON.parse(window.sessionStorage.getItem(LEFT) ?? "null");
-  } catch {}
-  window.addEventListener("pagehide", () => {
-    const place = document.getElementById(window.location.hash.slice(1));
-    try {
-      // The page does not go past its end, so a place too near the end to reach the top is reached there.
-      const root = document.documentElement;
-      const below = place === null ? 0 : Math.min(ahead(place), root.scrollHeight - root.clientHeight - window.scrollY);
-      // A browser rounds where it lands, so a pixel or so off is still at the place.
-      if (Math.abs(below) < 2) window.sessionStorage.removeItem(LEFT);
-      // Past the place it is the distance from it that holds, as parts above it can still be on their way in.
-      else window.sessionStorage.setItem(LEFT, JSON.stringify({ at: address(), top: below < 0 ? below : window.scrollY }));
-    } catch {}
-  });
   for (const event of ["wheel", "touchstart", "keydown", "pointerdown"]) {
     window.addEventListener(event, () => (open = false), { once: true, passive: true });
   }
@@ -51,9 +27,6 @@ export function land(places: readonly string[]): void {
   // A place that is still coming in is drawn off its spot, and the page would land beside it.
   place.getAnimations().forEach((animation) => animation.finish());
   place.scrollIntoView();
-  // A visitor who had scrolled away from it before a reload gets their own place back, not the one the address names.
-  // The distance past the place is counted from the place's own spot, not from where the browser landed, which it rounds.
-  if (left?.at === address()) return window.scrollTo({ top: left.top < 0 ? window.scrollY + ahead(place) - left.top : left.top, behavior: "instant" });
   focusPlace(place);
 }
 

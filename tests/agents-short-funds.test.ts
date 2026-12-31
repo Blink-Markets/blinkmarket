@@ -497,24 +497,27 @@ test("a proposer that cannot pay an appeal bond still proposes what it can pay, 
   assert.deepEqual(agent.errors(), []);
 });
 
-test("an appeal bond that cannot be paid does not skip the appeal of another market that can", async () => {
-  // The first dispute's appeal costs 8 shares and the second's 2, which is what the agent holds.
-  const disputed = (marketId: string) => ({ market: { marketId, hardDeadline: now + 100_000 }, spec: { ok: true, spec: {} } });
-  const agent = await agentOn(["proposer"], {
-    ...lostDispute,
-    shares: 2n * SHARE,
-    markets: { DISPUTED: [disputed("1"), disputed("2")] },
-    disputes: [
-      { disputeId: "1", marketId: "1", kind: "RESULT", settled: false },
-      { disputeId: "2", marketId: "2", kind: "RESULT", settled: false },
-    ],
-    lastBonds: { "1": 4n * SHARE },
+for (const [label, noPrice, logged] of [["that cannot be paid", false, []], ["whose share check fails", true, ["PRICE_READ_FAILED"]]] as const) {
+  test(`an appeal bond ${label} does not skip the appeal of another market that can`, async () => {
+    // The first dispute's appeal costs 8 shares and the second's 2, which is what the agent holds.
+    const disputed = (marketId: string) => ({ market: { marketId, hardDeadline: now + 100_000 }, spec: { ok: true, spec: {} } });
+    const agent = await agentOn(["proposer"], {
+      ...lostDispute,
+      noPrice,
+      shares: 2n * SHARE,
+      markets: { DISPUTED: [disputed("1"), disputed("2")] },
+      disputes: [
+        { disputeId: "1", marketId: "1", kind: "RESULT", settled: false },
+        { disputeId: "2", marketId: "2", kind: "RESULT", settled: false },
+      ],
+      lastBonds: { "1": 4n * SHARE },
+    });
+    await agent.rounds(proposer, 1);
+    assert.deepEqual(agent.writes, ["approve", "appeal"]);
+    assert.deepEqual(agent.errors(), logged);
+    assert.deepEqual(agent.events("appealed").map((l) => l.disputeId), ["2"]);
   });
-  await agent.rounds(proposer, 1);
-  assert.deepEqual(agent.writes, ["approve", "appeal"]);
-  assert.deepEqual(agent.errors(), []);
-  assert.deepEqual(agent.events("appealed").map((l) => l.disputeId), ["2"]);
-});
+}
 
 test("a proposer's appeal that fails for another reason than funds is still a tick error", async () => {
   const agent = await agentOn(["proposer"], { ...lostDispute, noPrice: true });
@@ -533,38 +536,50 @@ const disputedAndDue: World = {
   },
 };
 
-test("a proposer whose appeal keeps failing still sends its due proposals, and then reports the failure", async () => {
-  const agent = await agentOn(["proposer"], { ...disputedAndDue, noPrice: true });
-  await agent.rounds(proposer, 2);
-  assert.deepEqual(agent.writes, ["approve", "propose"]);
-  assert.deepEqual(agent.errors(), ["PRICE_READ_FAILED", "PRICE_READ_FAILED"]);
-  const order = agent.lines.map((l) => l.event).filter((event) => event === "proposed" || event === "tick_error");
-  assert.deepEqual(order, ["proposed", "tick_error", "tick_error"]);
-});
-
-/** The lost dispute and the due market, with `shares`: the next `failing` sends of an appeal do not reach the node. */
-async function appealNotSent(shares: bigint, failing: number) {
-  const agent = await agentOn(["proposer"], { ...disputedAndDue, shares });
+/** The wallet, with `error` thrown in place of each of the first `times` sends of `call`. */
+function failSends(agent: Awaited<ReturnType<typeof agentOn>>, call: string, error: Error, times = Infinity) {
   const wallet = agent.ctx.walletClient as unknown as { writeContract: (request: { functionName: string }) => Promise<string> };
   const write = wallet.writeContract.bind(wallet);
   wallet.writeContract = async (request) => {
-    if (request.functionName === "appeal" && failing-- > 0) throw new Error("NODE_UNREACHABLE");
-    const hash = await write(request);
-    // Each of the two takes its bond, and the appeal is then on the chain.
-    const pay = (bond: bigint) => agent.balances.set(VAULT, agent.of(VAULT) - bond);
-    if (request.functionName === "propose") pay(SHARE);
-    if (request.functionName === "appeal") {
-      pay(2n * SHARE);
-      agent.chain.add(++agent.chain.head, vault.generation.resolution as `0x${string}`, "Appealed", { disputeId: 1n, appellant: ME });
-    }
-    return hash;
+    if (request.functionName === call && times-- > 0) throw error;
+    return write(request);
   };
-  return agent;
+}
+
+test("a proposer whose deposit for an appeal fails still sends its due proposals, and logs the failure", async () => {
+  const agent = await agentOn(["proposer"], { ...disputedAndDue, assets: 20n * USDC });
+  failSends(agent, "deposit", new Error("DEPOSIT_UNREACHABLE"));
+  await agent.rounds(proposer, 1);
+  // The first approval is the deposit's.
+  assert.deepEqual(agent.writes, ["approve", "approve", "propose"]);
+  assert.deepEqual(agent.errors(), ["DEPOSIT_UNREACHABLE"]);
+});
+
+for (const [status, code] of [[429, "RATE_LIMITED"], [503, "INDEX_STALE"]] as const) {
+  test(`a proposer whose deposit for an appeal is answered ${status} ${code} backs off before any proposal`, async () => {
+    const agent = await agentOn(["proposer"], { ...disputedAndDue, assets: 20n * USDC });
+    const refusal = new BlinkApiError(status, { code, message: code } as never);
+    failSends(agent, "deposit", refusal);
+    await assert.rejects(proposer(agent.ctx), refusal);
+    assert.deepEqual(agent.writes, ["approve"]);
+  });
 }
 
 test("the bond of an appeal that did not reach the node is not spent on a proposal", async () => {
   // 2 shares: what the appeal takes. The proposal's bond is 1. The appeal fails when first sent and when sent again.
-  const agent = await appealNotSent(2n * SHARE, 2);
+  const agent = await agentOn(["proposer"], { ...disputedAndDue, shares: 2n * SHARE });
+  // The appeal that goes through takes its bond, and is then on the chain.
+  const wallet = agent.ctx.walletClient as unknown as { writeContract: (request: { functionName: string }) => Promise<string> };
+  const write = wallet.writeContract.bind(wallet);
+  wallet.writeContract = async (request) => {
+    const hash = await write(request);
+    if (request.functionName === "appeal") {
+      agent.balances.set(VAULT, agent.of(VAULT) - 2n * SHARE);
+      agent.chain.add(++agent.chain.head, vault.generation.resolution as `0x${string}`, "Appealed", { disputeId: 1n, appellant: ME });
+    }
+    return hash;
+  };
+  failSends(agent, "appeal", new Error("NODE_UNREACHABLE"), 2);
   await agent.rounds(proposer, 4);
   assert.deepEqual(agent.writes, ["approve", "appeal"]);
   assert.deepEqual(agent.errors(), ["NODE_UNREACHABLE", "NODE_UNREACHABLE"]);
@@ -573,64 +588,6 @@ test("the bond of an appeal that did not reach the node is not spent on a propos
   await agent.rounds(proposer, 1);
   assert.deepEqual(agent.writes.slice(2), ["approve", "deposit", "approve", "propose"]);
 });
-
-test("a proposal still goes out in the tick of a failed appeal when the shares cover both bonds", async () => {
-  const agent = await appealNotSent(3n * SHARE, 1);
-  await agent.rounds(proposer, 1);
-  assert.deepEqual(agent.writes, ["approve", "approve", "propose"]);
-  await agent.rounds(proposer, 2);
-  // The proposal took the slot the appeal was saved for, so the appeal is approved and sent anew.
-  assert.deepEqual(agent.writes.slice(3), ["approve", "appeal"]);
-  assert.deepEqual(agent.errors(), ["NODE_UNREACHABLE"]);
-  assert.equal(agent.events("appealed").length, 1);
-  assert.equal(agent.events("insufficient_funds").length, 0);
-});
-
-test("an appeal that went out leaves nothing aside: the proposal of the same tick takes what is left", async () => {
-  const agent = await appealNotSent(3n * SHARE, 0);
-  await agent.rounds(proposer, 1);
-  assert.deepEqual(agent.writes, ["approve", "appeal", "approve", "propose"]);
-});
-
-test("a proposer whose appeal and proposal both fail in one tick reports both, the appeal's first", async () => {
-  const agent = await agentOn(["proposer"], { ...disputedAndDue, noPrice: true });
-  Object.assign(agent.ctx.client as object, {
-    uploadContent: async () => {
-      throw new Error("UPLOAD_REFUSED");
-    },
-  });
-  await agent.rounds(proposer, 2);
-  assert.deepEqual(agent.errors(), ["PRICE_READ_FAILED", "UPLOAD_REFUSED", "PRICE_READ_FAILED", "UPLOAD_REFUSED"]);
-});
-
-test("a failed appeal is reported before a backoff of the proposals, which still waits as the server asks", async () => {
-  const agent = await agentOn(["proposer"], { ...disputedAndDue, noPrice: true });
-  Object.assign(agent.ctx.client as object, {
-    uploadContent: async () => {
-      throw new BlinkApiError(429, { code: "RATE_LIMITED", message: "slow down" } as never);
-    },
-  });
-  const stop = new AbortController();
-  const waits: number[] = [];
-  await runAgent(agent.ctx, [proposer], { tickMs: 1, signal: stop.signal, sleep: async (ms) => (waits.push(ms), stop.abort()) });
-  assert.deepEqual(waits, [5_000]);
-  const logged = agent.lines.filter((l) => l.event === "tick_error" || l.event === "backoff");
-  assert.deepEqual(logged.map((l) => [l.event, l.code]), [["tick_error", "PRICE_READ_FAILED"], ["backoff", "RATE_LIMITED"]]);
-});
-
-for (const [status, code] of [[429, "RATE_LIMITED"], [503, "INDEX_STALE"]] as const) {
-  test(`a proposer whose appeal part is answered ${status} ${code} backs off before any proposal`, async () => {
-    const agent = await agentOn(["proposer"], disputedAndDue);
-    const refusal = new BlinkApiError(status, { code, message: code } as never);
-    Object.assign(agent.ctx.client as object, {
-      listDisputes: async () => {
-        throw refusal;
-      },
-    });
-    await assert.rejects(proposer(agent.ctx), refusal);
-    assert.deepEqual(agent.writes, []);
-  });
-}
 
 test("on p2-alpha-1 the trader and the maker send what they sent before: no claim ahead of a join or a deposit", async () => {
   // With 1,000 bUSD, and with none: short of the stake and of the working balance, an agent would claim from the

@@ -411,11 +411,11 @@ test("Try again for the forecasts keeps every loaded row while it reads, and whe
   await expect(retry).toHaveText("Reading the forecasts…");
   await expect(retry).toHaveAttribute("aria-disabled", "true");
   await expect(rows(page)).toHaveCount(200);
-  // A second press starts no second reading.
-  const before = reads(api).length;
+  // A second press starts no second reading. Both pages of the first press's reading are asked for before it.
+  await expect.poll(() => reads(api)).toHaveLength(4);
   await retry.click({ force: true });
   await drawn(page);
-  expect(reads(api)).toHaveLength(before);
+  expect(reads(api)).toHaveLength(4);
   failing.release();
   await expect(retry).toHaveText("Try again");
   await expect(page.getByTestId("live-markets-freshness-error")).toContainText("The API could not be reached.");

@@ -139,9 +139,11 @@ test(
 
           // Both routes are asked in turn, far beyond one allowance. Each accepted answer spent one.
           const answers: string[] = [];
-          await sync();
           const from = performance.now();
-          for (let i = 0; i < PER_KEY; i++) answers.push(await quote(), await forecast());
+          for (let i = 0; i < PER_KEY; i++) {
+            await sync();
+            answers.push(await quote(), await forecast());
+          }
           const seconds = (performance.now() - from) / 1000;
 
           assert.deepEqual(answers.slice(0, 2), [charged, charged]);
