@@ -300,3 +300,29 @@ Verification of the second fix: all 107 Anvil tests, and `check-changed` against
 **Review of the update, 2026-12-28.** The human review of `6e18e92` found that a failed deposit ends the start of a juror that owes nothing: at a restart `joinOnChain` deposits whatever asset the agent holds, and an error of the approval or the deposit was not caught, so an open vote stayed unrevealed. An Anvil test, in which the asset blacklists a fully staked juror that was sent 1 unit more, reproduced it. The fix already existed on the branch of Task 6 and moved here: a juror that has stake logs `deposit_failed` and goes on, and `juror_top_up_skipped` when the approval or the stake of a top-up fails. An agent without a juror's stake still stops. The branch also took the README and the test of the juror stake from Task 4 (`contracts/next-gen-stake-shares` at `b7dd8ca`). No contract changed.
 
 **Update to `main`, 2026-12-29.** The branch took the branch of Task 4 with its update to `main` at `e94a4c8`. In the agents, `session.ts` keeps the functions of both sides, and the trader joins TAKER as `main` now does (a role that is exiting or was slashed is not joined again) after the check of this task that the stake can be paid. The faucet test of `agents-session.test.ts` has no subject here; its way of holding the gas estimate to one second of the chain moved to the test of a juror's top-up. Four tests from `main` or of this task followed the other side: the account fills test uses the vault manifest, the API key test names a `p2-alpha-1` deployment, the trader of the refusals test is given the asset, and the fake chain of `agents-short-funds.test.ts` has no stake for a role never joined. The results are in the pull request.
+
+## Stage 2b. Early exit and one trader role
+
+Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026-12-22-next-generation-stage-2b-early-exit.md).
+
+### Task 1. The reference model of a position
+
+**Status.** Implemented, in pull request #155. It starts from `main`, because it needs nothing of stage 2. Tasks 2 to 6 stack on the end of stage 2.
+
+**Scope.** `packages/mechanism-model/src/positions.ts` models one market with opening fills, sales, merges, the fees and caps of O-54 and the payouts. It checks I-26 to I-28 after every step and I-29 on every sale. `scripts/q13/position-steps.ts` writes `vectors/position-steps.json`: 6 scenarios of 40 steps from a fixed seed and one of 14 steps that meets each limit exactly, with the state after each, for the contract tests of Task 3. No contract, service or agent changed.
+
+**Verification.**
+- `tests/mechanism-model-positions.test.ts`: 19 tests, written before the code. One of them runs 400 random scenarios of up to 80 steps.
+- A separate script, written from the spec and sharing no code with the model, replayed the 254 steps and 7 settlements with equal amounts.
+- 13 faults put into the model one at a time were each caught by the tests.
+- The checks that `check:changed` selects: all typechecks, `check:contracts` and `check:boundaries` pass, and the 34 selected test files pass with 872 tests. `pnpm q13:invariants -- --scenarios 10000 --seed 1` passes.
+
+**Found on the way.**
+- Buying the other side does not always close a position in a full market. When the pair cost less than one unit, the difference stays in the escrow, so the fill reverts unless the maker merges enough pairs too to keep the escrow within the cap. A sale always works. The plan's test list for Task 3 now says so.
+- When a call breaks two rules, the model answers with the check that comes first in `fillQuote` today: the caps before the maker's balance.
+
+**For Task 2.** Stage 2 makes an agent count one stake for each role it does not hold yet. With one role for forecasting and trading, it must count that stake once.
+
+**Review.** Round 1, by an agent that did not write the change: the rules are sound, with one Medium and five Low findings. The random steps did not meet most limits exactly, so a contract that is off by one comparison would have passed the replay; the last scenario closes that. The Lows are fixed or are in the plan. Round 2 approved it, with two Lows: a wording, fixed here, and four cases the vectors do not reach, which are in the test list of Task 3.
+
+**Update to `main`, 2026-12-29.** The branch took `main` at `02f01a9`, and later at `9c0d5b5`. Only this record conflicted, both times; the model, its vectors and their tests did not change.
