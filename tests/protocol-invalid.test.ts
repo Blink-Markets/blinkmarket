@@ -3,12 +3,10 @@
 // deployment keeps two choices, half payout and its own fee routing.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  foldProtocolEvents,
-  type ProtocolEvent,
-} from "../packages/domain/src/protocol-reducer.ts";
+import type { ProtocolEvent } from "../packages/domain/src/protocol-reducer.ts";
 import { presets } from "../packages/schemas/src/index.ts";
 import { resolutionRulesOf } from "../packages/adapters/src/protocol-abi-generations.ts";
+import { foldProtocolEvents } from "./helpers/fold-steps.ts";
 import { UNIT_6, UNIT_18 } from "./helpers/units.ts";
 
 const a = (n: number) => "0x" + n.toString(16).padStart(40, "0");

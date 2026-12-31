@@ -227,6 +227,8 @@ test("deleting the only maker row is repaired with the production verifier on an
     await indexer.syncOnce();
     await t.pool.query("DELETE FROM protocol.makers WHERE deployment_id='d1'");
     rpc.calls.length = 0;
+    // A running indexer reads the stored rows again after ten minutes.
+    await t.db.exec("SET blink.test_clock_offset_seconds='601'");
     chain.mine();
     assert.equal((await indexer.syncOnce()).gateReason, null);
     assert.equal(
