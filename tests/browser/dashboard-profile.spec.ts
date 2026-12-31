@@ -375,7 +375,7 @@ test("the arrow keys, the pointer and a finger move a crosshair to a step, which
 
 test("a final market without a known entry is not in the line, and the card says how many are not", async ({ page }) => {
   await shown(page, history({ [`${account}/fills`]: { body: fillsBody([over("4", 7000, true).fill, over("1", 4000, false).fill]) } }));
-  await expect(page.getByTestId("agent-uncounted")).toHaveText("2 final markets not counted: not all trades or markets were read");
+  await expect(page.getByTestId("agent-uncounted")).toHaveText("2 final markets not counted: not all trades or closes could be read");
   await expect(total(page)).toHaveText("−0.1 bUSD");
   await expect(chart(page)).toHaveAttribute("aria-valuemax", "2");
 });

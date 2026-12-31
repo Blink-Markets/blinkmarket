@@ -251,14 +251,17 @@ export type ResultSeries = {
   /** The final markets in the line, and those of them that ended above zero. */
   counted: number;
   gains: number;
-  /** Final markets of any time that are in no line: their trades were not all read, or their close was not. */
+  /** Final markets of any time that are in no line: their trades were not all read, or their close was not or is no time a date can write. */
   uncounted: number;
 };
+
+/** Whether a date can write this moment: the API sets no maximum for a time, and a Date and four digits of a year have one. */
+export const isWritable = (seconds: number): boolean => formatUnixUtc(seconds) !== null;
 
 /** The final markets that closed at `from` (unix seconds) or later, in the order they closed. */
 export function resultSeries(rows: readonly PositionRow[], from = 0): ResultSeries {
   const final = rows.filter((r) => r.status === "claim" || r.status === "finished");
-  const known = final.flatMap((r) => (r.result === null || r.closeAt === null ? [] : [{ at: r.closeAt, result: BigInt(r.result), title: r.title, id: BigInt(r.marketId) }]));
+  const known = final.flatMap((r) => (r.result === null || r.closeAt === null || !isWritable(r.closeAt) ? [] : [{ at: r.closeAt, result: BigInt(r.result), title: r.title, id: BigInt(r.marketId) }]));
   const inRange = known.filter((r) => r.at >= from).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
   const steps: Step[] = [];
   let total = 0n;
@@ -278,12 +281,14 @@ export const timeWords = (seconds: number): string => formatUnixUtc(seconds) ?? 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** The day of a moment, in UTC: "29 Dec". The full time is said beside it. */
 export function dayWords(seconds: number): string {
+  if (!isWritable(seconds)) return "Not available";
   const day = new Date(seconds * 1000);
   return `${day.getUTCDate()} ${MONTHS[day.getUTCMonth()]}`;
 }
 
 /** How a market's close stands to the moment the page read it: "closes in 7 h", or "closed 29 Dec". */
 export function closeWords(closeAt: number, readAt: number): string {
+  if (!isWritable(closeAt)) return "close time not available";
   const left = closeAt - readAt;
   if (left <= 0) return `closed ${dayWords(closeAt)}`;
   if (left < 3600) return `closes in ${Math.max(1, Math.floor(left / 60))} min`;
