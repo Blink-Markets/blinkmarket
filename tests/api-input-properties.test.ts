@@ -190,6 +190,10 @@ function valid(name: string, def?: Def): Values {
         fc
           .string({ unit: "binary-ascii", maxLength: 30 })
           .map((tail) => "https://example.com/" + tail),
+        // A URL parser takes all of these. The first is still in the text that would be stored.
+        fc
+          .constantFrom("\0", "\ud800", "\u{1f600}", "\t", " ")
+          .map((odd) => "https://example.com/" + odd),
       );
     case "limit":
       return fc.integer({ min: 1, max: 100 }).map(String);
