@@ -120,10 +120,10 @@ The checks are the paths under "Checks" in [CODEOWNERS](../.github/CODEOWNERS): 
 and actions, CODEOWNERS itself, the pull request template, `REVIEW.md`, `.coderabbit.yaml`,
 `.claude/` except its skills, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, this page,
 `docs/AGENT_PROCESS.md`, `scripts/check-*`, `scripts/verify-plan*`,
-`scripts/ci-plan.*`, `scripts/reliability-checks.*`, `scripts/review-checks.mjs`, the tests that
-guard them, `eslint.config.mjs` and the Playwright configuration. The skills under `.claude/skills/`
-are how-to guides: they are fixed in
-the pull request that finds them wrong.
+`scripts/ci-plan.*`, `scripts/reliability-checks.*`, `scripts/review-checks.mjs`,
+`scripts/claude-review*`, the tests that guard them, `eslint.config.mjs` and the Playwright
+configuration. The skills under `.claude/skills/` are how-to guides: they are fixed in the pull
+request that finds them wrong.
 
 `pnpm-workspace.yaml` has a code owner and is not a check: `tests/repo-conventions.test.ts` holds
 which settings it may have, and that `allowBuilds` names no dependency by a path, git or a URL, so
