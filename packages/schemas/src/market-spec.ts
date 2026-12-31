@@ -1,6 +1,15 @@
 import { z } from "zod";
 import { Hash, Uint256 } from "./core.ts";
 
+/**
+ * The largest market spec, in bytes. GET /v1/markets returns up to 100 specs in one page and the
+ * website refuses a body over 1 MiB, so a page of the largest specs must fit in that.
+ */
+export const MARKET_SPEC_MAX_BYTES = 8192;
+
+/** The reason of a refused spec can repeat its text (the schema names an unknown key), so it is cut to this. */
+const REASON_MAX_CHARS = 500;
+
 const text = (max: number) => z.string().min(1).max(max);
 
 export const MarketSpecV02 = z
@@ -53,6 +62,11 @@ export type ParsedMarketSpec =
  * the input back untouched and nothing here ever serializes the spec again.
  */
 export function parseMarketSpec(bytes: Uint8Array): ParsedMarketSpec {
+  if (bytes.length > MARKET_SPEC_MAX_BYTES)
+    return {
+      ok: false,
+      reason: `SPEC_TOO_LARGE: ${bytes.length} bytes, at most ${MARKET_SPEC_MAX_BYTES}`,
+    };
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
     return { ok: false, reason: "BOM" };
   let source: string;
@@ -72,7 +86,10 @@ export function parseMarketSpec(bytes: Uint8Array): ParsedMarketSpec {
     const issue = parsed.error.issues[0]!;
     return {
       ok: false,
-      reason: `INVALID_SPEC: ${issue.path.join(".") || "(root)"}: ${issue.message}`,
+      reason: `INVALID_SPEC: ${issue.path.join(".") || "(root)"}: ${issue.message}`.slice(
+        0,
+        REASON_MAX_CHARS,
+      ),
     };
   }
   return { ok: true, spec: parsed.data, bytes };

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { ContractFunctionRevertedError, encodeErrorResult, keccak256, type Hex } from "viem";
-import { QUESTION_CLASS, agentAbi, templateIdFor } from "../packages/client/src/index.ts";
+import { MARKET_SPEC_MAX_BYTES, QUESTION_CLASS, agentAbi, templateIdFor } from "../packages/client/src/index.ts";
 import { GENERIC_TEMPLATE_URI, creator } from "../examples/agents/src/roles/creator.ts";
 import { juror } from "../examples/agents/src/roles/juror.ts";
 import { maker } from "../examples/agents/src/roles/maker.ts";
@@ -1678,4 +1678,113 @@ test("a suggestion claimed earlier is not created while its write-up is inconsis
   title = "Will the price be at least $47,000?";
   await creator(agent.ctx);
   assert.equal(createsOf(agent).length, 1);
+});
+
+// ---- a spec over the size limit is never created: the API would list its market without a readable spec ----
+
+const specOf = (question: string) => ({
+  class: "B",
+  title: "Will the fixture happen?",
+  question,
+  resolution: { yes: "It happened.", no: "It did not." },
+});
+/** A question whose spec, as uploaded, is `bytes` long. */
+const sizedQuestion = (key: string, bytes: number) => {
+  // The first character is 3 bytes in UTF-8, so a count of characters falls short of the limit.
+  const spec = specOf("\u6e2c" + "a".repeat(bytes - Buffer.byteLength(JSON.stringify(specOf("\u6e2c")))));
+  assert.equal(Buffer.byteLength(JSON.stringify(spec)), bytes);
+  return { key, spec, closeInSeconds: 60, maxPairs: 2 };
+};
+
+test("a draft over the size limit is reported once, saved nowhere and does not stop the next one", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  Object.assign(agent.ctx as object, {
+    model: { questions: async () => [sizedQuestion("large", MARKET_SPEC_MAX_BYTES + 1), sizedQuestion("largest", MARKET_SPEC_MAX_BYTES)] },
+  });
+  await creator(agent.ctx);
+  await creator(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["largest"]);
+  assert.equal(uploads.length, 1);
+  assert.equal(createsOf(agent).length, 1);
+  const logged = events(agent, "spec_too_large");
+  assert.equal(logged.length, 1, "said once, not on every tick");
+  assert.equal(logged[0]?.key, "large");
+  assert.equal(logged[0]?.bytes, MARKET_SPEC_MAX_BYTES + 1);
+  assert.equal(agent.ctx.state.data.intents?.["draft:large"], undefined);
+});
+
+/** What an agent without the size check saved for `sizedQuestion(key, bytes)`. */
+const savedLarge = (key: string) => {
+  const { spec, closeInSeconds, maxPairs } = sizedQuestion(key, MARKET_SPEC_MAX_BYTES + 1);
+  const text = JSON.stringify(spec);
+  return { key, specHash: keccak256(new TextEncoder().encode(text)), spec: text, closeInSeconds, maxPairs };
+};
+
+test("a saved intent over the size limit that was never sent is reported once and does not stop the next one", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  agent.ctx.state.data.intents = { "draft:old": savedLarge("old") };
+  Object.assign(agent.ctx as object, { model: { questions: async () => [sizedQuestion("next", 500)] } });
+  await creator(agent.ctx);
+  await creator(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["next"]);
+  assert.equal(uploads.length, 1);
+  assert.equal(createsOf(agent).length, 1);
+  assert.equal(events(agent, "spec_too_large").length, 1);
+  assert.equal(events(agent, "spec_too_large")[0]?.key, "old");
+});
+
+test("a saved attempt over the size limit is still sent again: its transaction may be in the pool", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const { attempt } = seedReferencedAttempt(agent, chain, nextAt(chain));
+  agent.ctx.state.data.intents = { "draft:old": { ...savedLarge("old"), attempt } };
+  Object.assign(agent.ctx as object, { model: { questions: async () => [] } });
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), ["createMarket:5"]);
+  assert.equal(events(agent, "spec_too_large").length, 0);
+});
+
+test("an attempt over the size limit whose nonce went to a reverted creation is dropped and not made again", async () => {
+  const chain = new FakeLogChain();
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const { attempt } = seedReferencedAttempt(agent, chain, nextAt(chain));
+  agent.ctx.state.data.intents = { "draft:old": { ...savedLarge("old"), attempt } };
+  // The nonce of the attempt is used, and no market of this creator has its hash.
+  chain.nonceHistory = [[0, attempt.nonce + 1]];
+  chain.nonce = attempt.nonce + 1;
+  Object.assign(agent.ctx as object, { model: { questions: async () => [] } });
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.equal(events(agent, "spec_too_large").length, 1);
+  assert.deepEqual(createsOf(agent), []);
+});
+
+test("a suggestion whose write-up is over the size limit only with its suggestionId is neither claimed nor created", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const claims: string[] = [];
+  withClient(agent, {
+    listSuggestions: async () => ({ items: [{ id: "s1", text: "Will it happen?" }] }),
+    getSuggestion: async () => ({ text: "Will it happen?" }),
+    claimSuggestion: async (id: string) => void claims.push(id),
+  });
+  Object.assign(agent.ctx as object, {
+    model: { questions: async () => [], fromSuggestion: async () => sizedQuestion("large", MARKET_SPEC_MAX_BYTES) },
+  });
+  await creator(agent.ctx);
+  assert.deepEqual(claims, []);
+  // One claimed by an earlier version of the agent.
+  agent.ctx.state.data.acted["creator.claimed"] = ["s1"];
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), []);
+  assert.equal(agent.ctx.state.data.intents?.["suggestion:s1"], undefined, "no bytes are frozen, so a corrected write-up can follow");
+  assert.equal(events(agent, "spec_too_large").length, 1);
 });
