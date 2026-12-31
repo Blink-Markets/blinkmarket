@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { batchBody, batchItem, listItem, liveRoutes, marketsRoute } from "./live-fixtures.ts";
-import { stubApi, watchErrors, type StubResponse } from "./helpers.ts";
+import { expectPlace, noteMoves, placeOf, stubApi, watchErrors, type StubResponse } from "./helpers.ts";
 
 // The markets page lists the newest 100 markets and adds older ones on request, against a stubbed API that orders and
 // pages the list as the route does.
@@ -52,6 +52,8 @@ function hold(which: (url: URL) => boolean, response?: () => StubResponse) {
   const until = new Promise<void>((resolve) => (release = resolve));
   return { answer: async (url: URL) => (which(url) ? (await until, response?.()) : undefined), release: () => release() };
 }
+/** The market page itself: the list's page has a level-1 heading too, so that heading says nothing. */
+const onMarket = (page: Page) => expect(page.getByTestId("live-consensus")).toBeVisible();
 const older = (url: URL) => url.searchParams.has("after");
 const top = (url: URL) => !url.searchParams.has("after");
 
@@ -77,14 +79,20 @@ test("Load older adds the next page below until nothing older is left, and lists
   const before = [await place(page, 250), await place(page, 151)];
 
   await button(page).focus();
+  const scrolled = await page.evaluate(() => window.scrollY);
   await page.keyboard.press("Enter");
   await expect(rows(page)).toHaveCount(200);
   expect([await place(page, 250), await place(page, 151)], "the rows above do not move").toEqual(before);
   await expect(line(page)).toHaveText("The newest 200 testnet markets are shown.");
   await expect(announced(page)).toHaveText("The newest 200 testnet markets are shown.");
-  await expect(button(page)).toBeFocused();
+  // The button's focus goes on to the first row that came, without a scroll, and Tab goes on from there.
+  await expect(link(page, 150)).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY), "no scroll").toBe(scrolled);
+  await page.keyboard.press("Tab");
+  await expect(link(page, 149)).toBeFocused();
   await expect(button(page)).toHaveText("Load older");
 
+  await button(page).focus();
   await page.keyboard.press("Enter");
   await expect(rows(page)).toHaveCount(250);
   expect(await listed(page)).toEqual(down(250, 1));
@@ -116,6 +124,55 @@ test("the filter works on every loaded row, and the button stays when the chosen
   await expect(button(page)).toHaveCount(0);
   await expect(link(page, 5)).toBeFocused();
   await expect(filter(page)).toHaveText(["All 250", "Open 1", "Finished 249"]);
+});
+
+test("a page that brings no row of the chosen group hands the focus to the last row shown, from where Tab reaches the button", async ({ page }) => {
+  await stubApi(page, routes(markets(250, [250, 249])).routes);
+  await page.goto("./markets");
+  await filter(page).filter({ hasText: "Open" }).click();
+  await button(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(line(page)).toHaveText("The newest 200 testnet markets are shown.");
+  await expect(link(page, 249)).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(button(page)).toBeFocused();
+});
+
+test("focus that the visitor moved elsewhere while the older markets were read stays there", async ({ page }) => {
+  const list = routes(markets(250));
+  await stubApi(page, list.routes);
+  await page.goto("./markets");
+  await expect(rows(page)).toHaveCount(100);
+  const next = hold(older);
+  list.state.answer = next.answer;
+  await button(page).focus();
+  await page.keyboard.press("Enter");
+  await filter(page).filter({ hasText: "All" }).focus();
+  next.release();
+  await expect(rows(page)).toHaveCount(200);
+  await expect(filter(page).filter({ hasText: "All" })).toBeFocused();
+});
+
+test("when no market at all is in the chosen group, the words that say so take the focus once the button has gone", async ({ page }) => {
+  await stubApi(page, routes(markets(150)).routes);
+  await page.goto("./markets");
+  await filter(page).filter({ hasText: "Open" }).click();
+  await button(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(button(page)).toHaveCount(0);
+  await expect(page.getByTestId("live-markets-none")).toBeFocused();
+});
+
+test("a click beside the titles leaves no part of the list focused, and draws no ring around it", async ({ page }) => {
+  await stubApi(page, routes(markets(250)).routes);
+  for (const path of ["./markets", "./"]) {
+    await page.goto(path);
+    // The home page reads the list when its section comes near.
+    await page.getByTestId("live-markets-source").scrollIntoViewIfNeeded();
+    await rows(page).first().getByTestId("live-row-state").click();
+    await page.keyboard.press("ArrowDown");
+    expect(await page.evaluate(() => document.activeElement?.tagName), path).toBe("BODY");
+  }
 });
 
 test("when the last page brings no row of the chosen group, the focus goes to the last row shown", async ({ page }) => {
@@ -175,18 +232,18 @@ test("a page that overlaps the rows already shown adds no market twice", async (
   expect(await listed(page)).toEqual(down(250, 61));
 });
 
-/** Loads the list and one older page, opens market 120 and comes back. */
+/** Loads the list and one older page, scrolls down it and opens market 120; gives the place that was left. */
 async function loadAndOpen(page: Page) {
+  await noteMoves(page);
   await page.goto("./markets");
   await button(page).click();
   await expect(rows(page)).toHaveCount(200);
   await link(page, 120).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
-  const at = await page.evaluate(() => window.scrollY);
+  const at = await placeOf(page);
   await link(page, 120).click();
-  await expect(page.getByTestId("live-consensus")).toBeVisible();
+  await onMarket(page);
   return at;
 }
-const isAt = (page: Page, at: number) => expect.poll(async () => Math.abs((await page.evaluate(() => window.scrollY)) - at)).toBeLessThanOrEqual(1);
 
 test("loaded rows survive a visit to a market and Back, at the same place, with no request", async ({ page }) => {
   const api = await stubApi(page, routes(markets(250)).routes);
@@ -194,7 +251,7 @@ test("loaded rows survive a visit to a market and Back, at the same place, with 
   const before = reads(api).length;
   await page.goBack();
   await expect(rows(page)).toHaveCount(200);
-  await isAt(page, at);
+  await expectPlace(page, at);
   await expect(button(page)).toHaveText("Load older");
   await expect(line(page)).toHaveText("The newest 200 testnet markets are shown.");
   expect(reads(api)).toHaveLength(before);
@@ -235,7 +292,25 @@ test("a list that cannot be read again as far as it was loaded stays as it is", 
   await expect(rows(page)).toHaveCount(200);
   expect(await listed(page)).toEqual(down(250, 51));
   await expect(page.getByTestId("live-markets-error")).toHaveCount(0);
-  await isAt(page, at);
+  await expectPlace(page, at);
+});
+
+test("Forward from a short list returns to the same place far down a market", async ({ page }) => {
+  await noteMoves(page);
+  await stubApi(page, routes(markets(250, [250])).routes);
+  await page.goto("./markets");
+  // The list of one group is one row long: a place far down the market page is far below the end of it.
+  await filter(page).filter({ hasText: "Open" }).click();
+  await link(page, 250).click();
+  await onMarket(page);
+  await expect(page.getByTestId("reasoning-text")).toHaveCount(3);
+  await page.evaluate(() => window.scrollTo({ top: (document.documentElement.scrollHeight - window.innerHeight) * 0.9, behavior: "instant" }));
+  const at = await placeOf(page);
+  await page.goBack();
+  await expect(rows(page)).toHaveCount(1);
+  await page.goForward();
+  await onMarket(page);
+  await expectPlace(page, at);
 });
 
 for (const first of ["the older page", "the list read anew"] as const) {
@@ -246,7 +321,7 @@ for (const first of ["the older page", "the list read anew"] as const) {
     await page.goto("./markets");
     await expect(rows(page)).toHaveCount(100);
     await link(page, 200).click();
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await onMarket(page);
     await page.clock.fastForward(31_000);
     list.state.items = markets(253);
     const anew = hold(top);
@@ -289,7 +364,7 @@ test("an older page that arrives after the visitor left does no harm", async ({ 
   list.state.answer = next.answer;
   await button(page).click();
   await link(page, 200).click();
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await onMarket(page);
   const arrived = page.waitForResponse((r) => r.url().includes("after=151"));
   next.release();
   await (await arrived).finished();
@@ -307,13 +382,56 @@ test("an older page that arrives after the visitor left does no harm", async ({ 
 test("Try again for the forecasts keeps the older markets that were loaded", async ({ page }) => {
   const list = routes(markets(250));
   let broken = true;
-  await stubApi(page, { ...list.routes, "/v1/markets/freshness": () => (broken ? { status: 503, body: {} } : { body: batchBody([]) }) });
+  const api = await stubApi(page, { ...list.routes, "/v1/markets/freshness": () => (broken ? { status: 503, body: {} } : { body: batchBody([]) }) });
   await page.goto("./markets");
   await button(page).click();
   await expect(rows(page)).toHaveCount(200);
+  const before = reads(api).length;
   broken = false;
   await page.getByTestId("live-markets-retry").click();
   await expect(page.getByTestId("live-markets-freshness-error")).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(200);
+  // As many pages as were loaded are read again.
+  expect(reads(api).slice(before)).toEqual(["?order=desc&limit=100", "?order=desc&limit=100&after=151"]);
+});
+
+test("Try again for the forecasts keeps every loaded row while it reads, and when the list cannot be read again", async ({ page }) => {
+  const list = routes(markets(250));
+  const api = await stubApi(page, { ...list.routes, "/v1/markets/freshness": { status: 503, body: {} } });
+  await page.goto("./markets");
+  await button(page).click();
+  await expect(rows(page)).toHaveCount(200);
+  const failing = hold(older, () => ({ abort: true }));
+  list.state.answer = failing.answer;
+  const retry = page.getByTestId("live-markets-retry");
+  await retry.click();
+  await expect(retry).toHaveText("Reading the forecasts…");
+  await expect(retry).toHaveAttribute("aria-disabled", "true");
+  await expect(rows(page)).toHaveCount(200);
+  // A second press starts no second reading.
+  const before = reads(api).length;
+  await retry.click({ force: true });
+  await drawn(page);
+  expect(reads(api)).toHaveLength(before);
+  failing.release();
+  await expect(retry).toHaveText("Try again");
+  await expect(page.getByTestId("live-markets-freshness-error")).toContainText("The API could not be reached.");
+  await expect(rows(page)).toHaveCount(200);
+  await expect(page.getByTestId("live-markets-error")).toHaveCount(0);
+  await expect(button(page)).toHaveText("Load older");
+});
+
+test("an old list with nothing new is read again with as many pages as before, and no more", async ({ page }) => {
+  await page.clock.install();
+  const api = await stubApi(page, routes(markets(250)).routes);
+  await loadAndOpen(page);
+  await page.clock.fastForward(31_000);
+  const before = reads(api).length;
+  const second = page.waitForResponse((r) => r.url().includes("after=151"));
+  await page.goBack();
+  await (await second).finished();
+  await drawn(page);
+  expect(reads(api).slice(before)).toEqual(["?order=desc&limit=100", "?order=desc&limit=100&after=151"]);
   await expect(rows(page)).toHaveCount(200);
 });
 
@@ -348,7 +466,7 @@ test("an old list on the home page is read again and still holds only the newest
   await section.scrollIntoViewIfNeeded();
   await expect(rows(page)).toHaveCount(3);
   await link(page, 250).click();
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await onMarket(page);
   await page.clock.fastForward(31_000);
   list.state.items = markets(253);
   await page.goBack();

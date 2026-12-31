@@ -644,7 +644,30 @@ test("on a phone the words about a number stand right under it, and the title ke
       expect(Math.abs(note.x + note.width - (number.x + number.width)), at).toBeLessThan(1);
       expect(note.x, at).toBeGreaterThanOrEqual(title.x + title.width);
       expect(title.width / whole.width, at).toBeGreaterThan(width === 375 ? 0.6 : 0.5);
+      // However short the number, the words have a little more room than it to wrap in: 6.5 of its figure's ems.
+      const least = await row.locator("b").evaluate((element) => 6.5 * parseFloat(getComputedStyle(element.parentElement!).fontSize));
+      expect((await box(row.getByText(words).last())).width, at).toBeGreaterThanOrEqual(least - 0.5);
       expect(await overflow(page), at).toBeLessThanOrEqual(0);
+    }
+  }
+});
+
+test("between a phone and a desktop the words about a number take the room there is, on one line", { tag: "@own-size" }, async ({ page }) => {
+  const routes = agentRoutes({
+    [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "4" }), over("8", 6200, false).position]) },
+    [`${account}/fills`]: { body: fillsBody([agentFill("7", { quantity: "4", priceBps: 5500, feeMicros: "11000" }), agentFill("8", { priceBps: 6200, feeMicros: "11000" })]) },
+  });
+  for (const width of [800, 760]) {
+    await page.setViewportSize({ width, height: 900 });
+    await still(page);
+    await shown(page, routes);
+    for (const [name, id, words] of [["Positions", "agent-position", /paid .* fee/], ["Finished", "agent-position", /paid .* got/]] as const) {
+      await tab(page, name).click();
+      const row = page.getByRole("tabpanel").getByTestId(id).filter({ hasText: words }).first();
+      const note = row.getByText(words).last();
+      const line = await note.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight));
+      expect((await box(note)).height, `${name} at ${width} px`).toBeLessThan(1.5 * line);
+      expect(await overflow(page), `${name} at ${width} px`).toBeLessThanOrEqual(0);
     }
   }
 });

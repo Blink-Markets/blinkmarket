@@ -182,10 +182,23 @@ export function LiveMarkets({ newest }: Props) {
       const failed = read.phase === "error" || read.freshnessFailure !== null;
       // A list the visitor has is better than the news that it could not be read again: it stays.
       if (failed && kept !== undefined) return;
-      const shown = whole ? recent.peek(name) : undefined;
-      const loaded: Loaded = read.phase === "ready" && shown !== undefined ? { phase: "ready", ...withOlderRows(read, shown) } : read;
-      // An incomplete list is read again on the next visit.
-      if (loaded.phase === "ready") recent.keep(name, loaded, readAt, loaded.incomplete);
+      const shown = recent.peek(name);
+      let loaded: Loaded = read;
+      if (read.phase === "error") {
+        if (shown !== undefined) {
+          // A retry of the forecasts that cannot read the list again: the rows stay, as old as they were, under
+          // the news of the failure.
+          const { phase: _, ...freshnessFailure } = read;
+          const stays = { ...shown, freshnessFailure };
+          recent.add(name, stays);
+          loaded = { phase: "ready", ...stays };
+        }
+      } else {
+        const list = whole && shown !== undefined ? withOlderRows(read, shown) : read;
+        // An incomplete list is read again on the next visit.
+        recent.keep(name, list, readAt, list.incomplete);
+        loaded = { ...read, ...list };
+      }
       if (active) setResult({ attempt, loaded });
     });
     return () => {
@@ -193,9 +206,12 @@ export function LiveMarkets({ newest }: Props) {
     };
   }, [near, newest, name, attempt]);
 
-  // The first page of a session starts with an empty memory, so the server HTML and the first render agree.
-  const kept = attempt === 0 ? recent.peek(name) : undefined;
-  const loaded: Loaded | null = result !== null && result.attempt === attempt ? result.loaded : kept !== undefined ? { phase: "ready", ...kept } : null;
+  // The first page of a session starts with an empty memory, so the server HTML and the first render agree. The
+  // rows that are there stay while they are read again.
+  const kept = recent.peek(name);
+  const current = result !== null && result.attempt === attempt;
+  const loaded: Loaded | null = current ? result.loaded : kept !== undefined ? { phase: "ready", ...kept } : null;
+  const retrying = attempt > 0 && !current;
   const retry = () => setAttempt((n) => n + 1);
   // A page of older markets joins the list as it is now, and leaves it as old as it was.
   const addOlder = (page: Run) => {
@@ -203,7 +219,8 @@ export function LiveMarkets({ newest }: Props) {
     if (list === undefined) return;
     const added = withPage(list, page);
     recent.add(name, added);
-    setResult({ attempt, loaded: { phase: "ready", ...added } });
+    // The result stays that of the attempt it was read for: a retry may still be running.
+    setResult({ attempt: result?.attempt ?? 0, loaded: { phase: "ready", ...added } });
   };
   // The whole list is at the top of its page, so it is read at once.
   useReading(loaded === null && (near || newest === undefined));
@@ -227,7 +244,7 @@ export function LiveMarkets({ newest }: Props) {
           <button className={styles.button} type="button" data-testid="live-markets-retry" onClick={retry}>Try again</button>
         </div>
       ) : (
-        <Ready done={loaded} newest={newest} retry={retry} addOlder={addOlder} />
+        <Ready done={loaded} newest={newest} retrying={retrying} retry={retry} addOlder={addOlder} />
       )}
     </div>
   );
@@ -255,9 +272,9 @@ const nothingIn: Record<Filter, string> = {
   finished: "No market has finished yet.",
 };
 
-type ReadyProps = { done: Done; newest: number | undefined; retry: () => void; addOlder: (page: Run) => void };
+type ReadyProps = { done: Done; newest: number | undefined; retrying: boolean; retry: () => void; addOlder: (page: Run) => void };
 
-function Ready({ done, newest, retry, addOlder }: ReadyProps) {
+function Ready({ done, newest, retrying, retry, addOlder }: ReadyProps) {
   const { rows, next, freshnessFailure } = done;
   const [filter, setFilter] = useState<Filter>(newest === undefined ? lastFilter : "all");
   const router = useRouter();
@@ -267,7 +284,7 @@ function Ready({ done, newest, retry, addOlder }: ReadyProps) {
 
   // What "Load older" brought is said once it is in the list.
   const [asked, setAsked] = useState(false);
-  // When the button goes away while it has the focus, this holds how many rows there were before.
+  // When the focus on the button is to go on to what came, this holds how many rows there were before.
   const handOff = useRef<number | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const shown = filter === "all" ? rows : rows.filter((row) => row.group === filter);
@@ -275,11 +292,15 @@ function Ready({ done, newest, retry, addOlder }: ReadyProps) {
     const had = handOff.current;
     if (had === null) return;
     handOff.current = null;
+    const came = new Set(rows.slice(had).map((row) => row.id));
     // The first row that came; where the chosen group has none of them, the last one shown.
     const items = [...(list.current?.querySelectorAll("li") ?? [])];
-    const came = new Set(rows.slice(had).map((row) => row.id));
-    const at = shown.findIndex((row) => came.has(row.id));
-    ((items[at] ?? items.at(-1))?.querySelector("a") ?? list.current)?.focus({ preventScroll: true });
+    const row = items[shown.findIndex((one) => came.has(one.id))] ?? items.at(-1);
+    // With no row of the group at all, the button keeps the focus while it is there, and then the words that say so.
+    const target = row ?? (next === null ? list.current?.querySelector("p") : null);
+    if (!target) return;
+    // What has no link is made able to take the focus only now, so that a click never draws a ring around it.
+    (target.querySelector("a") ?? Object.assign(target, { tabIndex: -1 })).focus({ preventScroll: true });
   });
 
   if (rows.length === 0) return <p className={styles.lede} data-testid="live-markets-empty">{nothingIn.all}</p>;
@@ -292,7 +313,9 @@ function Ready({ done, newest, retry, addOlder }: ReadyProps) {
       {freshnessFailure !== null && (
         <div className={styles.error} data-testid="live-markets-freshness-error" data-kind={freshnessFailure.kind}>
           <p>This page could not read the forecasts. {failureMessage(freshnessFailure)}</p>
-          <button className={styles.button} type="button" data-testid="live-markets-retry" onClick={retry}>Try again</button>
+          <button className={styles.button} type="button" aria-disabled={retrying} data-testid="live-markets-retry" onClick={retrying ? undefined : retry}>
+            {retrying ? "Reading the forecasts…" : "Try again"}
+          </button>
         </div>
       )}
       {newest === undefined && (
@@ -308,7 +331,7 @@ function Ready({ done, newest, retry, addOlder }: ReadyProps) {
           })}
         </div>
       )}
-      <div ref={list} tabIndex={-1}>
+      <div ref={list}>
         {shown.length === 0 ? (
           <p className={styles.lede} role="status" data-testid="live-markets-none">
             {next === null ? nothingIn[filter] : `None of the newest ${rows.length} markets is in this group.`}
@@ -335,7 +358,7 @@ function Ready({ done, newest, retry, addOlder }: ReadyProps) {
                 setAsked(true);
                 addOlder(page);
               }}
-              onLeave={() => (handOff.current = rows.length)}
+              onHandOn={() => (handOff.current = rows.length)}
             />
           )}
           {/* The line above the button goes with it, so what was loaded is announced from here, where it stays. */}
@@ -356,25 +379,24 @@ type OlderProps = {
   count: number;
   readAt: number;
   onPage: (page: Run) => void;
-  /** The button is about to go while it has the focus. */
-  onLeave: () => void;
+  /** A page is about to be listed while the button has the focus, which is to go on to what came. */
+  onHandOn: () => void;
 };
 
 /** The end of a list that has older markets: how many are shown, and the button that reads the next page of them. */
-function Older({ after, count, readAt, onPage, onLeave }: OlderProps) {
+function Older({ after, count, readAt, onPage, onHandOn }: OlderProps) {
   const [reading, setReading] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const busy = useRef(false);
   const here = useRef(false);
-  const leave = useRef(onLeave);
-  leave.current = onLeave;
+  // The page arrives in a later render than the press: what it is handed to must be of that time.
+  const handOn = useRef(onHandOn);
+  handOn.current = onHandOn;
   useLayoutEffect(() => {
     here.current = true;
-    const element = button.current;
     return () => {
       here.current = false;
-      if (document.activeElement === element) leave.current();
     };
   }, []);
 
@@ -389,8 +411,13 @@ function Older({ after, count, readAt, onPage, onLeave }: OlderProps) {
       // The visitor has left the list, or it is being read from the start: the page is not wanted any more.
       if (!here.current) return;
       setReading(false);
-      if ("kind" in page) setFailure(page);
-      else onPage(page);
+      if ("kind" in page) {
+        setFailure(page);
+        return;
+      }
+      // Only the focus that is on the button moves: what the visitor has moved elsewhere stays.
+      if (document.activeElement === button.current) handOn.current();
+      onPage(page);
     });
   };
 

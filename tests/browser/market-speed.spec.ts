@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, NO_CONTENT, SUMMARIES, agentNote, batchBody, batchItem, defaultWindows, forecastView, forecastWindowView, forecastsBody, forecastsByWindow, freshnessBody, freshnessWindow, listItem, liveRoutes, marketBody, marketsRoute, noteHash, windowIdOfDay } from "./live-fixtures.ts";
-import { stubApi, type StubResponse } from "./helpers.ts";
+import { expectPlace, noteMoves, placeOf, stubApi, type StubResponse } from "./helpers.ts";
 
 // How the market pages load, against a stubbed API: nothing jumps, a visitor who comes back finds the page as it
 // was left, and the API and the site are asked no more than needed.
@@ -276,38 +276,6 @@ test("on a phone every bar of the placeholders has a height and stays inside the
 });
 
 // ---- Coming back ----
-
-/** Where the visitor is on the page, with what decides it: said in full when a test about it fails. */
-async function placeOf(page: Page) {
-  return page.evaluate(() => {
-    const parts = [...document.querySelectorAll<HTMLElement>("main > *, main section, [data-testid=reasoning-room], main svg[role=img], main table, footer")];
-    const sizes = parts.map((el) => {
-      const { top, height } = el.getBoundingClientRect();
-      return `${el.dataset["testid"] ?? el.getAttribute("aria-labelledby") ?? el.tagName.toLowerCase()} top ${(top + window.scrollY).toFixed(1)} height ${height.toFixed(1)}`;
-    });
-    const moves = (window as unknown as { __moves?: string[] }).__moves ?? [];
-    return { y: window.scrollY, text: `scrollY ${window.scrollY}, page height ${document.documentElement.scrollHeight}\n  ${sizes.join("\n  ")}\n  moves: ${moves.slice(-12).join("; ")}` };
-  });
-}
-type Place = Awaited<ReturnType<typeof placeOf>>;
-
-/** Notes each change of page and each scroll with the position and the page's height, for the message of a failure. */
-const noteMoves = (page: Page) =>
-  page.addInitScript(() => {
-    const moves: string[] = [];
-    Object.assign(window, { __moves: moves });
-    for (const type of ["popstate", "scroll"]) {
-      window.addEventListener(type, () => moves.push(`${type} y ${window.scrollY.toFixed(1)} of ${document.documentElement.scrollHeight}`));
-    }
-  });
-
-/** The page is where it was left. A browser may restore a fraction of a pixel, so one pixel is allowed and no more. */
-async function expectPlace(page: Page, left: Place) {
-  await expect(async () => {
-    const now = await placeOf(page);
-    expect(Math.abs(now.y - left.y), `the page was left at\n  ${left.text}\nand is at\n  ${now.text}`).toBeLessThanOrEqual(1);
-  }).toPass({ timeout: 5_000 });
-}
 
 /** Opens the whole list, scrolls so that a row in its middle is on screen, and gives that row and the position. */
 async function scrollToRow(page: Page, title: string) {
