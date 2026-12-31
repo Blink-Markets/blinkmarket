@@ -247,6 +247,22 @@ test("an audit repairs a value that was changed in the database, though no event
     }
   }
 });
+test("an audit that finds no difference rewrites nothing", async () => {
+  const s = await setup();
+  const rewrites: boolean[] = [];
+  const store = { commitRange: ((lease, commit) => (rewrites.push(commit.changes === null), s.store.commitRange(lease, commit))) as typeof s.store.commitRange };
+  try {
+    for (let n = 2; n < 5; n++) {
+      s.chain.mine([quoteFilled(n)]);
+      const { indexer, reads } = counted(s, store); // each one starts, so each one audits
+      await indexer.syncOnce();
+      assert.equal(reads.journals, 1);
+    }
+    assert.deepEqual(rewrites, [false, false, false]);
+  } finally {
+    await s.close();
+  }
+});
 test("a projection in memory is not used after another process wrote", async () => {
   const s = await setup();
   const first = counted(s), second = counted(s, {}, "w2");
