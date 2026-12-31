@@ -280,6 +280,22 @@ test("the times under a line that spans two days carry the date", async ({ page 
   for (const words of await times.allTextContents()) expect(words).toMatch(/^(19|20) Dec \d\d:\d\d$/);
 });
 
+test("every range picked draws its line again, also when the last drawing has ended", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await shown(page, history());
+  const line = page.getByTestId("agent-line-above");
+  for (const range of ["1D", "1W"]) {
+    // The drawing that came before is over.
+    await line.evaluate((path) => Promise.all(path.getAnimations().map((animation) => animation.finished)));
+    const running = await page.getByRole("button", { name: range, exact: true }).evaluate(async (button: HTMLElement) => {
+      button.click();
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return document.querySelector('[data-testid="agent-line-above"]')!.getAnimations().length;
+    });
+    expect(running, range).toBe(1);
+  }
+});
+
 test("a range just picked has its line in the first frame", async ({ page }) => {
   await shown(page, history());
   await expect(page.getByTestId("agent-line-above")).toBeAttached();
@@ -497,7 +513,7 @@ test("each tab has its own ways to sort", async ({ page }) => {
   await expect.poll(numbers).toEqual([2, 6, 4, 8, 3, 7]);
   await sort.selectOption("Largest loss");
   await expect.poll(numbers).toEqual([5, 1, 7, 3, 8, 4]);
-  for (const [name, options] of [["Trades", ["Newest", "Largest"]], ["Markets created", ["Newest", "Most traded"]], ["Roles", ["By role", "Largest stake"]]] as const) {
+  for (const [name, options] of [["Trades", ["Newest", "Largest"]], ["Markets created", ["Latest close", "Most traded"]], ["Roles", ["By role", "Largest stake"]]] as const) {
     await tab(page, name).click();
     await expect(sort.getByRole("option")).toHaveText([...options]);
   }
@@ -609,17 +625,44 @@ test("a close is said in short words, and in full to the pointer, the keyboard a
   await widened();
 });
 
-test("on a phone the number keeps to the right of the title, and the words about it take a line of their own", { tag: "@own-size" }, async ({ page }) => {
+test("on a phone the words about a number stand right under it, and the title keeps most of the width", { tag: "@own-size" }, async ({ page }) => {
+  const routes = agentRoutes({
+    [`${account}/positions`]: { body: positionsBody([agentPosition("7", { yesShares: "4" }), over("8", 6200, false).position]) },
+    [`${account}/fills`]: { body: fillsBody([agentFill("7", { quantity: "4", priceBps: 5500, feeMicros: "11000" }), agentFill("8", { priceBps: 6200, feeMicros: "11000" })]) },
+  });
+  for (const width of [375, 320]) {
+    await page.setViewportSize({ width, height: 812 });
+    await still(page);
+    await shown(page, routes);
+    for (const [name, id, words] of [["Positions", "agent-position", /paid .* fee/], ["Finished", "agent-position", /paid .* got/], ["Trades", "agent-trade", /fee/]] as const) {
+      await tab(page, name).click();
+      const row = page.getByRole("tabpanel").getByTestId(id).filter({ hasText: words }).first();
+      const [whole, title, number, note] = [await box(row), await box(row.getByRole("heading")), await box(row.locator("b")), await box(row.getByText(words).last())];
+      const at = `${name} at ${width} px`;
+      expect(note.y - (number.y + number.height), at).toBeGreaterThanOrEqual(0);
+      expect(note.y - (number.y + number.height), at).toBeLessThan(4);
+      expect(Math.abs(note.x + note.width - (number.x + number.width)), at).toBeLessThan(1);
+      expect(note.x, at).toBeGreaterThanOrEqual(title.x + title.width);
+      expect(title.width / whole.width, at).toBeGreaterThan(width === 375 ? 0.6 : 0.5);
+      expect(await overflow(page), at).toBeLessThanOrEqual(0);
+    }
+  }
+});
+
+test("on a phone a number with one word under it leaves the title all the room beside it", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await still(page);
-  await shown(page, agentRoutes({ [`${account}/fills`]: { body: fillsBody([agentFill("7", { quantity: "4", priceBps: 5500, feeMicros: "11000" })]) } }));
-  for (const [name, id, words] of [["Positions", "agent-position", /paid .* fee/], ["Trades", "agent-trade", /fee/]] as const) {
-    await tab(page, name).click();
-    const row = page.getByTestId(id).filter({ hasText: words });
-    const [whole, title, bar, note] = [await box(row), await box(row.getByRole("heading")), await box(row.getByTestId("agent-bar")), await box(row.getByText(words).last())];
-    expect(title.width / whole.width, name).toBeGreaterThan(0.6);
-    expect(note.y, name).toBeGreaterThanOrEqual(bar.y + bar.height);
-  }
+  await shown(page, agentRoutes(), "#roles");
+  const row = page.getByTestId("agent-role").filter({ hasText: "Creator" });
+  const about = await box(row.getByRole("heading").locator(".."));
+  // Where the digits begin: the number's element is as wide as its column.
+  const digits = await row.locator("b").evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return range.getBoundingClientRect().left;
+  });
+  // The gap between the columns, and nothing more.
+  expect(digits - (about.x + about.width)).toBeLessThanOrEqual(17);
 });
 
 test("the search field and the menu are the same height, square, and drawn by the page", { tag: "@own-size" }, async ({ page }) => {
@@ -634,9 +677,28 @@ test("the search field and the menu are the same height, square, and drawn by th
       // Without this an engine may keep its own shape, whatever height and radius are asked for.
       await expect(control).toHaveCSS("appearance", "none");
     }
-    // The menu's arrow is the page's too.
-    await expect(page.getByRole("combobox")).toHaveCSS("background-image", /gradient/);
+    // The menu's arrow is the page's too, and the menu's words stop short of it.
+    const sort = page.getByRole("combobox");
+    await expect(sort).toHaveCSS("background-image", /gradient/);
+    const room = await sort.evaluate((element) => {
+      const style = getComputedStyle(element);
+      // The offsets of the arrow's two halves from the right edge: the further one, and its width.
+      const offsets = [...style.backgroundPosition.matchAll(/(\d+(?:\.\d+)?)px/g)].map((found) => Number(found[1]));
+      return { padding: parseFloat(style.paddingRight), arrow: Math.max(...offsets) + parseFloat(style.backgroundSize) };
+    });
+    expect(room.arrow, `${width}`).toBeGreaterThan(5);
+    expect(room.padding, `${width}`).toBeGreaterThan(room.arrow);
   }
+});
+
+test("in forced colours the menu keeps the browser's own arrow", async ({ page }) => {
+  await shown(page, crowd());
+  const sort = page.getByRole("combobox", { name: "Sort" });
+  await expect(sort).toHaveCSS("appearance", "none");
+  await page.emulateMedia({ forcedColors: "active" });
+  // The page's arrow is two gradients, which forced colours do not repaint: the browser draws its own instead.
+  await expect(sort).toHaveCSS("appearance", "auto");
+  await expect(sort).toHaveCSS("background-image", "none");
 });
 
 test("a market created says whether its close is to come or has passed", async ({ page }) => {
@@ -648,7 +710,7 @@ test("a market created says whether its close is to come or has passed", async (
   const rows = page.getByTestId("agent-created");
   await expect(rows.filter({ hasText: "question 7" })).toContainText("closes 2026-12-21 12:00 UTC");
   await expect(rows.filter({ hasText: "question 8" })).toContainText("closed 2026-12-19 12:00 UTC");
-  // "Newest" goes by the close that a row shows, not by the number of the market.
+  // "Latest close" goes by the close that a row shows, not by the number of the market.
   await expect.poll(numbersOf(rows)).toEqual([7, 8]);
 });
 

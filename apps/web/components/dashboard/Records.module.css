@@ -92,9 +92,10 @@
   .middle, .middle[data-wide] { grid-column: 1 / -1; grid-row: 2; }
   .middle:empty { display: none; }
   .figure { grid-column: 2; grid-row: 1; }
-  .figure[data-long] { display: contents; }
-  .figure[data-long] b { grid-column: 2; grid-row: 1; }
-  .figure[data-long] .note { grid-column: 1 / -1; grid-row: 3; }
+  /* More than a word about the number gets a little more room under it, and wraps there: it takes no width of its own,
+     so that a long one does not squeeze the title. */
+  .figure[data-long] { min-width: 6.5em; }
+  .figure[data-long] .note { width: 0; min-width: 100%; }
   .arrow { display: none; }
 }
 

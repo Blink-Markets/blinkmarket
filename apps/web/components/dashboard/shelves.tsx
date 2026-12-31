@@ -286,7 +286,7 @@ export function shelvesOf(view: AgentView): Shelf[] {
     }),
     created: shelf({
       id: "created", label: "Markets created", what: "markets", testid: "agent-created-list", items: view.created, title, row: created(view),
-      sorts: [{ label: "Newest", by: latestClose }, { label: "Most traded", by: largest((m) => BigInt(m.traded)) }],
+      sorts: [{ label: "Latest close", by: latestClose }, { label: "Most traded", by: largest((m) => BigInt(m.traded)) }],
     }),
     roles: shelf({
       id: "roles", label: "Roles", what: "roles", testid: "agent-roles", items: held, title: roleName, row: role(view),
