@@ -228,6 +228,25 @@ test("the stored rows are read again after ten minutes, and what drifted is repa
     await s.close();
   }
 });
+test("an audit repairs a value that was changed in the database, though no event names it", async () => {
+  for (const restart of [false, true]) {
+    const s = await setup();
+    const running = counted(s);
+    try {
+      await running.indexer.syncOnce();
+      // The contracts are read only for what the events of a range name: nothing, for a range without events.
+      s.readerOptions.agrees = () => true;
+      await s.t.pool.query("UPDATE protocol.makers SET data=jsonb_set(data,'{freeMicros}','\"7\"')");
+      if (!restart) await s.t.db.exec("SET blink.test_clock_offset_seconds='601'");
+      s.chain.mine();
+      const { indexer, matches } = restart ? counted(s) : running;
+      assert.equal((await indexer.syncOnce()).gateReason, null);
+      await matches();
+    } finally {
+      await s.close();
+    }
+  }
+});
 test("a projection in memory is not used after another process wrote", async () => {
   const s = await setup();
   const first = counted(s), second = counted(s, {}, "w2");

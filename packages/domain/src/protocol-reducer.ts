@@ -603,7 +603,7 @@ class RecordedMap<V> extends Map<string, V> {
   }
 }
 /**
- * Folds events into `p` itself, in the order given, at a cost that depends on the events and not on the size of `p`.
+ * Folds events into `p` itself, in the order given, without a copy of `p`.
  * Returns what changed, as `projectionChanges` would, and how to take it back. When an event is refused, `p` is as before.
  */
 export function advanceProtocolProjection(

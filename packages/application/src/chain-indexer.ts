@@ -188,6 +188,7 @@ export function createChainIndexer(deps: {
     head: bigint,
     freshFinalized: bigint | null,
   ): Promise<ChainSyncResult> {
+    memory = null;
     // Close the gate before anything else; it stays closed until a sync reaches the head.
     const version = await store.setGate(
       lease,
@@ -373,15 +374,13 @@ export function createChainIndexer(deps: {
       memory = null;
       const base = held?.projection ?? (await store.loadProjection(deploymentId));
       const step = tryAdvance(base, events, rules);
-      // Without a projection in memory, the stored rows are audited: they must have the entries that the journal has.
+      // Without a projection in memory, the stored rows are audited: they must be what the journal folds to.
       const refolded = held ? null : await refold(cursor.blockNumber, events);
       const complete =
         held ||
         (refolded &&
-          (Object.keys(refolded) as (keyof ProtocolProjection)[]).every(
-            (kind) =>
-              base[kind].size === refolded[kind].size &&
-              [...refolded[kind].keys()].every((key) => base[kind].has(key)),
+          Object.values(projectionChanges(base, refolded)).every(
+            (keys) => keys.length === 0,
           ));
       let after: ProtocolProjection | null = null;
       let changes: ProjectionChanges | null = null;
