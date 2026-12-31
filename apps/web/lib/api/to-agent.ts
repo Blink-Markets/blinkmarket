@@ -1,4 +1,5 @@
 import type { AgentView, Asset, AttentionItem, Entry, PositionRow, PositionStatus, RoleRow, TradeRow } from "../../content/agent-view.ts";
+import { resultSeries } from "../../content/agent-view.ts";
 import type { getAccount, getDeployment, getForecaster, listEveryMarket, listFills, listPositions } from "./reader.ts";
 import { isMarketId } from "./reader.ts";
 import { stateLabel, toLiveRows } from "./to-view.ts";
@@ -75,11 +76,10 @@ function toPosition(p: Positions["items"][number], market: Markets["items"][numb
   };
 }
 
+/** The total of the final markets, as the line of the chart adds them up (content/agent-view.ts). */
 function toResult(rows: readonly PositionRow[]): AgentView["result"] {
-  const final = rows.filter((r) => r.status === "claim" || r.status === "finished");
-  const results = final.flatMap((r) => (r.result === null ? [] : [r.result]));
-  if (final.length === 0) return null;
-  return { total: sum(results), markets: results.length, gains: results.filter((r) => BigInt(r) > 0n).length, uncounted: final.length - results.length };
+  const { total, counted, gains, uncounted } = resultSeries(rows);
+  return counted + uncounted === 0 ? null : { total, markets: counted, gains, uncounted };
 }
 
 /** The roles the address holds or still has a stake in. A juror stakes tokens instead, which `juror` has. */

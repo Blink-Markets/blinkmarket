@@ -1,9 +1,12 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens } from "../apps/web/content/agent-view.ts";
+import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, showsForecastScore, signedMoney, tokens } from "../apps/web/content/agent-view.ts";
 import { MAX_LIST_PAGES, ReaderError, getAccount, getDeployment, getForecaster, listEveryMarket, listFills, listPositions } from "../apps/web/lib/api/reader.ts";
 import { toAgentView } from "../apps/web/lib/api/to-agent.ts";
+import { figuresOf } from "../apps/web/components/dashboard/figures.ts";
 import { forgetAgents, openedAgents, rememberAgent, storedAgents } from "../apps/web/components/dashboard/opened-agents.ts";
+import { readAgent } from "../apps/web/components/dashboard/read-agent.ts";
+import { findWallets } from "../apps/web/lib/wallet-address.ts";
 import { AccountFillsPage, AccountResponse, MarketsPage, PositionsPage, apiContracts } from "../packages/schemas/src/index.ts";
 import { configResponse } from "../apps/api/src/config-response.ts";
 import { corsPaths } from "../apps/api/src/cors.ts";
@@ -71,6 +74,7 @@ test("a position is claimable, waiting, open or finished by its market's state, 
 test("a position's entry is the average of its fills, and its result is what it pays less cost and fees", () => {
   const final = { marketState: "FINAL" };
   const view = viewOf({
+    markets: ["1", "2", "3", "4", "5"].map((id) => listItem(id)),
     positions: [
       // Two buys of YES at 0.4 and 0.7, and one of NO.
       agentPosition("1", { yesShares: "4", noShares: "1" }),
@@ -110,13 +114,18 @@ test("fills that do not add up to the position give no price and no result, and 
   ];
   const fills = [agentFill("4", { priceBps: 9000 }), agentFill("3", { quantity: "2" }), agentFill("2", { quantity: "2" }), agentFill("1", { quantity: "4", side: "NO" })];
   const known = (view: ReturnType<typeof viewOf>) => view.positions.filter((p) => p.entry !== null).map((p) => p.marketId);
-  const whole = viewOf({ positions, fills });
+  const markets = ["1", "2", "3", "4"].map((id) => listItem(id));
+  const whole = viewOf({ markets, positions, fills });
   assert.deepEqual(known(whole), ["4", "3"]);
   assert.deepEqual(whole.result, { total: "1100000", markets: 2, gains: 2, uncounted: 1 });
   // A list that goes on may lack older fills of a redeemed position, whose shares can no longer be compared.
-  const part = viewOf({ positions, fills, moreFills: true });
+  const part = viewOf({ markets, positions, fills, moreFills: true });
   assert.deepEqual(known(part), ["4"]);
   assert.deepEqual(part.result, { total: "100000", markets: 1, gains: 1, uncounted: 2 });
+  // A market that was not read has no close: it has its own result, and is in no total.
+  const unlisted = viewOf({ markets: markets.slice(0, 3), positions, fills });
+  assert.equal(unlisted.positions.find((p) => p.marketId === "4")!.result, "100000");
+  assert.deepEqual(unlisted.result, { total: "1000000", markets: 1, gains: 1, uncounted: 2 });
   assert.deepEqual(viewOf({ positions: positions.slice(2, 3) }).result, { total: "0", markets: 0, gains: 0, uncounted: 1 });
   assert.equal(viewOf({ positions: positions.slice(0, 1), fills }).result, null);
 });
@@ -219,6 +228,7 @@ test("every amount is counted and named in the unit of the deployment, 6 decimal
   roles["TAKER"] = { hasRole: true, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
   const view = viewOf({
     asset: VAULT_SHARE,
+    markets: [listItem("2")],
     account: { roles, juror: juror({ staked: String(10n * share), pendingUnstake: String(2n * share), unstakeReadyAt: NOW }) },
     positions: [agentPosition("1", { yesShares: "4" }), agentPosition("2", { yesShares: "3", marketState: "FINAL", finalOutcome: "YES", payoutMicros: String(3n * share) })],
     fills: [agentFill("2", { quantity: "3", priceBps: 6200, unit: share })],
@@ -235,6 +245,67 @@ test("every amount is counted and named in the unit of the deployment, 6 decimal
 });
 
 const COOLDOWN = 86_400;
+// A deployment lists only the roles it has: TAKER and FORECASTER on p2-alpha-1, one TRADER after it. The page takes the
+// names from the answer. The answers here are built around the schema, which has one list of names at a time.
+const answerWith = (roles: Record<string, object>): View["account"] => ({ ...AccountResponse.parse(accountBody()), roles: roles as View["account"]["roles"] });
+const viewWith = (roles: Record<string, object>, forecaster: View["forecaster"] = null, traded = false) =>
+  toAgentView(
+    {
+      asset: BUSD,
+      jurorAsset: BLINK_TOKEN,
+      roleExitCooldown: 86_400,
+      minRoleStake: "100000000",
+      account: answerWith(roles),
+      positions: { items: traded ? PositionsPage.parse(positionsBody([agentPosition("7", { yesShares: "4" })])).items : [], more: false, stale: false },
+      fills: { items: [], more: false, stale: false },
+      markets: { items: [], more: false, stale: false },
+      forecaster,
+    },
+    NOW,
+  );
+const none = { hasRole: false, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
+const held = { hasRole: true, active: true, stakeMicros: "100000000", exitRequestedAt: null, openObligations: 0, credit: 0 };
+const scored = { address: AGENT, n: 3, meanBrier: 0.2, weightNumerator: "1", weightDenominator: "10" };
+const scoreOf = (view: ReturnType<typeof viewWith>) => figuresOf(view, []).filter((f) => f.test === "forecasts").map((f) => [f.value, ...f.notes]);
+const figuresShown = (view: ReturnType<typeof viewWith>) => figuresOf(view, []).map((f) => f.test);
+
+test("each role is named as the answer names it, and a role the answer lacks is not there", () => {
+  const view = viewWith({ MAKER: held, TRADER: { ...held, hasRole: false, stakeMicros: "90000000" } });
+  assert.deepEqual(view.roles.map((r) => [r.role, r.state]), [["Maker", "active"], ["Trader", "short"]]);
+  assert.match(view.attention.map((item) => attentionWords(item, view)).join(), /^Trader stake is 90 bUSD, below the minimum of 100 bUSD/);
+  assert.equal(view.stake, "190000000");
+  assert.doesNotMatch(JSON.stringify([view, figuresOf(view, ["roles"])]), /undefined|Taker|Forecaster/);
+  // Two roles on p2-alpha-1, and two they stay: who only forecasts cannot trade.
+  assert.deepEqual(viewWith({ TAKER: held, FORECASTER: held }).roles.map((r) => r.role), ["Taker", "Forecaster"]);
+});
+
+test("the forecast score is shown once, for a scored forecast or a role that forecasts, and for no other", () => {
+  const note = { seen: "3 answers, lower is better", said: "Mean Brier score of 3 answers; 0 is perfect, lower is better" };
+  for (const role of ["FORECASTER", "TRADER"]) {
+    assert.deepEqual(scoreOf(viewWith({ [role]: held }, null, true)), [["None yet"]], role);
+    assert.deepEqual(scoreOf(viewWith({ [role]: held }, scored, true)), [["0.200", note]], role);
+    assert.equal(showsForecastScore(viewWith({ [role]: held })), true, role);
+  }
+  // A score stays when the role is gone.
+  assert.equal(scoreOf(viewWith({ TRADER: none }, scored, true)).length, 1);
+  assert.deepEqual(scoreOf(viewWith({ TAKER: held, MAKER: held }, null, true)), []);
+  assert.equal(showsForecastScore(viewWith({ TRADER: none })), false);
+});
+
+test("for an agent that never traded the figures leave out what the card beside them shows", () => {
+  const always = ["claimable", "positions"];
+  // The card beside shows the score and each stake of these.
+  assert.deepEqual(figuresShown(viewWith({ PROPOSER: held })), always);
+  assert.deepEqual(figuresShown(viewWith({ TRADER: held }, scored)), always);
+  // It lists no stake of a role that only forecasts, so the stakes stay; so does a 0 when it shows none.
+  assert.deepEqual(figuresShown(viewWith({ FORECASTER: held }, scored)), [...always, "stake"]);
+  assert.deepEqual(figuresShown(viewWith({ PROPOSER: held, FORECASTER: held })), [...always, "stake"]);
+  assert.deepEqual(figuresShown(viewWith({}, scored)), [...always, "stake"]);
+  assert.deepEqual(figuresShown(viewWith({})), [...always, "stake"]);
+  // An agent that traded has a chart beside the figures, and keeps them all.
+  assert.deepEqual(figuresShown(viewWith({ TRADER: held }, scored, true)), [...always, "gains", "stake", "forecasts"]);
+});
+
 /** The account's roles with some replaced. */
 const rolesOf = (roles: Record<string, object>) => ({ ...accountBody().roles, ...roles });
 const juror = (o: Partial<typeof JUROR>) => ({ ...JUROR, address: AGENT, openVotes: 0, rewardsOwed: "0", ...o });
@@ -442,4 +513,154 @@ test("an address without a scored forecast has no record, and another failure is
   assert.equal(await getForecaster(AGENT), null);
   stub(() => ({ status: 503 }));
   await assert.rejects(getForecaster(AGENT), kind("SERVER"));
+});
+
+/** Lets everything that can run without a further answer run. */
+async function settled(): Promise<void> {
+  for (let turn = 0; turn < 50; turn++) await new Promise(setImmediate);
+}
+
+test("the trades are asked for only once every page of the positions is answered, whatever else is answered first", async () => {
+  // Fills read earlier can lack a trade that the positions count, and a redeemed position then gets a wrong result.
+  const asked: string[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    const path = url.pathname.replace(`/v1/accounts/${AGENT}`, "account");
+    const second = url.searchParams.has("after");
+    asked.push(second ? `${path} page 2` : path);
+    // Every other read is answered at once; the last page of the positions waits.
+    if (path === "account/positions" && second) await held;
+    const body =
+      path === "account" ? accountBody()
+      : path === "account/positions" ? positionsBody([agentPosition(second ? "2" : "1", { yesShares: "1" })], second ? null : "1")
+      : path === "account/fills" ? fillsBody([agentFill("2"), agentFill("1")])
+      : path === "/v1/deployment" ? deploymentBody()
+      : path === "/v1/markets" ? marketsPageBody([])
+      : { address: AGENT, n: 0, meanBrier: null, weightNumerator: "1", weightDenominator: "8" };
+    return new Response(JSON.stringify(body));
+  }) as typeof fetch;
+  const reading = readAgent(AGENT);
+  await settled();
+  assert.deepEqual([...asked].sort(), ["/v1/deployment", `/v1/forecasters/${AGENT}`, "/v1/markets", "account", "account/positions", "account/positions page 2"]);
+  release();
+  const view = await reading;
+  assert.deepEqual(asked.slice(6), ["account/fills"]);
+  assert.deepEqual(view?.positions.map((p) => [p.marketId, p.entry?.cost]), [["2", "500000"], ["1", "500000"]]);
+});
+
+/** A stand-in for the page's window, where the wallets answer a search as EIP-6963 has it. */
+function browser(t: { after: (done: () => void) => void }, announced: unknown[], injected?: unknown) {
+  const page = Object.assign(new EventTarget(), injected === undefined ? {} : { ethereum: injected });
+  page.addEventListener("eip6963:requestProvider", () => {
+    for (const detail of announced) page.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail }));
+  });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: page });
+  t.after(() => void Reflect.deleteProperty(globalThis, "window"));
+}
+/** A wallet that gives `answer` to what it is asked, and remembers the asking. */
+function provider(answer: () => unknown) {
+  const asked: unknown[] = [];
+  return {
+    asked,
+    async request(args: unknown) {
+      asked.push([this === undefined, args]);
+      return answer();
+    },
+  };
+}
+const announced = (uuid: unknown, name: unknown, of: unknown = provider(() => [])) => ({ info: { uuid, name, icon: "data:image/svg+xml,x", rdns: "test" }, provider: of });
+const refused = (error: unknown) => () => {
+  throw error;
+};
+
+test("a wallet is asked for its address alone, and the answer is one only when it is an address", async (t) => {
+  const mixed = `0x${"AB".repeat(20)}`;
+  const answers: [() => unknown, object][] = [
+    [() => [mixed, `0x${"cd".repeat(20)}`], { kind: "address", address: AGENT }],
+    [() => [], { kind: "failed" }],
+    [() => ["0x12"], { kind: "failed" }],
+    [() => [`${AGENT} `], { kind: "failed" }],
+    [() => [7], { kind: "failed" }],
+    [() => AGENT, { kind: "failed" }],
+    [() => ({ 0: AGENT }), { kind: "failed" }],
+    [() => null, { kind: "failed" }],
+    [refused({ code: 4001 }), { kind: "declined" }],
+    [refused({ code: -32002 }), { kind: "pending" }],
+    [refused({ code: 4100 }), { kind: "failed" }],
+    [refused(null), { kind: "failed" }],
+    [refused(new Error("locked")), { kind: "failed" }],
+    [
+      refused({
+        get code(): number {
+          throw new Error("hostile");
+        },
+      }),
+      { kind: "failed" },
+    ],
+  ];
+  for (const [answer, expected] of answers) {
+    const wallet = provider(answer);
+    browser(t, [], wallet);
+    const [found] = await findWallets();
+    assert.deepEqual(await found!.ask(), expected, String(answer));
+    // Asked once, as a method of the provider, and for this alone.
+    assert.deepEqual(wallet.asked, [[false, { method: "eth_requestAccounts" }]]);
+  }
+});
+
+test("what wallets announce is untrusted: what is malformed or twice over is left out, and a name is cut to plain text", async (t) => {
+  const hostile = {
+    get info(): never {
+      throw new Error("hostile");
+    },
+  };
+  const injected = provider(() => []);
+  const long = "😀".repeat(1000);
+  browser(
+    t,
+    [
+      null,
+      7,
+      {},
+      { info: null, provider: provider(() => []) },
+      hostile,
+      announced(7, "A number for an id"),
+      announced("", "No id"),
+      announced("x".repeat(101), "An id too long"),
+      announced("number", 7),
+      announced("blank", " \u202e\u0000 "),
+      announced("none", "No provider", null),
+      announced("mute", "Nothing to ask", {}),
+      announced("first", "  Kept\u202e \n <b>wallet</b>  "),
+      announced("first", "The same wallet again"),
+      announced("second", long),
+    ],
+    injected,
+  );
+  assert.deepEqual((await findWallets()).map((w) => [w.id, w.name]), [["first", "Kept <b>wallet</b>"], ["second", "😀".repeat(40)]]);
+  browser(t, Array.from({ length: 30 }, (_, i) => announced(String(i), `Wallet ${i}`)));
+  assert.equal((await findWallets()).length, 10);
+  assert.deepEqual(injected.asked, [], "finding wallets asks them nothing");
+});
+
+test("wallets that would show the same name are numbered, and no number makes two alike again", async (t) => {
+  browser(t, [announced("a", "Same"), announced("b", "Other"), announced("c", " Same\u200b "), announced("d", "Same (1)"), announced("e", `${"x".repeat(40)}1`), announced("f", `${"x".repeat(40)}2`)]);
+  const cut = "x".repeat(40);
+  assert.deepEqual((await findWallets()).map((w) => w.name), ["Same (2)", "Other", "Same (3)", "Same (1)", `${cut} (1)`, `${cut} (2)`]);
+});
+
+test("the browser's own provider is taken only when no wallet announces itself", async (t) => {
+  const injected = provider(() => [AGENT]);
+  browser(t, [announced("one", "One")], injected);
+  assert.deepEqual((await findWallets()).map((w) => w.id), ["one"]);
+  browser(t, [announced("", "Malformed")], injected);
+  const found = await findWallets();
+  assert.equal(found.length, 1);
+  assert.deepEqual(await found[0]!.ask(), { kind: "address", address: AGENT });
+  for (const none of [undefined, null, {}, "provider"]) {
+    browser(t, [], none);
+    assert.deepEqual(await findWallets(), []);
+  }
 });

@@ -1,24 +1,28 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { amountWords, attentionWords, costWords, entryPrice, formatUnits, holding, isAddress, money, signedMoney, tokens, type AgentView, type Asset, type PositionRow, type RoleRow } from "../../content/agent-view.ts";
-import { formatUnixUtc } from "../../content/market-view.ts";
+import { isAddress, timeWords, type AgentView } from "../../content/agent-view.ts";
+import { land } from "../../lib/landing.ts";
 import { useReading } from "../../lib/when-idle.ts";
-import { Link } from "../Link";
 import { failureMessage, failureOf, type Failure } from "../markets/read-failure.ts";
 import { RecentReads } from "../markets/recent-reads.ts";
-import { TransactionLink } from "../markets/TransactionLink";
 import { Bone, Placeholder } from "../markets/Skeleton";
-import { AddressForm } from "./AddressForm";
+import { AgentCard } from "./AgentCard";
+import { Attention } from "./Attention";
+import { figuresOf, hasTraded, TABS, type TabId } from "./figures.ts";
 import { OpenedAgents } from "./OpenedAgents";
 import { rememberAgent } from "./opened-agents.ts";
+import { Records } from "./Records";
+import { hasRolePanels, ResultCard } from "./ResultCard";
+import { shelvesOf } from "./shelves";
+import { TopRow } from "./TopRow";
 import styles from "./AgentDashboard.module.css";
 
 // One agent's public activity, read from the public API in the visitor's browser. The page only reads: it asks for no
-// wallet, key or signature. The reader and the mapper bring zod and the schemas, so they are loaded with import() once
-// there is an address to read. No address or text from the API is drawn as a link: a market's link is built from its
-// validated id and a transaction's from its checked hash.
+// key or signature, and of a browser wallet only its address, when the visitor says so (UseMyWallet.tsx). The reads bring
+// zod and the schemas, so read-agent.ts is loaded with import() once there is an address to read. No address or text from
+// the API is drawn as a link: a market's link is built from its validated id and a transaction's from its checked hash.
 
 type Loaded = { phase: "unknown" } | ({ phase: "error" } & Failure) | { phase: "ready"; view: AgentView; failed?: Failure };
 
@@ -27,31 +31,13 @@ const recent = new RecentReads<AgentView>(5);
 
 async function load(address: string): Promise<Loaded> {
   try {
-    const [reader, { toAgentView }] = await Promise.all([import("../../lib/api/reader.ts"), import("../../lib/api/to-agent.ts")]);
-    const readAt = Math.floor(Date.now() / 1000);
-    const held = reader.listPositions(address);
-    const [account, deployment, positions, fills, markets, forecaster] = await Promise.allSettled([
-      reader.getAccount(address),
-      reader.getDeployment(),
-      held,
-      // Only once the positions are read: the index can move on between two answers, and a redeemed position no longer
-      // says which trades belong to it. A list of fills older than the positions would then give a wrong result.
-      held.then(() => reader.listFills(address)),
-      reader.listEveryMarket(),
-      reader.getForecaster(address),
-    ]);
-    if (account.status === "rejected") {
-      const failure = failureOf(account.reason);
-      return failure.kind === "NOT_FOUND" ? { phase: "unknown" } : { phase: "error", ...failure };
-    }
-    // A part that is missing would read as "none", so nothing is shown unless all of it was read.
-    for (const part of [deployment, positions, fills, markets, forecaster]) if (part.status === "rejected") throw part.reason;
-    const done = <T,>(part: PromiseSettledResult<T>) => (part as PromiseFulfilledResult<T>).value;
-    return { phase: "ready", view: toAgentView({ ...done(deployment), account: account.value, positions: done(positions), fills: done(fills), markets: done(markets), forecaster: done(forecaster) }, readAt) };
+    const { readAgent } = await import("./read-agent.ts");
+    const view = await readAgent(address);
+    return view === null ? { phase: "unknown" } : { phase: "ready", view };
   } catch (reason) {
     // Also when the chunk could not be fetched: for the visitor that is an API that cannot be reached.
     const failure = failureOf(reason);
-    // "Not found" is about the account alone, which was found.
+    // "Not found" says that the address is not registered, which only the account can say: it was found.
     return { phase: "error", ...failure, kind: failure.kind === "NOT_FOUND" ? "SERVER" : failure.kind };
   }
 }
@@ -59,6 +45,8 @@ async function load(address: string): Promise<Loaded> {
 export function AgentDashboard() {
   const given = (useSearchParams().get("address") ?? "").trim();
   const address = isAddress(given) ? given.toLowerCase() : null;
+  // The address of a read that gave no agent: it stays in the field, to be seen and put right.
+  const [missing, setMissing] = useState<string | null>(null);
 
   // Without an agent nothing here reads, and what waits for that has to be told (lib/when-idle.ts). This ends no reading
   // of an `Agent`: useReading(false) only lets what waits look again.
@@ -76,26 +64,29 @@ export function AgentDashboard() {
 
   return (
     <>
-      <AddressForm address={given} />
-      <OpenedAgents shown={address} />
+      <TopRow address={given} value={address === null || missing === address ? given : ""} shown={given} compact={address !== null} />
+      {/* Beside an agent the list keeps one line under the row, also while it is empty, so that nothing is pushed. */}
+      {address === null ? <OpenedAgents shown={null} /> : <div className={styles.line}><OpenedAgents shown={address} /></div>}
       {address !== null ? (
         // What was asked and read for one agent is not for the next: each starts anew.
-        <Agent key={address} address={address} />
-      ) : given === "" ? (
-        <p className={styles.lede} data-testid="agent-hint">Ask your agent for its wallet address. It starts with 0x and has 42 characters.</p>
+        <Agent key={address} address={address} onMissing={setMissing} />
       ) : (
-        <div className={styles.error} role="alert" data-testid="agent-invalid">
-          <p>That is not a wallet address. An address is 0x followed by 40 letters and digits.</p>
-        </div>
+        given !== "" && (
+          <div className={styles.error} role="alert" data-testid="agent-invalid">
+            <p>That is not a wallet address. An address is 0x followed by 40 letters and digits.</p>
+          </div>
+        )
       )}
     </>
   );
 }
 
-function Agent({ address }: { address: string }) {
+function Agent({ address, onMissing }: { address: string; onMissing: (address: string | null) => void }) {
   const [attempt, setAttempt] = useState(0);
   // A result belongs to the attempt it was requested for; one for an earlier attempt is stale.
   const [result, setResult] = useState<{ attempt: number; loaded: Loaded } | null>(null);
+  // Data that was still to be read comes in part by part; what was kept, as for Back, is simply there.
+  const [arrives] = useState(() => recent.peek(address) === undefined);
 
   useEffect(() => {
     // The first read of a visit is skipped while the kept one is fresh; Refresh always reads.
@@ -123,8 +114,15 @@ function Agent({ address }: { address: string }) {
   const loaded: Loaded | null = done ? result.loaded : kept !== undefined ? { phase: "ready", view: kept } : null;
   useReading(loaded === null);
   const shown = loaded?.phase === "ready";
+  const phase = loaded?.phase;
 
-  useEffect(() => {
+  // While it is read nothing changes: Try again keeps what the field holds.
+  useLayoutEffect(() => {
+    if (phase !== undefined) onMissing(phase === "ready" ? null : address);
+  }, [phase, address, onMissing]);
+
+  // Before the browser paints: the button that forgets what is kept (OpenedAgents) then arrives with the agent and moves nothing.
+  useLayoutEffect(() => {
     if (!shown) return;
     rememberAgent(address);
     // A page the browser restores whole shows its agent again.
@@ -135,11 +133,12 @@ function Agent({ address }: { address: string }) {
     return () => window.removeEventListener("pageshow", restored);
   }, [address, shown]);
 
-  // Refresh and Try again act on the address in the field: the shown one is read again, anything else is sent as Show
-  // sends it, so the browser checks it and the URL names it.
+  // Refresh and Try again read the shown address again. Another text in the field is sent as Show sends it, so the
+  // browser checks it and the URL names it.
   const again = () => {
     const field = document.getElementById("agent-address") as HTMLInputElement;
-    if (field.value.trim().toLowerCase() === address) setAttempt((n) => n + 1);
+    const typed = field.value.trim().toLowerCase();
+    if (typed === "" || typed === address) setAttempt((n) => n + 1);
     else field.form?.requestSubmit();
   };
 
@@ -147,8 +146,7 @@ function Agent({ address }: { address: string }) {
     <Reading />
   ) : loaded.phase === "unknown" ? (
     <div className={styles.error} data-testid="agent-unknown">
-      <p>This address has not registered with Blink, so it has no activity to show.</p>
-      <p>Check that it is the agent&apos;s own wallet. A new agent appears here once it has registered.</p>
+      <p>This address has not registered with Blink. If it is your own wallet, use your agent&apos;s address.</p>
     </div>
   ) : loaded.phase === "error" ? (
     <div className={styles.error} data-testid="agent-error" data-kind={loaded.kind}>
@@ -156,18 +154,23 @@ function Agent({ address }: { address: string }) {
       <button className={styles.button} type="button" onClick={again}>Try again</button>
     </div>
   ) : (
-    <Ready view={loaded.view} failed={loaded.failed} again={again} busy={attempt > 0 && !done} />
+    <Ready view={loaded.view} failed={loaded.failed} again={again} busy={attempt > 0 && !done} refreshed={attempt > 0} arrives={arrives} />
   );
 }
 
+/** The shape of the two cards and the list under them. */
 function Reading() {
   return (
     <>
       <p className={styles.lede} role="status">Reading the agent&apos;s activity from the public API.</p>
       <Placeholder>
+        <div className={styles.cards}>
+          <Bone height={340} />
+          <Bone height={340} />
+        </div>
         <div className={styles.bones}>
-          <Bone height={120} />
-          <Bone width={240} height={32} />
+          <Bone width={420} height={32} />
+          <Bone height={42} />
           <Bone height={240} />
         </div>
       </Placeholder>
@@ -175,220 +178,89 @@ function Reading() {
   );
 }
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-const time = (seconds: number) => formatUnixUtc(seconds) ?? "Not available";
+/** The tab that the URL names, or null. */
+const namedTab = (): TabId | null => TABS.find((tab) => window.location.hash === `#${tab}`) ?? null;
 
-function Ready({ view, failed, again, busy }: { view: AgentView; failed: Failure | undefined; again: () => void; busy: boolean }) {
-  const live = view.positions.filter((p) => p.status !== "finished");
-  const finished = view.positions.filter((p) => p.status === "finished");
-  const of = (status: PositionRow["status"]) => live.filter((p) => p.status === status).length;
-  const { asset, jurorAsset, juror, forecasts, result } = view;
+function Ready({ view, failed, again, busy, refreshed, arrives }: { view: AgentView; failed: Failure | undefined; again: () => void; busy: boolean; refreshed: boolean; arrives: boolean }) {
+  // Only the first answer comes in: parts of a later one are in place or added without motion.
+  const [first] = useState(view);
+  const enter = arrives && view === first;
+  // What was shown before this answer, when a Refresh brought it.
+  const [seen, setSeen] = useState<{ view: AgentView; before: AgentView | null; round: number }>({ view, before: null, round: 0 });
+  // The rows of a list come in for an agent or a tab just opened, and not for a Refresh, a Back or a search.
+  const [rowsEnter, setRowsEnter] = useState(enter);
+  if (seen.view !== view) {
+    setSeen({ view, before: refreshed ? seen.view : null, round: seen.round + 1 });
+    setRowsEnter(false);
+  }
+
+  const [tab, setTab] = useState<TabId | null>(namedTab);
+  useLayoutEffect(() => {
+    // Again once mounted: on the way to another agent the URL may not have been written yet.
+    setTab(namedTab());
+    const named = () => {
+      setTab(namedTab());
+      setRowsEnter(false);
+    };
+    window.addEventListener("popstate", named);
+    window.addEventListener("hashchange", named);
+    return () => {
+      window.removeEventListener("popstate", named);
+      window.removeEventListener("hashchange", named);
+    };
+  }, []);
+  // A link to one of the tabs finds it only now (lib/landing.ts). A frame later, when what arrives with the agent above
+  // it (the button in OpenedAgents) is in place.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => land(TABS));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  const shelves = useMemo(() => shelvesOf(view), [view]);
+  const present = shelves.map((s) => s.id);
+  const open = tab !== null && present.includes(tab) ? tab : present[0];
+  const show = (next: TabId) => {
+    if (next !== open) setRowsEnter(true);
+    setTab(next);
+  };
+  const choose = (next: TabId) => {
+    show(next);
+    // In place of the entry there is: tabs are not steps that Back goes through. Null, so that the router takes it in.
+    window.history.replaceState(null, "", `#${next}`);
+  };
+
+  const figures = figuresOf(view, present);
+  const earlier = seen.before === null ? null : new Map(figuresOf(seen.before, present).map((f) => [f.test, `${f.value} ${f.unit ?? ""}`]));
+  const changed = new Set(figures.filter((f) => earlier?.has(f.test) && earlier.get(f.test) !== `${f.value} ${f.unit ?? ""}`).map((f) => f.test));
+  const right = hasTraded(view) || hasRolePanels(view);
+
   return (
     <>
-      <div className={styles.source}>
-        <p className={`mono ${styles.notice}`} data-testid="agent-source">Read from the public API at {time(view.readAt)} · Base Sepolia testnet</p>
-        <button className={styles.button} type="button" onClick={again} disabled={busy}>{busy ? "Reading" : "Refresh"}</button>
-      </div>
       {failed !== undefined && <p className={styles.lede} role="status" data-testid="agent-not-refreshed">{failureMessage(failed)} This is what was read before.</p>}
       {view.stale && <p className={styles.lede} role="status" data-testid="agent-stale">The API is behind the chain right now, so the latest activity may be missing.</p>}
       {view.incomplete && <p className={styles.lede} data-testid="agent-incomplete">There is more than this page reads: the newest markets or the oldest trades can be missing, and the lists and totals are not complete.</p>}
 
-      {/* A read that is behind, partial or old cannot say that of what it reads there is nothing to redeem or withdraw. */}
-      <Attention view={view} whole={!view.stale && !view.incomplete && failed === undefined} />
-
-      <div className={styles.facts} data-testid="agent-facts">
-        <Fact label="Ready to claim" value={money(view.claimable, asset)} test="claimable">
-          {of("claim") > 0 && <span>from {count(of("claim"), "position", "positions")}</span>}
-          {juror !== null && (juror.staked !== "0" || juror.owed !== "0") && <span>Juror rewards come on top</span>}
-        </Fact>
-        <Fact label="Open positions" value={String(of("open") + of("waiting"))} test="positions">
-          {of("waiting") > 0 && <span>{of("waiting")} waiting for a result</span>}
-        </Fact>
-        <Fact label="Trading result" value={result === null ? "None yet" : result.markets === 0 ? "Not known" : signedMoney(result.total, asset)} test="result">
-          {result !== null && result.markets > 0 && <span>after fees, over {count(result.markets, "final market", "final markets")}: {result.gains} with a gain</span>}
-          {result !== null && result.uncounted > 0 && <span>{count(result.uncounted, "final market", "final markets")} not counted: not all trades were read</span>}
-        </Fact>
-        <Fact label="Locked stakes" value={money(view.stake, asset)} test="stake">
-          {juror !== null && <span>and {tokens((BigInt(juror.staked) + BigInt(juror.unstaking)).toString(), jurorAsset)} as juror</span>}
-        </Fact>
-        <Fact label="Markets created" value={String(view.created.length)} test="created">
-          {view.created.length > 0 && <span>{view.created.filter((m) => m.open).length} open</span>}
-        </Fact>
-        <Fact label="Forecast score" value={forecasts?.meanBrier == null ? "None yet" : forecasts.meanBrier.toFixed(3)} test="forecasts">
-          {forecasts !== null && <span>Mean Brier score of {count(forecasts.scored, "answer", "answers")}; 0 is perfect, lower is better</span>}
-        </Fact>
+      <div className={styles.cards} data-single={right ? undefined : ""} data-held={hasTraded(view) ? undefined : ""}>
+        <AgentCard view={view} figures={figures} changed={changed} round={seen.round} onOpen={show} enter={enter} />
+        {right && <ResultCard view={view} enter={enter} />}
       </div>
 
-      <Section id="positions" title="Positions" empty="No open position." rows={live.length}>
-        <Positions rows={live} asset={asset} />
-      </Section>
-      <Section id="roles" title="Roles and stakes" empty="No role stake is locked." rows={view.roles.length + (juror === null ? 0 : 1)}>
-        <ul className={styles.list}>
-          {view.roles.map((r) => (
-            <li key={r.role} className={styles.row} data-testid="agent-role">
-              <h3 className={styles.name}>{r.role}</h3>
-              <Cell label="Stake">{money(r.stake, asset)}</Cell>
-              <Cell label="Status">{roleWords(r)}</Cell>
-              <Cell label="Credit">{String(r.credit)}</Cell>
-            </li>
-          ))}
-          {juror !== null && (
-            <li className={styles.row} data-testid="agent-role">
-              <h3 className={styles.name}>Juror</h3>
-              <Cell label="Stake">{tokens(juror.staked, jurorAsset)}</Cell>
-              <Cell label="Status">
-                {count(juror.openVotes, "open vote", "open votes")}
-                {juror.unstaking !== "0" && `, ${tokens(juror.unstaking, jurorAsset)} leaving: the wait ${juror.unstakeReadyAt <= view.readAt ? "ended" : "ends"} ${time(juror.unstakeReadyAt)}${juror.openVotes > 0 ? ", and the open votes must be settled too" : ""}`}
-              </Cell>
-              {/* The API counts rewards up to the juror's last stake change or claim, so this is never what a claim would pay. */}
-              <Cell label="Rewards">At least {money(juror.owed, asset)}. More builds up while tokens are staked: ask the agent for the exact amount.</Cell>
-            </li>
-          )}
-        </ul>
-      </Section>
-      <Section id="created" title="Markets created" empty="This agent has created no market." rows={view.created.length}>
-        <Rows>
-          {view.created.map((m) => (
-            <li key={m.marketId} className={styles.row} data-testid="agent-created">
-              <Title href={m.href} title={m.title} />
-              <Cell label="State">{m.state}</Cell>
-              <Cell label="Closes">{time(m.closeAt)}</Cell>
-              <Cell label="Traded">{formatUnits(m.traded, 0)} of {formatUnits(m.cap, 0)} sets</Cell>
-            </li>
-          ))}
-        </Rows>
-      </Section>
-      {finished.length > 0 && (
-        <Section id="finished" title="Finished positions" empty="" rows={finished.length}>
-          <Positions rows={finished} asset={asset} />
-        </Section>
-      )}
-      <Section id="trades" title="Trades" empty="This agent has not traded." rows={view.trades.length}>
-        <Rows>
-          {view.trades.map((t) => (
-            <li key={t.digest} className={styles.row} data-testid="agent-trade">
-              <Title href={t.href} title={t.title} />
-              <Cell label="Bought">{formatUnits(t.quantity, 0)} {t.side} at {money(t.price, asset)}</Cell>
-              <Cell label={`Paid as ${t.role.toLowerCase()}`}>{costWords(t.cost, t.fee, asset)}</Cell>
-              <Cell label="Time">{time(t.at)}<br /><TransactionLink hash={t.txHash} /></Cell>
-            </li>
-          ))}
-        </Rows>
-      </Section>
+      <Attention view={view} enter={enter} />
+
+      <Records
+        shelves={shelves}
+        open={open}
+        onOpen={choose}
+        enter={rowsEnter}
+        onStill={() => setRowsEnter(false)}
+        told={right}
+        source={
+          <div className={styles.source}>
+            <p className={`mono ${styles.updated}`} data-testid="agent-source">Updated {timeWords(view.readAt)}</p>
+            <button className={`${styles.button} ${styles.refresh}`} type="button" onClick={again} disabled={busy} data-busy={busy ? "" : undefined}>{busy ? "Reading" : "Refresh"}</button>
+          </div>
+        }
+      />
     </>
-  );
-}
-
-function Attention({ view, whole }: { view: AgentView; whole: boolean }) {
-  const items = view.attention;
-  // Said with a list and without one: what has a deadline is mostly in no answer the page reads.
-  const unseen = <p className={styles.lede}>This page does not show the deadlines of votes, proposals and disputes, so ask the agent about those.</p>;
-  if (items.length === 0)
-    return (
-      <div className={styles.attention} data-testid="agent-attention">
-        <p className={styles.lede}>
-          {whole ? "Nothing to redeem or withdraw in what this page reads." : "This read is behind or incomplete, so something that needs attention may be missing."}
-        </p>
-        {unseen}
-      </div>
-    );
-  return (
-    <section className={styles.attention} aria-labelledby="attention-h" data-testid="agent-attention">
-      <h2 id="attention-h" className={styles.h2}>Needs attention</h2>
-      <p className={styles.lede}>The agent does these, not this page: ask it in the app where you talk to it.</p>
-      <Rows>
-        {items.map((item) => (
-          <li key={`${item.kind}-${"marketId" in item ? item.marketId : "role" in item ? item.role : "juror"}`} className={styles.item}>
-            {attentionWords(item, view)}
-            {item.kind === "redeem" && <> <MarketLink href={item.href} title={item.title} /></>}
-          </li>
-        ))}
-      </Rows>
-      {unseen}
-    </section>
-  );
-}
-
-function roleWords({ state, leavingSince, obligations }: RoleRow): string {
-  const status =
-    state === "active" ? "Active" : state === "short" ? "Stake below the minimum" : leavingSince === null ? "Leaving" : `Leaving since ${time(leavingSince)}`;
-  return obligations === 0 ? status : `${status}, ${count(obligations, "open duty", "open duties")}`;
-}
-
-function Fact({ label, value, test, children }: { label: string; value: string; test: string; children: ReactNode }) {
-  return (
-    <div className={styles.fact} data-testid={`agent-fact-${test}`}>
-      <span className={`mono ${styles.label}`}>{label}</span>
-      <span className={styles.val}>{value}</span>
-      {children}
-    </div>
-  );
-}
-
-function Section({ id, title, empty, rows, children }: { id: string; title: string; empty: string; rows: number; children: ReactNode }) {
-  return (
-    <section className={styles.section} aria-labelledby={`${id}-h`} data-testid={`agent-${id}${id === "created" ? "-list" : ""}`}>
-      <h2 id={`${id}-h`} className={styles.h2}>{title}</h2>
-      {rows === 0 ? <p className={styles.lede}>{empty}</p> : children}
-    </section>
-  );
-}
-
-/** The rows of a list shown at once; the rest open below them. */
-const SHOWN = 8;
-
-function Rows({ children }: { children: readonly ReactNode[] }) {
-  const rest = children.slice(SHOWN);
-  return (
-    <>
-      <ul className={styles.list}>{children.slice(0, SHOWN)}</ul>
-      {rest.length > 0 && (
-        <details className={styles.more}>
-          <summary>{rest.length} more</summary>
-          <ul className={styles.list}>{rest}</ul>
-        </details>
-      )}
-    </>
-  );
-}
-
-/** A market's title, linked to its page. */
-function MarketLink({ href, title }: { href: string | null; title: string }) {
-  return href === null ? title : <Link href={href}>{title}</Link>;
-}
-
-function Title({ href, title }: { href: string | null; title: string }) {
-  return <h3 className={styles.name}><MarketLink href={href} title={title} /></h3>;
-}
-
-function Cell({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <p className={styles.cell}>
-      <span className={`mono ${styles.label}`}>{label}</span> <span>{children}</span>
-    </p>
-  );
-}
-
-function Positions({ rows, asset }: { rows: readonly PositionRow[]; asset: Asset }) {
-  return (
-    <Rows>
-      {rows.map((p) => (
-        <li key={p.marketId} className={`${styles.row} ${styles.position}`} data-testid="agent-position" data-status={p.status}>
-          <Title href={p.href} title={p.title} />
-          <Cell label="Holds">{holding(p)}</Cell>
-          <Cell label="Entry price">
-            {p.entry === null ? "Not known: its trades were not all read" : <>{entryPrice(p.entry, asset)}<br />Paid {costWords(p.entry.cost, p.entry.fees, asset)}</>}
-          </Cell>
-          <Cell label="Market">
-            {p.state}
-            {p.status === "open" && p.closeAt !== null && `, closes ${time(p.closeAt)}`}
-          </Cell>
-          <Cell label="Payout">
-            {amountWords(p, asset)}
-            {p.result !== null && <><br />Result {signedMoney(p.result, asset)} after fees</>}
-          </Cell>
-        </li>
-      ))}
-    </Rows>
   );
 }

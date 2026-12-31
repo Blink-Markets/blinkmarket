@@ -1,6 +1,8 @@
 // Response bodies for the stubbed public API in the live market specs. They satisfy the shared
 // response schemas, so a drifting fixture shows up as the page's "could not read" state.
 
+import type { StubResponse } from "./helpers.ts";
+
 const DAY = 86_400;
 const HOUR = 3_600;
 /** The daily deadline of the first window: 2026-12-01 16:00 UTC. */
@@ -364,4 +366,36 @@ export function agentFill(marketId: string, o: { n?: number; role?: "TAKER" | "M
 
 export function fillsBody(items: ReturnType<typeof agentFill>[], next: string | null = null) {
   return { items, next, index };
+}
+
+// ---- The agent of the dashboard specs ----
+
+export const FAR = 4_000_000_000;
+/** An agent that created markets 7 to 16, can claim one payout, waits for one result and holds one open position. */
+export function agentRoutes(overrides: Record<string, StubResponse> = {}): Record<string, StubResponse> {
+  const account = `/v1/accounts/${AGENT}`;
+  const markets = Array.from({ length: 10 }, (_, i) => listItem(String(i + 7), { closeAt: FAR, ...(i === 0 ? {} : { title: `Testnet question ${i + 7}` }) }));
+  return {
+    [account]: { body: accountBody() },
+    "/v1/deployment": { body: deploymentBody() },
+    [`${account}/positions`]: {
+      body: positionsBody([
+        agentPosition("7", { yesShares: "4" }),
+        agentPosition("8", { noShares: "2", marketState: "PROPOSED" }),
+        agentPosition("9", { yesShares: "3", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "3000000" }),
+        agentPosition("10", { marketState: "FINAL", finalOutcome: "NO", payoutMicros: "0", redeemedPayoutMicros: "5000000" }),
+      ]),
+    },
+    [`${account}/fills`]: {
+      body: fillsBody([
+        agentFill("10", { side: "NO", quantity: "5", priceBps: 4000, feeMicros: "25000" }),
+        agentFill("9", { quantity: "3", priceBps: 6200, role: "MAKER" }),
+        agentFill("8", { side: "NO", quantity: "2", priceBps: 3000 }),
+        agentFill("7", { quantity: "4", priceBps: 5500, feeMicros: "11000" }),
+      ]),
+    },
+    "/v1/markets": { body: marketsPageBody(markets) },
+    [`/v1/forecasters/${AGENT}`]: { body: { address: AGENT, n: 18, meanBrier: 0.12555, weightNumerator: "2489", weightDenominator: "20000" } },
+    ...overrides,
+  };
 }
