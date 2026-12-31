@@ -31,7 +31,8 @@ Date: 2026-12-31. Status: decided by the user in rounds of questions on 2026-12-
 | Base of the quorum | The smaller of the total before the close and the total at the snapshot. | O-60 |
 | Creation disputes | Unchanged: the stake one second before the round. | O-60 |
 | Slash for the losing side | 20%, and 20% for a vote not revealed. | O-61 |
-| Who gets the slash | 5% of the weight goes to the winning side, the other 15% to the treasury. The user first chose the winning side for all of it, and changed that when a test showed what a winning attacker would earn (§5). | O-61 |
+| Who gets the slash | 5% of the weight goes to the winning side, the other 15% to the treasury, for a losing vote and for one not revealed. The user first chose the winning side for all of it, and changed that when a test showed what a winning attacker would earn (§5). | O-61 |
+| When the credit gate of an appeal lifts | Decided on the smaller credited total, as in §4, although it can make an honest appeal need more votes. | O-60 |
 | Cap on repeated slashes in one dispute | None. | O-61 |
 | Bonds | Unchanged: 5% of the maximum payout, doubled at each appeal. | O-61 |
 | An attacker with more stake than every honest vote | Accepted and stated (§6). Raising turnout is [issue #304](https://github.com/Blink-Markets/blinkmarket/issues/304). | O-62 |
@@ -73,7 +74,10 @@ For a dispute of kind `CREATION` nothing changes. The rule must test the kind, n
 | Someone buys an address that staked in time | Cannot be seen on chain. Known limit |
 | A trader sees the result before the close and stakes in time | Not stopped. Known limit |
 
-**A lifted gate can block an honest appeal.** With 2,000 staked and a juror of 490 that earned its credit after the close, the gate stays on today, the quorum is 400 and that juror decides the appeal alone. With O-60 the gate lifts, the quorum is 600 and the round restarts; if nobody else votes, the level-0 result stands. This follows from O-60 and was found in review; the user has not ruled on it separately, so it is confirmed before the build. It needs jurors that reach the credit threshold between the close and the appeal, which is most likely early in a generation, since no credit is imported (O-37). Reading the credited total only at the snapshot would avoid it, but a credited juror could then add stake after the close and block any appeal on purpose.
+**A lifted gate can block an honest appeal.** With 2,000 staked and a juror of 490 that earned its credit after the close, the gate stays on today, the quorum is 400 and that juror decides the appeal alone. With O-60 the gate lifts, the quorum is 600 and the round restarts; if nobody else votes, the level-0 result stands. Found in review and accepted by the user on 2026-12-31. It needs jurors that reach the credit threshold between the close and the appeal, which is most likely early in a generation, since no credit is imported (O-37). Two other rules would avoid it, and both let a credited attacker block an appeal on purpose, where O-60 only makes it need more votes:
+
+- *Decide the lift on the credited total at the snapshot, and keep the smaller total for the quorum.* When the credited stake that can vote is below the floor, credited stake added after the close keeps the gate on, and the appeal cannot reach its quorum.
+- *Read the credited total only at the snapshot.* Credited stake added after the close can then block an appeal in any state.
 
 ## 5. A lost vote costs 20%, of which the winning side gets a quarter (O-61)
 
@@ -108,7 +112,7 @@ The table takes the example: 4,000 shares of other stake, a gain of 208 from a f
 | 50% | 2,000 | 10.0 | 26.4% | 57.1% |
 | 60% | 2,400 | 12.0 | 28.5% | 59.9% |
 
-- **An attacker that holds more than all honest votes, staked before the close, wins and is not slashed.** No slash changes that. The security multiple of 2 is what limits it: the attacker must hold more than 2 times the payout. The table's least is 2.2, because there the attacker's stake comes on top of the 4,000 that set the payout.
+- **An attacker that holds more than all honest votes, staked before the close, wins and is not slashed.** No slash changes that. The security multiple of 2 is what limits it: the attacker must hold more than 2 times the payout, before any slash lowers the total stake. The table's least is 2.2, because there the attacker's stake comes on top of the 4,000 that set the payout.
 - Holding that stake costs little. It earns the vault's interest and the jurors' fee share.
 - An honest appeal can still overturn a wrong level-0 result. The table prices one round only.
 
