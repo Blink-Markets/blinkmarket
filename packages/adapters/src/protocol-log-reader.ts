@@ -44,6 +44,8 @@ const unsupported = (error: unknown) =>
   causes(error).some((e) =>
     [-32601, -32602, -32004].includes((e as { code?: number }).code ?? 0),
   ) || named(error, "BlockNotFoundError");
+/** PostgreSQL holds every character in text and JSON but NUL, which is marked as unreadable. */
+const storable = (text: string) => text.replaceAll("\0", "\ufffd");
 function normalize(
   value: unknown,
   type: string,
@@ -56,7 +58,7 @@ function normalize(
   if (typeof value === "string")
     return type === "address" || type.startsWith("bytes")
       ? value.toLowerCase()
-      : value;
+      : storable(value);
   throw new Error("CHAIN_LOG_UNDECODABLE");
 }
 export function protocolLogReader(
