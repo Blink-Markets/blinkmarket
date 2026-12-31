@@ -3,9 +3,7 @@
 // Both live under `video/public/demo/`. A missing run file means the committed sample; a run file
 // that is present but invalid stops the render, because rendering the sample while the real run is
 // broken would go unnoticed. A missing clip only means its slot shows the placeholder frame.
-import { staticFile, type CalculateMetadataFunction } from "remotion";
 import { parseRun, type DemoRun } from "./run.ts";
-import { demoFrames } from "./time.ts";
 
 /** The default run file, relative to `video/public/`; the `runFile` input prop picks another. */
 export const DEMO_RUN_FILE = "demo/run.json";
@@ -39,8 +37,3 @@ export async function resolveDemoInputs(props: DemoProps, io: InputsIo): Promise
     },
   };
 }
-
-export const calculateDemoMetadata: CalculateMetadataFunction<DemoProps> = async ({ props }) => {
-  const inputs = await resolveDemoInputs(props, { fetch: (url, init) => fetch(url, init), url: staticFile });
-  return { durationInFrames: demoFrames(inputs.run), props: { ...props, ...inputs } };
-};

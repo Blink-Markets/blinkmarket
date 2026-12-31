@@ -326,7 +326,7 @@ fixed, which calls answer a request, and, for actionlint, another project's list
   `ci-ok` cannot wait for another workflow. It would then stay red until the review of the head is
   recorded in the description.
 - pnpm fetches the pinned Node into its store on the first install, whatever Node the machine
-  has, so a cold store (a CI runner without a cache, an image build, the first video build) needs
+  has, so a cold store (a CI runner without a cache, an image build) needs
   nodejs.org once. Without access to it the install fails after retries, with warnings that name
   the URL.
 - The lockfile records no musl build of that Node (resolving one asks

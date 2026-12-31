@@ -1,6 +1,5 @@
 // The demo's sound: the introduction's own cues for the shots it reuses, and cues for the new
 // sections that use only effects already in `public/sfx` (every effect is synthesised from `src/sound.ts`).
-import { interpolate } from "remotion";
 import { ROLES } from "../roles.ts";
 import { shots } from "../script.ts";
 import { CUES, musicVolume } from "../sound.ts";
@@ -65,6 +64,16 @@ export function demoCues(run: DemoRun): DemoCue[] {
   return cues.sort((a, b) => a.frame - b.frame);
 }
 
+/** The value at `x` on straight lines through `points`, which rise in x; flat before the first and after the last. */
+function along(x: number, points: readonly (readonly [number, number])[]): number {
+  const next = points.findIndex(([at]) => x < at);
+  if (next === 0) return points[0]![1];
+  if (next === -1) return points.at(-1)![1];
+  const [fromX, from] = points[next - 1]!;
+  const [toX, to] = points[next]!;
+  return from + ((x - fromX) / (toX - fromX)) * (to - from);
+}
+
 const RAMP = 12;
 /** The music level before the track's gain, 0 to 1: the intro's envelope for the opening, then a level per section. */
 export function demoMusicVolume(frame: number, run: DemoRun): number {
@@ -72,8 +81,8 @@ export function demoMusicVolume(frame: number, run: DemoRun): number {
   const opening = sections[0]!;
   if (frame < opening.durationInFrames) return musicVolume(frame / FPS / timeScale(CUT_BPM));
   const from = (id: string) => sections.find((s) => s.id === id)!.from;
-  return interpolate(frame, [
-    opening.durationInFrames, from("live"), from("live") + RAMP, from("proof"), from("proof") + RAMP,
-    from("result"), from("result") + RAMP, from("ending"), totalFrames - 24, totalFrames,
-  ], [1, 1, .8, .8, .5, .5, .9, .9, .9, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  return along(frame, [
+    [opening.durationInFrames, 1], [from("live"), 1], [from("live") + RAMP, .8], [from("proof"), .8], [from("proof") + RAMP, .5],
+    [from("result"), .5], [from("result") + RAMP, .9], [from("ending"), .9], [totalFrames - 24, .9], [totalFrames, 0],
+  ]);
 }

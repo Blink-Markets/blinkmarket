@@ -161,6 +161,12 @@ test("the music loops whole 16-bar segments from the track's first beat and fade
   assert.ok(level(total - 1) < .05);
   assert.ok(level(layout(run).sections[3]!.from + 60) < level(layout(run).sections[1]!.from + 200));
   for (let f = 0; f < total; f += 7) assert.ok(level(f) >= 0 && level(f) <= 1);
+  // Each section has its level, reached on a straight ramp, and the last 24 frames fade to nothing.
+  const [, , live, proof, result, ending] = layout(run).sections;
+  for (const [frame, expected] of [
+    [live!.from + 6, .9], [live!.from + 100, .8], [proof!.from + 6, .65], [proof!.from + 100, .5],
+    [result!.from + 6, .7], [result!.from + 100, .9], [ending!.from, .9], [total - 12, .45], [total, 0], [total + 9, 0],
+  ] as const) assert.ok(Math.abs(level(frame) - expected) < 1e-9, `${frame}: ${level(frame)} is not ${expected}`);
 });
 
 test("the inputs resolve a run file and the optional clips, and fall back to the sample", async () => {

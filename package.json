@@ -18,7 +18,7 @@
     "dev": "pnpm --parallel --filter './apps/*' dev",
     "q13:invariants": "node --import tsx scripts/q13/run-invariants.ts",
     "q13:run-all": "node --import tsx scripts/q13/run-all.ts",
-    "typecheck": "tsc --noEmit && pnpm --filter @blink/web typecheck && pnpm --filter @blink/video typecheck",
+    "typecheck": "tsc --noEmit && pnpm --filter @blink/web typecheck",
     "test": "node --import tsx --test tests/*.test.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm check:contracts && pnpm test && pnpm check:boundaries",
     "lint": "node --import tsx scripts/check-lint.ts",
@@ -59,10 +59,7 @@
     "test:images": "node --test tests/images.test.mjs",
     "check:cdp-wallet": "node --env-file-if-exists=${BLINK_CDP_ENV:-$HOME/.config/blink/cdp.env} tests/cdp/run.mjs tests/cdp/cdp-wallet.test.ts",
     "images:smoke": "node scripts/check-contracts.mjs && node --import tsx scripts/images-smoke.ts",
-    "video:sfx": "node --import tsx video/scripts/sfx.ts",
-    "video:studio": "pnpm --dir video exec remotion studio src/index.ts",
-    "video:render": "scripts/video-docker.sh 'pnpm exec remotion render src/index.ts BlinkIntro /out/blink-intro.mp4'",
-    "video:still": "scripts/video-docker.sh 'pnpm exec remotion still src/index.ts BlinkIntro /out/blink-intro-poster.png --frame=82'"
+    "video:sfx": "node --import tsx video/scripts/sfx.ts"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "1.3.0",
