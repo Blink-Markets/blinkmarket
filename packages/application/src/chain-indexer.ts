@@ -131,7 +131,8 @@ export function createChainIndexer(deps: {
   let chainVerified = false;
   let rules: FoldRules;
   // The blocks one call reads at most. A provider may refuse a range with many logs, or not answer in time, and would do
-  // so every time: a range that fails is halved for the next call, and one that is stored doubles it again.
+  // so every time: a range that fails is halved for the next call, and one that is stored doubles it again. After a
+  // single block the full size is next: a provider may answer contract reads only for a range that ends near the head.
   let window = rangeSize;
   let reading = 0n;
 
@@ -406,7 +407,8 @@ export function createChainIndexer(deps: {
           window = window * 2n < rangeSize ? window * 2n : rangeSize;
         return synced;
       } catch (error) {
-        if (reading > 1n && !signal?.aborted) window = reading / 2n;
+        if (reading > 0n && !signal?.aborted)
+          window = reading > 1n ? reading / 2n : rangeSize;
         throw error;
       }
     },

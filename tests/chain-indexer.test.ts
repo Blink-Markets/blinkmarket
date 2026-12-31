@@ -135,6 +135,16 @@ test("a failure outside a range, and one of a single block, leave the size alone
     s.readerOptions.chainId = 84532;
     await s.indexer.syncOnce();
     assert.deepEqual(sizes, [8]);
+    // The provider fails before the next range is read, and a call is aborted while it reads one.
+    s.readerOptions.headOverride = 999n;
+    await assert.rejects(s.indexer.syncOnce());
+    delete s.readerOptions.headOverride;
+    const stop = new AbortController();
+    s.readerOptions.afterLogs = () => stop.abort();
+    await assert.rejects(s.indexer.syncOnce(stop.signal));
+    delete s.readerOptions.afterLogs;
+    assert.equal((await s.indexer.syncOnce()).advancedTo, 25n);
+    assert.deepEqual(sizes, [8, 8, 8]);
     // Down to one block, which cannot be made smaller: it is tried again until the provider answers.
     s.chain.mine([makerDeposited(1n)]);
     s.readerOptions.maxLogs = 0;
@@ -144,6 +154,26 @@ test("a failure outside a range, and one of a single block, leave the size alone
     assert.equal(sizes.at(-1), 1);
     delete s.readerOptions.maxLogs;
     assert.equal((await s.indexer.syncOnce()).advancedTo, 41n);
+  } finally {
+    await s.close();
+  }
+});
+test("a provider that answers contract reads for recent blocks only is asked for the full range again", async () => {
+  let to = 0n;
+  const s = await setup({ empty: true });
+  try {
+    s.chain.mineAt(15n, [makerDeposited(1n)]);
+    s.chain.mineTo(400n);
+    s.readerOptions.onLogs = (_, end) => { to = end; };
+    s.readerOptions.agrees = () => {
+      if (s.chain.head - to > 128n) throw new Error("missing trie node");
+      return true;
+    };
+    s.readerOptions.maxLogs = 0;
+    await assert.rejects(s.indexer.syncOnce(), /too many results/);
+    delete s.readerOptions.maxLogs;
+    for (let i = 0; i < 20 && (await s.cursor())!.blockNumber < 400n; i++) await s.indexer.syncOnce().catch(() => undefined);
+    assert.equal((await s.cursor())!.blockNumber, 400n);
   } finally {
     await s.close();
   }
