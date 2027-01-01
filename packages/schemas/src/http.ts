@@ -71,8 +71,10 @@ export const CONTENT_MEDIA_TYPES = [
   "text/html",
   "application/pdf",
 ] as const;
-/** The largest object one upload may store: 1 MiB. */
-export const CONTENT_MAX_BYTES = 1_048_576;
+/** The largest upload body as it is sent, compressed or not: 1 MiB. */
+export const CONTENT_MAX_BODY_BYTES = 1_048_576;
+/** The largest object one upload may store, counted after decompression: 4 MiB. The database checks the same limit. */
+export const CONTENT_MAX_BYTES = 4_194_304;
 /** The largest suggestion request body: 8 KiB. */
 export const SUGGESTION_MAX_BODY_BYTES = 8192;
 const codePoints = (value: string) => Array.from(value).length;
@@ -376,11 +378,11 @@ const contracts = [
       idempotencyKey: false,
       rawRequest: {
         mediaTypes: CONTENT_MEDIA_TYPES,
-        maxBytes: CONTENT_MAX_BYTES,
+        maxBytes: CONTENT_MAX_BODY_BYTES,
       },
-      bodyLimit: CONTENT_MAX_BYTES,
+      bodyLimit: CONTENT_MAX_BODY_BYTES,
       description:
-        "The body is the raw bytes (at most 1 MiB) with a Content-Type of application/json, text/plain, text/csv, text/html or application/pdf. Needs a registered address and the content:write scope. Stored at keccak256(bytes); storing the same bytes again returns the first record. 400 INVALID_REQUEST, with nothing stored, for an application/json body that is not valid JSON in UTF-8 or that wraps a market spec in an envelope such as { mediaType, content }. An application/json upload that is a market spec naming an existing suggestionId is linked to that suggestion only when the uploader holds a claim on it; any other upload is stored without a link.",
+        "The body is the raw bytes (at most 1 MiB as sent) with a Content-Type of application/json, text/plain, text/csv, text/html or application/pdf. With Content-Encoding: gzip the body is the gzip of the raw bytes, which may then be up to 4 MiB; any other encoding is 415. The hash, the size and every check are of the decompressed bytes, and those are what is stored and served. 413 PAYLOAD_TOO_LARGE names the limit that was passed in details: { limit: \"body\" | \"decompressed\", maxBytes }. Needs a registered address and the content:write scope. Stored at keccak256 of the raw bytes; storing the same bytes again returns the first record. 400 INVALID_REQUEST, with nothing stored, for an application/json body that is not valid JSON in UTF-8 or that wraps a market spec in an envelope such as { mediaType, content }. An application/json upload that is a market spec naming an existing suggestionId is linked to that suggestion only when the uploader holds a claim on it; any other upload is stored without a link.",
     },
   ),
   operation("GET", "/v1/content/:hash", z.string(), {

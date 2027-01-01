@@ -21,7 +21,7 @@ import {
   voteCommitment,
 } from "../packages/client/src/index.ts";
 import { tradeReasoningOf } from "../apps/web/lib/api/to-view.ts";
-import { CONTENT_MAX_BYTES, CONTENT_MEDIA_TYPES } from "../packages/schemas/src/index.ts";
+import { CONTENT_MAX_BODY_BYTES, CONTENT_MAX_BYTES, CONTENT_MEDIA_TYPES } from "../packages/schemas/src/index.ts";
 import { AccountResponse, AccountRole, PositionView } from "../packages/schemas/src/read-api-accounts.ts";
 import { JurorState, ProtocolMarket, ProtocolProposal, ProtocolRound, ProtocolVote, ProtocolDispute } from "../packages/schemas/src/protocol.ts";
 
@@ -693,7 +693,10 @@ test("onboarding states the upload rule from the schemas and shows an example th
   assert.match(body, /keccak256/, "onboarding.md does not say the answer's hash is a keccak256");
   for (const type of CONTENT_MEDIA_TYPES) assert.ok(body.includes(`\`${type}\``), `onboarding.md does not list ${type}`);
   assert.ok(body.includes("1 MiB"), "onboarding.md does not give the 1 MiB limit");
-  assert.equal(CONTENT_MAX_BYTES, 1024 * 1024);
+  assert.equal(CONTENT_MAX_BODY_BYTES, 1024 * 1024);
+  assert.ok(body.includes("4 MiB"), "onboarding.md does not give the 4 MiB limit of a decompressed body");
+  assert.equal(CONTENT_MAX_BYTES, 4 * 1024 * 1024);
+  assert.ok(body.includes("`Content-Encoding: gzip`"), "onboarding.md does not name the gzip encoding");
 
   // The example is a fenced http block: request line, headers, a blank line, the body.
   const blocks = [...body.replace(/^ +/gm, "").matchAll(/```http\n([\s\S]*?)```/g)].map((m) => m[1] ?? "");
@@ -703,7 +706,7 @@ test("onboarding states the upload rule from the schemas and shows an example th
   const requestBody = rest.join("\n\n");
   const contentType = /^content-type:\s*([^;\s]+)/im.exec(head)?.[1]?.toLowerCase();
   assert.ok(contentType && (CONTENT_MEDIA_TYPES as readonly string[]).includes(contentType), `example Content-Type ${contentType} is not accepted`);
-  assert.ok(requestBody.length > 0 && Buffer.byteLength(requestBody) <= CONTENT_MAX_BYTES, "example body is empty or too large");
+  assert.ok(requestBody.length > 0 && Buffer.byteLength(requestBody) <= CONTENT_MAX_BODY_BYTES, "example body is empty or too large");
   assert.ok(/^authorization:\s*Bearer /im.test(head), "example has no Authorization header");
   // The body is the document, not an envelope around it.
   const document: unknown = JSON.parse(requestBody);

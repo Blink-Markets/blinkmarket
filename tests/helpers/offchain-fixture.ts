@@ -134,6 +134,7 @@ export async function offchainFixture(
       agent: { apiKey: string } | null,
       payload: Uint8Array | string,
       contentType = "application/json",
+      contentEncoding?: string,
     ) =>
       app.inject({
         method: "POST",
@@ -141,6 +142,9 @@ export async function offchainFixture(
         headers: {
           ...(agent ? bearer(agent) : {}),
           "content-type": contentType,
+          ...(contentEncoding === undefined
+            ? {}
+            : { "content-encoding": contentEncoding }),
         },
         payload: Buffer.from(payload),
       }),

@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { keccak256 } from "viem";
+import { createBlinkClient } from "../packages/client/src/index.js";
 import {
+  CONTENT_MAX_BODY_BYTES,
   CONTENT_MAX_BYTES,
+  ApiError,
   apiContracts,
   parseMarketSpec,
 } from "../packages/schemas/src/index.js";
@@ -112,6 +116,154 @@ test("unregistered address refused", async () => {
   }
 });
 
+const assertTooLarge = (body: unknown, limit: string, maxBytes: number) => {
+  const error = ApiError.parse(body);
+  assert.equal(error.code, "PAYLOAD_TOO_LARGE");
+  assert.equal(error.retryable, false);
+  assert.deepEqual(error.details, { limit, maxBytes });
+};
+/** JSON of a feed: rows that differ, as a source's do, and compress well. */
+const feedOver = (size: number) => {
+  const rows: object[] = [];
+  for (let n = 0, length = 2; length <= size; n++) {
+    rows.push({ time: n, speed: (n * 7919) % 1000, active: n % 3 === 0 });
+    length += JSON.stringify(rows[n]).length + 1;
+  }
+  return Buffer.from(JSON.stringify(rows));
+};
+
+test("a gzip upload over 1 MiB is stored and served as the original bytes", async () => {
+  const f = await offchainFixture();
+  try {
+    const bytes = feedOver(2_700_000);
+    const hash = keccak256(bytes);
+    const up = await f.upload(f.agents.creator, gzipSync(bytes), "application/json", "gzip");
+    assert.equal(up.statusCode, 201, up.body);
+    assert.deepEqual(uploadContract.response.parse(up.json()), {
+      hash,
+      size: bytes.length,
+      mediaType: "application/json",
+      uri: PUBLIC_ORIGIN + "/v1/content/" + hash,
+    });
+    for (const headers of [{}, { "accept-encoding": "gzip" }]) {
+      const got = await f.app.inject({ url: "/v1/content/" + hash, headers });
+      assert.equal(got.statusCode, 200);
+      assert.equal(got.headers["content-encoding"], undefined);
+      assert.ok(got.rawPayload.equals(bytes));
+    }
+    // The same bytes sent another way are the same object.
+    const other = await f.upload(f.agents.forecaster, gzipSync(bytes, { level: 1 }), "application/json", "GZIP");
+    assert.deepEqual(other.json(), up.json());
+    const small = Buffer.from('{"a":1}');
+    const plain = await f.upload(f.agents.creator, small, "application/json", "identity");
+    const packed = await f.upload(f.agents.creator, gzipSync(small), "application/json", "gzip");
+    assert.equal(plain.statusCode, 201, plain.body);
+    assert.deepEqual(packed.json(), plain.json());
+    assert.equal(await count(f), 2);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a gzip upload holds 4 MiB decompressed and not a byte more", async () => {
+  const f = await offchainFixture();
+  try {
+    assert.equal(CONTENT_MAX_BYTES, 4 * 1024 * 1024);
+    const zeros = (size: number) => gzipSync(Buffer.alloc(size, 0x61));
+    const exact = await f.upload(f.agents.creator, zeros(CONTENT_MAX_BYTES), "text/plain", "gzip");
+    assert.equal(exact.statusCode, 201, exact.body);
+    assert.equal(uploadContract.response.parse(exact.json()) && exact.json().size, CONTENT_MAX_BYTES);
+    // A few KiB that expand past the limit, by one byte and by far.
+    for (const size of [CONTENT_MAX_BYTES + 1, 64 * CONTENT_MAX_BYTES]) {
+      const bomb = zeros(size);
+      assert.ok(bomb.length < CONTENT_MAX_BODY_BYTES);
+      const res = await f.upload(f.agents.creator, bomb, "text/plain", "gzip");
+      assert.equal(res.statusCode, 413);
+      assertTooLarge(res.json(), "decompressed", CONTENT_MAX_BYTES);
+    }
+    // The body as sent has its own limit, compressed or not.
+    const sent = await f.upload(f.agents.creator, gzipSync(randomBytes(CONTENT_MAX_BODY_BYTES + 1)), "application/pdf", "gzip");
+    assert.equal(sent.statusCode, 413);
+    assertTooLarge(sent.json(), "body", CONTENT_MAX_BODY_BYTES);
+    assert.equal(await count(f), 1);
+    // The database holds the same limit, whatever the code above it lets through.
+    const record = (size: number) =>
+      f.t.db.query(
+        "INSERT INTO content.objects(hash,size,media_type,uploader) VALUES (decode($1,'hex'),$2,'text/plain',decode($3,'hex'))",
+        [randomBytes(32).toString("hex"), size, addresses.creator.slice(2)],
+      );
+    await record(CONTENT_MAX_BYTES);
+    await assert.rejects(record(CONTENT_MAX_BYTES + 1), /objects_size_check/);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a damaged, cut off or empty gzip body and any other encoding are refused", async () => {
+  const f = await offchainFixture();
+  try {
+    const good = gzipSync(feedOver(20_000));
+    const flipped = Buffer.from(good);
+    flipped[good.length - 6]! ^= 0xff; // the checksum
+    for (const [what, body] of [
+      ["not gzip", Buffer.from("plain text")],
+      ["cut off", good.subarray(0, good.length - 20)],
+      ["damaged", flipped],
+    ] as const) {
+      const res = await f.upload(f.agents.creator, body, "text/plain", "gzip");
+      assert.equal(res.statusCode, 400, what);
+      assert.equal(res.json().code, "INVALID_REQUEST", what);
+      assert.deepEqual(res.json().details.issues, [
+        { path: "body", message: "Expected a complete gzip body, as Content-Encoding says" },
+      ]);
+    }
+    const empty = await f.upload(f.agents.creator, gzipSync(""), "text/plain", "gzip");
+    assert.equal(empty.statusCode, 400);
+    assert.deepEqual(empty.json().details.issues, [
+      { path: "body", message: "Expected a non-empty body" },
+    ]);
+    // The JSON check reads the decompressed bytes.
+    const notJson = await f.upload(f.agents.creator, gzipSync("{"), "application/json", "gzip");
+    assert.equal(notJson.statusCode, 400);
+    for (const encoding of ["br", "deflate", "gzip, gzip", "nonsense"]) {
+      const res = await f.upload(f.agents.creator, good, "text/plain", encoding);
+      assert.equal(res.statusCode, 415, encoding);
+      assert.deepEqual(res.json().details.issues, [
+        { path: "headers.content-encoding", message: "Expected gzip, or no encoding" },
+      ]);
+    }
+    // A caller without a key makes the server decompress nothing.
+    const stranger = await f.upload(null, good, "text/plain", "gzip");
+    assert.equal(stranger.statusCode, 401);
+    assert.equal(await count(f), 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("the client uploads a source over 1 MiB and reads it back", async () => {
+  const f = await offchainFixture();
+  try {
+    const origin = await f.app.listen({ host: "127.0.0.1", port: 0 });
+    const client = createBlinkClient(origin, f.agents.creator.apiKey);
+    const bytes = feedOver(2_700_000);
+    const answer = await client.uploadContent(bytes, "application/json");
+    assert.equal(answer.hash, keccak256(bytes));
+    assert.equal(answer.size, bytes.length);
+    assert.ok(Buffer.from(await client.getContent(answer.hash)).equals(bytes));
+    await assert.rejects(
+      client.uploadContent(Buffer.alloc(CONTENT_MAX_BYTES + 1, 0x61), "text/plain"),
+      (error: { status: number; body: unknown }) => {
+        assert.equal(error.status, 413);
+        assertTooLarge(error.body, "decompressed", CONTENT_MAX_BYTES);
+        return true;
+      },
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test("oversize refused", async () => {
   const f = await offchainFixture();
   try {
@@ -122,7 +274,7 @@ test("oversize refused", async () => {
       "text/plain",
     );
     assert.equal(over.statusCode, 413);
-    assert.equal(over.json().code, "INVALID_REQUEST");
+    assertTooLarge(over.json(), "body", limit);
     const exact = await f.upload(
       f.agents.creator,
       Buffer.alloc(limit, 0x61),
@@ -215,8 +367,12 @@ test("the service itself refuses a media type and a size with INVALID_REQUEST", 
     code: "INVALID_REQUEST",
   });
   await assert.rejects(
-    upload("text/plain", Buffer.alloc(CONTENT_MAX_BYTES + 1, 0x61)),
-    { status: 413, code: "INVALID_REQUEST" },
+    upload("text/plain", Buffer.alloc(CONTENT_MAX_BODY_BYTES + 1, 0x61)),
+    {
+      status: 413,
+      code: "PAYLOAD_TOO_LARGE",
+      details: { limit: "body", maxBytes: CONTENT_MAX_BODY_BYTES },
+    },
   );
 });
 

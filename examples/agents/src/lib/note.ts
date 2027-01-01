@@ -2,6 +2,7 @@
 // its bytes (a fresh salt, the limits of the schema) and decides which changed sources may be
 // archived. The platform never reads a note; a reader parses it with `parseForecastNote`.
 import { randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import {
   FORECAST_NOTE_MAX_BYTES,
   FORECAST_NOTE_MAX_EVIDENCE,
@@ -23,8 +24,10 @@ export const SNAPSHOT_FEED_MEDIA_TYPES = ["application/atom+xml", "application/r
 const SNAPSHOT_SOURCE_TYPES = new Set<string>([...SNAPSHOT_MEDIA_TYPES, ...SNAPSHOT_FEED_MEDIA_TYPES]);
 /** The media type an archived feed is uploaded under. */
 export const SNAPSHOT_FEED_UPLOAD_TYPE = "text/plain";
-/** The largest object `/v1/content` stores: 1 MiB. */
-export const SNAPSHOT_MAX_BYTES = 1_048_576;
+/** The largest object `/v1/content` stores: 4 MiB. */
+export const SNAPSHOT_MAX_BYTES = 4_194_304;
+/** The largest body it takes: 1 MiB. `uploadContent` sends larger bytes as gzip, which must fit in it. */
+const UPLOAD_MAX_BODY_BYTES = 1_048_576;
 
 /** A media type without parameters and in lower case. */
 export const baseType = (mediaType: string) => mediaType.split(";")[0]!.trim().toLowerCase();
@@ -50,10 +53,11 @@ export function snapshotUploadType(mediaType: string, bytes: Uint8Array): string
 }
 
 /** Why a changed source's bytes are not archived, or null when they may be. */
-export function snapshotRefusal(mediaType: string, size: number): "MEDIA_TYPE" | "TOO_LARGE" | "EMPTY" | null {
+export function snapshotRefusal(mediaType: string, bytes: Uint8Array): "MEDIA_TYPE" | "TOO_LARGE" | "EMPTY" | null {
   if (!SNAPSHOT_SOURCE_TYPES.has(baseType(mediaType))) return "MEDIA_TYPE";
-  if (size === 0) return "EMPTY";
-  return size > SNAPSHOT_MAX_BYTES ? "TOO_LARGE" : null;
+  if (bytes.length === 0) return "EMPTY";
+  if (bytes.length <= UPLOAD_MAX_BODY_BYTES) return null;
+  return bytes.length > SNAPSHOT_MAX_BYTES || gzipSync(bytes).length > UPLOAD_MAX_BODY_BYTES ? "TOO_LARGE" : null;
 }
 
 /** 32 random bytes, new for every note: the note's hash is then not guessable from the previous note. */

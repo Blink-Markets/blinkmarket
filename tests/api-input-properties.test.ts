@@ -17,7 +17,7 @@ import { createTxTrackingService } from "../packages/application/src/tx-tracking
 import {
   apiContracts,
   ApiError,
-  CONTENT_MAX_BYTES,
+  CONTENT_MAX_BODY_BYTES,
   CONTENT_MEDIA_TYPES,
   FORECAST_BODY_MAX_BYTES,
   IdempotencyHeaders,
@@ -327,7 +327,7 @@ function jsonBody(contract: HttpContract): fc.Arbitrary<string> {
     {
       weight: 1,
       arbitrary: fc
-        .constantFrom(8193, 20_001, 65_537, CONTENT_MAX_BYTES + 1)
+        .constantFrom(8193, 20_001, 65_537, CONTENT_MAX_BODY_BYTES + 1)
         .map((length) => JSON.stringify("x".repeat(length))),
     },
   );
@@ -783,7 +783,7 @@ test("the content service answers cleanly and writes nothing when it refuses", a
       { weight: 3, arbitrary: anyText },
       {
         weight: 1,
-        arbitrary: fc.constant(Buffer.alloc(CONTENT_MAX_BYTES + 1)),
+        arbitrary: fc.constant(Buffer.alloc(CONTENT_MAX_BODY_BYTES + 1)),
       },
     );
     const seen = new Set<number | string>();

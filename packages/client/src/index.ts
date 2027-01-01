@@ -3,6 +3,7 @@ import { isClientHttpLoopbackHost } from "./url-policy.ts";
 import { hashTypedData, keccak256, type Hex } from "viem";
 import {
   ApiError,
+  CONTENT_MAX_BODY_BYTES,
   ConfigResponse,
   IdempotencyHeaders,
   PositiveUint256,
@@ -50,6 +51,10 @@ export type BlinkClientOptions = {
 };
 const MAX_WAIT_MS = 10_000;
 const BASE_WAIT_MS = 250;
+
+/** The gzip of `bytes`, with the web streams that Node.js and browsers share. */
+const gzip = (bytes: Uint8Array<ArrayBuffer>) =>
+  new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
 
 export function createBlinkClient(
   baseUrl: string,
@@ -231,15 +236,24 @@ export function createBlinkClient(
       }),
     listTemplates: (query: After = {}) => call("GET", "/v1/templates", { query }),
     // --- content and suggestions ---
-    /** Uploads bytes (needs a key with content:write); the answer must name keccak256 of what was sent. */
+    /**
+     * Uploads bytes (needs a key with content:write); the answer must name their keccak256. Bytes over
+     * the 1 MiB a request body may hold are sent compressed: the store takes up to 4 MiB of them, if
+     * their gzip fits in 1 MiB.
+     */
     async uploadContent(bytes: Uint8Array, mediaType: string) {
+      const copy = new Uint8Array(bytes);
+      const compress = copy.length > CONTENT_MAX_BODY_BYTES;
       const { contract } = target("POST", "/v1/content", {});
       const answer = contract.response.parse(
         json(
           await send("/v1/content", {
             method: "POST",
-            headers: { "Content-Type": mediaType },
-            body: new Uint8Array(bytes).buffer,
+            headers: {
+              "Content-Type": mediaType,
+              ...(compress ? { "Content-Encoding": "gzip" } : {}),
+            },
+            body: compress ? await gzip(copy) : copy.buffer,
           }),
         ),
       ) as { hash: string; size: number };
