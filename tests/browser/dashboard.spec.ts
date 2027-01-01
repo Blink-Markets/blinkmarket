@@ -445,26 +445,30 @@ test("a read that ends after a newer one was shown does not take its place", asy
   await expect(notice).toBeVisible();
 });
 
-test("a read that fails after five other agents were kept leaves the agent on screen", async ({ page }) => {
+/**
+ * An agent opened again whose read on the way Back is overtaken by a Refresh that answers `refresh`, while five other
+ * agents, each left before it arrived, are still being read. `end` lets the five arrive and be kept, which drops the
+ * first, and only then the overtaken read answer `overtaken`; it returns once the page has had two frames to draw that.
+ */
+async function overtakenAfterFiveOthers(page: Page, overtaken: StubResponse, refresh: StubResponse) {
   await page.clock.install();
   const readByPage = await watchReads(page);
-  // The failed Refresh, and that none of the others has a forecasting record.
+  // A Refresh that fails, and that none of the others has a forecasting record.
   const errors = watchErrors(page, { expectedFailures: [`${API_ORIGIN}${account}`, `${API_ORIGIN}/v1/forecasters/`] });
   const others = ["11", "22", "33", "44", "55"].map((byte) => `0x${byte.repeat(20)}`);
   // The list of agents opened before: the way to another agent that keeps what was read.
   await page.addInitScript((list) => localStorage.setItem("blink-agents", JSON.stringify(list)), others);
   let reads = 0;
-  let failOlder = () => {};
-  const older = new Promise<void>((resolve) => (failOlder = resolve));
+  let endOvertaken = () => {};
+  const older = new Promise<void>((resolve) => (endOvertaken = resolve));
   let endOthers = () => {};
   const held = new Promise<void>((resolve) => (endOthers = resolve));
   const routes: Parameters<typeof stubApi>[1] = { ...agentRoutes(), [account]: async () => {
     const read = reads++;
     if (read === 0) return { body: accountBody() };
-    if (read > 1) return { status: 503, body: {} };
+    if (read > 1) return refresh;
     await older;
-    // Read to its end and refused: the page's own record of that says when the read has failed.
-    return { body: {} };
+    return overtaken;
   } };
   for (const address of others) {
     routes[`/v1/accounts/${address}`] = async () => {
@@ -489,17 +493,35 @@ test("a read that fails after five other agents were kept leaves the agent on sc
   await page.getByTestId("agent-opened").getByTitle(AGENT).click();
   await expect.poll(() => reads).toBe(2);
   await page.getByRole("button", { name: "Refresh" }).click();
+  const end = async () => {
+    endOthers();
+    await expect.poll(() => readByPage(others.map((address) => `/v1/accounts/${address}`))).toEqual([1, 1, 1, 1, 1]);
+    const [before] = await readByPage([account]);
+    endOvertaken();
+    await expect.poll(() => readByPage([account])).toEqual([before! + 1]);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+  return { end, errors };
+}
+
+test("a read that fails after five other agents were kept leaves the agent on screen", async ({ page }) => {
+  // Read to its end and refused: the page's own record of that says when the read has failed.
+  const { end, errors } = await overtakenAfterFiveOthers(page, { body: {} }, { status: 503, body: {} });
   const notice = page.getByTestId("agent-not-refreshed");
   await expect(notice).toBeVisible();
-  // The five arrive and are kept, which drops the first; only then does the overtaken read fail.
-  endOthers();
-  await expect.poll(() => readByPage(others.map((address) => `/v1/accounts/${address}`))).toEqual([1, 1, 1, 1, 1]);
-  const [before] = await readByPage([account]);
-  failOlder();
-  await expect.poll(() => readByPage([account])).toEqual([before! + 1]);
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await end();
   await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
   await expect(notice).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a read that ends well after five other agents were kept does not replace what a Refresh brought", async ({ page }) => {
+  const { end, errors } = await overtakenAfterFiveOthers(page, { body: accountBody() }, { body: accountBody({ juror: JUROR }) });
+  const juror = page.getByTestId("agent-fact-stake").filter({ hasText: "and 500 BlinkToken as juror" });
+  await expect(juror).toHaveCount(1);
+  await end();
+  await expect(juror).toHaveCount(1);
+  await expect(page.getByTestId("agent-not-refreshed")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
