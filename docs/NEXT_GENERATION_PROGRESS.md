@@ -10,6 +10,7 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 - **2026-12-17, draft pull requests until the open issues are dealt with.** The user: "這些下一代合約的改動可以先做發draft但不合併，等到issue都處理好再進行接上主線合併" (English gloss: "the next-generation contract changes can be done now and opened as drafts, but not merged; once the issues are all dealt with, connect them to the main line and merge"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified. Each task's branch starts from the branch of the task before it, and its pull request targets that branch, so the diffs stay separate.
 - **2026-12-20, stage 1 is merged.** The contract issues are dealt with, and the user agreed to bring the stage 1 pull requests up to `main` and merge them in order, each after a review and a green `ci-ok`. Later stages stay drafts.
 - **2026-12-24, stage 2 leaves draft.** The user asked to "start change those PRs related to #81 and #93 to review state" and agreed to the plan for it: #132, #133, #148, #149, #153 and #156 are brought up to date from the bottom of the stack and marked ready for review. Their merge is a separate decision. This replaces "Later stages stay drafts" above for these six.
+- **2027-01-01, stage 2 is merged, and bounties have a plan.** #156 closed stage 2 on `main`. Stages 4 and 5 follow [one plan](superpowers/plans/2027-01-01-next-generation-stages-4-5-bounties.md). The user decided that a proposer gets no extra pay on a market with a bounty; the testnet measures how often nobody proposes (spec O-64).
 
 ## Stage 1. Unit of account
 
@@ -195,7 +196,7 @@ Verification of the update: all 441 contract tests passed (the branch of Task 6 
 
 ### Task 2. The ABIs of the shared contracts are frozen
 
-**Status.** Implemented, in pull request #133.
+**Status.** Merged in #133 (`9c0d5b5`).
 
 **Scope.** The ABIs of `p2-alpha-1`'s faucet, test bUSD, token, price source, governor and anchor stand next to the four frozen ones, and `protocolAbiFor` selects all ten by the manifest's `abiHash`. Behaviour does not change.
 
@@ -213,7 +214,7 @@ Verification of the update: `check-changed` against the branch of Task 1 passed 
 
 ### Task 3. The manifest's two shapes
 
-**Status.** Implemented, in pull request #148.
+**Status.** Merged in #148 (`bf3ddf2`).
 
 **Scope.** `blink.deployment/2` accepts the house shape and the vault shape, plus the mixed shape of stage 1's deployer until Task 5 removes it. Every reader handles a vault manifest. The hosted API, worker and indexer, and agents' clients, must run this code before anyone registers a vault manifest.
 
@@ -237,7 +238,7 @@ Verification of the update: `check-changed` against the branch of Task 2 passed 
 
 ### Task 4. Jurors stake shares
 
-**Status.** Merged into the branch of #148 in #149 (`a8f7ee8`), so #148 brings Tasks 3 and 4 to `main` together.
+**Status.** Merged into the branch of #148 in #149 (`a8f7ee8`); #148 (`bf3ddf2`) brought Tasks 3 and 4 to `main` together.
 
 **Scope.** `BlinkJurors` holds one token, the collateral: stakes, withdrawals, slashes and rewards all move it, and `notifyReward` requires the balance to cover all four sums. The attack cost is counted in shares, so the security bound needs no price. The deployer refuses a previous registry whose `addresses()` answer is not 7 words. A juror agent on a vault stakes `BLINK_JUROR_STAKE`.
 
@@ -270,7 +271,7 @@ Verification of the update: 447 Foundry tests and both invariant seeds passed; a
 
 ### Task 5. The house contracts go
 
-**Status.** Implemented, in pull request #153.
+**Status.** Merged in #153 (`27a09d8`).
 
 **Scope.** `BlinkToken`, `FixedPriceSource`, `BlinkFaucet`, `BlinkTestUSD` and `BlinkGovernor` are deleted; `MockUSDC` is under `contracts/src/testing/`. The deployer takes `--asset`, requires Circle's USDC for `base-sepolia` and sends 7 transactions for a fresh deployment. `p2-alpha-1` is served from the frozen ABIs. The Lows recorded for this task are fixed.
 
@@ -303,7 +304,7 @@ Verification of the second fix: all 107 Anvil tests, and `check-changed` against
 
 ### Task 6. Close the stage
 
-**Status.** Implemented, in pull request #156.
+**Status.** Merged in #156 (`693d63e`).
 
 **Scope.** The role costs run on Anvil with one claim of 20; the autonomous drill checks at its end that the juror contract's balance covers its four sums; the recorded Lows of stage 1's Task 6 and of stage 2 are fixed; the docs describe one token and the bound in shares.
 
