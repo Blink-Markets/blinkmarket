@@ -1,6 +1,8 @@
 # Architecture Diagrams and How the System Runs
 
 > Historical (v0.1): these diagrams show the team-operated design, with a private signer, platform research and forecasters, manual approval and a single maker. P2 removed those parts. The current architecture is in [Architecture](ARCHITECTURE.md), and what was removed is listed in [P2 off-chain protocol](P2_OFFCHAIN_PROTOCOL.md). The concepts of funds on chain, the indexer and reorg recovery (sections 3 and 5) still hold in outline, but check the code before relying on any detail.
+>
+> Juror stake and collateral differ between generations. `p2-alpha-1` counts in bUSD and stakes jurors in the test token BlinkToken, priced by `FixedPriceSource`. The next generation's contracts, not deployed, use one token for both, the shares of a vault: the security bound compares shares with shares, and there is no platform token, price source, faucet or on-chain governor. See [what differs on p2-alpha-1](P1_PROTOCOL_CONTRACTS.md#what-differs-on-p2-alpha-1).
 
 Remember one sentence: **the off-chain system handles research, quotes and work coordination; the on-chain contracts handle funds, positions and the final outcome.** The website is not a ledger, and the database cannot change on-chain positions.
 
