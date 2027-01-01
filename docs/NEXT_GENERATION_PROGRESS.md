@@ -323,6 +323,22 @@ Verification of the update: `pnpm check` (2,685 tests); all 432 Foundry tests an
 
 **Update to `main`, 2026-12-29.** The branch took the branch of Task 5 with its update to `main` at `e94a4c8`. Three documents conflicted in their wording. No source or test of this task had to change. The results are in the pull request.
 
+### After Task 6. A role the registry refuses to join
+
+**Status.** Implemented on top of #156.
+
+**Scope.** `hasRole` is false for a role that is exiting or was slashed below the minimum, and `joinRole` reverts for both with `RoleAlreadyJoined`. Onboarding took the first for "not joined": it paid for an approval, then stopped the start, so a staked juror with such a second role never reached its loop. Onboarding now reads `roleStake` next to `hasRole`, sends nothing for such a role, counts no stake for it, logs `role_not_joinable` with `ROLE_EXITING` or `ROLE_STAKE_TOO_LOW`, and goes on. The trader, which joins its role in its tick, reads the same state: it approved the stake again on every tick.
+
+**`p2-alpha-1`.** An agent now also reaches its loop there without such a role, where its maker would have sent a `depositMaker` that reverts, tick after tick. The check of the role before a spend therefore covers the roles onboarding left out, also before the maker repeats a saved deposit. An agent that holds its roles sends the same transactions as before.
+
+**Limits.** The agent neither tops up nor withdraws such a role; the operator does. On `p2-alpha-1` a start can still stop at the faucet: it claims when the balance is below a stake and the fee, also when nothing is left to pay, and the faucet refuses a second claim within a day.
+
+**Verification.** On `be812cc`: all 110 Anvil tests, among them a restart with an exiting and with a slashed maker role against the real registry, and `check-changed` against the branch of Task 6 (1,305 tests). Both restarts failed with `RoleAlreadyJoined` before the change. The agent process, restarted on the local platform with an exiting maker role, sent nothing, logged the code and ran its loop. No contract changed, so the Foundry tests were not run. The autonomous drill was not run; it stays pending until a nightly run after the merge.
+
+**Review.** Two rounds, both approved with no Important finding. The Nits of the first are fixed. One of the second stays: a start whose earlier `joinRole` is still pending, and which deposits new asset meanwhile, can stop once; the next start goes on.
+
+**Update to `main`, 2026-12-29.** The branch took #156 at `11054b6`, with `main` at `e94a4c8`. `main` had meanwhile fixed the trader's half of this (#241) with the same `roleState`, so one definition stays and the trader keeps the behaviour of `main`: it logs `role_not_joinable` once and waits, and no longer fails its tick with `TRADER_ROLE_NOT_HELD`. What is left here is onboarding and the check before a spend on `p2-alpha-1`.
+
 ## Stage 2b. Early exit and one trader role
 
 Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026-12-22-next-generation-stage-2b-early-exit.md).

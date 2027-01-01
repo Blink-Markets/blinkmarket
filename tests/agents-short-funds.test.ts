@@ -34,7 +34,7 @@ type World = {
   held?: number[];
   registered?: boolean;
   staked?: bigint;
-  /** The creator's role stake, which stays on record when the role is no longer held. */
+  /** The stake the registry has on record for a role that is no longer held (slashed or exiting); none by default. */
   roleStake?: bigint;
   /** The vault's share price cannot be read. */
   noPrice?: boolean;
@@ -90,10 +90,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
       case "attackCostMicros": return 1_000_000n * SHARE;
       case "openPayoutTotal":
       case "openPayoutByCreator": return 0n;
-      // A role never joined has no stake on record; only the creator's stays when the role is no longer held.
-      case "roleStake":
-        if (args![1] === ROLE.CREATOR) return world.roleStake ?? BigInt(params.minRoleStake);
-        return held.has(args![1] as number) ? BigInt(params.minRoleStake) : 0n;
+      case "roleStake": return held.has(args![1] as number) ? BigInt(params.minRoleStake) : (world.roleStake ?? 0n);
       case "limitMultiplierBps": return 10_000n;
       default: throw new Error("UNEXPECTED_READ:" + functionName);
     }
@@ -370,6 +367,25 @@ for (const [label, role, tick, , world] of bonded.filter(([label]) => label !== 
     await agent.rounds(tick, 3);
     assert.deepEqual(agent.writes, []);
     assert.deepEqual(agent.errors(), thrice(label.toUpperCase() + "_ROLE_NOT_HELD"));
+  });
+}
+
+// Onboarding goes on without a role that is exiting or slashed on p2-alpha-1 too, so these ticks run there without it.
+for (const [label, role, tick, id, world, call] of [
+  ["maker", "maker", maker, ROLE.MAKER, {}, "depositMaker"] as const,
+  ...bonded,
+]) {
+  test(`on p2-alpha-1 a ${label} that does not hold its role sends nothing, and goes on once it does`, async () => {
+    const agent = await agentOn(["juror", role], { ...world, house: true, shares: 1_000_000n * SHARE, roleStake: BigInt(params.minRoleStake) });
+    await joinOnChain(agent.ctx);
+    assert.deepEqual(agent.events("role_not_joinable").map((l) => l.role), [role]);
+    await agent.rounds(tick, 3);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), thrice(role.toUpperCase() + "_ROLE_NOT_HELD"));
+    agent.held.add(id);
+    await agent.rounds(tick, 1);
+    assert.deepEqual(agent.writes, ["approve", call]);
+    assert.deepEqual(agent.errors(), []);
   });
 }
 
@@ -700,6 +716,36 @@ test("a proposer's appeal whose share price cannot be read is a tick error", asy
   assert.deepEqual(agent.writes, []);
   assert.deepEqual(agent.errors(), ["PRICE_READ_FAILED"]);
 });
+
+for (const house of [false, true]) {
+  test(`a maker whose role is exiting does not send its saved deposit again ${house ? "on p2-alpha-1" : "on a vault"}, and keeps it`, async () => {
+    const agent = await agentOn(["juror", "maker"], { house, shares: 1_000n * SHARE, staked: 10n * SHARE, roleStake: BigInt(params.minRoleStake) });
+    const saved = JSON.stringify({ nonce: agent.chain.nonce });
+    agent.ctx.state.data.acted["maker.deposit-attempt"] = [saved];
+    await joinOnChain(agent.ctx);
+    await agent.rounds(maker, 3);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), thrice("MAKER_ROLE_NOT_HELD"));
+    // An earlier send may still be in the pool, so its record stays, and the same nonce is used once the role is held.
+    assert.deepEqual(agent.ctx.state.data.acted["maker.deposit-attempt"], [saved]);
+    agent.held.add(ROLE.MAKER);
+    await agent.rounds(maker, 1);
+    assert.deepEqual(agent.writes, ["depositMaker"]);
+    assert.deepEqual(agent.errors(), []);
+  });
+}
+
+for (const house of [false, true]) {
+  test(`a trader whose role is exiting or slashed approves nothing for it ${house ? "on p2-alpha-1" : "on a vault"}, tick after tick`, async () => {
+    for (const roleStake of [BigInt(params.minRoleStake), 1n]) {
+      const agent = await agentOn(["juror", "trader"], { house, shares: 1_000n * SHARE, staked: 10n * SHARE, roleStake, markets: openForTrade });
+      await agent.rounds(trader, 3);
+      assert.deepEqual(agent.writes, []);
+      assert.deepEqual(agent.errors(), []);
+      assert.equal(agent.events("role_not_joinable").length, 1, "logged once, not on every tick");
+    }
+  });
+}
 
 for (const answer of [undefined, "replacement transaction underpriced", "nonce too low"]) {
   test(`a saved appeal that is sent again keeps its bond from the proposals: ${answer ?? "the node takes it"}`, async () => {

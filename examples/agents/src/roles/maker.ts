@@ -8,7 +8,7 @@ import { BlinkApiError, agentAbi, collateralOf, quoteTypedData } from "@blink/cl
 import type { AgentContext, AgentDeployment } from "../lib/env.ts";
 import { confirmedHead, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
-import { ensureRoleShares, send } from "../lib/session.ts";
+import { ensureRoleShares, refuseLeftOut, send } from "../lib/session.ts";
 import { makerBalanceUnitsOf } from "../lib/sizes.ts";
 import { redeemFinal } from "./trader.ts";
 
@@ -133,6 +133,9 @@ async function ensureDeposit(ctx: AgentContext): Promise<boolean> {
     });
     attempt = { nonce: await nonceAt(ctx, "pending") };
     await saveAttempt(ctx, attempt);
+  } else {
+    // A repeat would revert without the role. The attempt stays: an earlier send may still be in the pool.
+    await refuseLeftOut(ctx, "maker");
   }
   try {
     const hash = await ctx.walletClient.writeContract({
