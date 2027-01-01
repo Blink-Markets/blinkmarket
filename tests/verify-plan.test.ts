@@ -443,7 +443,7 @@ function assertCiMatchesTable(paths: string[]): void {
   const label = paths.join(" ");
   const outputs = ciPlan({ eventName: "pull_request", paths, ignored: docsOnly.source }).outputs;
   const plan = planFor(paths, docsOnly);
-  // The images and autonomous rows have no job on a pull request.
+  // The images, autonomous and site-walk rows have no job on a pull request.
   const perPush = new Set(areas.filter((area) => area.perPush).flatMap((area) => area.commands));
   const listed = new Set(plan.steps.map((step) => step.command).filter((command) => perPush.has(command)));
   const run = commandsRun(outputs);
@@ -583,9 +583,9 @@ test("a path no row knows runs every per-push command, and one the check job cov
   }
 });
 
-test("the rows without a per-push job are exactly the images and autonomous rows", () => {
+test("the rows without a per-push job are exactly the autonomous, images and site-walk rows", () => {
   const without = areas.filter((area) => !area.perPush).map((area) => area.id).sort();
-  assert.deepEqual(without, ["autonomous", "images"]);
+  assert.deepEqual(without, ["autonomous", "images", "site-walk"]);
 });
 
 test("an unreadable base ref prints one message and exits 2, with no stack trace", () => {

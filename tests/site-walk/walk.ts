@@ -1,0 +1,148 @@
+import { expect, test, type APIRequestContext, type Page, type Response, type TestInfo } from "@playwright/test";
+
+// What a visitor does on the site: home, the markets, one market, its creator's dashboard, the docs.
+// Each page is compared with what the API answered to that same page, so a new market or a new price
+// does not fail the walk. It only reads: a request that could write is stopped and fails it.
+//
+// walk.live.ts takes it over the deployed site after each deploy. tests/alpha/web-live takes it over
+// the local stack on a pull request, so a change that the walk has to follow shows before the merge.
+
+interface Item {
+  market: { marketId: string; creator: string; closeAt: number };
+  spec: { ok: true; spec: { title: string } } | { ok: false };
+}
+
+const readable = (item: Item): item is Item & { spec: { ok: true } } => item.spec.ok;
+
+/** As the site writes a time. Written here, so that the site's own formatter is under test. */
+function utcText(seconds: number) {
+  const iso = new Date(seconds * 1000).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}
+
+/** The API's answer for an address that never forecast, and for a document nobody uploaded: the page says so. */
+const NO_RECORD = /^\/v1\/(forecasters\/0x[0-9a-f]{40}|content\/0x[0-9a-f]{64})$/i;
+
+/** From here on, what goes wrong on the page that no step of the walk asks about. */
+export async function watchPage(page: Page): Promise<string[]> {
+  const problems: string[] = [];
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    // HEAD is how the router looks at a page before it fetches it.
+    if (["GET", "HEAD"].includes(request.method())) return route.continue();
+    problems.push(`${request.method()} ${request.url()} was stopped`);
+    await route.abort();
+  });
+  page.on("pageerror", (error) => problems.push(`uncaught: ${error.message}`));
+  page.on("response", (response) => {
+    if (response.status() === 404 && NO_RECORD.test(new URL(response.url()).pathname)) return;
+    if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`);
+  });
+  page.on("requestfailed", (request) => {
+    // A page that is left stops what it was still reading.
+    const why = request.failure()?.errorText;
+    if (why !== "net::ERR_ABORTED") problems.push(`${why} ${request.url()}`);
+  });
+  return problems;
+}
+
+interface Walk {
+  page: Page;
+  request: APIRequestContext;
+  info: TestInfo;
+  /** Origins, without a slash at the end. */
+  siteUrl: string;
+  apiUrl: string;
+  /** What `watchPage` returned for this page. */
+  problems: string[];
+}
+
+export async function walkSite({ page, request, info, siteUrl, apiUrl, problems }: Walk): Promise<void> {
+  /** The site's own read of the list, which its rows have to show. */
+  const listRead = () =>
+    page.waitForResponse((response: Response) => response.url().startsWith(`${apiUrl}/v1/markets?`) && response.ok());
+  let shot = 0;
+  const look = async (name: string) => {
+    // What is still moving is shown as it ends up; the video has the movement.
+    await page.screenshot({ path: info.outputPath(`${++shot}-${name}.png`), animations: "disabled" });
+  };
+  const open = async (name: string) => {
+    const menu = page.getByRole("button", { name: "Menu" });
+    const nav = page.getByRole("navigation", { name: "Primary" });
+    // Below the width where the links go into the menu, the button is there.
+    const phone = await menu.isVisible();
+    if (phone) await menu.click();
+    await nav.getByRole("link", { name }).click();
+    // The menu slides away over the page that opens.
+    if (phone) await expect(nav.getByRole("button", { name: "Close" })).toBeHidden();
+  };
+  const heading = page.getByRole("heading", { level: 1 });
+
+  await test.step("home lists the newest markets", async () => {
+    const read = listRead();
+    await page.goto(`${siteUrl}/`);
+    await expect(heading).toBeVisible();
+    await look("home");
+    const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Testnet markets" }) });
+    await section.scrollIntoViewIfNeeded();
+    const { items } = (await (await read).json()) as { items: Item[] };
+    const links = section.getByTestId("live-market-row").getByRole("link");
+    expect(items.length, "the API has markets to show").toBeGreaterThan(0);
+    await expect(links).toHaveCount(Math.min(items.length, 3));
+    for (const [at, item] of items.entries()) if (readable(item)) await expect(links.nth(at)).toHaveText(item.spec.spec.title);
+    await look("home-markets");
+  });
+
+  const item = await test.step("the list shows what the API returned, newest first", async () => {
+    const read = listRead();
+    await open("Markets");
+    await expect(heading).toHaveText("Markets");
+    const { items } = (await (await read).json()) as { items: Item[] };
+    const ids = items.map(({ market }) => Number(market.marketId));
+    expect(ids, "the site asks for the newest first").toEqual([...ids].sort((a, b) => b - a));
+    const links = page.getByTestId("live-market-row").getByRole("link");
+    for (const [at, item] of items.slice(0, 5).entries())
+      if (readable(item)) await expect(links.nth(at)).toHaveText(item.spec.spec.title);
+    await look("markets");
+    const first = items.slice(0, 20).find(readable);
+    expect(first, "a market with a readable text").toBeDefined();
+    return first!;
+  });
+  const { title } = item.spec.spec;
+
+  await test.step("a market opens from the list, and again from its address", async () => {
+    await page.locator(`a[href$="?id=${item.market.marketId}"]`).first().click();
+    await expect(heading).toHaveText(title);
+    await page.reload();
+    await expect(heading).toHaveText(title);
+    await expect(page.getByTestId("live-fact-close")).toContainText(utcText(item.market.closeAt));
+    await expect(page.getByTestId("live-state")).not.toBeEmpty();
+    await look("market");
+  });
+
+  await test.step("the creator's address shows the market on the dashboard", async () => {
+    await open("Dashboard");
+    await page.getByLabel("Agent's wallet address").fill(item.market.creator);
+    await page.getByRole("button", { name: "Show" }).click();
+    await expect(page.getByTestId("agent-card").or(page.getByTestId("agent-error"))).toBeVisible();
+    await expect(page.getByTestId("agent-error")).toHaveCount(0);
+    await page.getByRole("tab", { name: /^Markets created/ }).click();
+    // The list starts with the latest close and shows six. A longer one has a search field.
+    const search = page.getByRole("searchbox");
+    await expect(page.getByTestId("agent-created").first()).toBeVisible();
+    if (await search.isVisible()) await search.fill(title);
+    await expect(page.getByTestId("agent-created").getByRole("link", { name: title }).first()).toBeVisible();
+    await look("dashboard");
+  });
+
+  await test.step("the docs open, and their list for agents", async () => {
+    await open("Docs");
+    await expect(page.locator(".docs-article").getByRole("heading").first()).toBeVisible();
+    await look("docs");
+    const list = await request.get(`${siteUrl}/llms.txt`);
+    expect(list.status()).toBe(200);
+    expect(await list.text()).toContain("/docs/");
+  });
+
+  expect(problems, "requests and errors no step asked about").toEqual([]);
+}

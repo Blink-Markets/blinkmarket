@@ -42,6 +42,9 @@ pnpm exec playwright screenshot --viewport-size=1440,900 --wait-for-timeout=3000
 - For the site against the real API, indexer and worker: `pnpm test:browsers:live` (about a minute
   and a half; needs `TEST_POSTGRES_ADMIN_URL`; Chromium). It creates one market and follows the list
   to its page (`tests/alpha/web-live`).
+- After the merge, when the site was deployed: `pnpm walk:site` goes through the deployed site against
+  the real API (about a minute, read only) and leaves a video and screenshots in
+  `test-results/site-walk`. The `walk` job of the Pages run does the same; its artifact is `site-walk`.
 - Then the suites: `pnpm test:browsers` (builds first; all three engines), and
   `pnpm build:pages && node scripts/check-pages-export.mjs` for the static export.
 - A change to how a page is produced also changes its siblings: the raw markdown under

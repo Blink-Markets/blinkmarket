@@ -11,6 +11,8 @@
 # real site change, none for a failed deploy or for a dispatch that redeploys unchanged content; a tag that exists is left
 # as it is. No GitHub Release is made: the website is not handed out as a package. Runs that deploy are serialized by the
 # concurrency group, so the previous run's tag exists before the next run looks for its baseline.
+# After every deploy the walk job goes through the deployed site as a visitor does (tests/site-walk) and keeps the video
+# and the screenshots. A red walk undoes nothing by itself: see docs/VERIFICATION.md, After a deploy.
 name: Deploy web to GitHub Pages
 on:
   workflow_run:
@@ -71,6 +73,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      build-id: ${{ steps.build.outputs.id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,6 +89,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:pages
       - run: node scripts/check-pages-export.mjs
+      # Next writes this id into every page, so the walk can tell the deployed build from a cached older one.
+      - id: build
+        run: |
+          id=$(cat apps/web/.next/BUILD_ID)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -98,6 +107,32 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+  walk:
+    # The deployed site and the real API, read only and without a secret. The image is that of the browsers job in ci.yml.
+    needs: [changes, build, deploy]
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      options: --user 1001 --ipc=host
+    # The walk takes a minute; a cache may keep the older pages for ten more.
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.sha }}
+      - uses: ./.github/actions/setup
+      - run: pnpm walk:site
+        env:
+          SITE_BUILD_ID: ${{ needs.build.outputs.build-id }}
+      - name: Upload the video and the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-walk
+          path: test-results/site-walk
+          retention-days: 14
   tag:
     needs: [changes, deploy]
     # Only after a successful deploy (implicit success()), only for a changed site, and only for main: a dispatch from

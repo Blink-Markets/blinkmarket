@@ -48,6 +48,8 @@ A pull request that changes a check is opened the same way and left for the owne
 - In the handoff, confirm the merge commit and that the push run on `main` is green; if not, fix
   it forward. A merge of only `paths-ignore` paths starts no push run: the pull request's `ci-ok`
   is then the evidence.
+- If the merge deployed the site, check the `walk` job of its Pages run too:
+  [After a deploy](docs/VERIFICATION.md#after-a-deploy).
 - This never authorizes deployment, paid services, signing or broadcasting transactions.
 
 ## Conventions no check catches

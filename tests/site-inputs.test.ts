@@ -201,8 +201,10 @@ test("the tag job pushes the annotated site tag with its notes, makes no GitHub 
 test("only the tag job may write repository contents", () => {
   assert.equal(pages.permissions.contents, "read");
   assert.deepEqual(pages.jobs.tag?.permissions, { contents: "write" });
+  // The walk needs none of what the deploy may do, so it states less than it would inherit.
+  assert.deepEqual(pages.jobs.walk?.permissions, { contents: "read" });
   for (const [name, job] of Object.entries(pages.jobs))
-    if (name !== "tag") assert.equal(job.permissions, undefined, name);
+    if (!["tag", "walk"].includes(name)) assert.equal(job.permissions, undefined, name);
 });
 
 test("the workflow's git path listings are unquoted, so a non-ASCII site path is still detected", () => {
