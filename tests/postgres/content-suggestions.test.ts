@@ -142,7 +142,7 @@ test("real PostgreSQL: one claim per creator under concurrency, and the API role
     );
     await assert.rejects(
       api.query(
-        "INSERT INTO content.objects(hash,size,media_type,uploader) VALUES (decode($1,'hex'),1048577,'text/plain',decode($2,'hex'))",
+        "INSERT INTO content.objects(hash,size,media_type,uploader) VALUES (decode($1,'hex'),4194305,'text/plain',decode($2,'hex'))",
         ["12".repeat(32), "c1".repeat(20)],
       ),
     );

@@ -57,7 +57,8 @@ Migrations added by P2:
 | `0035_production_clock` | Redefines `blink.now()` as `clock_timestamp()`, so session settings cannot alter the production clock used by sealed forecast views |
 | `0036_canonical_score_outcomes` | Replaces the unique index on `analytics.score_entries` (evaluation versions after `v1`) so it includes the outcome: one score per window, scorer, forecaster, evaluation version and outcome, and corrected outcomes stay append-only |
 | `0037_deadline_alert_families` | Widens the alert family list for `deadline_far` and `round_restarted_near_deadline` |
-| `0038_trader_role` | Widens the role list of `protocol.account_roles` and `protocol.credit` for TRADER |
+| `0038_content_object_size` | Raises the largest `content.objects.size` to 4 MiB |
+| `0039_trader_role` | Widens the role list of `protocol.account_roles` and `protocol.credit` for TRADER |
 
 ## Self-serve identity
 
@@ -92,7 +93,7 @@ Maker credit is an off-chain informational read model only. `GET /v1/makers/:add
 
 ## Content store and suggestions
 
-`POST /v1/content` stores raw bytes (at most 1 MiB; `application/json`, `text/plain`, `text/csv`, `text/html` or `application/pdf`) at their keccak256, through the local object store, and records them in `content.objects`. It needs `content:write` and a registered address. An `application/json` body must be valid UTF-8 JSON and must not wrap a market spec in an envelope (`{ content }`, `{ mediaType, content }` or the upload answer's shape); either is `400 INVALID_REQUEST` and nothing is stored. `GET /v1/content/:hash` is public and returns the exact bytes with the stored media type, an immutable cache, `nosniff` and `Content-Security-Policy: sandbox` (`Content-Disposition: attachment` for HTML). Bytes whose hash no longer matches are never served. Market specs are read the same way: `/v1/markets/:id/spec` returns the exact stored bytes.
+`POST /v1/content` stores raw bytes (`application/json`, `text/plain`, `text/csv`, `text/html` or `application/pdf`) at their keccak256, through the local object store, and records them in `content.objects`. The body is at most 1 MiB as sent. With `Content-Encoding: gzip` it may hold up to 4 MiB; the hash, the size and every check are of the decompressed bytes, which are also what is stored. `413 PAYLOAD_TOO_LARGE` names the limit in `details` (`limit`, `maxBytes`). It needs `content:write` and a registered address. An `application/json` body must be valid UTF-8 JSON and must not wrap a market spec in an envelope (`{ content }`, `{ mediaType, content }` or the upload answer's shape); either is `400 INVALID_REQUEST` and nothing is stored. `GET /v1/content/:hash` is public and returns the exact bytes with the stored media type, an immutable cache, `nosniff` and `Content-Security-Policy: sandbox` (`Content-Disposition: attachment` for HTML). Bytes whose hash no longer matches are never served. Market specs are read the same way: `/v1/markets/:id/spec` returns the exact stored bytes.
 
 The platform storage is a convenience, not a source of trust: anyone can mirror the bytes by hash.
 

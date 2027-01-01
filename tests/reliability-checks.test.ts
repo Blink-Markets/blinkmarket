@@ -124,6 +124,7 @@ test("the paths of the checks trigger check-still-fails, and the verify skill do
     ".claude/settings.json",
     "tests/browser/playwright.config.ts",
     "tests/alpha/web-live/playwright.config.ts",
+    "tests/site-walk/playwright.config.ts",
     "eslint.config.mjs",
     "tests/eslint.test.ts",
     "tests/pr-description.test.ts",

@@ -680,7 +680,7 @@ export function createForecaster(options: ForecasterOptions = {}): RoleTick {
       if (item.status === "CHANGED" && item.raw) {
         const mediaType = item.mediaType ?? "application/octet-stream";
         const uploadType = snapshotUploadType(mediaType, item.raw);
-        const refusal = snapshotRefusal(mediaType, item.raw.length);
+        const refusal = snapshotRefusal(mediaType, item.raw);
         if (refusal || uploadType === null) {
           ctx.log("snapshot_skipped", { marketId, windowId, reason: refusal ?? "MEDIA_TYPE", mediaType, size: item.raw.length });
         } else {

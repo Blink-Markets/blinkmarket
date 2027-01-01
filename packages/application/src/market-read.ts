@@ -1,6 +1,8 @@
 import {
+  MARKET_SPEC_MAX_BYTES,
   parseMarketSpec,
   RoleName,
+  specTooLarge,
   type ProtocolDeployment,
   type IndexHealth,
   type ProtocolMarket,
@@ -119,7 +121,7 @@ function fillOf(
 export function createMarketReadService(
   deps: TransactionDeps & {
     reader: ProtocolReader;
-    content: Pick<ContentStore, "get">;
+    content: Pick<ContentStore, "get" | "getUpTo">;
     /** The registered manifest of the one deployment this API serves. */
     deployment: () => Promise<ProtocolDeployment | null>;
     /**
@@ -138,20 +140,17 @@ export function createMarketReadService(
     if (v === null) throw new IdentityError(404, "NOT_FOUND");
     return v;
   };
-  // Never throws: a market whose spec cannot be read is still a market.
-  async function specOf(m: ProtocolMarket) {
+  // Never throws: a market whose spec cannot be read is still a market. The hash of a market may name
+  // any stored object, so one too large to be a spec is refused by its size and its bytes are not read.
+  async function specOf(m: ProtocolMarket): Promise<SpecResult> {
     try {
-      const stored = await deps.content.get(m.specHash);
-      if (!stored) return { result: SPEC_UNAVAILABLE, stored: null };
+      const stored = await deps.content.getUpTo(m.specHash, MARKET_SPEC_MAX_BYTES);
+      if (!stored) return SPEC_UNAVAILABLE;
+      if (!stored.bytes) return { ok: false, error: specTooLarge(stored.object.size) };
       const parsed = parseMarketSpec(stored.bytes);
-      return {
-        result: parsed.ok
-          ? ({ ok: true, spec: parsed.spec } as const)
-          : ({ ok: false, error: parsed.reason } as const),
-        stored,
-      };
+      return parsed.ok ? { ok: true, spec: parsed.spec } : { ok: false, error: parsed.reason };
     } catch {
-      return { result: SPEC_UNAVAILABLE, stored: null };
+      return SPEC_UNAVAILABLE;
     }
   }
   const page = (req: ServiceRequest) => ({
@@ -181,7 +180,7 @@ export function createMarketReadService(
           items: await Promise.all(
             items.map(async (market) => ({
               market: listed(market),
-              spec: (await specOf(market)).result,
+              spec: await specOf(market),
             })),
           ),
           next,
@@ -192,7 +191,7 @@ export function createMarketReadService(
         const market = await found(reader.market(id!));
         return {
           market,
-          spec: (await specOf(market)).result,
+          spec: await specOf(market),
           proposal: await reader.proposal(market.marketId),
           index: await reader.health(),
         };
@@ -311,7 +310,8 @@ export function createMarketReadService(
     });
     const market = await reader.market(id);
     if (!market) return refusal(404, "NOT_FOUND");
-    const { stored } = await specOf(market);
+    // This route serves the stored bytes, whatever they are; damaged ones are as good as missing.
+    const stored = await deps.content.get(market.specHash).catch(() => null);
     if (!stored) return refusal(503, "SPEC_UNAVAILABLE");
     const response = storedContentResponse(stored);
     return {

@@ -29,6 +29,10 @@ export async function fixture() {
         ? { object: { hash: h, size: bytes.length, mediaType: "application/json" as const }, bytes }
         : null;
     },
+    async getUpTo(h: string, maxBytes: number) {
+      const found = await content.get(h);
+      return found && found.bytes.length > maxBytes ? { object: found.object, bytes: null } : found;
+    },
   };
   const service = createMarketReadService({
     store: postgresMarketReadStore(t.pool),

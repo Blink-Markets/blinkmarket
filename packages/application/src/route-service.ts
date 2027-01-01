@@ -8,6 +8,7 @@ export interface ServiceRequest {
   body: unknown; // raw; services parse with the contract body schema (a Uint8Array for raw-byte routes)
   authorization: string | undefined;
   contentType?: string | undefined; // request Content-Type, for services that take raw bytes
+  contentEncoding?: string | undefined; // request Content-Encoding, likewise
   idempotencyKey: string | undefined;
   requestId: string;
   ip: string;

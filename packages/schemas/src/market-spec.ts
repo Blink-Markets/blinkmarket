@@ -57,6 +57,10 @@ export type ParsedMarketSpec =
   | { ok: true; spec: MarketSpecV02; bytes: Uint8Array }
   | { ok: false; reason: string };
 
+/** Why a document of this size is not read as a spec. Its size alone says so, without its bytes. */
+export const specTooLarge = (size: number) =>
+  `SPEC_TOO_LARGE: ${size} bytes, at most ${MARKET_SPEC_MAX_BYTES}`;
+
 /**
  * Parses frozen spec bytes. The spec hash is keccak256 of exactly these bytes, so the result hands
  * the input back untouched and nothing here ever serializes the spec again.
@@ -65,7 +69,7 @@ export function parseMarketSpec(bytes: Uint8Array): ParsedMarketSpec {
   if (bytes.length > MARKET_SPEC_MAX_BYTES)
     return {
       ok: false,
-      reason: `SPEC_TOO_LARGE: ${bytes.length} bytes, at most ${MARKET_SPEC_MAX_BYTES}`,
+      reason: specTooLarge(bytes.length),
     };
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
     return { ok: false, reason: "BOM" };

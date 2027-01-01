@@ -34,6 +34,17 @@ function answerError(
       : undefined;
   const code =
     typeof status === "number" && status >= 400 && status < 500 ? status : 500;
+  // A body over the route's limit: the limit is public and says what would have been accepted.
+  if (code === 413) {
+    reply.code(413).send({
+      code: "PAYLOAD_TOO_LARGE",
+      message: "PAYLOAD_TOO_LARGE",
+      requestId: request.id,
+      retryable: false,
+      details: { limit: "body", maxBytes: request.routeOptions.bodyLimit },
+    });
+    return;
+  }
   reply.code(code).send({
     code: code === 500 ? "INTERNAL_ERROR" : "INVALID_REQUEST",
     message: code === 500 ? "Internal server error" : "Invalid request",

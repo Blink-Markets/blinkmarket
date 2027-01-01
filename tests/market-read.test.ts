@@ -37,14 +37,19 @@ function content(
     [hash(1)]: encode(SPEC),
     [hash(2)]: encode("{not json"),
   },
-): Pick<ContentStore, "get"> {
+): Pick<ContentStore, "get" | "getUpTo"> {
+  const get: ContentStore["get"] = async (h) => {
+    const bytes = stored[h];
+    if (!bytes && h === hash(4)) throw new Error("CONTENT_DAMAGED");
+    return bytes
+      ? { object: { hash: h, size: bytes.length, mediaType: "application/json" }, bytes }
+      : null;
+  };
   return {
-    async get(h) {
-      const bytes = stored[h];
-      if (!bytes && h === hash(4)) throw new Error("CONTENT_DAMAGED");
-      return bytes
-        ? { object: { hash: h, size: bytes.length, mediaType: "application/json" }, bytes }
-        : null;
+    get,
+    async getUpTo(h, maxBytes) {
+      const found = await get(h);
+      return found && found.bytes.length > maxBytes ? { object: found.object, bytes: null } : found;
     },
   };
 }
@@ -111,6 +116,28 @@ test("market with invalid spec bytes still listed with parse error", async () =>
       1,
     );
     assert.equal((await app.inject("/v1/markets?state=NOPE")).statusCode, 400);
+  } finally {
+    await app.close();
+  }
+});
+
+test("the bytes of a spec too large to read are left alone, except by the route that serves them", async () => {
+  const size = 4 * 1024 * 1024;
+  const store = content({ [hash(1)]: encode(SPEC), [hash(2)]: Buffer.alloc(size, 0x61) });
+  const whole: string[] = [];
+  const specs: typeof store = {
+    getUpTo: store.getUpTo,
+    get: (h) => (whole.push(h), store.get(h)),
+  };
+  const app = api(fakeProtocolReader(seeded()), {}, protocolManifest(), undefined, specs);
+  try {
+    const error = `SPEC_TOO_LARGE: ${size} bytes, at most ${MARKET_SPEC_MAX_BYTES}`;
+    const { items } = parse("/v1/markets", (await app.inject("/v1/markets?limit=10")).json());
+    assert.deepEqual(items.slice(0, 2).map((i: any) => i.spec.error ?? null), [null, error]);
+    assert.equal(parse("/v1/markets/:id", (await app.inject("/v1/markets/2")).json()).spec.error, error);
+    assert.deepEqual(whole, [], "the list and the market read no object without a limit");
+    assert.equal((await app.inject("/v1/markets/2/spec")).rawPayload.length, size);
+    assert.deepEqual(whole, [hash(2)]);
   } finally {
     await app.close();
   }

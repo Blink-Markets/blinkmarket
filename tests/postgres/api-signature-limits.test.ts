@@ -42,13 +42,13 @@ test(
           [agent.agentId, wallet.slice(2), challengeId],
         );
 
-        // The index: a fresh cursor, an open market, and the wallet as a funded maker that also forecasts.
+        // The index: a fresh cursor, an open market, and the wallet as a funded maker that also forecasts (TRADER).
         const now = Math.floor(Date.now() / 1000);
         await seedReadMarket(owner, DEPLOYMENT);
         await seedReadMaker(owner, DEPLOYMENT, { address: wallet });
         await owner.query(
           "INSERT INTO protocol.accounts(deployment_id,key,data,as_of_block_hash) VALUES($1,$2,$3,decode($4,'hex'))",
-          [DEPLOYMENT, wallet, roleHolder(wallet, ["MAKER", "FORECASTER"]), hash(10).slice(2)],
+          [DEPLOYMENT, wallet, roleHolder(wallet, ["MAKER", "TRADER"]), hash(10).slice(2)],
         );
         await owner.query(
           `INSERT INTO chain.cursors(deployment_id,block_number,block_hash,block_timestamp,head_number,head_timestamp,synced_at)

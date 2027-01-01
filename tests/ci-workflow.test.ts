@@ -382,14 +382,64 @@ test("no workflow makes a GitHub Release, and the Pages tag job still pushes the
   assert.match(script, /git push origin "refs\/tags\/\$tag"/);
 });
 
+// Green has to mean that the site of this deploy was walked, and what the walk saw has to be there to look at.
+test("the walk job goes through the deployed build after the deploy, cannot write, and keeps what it saw", () => {
+  const pages = parse(readFileSync(".github/workflows/pages.yml", "utf8")) as Workflow;
+  const walk = pages.jobs["walk"]!;
+  assert.deepEqual([...needsOf(walk)].sort(), ["build", "changes", "deploy"]);
+  assert.equal(walk.if, undefined, "every deploy is walked");
+  for (const entry of [walk, ...walk.steps!]) assert.ok(!("continue-on-error" in entry), "a walk that fails is red");
+  assert.deepEqual(walk.permissions, { contents: "read" });
+  assert.deepEqual(walk.steps!.map(shapeOfStep), [
+    `uses with(ref) | ${actions.checkout}`,
+    `uses | ${actions.setup}`,
+    'env(SITE_BUILD_ID SIZE) run | pnpm walk:site --project="$SIZE"',
+    `if name uses with(name path retention-days) | ${actions.uploadArtifact}`,
+  ]);
+  assert.equal(walk.steps![0]!.with!["ref"], "${{ needs.changes.outputs.sha }}", "the walk of the deployed commit");
+  assert.equal(walk.steps![3]!.if, "always()", "a green walk is looked at too");
+  assert.deepEqual(walk.steps![3]!.with, { name: "site-walk-${{ matrix.size }}", path: "test-results/site-walk", "retention-days": 14 });
+  // Each size that the config has is walked, on a runner of its own.
+  const config = readFileSync("tests/site-walk/playwright.config.ts", "utf8");
+  const sizes = [...config.matchAll(/\{ name: "(\w+)", use: /g)].map((match) => match[1]!);
+  assert.deepEqual(walk.strategy, { "fail-fast": false, matrix: { size: sizes } });
+  assert.ok(sizes.length > 1 && config.includes('outputDir: "../../test-results/site-walk"'));
+  assert.equal(walk.steps![2]!.env!["SIZE"], "${{ matrix.size }}");
+
+  // The id goes from the build through the two outputs to the walk, which without it takes any page that is served.
+  const build = pages.jobs["build"]!;
+  assert.equal(walk.steps![2]!.env!["SITE_BUILD_ID"], "${{ needs.build.outputs.build-id }}");
+  assert.deepEqual(build.outputs, { "build-id": "${{ steps.build.outputs.id }}" });
+  const runs = build.steps!.map((step) => step.run ?? "");
+  const at = build.steps!.findIndex((step) => step.id === "build");
+  assert.ok(at > runs.indexOf("pnpm build:pages") && runs.includes("pnpm build:pages"), "the id is read after the build");
+  const root = mkdtempSync(join(tmpdir(), "blink-build-id-"));
+  try {
+    const output = join(root, "output");
+    const read = () => spawnSync("bash", ["-e", "-c", runs[at]!], { cwd: root, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: "utf8" });
+    assert.notEqual(read().status, 0, "a build without an id fails the job");
+    mkdirSync(join(root, "apps/web/.next"), { recursive: true });
+    writeFileSync(join(root, "apps/web/.next/BUILD_ID"), "Xe-JujRyCBWMCntbu4pjQ");
+    const result = read();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, "utf8"), "id=Xe-JujRyCBWMCntbu4pjQ\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The image holds the browsers and their system packages for one Playwright version, so a version
 // bump has to move the image with it.
-test("the browsers and web-live jobs run in the Playwright image of the pinned version and install no browser", () => {
+test("the browsers, web-live and walk jobs run in the Playwright image of the pinned version and install no browser", () => {
   const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { devDependencies: Record<string, string> };
   const version = manifest.devDependencies["@playwright/test"]!;
   assert.match(version, /^\d+\.\d+\.\d+$/, "an exact version, so one image matches it");
-  for (const name of ["browsers", "web-live"]) {
-    const job = workflow.jobs[name]!;
+  const pages = parse(readFileSync(".github/workflows/pages.yml", "utf8")) as Workflow;
+  for (const [name, job] of Object.entries({
+    browsers: workflow.jobs["browsers"]!,
+    "web-live": workflow.jobs["web-live"]!,
+    walk: pages.jobs["walk"]!,
+  })) {
     // The user owns the workspace and HOME, which Firefox requires; Chromium needs the host's IPC.
     assert.deepEqual(
       job.container,

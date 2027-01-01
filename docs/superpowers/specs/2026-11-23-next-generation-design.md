@@ -321,6 +321,20 @@ The spec makes these choices where the sources are silent and the choice has lit
 - **O-62. What stays open.** An attacker that staked more than every honest vote before the close wins and is not slashed; the security multiple limits it, and raising turnout is issue #304. Forcing INVALID, also by low turnout or by late stake that fills the gap of departed stake, is issue #303, which must be closed before mainnet (T-46, T-51, O-49).
 - **O-63. When.** It is built after the early-exit pull requests of issue #150 and before the contract interfaces freeze.
 
+**Building the bounties (2027-01-01, issue #93).** O-64 is the user's decision. O-65 lists where the [plan of stages 4 and 5](../plans/2027-01-01-next-generation-stages-4-5-bounties.md) changes the interface of §4; the rules of Mechanism R stay as they are.
+
+- **O-64. No extra pay for the proposer on a market with a bounty.** The user's words: "同意，測試網先不加獎金" ("agreed, no reward on the testnet for now"). OQ-14 (b) stays: the bonds follow the bound shares. A proposer earns its part of the trading fees and no more, so on a market that is mostly bounty the bond is large next to the reward. An unchallenged proposal stands whether it is right or wrong, so a reward would pay for proposing and not for being right.
+  - *Accepted:* when nobody proposes, the market ends INVALID. The escrow goes back to the sponsors, and a good forecast earns nothing.
+  - *Why it is small on the testnet:* 4,000 shares of juror stake allow 200 bound shares in all markets together (O-34), so a bond is at most about 10 shares. The reference agents propose.
+  - *Measured there:* how many markets with and without a bounty close with no proposal. The user decides again before mainnet, where the options are a tip from the sponsor, which needs an exception to Q26, or a reward from the creator.
+- **O-65. The interface of the bounties.**
+  - The bounty parameters of §4.7 are a struct of their own, given to the constructor of `BlinkBounties`, checked there by the same rules and read from its `params()`. `Params` does not grow.
+  - `openBoundShares()` replaces §4.4's `boundValueAssets()`, since the bound has no price (O-32).
+  - `commitVote` asks `BlinkJurors.isConflicted(marketId, account)`, which covers the trading interest and the stake in the bounty (§4.6), because `BlinkResolution` has no room for a second call.
+  - `BlinkRegistry.resolutionParams()` returns the fields that `BlinkResolution` reads. `params()` does not change.
+  - `maxAllowance` is the constant 2^96 − 1.
+  - `manipulationCost` counts a window that is due as closed, as `baseline` does.
+
 ### 2.3 Conflicts and gaps that the dates do not settle
 
 Each item ends with a ruling. *Settled by the spec* means that the dated sources already decide the point, or that the choice is naming, sequencing or work that changes no economics. *User decision* names the open question that put the point to the user, who decided it on 2026-11-26 (§10); each ruling below is written as design.
@@ -1074,6 +1088,8 @@ Worked:
 
 ### 4.4 BlinkMarkets changes
 
+*Changed on 2027-01-01: `openBoundShares()` replaces `boundValueAssets()` (O-65).*
+
 *Changed on 2026-12-22: selling, automatic merging, the caps and the payouts of `redeem` follow O-50 to O-54.*
 
 *Changed on 2026-12-16: the bound has no price and no high-water mark (O-32), the breaker parts are not built on the testnet (O-33), and the finalize paths split the fees (O-35).*
@@ -1111,6 +1127,8 @@ Worked:
 
 ### 4.5 BlinkJurors changes
 
+*Changed on 2027-01-01: `requestUnstake` reads `openBoundShares()`, and `isConflicted` is new (O-65).*
+
 *Changed on 2026-12-16: the stake token is the vault share and there is no price source, so the attack cost is in shares; balance checks must count stake and rewards together (O-32).*
 
 - **`requestUnstake`** (`contracts/src/protocol/BlinkJurors.sol:111–127`) compares `attackCostMicros() * 10000` with `markets.boundValueAssets() * securityMultipleBps`. Today it uses `openPayoutTotal()` (`:119`).
@@ -1118,6 +1136,8 @@ Worked:
 - **`notifyReward`** (`contracts/src/protocol/BlinkJurors.sol:173–188`) takes an amount in shares. Its parameter `busdAmount` is renamed.
 
 ### 4.6 BlinkResolution: juror conflicts
+
+*Changed on 2027-01-01: `commitVote` asks `BlinkJurors.isConflicted`, and the rule is the same (O-65).*
 
 - **Rule 12** (record 12.5 Q5 (c)): an address with a forecast position or sponsor escrow on a question may not vote on it.
   - `commitVote` (`contracts/src/protocol/BlinkResolution.sol:282–290`) today rejects the creator, the proposer, the challenger, appellants, and holders of a trading position (`:287–290`).
@@ -1129,6 +1149,8 @@ Worked:
   - A window that has ended but is not closed still counts its pre-close sum (§4.3), so a proposer may close due windows first to lower its bond.
 
 ### 4.7 BlinkRegistry and BlinkTypes changes
+
+*Changed on 2027-01-01: the bounty parameters are a struct of `BlinkBounties` and not fields of `Params` (O-65).*
 
 - **`GenerationAddresses`** (`contracts/src/protocol/BlinkTypes.sol:10–13`) adds `bounties`, and `collateral` becomes the vault share token.
 - **`Params`** (`contracts/src/protocol/BlinkTypes.sol:15–42`) adds these generation parameters of §6 (the breaker's are `BlinkMarkets` constructor arguments, §4.4):
@@ -1976,6 +1998,8 @@ A minimum exposure keeps dust entries out, but makes entering dearer.
   - *Cost:* one more sponsor setting, and a payment that does not depend on a score.
 
 **Recommendation:** (b), and measure (a) in the simulation.
+
+*Confirmed on 2027-01-01 for the testnet: (b), with no tip and no other reward for the proposer (O-64).*
 
 ### OQ-15. Stalling into INVALID *Decided on 2026-11-26: (b).*
 

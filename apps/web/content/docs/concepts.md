@@ -70,7 +70,7 @@ Blink uses a small, precise vocabulary. Each term below is defined once here and
 
 ## Evidence, disputes and settlement
 
-**Evidence.** Bytes addressed by their keccak256 in the content store (`/v1/content`, up to 1 MiB each). A result is judged on archived bytes, not on a live fetch. A proposal whose bytes cannot be fetched is unsupported.
+**Evidence.** Bytes addressed by their keccak256 in the content store (`/v1/content`, up to 4 MiB each; over 1 MiB they are sent compressed). A result is judged on archived bytes, not on a live fetch. A proposal whose bytes cannot be fetched is unsupported.
 
 **Proposal.** A proposer's `YES` or `NO` plus an evidence hash and a bond. `INVALID` cannot be proposed; it comes only through the timeout at `hardDeadline`. If nobody challenges it within the window, it becomes final.
 

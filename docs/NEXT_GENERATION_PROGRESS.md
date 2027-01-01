@@ -10,6 +10,7 @@ Each task's section is filled at that task's checkpoint: the scope, the real ver
 - **2026-12-17, draft pull requests until the open issues are dealt with.** The user: "這些下一代合約的改動可以先做發draft但不合併，等到issue都處理好再進行接上主線合併" (English gloss: "the next-generation contract changes can be done now and opened as drafts, but not merged; once the issues are all dealt with, connect them to the main line and merge"). For this work that replaces the rule in `AGENTS.md` to merge a stage once it is verified. Each task's branch starts from the branch of the task before it, and its pull request targets that branch, so the diffs stay separate.
 - **2026-12-20, stage 1 is merged.** The contract issues are dealt with, and the user agreed to bring the stage 1 pull requests up to `main` and merge them in order, each after a review and a green `ci-ok`. Later stages stay drafts.
 - **2026-12-24, stage 2 leaves draft.** The user asked to "start change those PRs related to #81 and #93 to review state" and agreed to the plan for it: #132, #133, #148, #149, #153 and #156 are brought up to date from the bottom of the stack and marked ready for review. Their merge is a separate decision. This replaces "Later stages stay drafts" above for these six.
+- **2027-01-01, stage 2 is merged, and bounties have a plan.** #156 closed stage 2 on `main`. Stages 4 and 5 follow [one plan](superpowers/plans/2027-01-01-next-generation-stages-4-5-bounties.md). The user decided that a proposer gets no extra pay on a market with a bounty; the testnet measures how often nobody proposes (spec O-64).
 
 ## Stage 1. Unit of account
 
@@ -195,7 +196,7 @@ Verification of the update: all 441 contract tests passed (the branch of Task 6 
 
 ### Task 2. The ABIs of the shared contracts are frozen
 
-**Status.** Implemented, in pull request #133.
+**Status.** Merged in #133 (`9c0d5b5`).
 
 **Scope.** The ABIs of `p2-alpha-1`'s faucet, test bUSD, token, price source, governor and anchor stand next to the four frozen ones, and `protocolAbiFor` selects all ten by the manifest's `abiHash`. Behaviour does not change.
 
@@ -213,7 +214,7 @@ Verification of the update: `check-changed` against the branch of Task 1 passed 
 
 ### Task 3. The manifest's two shapes
 
-**Status.** Implemented, in pull request #148.
+**Status.** Merged in #148 (`bf3ddf2`).
 
 **Scope.** `blink.deployment/2` accepts the house shape and the vault shape, plus the mixed shape of stage 1's deployer until Task 5 removes it. Every reader handles a vault manifest. The hosted API, worker and indexer, and agents' clients, must run this code before anyone registers a vault manifest.
 
@@ -237,7 +238,7 @@ Verification of the update: `check-changed` against the branch of Task 2 passed 
 
 ### Task 4. Jurors stake shares
 
-**Status.** Merged into the branch of #148 in #149 (`a8f7ee8`), so #148 brings Tasks 3 and 4 to `main` together.
+**Status.** Merged into the branch of #148 in #149 (`a8f7ee8`); #148 (`bf3ddf2`) brought Tasks 3 and 4 to `main` together.
 
 **Scope.** `BlinkJurors` holds one token, the collateral: stakes, withdrawals, slashes and rewards all move it, and `notifyReward` requires the balance to cover all four sums. The attack cost is counted in shares, so the security bound needs no price. The deployer refuses a previous registry whose `addresses()` answer is not 7 words. A juror agent on a vault stakes `BLINK_JUROR_STAKE`.
 
@@ -270,7 +271,7 @@ Verification of the update: 447 Foundry tests and both invariant seeds passed; a
 
 ### Task 5. The house contracts go
 
-**Status.** Implemented, in pull request #153.
+**Status.** Merged in #153 (`27a09d8`).
 
 **Scope.** `BlinkToken`, `FixedPriceSource`, `BlinkFaucet`, `BlinkTestUSD` and `BlinkGovernor` are deleted; `MockUSDC` is under `contracts/src/testing/`. The deployer takes `--asset`, requires Circle's USDC for `base-sepolia` and sends 7 transactions for a fresh deployment. `p2-alpha-1` is served from the frozen ABIs. The Lows recorded for this task are fixed.
 
@@ -303,7 +304,7 @@ Verification of the second fix: all 107 Anvil tests, and `check-changed` against
 
 ### Task 6. Close the stage
 
-**Status.** Implemented, in pull request #156.
+**Status.** Merged in #156 (`693d63e`).
 
 **Scope.** The role costs run on Anvil with one claim of 20; the autonomous drill checks at its end that the juror contract's balance covers its four sums; the recorded Lows of stage 1's Task 6 and of stage 2 are fixed; the docs describe one token and the bound in shares.
 
@@ -381,9 +382,9 @@ Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026
 
 ### Task 2. One trader role
 
-**Status.** Implemented, in a draft pull request on the end of stage 2.
+**Status.** Implemented, in pull request #157, which goes to `main`.
 
-**Scope.** `TRADER` has number 2 and replaces TAKER and FORECASTER; the registry refuses number 3 with `RoleRetired`, and the later numbers do not move. Off chain one helper, `roleNamesOf`, gives a deployment's names, from the same check that already tells `p2-alpha-1` from the current contracts. `p2-alpha-1` keeps its two names in the index, the API and the agents. Migration 0038 widens the role check of two tables. An agent that forecasts and trades stakes once.
+**Scope.** `TRADER` has number 2 and replaces TAKER and FORECASTER; the registry refuses number 3 with `RoleRetired`, and the later numbers do not move. Off chain one helper, `roleNamesOf`, gives a deployment's names, from the same check that already tells `p2-alpha-1` from the current contracts. `p2-alpha-1` keeps its two names in the index, the API and the agents. Migration 0039 widens the role check of two tables. An agent that forecasts and trades stakes once.
 
 **Not here.** The website keeps the two roles until the new generation opens (stage 6).
 
@@ -392,3 +393,5 @@ Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026
 **Review.** Round 1, by an agent that did not write the change: no defect in the code, one Medium and two Lows. No test failed when the `p2-alpha-1` names were lost in the chain reconciliation, the account answer or the wiring of the API. `tests/role-names.test.ts` now covers the three. The Lows were two docs. Round 2 approved it with no new finding.
 
 **Update to `main`, 2026-12-29.** The branch now stands on #195, so the two fixes of the agents' start come first, and has `main` at `e94a4c8`. Onboarding counts and joins by role number: an agent that forecasts and trades still stakes once, and a role the registry refuses is left out for both names. The account schema had moved to `read-api-accounts.ts`, and the change of `roles` moved with it. The website's test against the local stack joined FORECASTER, which the registry now refuses as retired; it joins TRADER. The local alpha's wait for indexed roles looked names up by position, which the retired number 3 shifts; it looks them up by number.
+
+**Update to `main`, 2027-01-01.** The branch has `main` at `5fef0d1`, where #193, #195 and #314 are merged. #314 took migration `0038`, so this one is now `0039`, with the same content. The contracts of this change are the same as before. One PostgreSQL test that is new on `main` (`tests/postgres/api-signature-limits.test.ts`) gave its account FORECASTER, which the API of a current deployment does not accept; it gives TRADER.

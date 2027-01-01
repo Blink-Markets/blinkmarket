@@ -81,7 +81,7 @@ async function setup(lookupLimits = transactionLookupLimits()) {
       createMarketReadService({
         store: postgresMarketReadStore(t.pool),
         reader,
-        content: { get: async () => null },
+        content: { get: async () => null, getUpTo: async () => null },
         deployment: async () => null,
         unit: UNIT_6,
       }),
