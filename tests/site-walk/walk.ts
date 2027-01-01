@@ -12,7 +12,8 @@ interface Item {
   spec: { ok: true; spec: { title: string } } | { ok: false };
 }
 
-const readable = (item: Item): item is Item & { spec: { ok: true } } => item.spec.ok;
+/** A title that a page can be searched for. Anyone writes one, and the API takes a line break or a single space too. */
+const readable = (item: Item): item is Item & { spec: { ok: true } } => item.spec.ok && /^(?=.*[\p{L}\p{N}]).+$/u.test(item.spec.spec.title);
 
 /** As the site writes a time. Written here, so that the site's own formatter is under test. */
 function utcText(seconds: number) {
@@ -74,6 +75,15 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     // What is still moving is shown as it ends up; the video has the movement.
     await page.screenshot({ path: info.outputPath(`${++shot}-${name}.png`), animations: "disabled" });
   };
+  /**
+   * The page has read all it reads, and could show it. Each part says that it reads until it has, and offers "Try again"
+   * when it could not: also for an answer with status 200 that the site does not take, as of an API of another version.
+   * A note or a document that is not there has words of its own.
+   */
+  const allRead = async () => {
+    await expect(page.getByRole("status").filter({ hasText: /^Reading the / }).or(page.locator('[data-note="reading"]'))).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Try again" }), "parts of the page that could not be read").toHaveCount(0);
+  };
   const open = async (name: string) => {
     const menu = page.getByRole("button", { name: "Menu" });
     const nav = page.getByRole("navigation", { name: "Primary" });
@@ -98,6 +108,7 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     expect(items.length, "the API has markets to show").toBeGreaterThan(0);
     await expect(links).toHaveCount(Math.min(items.length, 3));
     for (const [at, item] of items.entries()) if (readable(item)) await expect(links.nth(at)).toHaveText(item.spec.spec.title);
+    await allRead();
     await look("home-markets");
   });
 
@@ -108,11 +119,17 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     const items = await read;
     const ids = items.map(({ market }) => Number(market.marketId));
     expect(ids, "the site asks for the newest first").toEqual([...ids].sort((a, b) => b - a));
-    const links = page.getByTestId("live-market-row").getByRole("link");
+    const rows = page.getByTestId("live-market-row");
+    const links = rows.getByRole("link");
     for (const [at, item] of items.slice(0, 5).entries())
       if (readable(item)) await expect(links.nth(at)).toHaveText(item.spec.spec.title);
+    await allRead();
     await look("markets");
-    const first = items.slice(0, 20).find(readable);
+    // The newest with a consensus, if there is one: its page also reads the answers and their notes. A new market has
+    // none before its first window closes, and its page does not say when it could not read its windows.
+    const consensus = await rows.getByTestId("live-row-consensus").allTextContents();
+    const choice = items.slice(0, 50).flatMap((each, at) => (readable(each) ? [{ ...each, answered: /\d%/.test(consensus[at] ?? "") }] : []));
+    const first = choice.find(({ answered }) => answered) ?? choice[0];
     expect(first, "a market with a readable text").toBeDefined();
     return first!;
   });
@@ -125,6 +142,8 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     await expect(heading).toHaveText(title);
     await expect(page.getByTestId("live-fact-close")).toContainText(utcText(item.market.closeAt));
     await expect(page.getByTestId("live-state")).not.toBeEmpty();
+    if (item.answered) await expect(page.getByTestId("live-consensus")).toHaveText(/\d%$/);
+    await allRead();
     await look("market");
   });
 
@@ -139,7 +158,8 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     const search = page.getByRole("searchbox");
     await expect(page.getByTestId("agent-created").first()).toBeVisible();
     if (await search.isVisible()) await search.fill(title);
-    await expect(page.getByTestId("agent-created").getByRole("link", { name: title }).first()).toBeVisible();
+    await expect(page.getByTestId("agent-created").locator(`a[href$="?id=${item.market.marketId}"]`)).toHaveText(title);
+    await allRead();
     await look("dashboard");
   });
 

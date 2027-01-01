@@ -118,19 +118,26 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each on a runner of its own: the API limits the reads from one address, and a market with many answers takes many.
+        size: [desktop, phone]
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.changes.outputs.sha }}
       - uses: ./.github/actions/setup
-      - run: pnpm walk:site
+      - run: pnpm walk:site --project="$SIZE"
         env:
           SITE_BUILD_ID: ${{ needs.build.outputs.build-id }}
+          SIZE: ${{ matrix.size }}
       - name: Upload the video and the screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: site-walk
+          # An artifact name can be used once in a run.
+          name: site-walk-${{ matrix.size }}
           path: test-results/site-walk
           retention-days: 14
   tag:

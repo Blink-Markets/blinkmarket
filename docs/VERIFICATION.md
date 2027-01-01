@@ -85,11 +85,15 @@ request. A flaky or already red test is not a miss of the plan; treat it as belo
 
 The `walk` job of `.github/workflows/pages.yml` goes through the site it just deployed, against the
 real API, as a visitor does (`pnpm walk:site`): home, the markets, one market, its creator's
-dashboard, the docs, on a desktop and on a phone. It waits until the deployed build is served,
-compares each page with what the API answers at that moment, and keeps the video and the
-screenshots as the artifact `site-walk` whether it passes or not. It only reads, and it gates
-nothing: the change is already merged. The `web-live` job takes the same steps (`tests/site-walk/walk.ts`) over the local
-stack on the pull request, so a changed label or page that the walk has to follow is red there first.
+dashboard, the docs, on a desktop and on a phone. It waits until the deployed build is served. It
+compares the markets, their order and a close time with what the API answers at that moment, and
+fails on a page that could not read something, on a broken request and on an uncaught error. Other
+figures are for whoever looks: the video and the screenshots are in the artifacts
+`site-walk-desktop` and `site-walk-phone` whether it passes or not. It only reads, and it gates
+nothing: the change is already merged. The `web-live` job takes the same steps
+(`tests/site-walk/walk.ts`) over the local stack on the pull request, so a changed label or page
+that the walk has to follow is red there first. There the site and the API are of one commit: that
+the site still takes what the deployed API answers shows only after the deploy.
 
 Whoever merged looks at the screenshots, also of a green walk. For a red one, its log names the
 step, the broken requests and the API's health:
@@ -98,6 +102,8 @@ step, the broken requests and the API's health:
   evidence, and leave the merge to the owner. The fix follows in its own pull request.
 - The merge broke something small: fix it forward.
 - The API, the network or the walk itself failed: report or fix that. Reverting the site would not help.
+  A 429 is the API's limit on reads from one address. A re-run is for the newest deploy only: the
+  build of an older one is no longer served.
 
 ## Which test to write
 

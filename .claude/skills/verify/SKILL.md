@@ -45,7 +45,8 @@ pnpm exec playwright screenshot --viewport-size=1440,900 --wait-for-timeout=3000
 - After the merge, when the site was deployed: `pnpm walk:site` goes through the deployed site against
   the real API (about a minute, read only) and leaves a video and screenshots in
   `test-results/site-walk`. It looks at whatever is served at that moment. The `walk` job of the Pages
-  run (artifact `site-walk`) also waits for the build it deployed, so that job is the evidence for a deploy.
+  run (artifacts `site-walk-desktop` and `site-walk-phone`) also waits for the build it deployed, so
+  that job is the evidence for a deploy.
 - Then the suites: `pnpm test:browsers` (builds first; all three engines), and
   `pnpm build:pages && node scripts/check-pages-export.mjs` for the static export.
 - A change to how a page is produced also changes its siblings: the raw markdown under

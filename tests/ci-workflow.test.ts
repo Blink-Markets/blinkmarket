@@ -388,15 +388,23 @@ test("the walk job goes through the deployed build after the deploy, cannot writ
   const walk = pages.jobs["walk"]!;
   assert.deepEqual([...needsOf(walk)].sort(), ["build", "changes", "deploy"]);
   assert.equal(walk.if, undefined, "every deploy is walked");
+  for (const entry of [walk, ...walk.steps!]) assert.ok(!("continue-on-error" in entry), "a walk that fails is red");
   assert.deepEqual(walk.permissions, { contents: "read" });
   assert.deepEqual(walk.steps!.map(shapeOfStep), [
     `uses with(ref) | ${actions.checkout}`,
     `uses | ${actions.setup}`,
-    "env(SITE_BUILD_ID) run | pnpm walk:site",
+    'env(SITE_BUILD_ID SIZE) run | pnpm walk:site --project="$SIZE"',
     `if name uses with(name path retention-days) | ${actions.uploadArtifact}`,
   ]);
   assert.equal(walk.steps![0]!.with!["ref"], "${{ needs.changes.outputs.sha }}", "the walk of the deployed commit");
   assert.equal(walk.steps![3]!.if, "always()", "a green walk is looked at too");
+  assert.deepEqual(walk.steps![3]!.with, { name: "site-walk-${{ matrix.size }}", path: "test-results/site-walk", "retention-days": 14 });
+  // Each size that the config has is walked, on a runner of its own.
+  const config = readFileSync("tests/site-walk/playwright.config.ts", "utf8");
+  const sizes = [...config.matchAll(/\{ name: "(\w+)", use: /g)].map((match) => match[1]!);
+  assert.deepEqual(walk.strategy, { "fail-fast": false, matrix: { size: sizes } });
+  assert.ok(sizes.length > 1 && config.includes('outputDir: "../../test-results/site-walk"'));
+  assert.equal(walk.steps![2]!.env!["SIZE"], "${{ matrix.size }}");
 
   // The id goes from the build through the two outputs to the walk, which without it takes any page that is served.
   const build = pages.jobs["build"]!;
