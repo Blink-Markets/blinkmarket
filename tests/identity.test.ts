@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
-import type { Pool } from "pg";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   migrate,
@@ -25,6 +24,7 @@ import type { ProtocolAccount } from "../packages/schemas/src/index.js";
 import { buildApi } from "../apps/api/src/server.js";
 import { generateOpenApi } from "../packages/schemas/src/index.js";
 import { apiConfig } from "../apps/api/src/config.js";
+import { createTestDatabase, migrationConnection } from "./helpers/database.js";
 import { fakeProtocolReader } from "./helpers/protocol-reader.js";
 import { fakeSignatureVerifier } from "./helpers/signature-verifier.js";
 
@@ -46,19 +46,6 @@ const SELF_SERVE_SCOPES = [
 const registered = (address: string) =>
   ({ address, registered: true, roles: {}, credit: {} }) as ProtocolAccount;
 
-async function migratedDatabase(directory?: URL) {
-  const db = new PGlite();
-  const connection = {
-    async query(sql: string, params?: unknown[]) {
-      if (params) return db.query<Record<string, unknown>>(sql, params);
-      const result = await db.exec(sql);
-      return { rows: (result.at(-1)?.rows as Record<string, unknown>[]) ?? [] };
-    },
-  };
-  await migrate(connection, directory);
-  return { db, connection };
-}
-
 async function setup(
   options: {
     limits?: NonNullable<
@@ -69,23 +56,8 @@ async function setup(
     >["walletVerificationLimit"];
   } = {},
 ) {
-  const { db } = await migratedDatabase();
-  // PGlite is one session, so emulate pool checkout serialization, not DB lock concurrency.
-  let previous = Promise.resolve();
-  const pool = {
-    async connect() {
-      const ready = previous;
-      let release!: () => void;
-      previous = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      await ready;
-      return {
-        query: (sql: string, params?: unknown[]) => db.query(sql, params),
-        release,
-      };
-    },
-  } as unknown as Pool;
+  // The clock of production: these tests move their own clocks, not the database's.
+  const { db, pool } = await createTestDatabase({ clock: "production" });
   await db.exec("SET ROLE blink_api");
   const reader = fakeProtocolReader({
     accounts: [
@@ -1021,9 +993,9 @@ test("migration 0028 revokes every active invite key", async () => {
     for (const name of await readdir(migrationDirectory))
       if (!name.startsWith("0028_"))
         await cp(new URL(name, migrationDirectory), join(before, name));
-    const { db, connection } = await migratedDatabase(
-      pathToFileURL(before + "/"),
-    );
+    const db = new PGlite();
+    const connection = migrationConnection(db);
+    await migrate(connection, pathToFileURL(before + "/"));
     await db.exec(`
       INSERT INTO identity.operators(id,name) VALUES ('00000000-0000-4000-8000-000000000001','op');
       INSERT INTO identity.agents(id,operator_id,name) VALUES ('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000001','agent');

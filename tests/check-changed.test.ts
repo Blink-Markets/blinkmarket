@@ -464,7 +464,7 @@ test("a test is selected when a file it imports changes", () => {
 });
 
 test("the simulation tests run only when their own inputs change", () => {
-  const simulations = ["tests/q13-scenarios.test.ts", "tests/q13-run-all.test.ts"];
+  const simulations = ["tests/q13-scenarios.test.ts", "tests/q13-scenarios-picks.test.ts", "tests/q13-run-all.test.ts"];
   const domainChange = real("packages/domain/src/protocol-reducer.ts");
   const apiChange = real("apps/api/src/server.ts");
   for (const file of simulations) {
@@ -472,11 +472,13 @@ test("the simulation tests run only when their own inputs change", () => {
     assert.ok(!apiChange.includes(file), `${file} must not run for an API change`);
   }
   assert.ok(real("scripts/q13/run-all.ts").includes("tests/q13-run-all.test.ts"));
-  assert.ok(real("packages/mechanism-model/src/index.ts").includes("tests/q13-scenarios.test.ts"));
+  const modelChange = real("packages/mechanism-model/src/index.ts");
+  for (const file of ["tests/q13-scenarios.test.ts", "tests/q13-scenarios-picks.test.ts"])
+    assert.ok(modelChange.includes(file), `${file} must run for a change to the model`);
 });
 
 test("the preflight test runs when the preflight script, or code the script imports, changes", () => {
-  // It spawns `pnpm deploy:preflight`, so it executes everything that script loads.
+  // It imports the script's rules and spawns `pnpm deploy:preflight`, so it executes everything that script loads.
   const preflight = "tests/deploy-preflight.test.ts";
   assert.ok(real("scripts/deploy-preflight.ts").includes(preflight));
   assert.ok(real("apps/api/src/server.ts").includes(preflight));
