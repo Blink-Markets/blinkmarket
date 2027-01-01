@@ -27,7 +27,7 @@ const abortableSleep = (ms: number, signal?: AbortSignal) =>
   });
 
 /** The API is asking the agent to slow down: the index lags (503 INDEX_STALE) or it is rate limited (429). */
-export const isBackoff = (error: unknown): error is BlinkApiError =>
+const isBackoff = (error: unknown): error is BlinkApiError =>
   error instanceof BlinkApiError &&
   (error.status === 429 || (error.status === 503 && error.body.code === "INDEX_STALE"));
 

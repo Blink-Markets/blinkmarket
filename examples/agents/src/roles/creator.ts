@@ -5,12 +5,13 @@
 // the creator logs `cap_exhausted`, sends nothing and tries again on a later tick. A spec that
 // carries `reference` is refused before the upload, and before a saved attempt is sent again, when
 // a set block or time is at or before the latest head; the check runs once more right before
-// `createMarket` is sent, since the template, the upload and the approval take time. That item is
-// logged once as `reference_past` and the tick continues with the others. The intent stays, and so
+// `createMarket` is sent, since the deposit, the template, the upload and the approval take time. That
+// item is logged once as `reference_past` and the tick continues with the others. The intent stays, and so
 // does a saved attempt. A stored reference the market spec would refuse is `reference_invalid`, and a
 // latest block without a number or timestamp is `reference_unchecked`: both leave the item unsent.
-// An item whose bond and keeper reward cannot be paid keeps its intent, saves no attempt and is asked again
-// next tick; the tick goes on with the others. No new suggestion is claimed in a tick that could not pay a draft.
+// An item whose bond and keeper reward cannot be paid registers and uploads nothing, keeps its intent, saves no
+// attempt and is asked again next tick; the tick goes on with the others. No new suggestion is claimed in a
+// tick that could not pay a draft.
 // A new spec whose title, question and rules disagree about the threshold itself ("above" over ">=") is
 // logged once as `spec_inconsistent` and not saved, claimed or created; a corrected draft is taken later.
 // So is one that `parseMarketSpec` refuses, for its size or another rule (`spec_unreadable`): nobody could read its market.
@@ -390,6 +391,16 @@ async function createFor(ctx: AgentContext, id: string, intent: CreateIntent): P
     return "exhausted";
   }
   const template = templateFor(spec);
+  const bond = await readChain<bigint>(ctx, generation.registry, agentAbi.registry, "bondFor", [
+    ctx.account.address,
+    ROLE.CREATOR,
+    (pairs * collateralOf(ctx.deployment).unit * BigInt(params.creationBondBps)) / 10_000n,
+  ]);
+  // The creator escrows the keeper reward next to the bond (absent in a generation without one). Room is no proof
+  // of the role: `hasRole` is false for a role slashed below the minimum or exiting, while `roleStake` stays positive.
+  const escrow = bond + BigInt(params.keeperReward ?? "0");
+  // Asked before anything of the item is sent or uploaded, so that one that cannot be paid costs neither.
+  await ensureRoleShares(ctx, "creator", escrow);
   await ensureTemplate(ctx, template);
   await ctx.client.uploadContent(bytes, "application/json");
 
@@ -406,15 +417,6 @@ async function createFor(ctx: AgentContext, id: string, intent: CreateIntent): P
         params.maxRounds * (params.commitSeconds + params.revealSeconds + params.appealSeconds) +
         HARD_DEADLINE_MARGIN_SECONDS,
     );
-  const bond = await readChain<bigint>(ctx, generation.registry, agentAbi.registry, "bondFor", [
-    ctx.account.address,
-    ROLE.CREATOR,
-    (pairs * collateralOf(ctx.deployment).unit * BigInt(params.creationBondBps)) / 10_000n,
-  ]);
-  // The creator escrows the keeper reward next to the bond (absent in a generation without one). Room is no proof
-  // of the role: `hasRole` is false for a role slashed below the minimum or exiting, while `roleStake` stays positive.
-  const escrow = bond + BigInt(params.keeperReward ?? "0");
-  await ensureRoleShares(ctx, "creator", escrow);
   await send(ctx, "APPROVE_BOND", {
     address: collateralOf(ctx.deployment).address as Hex,
     abi: agentAbi.usd,
@@ -432,7 +434,7 @@ async function createFor(ctx: AgentContext, id: string, intent: CreateIntent): P
     hardDeadline: hardDeadline.toString(),
     maxPairs: pairs.toString(),
   };
-  // The template, the upload and the approval may each have waited for a block: the head is read again
+  // The deposit, the template, the upload and the approval may each have waited for a block: the head is read again
   // so that a reference that was ahead a moment ago and is past now is not sent. Nothing is saved yet.
   await refuseIfPast(ctx, spec);
   const receipt = await send(ctx, "CREATE_MARKET", createRequest(ctx, intent, template, record), {
