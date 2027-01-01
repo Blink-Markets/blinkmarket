@@ -179,14 +179,16 @@ export function createChainIndexer(deps: {
       if (live && sameHash(live.hash, stored.hash)) ancestor ??= stored;
       else if (
         live &&
-        finalized !== null &&
-        stored.number <= finalized
+        cursor.finalizedNumber !== null &&
+        stored.number <= cursor.finalizedNumber
       )
         finalizedMismatch = true;
       if (stored.number === 0n) break;
       probe = stored.number - 1n;
     }
-    // Finalized history conflicts only when a stored finalized header proves it changed.
+    // Finalized history conflicts only when a stored finalized header proves it changed. A header that was final when
+    // the cursor last moved is such a proof. One that was not may have been replaced before its height became final,
+    // while this indexer was away.
     if (finalizedMismatch)
       return stop("FINALIZED_CONFLICT");
     if (!ancestor) return stop("PROJECTION_MISMATCH");
@@ -249,7 +251,9 @@ export function createChainIndexer(deps: {
       // A provider behind our cursor is lagging, not reorganized: change nothing.
       if (head.number < cursor.blockNumber) return result(cursor.gateReason);
       const live = await reader.block(cursor.blockNumber);
-      if (!live || !sameHash(live.hash, cursor.blockHash))
+      // So is one without the cursor's block below the head it just gave: another of its nodes answered.
+      if (!live) return result(cursor.gateReason);
+      if (!sameHash(live.hash, cursor.blockHash))
         return reorg(lease, cursor, head.number, finalized);
 
       const to =

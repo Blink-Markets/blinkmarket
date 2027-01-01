@@ -231,6 +231,32 @@ test("a provider behind our cursor cannot cause a rollback", async () => {
     await s.close();
   }
 });
+test("a head from one node and no block at the cursor from another, which is behind, cannot cause a rollback", async () => {
+  const s = await setup();
+  try {
+    await s.indexer.syncOnce();
+    const before = await s.cursor();
+    const ahead = s.chain.snapshot();
+    const reader = s.chain.reader();
+    const head = await reader.head();
+    s.chain.rewind(13n);
+    const indexer = createChainIndexer({
+      store: s.store,
+      reader: { ...reader, head: async () => head },
+      deploymentId: "d1",
+      marketAddress: MARKET_ADDRESS,
+      deploymentBlock: 10n,
+      workerId: "w1",
+    });
+    assert.deepEqual(await indexer.syncOnce(), { advancedTo: null, reorgedTo: null, gateReason: null });
+    assert.deepEqual(await s.cursor(), before);
+    s.chain.restore(ahead);
+    s.chain.mine();
+    assert.equal((await s.indexer.syncOnce()).advancedTo, 15n);
+  } finally {
+    await s.close();
+  }
+});
 test("reorg tombstones events and restores all projection families", async () => {
   const s = await setup();
   try {
@@ -483,6 +509,22 @@ test("a mismatching stored header at finality still gates", async () => {
     await s.close();
   }
 });
+test("a block replaced before its height was final is rolled back, also when the indexer returns after that", async () => {
+  const s = await setup({ reader: { finalized: 12n }, empty: true });
+  try {
+    assert.equal((await s.indexer.syncOnce()).advancedTo, 14n);
+    // While the indexer is away, block 14 is replaced and its height becomes final.
+    s.chain.rewind(13n);
+    s.chain.mineTo(20n);
+    s.readerOptions.finalized = 16n;
+    assert.equal((await s.indexer.syncOnce()).reorgedTo, 12n);
+    assert.equal((await s.indexer.syncOnce()).advancedTo, 20n);
+    assert.equal((await s.cursor())?.gateReason, null);
+    assert.equal((await s.cursor())?.blockHash, s.chain.at(20n)?.hash);
+  } finally {
+    await s.close();
+  }
+});
 test("mid-range branch changes leave cursor and journal untouched", async () => {
   const s = await setup();
   try {
@@ -493,6 +535,50 @@ test("mid-range branch changes leave cursor and journal untouched", async () => 
     assert.equal((await s.indexer.syncOnce()).advancedTo, null);
     assert.equal((await s.cursor())?.blockNumber, 9n);
     assert.equal((await s.store.loadCanonicalEvents("d1")).length, 0);
+  } finally {
+    await s.close();
+  }
+});
+test("logs of another branch than the headers commit nothing", async () => {
+  const s = await setup();
+  try {
+    s.readerOptions.agrees = () => true;
+    const left = s.chain.snapshot();
+    s.chain.rewind(9n);
+    s.chain.mine([makerDeposited(1n)]);
+    s.chain.mineTo(14n);
+    const now = s.chain.snapshot();
+    // Only the logs come from the branch that the chain has left: every header is the same both times it is read.
+    s.readerOptions.afterBlock = (n) => {
+      if (n !== 14n) return;
+      delete s.readerOptions.afterBlock;
+      s.chain.restore(left);
+    };
+    s.readerOptions.afterLogs = () => s.chain.restore(now);
+    assert.equal((await s.indexer.syncOnce()).advancedTo, null);
+    assert.equal(s.readerOptions.afterBlock, undefined);
+    assert.equal((await s.cursor())?.blockNumber, 9n);
+    assert.equal((await s.store.loadCanonicalEvents("d1")).length, 0);
+  } finally {
+    await s.close();
+  }
+});
+test("a cursor whose block is replaced after it was compared commits nothing", async () => {
+  const s = await setup();
+  try {
+    await s.indexer.syncOnce();
+    s.chain.mineTo(16n);
+    s.readerOptions.agrees = () => true;
+    // Everything after the cursor is read from the new branch, and stays the same.
+    s.readerOptions.afterBlock = (n) => {
+      if (n !== 14n) return;
+      delete s.readerOptions.afterBlock;
+      s.chain.rewind(13n);
+      s.chain.mineTo(16n);
+    };
+    assert.equal((await s.indexer.syncOnce()).advancedTo, null);
+    assert.equal(s.readerOptions.afterBlock, undefined);
+    assert.equal((await s.cursor())?.blockNumber, 14n);
   } finally {
     await s.close();
   }
