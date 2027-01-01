@@ -86,7 +86,7 @@ Added the deterministic sound-effect recipes and cue sheet, committed their gene
 
 ## BlinkDemo competition video (in progress)
 
-**What it is.** `BlinkDemo` is a second composition in the `video/` workspace: the competition demo, 126 s at 1920x1080 and 30 fps with the committed sample run. It reuses the introduction's style and beat grid and leaves `BlinkIntro` untouched. Sections, in order: opening (the introduction's first four shots), roster (the run's agents, role characters and shortened wallets), live run (one beat-timed step per event, real elapsed time on a counter), proof (two slots for a terminal recording and a block-explorer clip), result (the run's checks from the fleet's summary) and the introduction's ending.
+**What it is.** `BlinkDemo` is a second composition in `video/`: the competition demo, 126 s at 1920x1080 and 30 fps with the committed sample run. It reuses the introduction's style and beat grid and leaves `BlinkIntro` untouched. Sections, in order: opening (the introduction's first four shots), roster (the run's agents, role characters and shortened wallets), live run (one beat-timed step per event, real elapsed time on a counter), proof (two slots for a terminal recording and a block-explorer clip), result (the run's checks from the fleet's summary) and the introduction's ending.
 
 **How a real run replaces the sample.** Run the agent fleet until it has written its `run/` directory, then convert it with `video/scripts/demo-capture.ts <fleet>/run` (see `video/README.md`, "Demo video"). The converter reads a whitelist of event names and fields, refuses logs that hold secrets or more than one run (`--since` picks one run, `--max-gap <minutes>` allows the long quiet stretches of a testnet run), and writes `video/public/demo/run.json`. Without that file the composition draws the committed sample and tags every data section `SAMPLE DATA`. The real `run.json` and the clips are git-ignored and stay out of git; only the invented sample run is committed.
 
@@ -101,3 +101,13 @@ Added the deterministic sound-effect recipes and cue sheet, committed their gene
 - The Result tiles count what the fleet logs: `totals.tx` is the number of logged transaction hashes, and agents are those with a known role.
 - A run with votes only counts 0 markets.
 - A partial redemption across several markets still says "payout".
+
+## The video's dependencies leave the repository (2026-12-31)
+
+**Scope.** The video is made only now and then (owner decision, 2026-12-31). `video/` left the pnpm workspace and the lockfile, so Remotion and what only it brought are no longer installed. The sources, the committed sounds and music, the published MP4 and poster, and the tests that read them stay. This supersedes what the sections above say of a video workspace, of `pnpm video:studio`, `video:render` and `video:still` (removed), and of a video typecheck in `pnpm check`. [video/README.md](../video/README.md) has the set-up.
+
+**Source changes.** The modules that the unit tests import no longer import Remotion: the frame hook, `shake` and the demo's composition metadata have files of their own, and the demo's music level is computed without Remotion's `interpolate`.
+
+**Results.** With the dependencies still installed, the demo's music levels and sound cues for runs of 1 to 80 events were identical before and after, and nine stills of the two compositions were identical too. Stills from an install in `video/` alone matched them.
+
+**Limits.** No check reads the types of the `.tsx` files or of the modules that no unit test imports. The installs have no lockfile. A finished render through `scripts/video-docker.sh` was not run, and CI does not run one.

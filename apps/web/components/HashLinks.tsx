@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
+// For its listeners, which have to be there when the page first answers a click: this component is on every page.
+import "../lib/landing.ts";
 
 // A link to a place on the page itself, followed by the browser alone, makes a history entry the router knows
 // nothing about: Back to it from another page changes the address and leaves that other page on screen. So

@@ -24,7 +24,8 @@ export function commentFor(review: Review, repository: string, sha: string): str
     .join("\n\n")
     // Solidity's @dev or a package's @scope would notify the account of that name.
     .replace(/@(?=[\w-])/g, "@\u200b");
-  return text.slice(0, longest - end.length) + end;
+  // Not the first half of a character that the cut would split.
+  return text.slice(0, longest - end.length).replace(/[\uD800-\uDBFF]$/, "") + end;
 }
 
 async function main(env: NodeJS.ProcessEnv): Promise<void> {

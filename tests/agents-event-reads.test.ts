@@ -526,15 +526,21 @@ test("a proposer whose saved appeal was mined in a block that is not confirmed y
   agent.ctx.state.data.acted["proposer.appeal-intent"] = [JSON.stringify({ disputeId: DISPUTE_ID.toString(), nonce: 7 })];
   setNonceHistory(chain, [0, 7], [LONG_HEAD - 1, 8]);
   chain.add(LONG_HEAD - 1, RESOLUTION, "Appealed", { disputeId: DISPUTE_ID, round: 1n, appealRound: 1, appellant: ME, bond: 5n });
+  // What the chain answers once the appeal has landed: a new round, which is not settled.
+  Object.assign(agent.ctx.publicClient as object, {
+    readContract: async () => [
+      { appealRound: 1, lastBond: 5n },
+      { settled: false, restarted: false, leadingChoice: 0, appealEnd: 0n },
+    ],
+  });
   await proposer(agent.ctx);
-  assert.ok(!chain.calls.some((c) => c.startsWith("readContract:")), "the dispute is not even read: the saved appeal may have landed");
-  assert.deepEqual(writes.filter((w) => w.startsWith("appeal") && w !== "appeal:7"), []);
+  assert.deepEqual(writes, [], "the saved appeal may have landed: nothing is sent");
   assert.equal(actedList(agent, "proposer.appeal-intent").length, 1, "the intent stays");
   chain.head += 3;
   await proposer(agent.ctx);
   assert.deepEqual(agent.ctx.state.data.acted["proposer.appealed"], [DISPUTE_ID.toString()]);
   assert.deepEqual(actedList(agent, "proposer.appeal-intent"), []);
-  assert.ok(!chain.calls.some((c) => c.startsWith("readContract:")));
+  assert.deepEqual(writes, []);
 });
 
 // A creator with room for the draft, whose wallet is a small model of a node: a transaction that is
@@ -1400,6 +1406,35 @@ test("a saved createMarket attempt with a reference one past the head is sent ag
   assert.deepEqual(createsOf(agent), ["createMarket:5"]);
   assert.equal(savedAttempt(agent)?.nonce, 5, "the resend keeps the saved nonce");
   assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"] ?? [], []);
+});
+
+test("an attempt that was just sent again waits, even when the node's pending count does not show it yet", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  // Stale windows: an attempt that could not be sent would be given up on at once.
+  seedAttempt(agent, chain, { nonce: 5, closeIn: -5 });
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), ["createMarket:5"]);
+  assert.equal(events(agent, "create_attempt_unsent").length, 0);
+  assert.equal(events(agent, "create_attempt_dropped").length, 0);
+  assert.equal(savedAttempt(agent)?.nonce, 5);
+});
+
+test("after an attempt is dropped, a past reference is refused before anything is uploaded or approved", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  seedReferencedAttempt(agent, chain, { block: String(chain.head), time: timestampOf(chain.head) });
+  // Nonce 5 went to something else: the attempt is dropped, and nothing was checked before that.
+  chain.nonceHistory = [[0, 6]];
+  chain.nonce = 6;
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.equal(events(agent, "reference_past").length, 1);
+  assert.equal(uploads.length, 0);
+  assert.deepEqual(agent.sent, [], "no bond is approved for it");
 });
 
 // ---- reference check: once per intent, at the send, typed, validated, and only when there is one ----

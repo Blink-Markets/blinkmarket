@@ -29,7 +29,7 @@ test("boundary checker rejects video dependencies and cross-workspace imports", 
     const result = spawnSync(process.execPath, [resolve("scripts/check-boundaries.mjs")], { cwd: dir, encoding: "utf8", env });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stdout + result.stderr, /apps\/web\/package.json: forbidden dependency @blink\/video/);
-    assert.match(result.stdout + result.stderr, /apps\/web\/bad\.ts: imports the video workspace/);
+    assert.match(result.stdout + result.stderr, /apps\/web\/bad\.ts: imports the video package/);
     assert.match(result.stdout + result.stderr, /video\/src\/bad\.ts: forbidden video import/);
   } finally {
     await rm(dir, { recursive: true, force: true });

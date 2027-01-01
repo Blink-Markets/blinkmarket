@@ -19,7 +19,7 @@ export interface SelectedTest {
 export interface CheckPlan {
   /** A reason when the whole `pnpm check` must run instead of a selection, else null. */
   full: string | null;
-  typecheck: { root: boolean; web: boolean; video: boolean };
+  typecheck: { root: boolean; web: boolean };
   contracts: boolean;
   tests: SelectedTest[];
   docsOnly: boolean;

@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 import { screen } from "../script.ts";
 import { ROLES, type RoleId } from "../roles.ts";
-import { blink, hop, popIn, shake } from "./motion.ts";
+import { blink, hop, popIn } from "./motion.ts";
+import { shake } from "./shake.ts";
 
 export type Pose = { pop?: number; hop?: number; sway?: number; blinkAt?: readonly number[]; lookUp?: number; shake?: number; shakeDuration?: number; grey?: boolean; scale?: number };
 export function Agent({ role, size, x, y, t, pose = {} }: { role: RoleId; size: number; x: number; y: number; t: number; pose?: Pose }) {

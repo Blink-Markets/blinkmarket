@@ -40,6 +40,27 @@
   .node { left: var(--mx); top: var(--my); width: 36%; }
 }
 
+/* A short window: the way to join stays in the first view. Less space, and a headline sized by the height too. */
+@media (min-width: 641px) and (max-height: 770px) {
+  .hero { padding-top: 16px; }
+  .headline { font-size: clamp(52px, min(11.5vw, 18vh), 176px); }
+  .lede { margin-top: 16px; }
+  .ctaRow { margin-top: 16px; }
+}
+@media (max-width: 640px) and (max-height: 620px) {
+  .hero { padding-top: 16px; }
+  .headline { font-size: clamp(36px, 11.5vw, 44px); }
+  .lede { margin-top: 12px; }
+  .lede + .lede { margin-top: 8px; }
+  .ctaRow { margin-top: 16px; }
+}
+/* Too short even so, such as a phone on its side: the row of links comes before the text. The text holds nothing that
+   takes the focus, so the order of focus stays. A wide window gets a larger headline, so it counts as short sooner. */
+@media (max-height: 540px), (min-width: 641px) and (max-height: 580px), (min-width: 1101px) and (max-height: 610px) {
+  .copy { display: flex; flex-direction: column; }
+  .ctaRow { order: -1; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   /* Blink open: a terracotta seam, then the hero opens like an eyelid. */
   .inner { animation: lid-open 0.6s var(--ease-out) 0.2s backwards; }
