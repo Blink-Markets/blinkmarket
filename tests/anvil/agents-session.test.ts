@@ -231,8 +231,10 @@ async function onboarding(who: "maker" | "taker", roles: AgentContext["roles"]) 
   } as unknown as AgentContext;
   const admin = anvil.accounts.admin;
   const write = async (address: Address, abi: Abi, functionName: string, args: readonly unknown[]) => {
+    // With an estimate for the limit, a vault deposit runs out of gas when it is mined in a later second than it was estimated in: it
+    // then books interest first.
     const receipt = await anvil.publicClient.waitForTransactionReceipt({
-      hash: await anvil.wallet(admin).writeContract({ address, abi, functionName, args } as never),
+      hash: await anvil.wallet(admin).writeContract({ address, abi, functionName, args, gas: 1_000_000n } as never),
     });
     assert.equal(receipt.status, "success", functionName);
   };
