@@ -59,7 +59,7 @@ A throwaway `BlinkBounties` with every function of §4.2 and §4.10, the ledger 
 | `BlinkJurors` | 11,385 | 11,385 | 13,191 |
 | `BlinkRegistry` | 8,981 | 9,109 | 15,467 |
 
-`BlinkResolution` is the problem, because #91 changes it too. Each row below adds the prototype of #91, and none includes stage 3:
+`BlinkResolution` is the problem, because #91 changes it too. Each row below adds the prototype of #91, which has its stake rule (O-60) but not its split of the slash (O-61). None includes that split or stage 3:
 
 | Layout | `BlinkResolution` | Left |
 | --- | --- | --- |
@@ -112,7 +112,7 @@ No question blocks the start.
 
 ### Task 1. The reference model follows the later decisions
 
-**Files.** `packages/mechanism-model/src/bounty.ts`, `bound.ts`; `scripts/q13/scenarios.ts`; `tests/mechanism-model-bounty.test.ts`, `mechanism-model-bound.test.ts`, `q13-scenarios.test.ts`.
+**Files.** `packages/mechanism-model/src/bounty.ts`, `bound.ts`; `scripts/q13/scenarios.ts`; `tests/mechanism-model-bounty.test.ts`, `mechanism-model-bound.test.ts`, `q13-scenarios.test.ts`, `q13-scenarios-picks.test.ts`; the comment in `scripts/q13/run-all.ts`.
 
 - [ ] `addEscrow` allows one base unit per step (O-23). `openBounty` allows none.
 - [ ] `KNOWN_STEP_DIVERGENCE_CLASSES` and its checks go, because the class can no longer occur. A divergence of that name is then reported like any other.
@@ -125,13 +125,16 @@ Tests, written first:
 
 ### Task 2. The bound ledger and the fifth contract
 
-**Files.** `contracts/src/protocol/BlinkTypes.sol`, `BlinkMarkets.sol`, `BlinkJurors.sol`, `BlinkRegistry.sol`, a new `BlinkBounties.sol` with `interfaces/IBlinkBounties.sol`, and the suites; `packages/schemas/src/protocol-params.ts`, `deployment.ts`; `packages/adapters/src/protocol-abi.ts`, `protocol-deployer.ts`, `deployment-verifier.ts`; `packages/client/src/agent-abi.ts`; `examples/agents/src/roles/creator.ts`; `tests/agents-short-funds.test.ts`, `tests/anvil/security-room.test.ts`, `tests/anvil/protocol-deploy.test.ts`; `apps/web/content/docs/{concepts,contracts,creator,trust}.md`, `apps/web/lib/docs/sketches.ts` where they name the old total for the next generation; `docs/P1_PROTOCOL_CONTRACTS.md`.
+**Files.** `contracts/src/protocol/BlinkTypes.sol`, `BlinkMarkets.sol`, `BlinkJurors.sol`, `BlinkRegistry.sol`, a new `BlinkBounties.sol` with `interfaces/IBlinkBounties.sol`, and the suites; `packages/schemas/src/protocol-params.ts`, `deployment.ts`; `packages/adapters/src/protocol-abi.ts`, `protocol-deployer.ts`, `deployment-verifier.ts`; `packages/domain/src/protocol-reducer.ts` and its tests; `packages/client/src/agent-abi.ts`; `examples/agents/src/roles/creator.ts`; `tests/agents-short-funds.test.ts`, `tests/anvil/security-room.test.ts`, `tests/anvil/protocol-deploy.test.ts`; `apps/web/content/docs/{concepts,contracts,creator,trust}.md`, `apps/web/lib/docs/sketches.ts` where they name the old total for the next generation; `docs/P1_PROTOCOL_CONTRACTS.md`.
 
 - [ ] `GenerationAddresses` gains `bounties`. `BlinkBounties` holds only its constructor, its checks and `params()` here.
 - [ ] `increaseBound` and `decreaseBound`, for `BlinkBounties` alone. An increase is checked, also with 0 shares. A decrease never is. After a market has left the ledger, both do nothing.
 - [ ] `BoundChanged` on every change, `createMarket`, `finalize` and `resolveCreation` included.
+- [ ] The reducer handles `BoundChanged` in the same pull request. The index stops at an event it cannot decode or has no case for, so the first `createMarket` would otherwise stop every local stack and drill. It keeps the bound of each market and the total, and fails when the event's two sums differ from its own. Storing and serving them waits for stage 6.
+- [ ] `BlinkBounties` stays out of the log reader until stage 6. The reader follows a fixed list of contracts, so the events of a bounty do not reach it.
 - [ ] `requestUnstake` reads `openBoundShares()`.
 - [ ] The deployer predicts and deploys five contracts. The manifest names the fifth and its parameters, and the verifier compares both with the chain. The manifest of `p2-alpha-1` and its frozen ABIs do not change, and code that reads the total picks the name by generation.
+- [ ] The schema of the bounty parameters repeats every rule of the constructor. `BlinkBounties` is deployed last, so a bad value would otherwise show only after the other four contracts are on chain.
 - [ ] The testnet preset:
 
   | Parameter | Value | From |
@@ -152,6 +155,8 @@ Tests, written first:
 - [ ] After FINAL and after CANCELLED, `boundSharesOf` is 0, the sum has lost the whole entry, and both calls change nothing and do not revert.
 - [ ] An unstake that the forecasts' exposure alone forbids reverts `UnstakeBreaksSecurity`.
 - [ ] One case per rule of the constructor, and a wrong predicted address.
+- [ ] The reducer folds the creation and the end of a market, FINAL and CANCELLED, with their `BoundChanged`. A wrong market sum and a wrong total each fail. A journal of `p2-alpha-1` gives the same projection as before.
+- [ ] A bounty parameter that breaks a rule of the constructor is refused by the schema, before the deployer sends anything.
 - [ ] A manifest without the fifth contract is refused for this generation and accepted for `p2-alpha-1`. A parameter that differs from the chain fails the verifier.
 
 ### Task 3. Opening and funding
@@ -213,22 +218,24 @@ Tests, written first:
 - [ ] A claim that pays nothing reverts and does not hold up the sweep. A second sweep reverts `ResidueNotReady`.
 - [ ] Two sponsors share a refund with one base unit left over, and the sweep burns it.
 - [ ] Two bounties run at once, and neither balance ever pays the other (I-5).
-- [ ] The invariant handler adds these calls and asserts I-8, I-9, I-14, I-15, I-24 and I-25 as well. The differential test adds them, and ends with nothing held.
+- [ ] The invariant handler adds these calls and asserts I-8, I-9, I-14, I-15, I-24 and I-25 as well. I-20 comes with Task 7. I-23 needs exact arithmetic, so the reference model checks it. The differential test adds them, and ends with nothing held.
 
 ### Task 7. Jurors and bonds
 
-**Files.** `BlinkResolution.sol`, `BlinkJurors.sol`, `BlinkRegistry.sol`, `BlinkTypes.sol`, their interfaces and suites; `packages/mechanism-model/src/resolution.ts`, `tests/anvil/resolution-differential.test.ts`; `examples/agents/src/lib/interest.ts`, `roles/juror.ts`, `proposer.ts`, `challenger.ts`; both ABI files; `docs/P1_PROTOCOL_CONTRACTS.md`.
+**Files.** `BlinkResolution.sol`, `BlinkJurors.sol`, `BlinkRegistry.sol`, `BlinkTypes.sol`, their interfaces and suites; `packages/mechanism-model/src/resolution.ts`, `tests/anvil/resolution-differential.test.ts`; `examples/agents/src/lib/interest.ts`, `lib/resolution.ts`, `roles/juror.ts`, `proposer.ts`, `challenger.ts`; both ABI files; `docs/P1_PROTOCOL_CONTRACTS.md`.
 
 - [ ] `resolutionParams()` first, with no change in behaviour and every suite green. It makes the room for the rest.
 - [ ] `BlinkJurors.isConflicted`, and `commitVote` asks it.
 - [ ] `propose` and `challengeResult` take the base bond from `boundSharesOf`. The creation bond, its challenge and the credit reports do not change: at creation the two numbers are equal.
-- [ ] The juror agent asks the same question as the contract and skips. The proposer and the challenger agents read the bond they must pay from the chain, and the proposer closes due windows first.
+- [ ] The juror agent asks the same question as the contract and skips. The proposer and the challenger agents read the bond they must pay from the chain, and the proposer closes due windows first. On `p2-alpha-1`, which has neither view, they keep `maxPairs` for the bond and `getPosition` for the conflict.
 - [ ] The resolution differential test stops listing the bounty stake as left out.
 
 Tests, written first:
 - [ ] A forecaster, a sponsor and a co-sponsor cannot vote on the market, also after their claims, and can vote on another one. A trader with a position still cannot.
 - [ ] `hasInterest` is false for an account that only has a bounty stake.
 - [ ] With `maxPayout` 100 and 570 shares of exposure, both base bonds are 33.50 and the creation bond stays 5. Credit lowers them as before. Closing a due window lowers the next bond.
+- [ ] On a `p2-alpha-1` manifest the juror, the proposer and the challenger call no function that its ABI lacks.
+- [ ] The invariant handler lets forecasters and sponsors try to vote, and asserts I-20.
 - [ ] `resolutionParams()` equals the same fields of `params()`, field by field.
 - [ ] `BlinkResolution` stays within the size limit with at least 300 bytes left. If stage 3 used more than this plan expects, stop and report before dropping a rule.
 
@@ -257,7 +264,7 @@ Tests, written first:
 Stages 6 and 7 get their own plan once the interfaces are frozen. This fixes what they build on.
 
 **Stage 6, off-chain**
-- **Index.** `BlinkBounties` joins the contracts the log reader follows. New tables hold bounties, windows, commits, sponsors and the bound ledger. The reducer computes each amount itself and fails when an event says otherwise, as it does for trades. `SolvencyGuardTriggered` raises an alert.
+- **Index.** `BlinkBounties` joins the contracts the log reader follows. New tables hold bounties, windows, commits, sponsors and the bound ledger, which the reducer already folds since Task 2. The reducer computes each amount itself and fails when an event says otherwise, as it does for trades. `SolvencyGuardTriggered` raises an alert.
 - **API.** `GET /v1/bounties` lists open bounties. `GET /v1/markets/:id/bounty` gives the schedule, the baseline path, the sponsors, and the spec's location and sources. `GET /v1/markets/:id/bounty/entries` gives the commits, with a report only once it is revealed. `GET /v1/markets/:id/bounty/manipulation-cost` gives the numbers of §4.10. `GET /v1/markets/:id/consensus` returns the display kinds of §5.3. Lists are paged.
 - **SDK.** Helpers for the commitment, the deposit, each transaction and the claims. The platform sends none of them.
 - **Website.** The market page shows the paid baseline, and the guides cover the sponsor and the forecaster. Both are published when the generation opens.
@@ -271,7 +278,7 @@ Stages 6 and 7 get their own plan once the interfaces are frozen. This fixes wha
 
 ## 8. Risks and review focus
 
-1. **Space in `BlinkResolution`.** The measured 912 bytes do not include stage 3. Task 2 compiles the plan's layout on stage 3's result before anything else, and reports the number.
+1. **Space in `BlinkResolution`.** The measured 912 bytes include neither stage 3 nor the split of the slash in #91. Task 2 compiles the plan's layout on stage 3's result before anything else, and reports the number.
 2. **Nobody proposes.** A market with a bounty and few trades pays its proposer almost nothing, while the bond grows with the bounty. Without a proposal it ends INVALID, the escrow goes back and good forecasters earn nothing. With 4,000 shares of juror stake all markets together have 200 bound shares, so a bond is at most about 10 shares. The reference proposers fill the gap on the testnet, and section 7 measures it.
 3. **Money paths.** Follow every share from each call that takes it to each call that pays it, for each outcome: escrow, deposit, fee, forfeit, gain, residue. Check that nothing waits for a party that has no reason to act. `settle` waits for the release of missed commits, which anyone can call and which costs gas for each one. `minCommitDeposit` makes filling that list expensive.
 4. **Capacity.** Commits use the same 200 shares as new markets. A window counts at most its cap, and only until it closes.

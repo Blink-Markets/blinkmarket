@@ -1127,6 +1127,8 @@ Worked:
 
 ### 4.5 BlinkJurors changes
 
+*Changed on 2027-01-01: `requestUnstake` reads `openBoundShares()`, and `isConflicted` is new (O-65).*
+
 *Changed on 2026-12-16: the stake token is the vault share and there is no price source, so the attack cost is in shares; balance checks must count stake and rewards together (O-32).*
 
 - **`requestUnstake`** (`contracts/src/protocol/BlinkJurors.sol:111–127`) compares `attackCostMicros() * 10000` with `markets.boundValueAssets() * securityMultipleBps`. Today it uses `openPayoutTotal()` (`:119`).
