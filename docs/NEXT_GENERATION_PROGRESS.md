@@ -301,6 +301,28 @@ Verification of the second fix: all 107 Anvil tests, and `check-changed` against
 
 **Update to `main`, 2026-12-29.** The branch took the branch of Task 4 with its update to `main` at `e94a4c8`. In the agents, `session.ts` keeps the functions of both sides, and the trader joins TAKER as `main` now does (a role that is exiting or was slashed is not joined again) after the check of this task that the stake can be paid. The faucet test of `agents-session.test.ts` has no subject here; its way of holding the gas estimate to one second of the chain moved to the test of a juror's top-up. Four tests from `main` or of this task followed the other side: the account fills test uses the vault manifest, the API key test names a `p2-alpha-1` deployment, the trader of the refusals test is given the asset, and the fake chain of `agents-short-funds.test.ts` has no stake for a role never joined. The results are in the pull request.
 
+### Task 6. Close the stage
+
+**Status.** Implemented, in pull request #156.
+
+**Scope.** The role costs run on Anvil with one claim of 20; the autonomous drill checks at its end that the juror contract's balance covers its four sums; the recorded Lows of stage 1's Task 6 and of stage 2 are fixed; the docs describe one token and the bound in shares.
+
+**Verification.** `pnpm test` 2,478 passed; `pnpm test:anvil` 96; `pnpm test:contracts` 423 and both invariant seeds; the autonomous drill passed all five scenarios on PostgreSQL; `check-changed` passed. The drill and the contract commands ran before the last review fix, which changes only the juror agent's error handling and its README. The CDP test was not run with credentials.
+
+**Review.** One round, approved with no Critical, High or Medium finding. Its two Low findings are fixed.
+
+**What [#64](https://github.com/Blink-Markets/blinkmarket/issues/64), item 8 still needs.** A deployment of the next generation, which needs a go-ahead (`p2-alpha-1` stays exposed until then); the Safe's signature on the manifest and the repeated simulation (stage 8); the website docs (stage 6). Stake bought with faucet USDC is scarce, not sybil-resistant.
+
+**Update to the branch of Task 5, 2026-12-24.** The figures above are from before the update. The branch took `contracts/next-gen-drop-house` as updated there, which brings `main` up to #115. The textual conflicts combined what the two sides say: the comment on `joinOnChain`, the fake chain of the shares test, and the roadmap, which now has the status of stage 1 and the row for stage 2b from `main`. No other change was needed: the role costs still fit one claim of 20 with the new caps, and the merged tree keeps the handling of a failed deposit, approval or stake of this task together with the second read of the share balance of Task 5.
+
+Verification of the update: `pnpm check` (2,685 tests); all 432 Foundry tests and both invariant seeds; all 106 Anvil tests; the autonomous drill with the PGlite backend, all five scenarios; `pnpm test:postgres` (51), `drill:restore:test` and `alpha:local`; `q13:invariants` with 10,000 scenarios; the builds, `test:service-build`, the pages check and `test:images`; the browser tests on Chromium, desktop and mobile (124 passed, 4 skipped); and `check-changed` against the branch of Task 5 (1,628 tests). `images:smoke`, the browser tests on Firefox and WebKit, and `tests/cdp` (which needs credentials) were not run locally.
+
+**The fix of Task 5, 2026-12-24.** The branch took the fix for the review recorded under Task 5. The reserve for a trader role that is not yet joined sits inside the single error handling of this task around the top-up, and the role costs still fit one claim of 20. Verification: `pnpm check` (2,698 tests), all 108 Anvil tests, `check-changed` against the branch of Task 5 (1,641 tests) and the autonomous drill with the PGlite backend, all five scenarios. No contract changed, so the Foundry tests were not run again.
+
+**The second fix of Task 5, 2026-12-25.** The branch took Task 5 again, with the fix from its second review, above. One sentence of "Getting shares" now says that a short role sends nothing for what it cannot pay, since its tick may still send something else. Verification: `pnpm check` (2,706 tests), all 108 Anvil tests, `check-changed` against the branch of Task 5 (1,649 tests) and the autonomous drill with the PGlite backend, all five scenarios. No contract changed, so the Foundry tests were not run again.
+
+**Update to `main`, 2026-12-29.** The branch took the branch of Task 5 with its update to `main` at `e94a4c8`. Three documents conflicted in their wording. No source or test of this task had to change. The results are in the pull request.
+
 ## Stage 2b. Early exit and one trader role
 
 Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026-12-22-next-generation-stage-2b-early-exit.md).

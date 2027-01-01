@@ -493,7 +493,7 @@ contract ResolutionDisputeTest is ProtocolBase {
         vm.warp(clock.now_() + 1 hours); resolution.finalizeDispute(id);
         // The rejected challenge gave the market its lost trading time back, so closeAt moved later: wait for it.
         uint64 closeAt = markets.getMarket(marketId).closeAt;
-        if (block.timestamp < closeAt) vm.warp(closeAt);
+        if (clock.now_() < closeAt) vm.warp(closeAt);
         vm.prank(proposer); resolution.propose(marketId, Outcome.YES, EVIDENCE, "ipfs://evidence");
         vm.prank(challenger); registry.addRoleStake(Role.CHALLENGER, 10 * ONE);
         vm.prank(challenger); uint256 resultId = resolution.challengeResult(marketId, Outcome.NO, EVIDENCE);
