@@ -1,5 +1,7 @@
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { isIP } from "node:net";
+import { fileURLToPath } from "node:url";
 import { assertNoRoleKeys } from "../packages/runtime/src/index.js";
 import { apiConfig, parseCorsOrigins } from "../apps/api/src/config.js";
 import {
@@ -14,10 +16,15 @@ import {
 
 type Env = Map<string, string>;
 
+/** A rule that the environment breaks. The message names the rule and the variable, never its value. */
+export class PreflightFailure extends Error {
+  constructor(code: string, variable?: string) {
+    super(`${code}${variable ? `: ${variable}` : ""}`);
+  }
+}
+
 function fail(code: string, variable?: string): never {
-  console.error(`${code}${variable ? `: ${variable}` : ""}`);
-  process.exitCode = 1;
-  throw new Error("PREFLIGHT_FAILED");
+  throw new PreflightFailure(code, variable);
 }
 
 function parseEnv(text: string): Env {
@@ -99,16 +106,9 @@ function secretLooking(value: string): boolean {
   );
 }
 
-async function main() {
-  const file = process.argv[2];
-  if (!file) fail("PREFLIGHT_USAGE");
-  let source: string;
-  try {
-    source = await readFile(file!, "utf8");
-  } catch {
-    fail("PREFLIGHT_ENV_FILE", "<env-file>");
-  }
-  const env = parseEnv(source!);
+/** Checks the text of an environment file, and throws a PreflightFailure on the first rule it breaks. */
+export function preflight(source: string): void {
+  const env = parseEnv(source);
 
   for (const [name, value] of env)
     if (value.includes("<TO BE PROVIDED")) fail("PREFLIGHT_PLACEHOLDER", name);
@@ -195,15 +195,33 @@ async function main() {
   } catch {
     fail("PREFLIGHT_SERVICE_CONFIGURATION");
   }
+}
 
+async function main() {
+  const file = process.argv[2];
+  if (!file) fail("PREFLIGHT_USAGE");
+  let source: string;
+  try {
+    source = await readFile(file!, "utf8");
+  } catch {
+    fail("PREFLIGHT_ENV_FILE", "<env-file>");
+  }
+  preflight(source!);
   console.log(
     "DEPLOY PREFLIGHT ok: Base Sepolia profile, environment rules passed (offline)",
   );
 }
 
-main().catch((error: unknown) => {
-  if (!(error instanceof Error) || error.message !== "PREFLIGHT_FAILED") {
-    console.error("PREFLIGHT_INTERNAL_ERROR");
+// The real path: started through a symbolic link, the command would otherwise check nothing and exit 0.
+if (
+  process.argv[1] &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+)
+  main().catch((error: unknown) => {
+    console.error(
+      error instanceof PreflightFailure
+        ? error.message
+        : "PREFLIGHT_INTERNAL_ERROR",
+    );
     process.exitCode = 1;
-  }
-});
+  });

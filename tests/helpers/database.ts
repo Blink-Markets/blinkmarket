@@ -14,11 +14,10 @@ const roles = new Set([
 
 export type TestDatabase = Awaited<ReturnType<typeof createTestDatabase>>;
 
-/** A new database with every migration and the test clock overlay applied. */
-async function migratedDatabase() {
-  const db = new PGlite();
-  await migrate({
-    async query(sql, params) {
+/** A connection as `migrate` takes it, over one PGlite session. */
+export function migrationConnection(db: PGlite) {
+  return {
+    async query(sql: string, params?: unknown[]) {
       if (params) return db.query<Record<string, unknown>>(sql, params);
       return {
         rows:
@@ -26,38 +25,49 @@ async function migratedDatabase() {
           [],
       };
     },
-  });
-  await db.exec(
-    await readFile(
-      new URL("./test-clock-overlay.sql", import.meta.url),
-      "utf8",
-    ),
-  );
-  return db;
+  };
 }
 
-let snapshot: Promise<Blob> | undefined;
-/** The data directory of one migrated database, made once per process. */
-function migratedSnapshot() {
-  return (snapshot ??= (async () => {
-    const db = await migratedDatabase();
-    try {
-      return await db.dumpDataDir("none");
-    } finally {
-      await db.close();
-    }
-  })());
+type Clock = "test" | "production";
+const snapshots = new Map<Clock, Promise<Blob>>();
+/** The data directory of one database with every migration applied, made once per process and clock. */
+function migratedSnapshot(clock: Clock) {
+  let snapshot = snapshots.get(clock);
+  if (snapshot === undefined) {
+    snapshot = (async () => {
+      const db = new PGlite();
+      try {
+        await migrate(migrationConnection(db));
+        if (clock === "test")
+          await db.exec(
+            await readFile(
+              new URL("./test-clock-overlay.sql", import.meta.url),
+              "utf8",
+            ),
+          );
+        // A copy starts with a recovery. PostgreSQL then arms a timer that logs its progress, and PGlite never clears it: a copy that a
+        // failed test left open would keep the process, and so the whole run, from ending.
+        await db.exec("ALTER SYSTEM SET log_startup_progress_interval = 0");
+        return await db.dumpDataDir("none");
+      } finally {
+        await db.close();
+      }
+    })();
+    snapshots.set(clock, snapshot);
+  }
+  return snapshot;
 }
 
 /**
- * `fromSnapshot`: load a copy of the data directory of a database this process migrated once, instead of creating and migrating a new
- * one. It is as isolated as a new one (nothing written to it reaches the snapshot or another copy) and takes about a quarter of the
- * time, for a file that needs many of them. The session starts anew, so it carries no setting that a migration may have made in its own.
+ * A database of its own with every migration applied, and the test clock overlay unless `clock` is "production". It loads a copy of
+ * the data directory of a database this process migrated once, which takes about a sixth of the time of migrating a new one. It is as
+ * isolated as a new one: nothing written to it reaches the snapshot or another copy. The session starts anew, so it carries no setting
+ * that a migration may have made in its own. A test of the migrations themselves runs `migrate` on a new PGlite instead.
  */
-export async function createTestDatabase(options: { fromSnapshot?: boolean } = {}) {
-  const db = options.fromSnapshot
-    ? new PGlite({ loadDataDir: await migratedSnapshot() })
-    : await migratedDatabase();
+export async function createTestDatabase(options: { clock?: Clock } = {}) {
+  const db = new PGlite({
+    loadDataDir: await migratedSnapshot(options.clock ?? "test"),
+  });
   // One PGlite session: serialize checkout. This is NOT a multi-connection lock test.
   let previous = Promise.resolve();
   const connect = async () => {
