@@ -73,17 +73,33 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     expect(answer.status(), asked.url()).toBe(200);
     return ((await answer.json()) as { items: Item[] }).items;
   };
+  // What the page still waits for from the API, and when that last changed.
+  const waits = new Set<Request>();
+  let changed = Date.now();
+  page.on("request", (each) => {
+    if (!each.url().startsWith(`${apiUrl}/`)) return;
+    waits.add(each);
+    changed = Date.now();
+  });
+  const ended = (each: Request) => {
+    if (waits.delete(each)) changed = Date.now();
+  };
+  page.on("requestfinished", ended);
+  page.on("requestfailed", ended);
   let shot = 0;
   const look = async (name: string) => {
     // What is still moving is shown as it ends up; the video has the movement.
     await page.screenshot({ path: info.outputPath(`${++shot}-${name}.png`), animations: "disabled" });
   };
   /**
-   * The page has read all it reads, and could show it. Each part says that it reads until it has, and offers "Try again"
-   * when it could not: also for an answer with status 200 that the site does not take, as of an API of another version.
-   * A note or a document that is not there has words of its own.
+   * The page has read all it reads, and could show it: no read is open, and none began or ended for half a second, in
+   * which the page asks for what an answer named and draws it. A part that could not be read offers "Try again", also for
+   * an answer with status 200 that the site does not take, as of an API of another version. A note or a document that is
+   * not there has words of its own.
    */
   const allRead = async () => {
+    const reads = () => (waits.size > 0 ? [...waits].map((each) => each.url()) : Date.now() - changed < 500 ? ["one ended just now"] : []);
+    await expect.poll(reads, { message: "the reads that are still open", intervals: [100] }).toEqual([]);
     await expect(page.getByRole("status").filter({ hasText: /^Reading the / }).or(page.locator('[data-note="reading"]'))).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Try again" }), "parts of the page that could not be read").toHaveCount(0);
   };
@@ -147,13 +163,13 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
   await test.step("a market opens from the list, and again from its address", async () => {
     await page.locator(`a[href$="?id=${item.market.marketId}"]`).first().click();
     await expect(heading).toHaveText(title);
+    // Also because a read that a reload cuts off never ends.
+    await allRead();
     await page.reload();
     await expect(heading).toHaveText(title);
     await expect(page.getByTestId("live-fact-close")).toContainText(utcText(item.market.closeAt));
     await expect(page.getByTestId("live-state")).not.toBeEmpty();
     if (item.consensus !== null) await expect(page.getByTestId("live-consensus")).toHaveText(item.consensus);
-    // Nothing on the page says that a document which a note names is still being read.
-    await page.waitForLoadState("networkidle");
     await allRead();
     await look("market");
   });
