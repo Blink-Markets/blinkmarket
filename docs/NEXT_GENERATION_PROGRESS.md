@@ -195,7 +195,7 @@ Verification of the update: all 441 contract tests passed (the branch of Task 6 
 
 ### Task 2. The ABIs of the shared contracts are frozen
 
-**Status.** Implemented, in pull request #133.
+**Status.** Merged in #133 (`9c0d5b5`).
 
 **Scope.** The ABIs of `p2-alpha-1`'s faucet, test bUSD, token, price source, governor and anchor stand next to the four frozen ones, and `protocolAbiFor` selects all ten by the manifest's `abiHash`. Behaviour does not change.
 
@@ -213,7 +213,7 @@ Verification of the update: `check-changed` against the branch of Task 1 passed 
 
 ### Task 3. The manifest's two shapes
 
-**Status.** Implemented, in pull request #148.
+**Status.** Merged in #148 (`bf3ddf2`).
 
 **Scope.** `blink.deployment/2` accepts the house shape and the vault shape, plus the mixed shape of stage 1's deployer until Task 5 removes it. Every reader handles a vault manifest. The hosted API, worker and indexer, and agents' clients, must run this code before anyone registers a vault manifest.
 
@@ -237,7 +237,7 @@ Verification of the update: `check-changed` against the branch of Task 2 passed 
 
 ### Task 4. Jurors stake shares
 
-**Status.** Merged into the branch of #148 in #149 (`a8f7ee8`), so #148 brings Tasks 3 and 4 to `main` together.
+**Status.** Merged into the branch of #148 in #149 (`a8f7ee8`); #148 (`bf3ddf2`) brought Tasks 3 and 4 to `main` together.
 
 **Scope.** `BlinkJurors` holds one token, the collateral: stakes, withdrawals, slashes and rewards all move it, and `notifyReward` requires the balance to cover all four sums. The attack cost is counted in shares, so the security bound needs no price. The deployer refuses a previous registry whose `addresses()` answer is not 7 words. A juror agent on a vault stakes `BLINK_JUROR_STAKE`.
 
@@ -270,7 +270,7 @@ Verification of the update: 447 Foundry tests and both invariant seeds passed; a
 
 ### Task 5. The house contracts go
 
-**Status.** Implemented, in pull request #153.
+**Status.** Merged in #153 (`27a09d8`).
 
 **Scope.** `BlinkToken`, `FixedPriceSource`, `BlinkFaucet`, `BlinkTestUSD` and `BlinkGovernor` are deleted; `MockUSDC` is under `contracts/src/testing/`. The deployer takes `--asset`, requires Circle's USDC for `base-sepolia` and sends 7 transactions for a fresh deployment. `p2-alpha-1` is served from the frozen ABIs. The Lows recorded for this task are fixed.
 
@@ -303,7 +303,7 @@ Verification of the second fix: all 107 Anvil tests, and `check-changed` against
 
 ### Task 6. Close the stage
 
-**Status.** Implemented, in pull request #156.
+**Status.** Merged in #156 (`693d63e`).
 
 **Scope.** The role costs run on Anvil with one claim of 20; the autonomous drill checks at its end that the juror contract's balance covers its four sums; the recorded Lows of stage 1's Task 6 and of stage 2 are fixed; the docs describe one token and the bound in shares.
 
