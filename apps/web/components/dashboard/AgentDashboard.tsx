@@ -28,9 +28,9 @@ let Ready: typeof import("./Ready").Ready;
 
 async function load(address: string): Promise<Loaded> {
   try {
-    const [{ readAgent }, drawn] = await Promise.all([import("./read-agent.ts"), import("./Ready")]);
+    // Side by side: the reads do not wait for what draws their answer.
+    const [view, drawn] = await Promise.all([import("./read-agent.ts").then(({ readAgent }) => readAgent(address)), import("./Ready")]);
     Ready = drawn.Ready;
-    const view = await readAgent(address);
     return view === null ? { phase: "unknown" } : { phase: "ready", view };
   } catch (reason) {
     // Also when the chunk could not be fetched: for the visitor that is an API that cannot be reached.
