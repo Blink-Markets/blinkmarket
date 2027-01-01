@@ -92,15 +92,17 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     await page.screenshot({ path: info.outputPath(`${++shot}-${name}.png`), animations: "disabled" });
   };
   /**
-   * The page has read all it reads, and could show it: no read is open, and none began or ended for half a second, in
-   * which the page asks for what an answer named and draws it. A part that could not be read offers "Try again", also for
-   * an answer with status 200 that the site does not take, as of an API of another version. A note or a document that is
-   * not there has words of its own.
+   * The page has read all it reads, and could show it: no part says that it reads, no read is open, and none began or
+   * ended for half a second, in which the page draws it. A part that could not be read offers "Try again", also for an
+   * answer with status 200 that the site does not take, as of an API of another version. A note or a document that is not
+   * there has words of its own.
    */
   const allRead = async () => {
+    await expect(page.getByRole("status").filter({ hasText: /^Reading the / }).or(page.locator('[data-note="reading"]'))).toHaveCount(0);
+    // After that, since nothing on the page says that a document which a note names is being read: the page asks for it
+    // before it draws the note.
     const reads = () => (waits.size > 0 ? [...waits].map((each) => each.url()) : Date.now() - changed < 500 ? ["one ended just now"] : []);
     await expect.poll(reads, { message: "the reads that are still open", intervals: [100] }).toEqual([]);
-    await expect(page.getByRole("status").filter({ hasText: /^Reading the / }).or(page.locator('[data-note="reading"]'))).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Try again" }), "parts of the page that could not be read").toHaveCount(0);
   };
   const open = async (name: string) => {
