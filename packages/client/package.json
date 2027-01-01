@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@blink/schemas": "workspace:*",
-    "viem": "2.58.10",
-    "ox": "0.14.67"
+    "viem": "2.58.19",
+    "ox": "0.16.9"
   }
 }

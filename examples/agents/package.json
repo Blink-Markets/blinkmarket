@@ -8,6 +8,6 @@
   },
   "dependencies": {
     "@blink/client": "workspace:*",
-    "viem": "2.58.10"
+    "viem": "2.58.19"
   }
 }

@@ -80,7 +80,7 @@
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "typescript-eslint": "8.77.0",
-    "viem": "2.58.10",
+    "viem": "2.58.19",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   }
