@@ -289,6 +289,7 @@ const calledScripts: Record<string, Record<string, string>> = {
     "test:postgres": "node --import tsx --test --test-concurrency=1 tests/postgres/*.test.ts",
     "test:service-build": "node --test tests/service-build.test.mjs",
     typecheck: "tsc --noEmit && pnpm --filter @blink/web typecheck",
+    "walk:site": "playwright test -c tests/site-walk/playwright.config.ts",
   },
   "apps/web/package.json": {
     build: "pnpm run docs:md && next build",

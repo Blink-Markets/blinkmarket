@@ -198,7 +198,8 @@ export const areas = [
       /^scripts\/(check-contracts|foundry)\.mjs$/,
       /^scripts\/local-alpha\.ts$/,
       /^scripts\/alpha\//,
-      /^tests\/alpha\/web-live\//,
+      // The walk that the deployed site gets, taken here before the merge.
+      /^tests\/(alpha\/web-live|site-walk)\//,
       /^tests\/helpers\//,
     ],
     commands: ["pnpm test:browsers:live"],
@@ -221,6 +222,16 @@ export const areas = [
     ciJob: "autonomous (nightly, not per push)",
     perPush: false,
     note: "nightly in CI, not per push; about 18 minutes; needs TEST_POSTGRES_ADMIN_URL",
+  },
+  {
+    // It reads what is deployed, so it cannot judge a change before the merge; the web-live row can.
+    id: "site-walk",
+    name: "The walk of the deployed site",
+    paths: [/^tests\/site-walk\//],
+    commands: ["pnpm walk:site"],
+    ciJob: "walk (pages.yml, after a deploy)",
+    perPush: false,
+    note: "reads the deployed site and API, about a minute; after the merge, the walk of the next deploy",
   },
   {
     id: "images",

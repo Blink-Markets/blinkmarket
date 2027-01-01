@@ -4,11 +4,12 @@ import { createBlinkClient, forecastTypedData } from "../../../packages/client/s
 import { waitFor } from "../../../scripts/alpha/platform.ts";
 import { ROLE, protocolAbi, startLocalAlpha, type LocalAlpha } from "../../../scripts/local-alpha.ts";
 import { stakeSharesCalls } from "../../helpers/shares.ts";
+import { walkSite, watchPage } from "../../site-walk/walk.ts";
 import { reservePort, startSite } from "./site.ts";
 
 // The main path of the website against the real local stack: Anvil with the deployed contracts, a
 // fresh PostgreSQL database, the API, indexer and worker as separate processes, and the real site
-// build. No response is stubbed or intercepted. Needs TEST_POSTGRES_ADMIN_URL (as `pnpm alpha:local`).
+// build. No response is stubbed or changed. Needs TEST_POSTGRES_ADMIN_URL (as `pnpm alpha:local`).
 //
 // The site shows no quote and no price of a market: its one number is the forecast consensus, which
 // exists once a forecast window with a signed answer has closed. So the test creates a market,
@@ -246,7 +247,7 @@ function utcText(seconds: number) {
 
 const utcSecondsText = (seconds: number) => `${new Date(seconds * 1000).toISOString().slice(0, 19).replace("T", " ")} UTC`;
 
-test("the site lists a market of the local stack and shows it as the API returns it", async ({ page, stack }) => {
+test("the site lists a market of the local stack and shows it as the API returns it", async ({ page, request, stack }, info) => {
   const { apiUrl, siteUrl, seeded } = stack;
   const { marketId, windowScheduledAt } = seeded;
   type Freshness = { windows: { scheduledAt: number; consensusBps: number | null }[] };
@@ -338,4 +339,8 @@ test("the site lists a market of the local stack and shows it as the API returns
   await expect(page.getByRole("tab", { name: /^Positions/ })).toHaveCount(0);
   await page.getByRole("tab", { name: /^Roles/ }).click();
   await expect(page.getByTestId("agent-role").filter({ hasText: "Creator" })).toContainText(new RegExp(`${staked}\\s*stake`));
+
+  // The walk that the deployed site gets after the merge, so that a page it has to follow fails here first.
+  const walked = await page.context().newPage();
+  await walkSite({ page: walked, request, info, siteUrl, apiUrl, problems: await watchPage(walked) });
 });
