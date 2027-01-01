@@ -108,6 +108,42 @@ export async function stubApi(
   return { requests, unexpected };
 }
 
+type ReadEnds = { __readEnds: string[] };
+/**
+ * Records the path of every response whose body the page's own code has read to its end. The end of a response on the
+ * network says nothing about that: the page gets the body later. What the page does with the body follows without a
+ * pause, so a read of this record from the test already finds it done. The function it returns says how
+ * often each path was read.
+ */
+export async function watchReads(page: Page) {
+  await page.addInitScript(() => {
+    const ends: string[] = ((window as unknown as ReadEnds).__readEnds = []);
+    const send = window.fetch.bind(window);
+    window.fetch = async (...request) => {
+      const response = await send(...request);
+      const body = response.body;
+      if (body === null) return response;
+      const open = body.getReader.bind(body) as () => ReadableStreamDefaultReader<Uint8Array>;
+      const getReader = () => {
+        const reader = open();
+        const read = reader.read.bind(reader);
+        reader.read = async () => {
+          const part = await read();
+          if (part.done) ends.push(new URL(response.url).pathname);
+          return part;
+        };
+        return reader;
+      };
+      Object.defineProperty(body, "getReader", { value: getReader });
+      return response;
+    };
+  });
+  return async (paths: readonly string[]) => {
+    const ends = await page.evaluate(() => (window as unknown as ReadEnds).__readEnds);
+    return paths.map((path) => ends.filter((end) => end === path).length);
+  };
+}
+
 export type PagePart = { path: string; part: string | undefined; prefetch: boolean; answered: boolean };
 
 /** The parts of pages that the browser fetches for a link. (Before them, the static export is asked for the page's headers.) */

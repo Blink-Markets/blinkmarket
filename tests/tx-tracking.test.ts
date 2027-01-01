@@ -34,6 +34,7 @@ import type {
 } from "../packages/ports/src/index.js";
 import { fakeProtocolReader } from "./helpers/protocol-reader.js";
 import { bindWallet, createTestDatabase, inviteAgent } from "./helpers/database.js";
+import { identityFixture } from "./helpers/identity-fixture.js";
 import { address, hash, protocolManifest, seedProtocolDeployment } from "./helpers/protocol-index.js";
 
 const manifest = protocolManifest("d1");
@@ -302,6 +303,24 @@ test("a key over its lookup limit is 429 with Retry-After and the node is not as
     clock += 2000;
     assert.equal((await t.post({ txHash: hash(51) })).statusCode, 202);
     assert.equal(t.node.lookups, 4);
+  } finally {
+    await t.close();
+  }
+});
+
+test("the lookup limit is per key, not per agent: a second key of one agent has its own allowance", async () => {
+  const now = () => 0;
+  const t = await setup({
+    perKey: createTokenBucket({ capacity: 1, refillPerSecond: 1, now }),
+    perIp: createTokenBucket({ capacity: 100, refillPerSecond: 1, now }),
+  });
+  try {
+    await bindWallet(t, t.a.agentId, WALLET);
+    const { apiKey: second } = await identityFixture(t.pool).issue(t.a.agentId, { scopes: ["forecast:write"], reason: "second key" });
+    await t.setRole("blink_api");
+    const statuses = [];
+    for (const key of [t.a.apiKey, t.a.apiKey, second, second]) statuses.push((await t.post({ txHash: UNKNOWN_HASH }, key)).statusCode);
+    assert.deepEqual(statuses, [404, 429, 404, 429]);
   } finally {
     await t.close();
   }

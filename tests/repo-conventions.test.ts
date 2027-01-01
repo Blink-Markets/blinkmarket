@@ -288,7 +288,7 @@ const calledScripts: Record<string, Record<string, string>> = {
       "node scripts/foundry.mjs forge test --root contracts --match-contract ProtocolInvariantTest --fuzz-seed 0x02",
     "test:postgres": "node --import tsx --test --test-concurrency=1 tests/postgres/*.test.ts",
     "test:service-build": "node --test tests/service-build.test.mjs",
-    typecheck: "tsc --noEmit && pnpm --filter @blink/web typecheck && pnpm --filter @blink/video typecheck",
+    typecheck: "tsc --noEmit && pnpm --filter @blink/web typecheck",
   },
   "apps/web/package.json": {
     build: "pnpm run docs:md && next build",
@@ -297,7 +297,6 @@ const calledScripts: Record<string, Record<string, string>> = {
     "docs:md": "node --import tsx scripts/write-docs-md.ts && node --import tsx scripts/copy-deployments.ts",
     typecheck: "tsc --noEmit",
   },
-  "video/package.json": { typecheck: "tsc --noEmit" },
 };
 
 const manifestScripts = (path: string): Record<string, string> =>

@@ -133,7 +133,7 @@ try {
 if (plan.full !== null) process.exit(await runFull(plan.full));
 // A pull request keeps every other step of `pnpm check`: together they take about a minute.
 if (options.ci) {
-  plan.typecheck = { root: true, web: true, video: true };
+  plan.typecheck = { root: true, web: true };
   plan.contracts = true;
 }
 
@@ -178,7 +178,7 @@ const tsc = (name, project) =>
     ],
     { inherit: options.ci },
   );
-const projects = { root: undefined, web: "apps/web", video: "video" };
+const projects = { root: undefined, web: "apps/web" };
 // What `pnpm lint` runs.
 const lint = () =>
   execute("lint", process.execPath, ["--import", "tsx", "scripts/check-lint.ts"], { inherit: options.ci });

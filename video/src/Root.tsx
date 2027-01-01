@@ -1,6 +1,7 @@
 import { Composition } from "remotion";
 import { Demo } from "./demo/Demo.tsx";
-import { DEMO_RUN_FILE, calculateDemoMetadata } from "./demo/inputs.ts";
+import { DEMO_RUN_FILE } from "./demo/inputs.ts";
+import { calculateDemoMetadata } from "./demo/metadata.ts";
 import { sampleRun } from "./demo/sample.ts";
 import { demoFrames } from "./demo/time.ts";
 import { Intro } from "./scenes/Intro.tsx";

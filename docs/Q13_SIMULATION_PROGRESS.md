@@ -140,7 +140,7 @@ The pre-flight rulings of plan section 11 stand as decided:
 
 **Tests.**
 - `tests/mechanism-model-invariants.test.ts`: 44 tests, with one hand-built bad state per invariant.
-- `tests/q13-scenarios.test.ts`: 24 tests, most on a 1,500-scenario run of about 80 s.
+- `tests/q13-scenarios.test.ts` and `tests/q13-scenarios-picks.test.ts` (the calibrated picks): 37 tests, most on a 1,500-scenario run.
 - A new CI job, `q13-invariants`, runs the full 10^4 command in parallel with `check`.
 
 **The 10^4 run, seed 1.**

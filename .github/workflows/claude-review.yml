@@ -46,6 +46,8 @@ jobs:
           # from the list of checks.
           GIT_ATTR_SOURCE: origin/main
         run: |
+          # A git diff that fails would else hand awk nothing, and the step would go on.
+          set -o pipefail
           into="$RUNNER_TEMP/claude-review"
           mkdir -p "$into" "$RUNNER_TEMP/main"
           cp -r scripts/claude-review "$RUNNER_TEMP/script"

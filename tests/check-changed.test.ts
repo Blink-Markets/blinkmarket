@@ -106,7 +106,7 @@ test("only files that pnpm test runs are selected, and the conventions test alwa
 
 test("a docs-only change selects only the tests that name the docs, no typecheck and no contracts", () => {
   const plan = planCheck(["docs/GUIDE.md", "docs/ROADMAP.md"], toy(), docsOnly);
-  assert.deepEqual(plan.typecheck, { root: false, web: false, video: false });
+  assert.deepEqual(plan.typecheck, { root: false, web: false });
   assert.equal(plan.contracts, false);
   assert.equal(plan.full, null);
   assert.deepEqual(
@@ -140,15 +140,16 @@ test("every change to what everything depends on falls back to the full pnpm che
   assert.ok(fullSuiteTriggers.length >= 5);
 });
 
-test("the web and video typechecks run only for what they compile", () => {
+test("the web typecheck runs only for what it compiles, and the video has none of its own", () => {
   const typecheck = (path: string) => planCheck([path], toy(), docsOnly).typecheck;
-  assert.deepEqual(typecheck("apps/web/lib/seo.ts"), { root: false, web: true, video: false });
-  assert.deepEqual(typecheck("video/src/time.ts"), { root: false, web: false, video: true });
+  assert.deepEqual(typecheck("apps/web/lib/seo.ts"), { root: false, web: true });
+  // The repository does not install the video's dependencies, so nothing compiles it as a project.
+  assert.deepEqual(typecheck("video/src/time.ts"), { root: false, web: false });
   // The schemas package is compiled by the root program and imported by the web.
-  assert.deepEqual(typecheck("packages/schemas/src/index.ts"), { root: true, web: true, video: false });
-  assert.deepEqual(typecheck("packages/domain/src/math.ts"), { root: true, web: false, video: false });
-  assert.deepEqual(typecheck("tests/alone.test.ts"), { root: true, web: false, video: false });
-  assert.deepEqual(typecheck("docs/GUIDE.md"), { root: false, web: false, video: false });
+  assert.deepEqual(typecheck("packages/schemas/src/index.ts"), { root: true, web: true });
+  assert.deepEqual(typecheck("packages/domain/src/math.ts"), { root: true, web: false });
+  assert.deepEqual(typecheck("tests/alone.test.ts"), { root: true, web: false });
+  assert.deepEqual(typecheck("docs/GUIDE.md"), { root: false, web: false });
 });
 
 test("contracts are compiled when contracts, deployments or the ABIs change", () => {
@@ -308,7 +309,7 @@ test("examples and scripts are compiled by the root program, apps/web is not", (
   assert.equal(typecheck("examples/demo/run.ts").root, true);
   assert.equal(typecheck("scripts/tool.ts").root, true);
   assert.equal(typecheck("apps/api/src/server.ts").root, true);
-  assert.deepEqual(typecheck("apps/web/src/page.ts"), { root: false, web: true, video: false });
+  assert.deepEqual(typecheck("apps/web/src/page.ts"), { root: false, web: true });
 });
 
 test("a test that spawns a script is selected by what the script imports", () => {
@@ -376,7 +377,7 @@ test("the typechecks run one after another with check:contracts first, and node 
     planCheck(["contracts/src/Market.sol", "packages/schemas/src/index.ts", "video/src/time.ts"], toy(), docsOnly),
     toy(),
   );
-  assert.deepEqual(order, { contractsFirst: true, typechecks: ["root", "web", "video"] });
+  assert.deepEqual(order, { contractsFirst: true, typechecks: ["root", "web"] });
   assert.deepEqual(executionOrder(planCheck(["docs/GUIDE.md"], toy(), docsOnly), toy()), {
     contractsFirst: false,
     typechecks: [],
@@ -399,9 +400,9 @@ test("a .mjs file with a .d.mts shim next to it is covered by the root typecheck
     },
   });
   const typecheck = (path: string) => planCheck([path], graph, docsOnly).typecheck;
-  assert.deepEqual(typecheck("scripts/tool.mjs"), { root: true, web: false, video: false });
-  assert.deepEqual(typecheck("scripts/tool.d.mts"), { root: true, web: false, video: false });
-  assert.deepEqual(typecheck("scripts/plain.mjs"), { root: false, web: false, video: false });
+  assert.deepEqual(typecheck("scripts/tool.mjs"), { root: true, web: false });
+  assert.deepEqual(typecheck("scripts/tool.d.mts"), { root: true, web: false });
+  assert.deepEqual(typecheck("scripts/plain.mjs"), { root: false, web: false });
 });
 
 test("a script named inside an inline command string, with quotes or a semicolon, is spawned", () => {
@@ -463,7 +464,7 @@ test("a test is selected when a file it imports changes", () => {
 });
 
 test("the simulation tests run only when their own inputs change", () => {
-  const simulations = ["tests/q13-scenarios.test.ts", "tests/q13-run-all.test.ts"];
+  const simulations = ["tests/q13-scenarios.test.ts", "tests/q13-scenarios-picks.test.ts", "tests/q13-run-all.test.ts"];
   const domainChange = real("packages/domain/src/protocol-reducer.ts");
   const apiChange = real("apps/api/src/server.ts");
   for (const file of simulations) {
@@ -471,11 +472,13 @@ test("the simulation tests run only when their own inputs change", () => {
     assert.ok(!apiChange.includes(file), `${file} must not run for an API change`);
   }
   assert.ok(real("scripts/q13/run-all.ts").includes("tests/q13-run-all.test.ts"));
-  assert.ok(real("packages/mechanism-model/src/index.ts").includes("tests/q13-scenarios.test.ts"));
+  const modelChange = real("packages/mechanism-model/src/index.ts");
+  for (const file of ["tests/q13-scenarios.test.ts", "tests/q13-scenarios-picks.test.ts"])
+    assert.ok(modelChange.includes(file), `${file} must run for a change to the model`);
 });
 
 test("the preflight test runs when the preflight script, or code the script imports, changes", () => {
-  // It spawns `pnpm deploy:preflight`, so it executes everything that script loads.
+  // It imports the script's rules and spawns `pnpm deploy:preflight`, so it executes everything that script loads.
   const preflight = "tests/deploy-preflight.test.ts";
   assert.ok(real("scripts/deploy-preflight.ts").includes(preflight));
   assert.ok(real("apps/api/src/server.ts").includes(preflight));
@@ -483,12 +486,13 @@ test("the preflight test runs when the preflight script, or code the script impo
   assert.ok(!real("apps/web/lib/seo.ts").includes(preflight), "the web app is not part of the preflight");
 });
 
-test("the real web and video sources route to their own typechecks", () => {
+test("the real web sources route to their typecheck, and the video's only through the tests", () => {
   const typecheck = (path: string) => planCheck([path], repo, docsOnly).typecheck;
   assert.equal(typecheck("apps/web/lib/seo.ts").web, true);
-  assert.equal(typecheck("video/src/time.ts").video, true);
   assert.equal(typecheck("packages/schemas/src/index.ts").web, true);
-  assert.equal(typecheck("packages/domain/src/protocol-reducer.ts").video, false);
+  // The root typecheck reads a video module that a unit test imports; no typecheck reads a scene.
+  assert.deepEqual(typecheck("video/src/time.ts"), { root: true, web: false });
+  assert.deepEqual(typecheck("video/src/scenes/Intro.tsx"), { root: false, web: false });
 });
 
 test("the four tests that run another program are selected by what that program loads", () => {
@@ -628,7 +632,7 @@ test("a change to a check, or to what a check reads, is never judged by a select
 // `--ci` is what a pull request runs: the steps of `pnpm check`, with only the unit tests selected.
 test("--ci keeps every step of pnpm check and selects the tests", () => {
   const output = run("--dry-run", "--ci", "--files", "docs/ROADMAP.md");
-  assert.match(output, /^Checks: typecheck root, typecheck web, typecheck video, lint, check:contracts, check:boundaries$/m);
+  assert.match(output, /^Checks: typecheck root, typecheck web, lint, check:contracts, check:boundaries$/m);
   assert.match(output, /^Tests: \d+ of \d+ files/m);
   assert.match(output, /Run order: .*one after another.*node --test concurrency default/);
 });
@@ -729,7 +733,7 @@ test("the tests whose inputs the graph cannot see run for every change that coul
 // The dry runs above print the plan and run nothing. These run `--ci`, the gate of a selected pull
 // request, in a throwaway repository: the real command and selector, with every step a stub that
 // records that it ran and fails when FAIL_STEP names it.
-const gateSteps = ["check:contracts", "typecheck root", "typecheck web", "typecheck video", "lint", "check:boundaries", "tests"];
+const gateSteps = ["check:contracts", "typecheck root", "typecheck web", "lint", "check:boundaries", "tests"];
 
 const recordStep = (name: string) =>
   `require("node:fs").appendFileSync(process.env.STEP_LOG, ${name} + "\\n");\n` +
@@ -874,7 +878,6 @@ test("a local run shows what the lint only observes", () => {
 const ciStepFor: Record<string, string> = {
   "tsc --noEmit": "typecheck root",
   "pnpm --filter @blink/web typecheck > tsc --noEmit": "typecheck web",
-  "pnpm --filter @blink/video typecheck > tsc --noEmit": "typecheck video",
   "node scripts/check-contracts.mjs": "check:contracts",
   "node scripts/check-boundaries.mjs": "check:boundaries",
   "node --import tsx scripts/check-lint.ts": "lint",
@@ -890,10 +893,8 @@ function commandsOf(script: string): { step: string; command: string }[] {
   const expand = (command: string): string[] => {
     const own = /^pnpm ([\w:-]+)$/.exec(command)?.[1];
     if (own !== undefined && root[own] !== undefined) return root[own].split("&&").flatMap((part) => expand(part.trim()));
-    const workspace = /^pnpm --filter @blink\/(web) typecheck$|^pnpm --filter @blink\/(video) typecheck$/.exec(command);
-    if (workspace !== null) {
-      const path = workspace[1] !== undefined ? "apps/web/package.json" : "video/package.json";
-      return scriptsOf(path)["typecheck"]!.split("&&").map((part) => `${command} > ${part.trim()}`);
+    if (command === "pnpm --filter @blink/web typecheck") {
+      return scriptsOf("apps/web/package.json")["typecheck"]!.split("&&").map((part) => `${command} > ${part.trim()}`);
     }
     return [command];
   };

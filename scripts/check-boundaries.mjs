@@ -89,7 +89,7 @@ if (existsSync("examples/llm-agent/src")) {
     }
   }
 }
-// The video is a separate workspace and must not become an application dependency.
+// The video is a package of its own, outside the workspace, and must not become an application dependency.
 for (const root of ["apps", "packages", "examples"]) {
   if (!existsSync(root)) continue;
   const manifests = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -125,7 +125,7 @@ for (const root of ["apps", "packages", "examples"]) {
     for (const { fileName: dep } of ts.preProcessFile(readFileSync(path, "utf8"), true, true).importedFiles) {
       const inside = dep.startsWith(".") && (resolve(dirname(path), dep) + sep).startsWith(videoRoot);
       if (inside || dep === "@blink/video" || dep.startsWith("@blink/video/"))
-        errors.push(`${path}: imports the video workspace ${dep}`);
+        errors.push(`${path}: imports the video package ${dep}`);
     }
   }
 }

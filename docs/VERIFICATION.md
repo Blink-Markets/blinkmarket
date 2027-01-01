@@ -120,10 +120,10 @@ The checks are the paths under "Checks" in [CODEOWNERS](../.github/CODEOWNERS): 
 and actions, CODEOWNERS itself, the pull request template, `REVIEW.md`, `.coderabbit.yaml`,
 `.claude/` except its skills, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, this page,
 `docs/AGENT_PROCESS.md`, `scripts/check-*`, `scripts/verify-plan*`,
-`scripts/ci-plan.*`, `scripts/reliability-checks.*`, `scripts/review-checks.mjs`, the tests that
-guard them, `eslint.config.mjs` and the Playwright configuration. The skills under `.claude/skills/`
-are how-to guides: they are fixed in
-the pull request that finds them wrong.
+`scripts/ci-plan.*`, `scripts/reliability-checks.*`, `scripts/review-checks.mjs`,
+`scripts/claude-review*`, the tests that guard them, `eslint.config.mjs` and the Playwright
+configuration. The skills under `.claude/skills/` are how-to guides: they are fixed in the pull
+request that finds them wrong.
 
 `pnpm-workspace.yaml` has a code owner and is not a check: `tests/repo-conventions.test.ts` holds
 which settings it may have, and that `allowBuilds` names no dependency by a path, git or a URL, so
@@ -326,7 +326,7 @@ fixed, which calls answer a request, and, for actionlint, another project's list
   `ci-ok` cannot wait for another workflow. It would then stay red until the review of the head is
   recorded in the description.
 - pnpm fetches the pinned Node into its store on the first install, whatever Node the machine
-  has, so a cold store (a CI runner without a cache, an image build, the first video build) needs
+  has, so a cold store (a CI runner without a cache, an image build) needs
   nodejs.org once. Without access to it the install fails after retries, with warnings that name
   the URL.
 - The lockfile records no musl build of that Node (resolving one asks

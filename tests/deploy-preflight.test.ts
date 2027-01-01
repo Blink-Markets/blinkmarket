@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import test from "node:test";
+import test, { mock } from "node:test";
 import ts from "typescript";
+import { PreflightFailure, preflight } from "../scripts/deploy-preflight.js";
 
 const root = process.cwd();
 function reads(source: string): Set<string> {
@@ -222,11 +224,43 @@ async function fixture(values: Record<string, string>) {
   return { dir, envFile };
 }
 
+/**
+ * The command as an operator runs it, with everything its process prints. Starting it takes over a second, so only the tests of the
+ * command itself and those that no secret is printed do: a value can leave a process in more ways than `run` sees.
+ */
+function runCommand(...args: string[]) {
+  const { status, stdout, stderr } = spawnSync(
+    "pnpm",
+    ["deploy:preflight", ...args],
+    { cwd: root, encoding: "utf8" },
+  );
+  return { status, output: stdout + stderr };
+}
+
+/** What the rules decide about the file, in this process, with what they write to its output. */
 function run(envFile: string) {
-  return spawnSync("pnpm", ["deploy:preflight", envFile], {
-    cwd: root,
-    encoding: "utf8",
-  });
+  const source = readFileSync(envFile, "utf8");
+  const printed: string[] = [];
+  const write = (chunk: string | Uint8Array) => {
+    printed.push(Buffer.from(chunk).toString("utf8"));
+    return true;
+  };
+  // Nothing else of this process can write between the mocks and their restore: preflight is synchronous.
+  const mocks = [
+    mock.method(process.stdout, "write", write),
+    mock.method(process.stderr, "write", write),
+  ];
+  let status = 0;
+  try {
+    preflight(source);
+  } catch (error) {
+    if (!(error instanceof PreflightFailure)) throw error;
+    status = 1;
+    printed.push(error.message);
+  } finally {
+    for (const mocked of mocks) mocked.mock.restore();
+  }
+  return { status, output: printed.join("") };
 }
 
 test("every mechanically discovered config and runbook command variable is listed", async () => {
@@ -292,13 +326,39 @@ test("placeholder marker rejection does not echo its value", async () => {
     ALERT_WEBHOOK_URL: "<TO BE PROVIDED: private-secret-url>",
   });
   try {
-    const out = run(f.envFile);
+    const out = runCommand(f.envFile);
     assert.notEqual(out.status, 0);
-    assert.match(out.stdout + out.stderr, /PREFLIGHT_PLACEHOLDER/);
-    assert.doesNotMatch(out.stdout + out.stderr, /private-secret-url/);
+    assert.match(out.output, /PREFLIGHT_PLACEHOLDER/);
+    assert.doesNotMatch(out.output, /private-secret-url/);
   } finally {
     await rm(f.dir, { recursive: true, force: true });
   }
+});
+
+test("the command checks the file when it is started through a symbolic link", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "blink-preflight-link-"));
+  try {
+    const link = path.join(dir, "checkout");
+    await symlink(root, link, "dir");
+    const out = spawnSync(
+      process.execPath,
+      ["--import", "tsx", path.join(link, "scripts/deploy-preflight.ts"), path.join(dir, "missing.env")],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.match(out.stderr, /^PREFLIGHT_ENV_FILE: <env-file>$/m);
+    assert.equal(out.status, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the command refuses a missing argument and a file it cannot read", () => {
+  const unnamed = runCommand();
+  assert.equal(unnamed.status, 1);
+  assertCode(unnamed.output, "PREFLIGHT_USAGE");
+  const unreadable = runCommand("/no-such-directory/service-env");
+  assert.equal(unreadable.status, 1);
+  assertCode(unreadable.output, "PREFLIGHT_ENV_FILE");
 });
 
 test("chain mismatch has a distinct refusal code, including mainnet", async () => {
@@ -314,7 +374,7 @@ test("chain mismatch has a distinct refusal code, including mainnet", async () =
     try {
       const out = run(f.envFile);
       assert.notEqual(out.status, 0);
-      assert.match(out.stdout + out.stderr, new RegExp(code));
+      assert.match(out.output, new RegExp(code));
     } finally {
       await rm(f.dir, { recursive: true, force: true });
     }
@@ -346,11 +406,11 @@ test("secret-shaped NEXT_PUBLIC values are rejected without printing values", as
   ] as const) {
     const f = await fixture(baseProfile(dir, { [name]: secret }));
     try {
-      const out = run(f.envFile);
+      const out = runCommand(f.envFile);
       assert.notEqual(out.status, 0);
-      assert.match(out.stdout + out.stderr, /PREFLIGHT_PUBLIC_SECRET/);
+      assert.match(out.output, /PREFLIGHT_PUBLIC_SECRET/);
       assert.doesNotMatch(
-        out.stdout + out.stderr,
+        out.output,
         new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
       );
     } finally {
@@ -369,12 +429,12 @@ test("complete fake Base Sepolia service profile passes offline", async () => {
     }),
   );
   try {
-    const out = run(f.envFile);
-    assert.equal(out.status, 0, out.stdout + out.stderr);
-    console.log(out.stdout.trim());
-    assert.match(out.stdout, /DEPLOY PREFLIGHT ok/);
+    const out = runCommand(f.envFile);
+    assert.equal(out.status, 0, out.output);
+    console.log(out.output.trim());
+    assert.match(out.output, /DEPLOY PREFLIGHT ok/);
     assert.doesNotMatch(
-      out.stdout + out.stderr,
+      out.output,
       /fake-api-caller-token|fake-worker-caller-token|fake-token/,
     );
   } finally {
@@ -423,10 +483,9 @@ test("webhook URLs require HTTPS except for actual loopback hosts", async () => 
         const out = run(f.envFile);
         if (code) {
           assert.notEqual(out.status, 0, host);
-          assertCode(out.stdout + out.stderr, code);
+          assertCode(out.output, code);
         } else {
-          assert.equal(out.status, 0, `${host}: ${out.stdout + out.stderr}`);
-          assert.match(out.stdout, /DEPLOY PREFLIGHT ok/);
+          assert.equal(out.status, 0, `${host}: ${out.output}`);
         }
       } finally {
         await rm(f.dir, { recursive: true, force: true });
@@ -443,7 +502,7 @@ test("test-clock override is forbidden in a Base Sepolia deployment env", async 
   try {
     const out = run(f.envFile);
     assert.notEqual(out.status, 0);
-    assertCode(out.stdout + out.stderr, "PREFLIGHT_TEST_CLOCK_FORBIDDEN");
+    assertCode(out.output, "PREFLIGHT_TEST_CLOCK_FORBIDDEN");
   } finally {
     await rm(f.dir, { recursive: true, force: true });
     await rm(dir, { recursive: true, force: true });
@@ -456,10 +515,10 @@ test("deployer private key is rejected from a service env file", async () => {
     baseProfile(dir, { DEPLOYER_PRIVATE_KEY: "fake-deployer-key-value" }),
   );
   try {
-    const out = run(f.envFile);
+    const out = runCommand(f.envFile);
     assert.notEqual(out.status, 0);
-    assertCode(out.stdout + out.stderr, "PREFLIGHT_DEPLOYER_KEY_FORBIDDEN");
-    assert.doesNotMatch(out.stdout + out.stderr, /fake-deployer-key-value/);
+    assertCode(out.output, "PREFLIGHT_DEPLOYER_KEY_FORBIDDEN");
+    assert.doesNotMatch(out.output, /fake-deployer-key-value/);
   } finally {
     await rm(f.dir, { recursive: true, force: true });
     await rm(dir, { recursive: true, force: true });
@@ -477,8 +536,8 @@ test("role keys are rejected from a service env file by name or by value, withou
     const dir = await mkdtemp(path.join(tmpdir(), "blink-role-key-"));
     const f = await fixture(baseProfile(dir, overrides));
     try {
-      const out = run(f.envFile);
-      const text = out.stdout + out.stderr;
+      const out = runCommand(f.envFile);
+      const text = out.output;
       assert.notEqual(out.status, 0, name);
       assertCode(text, "PREFLIGHT_PLATFORM_ROLE_KEY_FORBIDDEN");
       assert.ok(text.includes(name), name + " is named");
@@ -496,7 +555,7 @@ test("production profile requires an explicit non-stdout alert sink", async () =
     try {
       const out = run(f.envFile);
       assert.notEqual(out.status, 0);
-      assert.match(out.stdout + out.stderr, /PREFLIGHT_ALERT_SINK/);
+      assert.match(out.output, /PREFLIGHT_ALERT_SINK/);
     } finally {
       await rm(f.dir, { recursive: true, force: true });
     }
@@ -512,7 +571,7 @@ test("non-loopback webhook requires HTTPS", async () => {
   try {
     const out = run(f.envFile);
     assert.notEqual(out.status, 0);
-    assert.match(out.stdout + out.stderr, /PREFLIGHT_WEBHOOK_HTTPS/);
+    assert.match(out.output, /PREFLIGHT_WEBHOOK_HTTPS/);
   } finally {
     await rm(f.dir, { recursive: true, force: true });
   }
@@ -523,7 +582,7 @@ async function preflightWith(overrides: Record<string, string>) {
   const f = await fixture(baseProfile(dir, overrides));
   try {
     const out = run(f.envFile);
-    return { status: out.status, output: out.stdout + out.stderr };
+    return out;
   } finally {
     await rm(f.dir, { recursive: true, force: true });
     await rm(dir, { recursive: true, force: true });
@@ -551,7 +610,7 @@ test("API_TRUSTED_PROXIES is required and must name private or loopback proxies"
     const f = await fixture(profile);
     try {
       const out = run(f.envFile);
-      const output = out.stdout + out.stderr;
+      const output = out.output;
       if (code) {
         assert.notEqual(out.status, 0, String(value));
         assertCode(output, code);
