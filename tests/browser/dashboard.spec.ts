@@ -1769,3 +1769,23 @@ test("only a section of the dashboard is gone to, not another place that the URL
   await drawn(page);
   expect([await scrolls(page), await scrolled(page)]).toEqual([[], 0]);
 });
+
+// The header fetches the dashboard from every page, code and all. What draws an agent is the larger part of that code, and
+// is of use only once there is an address, so it comes with the reader.
+test("a page that fetches the dashboard ahead of a visit does not download what draws an agent", async ({ page }) => {
+  await stubApi(page, agentRoutes());
+  const scripts: Promise<string>[] = [];
+  // Only one that has finished has a body to read: leaving a page drops what it still fetches.
+  page.on("requestfinished", (request) => {
+    if (request.resourceType() === "script") scripts.push(request.response().then((response) => response!.text()));
+  });
+  /** Whether a script that has come so far names this test id. */
+  const downloaded = async (testId: string) => (await Promise.all(scripts)).some((script) => script.includes(testId));
+  await page.goto("./team");
+  // The form's part of the dashboard has come: what is fetched with it has come by then.
+  await expect.poll(() => downloaded("agent-invalid")).toBe(true);
+  expect(await downloaded("agent-incomplete")).toBe(false);
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-source")).toBeVisible();
+  expect(await downloaded("agent-incomplete")).toBe(true);
+});
