@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test, { mock } from "node:test";
-import { format } from "node:util";
 import ts from "typescript";
 import { PreflightFailure, preflight } from "../scripts/deploy-preflight.js";
 
@@ -225,7 +224,10 @@ async function fixture(values: Record<string, string>) {
   return { dir, envFile };
 }
 
-/** The command as an operator runs it. Starting it takes over a second, so only the tests of the command itself do. */
+/**
+ * The command as an operator runs it, with everything its process prints. Starting it takes over a second, so only the tests of the
+ * command itself and those that no secret is printed do: a value can leave a process in more ways than `run` sees.
+ */
 function runCommand(...args: string[]) {
   const { status, stdout, stderr } = spawnSync(
     "pnpm",
@@ -235,16 +237,22 @@ function runCommand(...args: string[]) {
   return { status, output: stdout + stderr };
 }
 
-/** What the command decides about the file and prints, in this process. */
+/** What the rules decide about the file, in this process, with what they write to its output. */
 function run(envFile: string) {
+  const source = readFileSync(envFile, "utf8");
   const printed: string[] = [];
-  const print = (...values: unknown[]) => void printed.push(format(...values));
-  const mocks = (["log", "info", "warn", "error"] as const).map((name) =>
-    mock.method(console, name, print),
-  );
+  const write = (chunk: string | Uint8Array) => {
+    printed.push(Buffer.from(chunk).toString("utf8"));
+    return true;
+  };
+  // Nothing else of this process can write between the mocks and their restore: preflight is synchronous.
+  const mocks = [
+    mock.method(process.stdout, "write", write),
+    mock.method(process.stderr, "write", write),
+  ];
   let status = 0;
   try {
-    preflight(readFileSync(envFile, "utf8"));
+    preflight(source);
   } catch (error) {
     if (!(error instanceof PreflightFailure)) throw error;
     status = 1;
@@ -252,7 +260,7 @@ function run(envFile: string) {
   } finally {
     for (const mocked of mocks) mocked.mock.restore();
   }
-  return { status, output: printed.join("\n") };
+  return { status, output: printed.join("") };
 }
 
 test("every mechanically discovered config and runbook command variable is listed", async () => {
@@ -398,7 +406,7 @@ test("secret-shaped NEXT_PUBLIC values are rejected without printing values", as
   ] as const) {
     const f = await fixture(baseProfile(dir, { [name]: secret }));
     try {
-      const out = run(f.envFile);
+      const out = runCommand(f.envFile);
       assert.notEqual(out.status, 0);
       assert.match(out.output, /PREFLIGHT_PUBLIC_SECRET/);
       assert.doesNotMatch(
@@ -507,7 +515,7 @@ test("deployer private key is rejected from a service env file", async () => {
     baseProfile(dir, { DEPLOYER_PRIVATE_KEY: "fake-deployer-key-value" }),
   );
   try {
-    const out = run(f.envFile);
+    const out = runCommand(f.envFile);
     assert.notEqual(out.status, 0);
     assertCode(out.output, "PREFLIGHT_DEPLOYER_KEY_FORBIDDEN");
     assert.doesNotMatch(out.output, /fake-deployer-key-value/);
@@ -528,7 +536,7 @@ test("role keys are rejected from a service env file by name or by value, withou
     const dir = await mkdtemp(path.join(tmpdir(), "blink-role-key-"));
     const f = await fixture(baseProfile(dir, overrides));
     try {
-      const out = run(f.envFile);
+      const out = runCommand(f.envFile);
       const text = out.output;
       assert.notEqual(out.status, 0, name);
       assertCode(text, "PREFLIGHT_PLATFORM_ROLE_KEY_FORBIDDEN");

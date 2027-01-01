@@ -457,24 +457,24 @@ test("a real run at the picks (the quick sweeps' picks) finishes without a harne
 // ---------------------------------------------------------------------------------------------------------------------
 
 // That the same seed gives the same digest is held by the run stopped after three strategies, below: it makes every phase a second time.
-test("another seed gives other random searches and other sampled paths, not only another seed in the files", () => {
-  // The notes and the table headings name the seed, so a run that ignored it would still differ there.
-  const unnamed = (text: string): string => text.replace(/seed:? \d+/g, "seed");
-  for (const id of ["T-1", "T-8", "T-39"]) {
-    const made = (seed: bigint): string => {
-      const { result, rows } = ra.runStrategy(id, { mode: "quick", seed }, registration.amended);
-      return unnamed(JSON.stringify([{ ...result, seconds: 0 }, rows], (_, v: unknown) => (typeof v === "bigint" ? String(v) : v)));
-    };
-    assert.notEqual(made(2n), made(1n), `${id} searches from the seed`);
-  }
-  const { dir, summary } = quick();
+test("a run with another seed is stamped with it and has other random searches and other sampled paths, not only another seed in the files", () => {
+  const first = quick();
+  const dir = scratch();
+  const summary = summaryOf(runAll(quickOptions(dir, { seed: 2n })));
+  assert.equal(summary.seed, "2");
   assert.match(summary.digest, /^[0-9a-f]{64}$/);
-  const other = scratch();
-  runAll(quickOptions(other, { seed: 2n, phases: ["sponsor"] }));
-  assert.equal(readJson(other, "phase-sponsor.json")["seed"], "2");
+  assert.notEqual(summary.digest, first.summary.digest);
+  for (const phase of ["sweeps", "sponsor", "strategies"]) assert.equal(readJson(dir, `phase-${phase}.json`)["seed"], "2", phase);
+
+  // The digest, the hash of the inputs, the notes and the table headings have the seed in them, so a run that ignored it would still
+  // differ there: only the results are compared, without the seed's own number.
+  const unnamed = (text: string): string => text.replace(/seed:? \d+/g, "seed");
+  const searched = (from: string, id: string): string => unnamed(JSON.stringify(stripSeconds(readJson(from, checkpointFile(id))["result"])));
+  for (const id of ["T-1", "T-8", "T-39"]) assert.notEqual(searched(dir, id), searched(first.dir, id), `${id} searches from the seed`);
+  assert.equal(searched(dir, "T-48"), searched(first.dir, "T-48"), "a strategy that searches nothing has the same result, so what differs above is the search");
   const sections = (from: string): string[] => unnamed(read(from, "sponsor-cost.md")).split("\n## ").slice(1);
-  const second = sections(other);
-  const sampled = sections(dir).filter((text, i) => text !== second[i]).map((text) => text.split(",")[0]);
+  const second = sections(dir);
+  const sampled = sections(first.dir).filter((text, i) => text !== second[i]).map((text) => text.split(",")[0]);
   assert.deepEqual(sampled, ["Six scenarios", "Cost against forecasters"], "what has samples: the martingale world and the cost table");
 });
 
