@@ -1,6 +1,6 @@
 import { AbsoluteFill } from "remotion";
 import { shots } from "../script.ts";
-import { useShotTime } from "../time.ts";
+import { useShotTime } from "../shot-time.ts";
 import { Agent } from "../ui/Agent.tsx";
 import { KineticLine } from "../ui/Type.tsx";
 

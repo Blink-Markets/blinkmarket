@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ROLES } from "../video/src/roles.ts";
 import { shots } from "../video/src/script.ts";
-import { shake } from "../video/src/ui/motion.ts";
+import { shake } from "../video/src/ui/shake.ts";
 
 test("role looks, pitches and montage order match the cast", () => {
   assert.deepEqual(ROLES.map(({ id, color, accessory, aspect, pitch }) => [id, color, accessory, aspect, pitch]), [

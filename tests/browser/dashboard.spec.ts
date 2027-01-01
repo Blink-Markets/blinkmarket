@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { AGENT, FAR, JUROR, MARKET_TITLE, accountBody, agentFill, agentPosition, agentRoutes, deploymentBody, fillsBody, leavingRole, listItem, liveRoutes, marketsPageBody, positionsBody, shortRole } from "./live-fixtures.ts";
-import { API_ORIGIN, haveArrived, pageRequests, stubApi, watchErrors, type StubResponse } from "./helpers.ts";
+import { API_ORIGIN, haveArrived, pageRequests, stubApi, watchErrors, watchReads, type StubResponse } from "./helpers.ts";
 
 const open = (address: string) => `./dashboard/?address=${address}`;
 const UNKNOWN = "This address has not registered with Blink. If it is your own wallet, use your agent's address.";
@@ -352,6 +352,7 @@ test("an agent opened again after a while stays when it cannot be read anew, and
 
 test("a Refresh that fails falls back to the newest read, and an agent the API forgot stays", async ({ page }) => {
   await page.clock.install();
+  const readByPage = await watchReads(page);
   let reads = 0;
   const held: (() => void)[] = [];
   const answers = [{ body: accountBody() }, { body: accountBody({ juror: JUROR }) }, { status: 503, body: {} }, { status: 404, body: {} }];
@@ -371,10 +372,11 @@ test("a Refresh that fails falls back to the newest read, and an agent the API f
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect.poll(() => held.length).toBe(2);
   await expect(juror).toHaveCount(0);
-  // The overtaken read ends first and is kept; then the Refresh fails.
-  const overtaken = page.waitForResponse((r) => r.url().endsWith(account) && r.ok());
+  // The overtaken read ends first and is kept; then the Refresh fails. It is kept once the page has read all its parts,
+  // which is later than the network ends them. Of the Refresh only the account is held: its other parts are read too.
   held[0]?.();
-  await (await overtaken).finished();
+  const others = ["/v1/deployment", `${account}/positions`, `${account}/fills`, "/v1/markets", `/v1/forecasters/${AGENT}`];
+  await expect.poll(() => readByPage([account, ...others])).toEqual([2, 3, 3, 3, 3, 3]);
   held[1]?.();
   const notice = page.getByTestId("agent-not-refreshed");
   await expect(notice).toBeVisible();
@@ -385,6 +387,142 @@ test("a Refresh that fails falls back to the newest read, and an agent the API f
   await expect(notice).toBeVisible();
   await expect(juror).toHaveCount(1);
   await expect(page.getByTestId("agent-unknown")).toHaveCount(0);
+});
+
+/**
+ * An agent opened again after a while, whose read on the way Back is held until `release`. The account answers `first`,
+ * then `held` for the read that waits, then `refreshes` in turn.
+ */
+async function overtakenRead(page: Page, first: StubResponse, held: StubResponse, refreshes: StubResponse[]) {
+  await page.clock.install();
+  const readByPage = await watchReads(page);
+  let reads = 0;
+  let release: (() => void) | undefined;
+  await stubApi(page, { ...agentRoutes(), ...liveRoutes(), [account]: async () => {
+    const read = reads++;
+    if (read === 0) return first;
+    if (read > 1) return refreshes[read - 2]!;
+    await new Promise<void>((resolve) => (release = resolve));
+    return held;
+  } });
+  await page.goto(open(AGENT));
+  await page.getByTestId("agent-positions").getByRole("link", { name: MARKET_TITLE }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(MARKET_TITLE);
+  await page.clock.fastForward(31_000);
+  await page.goBack();
+  await expect.poll(() => release !== undefined).toBe(true);
+  /** Lets the held read end, and returns once the page has its answer and had two frames to draw it. */
+  return async () => {
+    const [before] = await readByPage([account]);
+    release!();
+    await expect.poll(() => readByPage([account])).toEqual([before! + 1]);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+}
+
+test("a read that a failed Refresh overtook is shown when it ends well, and the page still says that the Refresh failed", async ({ page }) => {
+  const end = await overtakenRead(page, { body: accountBody() }, { body: accountBody({ juror: JUROR }) }, [{ status: 503, body: {} }]);
+  const juror = page.getByTestId("agent-fact-stake").filter({ hasText: "and 500 BlinkToken as juror" });
+  const notice = page.getByTestId("agent-not-refreshed");
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(notice).toBeVisible();
+  await expect(juror).toHaveCount(0);
+  await end();
+  await expect(juror).toHaveCount(1);
+  await expect(notice).toHaveText("The API returned an error. This is what was read before.");
+});
+
+test("a read that ends after a newer one was shown does not take its place", async ({ page }) => {
+  const end = await overtakenRead(page, { body: accountBody() }, { body: accountBody() }, [{ body: accountBody({ juror: JUROR }) }, { status: 503, body: {} }]);
+  const juror = page.getByTestId("agent-fact-stake").filter({ hasText: "and 500 BlinkToken as juror" });
+  const notice = page.getByTestId("agent-not-refreshed");
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(juror).toHaveCount(1);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(notice).toBeVisible();
+  await end();
+  await expect(juror).toHaveCount(1);
+  await expect(notice).toBeVisible();
+});
+
+/**
+ * An agent opened again whose read on the way Back is overtaken by a Refresh that answers `refresh`, while five other
+ * agents, each left before it arrived, are still being read. `end` lets the five arrive and be kept, which drops the
+ * first, and only then the overtaken read answer `overtaken`; it returns once the page has had two frames to draw that.
+ */
+async function overtakenAfterFiveOthers(page: Page, overtaken: StubResponse, refresh: StubResponse) {
+  await page.clock.install();
+  const readByPage = await watchReads(page);
+  // A Refresh that fails, and that none of the others has a forecasting record.
+  const errors = watchErrors(page, { expectedFailures: [`${API_ORIGIN}${account}`, `${API_ORIGIN}/v1/forecasters/`] });
+  const others = ["11", "22", "33", "44", "55"].map((byte) => `0x${byte.repeat(20)}`);
+  // The list of agents opened before: the way to another agent that keeps what was read.
+  await page.addInitScript((list) => localStorage.setItem("blink-agents", JSON.stringify(list)), others);
+  let reads = 0;
+  let endOvertaken = () => {};
+  const older = new Promise<void>((resolve) => (endOvertaken = resolve));
+  let endOthers = () => {};
+  const held = new Promise<void>((resolve) => (endOthers = resolve));
+  const routes: Parameters<typeof stubApi>[1] = { ...agentRoutes(), [account]: async () => {
+    const read = reads++;
+    if (read === 0) return { body: accountBody() };
+    if (read > 1) return refresh;
+    await older;
+    return overtaken;
+  } };
+  for (const address of others) {
+    routes[`/v1/accounts/${address}`] = async () => {
+      await held;
+      return { body: { ...accountBody(), address } };
+    };
+    routes[`/v1/accounts/${address}/positions`] = { body: positionsBody([]) };
+    routes[`/v1/accounts/${address}/fills`] = { body: fillsBody([]) };
+    routes[`/v1/forecasters/${address}`] = { status: 404, body: {} };
+  }
+  await stubApi(page, routes);
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  await page.clock.fastForward(31_000);
+  // Five others, each left before it arrived.
+  for (const address of others) {
+    await page.getByTestId("agent-opened").getByTitle(address).click();
+    await expect(page).toHaveURL(new RegExp(`\\?address=${address}$`));
+    await expect(page.getByRole("status").filter({ hasText: "Reading the agent" })).toBeVisible();
+  }
+  // Back to the first: it is old, so it is read again behind what is kept, and a Refresh overtakes that read.
+  await page.getByTestId("agent-opened").getByTitle(AGENT).click();
+  await expect.poll(() => reads).toBe(2);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  const end = async () => {
+    endOthers();
+    await expect.poll(() => readByPage(others.map((address) => `/v1/accounts/${address}`))).toEqual([1, 1, 1, 1, 1]);
+    const [before] = await readByPage([account]);
+    endOvertaken();
+    await expect.poll(() => readByPage([account])).toEqual([before! + 1]);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+  return { end, errors };
+}
+
+test("a read that fails after five other agents were kept leaves the agent on screen", async ({ page }) => {
+  // Read to its end and refused: the page's own record of that says when the read has failed.
+  const { end, errors } = await overtakenAfterFiveOthers(page, { body: {} }, { status: 503, body: {} });
+  const notice = page.getByTestId("agent-not-refreshed");
+  await expect(notice).toBeVisible();
+  await end();
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  await expect(notice).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a read that ends well after five other agents were kept does not replace what a Refresh brought", async ({ page }) => {
+  const { end, errors } = await overtakenAfterFiveOthers(page, { body: accountBody() }, { body: accountBody({ juror: JUROR }) });
+  const juror = page.getByTestId("agent-fact-stake").filter({ hasText: "and 500 BlinkToken as juror" });
+  await expect(juror).toHaveCount(1);
+  await end();
+  await expect(juror).toHaveCount(1);
+  await expect(page.getByTestId("agent-not-refreshed")).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test("a juror who is leaving with an open vote is told of both waits", async ({ page }) => {
@@ -1527,6 +1665,14 @@ test("a dashboard opened or reloaded at a section goes to it, at once and below 
   await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
   await drawn(page);
   expect([await scrolls(page), await scrolled(page)]).toEqual([[["trades", null]], 0]);
+});
+
+test("a dashboard opened at a section moves the focus to it, with no ring", async ({ page }) => {
+  await stubApi(page, agentRoutes());
+  await page.goto(`${open(AGENT)}#trades`);
+  const section = page.locator("section#trades");
+  await expect(section).toBeFocused();
+  await expect(section).toHaveCSS("outline-style", "none");
 });
 
 // Where Back puts such a page is the browser's choice (for a URL with a place in it): the page adds no jump of its own.

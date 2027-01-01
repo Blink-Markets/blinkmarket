@@ -8,12 +8,13 @@
 import { OUTCOME, ROLE, resolutionAbiFor, resolutionRulesOf } from "@blink/client";
 import type { AgentContext } from "../lib/env.ts";
 import { confirmedHead, scanBestEffort, scanEvents, withScanBudget } from "../lib/events.ts";
-import type { RoleTick } from "../lib/loop.ts";
+import { logTickError, type RoleTick } from "../lib/loop.ts";
 import {
   actedOn,
   approveBond,
   attempt,
   bondOf,
+  canPay,
   chainSeconds,
   choiceFor,
   listAll,
@@ -22,7 +23,7 @@ import {
   uploadEvidence,
   viewOf,
 } from "../lib/resolution.ts";
-import { InsufficientFunds, ensureRoleShares, ensureVaultShares } from "../lib/session.ts";
+import { DepositFailed, ensureRole, ensureVaultShares, sharesWithoutDeposit } from "../lib/session.ts";
 
 /** Market ids this proposer has proposed on, and dispute ids it has appealed (`state.acted`). */
 const PROPOSED = "proposer.proposed";
@@ -31,7 +32,37 @@ const APPEAL_INTENT = "proposer.appeal-intent";
 /** The cursor of this proposer's own `Appealed` events (`state.chain.scans`); its facts are dispute ids. */
 const APPEAL_SCAN = "proposer.appeals";
 
-async function proposeDue(ctx: AgentContext, now: number) {
+/**
+ * What the appeals of one tick wait for: the bonds of those that should be on the chain and are not. Nothing
+ * else of the tick spends them.
+ */
+type Waiting = {
+  /** Saved appeals: the node may hold one and mine it at any time, so their bonds stay in shares. */
+  saved: bigint;
+  /** Appeals not sent because of a failed deposit: the asset may hold their bonds until one works. */
+  unsent: bigint;
+  depositFailed: boolean;
+};
+
+/**
+ * Whether `bond` may be spent now: shares are deposited for it and for all that waits. Once a deposit has failed
+ * (logged here) no other is tried in the tick, and it is paid from the shares held, if what waits stays covered.
+ * "short": it cannot be paid at all.
+ */
+async function payable(ctx: AgentContext, waiting: Waiting, bond: bigint): Promise<"pay" | "wait" | "short"> {
+  const total = waiting.saved + waiting.unsent + bond;
+  if (waiting.depositFailed) return sharesWithoutDeposit(ctx, waiting.saved + bond, total);
+  try {
+    return (await canPay(ensureVaultShares(ctx, total))) ? "pay" : "short";
+  } catch (error) {
+    if (!(error instanceof DepositFailed)) throw error;
+    logTickError(ctx, error.cause);
+    waiting.depositFailed = true;
+    return "wait";
+  }
+}
+
+async function proposeDue(ctx: AgentContext, now: number, waiting: Waiting) {
   const proposed = actedOn(ctx, PROPOSED);
   for (const item of await listAll(ctx, "OPEN")) {
     const { market } = item;
@@ -42,9 +73,10 @@ async function proposeDue(ctx: AgentContext, now: number) {
     if (!answer) continue;
     const choice = choiceFor(ctx, answer.outcome);
     if (choice === undefined) continue;
-    const evidenceHash = await uploadEvidence(ctx, answer.evidence);
     const bond = await bondOf(ctx, ROLE.PROPOSER, ctx.deployment.params.proposerBondBps, market.maxPairs);
-    await ensureRoleShares(ctx, "proposer", bond);
+    await ensureRole(ctx, "proposer");
+    if ((await payable(ctx, waiting, bond)) !== "pay") continue;
+    const evidenceHash = await uploadEvidence(ctx, answer.evidence);
     await approveBond(ctx, bond);
     const fields = { marketId: market.marketId };
     const done = await attempt(
@@ -78,7 +110,7 @@ const appealsSpec = (ctx: AgentContext) => ({
 const scanAppeals = (ctx: AgentContext, upTo: number) => scanEvents(ctx, appealsSpec(ctx), { upTo });
 
 /** Appeals a settled round that went against this agent's proposal, once per dispute, while the appeal window is open. */
-async function appealLost(ctx: AgentContext, now: number) {
+async function appealLost(ctx: AgentContext, now: number, waiting: Waiting) {
   const appealed = actedOn(ctx, APPEALED);
   const { params } = ctx.deployment;
   // Read every tick, so that the cursor stays at the head and an appeal window is never spent catching
@@ -110,36 +142,46 @@ async function appealLost(ctx: AgentContext, now: number) {
         continue;
       }
       // Whether an appeal of this dispute is on the chain is not known until the scan has reached the confirmed block.
-      if (!appeals.complete) continue;
-      if (existing && nonce! <= existing.nonce) {
-        try {
-          await ctx.walletClient.writeContract({ address: resolutionAddress(ctx), abi: resolutionAbiFor(ctx.deployment),
-            functionName: "appeal", args, nonce: existing.nonce, gas: 1_000_000n });
-        } catch (error) {
-          if (!/already known|underpriced|nonce too low|nonce provided .* is lower/i.test(String(error))) throw error;
-        }
+      if (!appeals.complete && !existing) continue;
+      const { dispute: d, round } = await readDispute(ctx, BigInt(dispute.disputeId));
+      const bond = d.lastBond * 2n;
+      // Whether the contract would take an appeal now. Lost: the settled round did not lead with the proposed
+      // outcome; a restarted round is not a settled result. An appeal starts a round that must end, with
+      // appealSeconds left to settle it, before the market's hard deadline.
+      const open =
+        round.settled && !round.restarted && round.leadingChoice !== OUTCOME[proposal.outcome] &&
+        now < Number(round.appealEnd) && d.appealRound + 1 < params.maxRounds &&
+        now + params.commitSeconds + params.revealSeconds + params.appealSeconds < market.hardDeadline;
+      if (!appeals.complete) {
+        if (open) waiting.saved += bond;
         continue;
+      }
+      if (existing && nonce! <= existing.nonce) {
+        if (open) {
+          waiting.saved += bond;
+          try {
+            await ctx.walletClient.writeContract({ address: resolutionAddress(ctx), abi: resolutionAbiFor(ctx.deployment),
+              functionName: "appeal", args, nonce: existing.nonce, gas: 1_000_000n });
+          } catch (error) {
+            if (!/already known|underpriced|nonce too low|nonce provided .* is lower/i.test(String(error))) throw error;
+          }
+          continue;
+        }
+        // Not to be sent. One that no node holds is forgotten, so that a later appeal gets an approval of its own.
+        const pending = await ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockTag: "pending" });
+        if (pending > existing.nonce) continue;
       }
       if (existing) {
         ctx.state.data.acted[APPEAL_INTENT] = intents.filter((value) => JSON.parse(value).disputeId !== dispute.disputeId);
         await ctx.state.save();
       }
-      const { dispute: d, round } = await readDispute(ctx, BigInt(dispute.disputeId));
-      // Lost: the settled round did not lead with the proposed outcome. Restarted rounds are not settled results.
-      if (!round.settled || round.restarted || round.leadingChoice === OUTCOME[proposal.outcome]) continue;
-      if (now >= Number(round.appealEnd) || d.appealRound + 1 >= params.maxRounds) continue;
-      // An appeal starts a round that must end, with appealSeconds left to settle it, before the market's hard deadline.
-      if (now + params.commitSeconds + params.revealSeconds + params.appealSeconds >= market.hardDeadline) continue;
-      if (!view || !(await ctx.model.appeal(view))) continue;
+      if (!open || !view || !(await ctx.model.appeal(view))) continue;
       // No role check: whoever has posted in this dispute may appeal without the role. A bond that cannot be paid
       // (already logged) leaves the other appeals and the proposals of this tick to go on; it is asked again next tick.
-      try {
-        await ensureVaultShares(ctx, d.lastBond * 2n);
-      } catch (error) {
-        if (!(error instanceof InsufficientFunds)) throw error;
-        continue;
-      }
-      await approveBond(ctx, d.lastBond * 2n);
+      const verdict = await payable(ctx, waiting, bond);
+      if (verdict === "wait") waiting.unsent += bond;
+      if (verdict !== "pay") continue;
+      await approveBond(ctx, bond);
       const fields = { marketId: market.marketId, disputeId: dispute.disputeId };
       // A saved intent prevents another appeal while its transaction may still be pending.
       const appealNonce = await ctx.publicClient.getTransactionCount({ address: ctx.account.address, blockTag: "pending" });
@@ -161,7 +203,7 @@ async function appealLost(ctx: AgentContext, now: number) {
       appealed.push(dispute.disputeId);
       ctx.state.data.acted[APPEAL_INTENT] = actedOn(ctx, APPEAL_INTENT).filter((value) => JSON.parse(value).disputeId !== dispute.disputeId);
       await ctx.state.save();
-      if (done) ctx.log("appealed", { ...fields, bond: (d.lastBond * 2n).toString() });
+      if (done) ctx.log("appealed", { ...fields, bond: bond.toString() });
     }
   }
 }
@@ -169,6 +211,7 @@ async function appealLost(ctx: AgentContext, now: number) {
 export const proposer: RoleTick = (ctx) =>
   withScanBudget(ctx, async () => {
     const now = await chainSeconds(ctx);
-    await appealLost(ctx, now);
-    await proposeDue(ctx, now);
+    const waiting: Waiting = { saved: 0n, unsent: 0n, depositFailed: false };
+    await appealLost(ctx, now, waiting);
+    await proposeDue(ctx, now, waiting);
   }, "proposer");

@@ -50,8 +50,10 @@ try {
 const spent = `${(result?.total_cost_usd ?? 0).toFixed(2)} USD, ${result?.num_turns ?? 0} turns`;
 if (result?.subtype === "success" && result.structured_output) {
   const { summary, findings } = result.structured_output;
-  // The next job gets the review in one environment variable, which Linux holds to 128 KiB.
-  const cut = (value, length) => value.slice(0, length);
+  // The next job gets the review in one environment variable, which Linux holds to 128 KiB. So each text is cut by
+  // its bytes, at a whole character, without the control characters that JSON writes in six.
+  const cut = (value, bytes) =>
+    new TextDecoder().decode(Buffer.from(value.replace(/[\0-\x08\x0b-\x1f]/g, "")).subarray(0, bytes), { stream: true });
   const review = {
     summary: cut(summary, 4000),
     findings: findings.slice(0, 20).map((one) => ({ ...one, file: cut(one.file, 300), title: cut(one.title, 300), failure: cut(one.failure, 1200) })),
