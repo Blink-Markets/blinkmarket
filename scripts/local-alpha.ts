@@ -48,14 +48,14 @@ export const protocolAbi = typedAbi as unknown as Record<ProtocolContractName, A
 export const ROLE = {
   CREATOR: 0,
   MAKER: 1,
-  TAKER: 2,
-  FORECASTER: 3,
+  TRADER: 2,
   PROPOSER: 4,
   CHALLENGER: 5,
   JUROR: 6,
 } as const;
 
-const ROLE_NAMES = Object.keys(ROLE) as (keyof typeof ROLE)[];
+/** By number, not by position: number 3 is retired. */
+const roleNameOf = (role: number) => (Object.keys(ROLE) as (keyof typeof ROLE)[]).find((name) => ROLE[name] === role)!;
 
 /**
  * Waits until the index shows `address` registered with every role in `roles`. The index counts as
@@ -74,7 +74,7 @@ export async function waitForIndexedRoles(
   roles: readonly number[],
   options: { timeoutMs?: number; everyMs?: number } = {},
 ) {
-  const names = roles.map((role) => ROLE_NAMES[role]!);
+  const names = roles.map(roleNameOf);
   await waitFor(
     "indexed registration" + (names.length ? " and roles " + names.join(", ") : "") + " of " + address.toLowerCase(),
     async () => {

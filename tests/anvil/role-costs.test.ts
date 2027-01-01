@@ -79,7 +79,7 @@ test(
       }
       const spent = async (name: (typeof names)[number]) => start[name] - (await held(who[name]));
 
-      await join(who.forecaster, ROLE.FORECASTER);
+      await join(who.forecaster, ROLE.TRADER);
       // The juror stakes the agents' default of 10 shares, before the dispute takes its snapshot.
       await run(who.juror, stakeSharesCalls(d, 10n * WAD));
 
@@ -120,7 +120,7 @@ test(
       await write(who.maker, markets!, protocolAbi.markets, "depositMaker", [makerBalanceUnitsOf(params) * WAD]);
 
       // The taker buys at the highest price a quote can name.
-      await join(who.trader, ROLE.TAKER);
+      await join(who.trader, ROLE.TRADER);
       const now = (await anvil.publicClient.getBlock()).timestamp;
       const quote: QuoteFields = {
         marketId: String(own.id),

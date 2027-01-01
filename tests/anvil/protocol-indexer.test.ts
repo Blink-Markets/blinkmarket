@@ -23,7 +23,7 @@ import {
   rebuildChainProjection,
 } from "../../packages/application/src/chain-indexer.ts";
 import { foldProtocolEvents } from "../../packages/domain/src/protocol-reducer.ts";
-import { collateralOf, quoteTypes, RoleName } from "../../packages/schemas/src/index.ts";
+import { collateralOf, quoteTypes, roleNamesOf } from "../../packages/schemas/src/index.ts";
 import { deployAlphaProtocol, startAnvil } from "../helpers/anvil.ts";
 import { createTestDatabase } from "../helpers/database.ts";
 import { seedProtocolDeployment } from "../helpers/protocol-index.ts";
@@ -139,7 +139,8 @@ test(
                 : "UNUSED",
           );
         for (const a of p.accounts.values())
-          for (const [i, role] of RoleName.options.entries()) {
+          for (const [i, role] of roleNamesOf().entries()) {
+            if (role === null) continue;
             assert.equal(
               await publicReader.hasRole(a.address, role),
               await anvil.publicClient.readContract({
@@ -670,12 +671,14 @@ test(
         const ts = Number(settled.cursor.blockTimestamp);
         assert.ok(settled.p.accounts.size >= 8);
         for (const a of settled.p.accounts.values())
-          for (const [i, role] of RoleName.options.entries())
+          for (const [i, role] of roleNamesOf().entries()) {
+            if (role === null) continue;
             assert.equal(
               await publicReader.creditAt(a.address, role, ts),
               Number(await view("registry", "creditOf", [a.address, i])),
               `${a.address} ${role}`,
             );
+          }
         // The dispute moved credit: the winning proposer gained and the losing challenger lost.
         assert.ok(
           (await publicReader.creditAt(addr("proposer"), "PROPOSER", ts)) >

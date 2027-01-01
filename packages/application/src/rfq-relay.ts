@@ -14,6 +14,7 @@ import {
   SignedQuote,
   quoteTypes,
   type ProtocolMarket,
+  type RoleName,
 } from "@blink/schemas";
 import { tradable } from "@blink/domain";
 import {
@@ -74,6 +75,8 @@ export function createRfqService(deps: {
     markets: string;
     maxFillShares: number;
     unit: bigint;
+    /** The role that fills quotes (`participantRolesOf`). */
+    tradeRole: RoleName;
     feeBps?: number | undefined;
     makerFeeShareBps?: number | undefined;
   };
@@ -92,7 +95,7 @@ export function createRfqService(deps: {
     if (!principal.address) throw new IdentityError(403, "NOT_REGISTERED");
     return { address: lower(principal.address), keyId: principal.keyId };
   }
-  const requireRole = async (address: string, role: "TAKER" | "MAKER") => {
+  const requireRole = async (address: string, role: RoleName) => {
     if (!(await deps.reader.hasRole(address, role)))
       throw refuse(403, "ROLE_REQUIRED", { role });
   };
@@ -114,7 +117,7 @@ export function createRfqService(deps: {
       });
     const now = await clock();
     const market = await readFreshIndex(deps.reader, async () => {
-      await requireRole(taker, "TAKER");
+      await requireRole(taker, deps.deployment.tradeRole);
       return deps.reader.market(body.data.marketId);
     });
     if (!market) throw new IdentityError(404, "NOT_FOUND");

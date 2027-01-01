@@ -1,19 +1,21 @@
-import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge, hasHouseContracts } from "@blink/client";
+import { BlinkApiError, ROLE, agentAbi, collateralOf, createBlinkClient, checkWalletChallenge, forecastRoleIdOf, hasHouseContracts } from "@blink/client";
 import { BaseError, ContractFunctionRevertedError, type Hex } from "viem";
 import type { AgentContext, RoleName } from "./env.ts";
 import { failureCode } from "./events.ts";
 
-/** The registry role each role name joins. A keeper holds no role: finalizing is permissionless. */
-export const ROLE_ID: Record<RoleName, number | null> = {
+/** The registry role each role name joins, the forecaster's aside. A keeper holds no role: finalizing is permissionless. */
+const ROLE_ID: Record<Exclude<RoleName, "forecaster">, number | null> = {
   creator: ROLE.CREATOR,
   maker: ROLE.MAKER,
-  trader: ROLE.TAKER,
-  forecaster: ROLE.FORECASTER,
+  trader: ROLE.TRADER,
   proposer: ROLE.PROPOSER,
   challenger: ROLE.CHALLENGER,
   juror: ROLE.JUROR,
   keeper: null,
 };
+/** A forecaster joins the trader's role, except on p2-alpha-1, which has one of its own. */
+const roleIdOf = (ctx: AgentContext, name: RoleName) =>
+  name === "forecaster" ? forecastRoleIdOf(ctx.deployment) : ROLE_ID[name];
 
 /** Refusals of a wallet proof that pass: the index has not caught up, or the node did not check the signature. */
 const KEY_RETRYABLE = ["NOT_REGISTERED", "INDEX_STALE", "SIGNATURE_CHECK_UNAVAILABLE"];
@@ -250,7 +252,7 @@ export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Prom
 const leftOut = new WeakMap<AgentContext, Set<RoleName>>();
 
 const requireRole = async (ctx: AgentContext, role: RoleName) => {
-  if (!(await roleHeld(ctx, ROLE_ID[role]!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_HELD`);
+  if (!(await roleHeld(ctx, roleIdOf(ctx, role)!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_HELD`);
 };
 
 /**
@@ -327,13 +329,16 @@ const jurorStaked = (ctx: AgentContext) =>
 
 /**
  * The collateral onboarding has still to spend, the juror's stake aside: the fee if unregistered, and a stake for
- * every role it can still join (the trader's too, which it joins when it first trades). What a role spends after that
+ * every role it can still join (the trader's too, which it joins when it first trades). An agent that
+ * forecasts and trades under one role stakes once. What a role spends after that
  * (the maker's working balance, a bond) is not counted: the role asks for it itself (see `ensureShares`).
  */
 function owedCollateral(ctx: AgentContext, registered: boolean, joinable: ReadonlySet<RoleName>): bigint {
   const { params } = ctx.deployment;
   const owed = registered ? 0n : BigInt(params.registrationFee);
-  return owed + BigInt(joinable.size) * BigInt(params.minRoleStake);
+  // Two names can stand for one role: it is staked once.
+  const roles = new Set([...joinable].map((name) => roleIdOf(ctx, name)));
+  return owed + BigInt(roles.size) * BigInt(params.minRoleStake);
 }
 
 /**
@@ -344,7 +349,7 @@ async function joinableRoles(ctx: AgentContext, registered: boolean): Promise<Se
   const joinable = new Set<RoleName>();
   const refused = new Set<RoleName>();
   for (const name of ctx.roles) {
-    const role = ROLE_ID[name];
+    const role = roleIdOf(ctx, name);
     // Registration alone holds the JUROR role, and without it no role was ever joined.
     if (role === null || name === "juror") continue;
     const state = registered ? await roleState(ctx, role) : "joinable";
@@ -380,7 +385,7 @@ async function goOnUnclaimed(ctx: AgentContext, owed: bigint, error: unknown): P
 
 /**
  * The chain steps of `onboard`, each only when it is missing: hold enough collateral, register, join every role
- * except the trader (which joins TAKER when it first trades), and stake a juror (see `stakeJuror`). On a vault
+ * except the trader (which joins its role when it first trades, unless it also forecasts under it), and stake a juror (see `stakeJuror`). On a vault
  * deployment the agent needs only what it has not yet spent, and nothing is sent when it cannot pay for all of
  * it (when interest booked during its deposit leaves it short, the deposit is all that is sent); then any asset it
  * still holds is deposited (see `depositHeld`). A juror that already has stake goes on whatever it cannot pay or
@@ -455,7 +460,7 @@ export async function joinOnChain(ctx: AgentContext): Promise<void> {
 
   for (const name of joinable) {
     if (name === "trader") continue;
-    const role = ROLE_ID[name];
+    const role = roleIdOf(ctx, name);
     await send(ctx, "APPROVE_STAKE", {
       address: collateral,
       abi: agentAbi.usd,
@@ -522,7 +527,7 @@ async function stakeJuror(ctx: AgentContext) {
     if (!hasHouseContracts(deployment)) {
       // A first stake was counted together with the trader's stake; a top-up must not spend it.
       const reserved =
-        staked > 0n && ctx.roles.includes("trader") && (await roleState(ctx, ROLE.TAKER)) === "joinable"
+        staked > 0n && ctx.roles.includes("trader") && (await roleState(ctx, ROLE.TRADER)) === "joinable"
           ? BigInt(deployment.params.minRoleStake)
           : 0n;
       await ensureShares(ctx, amount + reserved);

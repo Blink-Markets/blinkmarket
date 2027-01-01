@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Address, Hash, Uint256 } from "./core.ts";
+import type { ResolutionRules } from "./protocol-params.ts";
 
 // Read-model types for the P1 protocol. Times are unix seconds as number; uint256 values are
 // decimal strings; addresses are lowercase 0x hex.
@@ -10,11 +11,26 @@ export const RoleName = z.enum([
   "MAKER",
   "TAKER",
   "FORECASTER",
+  "TRADER",
   "PROPOSER",
   "CHALLENGER",
   "JUROR",
-]); // index = P1 Role enum value
+]); // every name of every generation; `roleNamesOf` gives a deployment's numbers
 export type RoleName = z.infer<typeof RoleName>;
+
+const roleNames: Record<ResolutionRules, readonly (RoleName | null)[]> = {
+  "p2-alpha-1": ["CREATOR", "MAKER", "TAKER", "FORECASTER", "PROPOSER", "CHALLENGER", "JUROR"],
+  current: ["CREATOR", "MAKER", "TRADER", null, "PROPOSER", "CHALLENGER", "JUROR"],
+};
+/** The names of a deployment's role numbers, by number; null is a retired number. Absent rules mean current. */
+export const roleNamesOf = (rules: ResolutionRules = "current") => roleNames[rules];
+/** The role that fills quotes and the role that forecasts: one since p2-alpha-1, which has two. */
+export const participantRolesOf = (
+  rules: ResolutionRules = "current",
+): { trade: RoleName; forecast: RoleName } =>
+  rules === "p2-alpha-1"
+    ? { trade: "TAKER", forecast: "FORECASTER" }
+    : { trade: "TRADER", forecast: "TRADER" };
 export const MarketStateName = z.enum([
   "PENDING",
   "OPEN",
@@ -40,7 +56,8 @@ export type IndexHealth = z.infer<typeof IndexHealth>;
 export const ProtocolAccount = z.object({
   address: Address,
   registered: z.boolean(),
-  roles: z.record(
+  // Only the roles the deployment has.
+  roles: z.partialRecord(
     RoleName,
     z.object({
       stakeMicros: Uint,
@@ -50,7 +67,7 @@ export const ProtocolAccount = z.object({
     }),
   ),
   // Stored value; decay is applied by ProtocolReader.creditAt().
-  credit: z.record(
+  credit: z.partialRecord(
     RoleName,
     z.object({ value: z.number(), updatedAt: z.number() }),
   ),

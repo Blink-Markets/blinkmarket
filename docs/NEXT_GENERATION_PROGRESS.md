@@ -379,3 +379,19 @@ Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026
 **Review.** Round 1, by an agent that did not write the change: the rules are sound, with one Medium and five Low findings. The random steps did not meet most limits exactly, so a contract that is off by one comparison would have passed the replay; the last scenario closes that. The Lows are fixed or are in the plan. Round 2 approved it, with two Lows: a wording, fixed here, and four cases the vectors do not reach, which are in the test list of Task 3.
 
 **Update to `main`, 2026-12-29.** The branch took `main` at `02f01a9`, and later at `9c0d5b5`. Only this record conflicted, both times; the model, its vectors and their tests did not change.
+
+### Task 2. One trader role
+
+**Status.** Implemented, in pull request #157, which goes to `main`.
+
+**Scope.** `TRADER` has number 2 and replaces TAKER and FORECASTER; the registry refuses number 3 with `RoleRetired`, and the later numbers do not move. Off chain one helper, `roleNamesOf`, gives a deployment's names, from the same check that already tells `p2-alpha-1` from the current contracts. `p2-alpha-1` keeps its two names in the index, the API and the agents. Migration 0039 widens the role check of two tables. An agent that forecasts and trades stakes once.
+
+**Not here.** The website keeps the two roles until the new generation opens (stage 6).
+
+**Verification.** `pnpm test:contracts` 424 passed, and both invariant seeds; `pnpm test:anvil` 96 passed. `check:changed` selected 101 test files with 1,604 tests: one failed because it counted seven role rows an account, now six, and passed after the correction. `BlinkRegistry` is 8,981 bytes, 23 more; the other three contracts keep their size. The autonomous drill and the PostgreSQL suites were not run locally; CI runs the PostgreSQL suites.
+
+**Review.** Round 1, by an agent that did not write the change: no defect in the code, one Medium and two Lows. No test failed when the `p2-alpha-1` names were lost in the chain reconciliation, the account answer or the wiring of the API. `tests/role-names.test.ts` now covers the three. The Lows were two docs. Round 2 approved it with no new finding.
+
+**Update to `main`, 2026-12-29.** The branch now stands on #195, so the two fixes of the agents' start come first, and has `main` at `e94a4c8`. Onboarding counts and joins by role number: an agent that forecasts and trades still stakes once, and a role the registry refuses is left out for both names. The account schema had moved to `read-api-accounts.ts`, and the change of `roles` moved with it. The website's test against the local stack joined FORECASTER, which the registry now refuses as retired; it joins TRADER. The local alpha's wait for indexed roles looked names up by position, which the retired number 3 shifts; it looks them up by number.
+
+**Update to `main`, 2027-01-01.** The branch has `main` at `5fef0d1`, where #193, #195 and #314 are merged. #314 took migration `0038`, so this one is now `0039`, with the same content. The contracts of this change are the same as before. One PostgreSQL test that is new on `main` (`tests/postgres/api-signature-limits.test.ts`) gave its account FORECASTER, which the API of a current deployment does not accept; it gives TRADER.

@@ -120,7 +120,7 @@ test(
       // 499 bps of edge: the quote is verified, then passed on.
       view = VIEW_BPS;
       prices.set(String(unknown.marketId), String(VIEW_BPS - MIN_EDGE_BPS + 1));
-      await trade(ctx); // joins TAKER; the index must show the role before an RFQ is accepted
+      await trade(ctx); // joins TRADER; the index must show the role before an RFQ is accepted
       await stack.sync();
       await trade(ctx);
       assert.equal(events("rfq_posted").length, 1);

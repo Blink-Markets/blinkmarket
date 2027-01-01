@@ -37,6 +37,7 @@ import {
 import { collateralOf } from "@blink/schemas";
 import { apiConfig, modeAtLeast } from "./config.js";
 import { configResponse } from "./config-response.js";
+import { serviceDeployments } from "./service-deployments.js";
 import { signatureCheckLimits, transactionLookupLimits } from "./rate-limit.js";
 
 const config = apiConfig(process.env);
@@ -104,6 +105,7 @@ try {
     pool && identity && config.deploymentId && modeAtLeast(config.mode, "markets")
       ? await loadProtocolDeployment(pool, config.deploymentId)
       : undefined;
+  const services = generation && serviceDeployments(generation);
   const app = buildApi(
     pool && identity
       ? {
@@ -146,7 +148,7 @@ try {
                   identity,
                   reader: protocolReader,
                 }),
-                ...(generation && config.deploymentId
+                ...(services && config.deploymentId
                   ? [
                       createRfqService({
                         store: postgresRfqStore(pool, config.deploymentId),
@@ -154,13 +156,7 @@ try {
                         reader: protocolReader,
                         verifier,
                         signatureLimits,
-                        deployment: {
-                          markets: generation.generation.markets,
-                          maxFillShares: generation.params.maxFillShares,
-                          unit: collateralOf(generation).unit,
-                          feeBps: generation.params.feeBps,
-                          makerFeeShareBps: generation.params.makerFeeShareBps,
-                        },
+                        deployment: services.rfq,
                       }),
                       createTxTrackingService({
                         store: postgresTxTrackingStore(pool),
@@ -176,10 +172,7 @@ try {
                         reader: protocolReader,
                         verifier,
                         signatureLimits,
-                        deployment: {
-                          markets: generation.generation.markets,
-                          anchor: generation.shared.anchor,
-                        },
+                        deployment: services.forecast,
                         content: contentStore!,
                         freshness: {
                           // One structured line per failed note read: the market, the hash and the

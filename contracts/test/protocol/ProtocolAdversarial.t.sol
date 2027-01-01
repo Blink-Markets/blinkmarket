@@ -149,7 +149,7 @@ contract ProtocolAdversarialTest is ProtocolScenario {
     }
 
     function test_positionsCannotBeShedToEvadeConflict() public {
-        vm.prank(j1); registry.joinRole(Role.TAKER, p.minRoleStake);
+        vm.prank(j1); registry.joinRole(Role.TRADER, p.minRoleStake);
         uint256 id = _create(100); _open(id); _fill(id, MAKER_KEY, j1, 0, 1);
         vm.expectRevert(BlinkMarkets.InvalidState.selector);
         vm.prank(j1); markets.redeem(id);
@@ -268,13 +268,13 @@ contract ProtocolReentrancyTest is ProtocolScenario {
         hostile.configure(address(markets), abi.encodeCall(markets.distributeFees, (id)), false);
         markets.distributeFees(id); _guarded(); eq(markets.feePool(id), 0);
         hostile.configure(address(0), "", false);
-        vm.prank(taker); registry.requestRoleExit(Role.TAKER);
+        vm.prank(taker); registry.requestRoleExit(Role.TRADER);
         vm.warp(clock.now_() + p.roleExitCooldown);
-        hostile.configure(address(registry), abi.encodeCall(registry.withdrawRole, (Role.TAKER)), true);
-        vm.expectRevert(); vm.prank(taker); registry.withdrawRole(Role.TAKER);
-        eq(registry.roleStake(taker, Role.TAKER), p.minRoleStake);
-        hostile.configure(address(registry), abi.encodeCall(registry.withdrawRole, (Role.TAKER)), false);
-        vm.prank(taker); registry.withdrawRole(Role.TAKER); _guarded(); eq(registry.roleStake(taker, Role.TAKER), 0);
+        hostile.configure(address(registry), abi.encodeCall(registry.withdrawRole, (Role.TRADER)), true);
+        vm.expectRevert(); vm.prank(taker); registry.withdrawRole(Role.TRADER);
+        eq(registry.roleStake(taker, Role.TRADER), p.minRoleStake);
+        hostile.configure(address(registry), abi.encodeCall(registry.withdrawRole, (Role.TRADER)), false);
+        vm.prank(taker); registry.withdrawRole(Role.TRADER); _guarded(); eq(registry.roleStake(taker, Role.TRADER), 0);
         vm.warp(clock.now_() + 7 days);
         uint256 owed = jurors.rewardsOwed();
         hostile.configure(address(jurors), abi.encodeCall(jurors.claimRewards, ()), true);

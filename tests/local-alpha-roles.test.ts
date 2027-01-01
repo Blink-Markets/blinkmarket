@@ -50,10 +50,10 @@ test("does not return while the index shows the registration but not the joined 
 
 test("waits for every role it was given, not only the first", async () => {
   const client = stubClient([
-    { registered: true, roles: ["TAKER"] },
-    { registered: true, roles: ["TAKER", "FORECASTER"] },
+    { registered: true, roles: ["TRADER"] },
+    { registered: true, roles: ["TRADER", "PROPOSER"] },
   ]);
-  await waitForIndexedRoles(client, "0xabc", [ROLE.TAKER, ROLE.FORECASTER], quickly);
+  await waitForIndexedRoles(client, "0xabc", [ROLE.TRADER, ROLE.PROPOSER], quickly);
   assert.equal(client.reads, 2);
 });
 

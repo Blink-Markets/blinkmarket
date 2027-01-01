@@ -348,22 +348,22 @@ test("registry stake, obligations, exits and imported credit follow their events
     r("CreditImported", { amount: "3", credit: "17" }),
   ];
   const active = foldProtocolEvents(first, presets.baseSepolia, UNIT_6).accounts.get(a(1))!;
-  assert.equal(active.roles.TAKER.stakeMicros, "95");
-  assert.equal(active.roles.TAKER.openObligations, 1);
-  assert.deepEqual(active.credit.TAKER, { value: 17, updatedAt: 1000 });
+  assert.equal(active.roles.TRADER!.stakeMicros, "95");
+  assert.equal(active.roles.TRADER!.openObligations, 1);
+  assert.deepEqual(active.credit.TRADER, { value: 17, updatedAt: 1000 });
   const exiting = foldProtocolEvents([
     ...first,
     r("RoleExitRequested", { withdrawableAt: "1060" }),
   ], presets.baseSepolia, UNIT_6).accounts.get(a(1))!;
-  assert.equal(exiting.roles.TAKER.active, false);
-  assert.equal(exiting.roles.TAKER.exitRequestedAt, 1000);
+  assert.equal(exiting.roles.TRADER!.active, false);
+  assert.equal(exiting.roles.TRADER!.exitRequestedAt, 1000);
   const withdrawn = foldProtocolEvents([
     ...first,
     r("RoleExitRequested", { withdrawableAt: "1060" }),
     r("RoleUnlocked", { openObligations: "0" }),
     r("RoleWithdrawn", { amount: "95" }),
   ], presets.baseSepolia, UNIT_6).accounts.get(a(1))!;
-  assert.deepEqual(withdrawn.roles.TAKER, {
+  assert.deepEqual(withdrawn.roles.TRADER, {
     stakeMicros: "0",
     active: false,
     exitRequestedAt: null,

@@ -1203,7 +1203,7 @@ test("conflicted juror never commits", { timeout: 900_000 }, async () => {
   await write(maker, markets(), agentAbi.markets, "depositMaker", [20n * UNIT]);
   await write(taker, usd, agentAbi.usd as Abi, "approve", [platform.deployment.generation.registry as Hex, maxUint256]);
   await write(taker, platform.deployment.generation.registry as Hex, agentAbi.registry, "joinRole", [
-    ROLE.TAKER,
+    ROLE.TRADER,
     BigInt(platform.deployment.params.minRoleStake),
   ]);
   await write(taker, usd, agentAbi.usd as Abi, "approve", [markets(), maxUint256]);

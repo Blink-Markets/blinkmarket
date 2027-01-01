@@ -428,7 +428,7 @@ contract InvalidOutcomeTest is ProtocolBase {
             vm.prank(maker); registry.joinRole(Role.MAKER, 100 * ONE);
             approveSharesAs(maker, address(markets));
             vm.prank(maker); markets.depositMaker(500 * ONE);
-            _role("taker", Role.TAKER);
+            _role("taker", Role.TRADER);
         }
         _open();
         IBlinkMarkets.Quote memory q = IBlinkMarkets.Quote(

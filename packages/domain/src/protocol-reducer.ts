@@ -1,6 +1,7 @@
 import {
   presets,
-  RoleName,
+  roleNamesOf,
+  type RoleName,
   ClassName,
   OutcomeName,
   type ProtocolAccount,
@@ -140,12 +141,11 @@ export function hasRole(
   role: RoleName,
   minStake: string,
 ): boolean {
-  return role === "JUROR"
-    ? !!a?.registered
-    : !!a?.roles[role]?.active &&
-        BigInt(a.roles[role].stakeMicros) >= BigInt(minStake);
+  if (role === "JUROR") return !!a?.registered;
+  const held = a?.roles[role];
+  return !!held?.active && BigInt(held.stakeMicros) >= BigInt(minStake);
 }
-function account(p: ProtocolProjection, e: ProtocolEvent) {
+function account(p: ProtocolProjection, e: ProtocolEvent, names: readonly RoleName[]) {
   const address = addr(e, "account");
   let a = p.accounts.get(address);
   if (!a) {
@@ -153,7 +153,7 @@ function account(p: ProtocolProjection, e: ProtocolEvent) {
       address,
       registered: false,
       roles: Object.fromEntries(
-        RoleName.options.map((r) => [
+        names.map((r) => [
           r,
           {
             stakeMicros: "0",
@@ -164,7 +164,7 @@ function account(p: ProtocolProjection, e: ProtocolEvent) {
         ]),
       ) as ProtocolAccount["roles"],
       credit: Object.fromEntries(
-        RoleName.options.map((r) => [r, { value: 0, updatedAt: 0 }]),
+        names.map((r) => [r, { value: 0, updatedAt: 0 }]),
       ) as ProtocolAccount["credit"],
     };
     p.accounts.set(address, a);
@@ -237,14 +237,16 @@ function apply(
   if (e.contract === "RESOLUTION") return applyResolutionEvent(p, e, rules, unit);
   if (e.contract === "JURORS") return applyJurorEvent(p, e);
   if (e.contract === "REGISTRY") {
-    const a = account(p, e);
+    const names = roleNamesOf(rules.resolutionRules);
+    const a = account(p, e, names.filter((name) => name !== null));
     if (e.name === "Registered") {
       if (a.registered) fail(e, "duplicate registration");
       a.registered = true;
       return;
     }
-    const role = member(e, "role", RoleName.options),
-      r = a.roles[role];
+    // A retired number has no name, so an event that carries it is refused like an unknown one.
+    const role = names[num(e, "role")] ?? fail(e, "invalid enum role"),
+      r = a.roles[role]!;
     switch (e.name) {
       case "RoleJoined":
         r.stakeMicros = uint(e, "amount").toString();
@@ -273,7 +275,7 @@ function apply(
       case "CreditGained":
       case "CreditLost":
       case "CreditImported": {
-        const c = a.credit[role],
+        const c = a.credit[role]!,
           at = Number(e.blockTimestamp),
           shift = Math.floor((at - c.updatedAt) / halfLife);
         // _materialise preserves partial periods, except when the stored value was zero or expired.

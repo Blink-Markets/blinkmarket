@@ -41,7 +41,7 @@ export const CLOSE_AT = ORIGIN + 7200;
 
 export const roleHolder = (
   who: string,
-  roles: RoleName[] = ["FORECASTER"],
+  roles: RoleName[] = ["TRADER"],
 ): ProtocolAccount => ({
   address: who.toLowerCase(),
   registered: true,
@@ -121,6 +121,8 @@ export async function forecastFixture(
     wrapStore?: (store: ForecastStore) => ForecastStore;
     /** The market ids the index knows. Default: market 1. */
     markets?: number[];
+    /** The role that forecasts. Default: TRADER, as after p2-alpha-1. */
+    forecastRole?: RoleName;
     /** Default: the limits the API serves. */
     signatureLimits?: NodeLimits;
   } = {},
@@ -155,8 +157,8 @@ export async function forecastFixture(
       roleHolder(FORECASTERS.b.address),
       roleHolder(FORECASTERS.c.address),
       roleHolder(WALLET),
-      // Registered, but not a FORECASTER.
-      roleHolder(testAccounts.challenger.address, ["TAKER"]),
+      // Registered, but without the role that forecasts.
+      roleHolder(testAccounts.challenger.address, ["MAKER"]),
       roleHolder(testAccounts.keeper.address),
     ],
     markets: (options.markets ?? [1]).map((id) => market(id)),
@@ -190,7 +192,7 @@ export async function forecastFixture(
         reader,
         verifier: slowVerifier,
         signatureLimits: options.signatureLimits ?? signatureCheckLimits(),
-        deployment: { markets: MARKETS, anchor: ANCHOR },
+        deployment: { markets: MARKETS, anchor: ANCHOR, forecastRole: options.forecastRole ?? "TRADER" },
         content: options.content ?? { getUpTo: async () => null },
         ...(options.freshness ? { freshness: options.freshness } : {}),
       }),

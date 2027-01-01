@@ -50,7 +50,7 @@ async function seedMarket(alpha: LocalAlpha) {
     await alpha.onboard(juror, null);
     for (const [address, abi, fn, args] of stakeSharesCalls(d)) await write(juror, address as Address, abi, fn, args);
   }
-  await alpha.onboard(forecaster, ROLE.FORECASTER);
+  await alpha.onboard(forecaster, ROLE.TRADER);
   const forecasterApi = createBlinkClient(alpha.apiUrl, await alpha.apiKeyFor(forecaster));
   const creatorApi = createBlinkClient(alpha.apiUrl, await alpha.apiKeyFor(creator));
 

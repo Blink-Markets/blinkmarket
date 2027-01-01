@@ -5,8 +5,8 @@
 // and fill it on chain. A market whose spec cannot be read, or that the model has no view on, is
 // never traded: there is no valuation to hold a price against. A market whose pass ends without a fill
 // for a reason that will probably repeat is left alone for a growing number of ticks, and waits behind
-// the markets that failed less, so that the others get theirs. The wallet, registration and API key are the runtime's (`onboard`); the TAKER
-// role is joined here, before the first trade.
+// the markets that failed less, so that the others get theirs. The wallet, registration and API key are the runtime's (`onboard`); the role
+// that trades is joined here, before the first trade.
 //
 // The platform only relays RFQs and quotes. It never quotes, signs or fills: this agent verifies a
 // quote itself and sends the fill itself. An agent outside this repository imports the same names
@@ -70,8 +70,8 @@ const MAX_BACKOFF_TICKS = 64;
  * | MarketNotFound, MarketNotOpen, MarketClosed | market | stops |
  * | InvalidQuantity (the quantity is the RFQ's) | taker | stops |
  * | ERC20InsufficientAllowance, ERC20InsufficientBalance (only the taker pays in) | taker | stops |
- * | MissingRole, the taker no longer holding TAKER | taker | stops |
- * | MissingRole, the taker holding TAKER | maker | sets the maker aside |
+ * | MissingRole, the taker no longer holding its role | taker | stops |
+ * | MissingRole, the taker holding its role | maker | sets the maker aside |
  * | InvalidTaker, InvalidSpec, InvalidSide, InvalidPrice, InvalidQuoteTime | quote | sets the maker aside |
  * | EpochMismatch, QuoteAlreadyConsumed, QuoteAlreadyCancelled, InvalidSignature | maker | sets the maker aside |
  * | InsufficientMakerBalance | maker | sets the maker aside |
@@ -122,7 +122,7 @@ type FillResult = { landed: true; txHash: string } | { landed: false; reason: st
  * memory only, never saved: a restart starts fresh.
  */
 type Backoffs = { tick: number; markets: Map<string, { failures: number; dueTick: number }> };
-/** Why the registry last refused the TAKER role, so that it is logged once. In memory only: a restart says it again. */
+/** Why the registry last refused the trader's role, so that it is logged once. In memory only: a restart says it again. */
 type RoleMemory = { refused?: string | undefined };
 
 /** `until` ran out of time; the only failure of a poll that means "nothing yet". */
@@ -187,29 +187,29 @@ const consumedNow = (ctx: AgentContext, digest: Hex) =>
     args: [digest],
   });
 
-const holdsTakerRole = (ctx: AgentContext) =>
+const holdsTraderRole = (ctx: AgentContext) =>
   ctx.publicClient.readContract({
     address: ctx.deployment.generation.registry as Hex,
     abi: agentAbi.registry,
     functionName: "hasRole",
-    args: [ctx.account.address, ROLE.TAKER],
+    args: [ctx.account.address, ROLE.TRADER],
   } as never);
 
 /** The name of the error when the revert's cause is the taker's or the market's (`TAKER_SIDE_ERRORS`). */
 async function takerSideError(ctx: AgentContext, revert: string | undefined): Promise<string | undefined> {
   const selector = revert?.slice(0, 10).toLowerCase() ?? "";
   // `fillQuote` raises it for either party: the chain says which one lacks the role.
-  if (selector === MISSING_ROLE) return (await holdsTakerRole(ctx)) ? undefined : "MissingRole";
+  if (selector === MISSING_ROLE) return (await holdsTraderRole(ctx)) ? undefined : "MissingRole";
   return TAKER_SIDE_ERRORS.get(selector);
 }
 
 /**
- * Whether this agent holds TAKER, can join it, or can do neither: a role that is exiting, or was slashed below the
+ * Whether this agent holds the role that trades, can join it, or can do neither: a role that is exiting, or was slashed below the
  * minimum, cannot be joined again (`RoleAlreadyJoined`). That is logged once, and the trader waits for its operator:
  * a stake topped up is a role held again, and one withdrawn can be joined.
  */
-async function takerRole(ctx: AgentContext, memory: RoleMemory): Promise<"held" | "joinable" | "refused"> {
-  const state = await roleState(ctx, ROLE.TAKER);
+async function traderRole(ctx: AgentContext, memory: RoleMemory): Promise<"held" | "joinable" | "refused"> {
+  const state = await roleState(ctx, ROLE.TRADER);
   if (typeof state === "string") {
     memory.refused = undefined;
     return state;
@@ -220,8 +220,8 @@ async function takerRole(ctx: AgentContext, memory: RoleMemory): Promise<"held" 
   return "refused";
 }
 
-/** Joins TAKER, just before the first trade; the stake is approved exactly. An agent on a vault that cannot pay it sends nothing. */
-async function joinTaker(ctx: AgentContext) {
+/** Joins the role that trades, just before the first trade; the stake is approved exactly. An agent on a vault that cannot pay it sends nothing. */
+async function joinTrader(ctx: AgentContext) {
   const { generation, params } = ctx.deployment;
   const registry = generation.registry as Hex;
   const stake = BigInt(params.minRoleStake);
@@ -232,11 +232,11 @@ async function joinTaker(ctx: AgentContext) {
     functionName: "approve",
     args: [registry, stake],
   });
-  await send(ctx, "JOIN_TAKER", {
+  await send(ctx, "JOIN_TRADER", {
     address: registry,
     abi: agentAbi.registry,
     functionName: "joinRole",
-    args: [ROLE.TAKER, stake],
+    args: [ROLE.TRADER, stake],
   });
   ctx.log("joined_role", { role: "trader" });
 }
@@ -456,7 +456,7 @@ export async function redeemFinal(ctx: AgentContext, filled = actedOn(ctx, FILLE
  */
 async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memory: RoleMemory) {
   // Without the role, and with no way to join it, no market can be traded: none is looked at.
-  const role = await takerRole(ctx, memory);
+  const role = await traderRole(ctx, memory);
   if (role === "refused") return;
   const { client, publicClient } = ctx;
   const { params } = ctx.deployment;
@@ -502,7 +502,7 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memo
   }
   if (!chosen) return;
   const failures = failuresOf(chosen.marketId);
-  if (role === "joinable") await joinTaker(ctx);
+  if (role === "joinable") await joinTrader(ctx);
   await ensureFunds(ctx, s.quantity);
   const { market } = await client.getMarket({ marketId: chosen.marketId });
   const marketId = market.marketId;
@@ -542,7 +542,7 @@ async function tradeOne(ctx: AgentContext, s: Settings, backoffs: Backoffs, memo
     try {
       rfq = await client.createRfq({ marketId, side, quantity: s.quantity });
     } catch (error) {
-      // The TAKER role may not be indexed yet: the next tick tries again.
+      // The role may not be indexed yet: the next tick tries again.
       if (isRefusal(error, "ROLE_REQUIRED")) return;
       // The limit on open RFQs is the taker's, not this market's. A pass in which a maker refused has
       // still failed; otherwise the next tick goes to another market and nothing is counted.

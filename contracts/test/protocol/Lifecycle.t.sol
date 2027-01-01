@@ -64,7 +64,7 @@ abstract contract ProtocolScenario is ProtocolBase {
         creator = _role(actor("lifecycle creator"), Role.CREATOR);
         maker = _role(vm.addr(MAKER_KEY), Role.MAKER);
         maker2 = _role(vm.addr(MAKER2_KEY), Role.MAKER);
-        taker = _role(actor("lifecycle taker"), Role.TAKER);
+        taker = _role(actor("lifecycle taker"), Role.TRADER);
         proposer = _role(actor("lifecycle proposer"), Role.PROPOSER);
         challenger = _role(actor("lifecycle challenger"), Role.CHALLENGER);
         j1 = actor("lifecycle juror 1");
