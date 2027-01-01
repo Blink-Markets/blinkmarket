@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { OUTCOME, ROLE, templateIdFor, QUESTION_CLASS } from "../packages/client/src/index.ts";
+import { CREATION_GROUND, OUTCOME, ROLE, templateIdFor, QUESTION_CLASS } from "../packages/client/src/index.ts";
 import { presets } from "../packages/schemas/src/index.ts";
 import type { AgentContext, RoleName } from "../examples/agents/src/lib/env.ts";
 import { runAgent, type RoleTick } from "../examples/agents/src/lib/loop.ts";
@@ -343,7 +343,14 @@ const uploading: [string, RoleName, RoleTick, number, World, string][] = [
 for (const [label, role, tick, id, world, call] of uploading) {
   test(`a ${label} without its bond uploads nothing and registers no template`, async () => {
     const agent = await agentOn([role], { ...world, held: [id], noTemplates: true });
-    Object.assign(agent.ctx.model as object, { creationObjection: async () => ({ ground: "ILLEGAL", evidence: new Uint8Array([1]) }) });
+    Object.assign(agent.ctx.model as object, { creationObjection: async () => ({ ground: "AMBIGUOUS", evidence: new Uint8Array([1]) }) });
+    const grounds: unknown[] = [];
+    const wallet = walletOf(agent);
+    const write = wallet.writeContract;
+    wallet.writeContract = async (request) => {
+      if (request.functionName === "challengeCreation") grounds.push(request.args![1]);
+      return write(request);
+    };
     await agent.rounds(tick, 2);
     assert.deepEqual(agent.uploads, []);
     assert.deepEqual(agent.writes, []);
@@ -353,6 +360,7 @@ for (const [label, role, tick, id, world, call] of uploading) {
     assert.equal(agent.uploads.length, 1);
     const template = role === "creator" ? ["registerTemplate"] : [];
     assert.deepEqual(agent.writes, ["approve", "deposit", ...template, "approve", call]);
+    assert.deepEqual(grounds, call === "challengeCreation" ? [CREATION_GROUND.AMBIGUOUS] : []);
   });
 }
 
@@ -448,6 +456,19 @@ for (const [label, role, tick, id, world, call, sent] of dearThenCheap) {
     assert.deepEqual(agent.errors(), ["PRICE_READ_FAILED"]);
   });
 }
+
+test("after a failed deposit, a bond that the shares and the asset cannot pay is logged, and one that waits is not", async () => {
+  // Bonds of 1, 5 and 1 shares, and asset that buys 2: the first deposit fails, the second bond is out of reach, and
+  // the third waits for a deposit that works.
+  const due = ([marketId, maxPairs]: string[]) => ({ market: { marketId, maxPairs, closeAt: now - 10, proposalDeadline: now + 1_000 }, spec: { ok: true, spec: {} } });
+  const agent = await agentOn(["proposer"], { held: [ROLE.PROPOSER], assets: 2n * USDC, markets: { OPEN: [["1", "20"], ["2", "100"], ["3", "20"]].map(due) } });
+  failSends(agent, "deposit", new Error("DEPOSIT_UNREACHABLE"));
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes, ["approve"]);
+  assert.deepEqual(agent.errors(), ["DEPOSIT_UNREACHABLE"]);
+  // The 3 shares the asset does not buy, and 0.1% of the cost of the 5 on top.
+  assert.deepEqual(agent.events("insufficient_funds").map((l) => l.lacking), ["3005000"]);
+});
 
 /** A draft of `pairs` pairs: its bond and keeper reward are 0.05 shares a pair and 0.1, as far as the creator's room of 25 pairs goes. */
 const draftOf = (key: string, pairs: number) => ({

@@ -445,6 +445,64 @@ test("a read that ends after a newer one was shown does not take its place", asy
   await expect(notice).toBeVisible();
 });
 
+test("a read that fails after five other agents were kept leaves the agent on screen", async ({ page }) => {
+  await page.clock.install();
+  const readByPage = await watchReads(page);
+  // The failed Refresh, and that none of the others has a forecasting record.
+  const errors = watchErrors(page, { expectedFailures: [`${API_ORIGIN}${account}`, `${API_ORIGIN}/v1/forecasters/`] });
+  const others = ["11", "22", "33", "44", "55"].map((byte) => `0x${byte.repeat(20)}`);
+  // The list of agents opened before: the way to another agent that keeps what was read.
+  await page.addInitScript((list) => localStorage.setItem("blink-agents", JSON.stringify(list)), others);
+  let reads = 0;
+  let failOlder = () => {};
+  const older = new Promise<void>((resolve) => (failOlder = resolve));
+  let endOthers = () => {};
+  const held = new Promise<void>((resolve) => (endOthers = resolve));
+  const routes: Parameters<typeof stubApi>[1] = { ...agentRoutes(), [account]: async () => {
+    const read = reads++;
+    if (read === 0) return { body: accountBody() };
+    if (read > 1) return { status: 503, body: {} };
+    await older;
+    // Read to its end and refused: the page's own record of that says when the read has failed.
+    return { body: {} };
+  } };
+  for (const address of others) {
+    routes[`/v1/accounts/${address}`] = async () => {
+      await held;
+      return { body: { ...accountBody(), address } };
+    };
+    routes[`/v1/accounts/${address}/positions`] = { body: positionsBody([]) };
+    routes[`/v1/accounts/${address}/fills`] = { body: fillsBody([]) };
+    routes[`/v1/forecasters/${address}`] = { status: 404, body: {} };
+  }
+  await stubApi(page, routes);
+  await page.goto(open(AGENT));
+  await expect(page.getByTestId("agent-facts")).toBeVisible();
+  await page.clock.fastForward(31_000);
+  // Five others, each left before it arrived.
+  for (const address of others) {
+    await page.getByTestId("agent-opened").getByTitle(address).click();
+    await expect(page).toHaveURL(new RegExp(`\\?address=${address}$`));
+    await expect(page.getByRole("status").filter({ hasText: "Reading the agent" })).toBeVisible();
+  }
+  // Back to the first: it is old, so it is read again behind what is kept, and a Refresh overtakes that read.
+  await page.getByTestId("agent-opened").getByTitle(AGENT).click();
+  await expect.poll(() => reads).toBe(2);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  const notice = page.getByTestId("agent-not-refreshed");
+  await expect(notice).toBeVisible();
+  // The five arrive and are kept, which drops the first; only then does the overtaken read fail.
+  endOthers();
+  await expect.poll(() => readByPage(others.map((address) => `/v1/accounts/${address}`))).toEqual([1, 1, 1, 1, 1]);
+  const [before] = await readByPage([account]);
+  failOlder();
+  await expect.poll(() => readByPage([account])).toEqual([before! + 1]);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.getByTestId("agent-fact-claimable")).toContainText("3 bUSD");
+  await expect(notice).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("a juror who is leaving with an open vote is told of both waits", async ({ page }) => {
   const leaving = { ...JUROR, staked: "0", pendingUnstake: JUROR.staked, unstakeReadyAt: FAR, rewardsOwed: "0" };
   await stubApi(page, agentRoutes({ [account]: { body: accountBody({ juror: leaving }) } }));

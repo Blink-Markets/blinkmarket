@@ -98,8 +98,9 @@ function Agent({ address, onMissing }: { address: string; onMissing: (address: s
       if (loaded.phase === "ready") recent.keep(address, loaded.view, readAt);
       if (!active) {
         // A Refresh overtook this read, and may have failed already: what is on screen then takes the newest read there
-        // is, which can be this one, and still says that the Refresh failed. After the page is left, React drops this.
-        setResult((current) => (current?.loaded.phase === "ready" ? { ...current, loaded: { ...current.loaded, view: recent.peek(address)! } } : current));
+        // is, which can be this one, and still says that the Refresh failed. The view on screen stays when none is kept, as
+        // after five other agents were kept meanwhile. After the page is left, React drops this.
+        setResult((current) => (current?.loaded.phase === "ready" ? { ...current, loaded: { ...current.loaded, view: recent.peek(address) ?? current.loaded.view } } : current));
         return;
       }
       // What the visitor has stays when it could not be read again, and the page says so. It is looked up now: a read that a

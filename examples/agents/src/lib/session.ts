@@ -129,6 +129,18 @@ export class InsufficientFunds extends Error {
   }
 }
 
+/**
+ * Logs that the asset held lacks `lacking` base units of what buys shares that cost `cost`, with 0.1% of that cost on
+ * top (see `ensureShares`), and returns the error that says so.
+ */
+function lackingAsset(ctx: AgentContext, lacking: bigint, cost: bigint): InsufficientFunds {
+  const asset = collateralOf(ctx.deployment).asset as Hex;
+  const address = ctx.account.address;
+  const amount = lacking + (cost + 999n) / 1000n;
+  ctx.log("insufficient_funds", { lacking: amount.toString(), asset, address });
+  return new InsufficientFunds(amount, asset, address);
+}
+
 /** The registry refuses to join this role (`RoleAlreadyJoined`), although the agent does not hold it. */
 type Unjoinable = { code: "ROLE_EXITING" | "ROLE_STAKE_TOO_LOW"; stake: bigint };
 
@@ -167,7 +179,6 @@ export async function roleState(ctx: AgentContext, role: number): Promise<"held"
 export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<void> {
   const { deployment } = ctx;
   const collateral = collateralOf(deployment);
-  const owner = ctx.account.address;
   const held = await balanceOf(ctx, collateral.address);
   if (held >= needed) return;
   if (hasHouseContracts(deployment)) {
@@ -179,21 +190,15 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
     ctx.log("faucet_claimed");
     return;
   }
-  const asset = collateral.asset as Hex;
-  const short = (lacking: bigint, cost: bigint) => {
-    const amount = lacking + (cost + 999n) / 1000n;
-    ctx.log("insufficient_funds", { lacking: amount.toString(), asset, address: owner });
-    return new InsufficientFunds(amount, asset, owner);
-  };
-  const assets = await balanceOf(ctx, asset);
+  const assets = await balanceOf(ctx, collateral.asset as Hex);
   const buys = await costOf(ctx, needed - held);
-  if (assets < buys) throw short(buys - assets, buys);
+  if (assets < buys) throw lackingAsset(ctx, buys - assets, buys);
   await depositAssets(ctx, assets);
   const bought = await balanceOf(ctx, collateral.address);
   if (bought >= needed) return;
   // All the asset is deposited by now, so the whole cost of the rest is still missing.
   const rest = await costOf(ctx, needed - bought);
-  throw short(rest, rest);
+  throw lackingAsset(ctx, rest, rest);
 }
 
 /**
@@ -207,13 +212,20 @@ export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Prom
 /**
  * `ensureShares` where no deposit is to be tried: "pay" when the shares held are `inShares` or more and, with what
  * the asset would buy, `total` or more; "wait" when they are `total` only with the asset but fewer than `inShares`;
- * "short" when both together do not make `total`. The shares are read first, so that a deposit mined between the
- * two reads is never counted twice.
+ * "short" when both together do not make `total`, which is logged as `ensureShares` logs it. The shares are read
+ * first, so that a deposit mined between the two reads is never counted twice.
  */
 export async function sharesWithoutDeposit(ctx: AgentContext, inShares: bigint, total: bigint): Promise<"pay" | "wait" | "short"> {
   const collateral = collateralOf(ctx.deployment);
   const held = await balanceOf(ctx, collateral.address);
-  if (held < total && (await balanceOf(ctx, collateral.asset as Hex)) < (await costOf(ctx, total - held))) return "short";
+  if (held < total) {
+    const assets = await balanceOf(ctx, collateral.asset as Hex);
+    const buys = await costOf(ctx, total - held);
+    if (assets < buys) {
+      lackingAsset(ctx, buys - assets, buys);
+      return "short";
+    }
+  }
   return held < inShares ? "wait" : "pay";
 }
 
