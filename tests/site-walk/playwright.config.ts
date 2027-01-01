@@ -23,6 +23,8 @@ export default defineConfig({
     actionTimeout: 15_000,
     navigationTimeout: 30_000,
     video: "on",
+    // The walk takes its own pictures of each page; this one is of the step that failed.
+    screenshot: "only-on-failure",
     trace: "retain-on-failure",
     ...(proxy ? { proxy: { server: proxy, bypass: "127.0.0.1" } } : {}),
   },

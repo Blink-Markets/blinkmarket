@@ -86,9 +86,9 @@ request. A flaky or already red test is not a miss of the plan; treat it as belo
 The `walk` job of `.github/workflows/pages.yml` goes through the site it just deployed, against the
 real API, as a visitor does (`pnpm walk:site`): home, the markets, one market, its creator's
 dashboard, the docs, on a desktop and on a phone. It waits until the deployed build is served,
-compares each page with what the API answered to it, and keeps the video and the screenshots as the
-artifact `site-walk` whether it passes or not. It only reads, and it gates nothing: the change is
-already merged. The `web-live` job takes the same steps (`tests/site-walk/walk.ts`) over the local
+compares each page with what the API answers at that moment, and keeps the video and the
+screenshots as the artifact `site-walk` whether it passes or not. It only reads, and it gates
+nothing: the change is already merged. The `web-live` job takes the same steps (`tests/site-walk/walk.ts`) over the local
 stack on the pull request, so a changed label or page that the walk has to follow is red there first.
 
 Whoever merged looks at the screenshots, also of a green walk. For a red one, its log names the

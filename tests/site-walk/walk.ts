@@ -1,7 +1,7 @@
-import { expect, test, type APIRequestContext, type Page, type Response, type TestInfo } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page, type Request, type TestInfo } from "@playwright/test";
 
 // What a visitor does on the site: home, the markets, one market, its creator's dashboard, the docs.
-// Each page is compared with what the API answered to that same page, so a new market or a new price
+// Each page is compared with what the API answers at the same moment, so a new market or a new price
 // does not fail the walk. It only reads: a request that could write is stopped and fails it.
 //
 // walk.live.ts takes it over the deployed site after each deploy. tests/alpha/web-live takes it over
@@ -58,9 +58,17 @@ interface Walk {
 }
 
 export async function walkSite({ page, request, info, siteUrl, apiUrl, problems }: Walk): Promise<void> {
-  /** The site's own read of the list, which its rows have to show. */
-  const listRead = () =>
-    page.waitForResponse((response: Response) => response.url().startsWith(`${apiUrl}/v1/markets?`) && response.ok());
+  /**
+   * What the API answers to the site's own read of the list, which its rows have to show. It is asked the same at the
+   * same moment: the browser does not always have a body after the page has read it, since it can count that read as
+   * aborted. The page's read is left alone, because one that the test answers is not held to the API's CORS headers.
+   */
+  const listRead = async () => {
+    const asked = await page.waitForRequest((each: Request) => each.method() === "GET" && each.url().startsWith(`${apiUrl}/v1/markets?`));
+    const answer = await request.get(asked.url());
+    expect(answer.status(), asked.url()).toBe(200);
+    return ((await answer.json()) as { items: Item[] }).items;
+  };
   let shot = 0;
   const look = async (name: string) => {
     // What is still moving is shown as it ends up; the video has the movement.
@@ -85,7 +93,7 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     await look("home");
     const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Testnet markets" }) });
     await section.scrollIntoViewIfNeeded();
-    const { items } = (await (await read).json()) as { items: Item[] };
+    const items = await read;
     const links = section.getByTestId("live-market-row").getByRole("link");
     expect(items.length, "the API has markets to show").toBeGreaterThan(0);
     await expect(links).toHaveCount(Math.min(items.length, 3));
@@ -97,7 +105,7 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     const read = listRead();
     await open("Markets");
     await expect(heading).toHaveText("Markets");
-    const { items } = (await (await read).json()) as { items: Item[] };
+    const items = await read;
     const ids = items.map(({ market }) => Number(market.marketId));
     expect(ids, "the site asks for the newest first").toEqual([...ids].sort((a, b) => b - a));
     const links = page.getByTestId("live-market-row").getByRole("link");
