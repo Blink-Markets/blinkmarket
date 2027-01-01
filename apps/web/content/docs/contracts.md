@@ -149,6 +149,7 @@ Address: `shared.faucet` of `GET /v1/deployment`. The testnet self-service fauce
 event Claimed(address indexed account, uint256 busdMicros, uint256 tokenUnits)
 function claim()
 function nextClaimAt(address) view returns (uint64)
+error ClaimTooSoon()
 ```
 
 ## BlinkTestUSD
