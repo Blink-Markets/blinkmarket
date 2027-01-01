@@ -1,8 +1,10 @@
 import {
-  applyProtocolEvents,
+  advanceProtocolProjection,
   ChainProjectionError,
   compareEvents,
+  emptyProtocolProjection,
   foldProtocolEvents,
+  foldProtocolEventsInto,
   mapInParallel,
   projectionChanges,
   type ProtocolProjection,
@@ -99,13 +101,14 @@ function tryFold(
     throw error;
   }
 }
+/** Changes `base` itself; after an event it refuses, `base` is as before. */
 function tryAdvance(
   base: ProtocolProjection,
   events: readonly ProtocolEvent[],
   { params, unit }: FoldRules,
-): ProtocolProjection | null {
+) {
   try {
-    return applyProtocolEvents(base, events, params, unit);
+    return advanceProtocolProjection(base, events, params, unit);
   } catch (error) {
     if (error instanceof ChainProjectionError) return null;
     throw error;
@@ -121,10 +124,13 @@ export function createChainIndexer(deps: {
   workerId: string;
   rangeSize?: number;
   leaseMs?: number;
+  /** How long the projection in memory is used before the stored rows and the journal are read and compared again. */
+  auditMs?: number;
 }) {
   const { store, reader, deploymentId, marketAddress, workerId } = deps;
   const rangeSize = BigInt(deps.rangeSize ?? 500);
   const leaseMs = deps.leaseMs ?? 30_000;
+  const auditMs = deps.auditMs ?? 3_600_000;
   if (rangeSize < 1n) throw new Error("INVALID_CHAIN_INDEXER_RANGE_SIZE");
   // The cursor starts at the block before the deployment block, so that block must exist.
   if (deps.deploymentBlock < 1n)
@@ -137,6 +143,31 @@ export function createChainIndexer(deps: {
   // single block fails, the full size is next: a provider may answer contract reads only for a range that ends near the head.
   let window = rangeSize;
   let reading = 0n;
+  // The projection at the cursor this process stored last. Every write of a projection moves the cursor's version, so
+  // another version or block means that another process wrote, and the rows are read again.
+  let memory: {
+    version: bigint;
+    blockHash: string;
+    projection: ProtocolProjection;
+    auditedAt: number;
+  } | null = null;
+  // Folds the journal in parts: the events of a long history do not fit in memory at once.
+  const refold = async (
+    through: bigint,
+    events: readonly ProtocolEvent[] = [],
+  ): Promise<ProtocolProjection | null> => {
+    const { params, unit } = rules;
+    const projection = emptyProtocolProjection();
+    try {
+      for await (const part of store.canonicalEvents(deploymentId, through))
+        foldProtocolEventsInto(projection, part, params, unit);
+      foldProtocolEventsInto(projection, events, params, unit);
+      return projection;
+    } catch (error) {
+      if (error instanceof ChainProjectionError) return null;
+      throw error;
+    }
+  };
 
   const result = (
     gateReason: string | null,
@@ -159,6 +190,7 @@ export function createChainIndexer(deps: {
     head: bigint,
     freshFinalized: bigint | null,
   ): Promise<ChainSyncResult> {
+    memory = null;
     // Close the gate before anything else; it stays closed until a sync reaches the head.
     const version = await store.setGate(
       lease,
@@ -190,12 +222,7 @@ export function createChainIndexer(deps: {
     if (finalizedMismatch)
       return stop("FINALIZED_CONFLICT");
     if (!ancestor) return stop("PROJECTION_MISMATCH");
-    const projection = tryFold(
-      (await store.loadCanonicalEvents(deploymentId)).filter(
-        (e) => e.blockNumber <= ancestor!.number,
-      ),
-      rules,
-    );
+    const projection = await refold(ancestor.number);
     if (!projection) return stop("PROJECTION_MISMATCH");
     await store.commitReorg(lease, {
       expectedVersion: version,
@@ -267,13 +294,14 @@ export function createChainIndexer(deps: {
         // An idle poll compares nothing, so it cannot vouch for a mismatched projection.
         if (cursor.gateReason === "PROJECTION_MISMATCH")
           return result(cursor.gateReason);
-        await store.refreshCursor(lease, cursor.version, {
+        const version = await store.refreshCursor(lease, cursor.version, {
           headNumber: head.number,
           headTimestamp: head.timestamp,
           headObservedAt,
           finalizedNumber: finalized,
           gateReason,
         });
+        if (memory?.version === cursor.version) memory.version = version;
         return result(gateReason);
       }
 
@@ -345,33 +373,46 @@ export function createChainIndexer(deps: {
       );
       if (!unchanged.every(Boolean)) return result(cursor.gateReason);
 
-      // Journal membership is audited without RPC; only this range's touched entities are RPC-checked.
-      const before = await store.loadProjection(deploymentId);
+      // The projection in memory is taken out while it changes, and put back only when it is known to match the cursor.
+      const held =
+        memory?.version === cursor.version &&
+        sameHash(memory.blockHash, cursor.blockHash) &&
+        cursor.gateReason !== "PROJECTION_MISMATCH" &&
+        headObservedAt.getTime() - memory.auditedAt < auditMs
+          ? memory
+          : null;
+      memory = null;
+      const base = held?.projection ?? (await store.loadProjection(deploymentId));
+      const step = tryAdvance(base, events, rules);
+      // Without a projection in memory, the stored rows are audited: they must be what the journal folds to.
+      const refolded = held ? null : await refold(cursor.blockNumber, events);
+      const complete =
+        held ||
+        (refolded &&
+          Object.values(projectionChanges(base, refolded)).every(
+            (keys) => keys.length === 0,
+          ));
       let after: ProtocolProjection | null = null;
       let changes: ProjectionChanges | null = null;
-      const next = events.length
-        ? tryAdvance(before, events, rules)
-        : before;
-      // shortcut: membership refolds history per batch; persist a journal inventory if it reaches the lease budget.
-      const refolded = tryFold(
-        [...(await store.loadCanonicalEvents(deploymentId)), ...events],
-        rules,
-      );
-      const complete =
-        next &&
-        refolded &&
-        (Object.keys(refolded) as (keyof ProtocolProjection)[]).every(
-          (kind) =>
-            next[kind].size === refolded[kind].size &&
-            [...refolded[kind].keys()].every((key) => next[kind].has(key)),
-        );
-      if (complete && (await reader.agrees(end.hash, next!, events))) {
-        after = next!;
-        changes = projectionChanges(before, next!);
+      let agreed = false;
+      try {
+        agreed = !!step && !!complete && (await reader.agrees(end.hash, base, events));
+      } catch (error) {
+        // The provider failed, not the projection.
+        if (held) {
+          step!.undo();
+          memory = held;
+        }
+        throw error;
+      }
+      if (agreed) {
+        after = base;
+        changes = step!.changes;
       } else {
-        // The stored projection may have drifted: refold every canonical event and compare again.
-        if (refolded && (await reader.agrees(end.hash, refolded, events)))
-          after = refolded; // `changes` stays null: the stored rows are rewritten wholesale
+        // The projection may have drifted: compare the fold of every canonical event.
+        const whole = refolded ?? (held ? await refold(cursor.blockNumber, events) : null);
+        if (whole && (await reader.agrees(end.hash, whole, events)))
+          after = whole; // `changes` stays null: the stored rows are rewritten wholesale
       }
       if (!after) {
         if (cursor.gateReason !== "PROJECTION_MISMATCH")
@@ -379,7 +420,7 @@ export function createChainIndexer(deps: {
         return result("PROJECTION_MISMATCH");
       }
 
-      await store.commitRange(lease, {
+      const version = await store.commitRange(lease, {
         expectedVersion: cursor.version,
         block: end,
         blocks: [...headers.values()].sort((a, b) =>
@@ -397,6 +438,12 @@ export function createChainIndexer(deps: {
           .filter((e) => e.name === "MarketCreated")
           .map((e) => BigInt(e.args.marketId as string).toString()),
       });
+      memory = {
+        version,
+        blockHash: end.hash,
+        projection: after,
+        auditedAt: held && changes ? held.auditedAt : headObservedAt.getTime(),
+      };
       return result(gateReason, { advancedTo: to });
     },
 

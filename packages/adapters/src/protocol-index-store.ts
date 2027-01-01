@@ -102,6 +102,7 @@ async function readCursor(
 async function readEvents(
   db: Db,
   deploymentId: string,
+  part?: { after: ProtocolEvent | null; through: bigint; limit: number },
 ): Promise<ProtocolEvent[]> {
   const { rows } = await db.query<Row>(
     `SELECT e.block_number::text AS block_number, encode(e.block_hash,'hex') AS block_hash,
@@ -110,8 +111,16 @@ async function readEvents(
      FROM protocol.events e
      JOIN chain.blocks b ON b.deployment_id=e.deployment_id AND b.hash=e.block_hash
      WHERE e.deployment_id=$1 AND e.canonical
-     ORDER BY e.block_number, e.tx_index, e.log_index`,
-    [deploymentId],
+     ${part ? "AND e.block_number<=$2 AND (e.block_number,e.log_index)>($3,$4) ORDER BY e.block_number, e.log_index LIMIT $5" : "ORDER BY e.block_number, e.tx_index, e.log_index"}`,
+    part
+      ? [
+          deploymentId,
+          part.through.toString(),
+          (part.after?.blockNumber ?? 0n).toString(),
+          part.after?.logIndex ?? -1,
+          part.limit,
+        ]
+      : [deploymentId],
   );
   return rows.map((row) => ({
     contract: row.contract as ProtocolEvent["contract"],
@@ -400,6 +409,20 @@ export function postgresProtocolIndexStore(pool: Pool): ChainIndexStore {
     },
     loadProjection: (deploymentId) => readProjection(pool, deploymentId),
     loadCanonicalEvents: (deploymentId) => readEvents(pool, deploymentId),
+    async *canonicalEvents(deploymentId, through) {
+      const limit = 5000;
+      let after: ProtocolEvent | null = null;
+      for (;;) {
+        const events: ProtocolEvent[] = await readEvents(pool, deploymentId, {
+          after,
+          through,
+          limit,
+        });
+        if (events.length) yield events;
+        if (events.length < limit) return;
+        after = events.at(-1)!;
+      }
+    },
     loadSnapshot: (deploymentId) =>
       uow.run(async (ctx) => {
         const db = uow.client(ctx);

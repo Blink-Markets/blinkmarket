@@ -527,27 +527,117 @@ function apply(
   }
 }
 /**
- * Pure fold of events on top of `p`, in the order given: callers keep their input even when validation fails. It copies
- * `p` once, which costs far more than an event does. `unit` is the base units of one whole collateral token of the
- * deployment (`collateralOf(deployment).unit`); there is no default.
+ * Pure single-event fold: callers keep their input even when validation fails. `unit` is the base
+ * units of one whole collateral token of the deployment (`collateralOf(deployment).unit`); there is no default.
  */
-export function applyProtocolEvents(
-  p: ProtocolProjection,
-  events: readonly ProtocolEvent[],
-  rules: ProtocolRules,
-  unit: bigint,
-): ProtocolProjection {
-  const next = structuredClone(p),
-    resolved = rulesOf(rules);
-  for (const e of events) apply(next, e, resolved, unit);
-  return next;
-}
-export const applyProtocolEvent = (
+export function applyProtocolEvent(
   p: ProtocolProjection,
   e: ProtocolEvent,
   rules: ProtocolRules,
   unit: bigint,
-): ProtocolProjection => applyProtocolEvents(p, [e], rules, unit);
+): ProtocolProjection {
+  const next = structuredClone(p);
+  apply(next, e, rulesOf(rules), unit);
+  return next;
+}
+/** Folds events into `p` itself, in the order given. When an event is refused, `p` is left half-way: drop it. */
+export function foldProtocolEventsInto(
+  p: ProtocolProjection,
+  events: readonly ProtocolEvent[],
+  rules: ProtocolRules,
+  unit: bigint,
+): void {
+  const resolved = rulesOf(rules);
+  for (const e of events) apply(p, e, resolved, unit);
+}
+/**
+ * A view of `base` that keeps what each entry was before the fold first reached it. The fold changes an entry only
+ * through `set`, or after `get`: what an iteration yields is for reading.
+ */
+class RecordedMap<V> extends Map<string, V> {
+  readonly was = new Map<string, V | undefined>();
+  private readonly base: Map<string, V>;
+  constructor(base: Map<string, V>) {
+    super();
+    this.base = base;
+  }
+  private record(key: string) {
+    if (!this.was.has(key)) this.was.set(key, structuredClone(this.base.get(key)));
+  }
+  override get(key: string) {
+    if (this.base.has(key)) this.record(key);
+    return this.base.get(key);
+  }
+  override set(key: string, value: V) {
+    this.record(key);
+    this.base.set(key, value);
+    return this;
+  }
+  override delete(key: string) {
+    this.record(key);
+    return this.base.delete(key);
+  }
+  override clear() {
+    for (const key of [...this.base.keys()]) this.delete(key);
+  }
+  override has(key: string) {
+    return this.base.has(key);
+  }
+  override get size() {
+    return this.base.size;
+  }
+  override keys() {
+    return this.base.keys();
+  }
+  override values() {
+    return this.base.values();
+  }
+  override entries() {
+    return this.base.entries();
+  }
+  override [Symbol.iterator]() {
+    return this.base[Symbol.iterator]();
+  }
+  override forEach(each: (value: V, key: string, map: Map<string, V>) => void) {
+    this.base.forEach(each);
+  }
+}
+/**
+ * Folds events into `p` itself, in the order given, without a copy of `p`.
+ * Returns what changed, as `projectionChanges` would, and how to take it back. When an event is refused, `p` is as before.
+ */
+export function advanceProtocolProjection(
+  p: ProtocolProjection,
+  events: readonly ProtocolEvent[],
+  rules: ProtocolRules,
+  unit: bigint,
+): { changes: ProjectionChanges; undo: () => void } {
+  const kinds = Object.keys(p) as (keyof ProtocolProjection)[];
+  const recorded = Object.fromEntries(
+    kinds.map((kind) => [kind, new RecordedMap(p[kind] as Map<string, unknown>)]),
+  ) as Record<keyof ProtocolProjection, RecordedMap<unknown>>;
+  const undo = () => {
+    for (const kind of kinds)
+      for (const [key, value] of recorded[kind].was)
+        if (value === undefined) p[kind].delete(key);
+        else (p[kind] as Map<string, unknown>).set(key, value);
+  };
+  try {
+    foldProtocolEventsInto(recorded as unknown as ProtocolProjection, events, rules, unit);
+  } catch (error) {
+    undo();
+    throw error;
+  }
+  const changes = { removed: [] } as unknown as ProjectionChanges;
+  for (const kind of kinds) {
+    changes[kind] = [];
+    for (const [key, value] of recorded[kind].was)
+      if (!p[kind].has(key)) {
+        if (value !== undefined) changes.removed.push(`${kind}:${key}`);
+      } else if (!sameEntry(value, p[kind].get(key))) changes[kind].push(key);
+  }
+  return { changes, undo };
+}
 export const compareEvents = (a: ProtocolEvent, b: ProtocolEvent) =>
   a.blockNumber < b.blockNumber
     ? -1
@@ -559,9 +649,8 @@ export function foldProtocolEvents(
   rules: ProtocolRules,
   unit: bigint,
 ): ProtocolProjection {
-  const p = emptyProtocolProjection(),
-    resolved = rulesOf(rules);
-  for (const e of [...events].sort(compareEvents)) apply(p, e, resolved, unit);
+  const p = emptyProtocolProjection();
+  foldProtocolEventsInto(p, [...events].sort(compareEvents), rules, unit);
   return p;
 }
 export type ProjectionChanges = {
@@ -577,6 +666,8 @@ const canonical = (value: unknown): unknown =>
             .map(([k, v]) => [k, canonical(v)]),
         )
       : value;
+const sameEntry = (a: unknown, b: unknown) =>
+  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 export function projectionChanges(
   before: ProtocolProjection,
   after: ProtocolProjection,
@@ -585,11 +676,7 @@ export function projectionChanges(
   for (const kind of Object.keys(after) as (keyof ProtocolProjection)[]) {
     changes[kind] = [];
     for (const [key, value] of after[kind])
-      if (
-        JSON.stringify(canonical(value)) !==
-        JSON.stringify(canonical(before[kind].get(key)))
-      )
-        changes[kind].push(key);
+      if (!sameEntry(value, before[kind].get(key))) changes[kind].push(key);
     for (const key of before[kind].keys())
       if (!after[kind].has(key)) changes.removed.push(`${kind}:${key}`);
   }

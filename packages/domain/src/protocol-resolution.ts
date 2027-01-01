@@ -285,8 +285,9 @@ export function applyResolutionEvent(
     }
     case "TimeoutFinalized": {
       const marketId = uint(e, "id").toString();
-      for (const d of p.disputes.values())
-        if (d.marketId === marketId && !d.settled) {
+      for (const [disputeId, found] of p.disputes)
+        if (found.marketId === marketId && !found.settled) {
+          const d = p.disputes.get(disputeId)!;
           d.settled = true;
           d.timedOut = true;
         }

@@ -196,7 +196,7 @@ Identity and rate limits
 
 Index and read models
 - `JurorState.rewardsOwed` is derived from events. A juror's own zero-value `claimRewards` or zero slash settles the contract's checkpoint without an event, so it can exceed the contract by under 1 micro per such call until the next claim; a claim always pays the contract value. Progress, Task 7.
-- The journal membership audit refolds history locally on every advancing batch; its cost on a production-sized database is not measured. A `shortcut:` comment names the replacement (an independent inventory). Progress, Task 5.
+- The journal membership audit refolds history locally when the indexer starts and every hour, not on every advancing batch ([chain indexer](M2_CHAIN_INDEXER.md)). Progress, Task 5.
 - The v0.1 `markets.deployments` table is retained (migrations are append-only), beside `markets.protocol_deployments`. Progress, Task 5.
 - Old `ENSEMBLE` and `BASELINE` evaluation rows stay in the append-only table and are ignored by public metrics. Progress, Task 2.
 

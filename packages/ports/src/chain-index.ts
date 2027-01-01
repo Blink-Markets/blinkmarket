@@ -130,6 +130,11 @@ export interface ChainIndexStore {
   loadProjection(deploymentId: string): Promise<ProtocolProjection>;
   /** Canonical events in (blockNumber, txIndex, logIndex) order. */
   loadCanonicalEvents(deploymentId: string): Promise<ProtocolEvent[]>;
+  /** The same events in parts, for a reader that must not hold them all. `through` is the last block to read. */
+  canonicalEvents(
+    deploymentId: string,
+    through: bigint,
+  ): AsyncIterable<ProtocolEvent[]>;
   /** Cursor, canonical events and projections from one consistent snapshot. */
   loadSnapshot(deploymentId: string): Promise<ChainSnapshot>;
   /** Highest stored canonical block at or below `number`. */

@@ -1,6 +1,7 @@
 import { presets } from "../packages/schemas/src/index.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import {
   chainIndexHealth,
   createChainIndexer,
@@ -178,20 +179,158 @@ test("a provider that answers contract reads for recent blocks only is asked for
     await s.close();
   }
 });
-test("the projection is copied once for a range, however many events it has", async (t) => {
-  const copies = async (events: number) => {
-    const s = await setup({ empty: true });
-    const clone = t.mock.method(globalThis, "structuredClone");
+/** An indexer of its own over the same rows, which counts the reads of all that is stored. */
+function counted(s: Awaited<ReturnType<typeof setup>>, broken: Partial<typeof s.store> = {}, workerId = "w1") {
+  const reads = { projections: 0, journals: 0 };
+  const store: typeof s.store = {
+    ...s.store,
+    loadProjection: (id) => (reads.projections++, s.store.loadProjection(id)),
+    canonicalEvents: (id, through) => (reads.journals++, s.store.canonicalEvents(id, through)),
+    ...broken,
+  };
+  const indexer = createChainIndexer({
+    store, reader: s.chain.reader(s.readerOptions), deploymentId: "d1", marketAddress: MARKET_ADDRESS, deploymentBlock: 10n, workerId,
+  });
+  const matches = async () =>
+    assert.deepEqual(await s.store.loadProjection("d1"), foldProtocolEvents(s.chain.allEvents(), presets.alpha, UNIT_6));
+  return { indexer, reads, store, matches };
+}
+test("the stored rows and the journal are read once, not for every range", async () => {
+  const s = await setup();
+  const { indexer, reads, matches } = counted(s);
+  try {
+    await indexer.syncOnce();
+    for (let n = 2; n < 12; n++) {
+      s.chain.mine(n % 3 ? [quoteFilled(n), makerDeposited(1n)] : []);
+      assert.equal((await indexer.syncOnce()).advancedTo, s.chain.head);
+      await indexer.syncOnce(); // an idle poll moves the version too
+    }
+    assert.deepEqual(reads, { projections: 1, journals: 1 });
+    await matches();
+  } finally {
+    await s.close();
+  }
+});
+test("the stored rows are read again after an hour, and what drifted is repaired", async () => {
+  const s = await setup();
+  const { indexer, reads, matches } = counted(s);
+  try {
+    await indexer.syncOnce();
+    await s.t.pool.query("DELETE FROM protocol.positions");
+    for (const [seconds, audits] of [[3590, 1], [3610, 2]] as const) {
+      await s.t.db.exec(`SET blink.test_clock_offset_seconds='${seconds}'`);
+      s.chain.mine();
+      assert.equal((await indexer.syncOnce()).gateReason, null);
+      assert.equal(reads.projections, audits);
+    }
+    await matches();
+  } finally {
+    await s.close();
+  }
+});
+test("an audit repairs a value that was changed in the database, though no event names it", async () => {
+  for (const restart of [false, true]) {
+    const s = await setup();
+    const running = counted(s);
     try {
-      s.chain.mine(Array.from({ length: events }, () => makerDeposited(1n)));
-      assert.equal((await s.indexer.syncOnce()).advancedTo, 15n);
-      return clone.mock.callCount();
+      await running.indexer.syncOnce();
+      // The contracts are read only for what the events of a range name: nothing, for a range without events.
+      s.readerOptions.agrees = () => true;
+      await s.t.pool.query("UPDATE protocol.makers SET data=jsonb_set(data,'{freeMicros}','\"7\"')");
+      if (!restart) await s.t.db.exec("SET blink.test_clock_offset_seconds='3601'");
+      s.chain.mine();
+      const { indexer, matches } = restart ? counted(s) : running;
+      assert.equal((await indexer.syncOnce()).gateReason, null);
+      await matches();
     } finally {
-      clone.mock.restore();
       await s.close();
     }
-  };
-  assert.equal(await copies(200), await copies(1));
+  }
+});
+test("an audit that finds no difference rewrites nothing", async () => {
+  const s = await setup();
+  const rewrites: boolean[] = [];
+  const store = { commitRange: ((lease, commit) => (rewrites.push(commit.changes === null), s.store.commitRange(lease, commit))) as typeof s.store.commitRange };
+  try {
+    for (let n = 2; n < 5; n++) {
+      s.chain.mine([quoteFilled(n)]);
+      const { indexer, reads } = counted(s, store); // each one starts, so each one audits
+      await indexer.syncOnce();
+      assert.equal(reads.journals, 1);
+    }
+    assert.deepEqual(rewrites, [false, false, false]);
+  } finally {
+    await s.close();
+  }
+});
+test("a projection in memory is not used after another process wrote", async () => {
+  const s = await setup();
+  const first = counted(s), second = counted(s, {}, "w2");
+  try {
+    await first.indexer.syncOnce();
+    const release = async (workerId: string) => s.store.releaseLease((await s.store.claimLease("d1", workerId, 1000))!);
+    await release("w1");
+    s.chain.mine([quoteFilled(2)]);
+    assert.equal((await second.indexer.syncOnce()).advancedTo, 15n);
+    await release("w2");
+    s.chain.mine([quoteFilled(3)]);
+    assert.equal((await first.indexer.syncOnce()).advancedTo, 16n);
+    assert.equal(first.reads.projections, 2);
+    await first.matches();
+  } finally {
+    await s.close();
+  }
+});
+test("a range that fails half-way leaves nothing of it in memory", async () => {
+  const s = await setup();
+  let fail = false;
+  const { indexer, reads, matches } = counted(s, {
+    commitRange: (lease, commit) => fail ? Promise.reject(new Error("connection lost")) : s.store.commitRange(lease, commit),
+  });
+  try {
+    await indexer.syncOnce();
+    // The provider fails while the contracts are read: the events are taken back, and no row is read again.
+    s.chain.mine([quoteFilled(2), makerDeposited(5n)]);
+    s.readerOptions.agrees = () => { throw new Error("rate limited"); };
+    await assert.rejects(indexer.syncOnce(), /rate limited/);
+    delete s.readerOptions.agrees;
+    assert.equal((await indexer.syncOnce()).advancedTo, 15n);
+    assert.deepEqual(reads, { projections: 1, journals: 1 });
+    await matches();
+    // The database fails at the commit: whether it was stored is not known, so the rows are read again.
+    s.chain.mine([quoteFilled(3), makerDeposited(5n)]);
+    fail = true;
+    await assert.rejects(indexer.syncOnce(), /connection lost/);
+    fail = false;
+    assert.equal((await indexer.syncOnce()).advancedTo, 16n);
+    assert.equal(reads.projections, 2);
+    await matches();
+  } finally {
+    await s.close();
+  }
+});
+test("the journal in parts is the whole journal, in order, up to a block", async () => {
+  const s = await setup({ empty: true });
+  try {
+    for (let n = 0; n < 4; n++) s.chain.mine(Array.from({ length: 1700 }, () => makerDeposited(1n)));
+    await s.indexer.syncOnce();
+    const read = async (through: bigint) => {
+      const parts = [];
+      for await (const part of s.store.canonicalEvents("d1", through)) parts.push(part);
+      return parts;
+    };
+    const all = await s.store.loadCanonicalEvents("d1");
+    assert.equal(all.length, 6800);
+    const parts = await read(s.chain.head);
+    assert.deepEqual(parts.map((part) => part.length), [5000, 1800]);
+    // Not `deepEqual`: the report of a difference between thousands of events takes gigabytes of memory.
+    assert.ok(isDeepStrictEqual(parts.flat(), all));
+    const early = (await read(16n)).flat();
+    assert.equal(early.length, 3400);
+    assert.ok(isDeepStrictEqual(early, all.slice(0, 3400)));
+  } finally {
+    await s.close();
+  }
 });
 test("lease contention, token fencing and version fencing", async () => {
   const s = await setup();
@@ -528,7 +667,8 @@ test("projection drift refolds the journal and repairs every changed row", async
     );
     await s.t.pool.query("DELETE FROM protocol.positions");
     s.chain.mine();
-    assert.equal((await s.indexer.syncOnce()).gateReason, null);
+    // A process that starts reads the stored rows; one that runs reads them again after an hour.
+    assert.equal((await s.indexerFor().syncOnce()).gateReason, null);
     assert.deepEqual(
       await s.store.loadProjection("d1"),
       foldProtocolEvents(s.chain.allEvents(), presets.alpha, UNIT_6),

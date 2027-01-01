@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
-  foldProtocolEvents,
   tradable,
   creditAt,
   type ProtocolEvent,
 } from "../packages/domain/src/protocol-reducer.ts";
 import { presets, type FoldParams } from "../packages/schemas/src/index.ts";
+import { foldProtocolEvents } from "./helpers/fold-steps.ts";
 import { UNIT_6, UNIT_18 } from "./helpers/units.ts";
 const a = (n: number) => "0x" + n.toString(16).padStart(40, "0");
 const h = (n: number) => "0x" + n.toString(16).padStart(64, "0");
@@ -306,6 +306,24 @@ test("rejected single-event folds never mutate their input", async () => {
   const p = foldProtocolEvents([created()], presets.baseSepolia, UNIT_6),
     before = structuredClone(p);
   assert.throws(() => applyProtocolEvent(p, fill(), presets.baseSepolia, UNIT_6));
+  assert.deepEqual(p, before);
+});
+test("a refused event takes back the events before it, entries they created included", async () => {
+  const { advanceProtocolProjection, ChainProjectionError } =
+    await import("../packages/domain/src/protocol-reducer.ts");
+  const p = foldProtocolEvents([created()], presets.baseSepolia, UNIT_6),
+    before = structuredClone(p);
+  let refusal: unknown;
+  try {
+    // The first event creates a maker and the second takes out more than there is.
+    advanceProtocolProjection(p, [
+      event("MakerDeposited", { maker: a(5), amount: "1" }),
+      event("MakerWithdrawn", { maker: a(5), amount: "2" }),
+    ], presets.baseSepolia, UNIT_6);
+  } catch (error) {
+    refusal = error;
+  }
+  assert.ok(refusal instanceof ChainProjectionError);
   assert.deepEqual(p, before);
 });
 test("zero-decayed credit gains preserve the materialised partial period", () => {
