@@ -15,6 +15,9 @@ interface Item {
 /** A title that a page can be searched for. Anyone writes one, and the API takes a line break or a single space too. */
 const readable = (item: Item): item is Item & { spec: { ok: true } } => item.spec.ok && /^(?=.*[\p{L}\p{N}]).+$/u.test(item.spec.spec.title);
 
+/** As many markets as the API takes in one question about their forecasts. */
+const MAX_IDS = 20;
+
 /** As the site writes a time. Written here, so that the site's own formatter is under test. */
 function utcText(seconds: number) {
   const iso = new Date(seconds * 1000).toISOString();
@@ -126,12 +129,18 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     await allRead();
     await look("markets");
     // The newest with a consensus, if there is one: its page also reads the answers and their notes. A new market has
-    // none before its first window closes, and its page does not say when it could not read its windows.
-    const consensus = await rows.getByTestId("live-row-consensus").allTextContents();
-    const choice = items.slice(0, 50).flatMap((each, at) => (readable(each) ? [{ ...each, answered: /\d%/.test(consensus[at] ?? "") }] : []));
-    const first = choice.find(({ answered }) => answered) ?? choice[0];
+    // none before its first window closes, and its page does not say when it could not read its windows. The API says
+    // which one that is, and not the page, which may be wrong about it.
+    const answer = await request.get(`${apiUrl}/v1/markets/freshness?ids=${ids.slice(0, MAX_IDS).join(",")}&windows=4`);
+    expect(answer.status(), answer.url()).toBe(200);
+    const forecasts = ((await answer.json()) as { items: { marketId: string; consensusBps: number | null }[] }).items;
+    const consensusOf = new Map(forecasts.map(({ marketId, consensusBps }) => [marketId, consensusBps]));
+    const choice = items.slice(0, MAX_IDS).flatMap((each, at) => (readable(each) ? [{ ...each, at, consensusBps: consensusOf.get(each.market.marketId) ?? null }] : []));
+    const first = choice.find(({ consensusBps }) => consensusBps !== null) ?? choice[0];
     expect(first, "a market with a readable text").toBeDefined();
-    return first!;
+    const consensus = first!.consensusBps === null ? null : `${(first!.consensusBps / 100).toFixed(1)}%`;
+    if (consensus !== null) await expect(rows.nth(first!.at).getByTestId("live-row-consensus")).toContainText(consensus);
+    return { ...first!, consensus };
   });
   const { title } = item.spec.spec;
 
@@ -142,7 +151,9 @@ export async function walkSite({ page, request, info, siteUrl, apiUrl, problems 
     await expect(heading).toHaveText(title);
     await expect(page.getByTestId("live-fact-close")).toContainText(utcText(item.market.closeAt));
     await expect(page.getByTestId("live-state")).not.toBeEmpty();
-    if (item.answered) await expect(page.getByTestId("live-consensus")).toHaveText(/\d%$/);
+    if (item.consensus !== null) await expect(page.getByTestId("live-consensus")).toHaveText(item.consensus);
+    // Nothing on the page says that a document which a note names is still being read.
+    await page.waitForLoadState("networkidle");
     await allRead();
     await look("market");
   });
