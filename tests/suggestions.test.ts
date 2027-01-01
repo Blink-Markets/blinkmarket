@@ -194,6 +194,8 @@ test("text bounds", async () => {
       "10.8.0.5",
     );
     assert.equal(big.statusCode, 413);
+    assert.equal(big.json().code, "PAYLOAD_TOO_LARGE");
+    assert.deepEqual(big.json().details, { limit: "body", maxBytes: 8192 });
   } finally {
     await f.close();
   }

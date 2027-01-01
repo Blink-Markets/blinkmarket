@@ -69,7 +69,7 @@ test("/v1/deployment answers the same bytes for p2-alpha-1", async () => {
     services: [
       createMarketReadService({
         reader: fakeProtocolReader(readerContractState()),
-        content: { get: async () => null },
+        content: { get: async () => null, getUpTo: async () => null },
         deployment: () => loadProtocolDeployment(db.pool, "p2-alpha-1"),
         unit: 1_000_000n,
         store: { transaction: async () => null },

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -489,9 +490,10 @@ test("no snapshot is uploaded before the API lists the window as CLOSED, and it 
   await assert.rejects(stat(join(h.stateDir, "snapshots", hash)), { code: "ENOENT" });
 });
 
-test("a source in an unaccepted media type or over 1 MiB gets snapshot null in the note and a snapshot_skipped line", async () => {
-  const big = new Uint8Array(1_048_576 + 1).fill(97);
-  const exact = new Uint8Array(1_048_576).fill(98);
+test("a source in an unaccepted media type or too large for the store gets snapshot null in the note and a snapshot_skipped line", async () => {
+  // Over 1 MiB the client sends a source compressed: random bytes do not get smaller, a feed does.
+  const big = new Uint8Array(randomBytes(1_048_576 + 1));
+  const exact = new Uint8Array(4 * 1_048_576).fill(98);
   const { platform, pages, goTo, h } = await oneMarket({
     sources: [URL_A, URL_B, "https://c.example/big", "https://d.example/exact"],
     pages: { [URL_A]: { body: "x" }, [URL_B]: { body: "x" }, "https://c.example/big": { body: "x" }, "https://d.example/exact": { body: "x" } },
@@ -508,7 +510,7 @@ test("a source in an unaccepted media type or over 1 MiB gets snapshot null in t
   assert.equal(bySource[URL_A]!.snapshot, keccak256(utf8("<p>ok</p>")));
   assert.equal(bySource[URL_B]!.snapshot, null);
   assert.equal(bySource["https://c.example/big"]!.snapshot, null);
-  assert.equal(bySource["https://d.example/exact"]!.snapshot, keccak256(exact), "exactly 1 MiB is kept");
+  assert.equal(bySource["https://d.example/exact"]!.snapshot, keccak256(exact), "exactly 4 MiB that compress well are kept");
   const skipped = h.events("snapshot_skipped");
   assert.deepEqual(skipped.map((l) => [l.reason]).sort(), [["MEDIA_TYPE"], ["TOO_LARGE"]]);
   assert.deepEqual(skipped.find((l) => l.reason === "MEDIA_TYPE")!.mediaType, "image/png");
@@ -552,17 +554,24 @@ test("snapshotUploadType and snapshotRefusal read the base type, ignoring case a
   assert.equal(snapshotUploadType("application/json; charset=utf-8", new Uint8Array([0x22, 0xff, 0x22])), "text/plain");
   assert.equal(snapshotUploadType("image/png", JSON_BYTES), null);
   assert.equal(snapshotUploadType("", JSON_BYTES), null);
-  assert.equal(snapshotRefusal("Application/Atom+XML; charset=UTF-8", 10), null);
-  assert.equal(snapshotRefusal("TEXT/HTML; charset=utf-8", 10), null);
-  assert.equal(snapshotRefusal("image/png", 10), "MEDIA_TYPE");
-  assert.equal(snapshotRefusal("image/png", 0), "MEDIA_TYPE", "the type is checked before the size");
-  assert.equal(snapshotRefusal("application/xml", 0), "EMPTY");
-  assert.equal(snapshotRefusal("Application/RSS+XML; charset=utf-8", 1_048_577), "TOO_LARGE");
-  assert.equal(snapshotRefusal("Application/RSS+XML; charset=utf-8", 1_048_576), null);
+  const some = new Uint8Array(10);
+  const none = new Uint8Array(0);
+  assert.equal(snapshotRefusal("Application/Atom+XML; charset=UTF-8", some), null);
+  assert.equal(snapshotRefusal("TEXT/HTML; charset=utf-8", some), null);
+  assert.equal(snapshotRefusal("image/png", some), "MEDIA_TYPE");
+  assert.equal(snapshotRefusal("image/png", none), "MEDIA_TYPE", "the type is checked before the size");
+  assert.equal(snapshotRefusal("application/xml", none), "EMPTY");
+  const MIB = 1_048_576;
+  const rss = "Application/RSS+XML; charset=utf-8";
+  assert.equal(snapshotRefusal(rss, new Uint8Array(4 * MIB)), null);
+  assert.equal(snapshotRefusal(rss, new Uint8Array(4 * MIB + 1)), "TOO_LARGE");
+  // Bytes that do not compress fit up to the limit of a body sent as it is.
+  assert.equal(snapshotRefusal(rss, new Uint8Array(randomBytes(MIB))), null);
+  assert.equal(snapshotRefusal(rss, new Uint8Array(randomBytes(MIB + 1))), "TOO_LARGE");
 });
 
-test("a changed XML feed over 1 MiB is still skipped as TOO_LARGE", async () => {
-  const big = new Uint8Array(1_048_576 + 1).fill(60);
+test("a changed XML feed over 4 MiB is skipped as TOO_LARGE", async () => {
+  const big = new Uint8Array(4 * 1_048_576 + 1).fill(60);
   const { platform, pages, goTo, h } = await oneMarket({ sources: [URL_B], pages: { [URL_B]: { body: "<feed>one</feed>", mediaType: "application/atom+xml" } } });
   await h.tick();
   pages.set(URL_B, big, "application/atom+xml; charset=utf-8");

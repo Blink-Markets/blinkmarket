@@ -300,6 +300,7 @@ export function buildApi(
               body: request.body,
               authorization: request.headers.authorization,
               contentType: request.headers["content-type"],
+              contentEncoding: request.headers["content-encoding"],
               idempotencyKey: typeof key === "string" ? key : undefined,
               requestId: request.id,
               ip: request.ip,

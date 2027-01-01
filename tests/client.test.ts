@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -1175,6 +1176,37 @@ test("uploadContent sends the raw bytes and accepts only an answer that names th
       client.uploadContent(bytes, "application/json"),
       /HASH_MISMATCH/,
     );
+  } finally {
+    await server.close();
+  }
+});
+
+test("uploadContent compresses only what is over the 1 MiB body limit", async () => {
+  const limit = 1024 * 1024;
+  let answer: unknown;
+  const server = await scripted(() => ({ status: 201, body: answer }));
+  const answerFor = (bytes: Uint8Array, size: number) => ({
+    hash: keccak256(bytes),
+    size,
+    mediaType: "text/plain",
+    uri: "https://blink.example/v1/content/" + keccak256(bytes),
+  });
+  try {
+    const client = createBlinkClient(server.origin, API_KEY);
+    const exact = Buffer.alloc(limit, 0x61);
+    answer = answerFor(exact, limit);
+    await client.uploadContent(exact, "text/plain");
+    assert.equal(server.seen[0]!.headers["content-encoding"], undefined);
+    assert.equal(server.seen[0]!.headers["content-length"], String(limit));
+    const over = Buffer.alloc(limit + 1, 0x61);
+    answer = answerFor(over, over.length);
+    assert.deepEqual(await client.uploadContent(over, "text/plain"), answer);
+    assert.equal(server.seen[1]!.headers["content-encoding"], "gzip");
+    assert.equal(server.seen[1]!.headers["content-type"], "text/plain");
+    assert.ok(Number(server.seen[1]!.headers["content-length"]) < 10_000);
+    // An API from before the encoding stores the body as it came and names its hash.
+    answer = answerFor(gzipSync(over), gzipSync(over).length);
+    await assert.rejects(client.uploadContent(over, "text/plain"), /HASH_MISMATCH/);
   } finally {
     await server.close();
   }

@@ -1,5 +1,8 @@
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 import { keccak256 } from "viem";
 import {
+  CONTENT_MAX_BODY_BYTES,
   CONTENT_MAX_BYTES,
   CONTENT_MEDIA_TYPES,
   parseMarketSpec,
@@ -54,6 +57,31 @@ const invalidBody = (message: string) =>
   new IdentityError(400, "INVALID_REQUEST", {
     details: { issues: [{ path: "body", message }] },
   });
+const tooLarge = (limit: "body" | "decompressed", maxBytes: number) =>
+  new IdentityError(413, "PAYLOAD_TOO_LARGE", { details: { limit, maxBytes } });
+
+const gunzipAsync = promisify(gunzip);
+/**
+ * The bytes an upload stands for: the body itself, or what its gzip holds. Decompression stops at
+ * the limit, so a few KiB of compressed zeros cannot fill the memory.
+ */
+async function decoded(body: Uint8Array, contentEncoding: string | undefined): Promise<Uint8Array> {
+  const encoding = contentEncoding?.trim().toLowerCase() || "identity";
+  if (encoding === "identity") return body;
+  if (encoding !== "gzip")
+    throw new IdentityError(415, "INVALID_REQUEST", {
+      details: {
+        issues: [{ path: "headers.content-encoding", message: "Expected gzip, or no encoding" }],
+      },
+    });
+  try {
+    return await gunzipAsync(body, { maxOutputLength: CONTENT_MAX_BYTES });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE")
+      throw tooLarge("decompressed", CONTENT_MAX_BYTES);
+    throw invalidBody("Expected a complete gzip body, as Content-Encoding says");
+  }
+}
 const ENVELOPE_KEYS = new Set(["hash", "size", "mediaType", "content", "uri"]);
 const parseJson = (text: string): unknown => {
   try {
@@ -111,15 +139,19 @@ export function createContentService(deps: {
     );
     const mediaType = allowedMediaType(req.contentType);
     if (!mediaType) throw new IdentityError(415, "INVALID_REQUEST");
-    const bytes = req.body;
-    if (!(bytes instanceof Uint8Array) || bytes.length === 0)
+    const sent = req.body;
+    if (!(sent instanceof Uint8Array) || sent.length === 0)
       throw invalidBody("Expected a non-empty body");
-    if (bytes.length > CONTENT_MAX_BYTES)
-      throw new IdentityError(413, "INVALID_REQUEST");
-    if (mediaType === "application/json") checkJson(bytes);
-    // An upload acts for an identity, so it needs the indexed registration of the key's wallet.
+    if (sent.length > CONTENT_MAX_BODY_BYTES)
+      throw tooLarge("body", CONTENT_MAX_BODY_BYTES);
+    // An upload acts for an identity, so it needs the indexed registration of the key's wallet. This
+    // comes before the work on the body: a few KiB of gzip can hold 4 MiB to decompress and parse.
     if (!principal.address) throw new IdentityError(403, "NOT_REGISTERED");
     await requireRegisteredAddress(deps.reader, principal.address);
+    // From here on only the decompressed bytes count: they are checked, hashed and stored.
+    const bytes = await decoded(sent, req.contentEncoding);
+    if (bytes.length === 0) throw invalidBody("Expected a non-empty body");
+    if (mediaType === "application/json") checkJson(bytes);
     const hash = keccak256(bytes);
     // A spec is JSON: only an application/json upload that parses as a spec and names a suggestion
     // asks for a link (the store also requires the uploader's claim). Bytes of any other type, such

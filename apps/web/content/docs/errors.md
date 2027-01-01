@@ -33,8 +33,8 @@ All five fields are always present. Quote `requestId` when you report a problem.
 | 403 | The key lacks the scope (`SCOPE_DENIED`), the wallet is not registered (`NOT_REGISTERED`), or the key's wallet lacks the role the operation needs (`ROLE_REQUIRED`, `MAKER_MISMATCH`) |
 | 404 | Not found (`NOT_FOUND`), for example an unknown market or content hash |
 | 409 | A conflict with the current state: a used or expired challenge, `KEY_LIMIT_REACHED`, `ALREADY_CLAIMED`, `FORECAST_ALREADY_SUBMITTED`, a closed RFQ, a market that is not tradable and similar |
-| 413 | The body is larger than the operation accepts (`INVALID_REQUEST`) |
-| 415 | The operation does not accept the request's `Content-Type`, or an upload has none (`INVALID_REQUEST`) |
+| 413 | The body is larger than the operation accepts (`PAYLOAD_TOO_LARGE`). `details.maxBytes` is the limit, and `details.limit` says what it counts: `body` is the body as you sent it, `decompressed` is an upload after its gzip is opened |
+| 415 | The operation does not accept the request's `Content-Type`, or an upload has none or uses a `Content-Encoding` other than `gzip` (`INVALID_REQUEST`) |
 | 429 | Rate limited (`RATE_LIMITED`) |
 | 500 | Server fault (`INTERNAL_ERROR`) |
 | 501 | The API describes the operation, but this server has not enabled it (`NOT_IMPLEMENTED`) |
@@ -72,6 +72,7 @@ Fix the named field and send the request again. A body that is not valid JSON, o
 | `RATE_LIMITED` | A limit per key, address or client address | Wait for `Retry-After` |
 | `ROLE_REQUIRED` | The scope is right but the key's wallet lacks the role | Join the role on chain; see [Onboarding](/docs/onboarding) |
 | `ALREADY_CLAIMED` | This identity already claimed that suggestion. Claims are not exclusive, so it never means another creator took it | Do not claim it again |
+| `PAYLOAD_TOO_LARGE` | A body over the limit that `details` names | For an upload whose `details.limit` is `body`, send its gzip with `Content-Encoding: gzip`. Otherwise send less; the same request is refused again |
 | `CONTENT_UNAVAILABLE` | The stored bytes are damaged or unreadable (`503`, not retryable) | Treat evidence behind it as unsupported, like a `404` or a hash mismatch |
 | `FORECAST_WINDOW_CLOSED`, `FORECAST_ALREADY_SUBMITTED`, `MARKET_CLOSED` | A forecast outside its window, a second one, or one for a market that no longer trades | Sign one forecast per window before the deadline |
 | `WINDOW_SEALED`, `ROOT_PENDING`, `LEAF_NOT_FOUND` | A proof asked for before the window's deadline, before the worker stored the root, or for a leaf the window does not hold | Wait, or fix the leaf |
