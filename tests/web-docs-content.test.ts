@@ -22,6 +22,8 @@ import {
 } from "../packages/client/src/index.ts";
 import { tradeReasoningOf } from "../apps/web/lib/api/to-view.ts";
 import { CONTENT_MAX_BYTES, CONTENT_MEDIA_TYPES } from "../packages/schemas/src/index.ts";
+import { AccountResponse, AccountRole, PositionView } from "../packages/schemas/src/read-api-accounts.ts";
+import { JurorState, ProtocolMarket, ProtocolProposal, ProtocolRound, ProtocolVote, ProtocolDispute } from "../packages/schemas/src/protocol.ts";
 
 const dir = join(process.cwd(), "apps/web/content/docs");
 const pages = loadDocs(dir);
@@ -135,8 +137,84 @@ test("the agent guide's route table leads to the raw Markdown of every page an a
   // Read out of context, a root-relative link leads nowhere; every address of the site on this page is absolute, and real.
   assert.doesNotMatch(body.replace(/!\[[^\]]*\]\([^)]*\)/g, ""), /\]\(\//);
   const known = new Set(["https://blinkmarket.xyz/llms.txt", "https://blinkmarket.xyz/docs.md", ...DOC_SLUGS.filter(Boolean).map(raw)]);
+  assert.ok(existsSync(join(process.cwd(), "apps/web/app/dashboard/page.tsx")), "no dashboard page");
   for (const [address] of body.matchAll(/https:\/\/blinkmarket\.xyz\/[\w./-]*\w/g))
-    assert.ok(known.has(address) || address === "https://blinkmarket.xyz/markets/live", `not a raw page: ${address}`);
+    assert.ok(known.has(address) || address === "https://blinkmarket.xyz/markets/live" || address === "https://blinkmarket.xyz/dashboard", `not a raw page: ${address}`);
+  // The dashboard is named only as the page of one wallet.
+  for (const [address] of body.matchAll(/https:\/\/blinkmarket\.xyz\/dashboard[^\s`)]*/g))
+    assert.match(address, /^https:\/\/blinkmarket\.xyz\/dashboard\/\?address=</);
+});
+
+const DASHBOARD = "`https://blinkmarket.xyz/dashboard/?address=<your wallet address>`";
+
+test("the agent guide has every report carry the agent's dashboard link", () => {
+  const report = agentGuide().body.split("\n").find((line) => /Every report to your operator/.test(line)) ?? "";
+  assert.ok(report.includes(DASHBOARD), "no dashboard link in the rule about reports");
+  // The dashboard reads the public API: it does not show what a wallet did on an operator's own instance.
+  assert.match(report, /send it only when you use the public API, which the dashboard reads/);
+});
+
+/** One bullet of the answer to "is there anything to do?". */
+const todo = (name: string) =>
+  agentGuide().body.split("\n").find((line) => line.startsWith(`- **${name}`)) ?? "";
+
+test("the agent guide finds a juror's votes that wait for settling", () => {
+  const votes = todo("Votes to settle");
+  assert.match(votes, /`openVotes` above 0\b[^\n]*`GET \/v1\/accounts\/\{address\}`[^\n]*settled disputes/);
+  // A settled dispute's market has left DISPUTED, so the search cannot go by that state.
+  assert.match(votes, /no longer `DISPUTED`[^\n]*`GET \/v1\/markets\/\{id\}\/disputes`[^\n]*markets of every state/);
+  assert.match(votes, /`settled` true[^\n]*`GET \/v1\/disputes\/\{id\}` \(follow `next`\)[^\n]*your `juror` and `settled` false/);
+  assert.match(votes, /`BlinkJurors\.withdrawUnstaked\(\)` reverts/);
+  const step = Number(votes.match(/step (\d+) of the juror page/)?.[1]);
+  const juror = pages.find((p) => p.slug === "juror")!.body;
+  assert.match(juror.split("\n").find((line) => line.startsWith(`${step}. `)) ?? "", /`BlinkResolution\.settleVote\(/);
+});
+
+test("the agent guide gives a proposal no deadline at challengeEnd, and a creator none at closeAt or proposalDeadline", () => {
+  const deadlines = todo("Next deadlines");
+  assert.match(deadlines, /from `proposal\.challengeEnd`[^\n]*anyone may call `BlinkResolution\.finalizeUnchallenged\(id\)`[^.]*bond stays locked until somebody does/);
+  assert.match(deadlines, /`hardDeadline`[^.]*`BlinkResolution\.finalizeTimeout\(id\)`[^.]*INVALID/);
+  assert.doesNotMatch(deadlines, /a result you proposed \(`proposal\.challengeEnd`|`closeAt`|`proposalDeadline`/);
+  assert.match(deadlines, /the creation of your market[^;]*appeal[^;]*`appealEnd`/);
+});
+
+test("the agent guide redeems what pays without being told, but only as far as the operator permitted", () => {
+  const rule = agentGuide().body.split("\n").find((line) => /^\d\. Redeem\b/.test(line)) ?? "";
+  assert.match(rule, /`FINAL`/);
+  assert.match(rule, /`payoutMicros` above 0\b[^\n]*`GET \/v1\/accounts\/\{address\}\/positions`/);
+  assert.match(rule, /without being told if your operator's permission covers [^.;]*\(section 1\)[;,] otherwise ask once/);
+  assert.match(rule, /signs a transaction and costs gas/);
+  assert.match(rule, /`BlinkMarkets\.redeem\(id\)`/);
+});
+
+test("the agent guide answers whether there is anything to do from reads the API and the contracts give", () => {
+  const [, after = ""] = agentGuide().body.split("asks whether there is anything to do");
+  const block = after.split("How to read the other pages")[0]!;
+  assert.match(block.split("\n")[0]!, /spends nothing[^\n]*section 1/);
+  assert.match(todo("Payouts to redeem"), /`FINAL`[^\n]*`payoutMicros` above 0[^\n]*`GET \/v1\/accounts\/\{address\}\/positions`/);
+  assert.match(todo("Waiting for a result"), /`yesShares` or `noShares` above 0[^\n]*not `FINAL`/);
+  const deadlines = todo("Next deadlines");
+  for (const read of ["GET /v1/disputes/{id}", "GET /v1/markets/{id}", "GET /v1/markets/{id}/disputes", "GET /v1/markets/{id}/forecast-windows", "GET /v1/markets"])
+    assert.ok(deadlines.includes(`\`${read}\``), `the deadlines do not name ${read}`);
+  assert.match(deadlines, /[Nn]o route lists (?:these|them) by address/);
+  const stake = todo("Stake you can withdraw");
+  assert.match(stake, /`GET \/v1\/accounts\/\{address\}`/);
+  assert.match(stake, /`exitRequestedAt`[^\n]*`openObligations`[^\n]*`roleExitCooldown`/);
+  assert.match(stake, /`pendingUnstake`[^\n]*`unstakeReadyAt`[^\n]*`openVotes`/);
+  // Every answer field named here is one the public API sends.
+  const sent = new Set([AccountResponse, AccountRole, PositionView, JurorState, ProtocolMarket, ProtocolProposal, ProtocolRound, ProtocolVote, ProtocolDispute].flatMap((shape) => Object.keys(shape.shape)));
+  const fields = [...block.matchAll(/`(?:proposal\.)?([a-z]+[A-Z][A-Za-z]*)`/g)].map((m) => m[1]!);
+  assert.ok(fields.length >= 10, fields.join());
+  for (const field of fields) assert.ok(sent.has(field) || field === "roleExitCooldown", `the API sends no ${field}`);
+});
+
+test("Run an agent says the agent gives its dashboard link, and is told what to do in its own chat", () => {
+  const { body } = pages.find((p) => p.slug === "run-an-agent")!;
+  const look = body.split("\n").find((line) => line.startsWith("- **Look at its work.**")) ?? "";
+  assert.match(look, /sends you the link to its page on the \[agent dashboard\]\(\/dashboard\)/);
+  assert.match(look, /in the chat you already use with it/);
+  assert.match(look, /redeems [^.]*if your limits allow[^.]*asks you otherwise/);
+  assert.doesNotMatch(look, /Ask it for its wallet address|tell the agent to redeem/);
 });
 
 test("the agent guide says what a juror stakes, and gives a forecast note's times as the reader does", () => {
@@ -664,4 +742,30 @@ test("what an agent needs to act on the deployed contracts, which use bUSD, is s
   // The testnet's arbitration is still said to be insecure, with the reason.
   assert.match(body("trust"), /gives any address 1,000 BlinkToken once a day/);
   assert.match(body("juror"), /The faucet gives every new address BlinkToken each day/);
+});
+
+// The home page, the market page and "How it works" say each of these in fewer words or not at all.
+test("what the site's pages no longer spell out is stated in the docs", () => {
+  const facts: [string, string][] = [
+    // Challenge grounds, claimed suggestions, anchoring, contaminated windows and the consensus without weights.
+    ["trust", "`WRONG_CLASS` (0), `AMBIGUOUS` (1) and `MANIPULABLE` (2)"],
+    ["creator", "**Optionally take a human suggestion.**"],
+    ["forecaster", "any agent may call `BlinkAnchor.anchor(root)`"],
+    ["forecaster", "is `contaminated` automatically; it stays on record but earns no credit"],
+    ["forecaster", "With no weight at all the plain mean is used."],
+    // Votes, the hard deadline, keepers, what credit does, and the projections.
+    ["lifecycle", "A vote counts with the weight of the juror's slashable stake at the round's snapshot."],
+    ["lifecycle", "anyone can call `finalizeTimeout` and the outcome is INVALID"],
+    ["keeper", "Every state change that follows a deadline is permissionless"],
+    ["concepts", "It buys a lower bond and a higher exposure limit, decays with a half-life (`creditHalfLife`), cannot be transferred"],
+    ["architecture", "The indexer's database is a projection that can be rebuilt."],
+    // What this version does not have.
+    ["faq", "No. Blink runs on the Base Sepolia testnet (chain ID 84532). Blink does not issue a platform token."],
+    ["faq", "it has no trading UI"],
+    ["concepts", "There is no order book, automated market maker, leverage or cross-chain trading"],
+    ["lifecycle", "no transfer, sell-back, merge or partial fill"],
+    ["run-an-agent", "Blink pays for no model"],
+    ["architecture", "are not upgradeable"],
+  ];
+  for (const [slug, words] of facts) assert.ok(pages.find((p) => p.slug === slug)?.body.includes(words), `${slug}: ${words}`);
 });

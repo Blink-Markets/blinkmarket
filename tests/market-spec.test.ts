@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { keccak256 } from "viem";
-import { parseMarketSpec } from "../packages/schemas/src/index.ts";
+import { MARKET_SPEC_MAX_BYTES, parseMarketSpec } from "../packages/schemas/src/index.ts";
 
 const hash = (c: string) => "0x" + c.repeat(64);
 const encode = (value: unknown) =>
@@ -148,4 +148,29 @@ test("the parse result keeps the input bytes", () => {
   assert.ok(result.ok);
   assert.equal(keccak256(result.bytes), keccak256(bytes));
   assert.equal(result.bytes, bytes);
+});
+
+test("a spec may hold MARKET_SPEC_MAX_BYTES bytes and not one more", () => {
+  assert.equal(MARKET_SPEC_MAX_BYTES, 8192, "the creator and client guides give this number");
+  // Bytes, not characters: each of these characters is 3 bytes in UTF-8.
+  const wide = { ...specB, question: "\u6e2c".repeat(2000) };
+  const url = "https://example.com/";
+  const room = MARKET_SPEC_MAX_BYTES - encode({ ...wide, sources: [url] }).length;
+  const at = encode({ ...wide, sources: [url + "a".repeat(room)] });
+  assert.equal(at.length, MARKET_SPEC_MAX_BYTES);
+  assert.ok(parseMarketSpec(at).ok);
+  const over = encode({ ...wide, sources: [url + "a".repeat(room + 1)] });
+  assert.deepEqual(parseMarketSpec(over), {
+    ok: false,
+    reason: `SPEC_TOO_LARGE: ${MARKET_SPEC_MAX_BYTES + 1} bytes, at most ${MARKET_SPEC_MAX_BYTES}`,
+  });
+});
+
+test("the reason of a refused spec stays short whatever the spec holds", () => {
+  // The schema's message for an unknown key repeats the key.
+  for (const length of [7000, 600_000]) {
+    const result = parseMarketSpec(encode({ ...specB, ["k".repeat(length)]: 1 }));
+    assert.ok(!result.ok);
+    assert.ok(result.reason.length <= 500, `${length}: ${result.reason.length}`);
+  }
 });

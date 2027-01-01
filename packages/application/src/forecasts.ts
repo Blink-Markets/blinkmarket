@@ -1,6 +1,7 @@
 import { hashTypedData, type Hex } from "viem";
 import {
   ForecastSubmission,
+  MAX_SCHEDULED_AT,
   forecastTypedData,
   type ForecastView,
 } from "@blink/schemas";
@@ -64,6 +65,7 @@ function windowCursor(cursor: string | undefined) {
   const [time, type, ...rest] = cursor.split("|");
   if (
     !/^[0-9]{1,15}$/.test(time ?? "") ||
+    Number(time) > MAX_SCHEDULED_AT ||
     !HORIZONS.includes(type as HorizonType) ||
     rest.length
   )

@@ -14,7 +14,6 @@ import { UNIT_6 } from "./units.ts";
 export const MARKET_ADDRESS = "0x" + "aa".repeat(20);
 export const MAKER = "0x" + "a1".repeat(20);
 export const TAKER = "0x" + "b1".repeat(20);
-export const TAKER2 = "0x" + "b2".repeat(20);
 
 export const hashOf = (n: number | bigint) =>
   "0x" + BigInt(n).toString(16).padStart(64, "0");
@@ -102,6 +101,10 @@ export interface FakeReaderOptions {
   afterLogs?: () => void | Promise<void>;
   /** Called after block(number) has been answered. */
   afterBlock?: (number: bigint) => void | Promise<void>;
+  /** Refuses a logs() call that would answer with more events, as a provider with a limit does. */
+  maxLogs?: number;
+  /** Called with the bounds of each logs() call. */
+  onLogs?: (from: bigint, to: bigint) => void;
   /** Answers every logs() call with nothing, as a misbehaving provider might. */
   omitLogs?: boolean;
 }
@@ -219,11 +222,14 @@ export class FakeChain {
       async logs(address, from, to) {
         if (address.toLowerCase() !== MARKET_ADDRESS)
           throw new Error("UNEXPECTED_ADDRESS");
+        options.onLogs?.(from, to);
         const lower = options.overlappingLogs ? 0n : from;
         const found = self
           .allEvents(to)
           .filter((event) => event.blockNumber >= lower)
           .map((event) => ({ ...event }));
+        if (found.length > (options.maxLogs ?? Infinity))
+          throw new Error("query returned too many results");
         await options.afterLogs?.();
         if (options.omitLogs) return [];
         return options.duplicateLogs

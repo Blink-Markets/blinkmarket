@@ -2,7 +2,7 @@
 .pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 clamp(24px, 4vw, 56px); margin-top: clamp(40px, 6vw, 72px); border-top: 2px solid var(--ink); }
 .pillar { display: grid; gap: 12px; padding-top: 24px; }
 .pillar p { color: var(--ink-soft); }
-/* Advantages: one wide pair (7/5) above two rows of four, numbered by a counter. */
+/* Advantages: one wide pair (7/5) above a row of four, numbered by a counter. */
 .advantages { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: clamp(40px, 5vw, 64px) 32px; margin-top: clamp(40px, 6vw, 72px); counter-reset: advantage; }
 .advantage { grid-column: span 3; min-width: 0; border-top: 2px solid var(--ink); padding-top: 20px; counter-increment: advantage; }
 .advantage::before { content: counter(advantage, decimal-leading-zero); content: counter(advantage, decimal-leading-zero) / ""; display: block; margin-bottom: 14px; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; color: var(--cobalt); }

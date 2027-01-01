@@ -16,8 +16,10 @@ import {
 } from "@blink/schemas";
 import {
   bountyWinnerOf,
+  CHAIN_READS_AT_ONCE,
   creditAt,
   hasRole,
+  mapInParallel,
   type ChainBlock,
   type ChainLogReader,
   type ProtocolEvent,
@@ -44,6 +46,8 @@ const unsupported = (error: unknown) =>
   causes(error).some((e) =>
     [-32601, -32602, -32004].includes((e as { code?: number }).code ?? 0),
   ) || named(error, "BlockNotFoundError");
+/** PostgreSQL holds every character in text and JSON but NUL, which is marked as unreadable. */
+const storable = (text: string) => text.replaceAll("\0", "\ufffd");
 function normalize(
   value: unknown,
   type: string,
@@ -56,9 +60,24 @@ function normalize(
   if (typeof value === "string")
     return type === "address" || type.startsWith("bytes")
       ? value.toLowerCase()
-      : value;
+      : storable(value);
   throw new Error("CHAIN_LOG_UNDECODABLE");
 }
+/** The entries of `map` under `keys`, or all of them without keys. */
+const under = <V>(map: Map<string, V>, keys?: Iterable<string>): [string, V][] =>
+  keys === undefined
+    ? [...map]
+    : [...new Set(keys)].flatMap((key): [string, V][] =>
+        map.has(key) ? [[key, map.get(key)!]] : [],
+      );
+/** What the events of a contract say under the names of arguments; undefined without events, which stands for everything. */
+const namedBy =
+  (events: readonly ProtocolEvent[] | undefined) =>
+  (contract: ProtocolEvent["contract"], ...names: string[]) =>
+    events
+      ?.filter((e) => e.contract === contract)
+      .flatMap((e) => names.map((name) => e.args[name]))
+      .filter((value): value is string => typeof value === "string");
 export function protocolLogReader(
   client: PublicClient,
   deployment: ProtocolDeployment,
@@ -147,13 +166,9 @@ export function protocolLogReader(
       read("resolution", fn, args, blockHash);
     const jread = (fn: string, args: readonly unknown[]) =>
       read("jurors", fn, args, blockHash);
-    const of = (contract: ProtocolEvent["contract"]) =>
-      events?.filter((e) => e.contract === contract);
+    const keys = namedBy(events);
     const checks: (() => Promise<boolean>)[] = [];
-    const resolutionEvents = of("RESOLUTION");
-    for (const pr of p.proposals.values()) {
-      if (resolutionEvents && !resolutionEvents.some((e) => e.args.id === pr.marketId))
-        continue;
+    for (const [, pr] of under(p.proposals, keys("RESOLUTION", "id"))) {
       checks.push(async () => {
         const id = BigInt(pr.marketId);
         return (
@@ -163,16 +178,15 @@ export function protocolLogReader(
         );
       });
     }
-    for (const d of p.disputes.values()) {
-      if (
-        resolutionEvents &&
-        !resolutionEvents.some(
-          (e) =>
-            e.args.disputeId === d.disputeId ||
-            (e.name === "TimeoutFinalized" && e.args.id === d.marketId),
-        )
-      )
-        continue;
+    // A timeout names the market and not its disputes.
+    const timedOut = new Set(
+      namedBy(events?.filter((e) => e.name === "TimeoutFinalized"))("RESOLUTION", "id"),
+    );
+    const disputes = timedOut.size
+      ? [...p.disputes.values()].filter((d) => timedOut.has(d.marketId)).map((d) => d.disputeId)
+      : [];
+    const named = keys("RESOLUTION", "disputeId");
+    for (const [, d] of under(p.disputes, named && [...named, ...disputes])) {
       checks.push(async () => {
         const [v, c] = (await rread("getDispute", [BigInt(d.disputeId)])) as [
           Record<string, any>,
@@ -227,10 +241,7 @@ export function protocolLogReader(
         );
       });
     }
-    const jurorEvents = of("JURORS");
-    for (const j of p.jurors.values()) {
-      if (jurorEvents && !jurorEvents.some((e) => e.args.juror === j.address))
-        continue;
+    for (const [, j] of under(p.jurors, keys("JURORS", "juror"))) {
       checks.push(async () => {
         const pending = (await jread("pendingUnstake", [j.address])) as readonly bigint[];
         return (
@@ -244,7 +255,7 @@ export function protocolLogReader(
     }
     if (
       deployed("BlinkJurors") &&
-      (jurorEvents === undefined || jurorEvents.length > 0)
+      (events === undefined || events.some((e) => e.contract === "JURORS"))
     )
       checks.push(
         async () =>
@@ -280,8 +291,7 @@ export function protocolLogReader(
         fromBlock: from,
         toBlock: to,
       });
-      const events: ProtocolEvent[] = [];
-      const timestamps = new Map<string, bigint>();
+      const events: Omit<ProtocolEvent, "blockTimestamp">[] = [];
       for (const log of logs) {
         if (log.removed) throw new Error("CHAIN_LOG_REMOVED");
         if (
@@ -305,13 +315,6 @@ export function protocolLogReader(
         } catch {
           throw new Error("CHAIN_LOG_UNDECODABLE");
         }
-        const blockHash = log.blockHash.toLowerCase();
-        if (!timestamps.has(blockHash))
-          timestamps.set(
-            blockHash,
-            header(await client.getBlock({ blockHash: log.blockHash }))
-              .timestamp,
-          );
         events.push({
           contract: source.contract,
           emitter: log.address.toLowerCase(),
@@ -337,23 +340,22 @@ export function protocolLogReader(
               ),
           ) as ProtocolEvent["args"],
           blockNumber: log.blockNumber,
-          blockHash,
-          blockTimestamp: timestamps.get(blockHash)!,
+          blockHash: log.blockHash.toLowerCase(),
           txHash: log.transactionHash.toLowerCase(),
           txIndex: log.transactionIndex,
           logIndex: log.logIndex,
         });
       }
-      return events;
+      // Only when every log is known: a log that is refused needs no other read.
+      const hashes = [...new Set(events.map((e) => e.blockHash))];
+      const times = await mapInParallel(hashes, CHAIN_READS_AT_ONCE, async (blockHash) =>
+        header(await client.getBlock({ blockHash: blockHash as Hex })).timestamp,
+      );
+      const timestamps = new Map(hashes.map((hash, i) => [hash, times[i]!]));
+      return events.map((e) => ({ ...e, blockTimestamp: timestamps.get(e.blockHash)! }));
     },
     async agrees(blockHash, p: ProtocolProjection, events) {
-      const touched = (
-        contract: ProtocolEvent["contract"],
-        key: string,
-        value: string,
-      ) =>
-        events === undefined ||
-        events.some((e) => e.contract === contract && e.args[key] === value);
+      const keys = namedBy(events);
       const checks: (() => Promise<boolean>)[] = [];
       const block = header(
         await client.getBlock({ blockHash: blockHash as Hex }),
@@ -383,8 +385,7 @@ export function protocolLogReader(
       if (!deployed("BlinkAnchor") && p.anchors.size) return false;
       const mread = (fn: string, args: readonly unknown[]) =>
         read("markets", fn, args, blockHash);
-      for (const m of p.markets.values()) {
-        if (!touched("MARKETS", "marketId", m.marketId)) continue;
+      for (const [, m] of under(p.markets, keys("MARKETS", "marketId"))) {
         checks.push(async () => {
           const v = (await mread("getMarket", [BigInt(m.marketId)])) as Record<
             string,
@@ -434,19 +435,14 @@ export function protocolLogReader(
             BigInt((await mread("nextMarketId", [])) as bigint) ===
             BigInt(p.markets.size) + 1n,
         );
-      for (const pos of p.positions.values()) {
-        if (
-          events !== undefined &&
-          !events.some(
-            (e) =>
-              e.contract === "MARKETS" &&
-              e.args.marketId === pos.marketId &&
-              [e.args.account, e.args.maker, e.args.taker].includes(
-                pos.account,
-              ),
-          )
-        )
-          continue;
+      const positions = events
+        ?.filter((e) => e.contract === "MARKETS")
+        .flatMap((e) =>
+          [e.args.account, e.args.maker, e.args.taker].map(
+            (who) => `${e.args.marketId}:${who}`,
+          ),
+        );
+      for (const [, pos] of under(p.positions, positions)) {
         checks.push(async () => {
           const v = (await mread("getPosition", [
             BigInt(pos.marketId),
@@ -473,24 +469,21 @@ export function protocolLogReader(
           return true;
         });
       }
-      for (const m of p.makers.values()) {
-        if (!touched("MARKETS", "maker", m.address)) continue;
+      for (const [, m] of under(p.makers, keys("MARKETS", "maker"))) {
         checks.push(
           async () =>
             String(await mread("makerFree", [m.address])) === m.freeMicros &&
             String(await mread("makerEpoch", [m.address])) === m.epoch,
         );
       }
-      for (const [d, status] of p.digests) {
-        if (!touched("MARKETS", "digest", d)) continue;
+      for (const [d, status] of under(p.digests, keys("MARKETS", "digest"))) {
         checks.push(
           async () =>
             Boolean(await mread("consumed", [d])) === (status === "CONSUMED") &&
             Boolean(await mread("cancelled", [d])) === (status === "CANCELLED"),
         );
       }
-      for (const a of p.accounts.values()) {
-        if (!touched("REGISTRY", "account", a.address)) continue;
+      for (const [, a] of under(p.accounts, keys("REGISTRY", "account"))) {
         checks.push(async () => {
           if (
             (await read("registry", "isRegistered", [a.address], blockHash)) !==
@@ -523,8 +516,7 @@ export function protocolLogReader(
         });
       }
       checks.push(...resolutionChecks(p, events, blockHash, deployed));
-      for (const a of p.anchors.values()) {
-        if (!touched("ANCHOR", "root", a.root)) continue;
+      for (const [, a] of under(p.anchors, keys("ANCHOR", "root"))) {
         checks.push(
           async () =>
             Number(await read("anchor", "anchoredAt", [a.root], blockHash)) ===
@@ -551,10 +543,10 @@ export function protocolLogReader(
             : p.successors.get(registry)?.effectiveAt === effectiveAt;
         });
       } else if (!governed && p.successors.size) return false;
-      // Eight workers bound in-flight eth_calls, including full rebuild audits.
+      // A bound on the eth_calls in flight, including full rebuild audits.
       let next = 0;
       const results = await Promise.allSettled(
-        Array.from({ length: Math.min(8, checks.length) }, async () => {
+        Array.from({ length: Math.min(CHAIN_READS_AT_ONCE, checks.length) }, async () => {
           while (next < checks.length) {
             const check = checks[next++]!;
             if (!(await check())) return false;

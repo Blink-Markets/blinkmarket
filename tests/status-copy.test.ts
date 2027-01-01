@@ -83,14 +83,11 @@ test("website status copy names the public API", () => {
   assert.match(faq, /in testnet testing/);
   assert.match(faq, /https:\/\/api\.blinkmarket\.xyz/);
   assert.match(faq, PLAN);
+  // The page says nothing of the tokens: the docs pages here and in web-docs-content.test.ts do.
   const how = read("apps/web/app/how-it-works/page.tsx");
-  assert.doesNotMatch(how, /real issuance of the platform token/);
+  assert.doesNotMatch(how, /platform token|stablecoin/i);
   assert.doesNotMatch(how, /deferred/);
   assert.doesNotMatch(how, /\bdeployed\b/);
-  assert.match(how, PLAN);
-  assert.match(how, /stablecoin/);
-  assert.doesNotMatch(how, STATED_AS_FACT);
-  assert.match(how, PLANNED);
   const llms = read("apps/web/lib/docs/llms.ts");
   assert.doesNotMatch(llms, /a public API is running/);
   assert.match(llms, /p2-alpha-1/);

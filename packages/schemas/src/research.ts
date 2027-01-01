@@ -77,11 +77,17 @@ export const SignatureHex = z
   .string()
   .regex(/^0x(?:[0-9a-fA-F]{2}){1,8192}$/);
 const UnixSeconds = z.number().int().min(0);
+/**
+ * The latest `scheduledAt` a caller may name, in unix seconds: 9999-12-31T23:59:59Z. A time after it
+ * is no window's, and it cannot be handed to the database: a year of more than four digits is not
+ * written alike by every driver, and a Date holds nothing after the year 275760.
+ */
+export const MAX_SCHEDULED_AT = 253_402_300_799;
 const Id = z.uuid();
 
 export const ForecastSubmission = z.strictObject({
   horizon: ForecastHorizon,
-  scheduledAt: UnixSeconds,
+  scheduledAt: UnixSeconds.max(MAX_SCHEDULED_AT),
   probabilityBps: z.number().int().min(1).max(9999),
   contentHash: Hash,
   signature: SignatureHex,

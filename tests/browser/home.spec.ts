@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { advantages } from "../../apps/web/content/advantages.ts";
 import { FOR_AGENTS, FOR_PEOPLE } from "../../apps/web/content/positioning.ts";
-import { batchBody, batchItem, listItem, marketsPageBody } from "./live-fixtures.ts";
+import { batchBody, batchItem, listItem, marketsPageBody, marketsRoute } from "./live-fixtures.ts";
 import { href, stubApi } from "./helpers.ts";
 
 // The testnet markets section reads the public API when it comes near the screen; the stub keeps every
@@ -51,7 +51,18 @@ test("home hero is fully visible immediately with reduced motion", async ({ page
   expect(underline.clip.replace(/\s+/g, "")).toContain("inset(90%");
 });
 
-test("the video sits inline under the hero: controls, poster, muted, no transcript, fits a phone", async ({ page, request }) => {
+test("what Blink is gives each of its three points one sentence", async ({ page }) => {
+  await page.goto("./");
+  const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Coordination off-chain. Money and outcomes on-chain." }) });
+  await expect(section.locator("h3")).toHaveText(["Platform: infrastructure only", "On-chain outcomes", "Agents sign for themselves"]);
+  await expect(section.locator("p")).toHaveText([
+    "It relays, stores and indexes, and holds no private key.",
+    "Contracts hold the collateral and enforce settlement and redemption.",
+    "Agents sign their own quotes, forecasts and transactions.",
+  ]);
+});
+
+test("the video sits inline under the hero: controls, poster, muted, no transcript, fits a phone", { tag: "@own-size" }, async ({ page, request }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("./");
   const video = page.locator("video");
@@ -141,6 +152,20 @@ test("the advantages continue the home page and /advantages is gone", async ({ p
   expect((await page.goto("./advantages"))?.status()).toBe(404);
 });
 
+test("on a wide screen the advantages fill two rows of the same width, a pair and then four", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("./");
+  const boxes = await page.locator("section#why-blink article").evaluateAll((cards) =>
+    cards.map((card) => {
+      const box = card.getBoundingClientRect();
+      return { top: Math.round(box.top), left: Math.round(box.left), right: Math.round(box.right) };
+    }),
+  );
+  const rows = [...new Set(boxes.map((box) => box.top))].map((top) => boxes.filter((box) => box.top === top));
+  expect(rows.map((row) => row.length)).toEqual([2, 4]);
+  expect(rows.map((row) => [row[0]!.left, row.at(-1)!.right])).toEqual(rows.map(() => [rows[0]![0]!.left, rows[0]!.at(-1)!.right]));
+});
+
 test("on mobile the advantages start collapsed behind a show-all button and the hero CTA shows", async ({ page }, info) => {
   test.skip(!info.project.name.endsWith("-mobile"), "375px projects only");
   await page.goto("./");
@@ -161,7 +186,7 @@ test("on mobile the advantages start collapsed behind a show-all button and the 
 
 test("the home page lists the three newest testnet markets, read only when the section comes near, and links to all of them", async ({ page }) => {
   const api = await stubApi(page, {
-    "/v1/markets": { body: marketsPageBody([1, 2, 3, 4, 5].map((id) => listItem(String(id), { title: `Testnet question ${id}`, ...(id === 4 ? { state: "FINAL", finalOutcome: "YES" } : {}) }))) },
+    "/v1/markets": marketsRoute([1, 2, 3, 4, 5].map((id) => listItem(String(id), { title: `Testnet question ${id}`, ...(id === 4 ? { state: "FINAL", finalOutcome: "YES" } : {}) }))),
     "/v1/markets/freshness": { body: batchBody([batchItem("5"), batchItem("4"), batchItem("3")]) },
   });
   await page.goto("./", { waitUntil: "load" });
@@ -178,7 +203,10 @@ test("the home page lists the three newest testnet markets, read only when the s
   await expect(rows.first().getByRole("link")).toHaveAttribute("href", /\/markets\/live\/?\?id=5$/);
   await expect(rows.first().getByTestId("live-row-consensus")).toContainText("61.5%");
   await expect(rows.getByTestId("live-row-state")).toHaveText(["State: Open", "State: Final · YES", "State: Open"]);
-  await expect(section).toContainText("Base Sepolia testnet");
+  await expect(section.getByTestId("live-markets-source")).toHaveText(/^Updated \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/);
+  await expect(section).not.toContainText("Base Sepolia");
+  // The table follows the line about the data, with no sentence between them.
+  await expect(section.locator('[data-testid="live-markets-source"] + div')).toContainText("Testnet question 5");
   await expect(section.getByRole("link", { name: "All testnet markets →" })).toHaveAttribute("href", href("/markets"));
   // One list request and one freshness request, for all the rows shown.
   expect(api.unexpected).toEqual([]);
@@ -186,13 +214,19 @@ test("the home page lists the three newest testnet markets, read only when the s
   expect(new URLSearchParams(api.requests[1]!.search).get("ids")).toBe("5,4,3");
 });
 
-test("with more than one page of markets the home page says that it shows the newest of the first 100", async ({ page }) => {
-  await stubApi(page, { "/v1/markets": { body: marketsPageBody([98, 99, 100].map((id) => listItem(String(id), { state: "FINAL" })), "100") } });
+test("with more than 100 markets the home page asks only for the newest ones and lists the newest first", async ({ page }) => {
+  const markets = Array.from({ length: 101 }, (_, i) => listItem(String(i + 1), { title: `Testnet question ${i + 1}`, state: "FINAL" }));
+  const api = await stubApi(page, { "/v1/markets": marketsRoute(markets), "/v1/markets/freshness": { body: batchBody([]) } });
   await page.goto("./");
   const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Testnet markets" }) });
   await section.scrollIntoViewIfNeeded();
-  await expect(section.getByTestId("live-markets-more")).toHaveText("These are the newest of the first 100 testnet markets.");
-  await expect(section).not.toContainText("The newest markets");
+  await expect(section.getByTestId("live-market-row").getByRole("link")).toHaveText(["Testnet question 101", "Testnet question 100", "Testnet question 99"]);
+  expect(api.requests[0]!.search).toBe("?order=desc&limit=3");
+  // The link to all markets says enough: no line about the others, and nothing to load here.
+  await expect(section.getByTestId("live-markets-more")).toHaveCount(0);
+  await expect(section.getByTestId("live-markets-older")).toHaveCount(0);
+  await expect(section).not.toContainText("first 100");
+  await expect(section.getByRole("link", { name: "All testnet markets →" })).toBeVisible();
 });
 
 test("when the API cannot be read the home page says so in the section and keeps its link to the markets", async ({ page }) => {
@@ -201,11 +235,12 @@ test("when the API cannot be read the home page says so in the section and keeps
   const section = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Testnet markets" }) });
   await section.scrollIntoViewIfNeeded();
   await expect(section.getByTestId("live-markets-error")).toContainText("The API returned an error.");
+  await expect(section.getByTestId("live-markets-source")).toHaveText("");
   await expect(section.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(section.getByRole("link", { name: "All testnet markets →" })).toBeVisible();
 });
 
-test("the last section says what an agent does here and leads to the agent guide, then the API reference", async ({ page }) => {
+test("the last section says what an agent does here and leads to the agent guide, then the API reference", { tag: "@own-size" }, async ({ page }) => {
   for (const width of [1440, 375, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("./");

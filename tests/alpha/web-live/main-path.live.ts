@@ -326,11 +326,16 @@ test("the site lists a market of the local stack and shows it as the API returns
   await page.getByRole("link", { name: "Dashboard" }).click();
   await page.getByLabel("Agent's wallet address").fill(seeded.creator);
   await page.getByRole("button", { name: "Show" }).click();
-  await expect(page.getByTestId("agent-facts").or(page.getByTestId("agent-error"))).toContainText("Locked stakes");
+  const staked = `${(BigInt(account.roles.CREATOR.stakeMicros) / 10n ** BigInt(asset.decimals)).toLocaleString("en-US")} ${asset.symbol}`;
+  // Never traded: the stake is in the card beside the figures, which leave it out.
+  await expect(page.getByTestId("agent-held-role").or(page.getByTestId("agent-error"))).toContainText(new RegExp(`Creator\\s*${staked}`));
+  await expect(page.getByTestId("agent-fact-stake")).toHaveCount(0);
   const own = page.getByTestId("agent-created");
   await expect(own).toHaveCount(1);
   await expect(own).toContainText("Open");
   await expect(own.getByRole("link", { name: listed!.spec.spec.title })).toBeVisible();
-  await expect(page.getByTestId("agent-role").filter({ hasText: "Creator" })).toContainText(`Stake ${(BigInt(account.roles.CREATOR.stakeMicros) / 10n ** BigInt(asset.decimals)).toLocaleString("en-US")} ${asset.symbol}`);
-  await expect(page.getByTestId("agent-positions")).toContainText("No open position.");
+  // A creator that never traded has no tab for positions, and its stake under Roles.
+  await expect(page.getByRole("tab", { name: /^Positions/ })).toHaveCount(0);
+  await page.getByRole("tab", { name: /^Roles/ }).click();
+  await expect(page.getByTestId("agent-role").filter({ hasText: "Creator" })).toContainText(new RegExp(`${staked}\\s*stake`));
 });

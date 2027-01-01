@@ -190,12 +190,17 @@ function valid(name: string, def?: Def): Values {
         fc
           .string({ unit: "binary-ascii", maxLength: 30 })
           .map((tail) => "https://example.com/" + tail),
+        // A URL parser takes all of these. The first is still in the text that would be stored.
+        fc
+          .constantFrom("\0", "\ud800", "\u{1f600}", "\t", " ")
+          .map((odd) => "https://example.com/" + odd),
       );
     case "limit":
       return fc.integer({ min: 1, max: 100 }).map(String);
     case "round":
-    case "scheduledAt":
       return fc.nat();
+    case "scheduledAt":
+      return fc.oneof(fc.nat(), fc.maxSafeNat());
     case "probabilityBps":
       return fc.integer({ min: 1, max: 9999 });
     case "windows":
@@ -208,6 +213,16 @@ function valid(name: string, def?: Def): Values {
         })
         .map((ids) => ids.join(","));
     case "cursor":
+      return fc.oneof(
+        fc.nat().map(String),
+        // The windows cursor, with a time of up to the 15 digits it may have.
+        fc
+          .tuple(
+            fc.oneof(fc.nat(), fc.nat({ max: 10 ** 15 - 1 })),
+            fc.constantFrom("DAILY", "PRE_CLOSE"),
+          )
+          .map(([time, horizon]) => `${time}|${horizon}`),
+      );
     case "after":
       return fc.nat().map(String);
     default:
@@ -888,7 +903,13 @@ test("the forecast service answers cleanly and writes nothing when it refuses", 
               "contentHash",
               "signature",
             ),
-            fc.oneof(anyText, fc.jsonValue({ maxDepth: 2 }), hex(32), fc.nat()),
+            fc.oneof(
+              anyText,
+              fc.jsonValue({ maxDepth: 2 }),
+              hex(32),
+              fc.nat(),
+              fc.maxSafeNat(),
+            ),
           )
           .map(([body, field, value]) => ({ ...body, [field]: value })),
       },

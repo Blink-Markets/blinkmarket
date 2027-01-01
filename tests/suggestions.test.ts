@@ -227,6 +227,25 @@ test("non-https source refused", async () => {
   }
 });
 
+test("a source URL with a NUL is refused, as PostgreSQL cannot store one", async () => {
+  const f = await offchainFixture({ suggestionLimits: roomy });
+  try {
+    for (const url of ["https://example.org/\0", "https://example.org/?q=\0a", "https://example.org/a#\0"]) {
+      const res = await suggest(f, { text: TEXT, sourceUrls: ["https://example.org/", url] });
+      assert.equal(res.statusCode, 400, res.body);
+      assert.equal(res.json().code, "INVALID_REQUEST");
+      assert.deepEqual(res.json().details.issues, [
+        { path: "body.sourceUrls.1", message: "A source URL cannot hold a NUL character" },
+      ]);
+    }
+    assert.equal((await f.app.inject("/v1/suggestions")).json().items.length, 0);
+    // The escape is text like any other.
+    assert.equal((await suggest(f, { text: TEXT, sourceUrls: ["https://example.org/%00"] })).statusCode, 201);
+  } finally {
+    await f.close();
+  }
+});
+
 test("claim needs CREATOR role", async () => {
   const f = await offchainFixture({ suggestionLimits: roomy });
   try {

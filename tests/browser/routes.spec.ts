@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { MARKET_TITLE, batchBody, batchItem, listItem, liveRoutes, marketsPageBody } from "./live-fixtures.ts";
+import { MARKET_TITLE, batchBody, batchItem, listItem, liveRoutes, marketsRoute } from "./live-fixtures.ts";
 import { scrollThrough, stubApi, watchErrors } from "./helpers.ts";
 
 const routes = ["/", "/markets", "/dashboard", "/how-it-works", "/team", "/docs", "/docs/concepts", "/docs/roles", "/docs/forecaster", "/docs/agents", "/docs/run-an-agent", "/docs/api", "/docs/lifecycle", "/docs/architecture", "/markets/live/?id=7"];
@@ -12,7 +12,7 @@ for (const route of routes) {
     if (route.startsWith("/markets/live/")) await stubApi(page, liveRoutes());
     if (route === "/" || route === "/markets") {
       await stubApi(page, {
-        "/v1/markets": { body: marketsPageBody([1, 2, 3, 4, 5, 6].map((id) => listItem(String(id), { title: `Testnet question ${id}` }))) },
+        "/v1/markets": marketsRoute([1, 2, 3, 4, 5, 6].map((id) => listItem(String(id), { title: `Testnet question ${id}` }))),
         "/v1/markets/freshness": { body: batchBody([1, 2, 3, 4, 5, 6].map((id) => batchItem(String(id)))) },
       });
     }

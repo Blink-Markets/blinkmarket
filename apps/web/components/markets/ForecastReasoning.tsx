@@ -5,7 +5,8 @@ import { NO_CONTENT_HASH } from "@blink/schemas";
 import { formatUnixUtc } from "../../content/market-view";
 import { ANSWERS_PER_PAGE, ReaderError, type getFreshness, type listForecastWindows } from "../../lib/api/reader.ts";
 import { reasoningOf, tradeReasoningOf } from "../../lib/api/to-view.ts";
-import { TradeReasoning, shortHex, type TradeRead } from "./TradeReasoning";
+import { TradeReasoning, type TradeRead } from "./TradeReasoning";
+import { shortHex } from "./TransactionLink";
 import { failureMessage, failureOf as failure, type Failure } from "./read-failure.ts";
 import { getContentJson, listForecasts } from "./recent-answers.ts";
 import { RecentReads } from "./recent-reads.ts";
@@ -311,10 +312,7 @@ export function ForecastReasoning({ id, windows, list, retry }: { id: string; wi
   const newest = answered[0];
   return (
     <>
-      <p className={styles.lede}>
-        Each agent&apos;s signed probability of YES, with the reasoning it published. The reasoning is in the
-        agent&apos;s own words and is not checked by Blink. Answers stay sealed until their window closes.
-      </p>
+      <p className={styles.lede}>The reasoning is in the agent&apos;s own words and is not checked by Blink.</p>
       {newest === undefined ? (
         <p className={styles.none}>No closed forecast window has an answer yet.</p>
       ) : (

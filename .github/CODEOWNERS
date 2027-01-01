@@ -35,6 +35,7 @@
 /scripts/verify-plan*                        @BrianHuang813
 /scripts/reliability-checks.*                @BrianHuang813
 /scripts/review-checks.mjs                   @BrianHuang813
+/scripts/claude-review*                      @BrianHuang813
 /tests/repo-conventions.test.ts              @BrianHuang813
 /tests/ci-workflow.test.ts                   @BrianHuang813
 /tests/check-changed.test.ts                 @BrianHuang813
@@ -46,6 +47,7 @@
 /tests/pr-description.test.ts                @BrianHuang813
 /tests/toolchain.test.ts                     @BrianHuang813
 /tests/workflow-lint.test.ts                 @BrianHuang813
+/tests/claude-review.test.ts                 @BrianHuang813
 /eslint.config.mjs                           @BrianHuang813
 /tests/browser/playwright.config.ts          @BrianHuang813
 /tests/alpha/web-live/playwright.config.ts   @BrianHuang813
