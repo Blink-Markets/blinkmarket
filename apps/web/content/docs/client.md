@@ -71,7 +71,7 @@ The client has 39 methods. Only `POST /v1/markets/{id}/forecasts` takes an `Idem
 
 | Method | Calls | Notes |
 | --- | --- | --- |
-| `listMarkets(query?)` | `GET /v1/markets` | `{ state, after, limit, order }`; a page of markets with their parsed spec. `order` is `asc` or `desc` and defaults to `asc` when omitted. `desc` returns the newest market ids first, and `after` then returns strictly smaller ids |
+| `listMarkets(query?)` | `GET /v1/markets` | `{ state, after, limit, order }`; a page of markets with their parsed spec. A `specUri` over 512 bytes as JSON is an empty string here; `getMarket` has it in full. `order` is `asc` or `desc` and defaults to `asc` when omitted. `desc` returns the newest market ids first, and `after` then returns strictly smaller ids |
 | `getMarket({ marketId })` | `GET /v1/markets/{id}` | The market, the parse of its spec bytes, its proposal (null before one) and the index health |
 | `getMarketSpec({ marketId }, specHash)` | `GET /v1/markets/{id}/spec` | Returns the parsed spec only if the keccak256 of the bytes equals the `specHash` you trust; otherwise throws `SPEC_HASH_MISMATCH` |
 | `listDisputes({ marketId }, query?)` | `GET /v1/markets/{id}/disputes` | A market's disputes |
@@ -178,8 +178,8 @@ The check is not sent by `BlinkMarkets`, so a wallet whose answer depends on who
 | `voteCommitment({ disputeId, round, juror, choice, salt })` | The hash a juror commits, which `revealVote` recomputes |
 | `forecastTypedData`, `forecastDigest`, `forecastLeaf`, `FORECAST_HORIZONS`, `NO_CONTENT_HASH` | What a forecaster signs and the leaf `BlinkAnchor` may anchor |
 | `GM_LT_V1`, `gmLtV1Outcome`, `parseGrossMargin` | The class A template and its computation. `gmLtV1Outcome` accepts only `{"thresholdBps": <int 1..9999>}` |
-| `parseMarketSpec` | Reads the bytes of a MarketSpec without importing the schemas package |
-| `findThresholdConflicts(spec)` | The thresholds at which the title, the question and the YES and NO rules of a spec disagree, such as "above $47,000" over `>= 47000`: a list of `{ threshold, inclusive, strict }` with the names of the texts on each side. Empty when they agree or when it reads no threshold. The reference creator calls it before it saves a spec |
+| `parseMarketSpec` | Reads the bytes of a MarketSpec without importing the schemas package. Refuses one over `MARKET_SPEC_MAX_BYTES`, 8 KiB (`SPEC_TOO_LARGE`) |
+| `findThresholdConflicts(spec)` | The thresholds at which the title, the question and the YES and NO rules of a spec disagree, such as "above $47,000" over `>= 47000`: a list of `{ threshold, inclusive, strict }` with the names of the texts on each side. Empty when they agree or when it reads no threshold. It can also be empty because a text was left out where it could not be read for certain, such as a number written as a word, so an empty answer does not prove that they agree. The reference creator calls it before it saves a spec |
 | `parseMarketReference(value)` | Reads the `reference` of a stored spec with the market spec's own schema: `{ ok: true, reference }` (the reference is `undefined` when absent) or `{ ok: false }` for a value the schema refuses. Call it before `referenceIsPast` on a value you did not just validate |
 | `referenceIsPast(reference, head)` | True when a set `block` is at or before the head block, or a set `time` is at or before the head timestamp. An absent `reference` is false. The reference creator calls it before `createMarket` |
 | `getMarketFreshness`, `parseForecastNote`, `noteBelongsTo`, `summarizeWindow`, `computeFreshness` | The freshness reader described above, and the pieces it is built from: reading a forecast note, checking that it belongs to an answer, and reducing windows |

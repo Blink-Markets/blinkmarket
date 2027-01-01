@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Geist, Geist_Mono, Kalam } from "next/font/google";
 import { HashLinks } from "../components/HashLinks";
+import { LayOutNewPage } from "../components/LayOutNewPage";
 import { HalftoneDefs } from "../components/illustrations/HalftoneDefs";
 import { RevealObserver } from "../components/motion/Reveal";
 import { SiteFooter } from "../components/SiteFooter";
@@ -50,6 +51,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <SiteFooter />
         <RevealObserver />
         <HashLinks />
+        {/* After the page, so that its effect runs when the page is in the document. */}
+        <LayOutNewPage />
       </body>
     </html>
   );

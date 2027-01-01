@@ -194,10 +194,10 @@ export const checks = [
     paths: [
       /^\.github\/(workflows|actions)\//,
       /^\.github\/(CODEOWNERS|pull_request_template\.md)$/,
-      /^scripts\/(check-|ci-plan\.|verify-plan|reliability-checks|review-checks)/,
+      /^scripts\/(check-|ci-plan\.|verify-plan|reliability-checks|review-checks|claude-review)/,
       /^tests\/(repo-conventions|check-changed|ci-plan|ci-workflow|verify-plan|reliability-checks)[^/]*\.ts$/,
       /^tests\/helpers\/ci-workflow\.ts$/,
-      /^tests\/(eslint|pr-description|toolchain|workflow-lint)\.test\.ts$/,
+      /^tests\/(claude-review|eslint|pr-description|toolchain|workflow-lint)\.test\.ts$/,
       /^eslint\.config\.mjs$/,
       /^tests\/(browser|alpha\/web-live)\/playwright\.config\.ts$/,
       /^(REVIEW|AGENTS|CLAUDE|CONTRIBUTING)\.md$/,

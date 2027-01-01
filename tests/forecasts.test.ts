@@ -10,6 +10,7 @@ import {
   createForecastScheduleHandler,
   ForecastScheduleError,
 } from "../packages/application/src/forecasts.ts";
+import { MAX_SCHEDULED_AT } from "../packages/schemas/src/index.ts";
 import { createEvaluationHandler } from "../packages/application/src/evaluation.ts";
 import { postgresEvaluationStore } from "../packages/adapters/src/evaluation-store.ts";
 import { identityFixture } from "./helpers/identity-fixture.ts";
@@ -292,6 +293,65 @@ test("consensus and forecast windows of an unknown market are 404", async () => 
       nextCursor: null,
     });
     assert.equal((await f.get("/v1/markets/1/forecast-windows")).statusCode, 200);
+  } finally {
+    await f.close();
+  }
+});
+
+// Found by fuzzing: a time too late for a timestamp reached the database, which refused it, and the
+// caller got 500 INTERNAL_ERROR. A Date holds nothing after 8,640,000,000,000 seconds, and the two
+// database drivers write a year after 9999 differently.
+const TOO_LATE = [
+  MAX_SCHEDULED_AT + 1,
+  8_640_000_000_000,
+  8_640_000_000_001,
+  999_999_999_999_999,
+];
+test("a windows cursor later than any window can be is an invalid cursor", async () => {
+  const f = await forecastFixture();
+  try {
+    await f.addWindow(600);
+    for (const path of [
+      "/v1/markets/1/forecast-windows",
+      "/v1/markets/1/consensus",
+    ]) {
+      const at = (seconds: number, horizon: string) =>
+        f.get(`${path}?cursor=${encodeURIComponent(`${seconds}|${horizon}`)}`);
+      for (const horizon of ["DAILY", "PRE_CLOSE"]) {
+        // The latest time is a place in the list like any other: nothing comes after it.
+        const last = await at(MAX_SCHEDULED_AT, horizon);
+        assert.equal(last.statusCode, 200, path + " " + last.body);
+        assert.deepEqual(last.json(), { items: [], nextCursor: null });
+        for (const seconds of TOO_LATE) {
+          const res = await at(seconds, horizon);
+          assert.equal(res.statusCode, 400, `${path} ${seconds} ${res.body}`);
+          assert.equal(res.json().code, "INVALID_CURSOR");
+        }
+      }
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("a forecast for a time later than any window can be is refused by its contract", async () => {
+  const f = await forecastFixture();
+  try {
+    const before = await f.stored();
+    // The latest time is a time like any other: there is no window at it.
+    const last = await f.submit(f.agents.a, a, { scheduledAt: MAX_SCHEDULED_AT });
+    assert.equal(last.statusCode, 404, last.body);
+    assert.equal(last.json().code, "NOT_FOUND");
+    for (const scheduledAt of [...TOO_LATE, Number.MAX_SAFE_INTEGER]) {
+      const res = await f.submit(f.agents.a, a, { scheduledAt });
+      assert.equal(res.statusCode, 400, `${scheduledAt} ${res.body}`);
+      assert.equal(res.json().code, "INVALID_REQUEST");
+      assert.deepEqual(
+        res.json().details.issues.map((i: { path: string }) => i.path),
+        ["body.scheduledAt"],
+      );
+    }
+    assert.deepEqual(await f.stored(), before);
   } finally {
     await f.close();
   }

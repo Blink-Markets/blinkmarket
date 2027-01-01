@@ -27,7 +27,9 @@ export default defineConfig({
   use: { baseURL: PAGES_URL ?? `http://127.0.0.1:${PORT}`, screenshot: "only-on-failure", trace: "retain-on-failure" },
   projects: engines.flatMap(({ name, browserName }) => [
     { name: `${name}-desktop`, use: { browserName, viewport: desktop } },
-    { name: `${name}-mobile`, use: { browserName, viewport: mobile } },
+    // A test that sets its own page size first would run the same twice: the two projects differ in nothing but the size
+    // a page opens at. tests/repo-conventions.test.ts refuses the tag on any other test.
+    { name: `${name}-mobile`, grepInvert: /@own-size/, use: { browserName, viewport: mobile } },
   ]),
   ...(PAGES_URL
     ? {}

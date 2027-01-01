@@ -69,6 +69,52 @@ test("a text with a strict and an inclusive bound on one number is left out, als
     assert.deepEqual(findThresholdConflicts(spec("More than 3?", "more than 3?", yes, "3 or less.")), [], yes);
 });
 
+test("a comparison with a number written as a word only withholds that number from its text", () => {
+  for (const question of [
+    "More than three launches, confirmed by at least 3 sources?",
+    "Three or more sources confirm more than 3 launches?",
+    "> 3 launches, from >= three sources?",
+    "Above 3 launches, from no fewer than the three sources?",
+    "More than 3 launches, on below three or more than 3 pads?",
+  ]) {
+    assert.deepEqual(findThresholdConflicts(spec("More than 3 launches?", question, "It happens.", "It does not.")), [], question);
+    assert.deepEqual(findThresholdConflicts(spec("At least 3 launches?", question, "It happens.", "It does not.")), [], question);
+  }
+  const words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+  for (const [i, word] of words.entries()) {
+    const n = i + 1;
+    assert.deepEqual(findThresholdConflicts(spec(`More than ${n}?`, `more than ${word}, at least ${n}?`, "Yes.", "No.")), [], word);
+  }
+  // It withholds only its own number from its own text: the other texts, and other numbers, are compared.
+  assert.deepEqual(
+    findThresholdConflicts(spec("More than 3 launches?", "More than three launches?", "At least 3 launches.", "Fewer launches.")),
+    [{ threshold: 3, inclusive: ["resolution.yes"], strict: ["title"] }],
+  );
+  assert.deepEqual(
+    findThresholdConflicts(spec("More than 3 launches?", "At least 3 launches, from more than five sources?", "It happens.", "It does not.")),
+    [{ threshold: 3, inclusive: ["question"], strict: ["title"] }],
+  );
+});
+
+test("a word that is part of a larger number, or of a period after over, withholds nothing", () => {
+  for (const question of [
+    "At least 3 launches, reported by more than three hundred sources?",
+    "At least 3 launches, reported by three thousand or more sources?",
+    "At least 3 launches, by twenty-three or more teams?",
+    "At least 3 launches, from more than three-person teams?",
+    "At least 3 launches over three days?",
+    "At least 3 launches over three calendar days?",
+  ])
+    assert.deepEqual(
+      findThresholdConflicts(spec("More than 3 launches?", question, "It happens.", "It does not.")),
+      [{ threshold: 3, inclusive: ["question"], strict: ["title"] }],
+      question,
+    );
+  // A word on its own is still withheld: over that many of anything but a period, or more than a period of it.
+  for (const question of ["At least 3 launches, on over three pads?", "At least 3 launches, on more than three days?", "At least 3 launches, over three per day?"])
+    assert.deepEqual(findThresholdConflicts(spec("More than 3 launches?", question, "It happens.", "It does not.")), [], question);
+});
+
 test("each field can be the one that disagrees, in both directions", () => {
   const strictOf = (s: ReturnType<typeof spec>) => findThresholdConflicts(s).map((c) => [c.threshold, c.strict, c.inclusive]);
   assert.deepEqual(strictOf(spec("At least 5?", "at least 5?", "> 5", "< 5")), [[5, ["resolution.yes"], ["title", "question", "resolution.no"]]]);

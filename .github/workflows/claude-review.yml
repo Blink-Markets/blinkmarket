@@ -1,0 +1,92 @@
+name: Claude review
+# Claude reviews a pull request against REVIEW.md when someone adds the `claude-review` label, and
+# leaves one comment. For the changes that CONTRIBUTING.md names; .coderabbit.yaml covers every one.
+# It is advice: not an approval, and not part of ci-ok. To review a later commit, remove the label
+# and add it again.
+#
+# The job that reads the pull request can only read: Claude gets no shell and no token that writes.
+# The second job posts the comment and never holds the API key. Never change the trigger to
+# pull_request_target: that would give the key to a run on a fork's code.
+on:
+  pull_request:
+    types: [labeled]
+permissions:
+  contents: read
+concurrency:
+  # The label is part of the group, so that adding another label does not cancel a review.
+  group: claude-review-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+jobs:
+  review:
+    # GitHub gives a fork's run no secrets, so the review could only fail there.
+    if: github.event.label.name == 'claude-review' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      review: ${{ steps.claude.outputs.review }}
+    steps:
+      # GitHub's merge of the pull request into its base, as this file is: a branch cut before the
+      # review existed gets the script with it. The next step goes to the pull request's own commit.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      # The guide and the list of checks are main's, and Claude loads no CLAUDE.md or settings of the
+      # checkout (scripts/claude-review/review.mjs): a pull request cannot rewrite its own guide.
+      - name: Collect what the review reads
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Main's attributes: a .gitattributes of the pull request could hide a file from the diff or
+          # from the list of checks.
+          GIT_ATTR_SOURCE: origin/main
+        run: |
+          # A git diff that fails would else hand awk nothing, and the step would go on.
+          set -o pipefail
+          into="$RUNNER_TEMP/claude-review"
+          mkdir -p "$into" "$RUNNER_TEMP/main"
+          cp -r scripts/claude-review "$RUNNER_TEMP/script"
+          git checkout -q --detach "$HEAD_SHA"
+          git archive origin/main REVIEW.md scripts | tar -x -C "$RUNNER_TEMP/main"
+          cp "$RUNNER_TEMP/main/REVIEW.md" "$into/REVIEW.md"
+          jq -r '.pull_request | "# \(.title)\n\n\(.body // "")"' "$GITHUB_EVENT_PATH" > "$into/description.md"
+          # Each line that is in the file after the change gets its number there: Claude names a line by
+          # the number it sees, and would otherwise take the line of change.diff.
+          git diff --no-ext-diff "$BASE_SHA...HEAD" -- . ':(exclude)pnpm-lock.yaml' | awk '
+            /^diff / { head = 1 }
+            /^@@ / { head = 0; split($3, at, /[+,]/); line = at[2]; print; next }
+            head || /^[-\\]/ { print (head ? "" : "      ") $0; next }
+            { printf "%5d %s\n", line++, $0 }' > "$into/change.diff"
+          node "$RUNNER_TEMP/main/scripts/review-checks.mjs" --base "$BASE_SHA" --cwd "$GITHUB_WORKSPACE" > "$into/checks.txt"
+          # Last, since the list of checks counts untracked files as part of the change.
+          rm -rf .claude-review
+          mv "$into" .claude-review
+      - run: npm ci --ignore-scripts --prefix "$RUNNER_TEMP/script"
+      - id: claude
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: node "$RUNNER_TEMP/script/review.mjs"
+  comment:
+    needs: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      # The review is text about untrusted code: it reaches the script only as an environment value.
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REVIEW: ${{ needs.review.outputs.review }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/claude-review-comment.ts

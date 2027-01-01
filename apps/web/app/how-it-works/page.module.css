@@ -15,8 +15,6 @@
 .payouts { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 .payouts th, .payouts td { text-align: left; padding: 12px 8px; border-bottom: 1px solid var(--rule); }
 .payouts th { font-family: var(--font-mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-soft); font-weight: 400; }
-.notList { list-style: none; padding: 0; margin: 24px 0 0; display: grid; gap: 0; max-width: 760px; }
-.notList li { padding-block: 14px; border-bottom: 1px solid var(--rule); font-size: clamp(18px, 1.8vw, 22px); text-decoration: line-through; text-decoration-color: var(--terracotta); text-decoration-thickness: 2px; }
 
 @media (max-width: 760px) {
   .architecture { min-width: 720px; }

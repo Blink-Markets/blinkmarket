@@ -14,7 +14,7 @@ pnpm test:contracts:seeds
 pnpm dev
 ```
 
-With no environment variables set, the API uses the scaffold, and the Worker and Indexer business features are disabled. No database, RPC or wallet is needed. The Web is a documentation site with no trading, wallet or admin UI. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). The public API is https://api.blinkmarket.xyz. A local process started with no configuration is separate from that deployment. An operator running their own instance gives agents that instance's URL instead.
+With no environment variables set, the API uses the scaffold, and the Worker and Indexer business features are disabled. No database, RPC or wallet is needed. The Web is a documentation site with a read-only view of the testnet markets and of one agent's activity. It has no trading, signing or admin UI; the dashboard can ask a browser wallet for its address. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). The public API is https://api.blinkmarket.xyz. A local process started with no configuration is separate from that deployment. An operator running their own instance gives agents that instance's URL instead.
 
 | Entry         | Address                            | Current behavior                                        |
 | ------------- | ---------------------------------- | ------------------------------------------------------- |
@@ -41,19 +41,21 @@ To start one app alone, use `pnpm --filter @blink/api dev`, and likewise for the
 
 Standalone backend bundles: `pnpm build:services` (API, worker and indexer). To verify a bundle that does not depend on the workspace or tsx: `pnpm test:service-build`. The container templates are `infra/Dockerfile.{api,worker,indexer}`, and the build context is the repo root.
 
+The introduction video is outside the workspace, and `pnpm install` does not bring its dependencies: [video/README.md](../video/README.md) says how to set them up, preview and render.
+
 ## Verification commands
 
 | Command | What it checks |
 | --- | --- |
 | `pnpm check:changed` | The local check: typechecks only for what changed (incremental), only the `tests/*.test.ts` files that import (or spawn a script that imports) or name a changed path, read the compiled contracts after a contract change, or are on the list of tests that always run, plus `pnpm lint` (whatever changed), `check:boundaries`, `check:contracts` when contracts or ABIs changed, and the repository-rule lints. `--explain` says why each file was chosen; `--all` runs the full `pnpm check`, which it also falls back to when a manifest, the lockfile, a root `tsconfig`, the runtime pin, the CI workflow or the plan changes. `--ci` is what a pull request runs: every step of `pnpm check`, the lint included, one after another, with only the test files selected. It reads literal paths and imports only, so a path built at run time in a way no string literal shows can be missed (for example `join("infra", "Dockerfile." + name)`, whose directory and name prefix sit in separate literals); the push to `main` runs the full `pnpm check` |
-| `pnpm check` | What CI runs on a push to `main`, with the unit tests split into [parallel parts](VERIFICATION.md#what-ci-runs): three TypeScript typechecks (the root, `apps/web` and `video`), `pnpm lint`, contract compilation and EIP-170 sizes, the unit and integration tests (PGlite), and package boundaries. A pull request runs it in full only when its change is uncertain ([what CI runs](VERIFICATION.md#what-ci-runs)) |
+| `pnpm check` | What CI runs on a push to `main`, with the unit tests split into [parallel parts](VERIFICATION.md#what-ci-runs): two TypeScript typechecks (the root and `apps/web`), `pnpm lint`, contract compilation and EIP-170 sizes, the unit and integration tests (PGlite), and package boundaries. A pull request runs it in full only when its change is uncertain ([what CI runs](VERIFICATION.md#what-ci-runs)) |
 | `pnpm test:contracts`, `pnpm test:contracts:seeds` | Foundry unit, fuzz and invariant tests |
 | `pnpm test:postgres` | Real PostgreSQL concurrency suites, serially. Needs `TEST_POSTGRES_ADMIN_URL` |
 | `pnpm test:anvil` | Suites that start a local Anvil on chain ID 84532 |
-| `pnpm alpha:local` | The infrastructure-only local alpha: real API, indexer and worker, independent actors, one full market. Needs `TEST_POSTGRES_ADMIN_URL`; about five and a half minutes |
+| `pnpm alpha:local` | The infrastructure-only local alpha: real API, indexer and worker, independent actors, one full market. Needs `TEST_POSTGRES_ADMIN_URL`; about two minutes |
 | `pnpm drill:restore:test` | The `pg_dump` and restore drill. Needs `TEST_POSTGRES_ADMIN_URL` and Docker |
 | `pnpm build`, `pnpm build:pages` | The Web build. After `build:pages`, `node scripts/check-pages-export.mjs` checks the export's files and links |
-| `pnpm test:browsers` | Playwright suites for the Web in Chromium, Firefox and WebKit, at desktop and mobile sizes. It builds the Web first. Needs the Playwright browsers (`pnpm exec playwright install`) |
+| `pnpm test:browsers` | Playwright suites for the Web in Chromium, Firefox and WebKit, at desktop and mobile sizes; a test tagged `@own-size` sets its own size and runs in the desktop projects only. It builds the Web first. Needs the Playwright browsers (`pnpm exec playwright install`) |
 | `pnpm test:browsers:live` | The Web build against the real local stack in Chromium, with no stubbed response. Needs `TEST_POSTGRES_ADMIN_URL` and the Playwright browsers; about a minute and a half |
 | `pnpm test:images`, `pnpm images:smoke` | The container images and a Compose smoke. Need Docker. No CI workflow runs them |
 | `pnpm lint` | ESLint over `tests/`, the few rules of `eslint.config.mjs`; part of `pnpm check` and of every `pnpm check:changed` run, so of every pull request's `check` job ([Verification](VERIFICATION.md#static-checks)). About half a minute |

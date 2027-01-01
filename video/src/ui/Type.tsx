@@ -1,4 +1,4 @@
-import { useShotTime } from "../time.ts";
+import { useShotTime } from "../shot-time.ts";
 import type { Line } from "../script.ts";
 import { clamp, popIn } from "./motion.ts";
 

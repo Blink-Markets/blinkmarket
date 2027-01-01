@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { marketsPageBody } from "./live-fixtures.ts";
+import { stubApi, watchErrors } from "./helpers.ts";
 
 test("docs sidebar details is collapsible on mobile", async ({ page }, info) => {
   test.skip(!info.project.name.endsWith("-mobile"), "375px projects only");
@@ -9,7 +11,7 @@ test("docs sidebar details is collapsible on mobile", async ({ page }, info) => 
   await expect(details).toHaveJSProperty("open", true);
 });
 
-test("the docs menu that was opened before the scripts have run stays open, and closes when a page is chosen", async ({ page }) => {
+test("the docs menu that was opened before the scripts have run stays open, and closes when a page is chosen", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -80,7 +82,7 @@ test("prefetching the Team page does not download its photos", async ({ page }, 
   }
 });
 
-test("the phone menu takes the keyboard focus, keeps Tab inside, and gives the focus back when it closes", async ({ page }) => {
+test("the phone menu takes the keyboard focus, keeps Tab inside, and gives the focus back when it closes", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("./team");
   const menu = page.getByRole("button", { name: "Menu" });
@@ -101,7 +103,7 @@ test("the phone menu takes the keyboard focus, keeps Tab inside, and gives the f
   await expect(close).toBeHidden();
 });
 
-test("the phone menu closes when the window grows past its width, and Tab works on the page again", async ({ page }) => {
+test("the phone menu closes when the window grows past its width, and Tab works on the page again", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 700 });
   await page.goto("./team");
   const nav = page.getByRole("navigation", { name: "Primary" });
@@ -144,7 +146,7 @@ test("the team photos are webp copies of the size they are drawn in, below 75 KB
   }
 });
 
-test("the docs sidebar fetches a page when its link is reached, not all of them at once", async ({ page }) => {
+test("the docs sidebar fetches a page when its link is reached, not all of them at once", { tag: "@own-size" }, async ({ page }) => {
   // On a phone the sidebar is folded.
   await page.setViewportSize({ width: 1440, height: 900 });
   const fetched = new Set<string>();
@@ -171,7 +173,7 @@ test("the text is set in Geist, with this site's own stand-in next in line", asy
 
 for (const width of [320, 390, 600, 768, 1024, 1440]) {
   const beside = width <= 640;
-  test(`at ${width} px each team photo is ${beside ? "left of the details, which take the rest of the row" : "above the details, as wide as they are"}`, async ({ page }) => {
+  test(`at ${width} px each team photo is ${beside ? "left of the details, which take the rest of the row" : "above the details, as wide as they are"}`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("./team");
     const members = page.locator("article");
@@ -193,5 +195,50 @@ for (const width of [320, 390, 600, 768, 1024, 1440]) {
         expect(details!.y).toBeGreaterThanOrEqual(photo!.y + photo!.height - 1);
       }
     }
+  });
+}
+
+for (const { from, link, shown } of [
+  { from: "./markets", link: "Docs", shown: "Markets" },
+  { from: "./docs", link: "For agents", shown: "Overview" },
+]) {
+  test(`going back from a docs page to ${shown} before the scripts have run gives no error`, async ({ page }) => {
+    const heading = page.getByRole("heading", { level: 1 });
+    const menu = page.locator("details.docs-nav");
+    await stubApi(page, { "/v1/markets": { body: marketsPageBody([]) } });
+    await page.goto(from);
+    const inMenu = page.getByRole("button", { name: "Menu", exact: true });
+    if (link === "Docs" && (await inMenu.isVisible())) await inMenu.click();
+    await page.getByRole("link", { name: link, exact: true }).first().click();
+    await expect(menu).toBeVisible();
+    await expect(heading).not.toHaveText(shown);
+
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/*.js", async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.reload({ waitUntil: "commit" });
+    const errors = watchErrors(page);
+    await expect(menu).toBeVisible();
+    const left = page.url();
+    // The browser changes the address at once; the document is still the one that was loaded.
+    await page.evaluate(() => history.back());
+    await expect.poll(() => page.url()).not.toBe(left);
+    // The page fetches the likely next ones once its scripts have run.
+    const drawn = page.waitForRequest((request) => request.headers()["next-router-prefetch"] !== undefined);
+    release();
+    await drawn;
+    // The router finds out about the step back with the Navigation API; without it the loaded page stays.
+    if (await page.evaluate(() => "navigation" in window)) {
+      await expect(heading).toHaveText(shown);
+      if (link === "For agents") {
+        await expect(menu.locator("summary")).toHaveText("Menu · Overview");
+        await expect(page.locator('.docs-seg [aria-current="page"]')).toHaveText("For humans");
+        await expect(menu.locator('a[aria-current="page"]')).toHaveText("Overview");
+      }
+    }
+    expect(errors).toEqual([]);
   });
 }

@@ -261,3 +261,69 @@ test("ABI string fields preserve hex-looking text verbatim", async () => {
     "0xAbCd",
   );
 });
+
+test("text of an event is stored whatever its bytes are, with a mark for what PostgreSQL cannot hold", async () => {
+  const { protocolLogReader } =
+      await import("../packages/adapters/src/protocol-log-reader.ts"),
+    { protocolAbi } = await import("../packages/adapters/src/protocol-abi.ts"),
+    { protocolManifest, hash } = await import("./helpers/protocol-index.ts");
+  const { encodeAbiParameters, encodeEventTopics, toHex } = await import("viem");
+  const d = protocolManifest();
+  // As `string` and `bytes` are encoded alike, `bytes` can also hold what is not UTF-8.
+  const texts: [bytes: Uint8Array, read: string][] = [
+    [Buffer.from("ipfs://a\0b\0"), "ipfs://a\ufffdb\ufffd"],
+    [Buffer.from([0x61, 0xff, 0xed, 0xa0, 0x80]), "a\ufffd\ufffd\ufffd\ufffd"],
+    [Buffer.from("\u0001\t \u{1f600}\\u0000"), "\u0001\t \u{1f600}\\u0000"],
+  ];
+  const client = {
+    getLogs: async () =>
+      texts.map(([bytes], i) => ({
+        address: d.generation.markets,
+        removed: false,
+        blockHash: hash(10),
+        blockNumber: 10n,
+        transactionHash: hash(11),
+        transactionIndex: 0,
+        logIndex: i,
+        topics: encodeEventTopics({
+          abi: protocolAbi.markets as import("viem").Abi,
+          eventName: "TemplateRegistered",
+          args: { templateId: hash(20 + i) as `0x${string}` },
+        }),
+        data: encodeAbiParameters(
+          [{ type: "uint8" }, { type: "bytes32" }, { type: "bytes" }],
+          [0, hash(8) as `0x${string}`, toHex(bytes)],
+        ),
+      })),
+    getBlock: async () => ({
+      number: 10n,
+      hash: hash(10),
+      parentHash: hash(9),
+      timestamp: 1000n,
+    }),
+  } as unknown as import("viem").PublicClient;
+  const read = await protocolLogReader(client, d).logs("", 10n, 10n);
+  assert.deepEqual(read.map((e) => e.args.uri), texts.map(([, text]) => text));
+
+  const t = await createTestDatabase();
+  try {
+    await seedProtocolDeployment(t.pool);
+    const chain = new FakeChain(9n);
+    chain.mine(read.map(({ name, args }) => ({ name, args })));
+    const store = postgresProtocolIndexStore(t.pool);
+    const indexer = createChainIndexer({
+      store,
+      reader: chain.reader(),
+      deploymentId: "d1",
+      marketAddress: MARKET_ADDRESS,
+      deploymentBlock: 10n,
+      workerId: "text",
+    });
+    assert.equal((await indexer.syncOnce()).advancedTo, 10n);
+    const { events, projection } = await store.loadSnapshot("d1");
+    assert.deepEqual(events.map((e) => e.args.uri), texts.map(([, text]) => text));
+    assert.equal(projection.templates.size, texts.length);
+  } finally {
+    await t.close();
+  }
+});

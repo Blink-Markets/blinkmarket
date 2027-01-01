@@ -220,7 +220,7 @@ for (const name of Object.keys(services)) {
           id,
           "node",
           "-e",
-          "fetch('http://127.0.0.1:'+(process.env.API_PORT||process.env.INDEXER_PORT||'3002')+'/health/ready').then(r=>console.log(r.status))",
+          "fetch('http://127.0.0.1:'+(process.env.API_PORT||process.env.INDEXER_PORT||process.env.WORKER_PORT)+'/health/ready').then(r=>console.log(r.status))",
         ]);
         assert.equal(ready.stdout.trim(), "503", ready.stderr);
       } finally {

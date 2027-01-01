@@ -36,6 +36,11 @@ export const alwaysRunTests = [
     reason: "because it reads the source of every script the runbook names",
     when: /^scripts\/[^/]+\.ts$/,
   },
+  {
+    file: "tests/ci-workflow.test.ts",
+    reason: "because it lists the browser tests through Playwright, to hold the parts of the browsers job to the whole suite",
+    when: /^tests\/browser\//,
+  },
 ];
 
 /**
@@ -77,7 +82,6 @@ const typechecks = {
       !path.startsWith("apps/web/"),
   },
   web: { isRoot: (path) => path.startsWith("apps/web/") && typeScriptLike.test(path) },
-  video: { isRoot: (path) => path.startsWith("video/") && typeScriptLike.test(path) },
 };
 
 // Calls that start another program; the script files named in their arguments are run by the test.
@@ -354,7 +358,7 @@ export function unitTestFiles(graph) {
 
 /**
  * What to run for the changed `paths`.
- * Returns `{ full, typecheck: {root, web, video}, contracts, tests: [{file, reasons}], docsOnly }`.
+ * Returns `{ full, typecheck: {root, web}, contracts, tests: [{file, reasons}], docsOnly }`.
  * `full` is a reason string when the whole `pnpm check` must run, else null.
  */
 export function planCheck(paths, graph, docsOnlyPattern) {
@@ -363,7 +367,7 @@ export function planCheck(paths, graph, docsOnlyPattern) {
     .find((entry) => entry !== undefined);
   const plan = {
     full: trigger === undefined ? null : trigger.reason,
-    typecheck: { root: false, web: false, video: false },
+    typecheck: { root: false, web: false },
     contracts: paths.some((path) => contractInputs.some((pattern) => pattern.test(path))),
     tests: [],
     docsOnly: paths.length > 0 && paths.every((path) => docsOnlyPattern.test(path)),
@@ -505,7 +509,7 @@ function rootScripts(root) {
 
 function workspaceExports(listed, root) {
   const map = {};
-  for (const path of listed.filter((entry) => /^(apps|packages|examples)\/[^/]+\/package\.json$|^video\/package\.json$/.test(entry))) {
+  for (const path of listed.filter((entry) => /^(apps|packages|examples)\/[^/]+\/package\.json$/.test(entry))) {
     let manifest;
     try {
       manifest = JSON.parse(readFileSync(posix.join(root, path), "utf8"));

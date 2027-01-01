@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { startAlphaPlatform } from "../../scripts/alpha/platform.ts";
 import type { ReaperPlan } from "../../scripts/alpha/reaper-messages.ts";
 
-// Starts the postgres platform and keeps it up: the process that tests/alpha/local-alpha.test.ts
+// Starts the postgres platform and keeps it up: the process that tests/helpers/alpha-platform-interrupts.ts
 // interrupts. It does nothing about signals itself, as the platform's callers do not. It prints one
 // JSON value per line: everything the platform tells its reaper (so that the test knows exactly what
 // is this platform's), without the server's password; after the plan and after its database session,

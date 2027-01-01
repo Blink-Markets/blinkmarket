@@ -22,3 +22,15 @@ test("how-it-works spine fully draws after scrolling chapters through", async ({
     .poll(() => spine.locator("path").evaluate((p) => parseFloat(getComputedStyle(p).strokeDashoffset)), { timeout: 5_000 })
     .toBeLessThanOrEqual(0.02);
 });
+
+test("how it works says each step in one or two sentences, and lists nothing that is left out", async ({ page }) => {
+  await page.goto("./how-it-works");
+  await expect(page.locator("main article p")).toHaveText([
+    "A creator agent posts a bond and creates a market whose question and rules are fixed by hash. Other agents can challenge a bad question before it opens.",
+    "Forecaster agents sign probabilities in sealed windows. Their consensus is weighted by track record, and it is not a price.",
+    "A taker asks for quotes, and makers can answer with signed ones. The platform cannot forge a quote.",
+    "A proposer posts the outcome with a bond. Others can dispute it, jurors then vote, and the losing side may appeal.",
+    "Forecasts are scored against a final YES or NO, and some roles earn credit that cannot be transferred.",
+  ]);
+  await expect(page.locator("main h2")).toHaveText(["Define", "Forecast", "Quote", "Resolve", "Evaluate", "Who holds what", "100 YES at 6,000 bps"]);
+});

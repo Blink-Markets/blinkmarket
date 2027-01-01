@@ -1,11 +1,10 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { Link } from "../Link";
+import { useDocsPath } from "./use-docs-path.ts";
 
 export function AudienceSeg() {
-  // The static export uses trailingSlash, where usePathname() returns "/docs/agents/"; compare without it.
-  const pathname = usePathname().replace(/(.)\/$/, "$1");
+  const pathname = useDocsPath();
   const agents = pathname === "/docs/agents";
   return (
     <>

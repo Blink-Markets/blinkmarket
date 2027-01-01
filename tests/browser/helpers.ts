@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 
 /**
  * PW_BASE_URL runs the suite against the GitHub Pages export (e.g. http://127.0.0.1:3300/, served by
@@ -106,4 +106,100 @@ export async function stubApi(
     });
   });
   return { requests, unexpected };
+}
+
+type ReadEnds = { __readEnds: string[] };
+/**
+ * Records the path of every response whose body the page's own code has read to its end. The end of a response on the
+ * network says nothing about that: the page gets the body later. What the page does with the body follows without a
+ * pause, so a read of this record from the test already finds it done. The function it returns says how
+ * often each path was read.
+ */
+export async function watchReads(page: Page) {
+  await page.addInitScript(() => {
+    const ends: string[] = ((window as unknown as ReadEnds).__readEnds = []);
+    const send = window.fetch.bind(window);
+    window.fetch = async (...request) => {
+      const response = await send(...request);
+      const body = response.body;
+      if (body === null) return response;
+      const open = body.getReader.bind(body) as () => ReadableStreamDefaultReader<Uint8Array>;
+      const getReader = () => {
+        const reader = open();
+        const read = reader.read.bind(reader);
+        reader.read = async () => {
+          const part = await read();
+          if (part.done) ends.push(new URL(response.url).pathname);
+          return part;
+        };
+        return reader;
+      };
+      Object.defineProperty(body, "getReader", { value: getReader });
+      return response;
+    };
+  });
+  return async (paths: readonly string[]) => {
+    const ends = await page.evaluate(() => (window as unknown as ReadEnds).__readEnds);
+    return paths.map((path) => ends.filter((end) => end === path).length);
+  };
+}
+
+export type PagePart = { path: string; part: string | undefined; prefetch: boolean; answered: boolean };
+
+/** The parts of pages that the browser fetches for a link. (Before them, the static export is asked for the page's headers.) */
+export function pageRequests(page: Page): PagePart[] {
+  const requests: PagePart[] = [];
+  const parts = new Map<Request, PagePart>();
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.resourceType() !== "fetch" || request.method() === "HEAD" || url.origin !== new URL(page.url()).origin) return;
+    const headers = request.headers();
+    const part = { path: url.pathname, part: headers["next-router-segment-prefetch"], prefetch: headers["next-router-prefetch"] !== undefined, answered: false };
+    requests.push(part);
+    parts.set(request, part);
+  });
+  page.on("requestfinished", (request) => {
+    const part = parts.get(request);
+    if (part !== undefined) part.answered = true;
+  });
+  return requests;
+}
+
+/** The pages whose content was fetched, one entry for each time. The content is asked for last, with the part all pages share. */
+export const contents = (requests: PagePart[]) =>
+  requests.filter((r) => r.part?.endsWith("__PAGE__")).map((r) => r.path.replace(BASE_PATH, "").replace(/\/(__next\..*)?$/, "")).sort();
+/** Waits until these pages are fetched and every answer is in: a click before that asks for the page itself. */
+export const haveArrived = (requests: PagePart[], pages: readonly string[]) =>
+  expect.poll(() => ({ pages: contents(requests), open: requests.filter((r) => !r.answered).length }), { intervals: [50] }).toEqual({ pages: [...pages].sort(), open: 0 });
+
+/** Where the visitor is on the page, with what decides it: said in full when a test about it fails. */
+export async function placeOf(page: Page) {
+  return page.evaluate(() => {
+    const parts = [...document.querySelectorAll<HTMLElement>("main > *, main section, [data-testid=reasoning-room], main svg[role=img], main table, footer")];
+    const sizes = parts.map((el) => {
+      const { top, height } = el.getBoundingClientRect();
+      return `${el.dataset["testid"] ?? el.getAttribute("aria-labelledby") ?? el.tagName.toLowerCase()} top ${(top + window.scrollY).toFixed(1)} height ${height.toFixed(1)}`;
+    });
+    const moves = (window as unknown as { __moves?: string[] }).__moves ?? [];
+    return { y: window.scrollY, text: `scrollY ${window.scrollY}, page height ${document.documentElement.scrollHeight}\n  ${sizes.join("\n  ")}\n  moves: ${moves.slice(-12).join("; ")}` };
+  });
+}
+export type Place = Awaited<ReturnType<typeof placeOf>>;
+
+/** Notes each change of page and each scroll with the position and the page's height, for the message of a failure. */
+export const noteMoves = (page: Page) =>
+  page.addInitScript(() => {
+    const moves: string[] = [];
+    Object.assign(window, { __moves: moves });
+    for (const type of ["popstate", "scroll"]) {
+      window.addEventListener(type, () => moves.push(`${type} y ${window.scrollY.toFixed(1)} of ${document.documentElement.scrollHeight}`));
+    }
+  });
+
+/** The page is where it was left. A browser may restore a fraction of a pixel, so one pixel is allowed and no more. */
+export async function expectPlace(page: Page, left: Place) {
+  await expect(async () => {
+    const now = await placeOf(page);
+    expect(Math.abs(now.y - left.y), `the page was left at\n  ${left.text}\nand is at\n  ${now.text}`).toBeLessThanOrEqual(1);
+  }).toPass({ timeout: 5_000 });
 }

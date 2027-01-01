@@ -144,7 +144,7 @@ try {
       await database.end();
     });
   }
-  await startService(app, 3002);
+  await startService(app, config.port);
 } catch (error) {
   if (scheduleTimer) clearInterval(scheduleTimer);
   await scheduleRun;

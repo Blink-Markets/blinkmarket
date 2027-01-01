@@ -48,8 +48,9 @@ const remaining = async (s: Db, table: string) =>
     ).rows.map((r) => r.id),
   );
 
-test("prune deletes succeeded jobs after 7 days and dead jobs after 30, never active ones", async () => {
+test("prune deletes succeeded jobs after 7 days and dead jobs after 30, never active ones", async (t) => {
   const s = await migratedPglite();
+  t.after(() => s.db.close());
   const gone = [await job(s, "SUCCEEDED", 8), await job(s, "DEAD", 31)];
   const kept = [
     await job(s, "SUCCEEDED", 6),
@@ -64,8 +65,9 @@ test("prune deletes succeeded jobs after 7 days and dead jobs after 30, never ac
   for (const id of kept) assert.equal(left.has(id), true);
 });
 
-test("prune keeps undispatched outbox rows, rows a job references, and the newest event per aggregate and type", async () => {
+test("prune keeps undispatched outbox rows, rows a job references, and the newest event per aggregate and type", async (t) => {
   const s = await migratedPglite();
+  t.after(() => s.db.close());
   const old = await outbox(s, "agg-a", 1, 31);
   const newest = await outbox(s, "agg-a", 2, 31);
   const referenced = await outbox(s, "agg-b", 1, 31);
@@ -83,8 +85,9 @@ test("prune keeps undispatched outbox rows, rows a job references, and the newes
     assert.equal(left.has(id), true);
 });
 
-test("prune works in bounded batches", async () => {
+test("prune works in bounded batches", async (t) => {
   const s = await migratedPglite();
+  t.after(() => s.db.close());
   for (let i = 0; i < 5; i++) await job(s, "SUCCEEDED", 8);
   const result = await pruneOperations(s.pool, { batch: 2, maxBatches: 2 });
   assert.equal(result.jobs, 4);

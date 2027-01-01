@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { OUTCOME, ROLE, templateIdFor, QUESTION_CLASS } from "../packages/client/src/index.ts";
+import { CREATION_GROUND, OUTCOME, ROLE, templateIdFor, QUESTION_CLASS } from "../packages/client/src/index.ts";
 import { presets } from "../packages/schemas/src/index.ts";
 import type { AgentContext, RoleName } from "../examples/agents/src/lib/env.ts";
 import { runAgent, type RoleTick } from "../examples/agents/src/lib/loop.ts";
@@ -47,6 +47,10 @@ type World = {
   disputes?: Record<string, unknown>[];
   /** The last bond of a dispute, by its id; 1 share for one that is not named. */
   lastBonds?: Record<string, bigint>;
+  /** The current round of every dispute, where it differs from one settled against the proposal with its window open. */
+  round?: { settled?: boolean; appealEnd?: bigint };
+  /** The templates the API does not list yet. */
+  noTemplates?: boolean;
 };
 
 async function agentOn(roles: RoleName[], world: World = {}) {
@@ -66,6 +70,8 @@ async function agentOn(roles: RoleName[], world: World = {}) {
   /** The name of every transaction the wallet sent. */
   const writes: string[] = [];
   const rfqs: string[] = [];
+  /** One entry for each upload to the content store. */
+  const uploads: string[] = [];
   const read = ({ address, functionName, args }: { address?: string; functionName: string; args?: unknown[] }) => {
     switch (functionName) {
       case "balanceOf": return of(address!);
@@ -81,7 +87,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
       case "getDispute":
         return [
           { appealRound: 0, lastBond: world.lastBonds?.[String(args![0])] ?? SHARE },
-          { settled: true, restarted: false, leadingChoice: OUTCOME.NO, appealEnd: BigInt(now + 1_000) },
+          { settled: true, restarted: false, leadingChoice: OUTCOME.NO, appealEnd: BigInt(now + 1_000), ...world.round },
         ];
       case "attackCostMicros": return 1_000_000n * SHARE;
       case "openPayoutTotal":
@@ -111,7 +117,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
     appeal: async () => true,
     creationObjection: async () => null,
     fromSuggestion: async () => null,
-    questions: async () => [{ key: "q1", spec: { class: "B", title: "Will it rain?", question: "Will it rain?", resolution: { yes: "Rain", no: "No rain" } }, closeInSeconds: 60, maxPairs: 2 }],
+    questions: async () => [{ key: "q1", spec: { schema: "blink.market-spec/0.2", sources: [], class: "B", title: "Will it rain?", question: "Will it rain?", resolution: { yes: "Rain", no: "No rain" } }, closeInSeconds: 60, maxPairs: 2 }],
   };
   const client = {
     listMarkets: async ({ state }: { state: keyof NonNullable<World["markets"]> }) => ({ items: world.markets?.[state] ?? [], next: null }),
@@ -124,10 +130,10 @@ async function agentOn(roles: RoleName[], world: World = {}) {
       rfqs.push("posted");
       throw new Error("REACHED_RFQ");
     },
-    uploadContent: async () => ({ hash: "0x" + "ab".repeat(32) }),
+    uploadContent: async () => (uploads.push("uploaded"), { hash: "0x" + "ab".repeat(32) }),
     listSuggestions: async () => ({ items: [] }),
     listTemplates: async () => ({
-      items: [{ templateId: templateIdFor(QUESTION_CLASS.B_VERIFIABLE, ("0x" + "00".repeat(32)) as `0x${string}`, GENERIC_TEMPLATE_URI) }],
+      items: world.noTemplates ? [] : [{ templateId: templateIdFor(QUESTION_CLASS.B_VERIFIABLE, ("0x" + "00".repeat(32)) as `0x${string}`, GENERIC_TEMPLATE_URI) }],
     }),
   };
   const agent = await fakeAgent(chain, {
@@ -190,7 +196,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
     seen = all.length;
     return fresh;
   };
-  return { ...agent, writes, rfqs, balances, held, events, rounds, errors, of };
+  return { ...agent, writes, rfqs, uploads, balances, held, events, rounds, errors, of };
 }
 
 const trader = createTrader({ pollMs: 1, waitMs: { quotes: 50 } });
@@ -316,11 +322,46 @@ for (const [label, role, tick, id, world, call] of bonded) {
     const agent = await agentOn([role], { ...world, held: [id] });
     await agent.rounds(tick, 3);
     assert.deepEqual(agent.writes, []);
-    assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+    assert.deepEqual(agent.errors(), []);
+    assert.equal(agent.events("insufficient_funds").length, 3);
     agent.balances.set(ASSET, 20n * USDC);
     await agent.rounds(tick, 1);
     assert.deepEqual(agent.writes, ["approve", "deposit", "approve", call]);
     assert.deepEqual(agent.errors(), []);
+  });
+}
+
+/** What each role uploads before it posts a bond: evidence, or the bytes of a spec. */
+const uploading: [string, RoleName, RoleTick, number, World, string][] = [
+  ...bonded,
+  [
+    "challenger of a creation", "challenger", challenger, ROLE.CHALLENGER,
+    { markets: { PENDING: [{ market: { marketId: "1", maxPairs: "20", openAt: now + 1_000, creator: OTHER }, spec: { ok: true, spec: {} } }] } },
+    "challengeCreation",
+  ],
+];
+
+for (const [label, role, tick, id, world, call] of uploading) {
+  test(`a ${label} without its bond uploads nothing and registers no template`, async () => {
+    const agent = await agentOn([role], { ...world, held: [id], noTemplates: true });
+    Object.assign(agent.ctx.model as object, { creationObjection: async () => ({ ground: "AMBIGUOUS", evidence: new Uint8Array([1]) }) });
+    const grounds: unknown[] = [];
+    const wallet = walletOf(agent);
+    const write = wallet.writeContract;
+    wallet.writeContract = async (request) => {
+      if (request.functionName === "challengeCreation") grounds.push(request.args![1]);
+      return write(request);
+    };
+    await agent.rounds(tick, 2);
+    assert.deepEqual(agent.uploads, []);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), []);
+    agent.balances.set(ASSET, 20n * USDC);
+    await agent.rounds(tick, 1);
+    assert.equal(agent.uploads.length, 1);
+    const template = role === "creator" ? ["registerTemplate"] : [];
+    assert.deepEqual(agent.writes, ["approve", "deposit", ...template, "approve", call]);
+    assert.deepEqual(grounds, call === "challengeCreation" ? [CREATION_GROUND.AMBIGUOUS] : []);
   });
 }
 
@@ -375,9 +416,124 @@ test("a creator that can pay the bond but not the keeper reward with it sends no
   const agent = await agentOn(["creator"], { held: [ROLE.CREATOR], shares: (15n * SHARE) / 100n });
   await agent.rounds(creator, 3);
   assert.deepEqual(agent.writes, []);
-  assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+  assert.deepEqual(agent.errors(), []);
+  assert.equal(agent.events("insufficient_funds").length, 3);
   // The missing 0.05 shares, and 0.1% of their price on top.
   assert.equal(agent.events("insufficient_funds")[0]!.lacking, "50050");
+});
+
+test("a deposit that fails is logged with the code of its cause by every role", async () => {
+  const agent = await agentOn(["maker"], { held: [ROLE.MAKER], assets: 20n * USDC });
+  failSends(agent, "deposit", new Error("DEPOSIT_UNREACHABLE"));
+  await agent.rounds(maker, 1);
+  assert.deepEqual(agent.errors(), ["DEPOSIT_UNREACHABLE"]);
+});
+
+/** Two markets of one role: the bond of the first is 5 shares, and of the second 1. */
+const dearThenCheap: [string, RoleName, RoleTick, number, World, string, string][] = [
+  [
+    "proposer", "proposer", proposer, ROLE.PROPOSER,
+    {
+      markets: {
+        OPEN: [["1", "100"], ["2", "20"]].map(([marketId, maxPairs]) => ({
+          market: { marketId, maxPairs, closeAt: now - 10, proposalDeadline: now + 1_000 },
+          spec: { ok: true, spec: {} },
+        })),
+      },
+    },
+    "propose", "proposed",
+  ],
+  [
+    "challenger", "challenger", challenger, ROLE.CHALLENGER,
+    {
+      markets: {
+        PROPOSED: [["1", "100"], ["2", "20"]].map(([marketId, maxPairs]) => ({ market: { marketId, maxPairs }, spec: { ok: true, spec: {} } })),
+      },
+      proposal: { proposer: OTHER, challengeEnd: now + 1_000, outcome: "NO" },
+    },
+    "challengeResult", "challenged",
+  ],
+];
+
+for (const [label, role, tick, id, world, call, sent] of dearThenCheap) {
+  test(`a ${label} that cannot pay one bond goes on to a cheaper one, and asks for the first again`, async () => {
+    const agent = await agentOn([role], { ...world, held: [id], shares: SHARE });
+    await agent.rounds(tick, 3);
+    assert.deepEqual(agent.writes, ["approve", call]);
+    assert.deepEqual(agent.errors(), []);
+    assert.deepEqual(agent.events(sent).map((l) => l.marketId), ["2"]);
+    assert.equal(agent.events("insufficient_funds").length, 3);
+    agent.balances.set(ASSET, 20n * USDC);
+    await agent.rounds(tick, 1);
+    assert.deepEqual(agent.writes.slice(2), ["approve", "deposit", "approve", call]);
+    assert.deepEqual(agent.events(sent).map((l) => l.marketId), ["2", "1"]);
+  });
+
+  test(`a ${label} whose bond check fails for another reason than funds ends its tick there`, async () => {
+    const agent = await agentOn([role], { ...world, held: [id], shares: SHARE, noPrice: true });
+    await agent.rounds(tick, 1);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), ["PRICE_READ_FAILED"]);
+  });
+}
+
+test("after a failed deposit, a bond that the shares and the asset cannot pay is logged, and one that waits is not", async () => {
+  // Bonds of 1, 5 and 1 shares, and asset that buys 2: the first deposit fails, the second bond is out of reach, and
+  // the third waits for a deposit that works.
+  const due = ([marketId, maxPairs]: string[]) => ({ market: { marketId, maxPairs, closeAt: now - 10, proposalDeadline: now + 1_000 }, spec: { ok: true, spec: {} } });
+  const agent = await agentOn(["proposer"], { held: [ROLE.PROPOSER], assets: 2n * USDC, markets: { OPEN: [["1", "20"], ["2", "100"], ["3", "20"]].map(due) } });
+  failSends(agent, "deposit", new Error("DEPOSIT_UNREACHABLE"));
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes, ["approve"]);
+  assert.deepEqual(agent.errors(), ["DEPOSIT_UNREACHABLE"]);
+  // The 3 shares the asset does not buy, and 0.1% of the cost of the 5 on top.
+  assert.deepEqual(agent.events("insufficient_funds").map((l) => l.lacking), ["3005000"]);
+});
+
+/** A draft of `pairs` pairs: its bond and keeper reward are 0.05 shares a pair and 0.1, as far as the creator's room of 25 pairs goes. */
+const draftOf = (key: string, pairs: number) => ({
+  key,
+  spec: { schema: "blink.market-spec/0.2", sources: [], class: "B", title: key, question: key + "?", resolution: { yes: "Yes", no: "No" } },
+  closeInSeconds: 60,
+  maxPairs: pairs,
+});
+
+test("a creator that cannot pay for one draft creates the next, claims no new suggestion, and writes up a claimed one", async () => {
+  // 1 share: the first draft takes 1.35, the second and each suggestion 0.2.
+  const agent = await agentOn(["creator"], { held: [ROLE.CREATOR], shares: SHARE });
+  const claims: string[] = [];
+  const [claimed, open] = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"];
+  Object.assign(agent.ctx.model as object, {
+    questions: async () => [draftOf("dear", 100), draftOf("cheap", 2)],
+    fromSuggestion: async (text: string) => draftOf(text, 2),
+  });
+  Object.assign(agent.ctx.client as object, {
+    listSuggestions: async () => ({ items: [{ id: open, text: "new" }] }),
+    getSuggestion: async (id: string) => ({ text: id === open ? "new" : "claimed" }),
+    claimSuggestion: async (id: string) => void claims.push(id),
+  });
+  agent.ctx.state.data.acted["creator.claimed"] = [claimed!];
+  await agent.rounds(creator, 3);
+  assert.deepEqual(agent.errors(), []);
+  assert.deepEqual(agent.events("market_created").map((l) => l.key), ["cheap", "claimed"]);
+  assert.deepEqual(agent.writes, ["approve", "createMarket", "approve", "createMarket"]);
+  assert.deepEqual(claims, [], "a claim takes the suggestion out of the open queue");
+  assert.equal(agent.events("insufficient_funds").length, 3);
+  const kept = agent.ctx.state.data.intents?.["draft:dear"];
+  assert.ok(kept, "the intent stays");
+  assert.equal(kept.attempt, undefined, "and no attempt is recorded");
+  agent.balances.set(ASSET, 20n * USDC);
+  await agent.rounds(creator, 1);
+  assert.deepEqual(claims, [open]);
+  assert.deepEqual(agent.events("market_created").map((l) => l.key), ["cheap", "claimed", "dear", "new"]);
+});
+
+test("a creator whose bond check fails for another reason than funds ends its tick there", async () => {
+  const agent = await agentOn(["creator"], { held: [ROLE.CREATOR], shares: SHARE, noPrice: true });
+  Object.assign(agent.ctx.model as object, { questions: async () => [draftOf("dear", 100), draftOf("cheap", 2)] });
+  await agent.rounds(creator, 1);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), ["PRICE_READ_FAILED"]);
 });
 
 /** A lost dispute of this proposer's own proposal, whose appeal bond is 2 shares. */
@@ -421,26 +577,144 @@ test("a proposer that cannot pay an appeal bond still proposes what it can pay, 
   assert.deepEqual(agent.errors(), []);
 });
 
-test("an appeal bond that cannot be paid does not skip the appeal of another market that can", async () => {
-  // The first dispute's appeal costs 8 shares and the second's 2, which is what the agent holds.
-  const disputed = (marketId: string) => ({ market: { marketId, hardDeadline: now + 100_000 }, spec: { ok: true, spec: {} } });
-  const agent = await agentOn(["proposer"], {
-    ...lostDispute,
-    shares: 2n * SHARE,
-    markets: { DISPUTED: [disputed("1"), disputed("2")] },
-    disputes: [
-      { disputeId: "1", marketId: "1", kind: "RESULT", settled: false },
-      { disputeId: "2", marketId: "2", kind: "RESULT", settled: false },
-    ],
-    lastBonds: { "1": 4n * SHARE },
-  });
+/** The lost dispute, and a market that waits for a proposal whose bond is 1 share. */
+const disputedAndDue: World = {
+  ...lostDispute,
+  shares: (15n * SHARE) / 10n,
+  markets: {
+    ...lostDispute.markets,
+    OPEN: [{ market: { marketId: "2", closeAt: now - 10, proposalDeadline: now + 1_000, maxPairs: "20" }, spec: { ok: true, spec: {} } }],
+  },
+};
+
+type Agent = Awaited<ReturnType<typeof agentOn>>;
+type Write = (request: { functionName: string; args?: unknown[] }) => Promise<string>;
+const walletOf = (agent: Agent) => agent.ctx.walletClient as unknown as { writeContract: Write };
+
+/** The wallet, with `error` thrown in place of each of the first `times` sends of `call`; returns what undoes it. */
+function failSends(agent: Agent, call: string, error: Error, times = Infinity) {
+  const wallet = walletOf(agent);
+  const write = wallet.writeContract;
+  wallet.writeContract = async (request) => {
+    if (request.functionName === call && times-- > 0) throw error;
+    return write(request);
+  };
+  return () => void (wallet.writeContract = write);
+}
+
+/** An appeal is mined: the resolution contract takes its bond of `bond` shares, and the log of the chain holds it. */
+function mineAppeal(agent: Agent, disputeId: bigint, bond = 2n * SHARE) {
+  agent.balances.set(VAULT, agent.of(VAULT) - bond);
+  agent.chain.add(++agent.chain.head, vault.generation.resolution as `0x${string}`, "Appealed", { disputeId, appellant: ME });
+}
+
+/** Every appeal the node takes is mined at once. */
+function minesAppeals(agent: Agent) {
+  const wallet = walletOf(agent);
+  const write = wallet.writeContract;
+  wallet.writeContract = async (request) => {
+    const hash = await write(request);
+    if (request.functionName === "appeal") mineAppeal(agent, request.args![0] as bigint);
+    return hash;
+  };
+}
+
+/** An appeal of the first dispute that was saved, and is not in any block. */
+const savedAppeal = (agent: Agent) =>
+  void (agent.ctx.state.data.acted["proposer.appeal-intent"] = [JSON.stringify({ disputeId: "1", nonce: agent.chain.nonce })]);
+
+test("a proposer whose deposit for an appeal keeps failing proposes what leaves the appeal its bond, and appeals once the deposit works", async () => {
+  // 1.5 shares and 20 units of the asset: the asset keeps the appeal payable after the proposal.
+  const agent = await agentOn(["proposer"], { ...disputedAndDue, assets: 20n * USDC });
+  const works = failSends(agent, "deposit", new Error("DEPOSIT_UNREACHABLE"));
+  await agent.rounds(proposer, 3);
+  // One deposit approval in each tick; the proposal needs none.
+  assert.deepEqual(agent.writes, ["approve", "approve", "propose", "approve", "approve"]);
+  assert.deepEqual(agent.errors(), thrice("DEPOSIT_UNREACHABLE"));
+  works();
   await agent.rounds(proposer, 1);
-  assert.deepEqual(agent.writes, ["approve", "appeal"]);
+  assert.deepEqual(agent.writes.slice(5), ["approve", "deposit", "approve", "appeal"]);
   assert.deepEqual(agent.errors(), []);
-  assert.deepEqual(agent.events("appealed").map((l) => l.disputeId), ["2"]);
 });
 
-test("a proposer's appeal that fails for another reason than funds is still a tick error", async () => {
+test("a proposer whose deposit for an appeal fails makes no proposal that would leave the appeal unpayable", async () => {
+  // 1 share and 1 unit of the asset: enough for the appeal (2 shares), not for a proposal (1) besides it.
+  const agent = await agentOn(["proposer"], { ...disputedAndDue, shares: SHARE, assets: USDC });
+  const works = failSends(agent, "deposit", new Error("DEPOSIT_UNREACHABLE"));
+  await agent.rounds(proposer, 3);
+  assert.deepEqual(agent.writes, ["approve", "approve", "approve"]);
+  assert.deepEqual(agent.errors(), thrice("DEPOSIT_UNREACHABLE"));
+  assert.deepEqual(agent.uploads, []);
+  works();
+  minesAppeals(agent);
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes.slice(3), ["approve", "deposit", "approve", "appeal"]);
+  assert.deepEqual(agent.events("appealed").map((l) => l.disputeId), ["1"]);
+});
+
+test("a proposer whose deposit is pending sends no second one in the same tick", async () => {
+  // The node takes the deposit and its receipt cannot be read: the shares and the asset are as before.
+  const agent = await agentOn(["proposer"], { ...disputedAndDue, shares: 0n, assets: 20n * USDC });
+  const wallet = walletOf(agent);
+  const write = wallet.writeContract;
+  wallet.writeContract = async (request) =>
+    request.functionName === "deposit" ? (agent.writes.push("deposit"), "0x" + "09".repeat(32)) : write(request);
+  Object.assign(agent.ctx.publicClient as object, {
+    waitForTransactionReceipt: async ({ hash }: { hash: string }) => {
+      if (hash === "0x" + "09".repeat(32)) throw new Error("RECEIPT_UNREADABLE");
+      return { status: "success", logs: [], transactionHash: hash };
+    },
+  });
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes, ["approve", "deposit"]);
+  assert.deepEqual(agent.errors(), ["RECEIPT_UNREADABLE"]);
+});
+
+for (const [label, fails] of [["can be paid", false], ["cannot be paid for its deposit", true]] as const) {
+  test(`an appeal bond of another market that ${label} does not skip the appeal that can be`, async () => {
+    // The first dispute's appeal costs 8 shares and the second's 2, which is what the agent holds.
+    const disputed = (marketId: string) => ({ market: { marketId, hardDeadline: now + 100_000 }, spec: { ok: true, spec: {} } });
+    const agent = await agentOn(["proposer"], {
+      ...lostDispute,
+      shares: 2n * SHARE,
+      assets: fails ? 20n * USDC : 0n,
+      markets: { DISPUTED: [disputed("1"), disputed("2")] },
+      disputes: [
+        { disputeId: "1", marketId: "1", kind: "RESULT", settled: false },
+        { disputeId: "2", marketId: "2", kind: "RESULT", settled: false },
+      ],
+      lastBonds: { "1": 4n * SHARE },
+    });
+    failSends(agent, "deposit", new Error("DEPOSIT_UNREACHABLE"));
+    await agent.rounds(proposer, 1);
+    assert.deepEqual(agent.writes, fails ? ["approve", "approve", "appeal"] : ["approve", "appeal"]);
+    assert.deepEqual(agent.errors(), fails ? ["DEPOSIT_UNREACHABLE"] : []);
+    assert.deepEqual(agent.events("appealed").map((l) => l.disputeId), ["2"]);
+  });
+}
+
+test("a failed read of an appeal's shares ends the tick, and no proposal takes what the appeal needs", async () => {
+  // 2 shares: what the appeal takes. One read of the balance fails.
+  const agent = await agentOn(["proposer"], { ...disputedAndDue, shares: 2n * SHARE });
+  minesAppeals(agent);
+  const chain = agent.ctx.publicClient as unknown as { readContract: (request: { functionName: string }) => Promise<unknown> };
+  const read = chain.readContract;
+  let failed = false;
+  chain.readContract = async (request) => {
+    if (request.functionName === "balanceOf" && !failed) {
+      failed = true;
+      throw new Error("BALANCE_UNREADABLE");
+    }
+    return read(request);
+  };
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), ["BALANCE_UNREADABLE"]);
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes, ["approve", "appeal"]);
+});
+
+test("a proposer's appeal whose share price cannot be read is a tick error", async () => {
   const agent = await agentOn(["proposer"], { ...lostDispute, noPrice: true });
   await agent.rounds(proposer, 1);
   assert.deepEqual(agent.writes, []);
@@ -477,6 +751,92 @@ for (const house of [false, true]) {
   });
 }
 
+for (const answer of [undefined, "replacement transaction underpriced", "nonce too low"]) {
+  test(`a saved appeal that is sent again keeps its bond from the proposals: ${answer ?? "the node takes it"}`, async () => {
+    // 2 shares: what the appeal takes. The proposal's bond is 1.
+    const agent = await agentOn(["proposer"], { ...disputedAndDue, shares: 2n * SHARE });
+    savedAppeal(agent);
+    const wallet = walletOf(agent);
+    const write = wallet.writeContract;
+    // The node takes it and has not mined it, or refuses it.
+    wallet.writeContract = async (request) => {
+      if (request.functionName !== "appeal") return write(request);
+      if (answer) throw new Error(answer);
+      return "0x" + "01".repeat(32);
+    };
+    await agent.rounds(proposer, 2);
+    assert.deepEqual(agent.writes, []);
+    assert.deepEqual(agent.errors(), []);
+    wallet.writeContract = write;
+    if (answer === "nonce too low") {
+      // Another transaction used the slot: the appeal is made anew.
+      agent.chain.nonce++;
+      minesAppeals(agent);
+      await agent.rounds(proposer, 1);
+      assert.deepEqual(agent.writes, ["approve", "appeal"]);
+    } else mineAppeal(agent, 1n);
+    await agent.rounds(proposer, 1);
+    assert.equal(agent.of(VAULT), 0n);
+    assert.deepEqual(agent.events("proposed"), []);
+    assert.deepEqual(agent.ctx.state.data.acted["proposer.appealed"], ["1"]);
+  });
+}
+
+test("a saved appeal's bond stays in shares when a deposit has failed, whatever the asset would buy", async () => {
+  // The node takes the saved appeal (2 shares) and has not mined it. The first proposal asks for a deposit, which
+  // fails; the second could be paid for with the shares the appeal needs, and is not.
+  const due = (marketId: string) => ({ market: { marketId, closeAt: now - 10, proposalDeadline: now + 1_000, maxPairs: "20" }, spec: { ok: true, spec: {} } });
+  const agent = await agentOn(["proposer"], {
+    ...lostDispute,
+    shares: 2n * SHARE,
+    assets: 20n * USDC,
+    markets: { ...lostDispute.markets, OPEN: [due("2"), due("3")] },
+  });
+  savedAppeal(agent);
+  failSends(agent, "deposit", new Error("DEPOSIT_UNREACHABLE"));
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes, ["appeal", "approve"]);
+  assert.deepEqual(agent.errors(), ["DEPOSIT_UNREACHABLE"]);
+  assert.deepEqual(agent.events("proposed"), []);
+});
+
+test("a saved appeal keeps its bond while the scan of the appeals is behind", async () => {
+  const agent = await agentOn(["proposer"], { ...disputedAndDue, shares: 2n * SHARE });
+  savedAppeal(agent);
+  Object.assign(agent.ctx, { logBlockRange: 10, logChunksPerTick: 1 });
+  await agent.rounds(proposer, 2);
+  assert.deepEqual(agent.writes, []);
+  assert.deepEqual(agent.errors(), []);
+});
+
+for (const [label, round] of [["past its appeal window", { appealEnd: BigInt(now) }], ["in a round that is not settled", { settled: false }]] as const) {
+  test(`a saved appeal ${label} is not sent again, and holds no proposal back`, async () => {
+    const agent = await agentOn(["proposer"], { ...disputedAndDue, round });
+    savedAppeal(agent);
+    failSends(agent, "appeal", new Error("NODE_UNREACHABLE"));
+    // One tick: the proposal's own transactions use the slot, which would clear it in a second.
+    await agent.rounds(proposer, 1);
+    assert.deepEqual(agent.writes, ["approve", "propose"]);
+    assert.deepEqual(agent.errors(), []);
+    // No node holds it: it is forgotten, and a later appeal is made with an approval of its own.
+    assert.deepEqual(agent.ctx.state.data.acted["proposer.appeal-intent"], []);
+  });
+}
+
+test("the bond of an appeal that did not reach the node is not spent on a proposal", async () => {
+  // 2 shares: what the appeal takes. The proposal's bond is 1. The appeal fails when first sent and when sent again.
+  const agent = await agentOn(["proposer"], { ...disputedAndDue, shares: 2n * SHARE });
+  minesAppeals(agent);
+  failSends(agent, "appeal", new Error("NODE_UNREACHABLE"), 2);
+  await agent.rounds(proposer, 4);
+  assert.deepEqual(agent.writes, ["approve", "appeal"]);
+  assert.deepEqual(agent.errors(), ["NODE_UNREACHABLE", "NODE_UNREACHABLE"]);
+  assert.deepEqual(agent.ctx.state.data.acted["proposer.appealed"], ["1"]);
+  agent.balances.set(ASSET, 20n * USDC);
+  await agent.rounds(proposer, 1);
+  assert.deepEqual(agent.writes.slice(2), ["approve", "deposit", "approve", "propose"]);
+});
+
 test("on p2-alpha-1 the trader and the maker send what they sent before: no claim ahead of a join or a deposit", async () => {
   // With 1,000 bUSD, and with none: short of the stake and of the working balance, an agent would claim from the
   // faucet if a check of either ran here. It sends what it did, and the chain refuses what it cannot pay.
@@ -505,7 +865,9 @@ for (const [label, role, tick, id, world, call] of [
     await joinOnChain(agent.ctx);
     await agent.rounds(tick, 3);
     assert.deepEqual(agent.writes, []);
-    assert.deepEqual(agent.errors(), thrice("INSUFFICIENT_FUNDS"));
+    // A bond that cannot be paid leaves the tick going on to its next item; the maker has nothing else to do.
+    assert.deepEqual(agent.errors(), role === "maker" ? thrice("INSUFFICIENT_FUNDS") : []);
+    assert.equal(agent.events("insufficient_funds").length, 3);
     chain.claimedToday = false;
     // The fake's bonds cost a whole 18-decimal share, more than a claim: only the maker's deposit is paid by one.
     if (role !== "maker") agent.balances.set(protocolManifest().shared.busd, 1_000n * SHARE);

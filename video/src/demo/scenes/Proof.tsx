@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { AbsoluteFill, OffthreadVideo, Sequence, staticFile } from "remotion";
-import { useShotTime } from "../../time.ts";
+import { useShotTime } from "../../shot-time.ts";
 import { clamp, popIn } from "../../ui/motion.ts";
 import { ShotTransition } from "../../ui/Transition.tsx";
 import { KineticLine } from "../../ui/Type.tsx";

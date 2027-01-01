@@ -101,6 +101,98 @@ test("range size bounds progress and empty ranges advance", async () => {
     await s.close();
   }
 });
+test("a range the provider refuses is read in smaller parts, and the size comes back", async () => {
+  const sizes: number[] = [];
+  const s = await setup({
+    empty: true,
+    rangeSize: 64,
+    reader: { maxLogs: 3, onLogs: (from, to) => sizes.push(Number(to - from) + 1) },
+  });
+  try {
+    // Eight busy blocks, each at the limit, and a long quiet stretch after them.
+    for (let n = 0; n < 8; n++) s.chain.mine([1, 2, 3].map(() => makerDeposited(1n)));
+    s.chain.mineTo(400n);
+    let failures = 0;
+    for (let i = 0; i < 60 && (await s.cursor())?.blockNumber !== 400n; i++)
+      await s.indexer.syncOnce().catch(() => failures++);
+    assert.equal((await s.cursor())?.blockNumber, 400n);
+    assert.equal((await s.store.loadCanonicalEvents("d1")).length, 24);
+    assert.ok(failures > 0 && failures < 30, `${failures} refusals`);
+    assert.equal(Math.min(...sizes), 1);
+    assert.equal(Math.max(...sizes), 64);
+    assert.ok(sizes.lastIndexOf(64) > sizes.lastIndexOf(1), "the full size is used again after the busy part");
+  } finally {
+    await s.close();
+  }
+});
+test("a failure before a range is read, and an abort, leave the size alone", async () => {
+  const sizes: number[] = [];
+  const s = await setup({ empty: true, rangeSize: 8, reader: { onLogs: (from, to) => sizes.push(Number(to - from) + 1) } });
+  try {
+    s.chain.mineTo(40n);
+    s.readerOptions.chainId = 1;
+    for (let i = 0; i < 3; i++) await assert.rejects(s.indexer.syncOnce(), /CHAIN_ID_MISMATCH/);
+    s.readerOptions.chainId = 84532;
+    await s.indexer.syncOnce();
+    assert.deepEqual(sizes, [8]);
+    // The provider fails before the next range is read, and a call is aborted while it reads one.
+    s.readerOptions.headOverride = 999n;
+    await assert.rejects(s.indexer.syncOnce());
+    delete s.readerOptions.headOverride;
+    const stop = new AbortController();
+    s.readerOptions.afterLogs = () => stop.abort();
+    await assert.rejects(s.indexer.syncOnce(stop.signal));
+    delete s.readerOptions.afterLogs;
+    assert.equal((await s.indexer.syncOnce()).advancedTo, 25n);
+    assert.deepEqual(sizes, [8, 8, 8]);
+    // The last block before the head cannot be made smaller: it is tried again until the provider answers.
+    s.chain.mine([makerDeposited(1n)]);
+    s.readerOptions.maxLogs = 0;
+    for (let i = 0; i < 30 && (await s.cursor())!.blockNumber < 40n; i++) await s.indexer.syncOnce().catch(() => undefined);
+    assert.equal((await s.cursor())!.blockNumber, 40n);
+    for (let i = 0; i < 3; i++) await assert.rejects(s.indexer.syncOnce(), /too many results/);
+    assert.equal(sizes.at(-1), 1);
+    delete s.readerOptions.maxLogs;
+    assert.equal((await s.indexer.syncOnce()).advancedTo, 41n);
+  } finally {
+    await s.close();
+  }
+});
+test("a provider that answers contract reads for recent blocks only is asked for the full range again", async () => {
+  let to = 0n;
+  const s = await setup({ empty: true });
+  try {
+    s.chain.mineAt(15n, [makerDeposited(1n)]);
+    s.chain.mineTo(400n);
+    s.readerOptions.onLogs = (_, end) => { to = end; };
+    s.readerOptions.agrees = () => {
+      if (s.chain.head - to > 128n) throw new Error("missing trie node");
+      return true;
+    };
+    s.readerOptions.maxLogs = 0;
+    await assert.rejects(s.indexer.syncOnce(), /too many results/);
+    delete s.readerOptions.maxLogs;
+    for (let i = 0; i < 20 && (await s.cursor())!.blockNumber < 400n; i++) await s.indexer.syncOnce().catch(() => undefined);
+    assert.equal((await s.cursor())!.blockNumber, 400n);
+  } finally {
+    await s.close();
+  }
+});
+test("the projection is copied once for a range, however many events it has", async (t) => {
+  const copies = async (events: number) => {
+    const s = await setup({ empty: true });
+    const clone = t.mock.method(globalThis, "structuredClone");
+    try {
+      s.chain.mine(Array.from({ length: events }, () => makerDeposited(1n)));
+      assert.equal((await s.indexer.syncOnce()).advancedTo, 15n);
+      return clone.mock.callCount();
+    } finally {
+      clone.mock.restore();
+      await s.close();
+    }
+  };
+  assert.equal(await copies(200), await copies(1));
+});
 test("lease contention, token fencing and version fencing", async () => {
   const s = await setup();
   try {
@@ -401,6 +493,28 @@ test("mid-range branch changes leave cursor and journal untouched", async () => 
     assert.equal((await s.indexer.syncOnce()).advancedTo, null);
     assert.equal((await s.cursor())?.blockNumber, 9n);
     assert.equal((await s.store.loadCanonicalEvents("d1")).length, 0);
+  } finally {
+    await s.close();
+  }
+});
+test("a branch that changes between the two reads of the headers commits nothing", async () => {
+  const s = await setup();
+  try {
+    await s.indexer.syncOnce();
+    s.chain.mine([quoteFilled(2)]);
+    s.chain.mine([quoteFilled(3)]);
+    s.readerOptions.agrees = () => true;
+    // Block 15 is not the end of the range, so its first read is the last one of the first pass.
+    s.readerOptions.afterBlock = (n) => {
+      if (n !== 15n) return;
+      delete s.readerOptions.afterBlock;
+      s.chain.rewind(14n);
+      s.chain.mineTo(16n);
+    };
+    assert.equal((await s.indexer.syncOnce()).advancedTo, null);
+    assert.equal(s.readerOptions.afterBlock, undefined);
+    assert.equal((await s.cursor())?.blockNumber, 14n);
+    assert.equal((await s.store.loadCanonicalEvents("d1")).length, 4);
   } finally {
     await s.close();
   }

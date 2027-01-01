@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, agentNote, batchBody, batchItem, defaultWindows, freshnessBody, listItem, liveRoutes, marketBody, marketsPageBody, noteHash } from "./live-fixtures.ts";
+import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, agentNote, batchBody, batchItem, defaultWindows, freshnessBody, listItem, liveRoutes, marketBody, marketsRoute, noteHash } from "./live-fixtures.ts";
 import { stubApi } from "./helpers.ts";
 
 // The top of a market's page: what stands under the title, the four facts, and the whole question and the
@@ -75,7 +75,7 @@ for (const [name, question] of [
 
 for (const width of [1440, 768, 320]) {
   for (const by of ["pointer", "keyboard"] as const) {
-    test(`at ${width} px the link, used by ${by}, lands on How it resolves below the header and moves the focus there`, async ({ page }) => {
+    test(`at ${width} px the link, used by ${by}, lands on How it resolves below the header and moves the focus there`, { tag: "@own-size" }, async ({ page }) => {
       await page.setViewportSize({ width, height: 700 });
       await open(page, { question: HUGE });
       await expect(rules(page)).not.toBeInViewport();
@@ -102,7 +102,7 @@ for (const [way, away, heading] of [
   ["the crumb", (page: Page) => main(page).getByRole("link", { name: "Markets", exact: true }), "Markets"],
   ["the header", (page: Page) => page.locator("header").getByRole("link", { name: "Team" }), "The people behind Blink"],
 ] as const) {
-  test(`after the link, a visitor who leaves by ${way} gets the market with Back and that page with Forward`, async ({ page }) => {
+  test(`after the link, a visitor who leaves by ${way} gets the market with Back and that page with Forward`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 800 });
     await open(page, { question: HUGE });
     await jump(page).click();
@@ -117,7 +117,7 @@ for (const [way, away, heading] of [
   });
 }
 
-test("a second click on the link goes there again and adds no entry: one Back leaves the hash", async ({ page }) => {
+test("a second click on the link goes there again and adds no entry: one Back leaves the hash", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   await open(page, { question: HUGE });
   await jump(page).click();
@@ -144,7 +144,7 @@ test("a click that asks for a new tab or window is left to the browser", async (
 });
 
 // The section the hash names is there only once the API has answered, after the browser has looked for it.
-test("a market opened or reloaded at #res-h lands on How it resolves below the header", async ({ page }) => {
+test("a market opened or reloaded at #res-h lands on How it resolves below the header", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   await stubApi(page, { ...liveRoutes(), "/v1/markets/7": { body: body({ question: HUGE }) } });
   await page.goto("./markets/live/?id=7#res-h");
@@ -155,6 +155,24 @@ test("a market opened or reloaded at #res-h lands on How it resolves below the h
     await expect.poll(async () => (await rules(page).boundingBox())!.y, { message: how }).toBeGreaterThanOrEqual(header.height);
     expect((await rules(page).boundingBox())!.y, how).toBeLessThan(header.height + 100);
   }
+});
+
+// A browser draws a ring around what a script focuses on a page nobody has touched; a mouse visitor gets none here.
+test("a market opened or reloaded at #res-h moves the focus there with no ring, and the link draws one for the keyboard as before", { tag: "@own-size" }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await stubApi(page, { ...liveRoutes(), "/v1/markets/7": { body: body({ question: HUGE }) } });
+  for (const load of [() => page.goto("./markets/live/?id=7#res-h"), () => page.reload()]) {
+    await load();
+    await expect(rules(page)).toBeFocused();
+    await expect(rules(page)).toHaveCSS("outline-style", "none");
+  }
+  // What a browser sends when the window loses the focus: the heading still has it, and still no ring.
+  await rules(page).dispatchEvent("blur");
+  await expect(rules(page)).toHaveCSS("outline-style", "none");
+  await jump(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(rules(page)).toBeFocused();
+  await expect(rules(page)).toHaveCSS("outline-style", "solid");
 });
 
 /** Market 7 whose answer waits until `release` is called; each call of `hold` makes the next reads wait again. */
@@ -173,7 +191,7 @@ async function heldMarket(page: Page) {
   return { hold, release: () => release() };
 }
 
-test("a visitor who scrolls before the market arrives is not moved to #res-h, opened or reloaded", async ({ page }) => {
+test("a visitor who scrolls before the market arrives is not moved to #res-h, opened or reloaded", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 300 });
   const market = await heldMarket(page);
   await page.goto("./markets/live/?id=7#res-h");
@@ -196,7 +214,7 @@ test("a visitor who scrolls before the market arrives is not moved to #res-h, op
   }
 });
 
-test("a market left before it arrived and reached again with Back does not jump to #res-h", async ({ page }) => {
+test("a market left before it arrived and reached again with Back does not jump to #res-h", { tag: "@own-size" }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   const market = await heldMarket(page);
   await page.goto("./markets/live/?id=7#res-h");
@@ -206,6 +224,38 @@ test("a market left before it arrived and reached again with Back does not jump 
   await expect(page).toHaveURL(/id=7#res-h$/);
   market.release();
   await expect(page.getByTestId("live-state")).toBeVisible();
+  await expect(rules(page)).not.toBeInViewport();
+});
+
+// A click that comes before the page has come to life does that first and is then followed in the page, before the
+// market's own part of it has run: what the visitor did then counts too.
+test("a market left before the page had come to life and reached again with Back does not jump to #res-h", { tag: "@own-size" }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  const market = await heldMarket(page);
+  // React takes its turns through a MessagePort. Held, the page has its scripts and has not come to life, as on a slow
+  // processor.
+  await page.addInitScript(() => {
+    const post = MessagePort.prototype.postMessage as (this: MessagePort, message: unknown) => void;
+    const turns: (() => void)[] = [];
+    let held = true;
+    MessagePort.prototype.postMessage = function (this: MessagePort, message: unknown) {
+      if (held) turns.push(() => post.call(this, message));
+      else post.call(this, message);
+    };
+    Object.assign(window, { takeTurns: () => ((held = false), turns.splice(0).forEach((turn) => turn())) });
+  });
+  await page.goto("./markets/live/?id=7#res-h");
+  // Nothing of the app has written to the history yet: the page has not come to life.
+  expect(await page.evaluate(() => window.history.state)).toBeNull();
+  await page.locator("header").getByRole("link", { name: "Team" }).click();
+  await page.evaluate(() => (window as unknown as { takeTurns: () => void }).takeTurns());
+  await expect(page.locator("main h1")).toHaveText("The people behind Blink");
+  await page.goBack();
+  await expect(page).toHaveURL(/id=7#res-h$/);
+  market.release();
+  await expect(page.getByTestId("live-state")).toBeVisible();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await page.evaluate(() => "takeTurns" in window), "it was not loaded anew").toBe(true);
   await expect(rules(page)).not.toBeInViewport();
 });
 
@@ -271,7 +321,7 @@ for (const { zone, closeAt, facts, rows } of [
 for (const width of [1440, 1024, 768, 375, 320]) {
   test.describe(`at ${width} px`, () => {
     test.use({ timezoneId: "America/St_Johns" });
-    test("a 2,000-character question and a long unbroken address stay inside the page", async ({ page }) => {
+    test("a 2,000-character question and a long unbroken address stay inside the page", { tag: "@own-size" }, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       await open(page, { question: HUGE, sources: [UNBROKEN, ADDRESS, "https://example.org/c"] });
       await expect(full(page)).toHaveText(HUGE);
@@ -299,7 +349,7 @@ const WORD = "unbroken".repeat(40);
 const breakLinesOnly = (page: Page) => page.addStyleTag({ content: "*, *::before, *::after { overflow-wrap: break-word !important; word-break: normal !important; }" });
 
 for (const width of [1440, 768, 375, 320]) {
-  test(`at ${width} px no box of a market page needs a long word to break for its own width`, async ({ page }) => {
+  test(`at ${width} px no box of a market page needs a long word to break for its own width`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const resolution = { yes: `yes ${WORD}`, no: `no ${WORD}`, invalid: `invalid ${WORD}` };
     const spec = { schema: "blink.market-spec/0.2", title: WORD.slice(0, 160), question: HUGE, class: "B", resolution, sources: [UNBROKEN, ADDRESS, UNBROKEN] };
@@ -319,10 +369,10 @@ for (const width of [1440, 768, 375, 320]) {
     expect(await widest(page)).toBe("");
   });
 
-  test(`at ${width} px no box of the list of markets needs a long word to break for its own width`, async ({ page }) => {
+  test(`at ${width} px no box of the list of markets needs a long word to break for its own width`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await stubApi(page, {
-      "/v1/markets": { body: marketsPageBody([listItem("1", { title: WORD.slice(0, 160) }), listItem("2", { title: WORD.slice(0, 160), state: "FINAL", finalOutcome: "YES" })]) },
+      "/v1/markets": marketsRoute([listItem("1", { title: WORD.slice(0, 160) }), listItem("2", { title: WORD.slice(0, 160), state: "FINAL", finalOutcome: "YES" })]),
       "/v1/markets/freshness": { body: batchBody([batchItem("2"), batchItem("1")]) },
     });
     for (const path of ["./markets", "./"]) {
@@ -338,7 +388,7 @@ for (const width of [1440, 768, 375, 320]) {
 
 test.describe("on a narrow phone", () => {
   test.use({ timezoneId: "Asia/Taipei" });
-  test("an ordinary host keeps to one line", async ({ page }) => {
+  test("an ordinary host keeps to one line", { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 700 });
     await open(page);
     const lines = await fact(page, "source").getByTestId("live-source-host").evaluate((el) => {

@@ -55,6 +55,12 @@ table in `scripts/verify-plan-areas.mjs`, the one `pnpm verify:plan` prints:
 - The `browsers` job runs `pnpm test:browsers` in parallel parts too, each on its own runner:
   Playwright's `--shard`, which splits the list of tests evenly. `tests/ci-workflow.test.ts` holds
   the parts to the whole suite. The GitHub Pages export is built and checked in the `check` job.
+- A browser test runs in six projects: three browsers, each opening pages at a desktop and at a
+  mobile size. A test that sets a page size of its own before anything else has the tag `@own-size`
+  and runs in the desktop projects only, because its mobile run would be the same run again.
+  `scripts/check-own-size.ts` finds those tests, and `tests/repo-conventions.test.ts` compares them
+  with Playwright's own list: no other test may be missing from a project. It also holds that the two
+  projects of a browser differ in the page size and in nothing else.
 
 The change is everything the pull request would bring to `main`: the diff from its merge base with
 `main`, whatever branch it is based on. A stacked pull request therefore runs what its whole stack
@@ -114,10 +120,10 @@ The checks are the paths under "Checks" in [CODEOWNERS](../.github/CODEOWNERS): 
 and actions, CODEOWNERS itself, the pull request template, `REVIEW.md`, `.coderabbit.yaml`,
 `.claude/` except its skills, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, this page,
 `docs/AGENT_PROCESS.md`, `scripts/check-*`, `scripts/verify-plan*`,
-`scripts/ci-plan.*`, `scripts/reliability-checks.*`, `scripts/review-checks.mjs`, the tests that
-guard them, `eslint.config.mjs` and the Playwright configuration. The skills under `.claude/skills/`
-are how-to guides: they are fixed in
-the pull request that finds them wrong.
+`scripts/ci-plan.*`, `scripts/reliability-checks.*`, `scripts/review-checks.mjs`,
+`scripts/claude-review*`, the tests that guard them, `eslint.config.mjs` and the Playwright
+configuration. The skills under `.claude/skills/` are how-to guides: they are fixed in the pull
+request that finds them wrong.
 
 `pnpm-workspace.yaml` has a code owner and is not a check: `tests/repo-conventions.test.ts` holds
 which settings it may have, and that `allowBuilds` names no dependency by a path, git or a URL, so
@@ -218,6 +224,17 @@ inferring what code does or what a word means, observes first.
 - One reviewer who is not the author, tuned by [REVIEW.md](../REVIEW.md). A second reviewer on
   top is not the way to find more; improving the guide is. The automatic first pass
   (`.coderabbit.yaml`) is advice, not the approval.
+- So is the review by Claude that the `claude-review` label asks for
+  (`.github/workflows/claude-review.yml`; CONTRIBUTING.md says for which changes). It reads the
+  code with `main`'s copy of the guide and runs nothing. It needs the repository secret
+  `ANTHROPIC_API_KEY`; without it, or when a review reaches its spending limit, the run fails and
+  leaves no comment, and no merge waits for it. It does not run for a fork, nor while
+  the pull request conflicts with its base, and a branch cut before the workflow existed runs it
+  only once its base has the file. A script of ours (`scripts/claude-review`) runs it with the
+  Claude Agent SDK, not the Claude Code GitHub Action: the monthly API credit of a Claude plan
+  pays for the SDK and [not for the action](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans).
+  The log of each run says what it cost. A change to the workflow or the script is tried with the
+  label on its own pull request.
 - Rounds build on each other: the second round gets the first round's findings and the fixes,
   and checks those and what the fixes touched. At most two rounds; an Important finding still
   open after the second goes to a person. Only an Important finding starts a round: a Nit is
@@ -281,6 +298,8 @@ below run when the change reaches what they read
 | --- | --- | --- |
 | No focused test; a skip, `todo` or expected failure only when listed | `tests/repo-conventions.test.ts` | Blocks |
 | Fixed waits and retries in tests | `tests/repo-conventions.test.ts` | Observes |
+| A browser test runs in every project, unless it sets its own page size before anything else (`@own-size`) | `tests/repo-conventions.test.ts` | Blocks |
+| A browser test that does so without the tag, and so runs twice the same | `tests/repo-conventions.test.ts` | Observes |
 | Scripts, tests and images run the Node version in `.nvmrc` | `tests/toolchain.test.ts` | Blocks |
 | Paths and line numbers named in Markdown exist (plans and specs excepted), and paths named in the reliability checks' text | `tests/repo-conventions.test.ts` | Observes |
 | Reliability triggers and CODEOWNERS patterns match files that exist | `tests/repo-conventions.test.ts` | Blocks |
@@ -296,7 +315,8 @@ takes `test`, `it`, `describe` and `suite` in a test file for test functions, an
 it cannot read instead of guessing what they hold (not those of a call of `use`, `extend` or
 `configure` with one argument, which takes fixtures or settings and cannot skip or focus a test).
 The two promise rules take the type checker's
-verdict. The observing ones judge: what a wait is for, which words are a path, whether a seed is
+verdict. The `@own-size` rule refuses every test it cannot read as one that sets its size first; the
+test then runs in both sizes, as it does without the tag. The observing ones judge: what a wait is for, which words are a path, whether a seed is
 fixed, which calls answer a request, and, for actionlint, another project's lists of what exists.
 
 - An observing rule of a test writes `OBSERVE <rule>` to the log and, on GitHub, to the job summary.
@@ -306,7 +326,7 @@ fixed, which calls answer a request, and, for actionlint, another project's list
   `ci-ok` cannot wait for another workflow. It would then stay red until the review of the head is
   recorded in the description.
 - pnpm fetches the pinned Node into its store on the first install, whatever Node the machine
-  has, so a cold store (a CI runner without a cache, an image build, the first video build) needs
+  has, so a cold store (a CI runner without a cache, an image build) needs
   nodejs.org once. Without access to it the install fails after retries, with warnings that name
   the URL.
 - The lockfile records no musl build of that Node (resolving one asks

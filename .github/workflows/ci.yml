@@ -240,7 +240,7 @@ jobs:
     if: needs.changes.outputs.alpha-local != 'false'
     runs-on: ubuntu-latest
     # The infrastructure-only local alpha: real API, indexer and worker against PostgreSQL and
-    # Anvil, about five and a half minutes in real time.
+    # Anvil, about two minutes.
     timeout-minutes: 20
     services:
       postgres:
@@ -307,13 +307,16 @@ jobs:
     # One hung run took 51 minutes on GitHub's 6-hour default. In one piece the suite took 12 to 19
     # minutes, so runs were cancelled here with every test passed. The parts are Playwright's own
     # --shard, which splits the list of tests evenly, so a new test or project is in one part
-    # without an edit here. tests/ci-workflow.test.ts holds the parts to the whole suite.
+    # without an edit here. The list is in the order of the projects, one browser after another, and
+    # Firefox and WebKit take about half as long again as Chromium. With three parts, one browser
+    # each, those two parts were the longest jobs of a full run; with five, no part holds a whole
+    # browser. tests/ci-workflow.test.ts holds the parts to the whole suite.
     timeout-minutes: 20
     strategy:
-      # A failed part does not cancel the other, so one run shows every failure.
+      # A failed part does not cancel the others, so one run shows every failure.
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup

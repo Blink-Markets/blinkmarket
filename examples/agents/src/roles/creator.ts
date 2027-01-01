@@ -5,12 +5,16 @@
 // the creator logs `cap_exhausted`, sends nothing and tries again on a later tick. A spec that
 // carries `reference` is refused before the upload, and before a saved attempt is sent again, when
 // a set block or time is at or before the latest head; the check runs once more right before
-// `createMarket` is sent, since the template, the upload and the approval take time. That item is
-// logged once as `reference_past` and the tick continues with the others. The intent stays, and so
+// `createMarket` is sent, since the deposit, the template, the upload and the approval take time. That
+// item is logged once as `reference_past` and the tick continues with the others. The intent stays, and so
 // does a saved attempt. A stored reference the market spec would refuse is `reference_invalid`, and a
 // latest block without a number or timestamp is `reference_unchecked`: both leave the item unsent.
+// An item whose bond and keeper reward cannot be paid registers and uploads nothing, keeps its intent, saves no
+// attempt and is asked again next tick; the tick goes on with the others. No new suggestion is claimed in a
+// tick that could not pay a draft.
 // A new spec whose title, question and rules disagree about the threshold itself ("above" over ">=") is
 // logged once as `spec_inconsistent` and not saved, claimed or created; a corrected draft is taken later.
+// So is one that `parseMarketSpec` refuses, for its size or another rule (`spec_unreadable`): nobody could read its market.
 //
 // What is to be created is written to the saved state, with its exact spec bytes and hash, before
 // anything is sent. A later tick (or a restarted process) reuses those bytes, looks for a market of
@@ -45,6 +49,7 @@ import {
   collateralOf,
   findThresholdConflicts,
   parseMarketReference,
+  parseMarketSpec,
   referenceIsPast,
   templateIdFor,
   type MarketReference,
@@ -54,7 +59,7 @@ import type { AgentContext } from "../lib/env.ts";
 import { confirmedHead, scanEvents, withScanBudget } from "../lib/events.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import type { QuestionDraft } from "../lib/model.ts";
-import { ensureRoleShares, gasWithHeadroom, send } from "../lib/session.ts";
+import { InsufficientFunds, ensureRoleShares, gasWithHeadroom, send } from "../lib/session.ts";
 import type { CreateAttempt, CreateIntent } from "../lib/state.ts";
 
 /** The template of every class B and C market: no parser, one per class, shared by every creator. */
@@ -119,6 +124,32 @@ function wordingAgrees(ctx: AgentContext, id: string, draft: QuestionDraft): boo
   }
   return false;
 }
+
+/** The items (by intent id) whose spec nobody could read and already reported: said once per process. */
+const reportedUnreadable = new WeakMap<AgentContext, Set<string>>();
+
+/** The exact text of a spec whose keccak256 goes on chain: what is checked is what is uploaded. */
+const textOf = (spec: MarketSpecV02) => JSON.stringify(spec);
+
+/**
+ * True when the text of a spec, as it would be uploaded, is one the API and the client read. Asked before anything is
+ * saved, and again before a saved intent is created: an earlier version of the agent did not ask.
+ */
+function isReadable(ctx: AgentContext, id: string, key: string, text: string): boolean {
+  const parsed = parseMarketSpec(new TextEncoder().encode(text));
+  if (parsed.ok) return true;
+  const reported = reportedUnreadable.get(ctx) ?? new Set<string>();
+  reportedUnreadable.set(ctx, reported);
+  if (!reported.has(id)) {
+    reported.add(id);
+    ctx.log("spec_unreadable", { key, reason: parsed.reason });
+  }
+  return false;
+}
+
+/** What is asked of the spec before anything is saved, claimed or created for it. The wording is compared only once it can be read. */
+const canCreate = (ctx: AgentContext, id: string, draft: QuestionDraft, spec: MarketSpecV02) =>
+  isReadable(ctx, id, draft.key, textOf(spec)) && wordingAgrees(ctx, id, draft);
 
 const intentsOf = (ctx: AgentContext) => (ctx.state.data.intents ??= {});
 const actedOn = (ctx: AgentContext, action: string) => (ctx.state.data.acted[action] ??= []);
@@ -296,7 +327,7 @@ async function refuseIfPast(ctx: AgentContext, spec: MarketSpecV02) {
 }
 
 /** Creates the market of a saved intent unless this creator already has one with its hash. */
-async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outcome> {
+async function createFor(ctx: AgentContext, id: string, intent: CreateIntent): Promise<Outcome> {
   const { params, generation } = ctx.deployment;
   const markets = generation.markets as Hex;
   const bytes = new TextEncoder().encode(intent.spec);
@@ -347,11 +378,12 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
   }
   // Before the room is read: an item that is past is reported as past, not as having no room.
   await refuseIfPast(ctx, spec);
+  // Nothing of this item is in flight here. The bytes are frozen, so the intent stays and is never sent.
+  if (!isReadable(ctx, id, intent.key, intent.spec)) return "waiting";
   const { pairs, roomMicros } = await pairsAvailable(ctx, intent.maxPairs);
   if (pairs < 1n) {
     const reported = reportedRoom.get(ctx) ?? new Map<string, bigint>();
     reportedRoom.set(ctx, reported);
-    const id = intent.suggestionId ?? intent.key;
     if (reported.get(id) !== roomMicros) {
       reported.set(id, roomMicros);
       ctx.log("cap_exhausted", { key: intent.key, wantedPairs: intent.maxPairs });
@@ -359,6 +391,16 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
     return "exhausted";
   }
   const template = templateFor(spec);
+  const bond = await readChain<bigint>(ctx, generation.registry, agentAbi.registry, "bondFor", [
+    ctx.account.address,
+    ROLE.CREATOR,
+    (pairs * collateralOf(ctx.deployment).unit * BigInt(params.creationBondBps)) / 10_000n,
+  ]);
+  // The creator escrows the keeper reward next to the bond (absent in a generation without one). Room is no proof
+  // of the role: `hasRole` is false for a role slashed below the minimum or exiting, while `roleStake` stays positive.
+  const escrow = bond + BigInt(params.keeperReward ?? "0");
+  // Asked before anything of the item is sent or uploaded, so that one that cannot be paid costs neither.
+  await ensureRoleShares(ctx, "creator", escrow);
   await ensureTemplate(ctx, template);
   await ctx.client.uploadContent(bytes, "application/json");
 
@@ -375,15 +417,6 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
         params.maxRounds * (params.commitSeconds + params.revealSeconds + params.appealSeconds) +
         HARD_DEADLINE_MARGIN_SECONDS,
     );
-  const bond = await readChain<bigint>(ctx, generation.registry, agentAbi.registry, "bondFor", [
-    ctx.account.address,
-    ROLE.CREATOR,
-    (pairs * collateralOf(ctx.deployment).unit * BigInt(params.creationBondBps)) / 10_000n,
-  ]);
-  // The creator escrows the keeper reward next to the bond (absent in a generation without one). Room is no proof
-  // of the role: `hasRole` is false for a role slashed below the minimum or exiting, while `roleStake` stays positive.
-  const escrow = bond + BigInt(params.keeperReward ?? "0");
-  await ensureRoleShares(ctx, "creator", escrow);
   await send(ctx, "APPROVE_BOND", {
     address: collateralOf(ctx.deployment).address as Hex,
     abi: agentAbi.usd,
@@ -401,7 +434,7 @@ async function createFor(ctx: AgentContext, intent: CreateIntent): Promise<Outco
     hardDeadline: hardDeadline.toString(),
     maxPairs: pairs.toString(),
   };
-  // The template, the upload and the approval may each have waited for a block: the head is read again
+  // The deposit, the template, the upload and the approval may each have waited for a block: the head is read again
   // so that a reference that was ahead a moment ago and is past now is not sent. Nothing is saved yet.
   await refuseIfPast(ctx, spec);
   const receipt = await send(ctx, "CREATE_MARKET", createRequest(ctx, intent, template, record), {
@@ -458,7 +491,7 @@ async function intentFor(
 }
 
 const intentOf = (draft: QuestionDraft, spec: MarketSpecV02, suggestionId?: string): CreateIntent => {
-  const text = JSON.stringify(spec);
+  const text = textOf(spec);
   return {
     key: draft.key,
     specHash: keccak256(new TextEncoder().encode(text)),
@@ -469,37 +502,45 @@ const intentOf = (draft: QuestionDraft, spec: MarketSpecV02, suggestionId?: stri
   };
 };
 
-/** Creates the item and, only after the chain says the market exists, marks it done and drops its intent. */
-async function finish(ctx: AgentContext, id: string, intent: CreateIntent, done: string[], mark: string) {
+/**
+ * Creates the item and, only after the chain says the market exists, marks it done and drops its intent.
+ * False when its bond cannot be paid.
+ */
+async function finish(ctx: AgentContext, id: string, intent: CreateIntent, done: string[], mark: string): Promise<boolean> {
   const reported = reportedOf(ctx);
   // A past or malformed reference does not get better, and an intent with no saved attempt has nothing in
   // flight that a chain read could find: it is not read again until the process restarts. One with a
   // saved attempt is still read, because its transaction may have landed anyway.
-  if (intent.attempt === undefined && reported.has(id)) return;
+  if (intent.attempt === undefined && reported.has(id)) return true;
   let outcome: Outcome;
   try {
-    outcome = await createFor(ctx, intent);
+    outcome = await createFor(ctx, id, intent);
   } catch (error) {
+    // Already logged. No attempt is saved, and the next item may be cheaper.
+    if (error instanceof InsufficientFunds) return false;
     // One frozen past intent must not stop the drafts and suggestions that follow it in this tick.
     if (!(error instanceof ReferenceRefusedError)) throw error;
     if (error.code === "HEAD_UNKNOWN") {
       // Not permanent: the next tick reads the head again.
       ctx.log("reference_unchecked", { key: intent.key, code: error.code });
-      return;
+      return true;
     }
     if (!reported.has(id)) {
       reported.add(id);
       ctx.log(error.code === "REFERENCE_INVALID" ? "reference_invalid" : "reference_past", { key: intent.key, code: error.code });
     }
-    return;
+    return true;
   }
-  if (outcome === "exhausted" || outcome === "waiting") return;
+  if (outcome === "exhausted" || outcome === "waiting") return true;
   done.push(mark);
   delete intentsOf(ctx)[id];
   await ctx.state.save();
+  return true;
 }
 
-async function createDrafts(ctx: AgentContext) {
+/** False when the bond of a draft could not be paid. */
+async function createDrafts(ctx: AgentContext): Promise<boolean> {
+  let paid = true;
   const created = actedOn(ctx, DRAFTS);
   const listed = new Map((await ctx.model.questions()).map((draft) => [draft.key, draft]));
   // Drafts still pending from an earlier tick come first, listed by the model now or not.
@@ -510,9 +551,10 @@ async function createDrafts(ctx: AgentContext) {
     if (created.includes(key)) continue;
     const id = `draft:${key}`;
     const draft = listed.get(key);
-    const intent = await intentFor(ctx, id, async () => (draft && wordingAgrees(ctx, id, draft) ? intentOf(draft, draft.spec) : null));
-    if (intent) await finish(ctx, id, intent, created, key);
+    const intent = await intentFor(ctx, id, async () => (draft && canCreate(ctx, id, draft, draft.spec) ? intentOf(draft, draft.spec) : null));
+    if (intent && !(await finish(ctx, id, intent, created, key))) paid = false;
   }
+  return paid;
 }
 
 /**
@@ -528,7 +570,7 @@ async function claimSuggestions(ctx: AgentContext) {
   for (const item of page.items) {
     if (claimed.includes(item.id) || skipped.includes(item.id)) continue;
     const draft = await ctx.model.fromSuggestion(item.text);
-    if (draft === null || !wordingAgrees(ctx, `suggestion:${item.id}`, draft)) continue;
+    if (draft === null || !canCreate(ctx, `suggestion:${item.id}`, draft, { ...draft.spec, suggestionId: item.id })) continue;
     try {
       await ctx.client.claimSuggestion(item.id);
     } catch (error) {
@@ -551,7 +593,9 @@ async function createClaimed(ctx: AgentContext) {
     const id = `suggestion:${suggestionId}`;
     const intent = await intentFor(ctx, id, async () => {
       const draft = await ctx.model.fromSuggestion((await ctx.client.getSuggestion(suggestionId)).text);
-      return draft === null || !wordingAgrees(ctx, id, draft) ? null : intentOf(draft, { ...draft.spec, suggestionId }, suggestionId);
+      if (draft === null) return null;
+      const spec = { ...draft.spec, suggestionId };
+      return canCreate(ctx, id, draft, spec) ? intentOf(draft, spec, suggestionId) : null;
     });
     if (intent) await finish(ctx, id, intent, done, suggestionId);
   }
@@ -559,7 +603,7 @@ async function createClaimed(ctx: AgentContext) {
 
 export const creator: RoleTick = (ctx) =>
   withScanBudget(ctx, async () => {
-    await createDrafts(ctx);
-    await claimSuggestions(ctx);
+    // A claim takes a suggestion out of the open queue: none is made while a draft waits for funds.
+    if (await createDrafts(ctx)) await claimSuggestions(ctx);
     await createClaimed(ctx);
   }, "creator");

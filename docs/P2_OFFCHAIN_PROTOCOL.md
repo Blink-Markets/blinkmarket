@@ -132,7 +132,7 @@ Forecaster credit, consensus and maker stats are read models. They affect no rul
 
 ## Public read model
 
-The protocol read routes (deployment, templates, markets, resolution, accounts) need no key and every JSON answer carries the index health in the body. Only the lists page, by `after`/`limit` (at most 100): `/v1/markets`, `/v1/templates`, `/v1/markets/:id/disputes`, the votes of `/v1/disputes/:id`, `/v1/accounts/:address/positions` and `/v1/accounts/:address/fills` (newest block first). Deployment, market detail, fees and account detail take no query. The spec route is raw bytes, so it carries the health in `Blink-Index-*` headers, and the content route carries none. Votes show `choice: null` until revealed. The forecast, window-list and consensus routes and `/v1/forecasters` are paged differently: `cursor`/`limit` (at most 100), answering `{ items, nextCursor }` with no index field. The relay routes (`/v1/rfqs`) page with `after` and answer `{ items, next }`.
+The protocol read routes (deployment, templates, markets, resolution, accounts) need no key and every JSON answer carries the index health in the body. Only the lists page, by `after`/`limit` (at most 100): `/v1/markets`, `/v1/templates`, `/v1/markets/:id/disputes`, the votes of `/v1/disputes/:id`, `/v1/accounts/:address/positions` and `/v1/accounts/:address/fills` (newest block first). `/v1/markets` also takes `order=desc`: newest first by market id, and `after` then returns smaller ids. Without `order` (or with `order=asc`) it is ascending. Deployment, market detail, fees and account detail take no query. The spec route is raw bytes, so it carries the health in `Blink-Index-*` headers, and the content route carries none. Votes show `choice: null` until revealed. The forecast, window-list and consensus routes and `/v1/forecasters` are paged differently: `cursor`/`limit` (at most 100), answering `{ items, nextCursor }` with no index field. The relay routes (`/v1/rfqs`) page with `after` and answer `{ items, next }`.
 
 | Area | Routes |
 | --- | --- |
@@ -214,8 +214,8 @@ Forecasts
 - A window root is anchored on chain only if an agent anchors it. Progress, Task 10.
 
 Local alpha and tooling
-- The alpha protocol windows are 60 seconds, so the scenario runs in real time (about five and a half minutes). No clock offset is used: the API and worker refuse `blink.test_clock_offset_seconds`. Progress, Task 11.
-- The worker's health listener is fixed at port 3002, so the harness refuses to start when it is taken (`ALPHA_WORKER_PORT_IN_USE`). Progress, Task 11.
+- The scenario takes about two minutes. It jumps the Anvil clock to `openAt`, `closeAt` and the challenge end; the forecast window runs in real time on the database clock. That clock has no offset: the API and worker refuse `blink.test_clock_offset_seconds`. Progress, Task 11, ran it all in real time; #273 added the jumps.
+- The worker's health listener is on port 3002 unless `WORKER_PORT` says otherwise. The harness gives each service a free port, so it also starts while another process holds 3002. Progress, Task 11, had a fixed port.
 - The live-environment key check reads `/proc/<pid>/environ` and therefore runs on Linux only. Progress, Task 11.
 - `assertNoRoleKeys` is a name and shape rule. No legitimate configuration value is a bare 32-byte hex string today, and none can be passed through the environment. Progress, Task 11.
 - A deployment on chain 31337 fails, because every constructor reverts `WrongChain` off 84532, so local nodes must use chain ID 84532. Task 4 report (not committed to the repository).

@@ -529,19 +529,27 @@ function apply(
   }
 }
 /**
- * Pure single-event fold: callers keep their input even when validation fails. `unit` is the base
- * units of one whole collateral token of the deployment (`collateralOf(deployment).unit`); there is no default.
+ * Pure fold of events on top of `p`, in the order given: callers keep their input even when validation fails. It copies
+ * `p` once, which costs far more than an event does. `unit` is the base units of one whole collateral token of the
+ * deployment (`collateralOf(deployment).unit`); there is no default.
  */
-export function applyProtocolEvent(
+export function applyProtocolEvents(
+  p: ProtocolProjection,
+  events: readonly ProtocolEvent[],
+  rules: ProtocolRules,
+  unit: bigint,
+): ProtocolProjection {
+  const next = structuredClone(p),
+    resolved = rulesOf(rules);
+  for (const e of events) apply(next, e, resolved, unit);
+  return next;
+}
+export const applyProtocolEvent = (
   p: ProtocolProjection,
   e: ProtocolEvent,
   rules: ProtocolRules,
   unit: bigint,
-): ProtocolProjection {
-  const next = structuredClone(p);
-  apply(next, e, rulesOf(rules), unit);
-  return next;
-}
+): ProtocolProjection => applyProtocolEvents(p, [e], rules, unit);
 export const compareEvents = (a: ProtocolEvent, b: ProtocolEvent) =>
   a.blockNumber < b.blockNumber
     ? -1

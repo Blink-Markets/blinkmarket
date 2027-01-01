@@ -59,6 +59,8 @@ Blink uses a small, precise vocabulary. Each term below is defined once here and
 
 **Maker epoch.** A counter in the contract. `incrementMakerEpoch` makes every quote the maker signed earlier unfillable at once.
 
+**Not offered.** There is no order book, automated market maker, leverage or cross-chain trading.
+
 > [!NOTE]
 > In practice: buying 100 YES shares at 6,000 bps costs the taker 60 bUSD. The maker contributes 40 bUSD, so the contract holds 100 bUSD. A YES outcome pays the taker 100 bUSD, a NO outcome pays the maker 100 bUSD, and INVALID pays each 50 bUSD. YES/NO shares are entries in the contract's internal ledger, not transferable tokens.
 
