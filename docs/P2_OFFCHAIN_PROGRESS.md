@@ -871,6 +871,16 @@ A public feed of 2.7 MB could not be archived: `POST /v1/content` took at most 1
 - **Rollout.** Migration, then API, then clients. A client from before this change cannot read the new code or a `size` over 1 MiB, but meets them only when it sends a body over a limit itself. A new client against an older API fails for such an upload: with `413` when the gzip is over 1 MiB, `400` for JSON, and otherwise `HASH_MISMATCH`, after that API stored the gzip as an object of its own. The forecaster then drops the snapshot, so the API goes first. An object can take four times the disk space, and stored content is never deleted, so check the free space first.
 - **Limits.** A source over 4 MiB, or whose gzip is over 1 MiB, still cannot be archived.
 
+## The chain indexer against random histories (2027-01-01)
+
+`tests/chain-indexer-random.test.ts` runs the indexer and its store through generated histories: blocks with events of every kind, reorgs, returns to a dropped branch, finality, a provider that refuses, repeats or answers from a node that is behind, a write or a commit that fails, restarts, and a second indexer that takes over in the middle of a sync. After every step the database must hold exactly the state at the block its cursor names, and in the end the indexer must be at the head. The seed is fixed; `INDEXER_SEED` and `INDEXER_RUNS` look further. It found two faults, both fixed here.
+
+- **A stop that only a person could lift.** When the last indexed block was replaced while the indexer was away, and its height had become final before the indexer came back, the sync took the change for one of final history: `FINALIZED_CONFLICT`, for good. Only a header that was final when the cursor last moved is proof of that now; the replaced block is rolled back.
+- **A rollback that nothing called for.** When the head came from one node of the provider and the next answer from another that did not have the cursor's block yet, the sync rolled back to an older block and read the range again. It now changes nothing and tries again at the next poll, as it already did for a head below the cursor.
+- **Limits.** Three kinds of wrong answers go unnoticed, and the test leaves them out. They need an endpoint that spreads requests over nodes that differ.
+  - Too few logs for a range, or nodes on different branches that take turns while one range is read. The contract reads cover only what the returned events name, and nothing checks that each block names the one before it. The index then has a gap that nothing reports until a later event names the same entry; then the sync stops with `PROJECTION_MISMATCH`, and no retry brings the missing event back.
+  - Finality from one node while another is still on a branch that lost. The stored finality can then cover a block that was never final, and the next correct answer sets `FINALIZED_CONFLICT`.
+
 [spec-archive.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/spec-archive.ts
 [evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/packages/adapters/src/evidence-admin.ts
 [scripts/evidence-admin.ts]: https://github.com/Blink-Markets/blinkmarket/blob/22eba46/scripts/evidence-admin.ts

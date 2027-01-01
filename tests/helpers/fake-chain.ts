@@ -114,6 +114,8 @@ export interface FakeReaderOptions {
 export class FakeChain {
   private blocks = new Map<bigint, FakeBlock>();
   private fork = 0;
+  /** The last fork number given out: no two branches share one, or blocks of different content would share a hash. */
+  private forks = 0;
   head = -1n;
   constructor(genesisHeight: bigint) {
     this.mineTo(genesisHeight);
@@ -163,15 +165,16 @@ export class FakeChain {
   rewind(number: bigint) {
     for (let n = this.head; n > number; n--) this.blocks.delete(n);
     this.head = number;
-    this.fork += 1;
+    this.fork = ++this.forks;
   }
   snapshot() {
-    return { blocks: new Map(this.blocks), head: this.head, fork: this.fork };
+    return { blocks: new Map(this.blocks), head: this.head };
   }
+  /** Back to an earlier branch; the next blocks belong to a new fork of it. */
   restore(snapshot: ReturnType<FakeChain["snapshot"]>) {
     this.blocks = new Map(snapshot.blocks);
     this.head = snapshot.head;
-    this.fork = snapshot.fork;
+    this.fork = ++this.forks;
   }
   at(number: bigint) {
     return this.blocks.get(number);
