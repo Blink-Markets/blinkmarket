@@ -144,13 +144,14 @@ export function createContentService(deps: {
       throw invalidBody("Expected a non-empty body");
     if (sent.length > CONTENT_MAX_BODY_BYTES)
       throw tooLarge("body", CONTENT_MAX_BODY_BYTES);
+    // An upload acts for an identity, so it needs the indexed registration of the key's wallet. This
+    // comes before the work on the body: a few KiB of gzip can hold 4 MiB to decompress and parse.
+    if (!principal.address) throw new IdentityError(403, "NOT_REGISTERED");
+    await requireRegisteredAddress(deps.reader, principal.address);
     // From here on only the decompressed bytes count: they are checked, hashed and stored.
     const bytes = await decoded(sent, req.contentEncoding);
     if (bytes.length === 0) throw invalidBody("Expected a non-empty body");
     if (mediaType === "application/json") checkJson(bytes);
-    // An upload acts for an identity, so it needs the indexed registration of the key's wallet.
-    if (!principal.address) throw new IdentityError(403, "NOT_REGISTERED");
-    await requireRegisteredAddress(deps.reader, principal.address);
     const hash = keccak256(bytes);
     // A spec is JSON: only an application/json upload that parses as a spec and names a suggestion
     // asks for a link (the store also requires the uploader's claim). Bytes of any other type, such

@@ -232,9 +232,18 @@ test("a damaged, cut off or empty gzip body and any other encoding are refused",
         { path: "headers.content-encoding", message: "Expected gzip, or no encoding" },
       ]);
     }
-    // A caller without a key makes the server decompress nothing.
-    const stranger = await f.upload(null, good, "text/plain", "gzip");
-    assert.equal(stranger.statusCode, 401);
+    // Only a registered uploader makes the server decompress and parse: anyone else is refused first,
+    // whatever the body holds.
+    const unknown = { apiKey: "blink_" + randomUUID() + "." + "0".repeat(64) };
+    for (const body of [flipped, gzipSync(Buffer.alloc(CONTENT_MAX_BYTES + 1)), gzipSync("{")])
+      for (const [agent, status, code] of [
+        [unknown, 401, "UNAUTHORIZED"],
+        [f.agents.scopeless, 403, "SCOPE_DENIED"],
+        [f.agents.stranger, 403, "NOT_REGISTERED"],
+      ] as const) {
+        const res = await f.upload(agent, body, "application/json", "gzip");
+        assert.deepEqual([res.statusCode, res.json().code], [status, code]);
+      }
     assert.equal(await count(f), 0);
   } finally {
     await f.close();
