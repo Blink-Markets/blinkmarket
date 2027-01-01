@@ -456,14 +456,26 @@ test("a real run at the picks (the quick sweeps' picks) finishes without a harne
 // Determinism, times and the phase files
 // ---------------------------------------------------------------------------------------------------------------------
 
-test("the run is deterministic: the same seed gives the same digest, another seed another", () => {
-  const first = quick().summary;
-  const again = summaryOf(runAll(quickOptions(scratch())));
-  assert.equal(again.digest, first.digest);
-  assert.match(first.digest, /^[0-9a-f]{64}$/);
-  const other = summaryOf(runAll(quickOptions(scratch(), { seed: 2n })));
-  assert.notEqual(other.digest, first.digest);
-  assert.equal(other.seed, "2");
+// That the same seed gives the same digest is held by the run stopped after three strategies, below: it makes every phase a second time.
+test("another seed gives other random searches and other sampled paths, not only another seed in the files", () => {
+  // The notes and the table headings name the seed, so a run that ignored it would still differ there.
+  const unnamed = (text: string): string => text.replace(/seed:? \d+/g, "seed");
+  for (const id of ["T-1", "T-8", "T-39"]) {
+    const made = (seed: bigint): string => {
+      const { result, rows } = ra.runStrategy(id, { mode: "quick", seed }, registration.amended);
+      return unnamed(JSON.stringify([{ ...result, seconds: 0 }, rows], (_, v: unknown) => (typeof v === "bigint" ? String(v) : v)));
+    };
+    assert.notEqual(made(2n), made(1n), `${id} searches from the seed`);
+  }
+  const { dir, summary } = quick();
+  assert.match(summary.digest, /^[0-9a-f]{64}$/);
+  const other = scratch();
+  runAll(quickOptions(other, { seed: 2n, phases: ["sponsor"] }));
+  assert.equal(readJson(other, "phase-sponsor.json")["seed"], "2");
+  const sections = (from: string): string[] => unnamed(read(from, "sponsor-cost.md")).split("\n## ").slice(1);
+  const second = sections(other);
+  const sampled = sections(dir).filter((text, i) => text !== second[i]).map((text) => text.split(",")[0]);
+  assert.deepEqual(sampled, ["Six scenarios", "Cost against forecasters"], "what has samples: the martingale world and the cost table");
 });
 
 test("run times are recorded for every phase and every strategy, and they are not part of the digest", () => {
@@ -788,7 +800,7 @@ test("each strategy's checkpoint is written, stamped and complete, as the strate
   assert.deepEqual(readdirSync(dir).filter((name) => /tmp|\.part/.test(name)), []);
 });
 
-test("a run stopped after three strategies goes on from them: the three are reused, the other 21 run, and the phase file and the summary digest are those of an uninterrupted run", () => {
+test("a run stopped after three strategies goes on from them: the three are reused, the other 21 run, and every phase made again gives the phase file and the summary digest of an uninterrupted run", () => {
   const dir = scratch();
   let finished = 0;
   assert.throws(
@@ -803,7 +815,7 @@ test("a run stopped after three strategies goes on from them: the three are reus
   assert.deepEqual(readdirSync(dir).sort(), STRATEGY_IDS.slice(0, 3).map(checkpointFile).sort(), "the three finished strategies left a checkpoint, and no phase file was written");
 
   const progress: string[] = [];
-  runAll(quickOptions(dir, { phases: ["strategies"] }), { progress: (line) => progress.push(line) });
+  const summary = summaryOf(runAll(quickOptions(dir), { progress: (line) => progress.push(line) }));
   const lines = progress.filter((line) => line.startsWith("strategies: "));
   assert.deepEqual(lines.filter(isReused).map((line) => line.split(" ")[1]), STRATEGY_IDS.slice(0, 3), "the reused strategies are printed");
   assert.deepEqual(lines.filter(isDone).map((line) => line.split(" ")[1]), STRATEGY_IDS.slice(3), "the others ran");
@@ -813,9 +825,7 @@ test("a run stopped after three strategies goes on from them: the three are reus
   assert.deepEqual(stripSeconds(readJson(dir, "phase-strategies.json")), stripSeconds(readJson(shared.dir, "phase-strategies.json")), "the same phase file as an uninterrupted run, but for the wall-clock times");
   for (const id of STRATEGY_IDS.slice(0, 3)) assert.equal(readJson(dir, checkpointFile(id))["strategyId"], id);
 
-  // The summary of the resumed directory has the digest of the uninterrupted run.
-  for (const name of readdirSync(shared.dir).filter((n) => /^phase-(sweeps|sponsor|invariants)/.test(n))) copyFileSync(join(shared.dir, name), join(dir, name));
-  const summary = summaryOf(runAll(quickOptions(dir, { phases: ["summary"] })));
+  // Every phase was made a second time here (the first three strategies before the stop), so this is the determinism of the whole run.
   assert.equal(summary.digest, shared.summary.digest);
 });
 
@@ -831,7 +841,7 @@ test("a strategy whose result was made in one process is reused with its own tim
   assert.ok(!progress.some(isDone), "nothing ran");
 });
 
-test("--strategies runs only those, writes their checkpoints, and writes the phase file only when all 24 exist: T-48 alone, then the other 23", () => {
+test("--strategies runs only those, writes their checkpoints, and writes the phase file only when all 24 exist: T-48 alone, then the last two", () => {
   const dir = scratch();
   const first: string[] = [];
   runAll(quickOptions(dir, { phases: ["strategies"], strategies: ["T-48"] }), { progress: (line) => first.push(line) });
@@ -839,10 +849,13 @@ test("--strategies runs only those, writes their checkpoints, and writes the pha
   assert.ok(first.some((line) => /^checkpoints: 1 of 24 strategies exist; phase-strategies\.json is written when all 24 do \(missing: T-1, /.test(line)), first.join("\n"));
   assert.deepEqual(first.filter(isDone).map((line) => line.split(" ")[1]), ["T-48"]);
 
-  const rest = STRATEGY_IDS.filter((id) => id !== "T-48");
+  // The checkpoints of the shared run stand for the runs of the other 21: only the last two are made here, in the registered order whatever
+  // order the list has.
+  const rest = ["T-3", "T-5"];
+  for (const id of STRATEGY_IDS.filter((id) => id !== "T-48" && !rest.includes(id))) copyFileSync(join(quick().dir, checkpointFile(id)), join(dir, checkpointFile(id)));
   const second: string[] = [];
-  runAll(quickOptions(dir, { phases: ["strategies"], strategies: rest }), { progress: (line) => second.push(line) });
-  assert.deepEqual(second.filter(isDone).map((line) => line.split(" ")[1]), rest, "T-48 was not run again");
+  runAll(quickOptions(dir, { phases: ["strategies"], strategies: [...rest].reverse() }), { progress: (line) => second.push(line) });
+  assert.deepEqual(second.filter(isDone).map((line) => line.split(" ")[1]), rest, "nothing that has a checkpoint was run again");
   assert.ok(existsSync(join(dir, "phase-strategies.json")), "the last strategies completed the set");
   assert.deepEqual(stripSeconds(readJson(dir, "phase-strategies.json")), stripSeconds(readJson(quick().dir, "phase-strategies.json")));
 });
