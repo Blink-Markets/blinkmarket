@@ -1,8 +1,9 @@
 // The chain indexer against random histories: blocks, reorgs, returns to a dropped branch, a provider that refuses,
 // repeats or answers from a node that is behind, a database that fails, restarts and a second indexer that takes over.
 // Whatever happened, the database holds the state at the block its cursor names, and the indexer comes back to the head.
-// Two kinds of wrong answers of a provider are left out, because the indexer cannot notice them: see `start`.
-// The seed is fixed, so a run is repeatable; a failure prints the seed and the shrunk history. To look further:
+// Three kinds of wrong answers of a provider are left out, because the indexer cannot notice them: see `start`.
+// The seed is fixed, so a run is repeatable; a failure prints the seed and the shrunk history. To look further (with
+// fewer runs than the default, the last assertions may fail: too little has happened by then):
 // INDEXER_SEED=7 INDEXER_RUNS=2000 node --import tsx --test tests/chain-indexer-random.test.ts
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -412,7 +413,9 @@ const TABLES: Record<keyof ProtocolProjection, string> = {
 };
 /** Everything the indexer wrote for deployment $1 above block $2, in one row. */
 const STORED = `SELECT json_build_object(
-  'cursor', (SELECT json_build_object('number', block_number::text, 'hash', '0x'||encode(block_hash,'hex'), 'gate', gate_reason) FROM chain.cursors WHERE deployment_id=$1),
+  'cursor', (SELECT json_build_object('number', block_number::text, 'hash', '0x'||encode(block_hash,'hex'), 'timestamp', block_timestamp::text, 'head', head_number::text, 'gate', gate_reason)
+    FROM chain.cursors WHERE deployment_id=$1),
+  'moved', (SELECT payload FROM operations.outbox WHERE event_type IN ('chain.synced','chain.reorged') AND aggregate_id=$1 ORDER BY event_version DESC LIMIT 1),
   'events', (SELECT json_agg(json_build_object('contract', contract, 'emitter', '0x'||encode(emitter,'hex'), 'name', name, 'args', args, 'blockNumber', block_number::text, 'blockHash', '0x'||encode(block_hash,'hex'),
     'txHash', '0x'||encode(tx_hash,'hex'), 'txIndex', tx_index, 'logIndex', log_index) ORDER BY block_number, log_index) FROM protocol.events WHERE deployment_id=$1 AND canonical),
   'blocks', (SELECT json_agg('0x'||encode(hash,'hex') ORDER BY number) FROM chain.blocks WHERE deployment_id=$1 AND canonical AND number>$2),
@@ -424,7 +427,8 @@ const STORED = `SELECT json_build_object(
     .join(",\n  ")}
 ) AS stored`;
 type Stored = {
-  cursor: { number: string; hash: string; gate: string | null } | null;
+  cursor: { number: string; hash: string; timestamp: string; head: string; gate: string | null } | null;
+  moved: Record<string, string> | null;
   events: object[] | null;
   blocks: string[] | null;
   told: Record<string, object> | null;
@@ -457,6 +461,8 @@ async function world() {
   let finalized: bigint | null = null;
   /** The canonical blocks in the database after the last step. */
   let kept: Block[] = [];
+  /** After a rollback the gate is closed until the indexer is at the head. */
+  let closed = false;
   const hashAt = (number: bigint) => chain.at(number)?.hash;
   const branchOf = (hash: string): Block[] => {
     const block = mined.get(hash);
@@ -529,10 +535,11 @@ async function world() {
       calls: 0,
       indexer: null as unknown as ReturnType<typeof createChainIndexer>,
     };
-    // Two answers are left out, because the indexer cannot notice them. Its contract reads see only what the events name, and
-    // it does not check that each block names the one before it.
-    // 1. Nodes on different branches answer for one range: once its end is read, the node that gave it answers the rest.
+    // Three answers are left out, because the indexer cannot notice them. Its contract reads see only what the events name,
+    // and it does not check that each block names the one before it.
+    // 1. Nodes on different branches take turns from the logs of a range on: from there on, one of them answers.
     // 2. Too few logs, all of them of the branch that the end is on: the missing ones are added.
+    // 3. A block is final for one node while another is still on a branch without it: `finalize` stops below that.
     let end: Awaited<ReturnType<ChainLogReader["block"]>> = null;
     let oneNode: "behind" | "ahead" | null = null;
     const apart = () => {
@@ -561,8 +568,8 @@ async function world() {
           reached.tookOver++;
         } else move(what);
       }
-      if (name === "logs" && apart()) oneNode = older.at(end!.number)?.hash === end!.hash ? "behind" : "ahead";
       const behind = oneNode ? oneNode === "behind" : Math.floor(plan.behind / 2 ** (call - 1)) % 2 === 1;
+      if (name === "logs" && apart()) oneNode = behind ? "behind" : "ahead";
       if (behind) reached.answeredBehind++;
       const node = behind ? older : chain;
       return from(
@@ -632,6 +639,7 @@ async function world() {
           if (!plan.behind) assert.equal(result.reorgedTo, common, "a rollback to the last block in common");
         }
         reached.rolledBack++;
+        assert.equal((await store.loadCursor(deploymentId))?.gateReason, "REORG_IN_PROGRESS", "a rollback closes the gate");
         for (const key of projectionChanges(fold(events), fold(events.filter((e) => e.blockNumber <= result.reorgedTo!))).removed)
           removed.add(key.split(":")[0]!);
       }
@@ -650,7 +658,7 @@ async function world() {
   /** The database holds the state at the block that the cursor names, whether or not that block is still on the chain. */
   async function check() {
     const { rows } = await t.pool.query(STORED, [deploymentId, BASELINE.toString()]);
-    const { cursor, events, blocks: headers, told, roles, credit, ...projection } = (rows[0] as { stored: Stored }).stored;
+    const { cursor, moved, events, blocks: headers, told, roles, credit, ...projection } = (rows[0] as { stored: Stored }).stored;
     const branch = cursor ? branchOf(cursor.hash) : [];
     const emitted = branch.flatMap((block) => block.events);
     const expected = fold(emitted);
@@ -659,6 +667,12 @@ async function world() {
       (branch.at(-1)?.number ?? BASELINE).toString(),
       "the cursor names a block that was mined",
     );
+    const tip = branch.at(-1);
+    if (tip) {
+      assert.equal(cursor?.timestamp, tip.timestamp.toString(), "with the time of that block");
+      const { blockNumber = moved?.ancestorNumber, blockHash = moved?.ancestorHash } = moved ?? {};
+      assert.deepEqual([blockNumber, blockHash], [cursor?.number, cursor?.hash], "the last message names the cursor");
+    }
     assert.deepEqual(
       events ?? [],
       emitted.map(({ blockNumber, blockTimestamp: _, ...rest }) => ({ ...rest, blockNumber: blockNumber.toString() })),
@@ -693,6 +707,8 @@ async function world() {
         );
     // No final block changes here, and the contracts always agree with the events of a branch: both gates would be false alarms.
     assert.ok(!cursor?.gate || cursor.gate === "REORG_IN_PROGRESS", `a false alarm: ${cursor?.gate}`);
+    if (closed && !cursor?.gate) assert.equal(cursor?.number, cursor?.head, "the gate opens at the head, not before");
+    closed = cursor?.gate === "REORG_IN_PROGRESS";
     return cursor;
   }
 
@@ -711,7 +727,9 @@ async function world() {
       do mine([[]]);
       while (chain.head <= at);
       const syncs = [];
-      while (syncs.at(-1)?.advancedTo !== chain.head && syncs.length < 40)
+      // A sync that changes nothing is not expected here: each gets at least one block further, or rolls back.
+      const enough = Number(chain.head - BASELINE) + 2;
+      while (syncs.at(-1)?.advancedTo !== chain.head && syncs.length < enough)
         syncs.push(await run(workers[0]!, { ...UNDISTURBED, repeats: true }));
       const cursor = await check();
       assert.deepEqual(

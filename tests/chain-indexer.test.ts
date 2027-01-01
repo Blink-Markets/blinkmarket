@@ -509,6 +509,45 @@ test("a mismatching stored header at finality still gates", async () => {
     await s.close();
   }
 });
+test("a change below the finality that later syncs stored is a conflict, also when the provider stops giving finality", async () => {
+  for (const given of [18n, null]) {
+    const s = await setup({ reader: { finalized: 12n }, empty: true });
+    try {
+      await s.indexer.syncOnce();
+      s.chain.mineTo(20n);
+      s.readerOptions.finalized = 18n;
+      assert.equal((await s.indexer.syncOnce()).advancedTo, 20n);
+      s.readerOptions.finalized = given;
+      // An idle poll in between forgets nothing.
+      await s.indexer.syncOnce();
+      assert.equal((await s.cursor())?.finalizedNumber, 18n);
+      s.chain.rewind(16n);
+      s.chain.mineTo(22n);
+      assert.equal((await s.indexer.syncOnce()).gateReason, "FINALIZED_CONFLICT");
+    } finally {
+      await s.close();
+    }
+  }
+});
+test("a rollback stores the finality it saw, and a later change below it is a conflict", async () => {
+  const s = await setup({ reader: { finalized: 12n }, empty: true });
+  try {
+    await s.indexer.syncOnce();
+    s.chain.rewind(13n);
+    s.chain.mineTo(20n);
+    s.readerOptions.finalized = 16n;
+    assert.equal((await s.indexer.syncOnce()).reorgedTo, 12n);
+    assert.equal((await s.cursor())?.finalizedNumber, 16n);
+    // The provider gives no finality from here on.
+    s.readerOptions.finalized = null;
+    assert.equal((await s.indexer.syncOnce()).advancedTo, 20n);
+    s.chain.rewind(15n);
+    s.chain.mineTo(22n);
+    assert.equal((await s.indexer.syncOnce()).gateReason, "FINALIZED_CONFLICT");
+  } finally {
+    await s.close();
+  }
+});
 test("a block replaced before its height was final is rolled back, also when the indexer returns after that", async () => {
   const s = await setup({ reader: { finalized: 12n }, empty: true });
   try {
