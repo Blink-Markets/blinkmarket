@@ -177,6 +177,8 @@ test("the four reads use their routes and query strings", async () => {
   await listMarkets();
   await listMarkets({ limit: 100 });
   await listMarkets({ limit: 20, after: "a b" });
+  await listMarkets({ order: "desc", limit: 3 });
+  await listMarkets({ order: "desc", limit: 100, after: "151" });
   await getMarket("7");
   await getFreshness("7", { windows: 10 });
   await getFreshnessBatch(["3", "4"]);
@@ -187,6 +189,8 @@ test("the four reads use their routes and query strings", async () => {
       "https://api.blinkmarket.xyz/v1/markets",
       "https://api.blinkmarket.xyz/v1/markets?limit=100",
       "https://api.blinkmarket.xyz/v1/markets?limit=20&after=a%20b",
+      "https://api.blinkmarket.xyz/v1/markets?order=desc&limit=3",
+      "https://api.blinkmarket.xyz/v1/markets?order=desc&limit=100&after=151",
       "https://api.blinkmarket.xyz/v1/markets/7",
       "https://api.blinkmarket.xyz/v1/markets/7/freshness?windows=10",
       "https://api.blinkmarket.xyz/v1/markets/freshness?ids=3%2C4",

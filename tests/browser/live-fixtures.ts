@@ -1,6 +1,8 @@
 // Response bodies for the stubbed public API in the live market specs. They satisfy the shared
 // response schemas, so a drifting fixture shows up as the page's "could not read" state.
 
+import type { StubResponse } from "./helpers.ts";
+
 const DAY = 86_400;
 const HOUR = 3_600;
 /** The daily deadline of the first window: 2026-12-01 16:00 UTC. */
@@ -258,6 +260,22 @@ export function marketsPageBody(items: ReturnType<typeof listItem>[], next: stri
   return { items, next, index };
 }
 
+/**
+ * GET /v1/markets as the API answers it, over `items` given oldest first: `order=desc` lists the newest first, `after`
+ * names the id that the page starts after in that order, and `next` is the last id of a page that is not the end.
+ */
+export function marketsRoute(items: ReturnType<typeof listItem>[]) {
+  return (url: URL) => {
+    const down = url.searchParams.get("order") === "desc";
+    const limit = Number(url.searchParams.get("limit") ?? 20);
+    const after = url.searchParams.get("after");
+    const ordered = down ? [...items].reverse() : items;
+    const rest = after === null ? ordered : ordered.filter(({ market }) => (down ? BigInt(market.marketId) < BigInt(after) : BigInt(market.marketId) > BigInt(after)));
+    const page = rest.slice(0, limit);
+    return { body: marketsPageBody(page, rest.length > limit ? page.at(-1)!.market.marketId : null) };
+  };
+}
+
 /** One entry of the batch route: the level of a market and the consensus of its latest answered window. */
 export function batchItem(
   id: string,
@@ -290,20 +308,25 @@ export const AGENT = address;
 const role = { hasRole: false, active: false, stakeMicros: "0", exitRequestedAt: null, openObligations: 0, credit: 0 };
 const staked = { ...role, hasRole: true, active: true, stakeMicros: "100000000" };
 
-/** The part of GET /v1/deployment that says what the amounts are in: no `collateral` is 6-decimal bUSD. */
+/** The parts of GET /v1/deployment the dashboard reads: no `collateral` is 6-decimal bUSD. */
 export function deploymentBody(collateral?: { decimals: number }) {
-  return { deployment: { schema: "blink.deployment/2", ...(collateral && { collateral }) }, index };
+  return { deployment: { schema: "blink.deployment/2", ...(collateral && { collateral }), params: { roleExitCooldown: DAY, minRoleStake: String(100n * 10n ** BigInt(collateral?.decimals ?? 6)) } }, index };
 }
 
 /** A juror whose rewards were last counted at 0.25 of a 6-decimal token. */
 export const JUROR = { address, staked: `500${"0".repeat(18)}`, pendingUnstake: "0", unstakeReadyAt: 0, openVotes: 1, rewardsOwed: "250000" };
 
-export function accountBody(overrides: { index?: typeof index; juror?: typeof JUROR } = {}) {
+/** A role the address is leaving since `since`: the contract takes it as inactive from the request on. */
+export const leavingRole = (since: number, o: { stakeMicros?: string; openObligations?: number } = {}) => ({ ...staked, hasRole: false, active: false, exitRequestedAt: since, ...o });
+/** A role whose stake a slash has taken below the minimum. */
+export const shortRole = (stakeMicros = "90000000") => ({ ...staked, hasRole: false, stakeMicros });
+
+export function accountBody(overrides: { index?: typeof index; juror?: typeof JUROR; roles?: Record<string, typeof role | ReturnType<typeof leavingRole>> } = {}) {
   return {
     address,
     registered: true,
     creditAt: FIRST_DEADLINE,
-    roles: { CREATOR: staked, MAKER: role, TAKER: staked, FORECASTER: role, PROPOSER: role, CHALLENGER: role, JUROR: { ...role, hasRole: true } },
+    roles: { CREATOR: staked, MAKER: role, TAKER: staked, FORECASTER: role, PROPOSER: role, CHALLENGER: role, JUROR: { ...role, hasRole: true }, ...overrides.roles },
     juror: overrides.juror ?? null,
     index: overrides.index ?? index,
   };
@@ -336,4 +359,59 @@ export function agentPosition(marketId: string, o: PositionOptions = {}) {
 
 export function positionsBody(items: ReturnType<typeof agentPosition>[], next: string | null = null) {
   return { items, next, index };
+}
+
+/** One fill of the agent: `quantity` shares of `side` at `priceBps`, in a deployment whose share pays `unit`. */
+export function agentFill(marketId: string, o: { n?: number; role?: "TAKER" | "MAKER"; side?: "YES" | "NO"; quantity?: string; priceBps?: number; feeMicros?: string; filledAt?: number; unit?: bigint } = {}) {
+  const { n = Number(marketId), quantity = "1", priceBps = 5000, unit = 1_000_000n } = o;
+  return {
+    marketId,
+    digest: hash(1000 + n),
+    txHash: hash(2000 + n),
+    blockNumber: String(100 + n),
+    filledAt: o.filledAt ?? FIRST_DEADLINE + n,
+    role: o.role ?? "TAKER",
+    counterparty: `0x${"cd".repeat(20)}`,
+    side: o.side ?? "YES",
+    quantity,
+    priceBps,
+    costMicros: ((BigInt(quantity) * unit * BigInt(priceBps)) / 10_000n).toString(),
+    feeMicros: o.feeMicros ?? "0",
+  };
+}
+
+export function fillsBody(items: ReturnType<typeof agentFill>[], next: string | null = null) {
+  return { items, next, index };
+}
+
+// ---- The agent of the dashboard specs ----
+
+export const FAR = 4_000_000_000;
+/** An agent that created markets 7 to 16, can claim one payout, waits for one result and holds one open position. */
+export function agentRoutes(overrides: Record<string, StubResponse> = {}): Record<string, StubResponse> {
+  const account = `/v1/accounts/${AGENT}`;
+  const markets = Array.from({ length: 10 }, (_, i) => listItem(String(i + 7), { closeAt: FAR, ...(i === 0 ? {} : { title: `Testnet question ${i + 7}` }) }));
+  return {
+    [account]: { body: accountBody() },
+    "/v1/deployment": { body: deploymentBody() },
+    [`${account}/positions`]: {
+      body: positionsBody([
+        agentPosition("7", { yesShares: "4" }),
+        agentPosition("8", { noShares: "2", marketState: "PROPOSED" }),
+        agentPosition("9", { yesShares: "3", marketState: "FINAL", finalOutcome: "YES", payoutMicros: "3000000" }),
+        agentPosition("10", { marketState: "FINAL", finalOutcome: "NO", payoutMicros: "0", redeemedPayoutMicros: "5000000" }),
+      ]),
+    },
+    [`${account}/fills`]: {
+      body: fillsBody([
+        agentFill("10", { side: "NO", quantity: "5", priceBps: 4000, feeMicros: "25000" }),
+        agentFill("9", { quantity: "3", priceBps: 6200, role: "MAKER" }),
+        agentFill("8", { side: "NO", quantity: "2", priceBps: 3000 }),
+        agentFill("7", { quantity: "4", priceBps: 5500, feeMicros: "11000" }),
+      ]),
+    },
+    "/v1/markets": { body: marketsPageBody(markets) },
+    [`/v1/forecasters/${AGENT}`]: { body: { address: AGENT, n: 18, meanBrier: 0.12555, weightNumerator: "2489", weightDenominator: "20000" } },
+    ...overrides,
+  };
 }

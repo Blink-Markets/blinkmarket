@@ -1,18 +1,21 @@
-.notice { display: inline-grid; margin-top: 16px; color: var(--ink); border-left: 3px solid var(--terracotta); padding-left: 10px; overflow-wrap: anywhere; }
+.notice { display: grid; width: fit-content; margin-top: 16px; color: var(--ink); border-left: 3px solid var(--terracotta); padding-left: 10px; overflow-wrap: anywhere; }
 .notice::after { content: attr(data-room); visibility: hidden; }
 .notice > span, .notice::after { grid-area: 1 / 1; }
+/* The room is kept without a time too, and then nothing is drawn in it. */
+.notice:has(> span:empty) { border-left-color: transparent; }
 .lede { color: var(--ink-soft); max-width: 64ch; line-height: 1.6; margin-top: 14px; }
-/* The sentence about the list is on screen before the web font is, and browsers measure its text a little
-   differently, yet a line more or less would move the list. So it has two fixed widths, both narrower than the
-   screens they are used on: it breaks alike on every screen, and neither width is near gaining or losing a line
-   (a font would have to be a tenth wider or narrower). In em: ch is measured in whatever font is loaded. */
-.intro { max-width: 16em; }
-@media (min-width: 640px) { .intro { max-width: 31.5em; } }
 
 .error { margin-top: 24px; border-left: 3px solid var(--terracotta); padding-left: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; max-width: 64ch; line-height: 1.55; }
 .error p { margin: 0; }
 .button { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; background: none; border: 1px solid var(--ink); padding: 8px 12px; cursor: pointer; color: var(--ink); }
 .button:hover { background: var(--ink); color: var(--paper); }
+
+/* The end of a list that has older markets, under the rows, so that nothing above moves when it changes or goes. */
+.older { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; margin-top: 20px; }
+.older p { margin: 0; max-width: 64ch; line-height: 1.55; color: var(--ink-soft); }
+/* The place of a failure is there before there is one, so that it is announced; empty, it takes no room. */
+.older .olderError:not(:empty) { margin-top: 12px; border-left: 3px solid var(--terracotta); padding-left: 14px; color: var(--ink); }
+.older .button { min-height: 44px; margin-top: 12px; }
 
 .filter { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; min-height: 44px; }
 .filter button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--rule); background: none; color: var(--ink); font-family: var(--font-mono); font-size: 13px; cursor: pointer; }

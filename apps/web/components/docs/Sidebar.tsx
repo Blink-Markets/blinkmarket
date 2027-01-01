@@ -1,14 +1,13 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { Link } from "../Link";
+import { useDocsPath } from "./use-docs-path.ts";
 
 type Group = { group: string; pages: { href: string; title: string }[] };
 
 export function Sidebar({ groups }: { groups: Group[] }) {
-  // The static export uses trailingSlash, where usePathname() returns "/docs/agents/"; compare without it.
-  const pathname = usePathname().replace(/(.)\/$/, "$1");
+  const pathname = useDocsPath();
   const ref = useRef<HTMLDetailsElement>(null);
   const shownFor = useRef(pathname);
   const current = groups.flatMap((g) => g.pages).find((p) => p.href === pathname);

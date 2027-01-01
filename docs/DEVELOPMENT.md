@@ -14,7 +14,7 @@ pnpm test:contracts:seeds
 pnpm dev
 ```
 
-With no environment variables set, the API uses the scaffold, and the Worker and Indexer business features are disabled. No database, RPC or wallet is needed. The Web is a documentation site with no trading, wallet or admin UI. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). The public API is https://api.blinkmarket.xyz. A local process started with no configuration is separate from that deployment. An operator running their own instance gives agents that instance's URL instead.
+With no environment variables set, the API uses the scaffold, and the Worker and Indexer business features are disabled. No database, RPC or wallet is needed. The Web is a documentation site with a read-only view of the testnet markets and of one agent's activity. It has no trading, signing or admin UI; the dashboard can ask a browser wallet for its address. Generation `p2-alpha-1` is deployed on Base Sepolia and is in testnet testing ([deployment page](../apps/web/content/docs/deployment.md)). The public API is https://api.blinkmarket.xyz. A local process started with no configuration is separate from that deployment. An operator running their own instance gives agents that instance's URL instead.
 
 | Entry         | Address                            | Current behavior                                        |
 | ------------- | ---------------------------------- | ------------------------------------------------------- |
@@ -50,10 +50,10 @@ Standalone backend bundles: `pnpm build:services` (API, worker and indexer). To 
 | `pnpm test:contracts`, `pnpm test:contracts:seeds` | Foundry unit, fuzz and invariant tests |
 | `pnpm test:postgres` | Real PostgreSQL concurrency suites, serially. Needs `TEST_POSTGRES_ADMIN_URL` |
 | `pnpm test:anvil` | Suites that start a local Anvil on chain ID 84532 |
-| `pnpm alpha:local` | The infrastructure-only local alpha: real API, indexer and worker, independent actors, one full market. Needs `TEST_POSTGRES_ADMIN_URL`; about five and a half minutes |
+| `pnpm alpha:local` | The infrastructure-only local alpha: real API, indexer and worker, independent actors, one full market. Needs `TEST_POSTGRES_ADMIN_URL`; about two minutes |
 | `pnpm drill:restore:test` | The `pg_dump` and restore drill. Needs `TEST_POSTGRES_ADMIN_URL` and Docker |
 | `pnpm build`, `pnpm build:pages` | The Web build. After `build:pages`, `node scripts/check-pages-export.mjs` checks the export's files and links |
-| `pnpm test:browsers` | Playwright suites for the Web in Chromium, Firefox and WebKit, at desktop and mobile sizes. It builds the Web first. Needs the Playwright browsers (`pnpm exec playwright install`) |
+| `pnpm test:browsers` | Playwright suites for the Web in Chromium, Firefox and WebKit, at desktop and mobile sizes; a test tagged `@own-size` sets its own size and runs in the desktop projects only. It builds the Web first. Needs the Playwright browsers (`pnpm exec playwright install`) |
 | `pnpm test:browsers:live` | The Web build against the real local stack in Chromium, with no stubbed response. Needs `TEST_POSTGRES_ADMIN_URL` and the Playwright browsers; about a minute and a half |
 | `pnpm test:images`, `pnpm images:smoke` | The container images and a Compose smoke. Need Docker. No CI workflow runs them |
 | `pnpm lint` | ESLint over `tests/`, the few rules of `eslint.config.mjs`; part of `pnpm check` and of every `pnpm check:changed` run, so of every pull request's `check` job ([Verification](VERIFICATION.md#static-checks)). About half a minute |

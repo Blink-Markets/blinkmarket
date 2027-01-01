@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useState, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
+import { land } from "../../lib/landing.ts";
 import { useReading } from "../../lib/when-idle.ts";
 import { Link } from "../Link";
 import { addressParts, formatUnixLocal, formatUnixUtc, isShortQuestion, type WindowView } from "../../content/market-view";
@@ -78,20 +79,6 @@ async function refresh(id: string, kept: Shown, emit: (loaded: Loaded) => void):
 
 const time = (seconds: number, toSeconds = false) => formatUnixUtc(seconds, toSeconds) ?? "Not available";
 const pct = (v: number) => `${v.toFixed(1)}%`;
-
-// A market opened or reloaded at "#res-h" has no such section until the API has answered, after the browser
-// has looked for it. So the page goes there itself, once for the load of the document, and not
-// once the visitor has done anything (leaving the market takes a click or a key, so Back never jumps).
-let toRules = false;
-let reloaded = false;
-if (typeof window !== "undefined") {
-  const type = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
-  toRules = type !== "back_forward";
-  reloaded = type === "reload";
-  for (const event of ["wheel", "touchstart", "keydown", "pointerdown"]) {
-    window.addEventListener(event, () => (toRules = false), { once: true, passive: true });
-  }
-}
 
 /** The sources shown with the facts; "How it resolves" lists them all. */
 const FACT_SOURCES = 2;
@@ -206,22 +193,17 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
   const sources = spec.ok ? spec.spec.sources.flatMap((url) => addressParts(url) ?? []) : [];
   const closeLocal = formatUnixLocal(m.closeAt);
   const closeLocalToSeconds = formatUnixLocal(m.closeAt, true);
-  useEffect(() => {
-    if (!toRules) return;
-    toRules = false;
-    // A page scrolled meanwhile (by the scrollbar, say) stays. After a reload it is the browser that scrolls:
-    // it puts back what it can of the old position in a page that is still short.
-    if (window.location.hash === "#res-h" && (reloaded || window.scrollY === 0)) document.getElementById("res-h")?.scrollIntoView();
-  }, []);
+  // A link to the rules finds them only now (lib/landing.ts).
+  useEffect(() => land(["res-h"]), []);
 
   return (
     <div className={`container ${styles.page}`}>
       <Crumb id={id} />
       <div className={styles.tags}>
         <span className="tag">{m.replay ? "REPLAY" : "LIVE"}</span>
-        <span className={`mono ${styles.notice}`} data-testid="live-source">
-          {asOf === null ? "Read from the public API" : `Read from the public API at ${asOf}`} · Base Sepolia testnet
-        </span>
+        {asOf !== null && (
+          <span className={`mono ${styles.notice}`} data-testid="live-source">Updated {asOf}</span>
+        )}
       </div>
       <h1 className={styles.title}>{spec.ok ? spec.spec.title : `Market ${id}`}</h1>
       {!spec.ok ? (
@@ -325,7 +307,6 @@ function Ready({ id, shown, retry, retryList }: { id: string; shown: Shown; retr
       <section className={styles.section} aria-labelledby="res-h">
         {/* The link at the top of the page lands here, and the focus moves with it. */}
         <h2 id="res-h" className={`${styles.h2} ${styles.target}`} tabIndex={-1}>How it resolves</h2>
-        <p className={styles.lede}>A proposer posts a bond with its result. A challenger can dispute it; jurors vote by commit and reveal, and a keeper can settle and finalize after the relevant deadlines.</p>
         <dl className={styles.kv}>
           {spec.ok && (
             <>

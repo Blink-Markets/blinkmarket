@@ -111,7 +111,7 @@ async function agentOn(roles: RoleName[], world: World = {}) {
     appeal: async () => true,
     creationObjection: async () => null,
     fromSuggestion: async () => null,
-    questions: async () => [{ key: "q1", spec: { class: "B", title: "Will it rain?", question: "Will it rain?", resolution: { yes: "Rain", no: "No rain" } }, closeInSeconds: 60, maxPairs: 2 }],
+    questions: async () => [{ key: "q1", spec: { schema: "blink.market-spec/0.2", sources: [], class: "B", title: "Will it rain?", question: "Will it rain?", resolution: { yes: "Rain", no: "No rain" } }, closeInSeconds: 60, maxPairs: 2 }],
   };
   const client = {
     listMarkets: async ({ state }: { state: keyof NonNullable<World["markets"]> }) => ({ items: world.markets?.[state] ?? [], next: null }),

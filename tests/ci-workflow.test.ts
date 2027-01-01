@@ -430,6 +430,36 @@ test("the browsers job splits the suite into parts numbered 1 to n that together
   for (const part of inParts) assert.ok(part.length < all.length * 0.6, "the parts are about even");
 });
 
+/** The names under which the jobs of a workflow upload artifacts in one run, a job with a matrix once for each leg. */
+function artifactNames({ jobs }: Workflow): string[] {
+  return Object.entries(jobs).flatMap(([job, { steps = [], strategy }]) => {
+    const legs = Object.entries(strategy?.matrix ?? {}).reduce<Record<string, string>[]>(
+      (all, [key, values]) => all.flatMap((leg) => (values as unknown[]).map((value) => ({ ...leg, [`matrix.${key}`]: String(value) }))),
+      [{}],
+    );
+    return steps
+      .filter((step) => step.uses?.startsWith("actions/upload-artifact@"))
+      .flatMap((step) =>
+        legs.map((leg) =>
+          String(step.with?.["name"] ?? "artifact").replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression: string) => {
+            assert.ok(expression in leg, `the artifact name of ${job} reads ${expression}, which this test does not know`);
+            return leg[expression]!;
+          }),
+        ),
+      );
+  });
+}
+
+// GitHub takes a name once in a run: a second upload under it fails, so the report of a second failed part is lost.
+test("every artifact that a run uploads has a name of its own, each part of the browsers job too", () => {
+  for (const { file, parsed } of workflowFiles()) {
+    const names = artifactNames(parsed);
+    assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), [], `${file} uploads two artifacts under one name`);
+  }
+  const parts = workflow.jobs["browsers"]!.strategy?.matrix?.["part"] as number[];
+  assert.deepEqual(artifactNames({ ...workflow, jobs: { browsers: workflow.jobs["browsers"]! } }), parts.map((part) => `playwright-report-${part}`));
+});
+
 test("the web-live job has the database of the alpha-local job, reached by the name of its service", () => {
   const job = workflow.jobs["web-live"]!;
   const local = workflow.jobs["alpha-local"]!;

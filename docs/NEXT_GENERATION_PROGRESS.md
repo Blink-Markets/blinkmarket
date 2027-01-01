@@ -352,3 +352,29 @@ Verification of the update: `pnpm check` (2,685 tests); all 432 Foundry tests an
 **Review.** Two rounds. The first requested changes: the public contracts page did not list the new `ClaimTooSoon` entry of the agent ABI. That and its Nits (a claim repeated while the first was not mined, the trader's log) are fixed, and the second round approved.
 
 **Update to `main`, 2026-12-29.** The branch took #193 with its update to `main` at `e94a4c8`. The conflicts were the text of the agents' README and the place of `roleState` in `session.ts`; what this task does is unchanged.
+
+## Stage 2b. Early exit and one trader role
+
+Plan: [2026-12-22-next-generation-stage-2b-early-exit.md](superpowers/plans/2026-12-22-next-generation-stage-2b-early-exit.md).
+
+### Task 1. The reference model of a position
+
+**Status.** Implemented, in pull request #155. It starts from `main`, because it needs nothing of stage 2. Tasks 2 to 6 stack on the end of stage 2.
+
+**Scope.** `packages/mechanism-model/src/positions.ts` models one market with opening fills, sales, merges, the fees and caps of O-54 and the payouts. It checks I-26 to I-28 after every step and I-29 on every sale. `scripts/q13/position-steps.ts` writes `vectors/position-steps.json`: 6 scenarios of 40 steps from a fixed seed and one of 14 steps that meets each limit exactly, with the state after each, for the contract tests of Task 3. No contract, service or agent changed.
+
+**Verification.**
+- `tests/mechanism-model-positions.test.ts`: 19 tests, written before the code. One of them runs 400 random scenarios of up to 80 steps.
+- A separate script, written from the spec and sharing no code with the model, replayed the 254 steps and 7 settlements with equal amounts.
+- 13 faults put into the model one at a time were each caught by the tests.
+- The checks that `check:changed` selects: all typechecks, `check:contracts` and `check:boundaries` pass, and the 34 selected test files pass with 872 tests. `pnpm q13:invariants -- --scenarios 10000 --seed 1` passes.
+
+**Found on the way.**
+- Buying the other side does not always close a position in a full market. When the pair cost less than one unit, the difference stays in the escrow, so the fill reverts unless the maker merges enough pairs too to keep the escrow within the cap. A sale always works. The plan's test list for Task 3 now says so.
+- When a call breaks two rules, the model answers with the check that comes first in `fillQuote` today: the caps before the maker's balance.
+
+**For Task 2.** Stage 2 makes an agent count one stake for each role it does not hold yet. With one role for forecasting and trading, it must count that stake once.
+
+**Review.** Round 1, by an agent that did not write the change: the rules are sound, with one Medium and five Low findings. The random steps did not meet most limits exactly, so a contract that is off by one comparison would have passed the replay; the last scenario closes that. The Lows are fixed or are in the plan. Round 2 approved it, with two Lows: a wording, fixed here, and four cases the vectors do not reach, which are in the test list of Task 3.
+
+**Update to `main`, 2026-12-29.** The branch took `main` at `02f01a9`, and later at `9c0d5b5`. Only this record conflicted, both times; the model, its vectors and their tests did not change.

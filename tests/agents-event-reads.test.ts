@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { ContractFunctionRevertedError, encodeErrorResult, keccak256, type Hex } from "viem";
-import { QUESTION_CLASS, agentAbi, templateIdFor } from "../packages/client/src/index.ts";
+import { MARKET_SPEC_MAX_BYTES, QUESTION_CLASS, agentAbi, templateIdFor } from "../packages/client/src/index.ts";
 import { GENERIC_TEMPLATE_URI, creator } from "../examples/agents/src/roles/creator.ts";
 import { juror } from "../examples/agents/src/roles/juror.ts";
 import { maker } from "../examples/agents/src/roles/maker.ts";
@@ -39,7 +39,10 @@ const withClient = (agent: FakeAgent, client: Record<string, unknown>) => Object
 
 // ---- creator ----
 
-const RULES = { question: "Will it rain?", resolution: { yes: "It rains.", no: "It does not rain." } };
+const SUGGESTION = "3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+/** What every readable spec has. */
+const BASE = { schema: "blink.market-spec/0.2", sources: [] };
+const RULES = { ...BASE, question: "Will it rain?", resolution: { yes: "It rains.", no: "It does not rain." } };
 const DRAFT = { key: "q1", spec: { class: "B", title: "Will it rain?", ...RULES }, closeInSeconds: 60, maxPairs: 2 };
 const SPEC_HASH = keccak256(new TextEncoder().encode(JSON.stringify(DRAFT.spec)));
 const armCreator = (agent: FakeAgent) => {
@@ -1301,7 +1304,7 @@ test("a past reference does not keep a later draft from createMarket", async () 
 
 /** A saved unresolved creation whose spec carries `reference`. Nonce 5 is unused after `startNonce`. */
 const seedReferencedAttempt = (agent: FakeAgent, chain: FakeLogChain, reference: { block?: string; time?: number }) => {
-  const spec = { class: "B", title: "Will it rain?", reference };
+  const spec = { class: "B", title: "Will it rain?", ...RULES, reference };
   const text = JSON.stringify(spec);
   const closeAt = timestampOf(chain.head) + 100_000;
   const intent = {
@@ -1607,6 +1610,7 @@ test("a block reference at the top of uint256 is ahead of any head and reaches c
 const thresholdQuestion = (key: string, title: string) => ({
   key,
   spec: {
+    ...BASE,
     class: "B",
     title,
     question: "Will the price be greater than or equal to 47000 at closeAt?",
@@ -1647,7 +1651,7 @@ test("a suggestion the model can only write up inconsistently is not claimed", a
   const agent = await creatorWithRoom(chain, quietCreate());
   const claims: string[] = [];
   withClient(agent, {
-    listSuggestions: async () => ({ items: [{ id: "s1", text: "BTC above 47000?" }] }),
+    listSuggestions: async () => ({ items: [{ id: SUGGESTION, text: "BTC above 47000?" }] }),
     claimSuggestion: async (id: string) => void claims.push(id),
   });
   Object.assign(agent.ctx as object, {
@@ -1669,7 +1673,7 @@ test("a suggestion claimed earlier is not created while its write-up is inconsis
     getSuggestion: async () => ({ text: "BTC above 47000?" }),
     uploadContent: async () => ({ hash: "0x" + "ee".repeat(32) }),
   });
-  agent.ctx.state.data.acted["creator.claimed"] = ["s1"];
+  agent.ctx.state.data.acted["creator.claimed"] = [SUGGESTION];
   let title = "Will the price be above $47,000?";
   Object.assign(agent.ctx as object, { model: { questions: async () => [], fromSuggestion: async () => thresholdQuestion("price", title) } });
   await creator(agent.ctx);
@@ -1678,4 +1682,191 @@ test("a suggestion claimed earlier is not created while its write-up is inconsis
   title = "Will the price be at least $47,000?";
   await creator(agent.ctx);
   assert.equal(createsOf(agent).length, 1);
+});
+
+// ---- a spec over the size limit is never created: the API would list its market without a readable spec ----
+
+/** A readable question whose spec, as uploaded, is `bytes` long: its source URL is padded, as no other text may be that long. */
+const sizedQuestion = (key: string, bytes: number) => {
+  const specOf = (padding: number) => ({
+    ...BASE,
+    class: "B",
+    title: "Will the fixture happen?",
+    // The first character is 3 bytes in UTF-8, so a count of characters falls short of the limit.
+    question: "\u6e2c: will it happen?",
+    resolution: { yes: "It happened.", no: "It did not." },
+    sources: ["https://example.com/" + "a".repeat(padding)],
+  });
+  const spec = specOf(bytes - Buffer.byteLength(JSON.stringify(specOf(0))));
+  assert.equal(Buffer.byteLength(JSON.stringify(spec)), bytes);
+  return { key, spec, closeInSeconds: 60, maxPairs: 2 };
+};
+
+test("a draft over the size limit is reported once, saved nowhere and does not stop the next one", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  Object.assign(agent.ctx as object, {
+    model: { questions: async () => [sizedQuestion("large", MARKET_SPEC_MAX_BYTES + 1), sizedQuestion("largest", MARKET_SPEC_MAX_BYTES)] },
+  });
+  await creator(agent.ctx);
+  await creator(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["largest"]);
+  assert.equal(uploads.length, 1);
+  assert.equal(createsOf(agent).length, 1);
+  const logged = events(agent, "spec_unreadable");
+  assert.equal(logged.length, 1, "said once, not on every tick");
+  assert.equal(logged[0]?.key, "large");
+  assert.match(String(logged[0]?.reason), /^SPEC_TOO_LARGE: 8193 bytes/);
+  assert.equal(agent.ctx.state.data.intents?.["draft:large"], undefined);
+});
+
+/** What an agent without the size check saved for `sizedQuestion(key, bytes)`. */
+const savedLarge = (key: string) => {
+  const { spec, closeInSeconds, maxPairs } = sizedQuestion(key, MARKET_SPEC_MAX_BYTES + 1);
+  const text = JSON.stringify(spec);
+  return { key, specHash: keccak256(new TextEncoder().encode(text)), spec: text, closeInSeconds, maxPairs };
+};
+
+test("a saved intent over the size limit that was never sent is reported once and does not stop the next one", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  agent.ctx.state.data.intents = { "draft:old": savedLarge("old") };
+  Object.assign(agent.ctx as object, { model: { questions: async () => [sizedQuestion("next", 500)] } });
+  await creator(agent.ctx);
+  await creator(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["next"]);
+  assert.equal(uploads.length, 1);
+  assert.equal(createsOf(agent).length, 1);
+  assert.equal(events(agent, "spec_unreadable").length, 1);
+  assert.equal(events(agent, "spec_unreadable")[0]?.key, "old");
+});
+
+test("a saved attempt over the size limit is still sent again: its transaction may be in the pool", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const { attempt } = seedReferencedAttempt(agent, chain, nextAt(chain));
+  agent.ctx.state.data.intents = { "draft:old": { ...savedLarge("old"), attempt } };
+  Object.assign(agent.ctx as object, { model: { questions: async () => [] } });
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), ["createMarket:5"]);
+  assert.equal(events(agent, "spec_unreadable").length, 0);
+});
+
+test("an attempt over the size limit whose nonce went to a reverted creation is dropped and not made again", async () => {
+  const chain = new FakeLogChain();
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const { attempt } = seedReferencedAttempt(agent, chain, nextAt(chain));
+  agent.ctx.state.data.intents = { "draft:old": { ...savedLarge("old"), attempt } };
+  // The nonce of the attempt is used, and no market of this creator has its hash.
+  chain.nonceHistory = [[0, attempt.nonce + 1]];
+  chain.nonce = attempt.nonce + 1;
+  Object.assign(agent.ctx as object, { model: { questions: async () => [] } });
+  await creator(agent.ctx);
+  assert.equal(events(agent, "create_attempt_dropped").length, 1);
+  assert.equal(events(agent, "spec_unreadable").length, 1);
+  assert.deepEqual(createsOf(agent), []);
+});
+
+test("a suggestion whose write-up is over the size limit only with its suggestionId is neither claimed nor created", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const claims: string[] = [];
+  withClient(agent, {
+    listSuggestions: async () => ({ items: [{ id: SUGGESTION, text: "Will it happen?" }] }),
+    getSuggestion: async () => ({ text: "Will it happen?" }),
+    claimSuggestion: async (id: string) => void claims.push(id),
+  });
+  Object.assign(agent.ctx as object, {
+    model: { questions: async () => [], fromSuggestion: async () => sizedQuestion("large", MARKET_SPEC_MAX_BYTES) },
+  });
+  await creator(agent.ctx);
+  assert.deepEqual(claims, []);
+  // One claimed by an earlier version of the agent.
+  agent.ctx.state.data.acted["creator.claimed"] = [SUGGESTION];
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), []);
+  assert.equal(agent.ctx.state.data.intents?.[`suggestion:${SUGGESTION}`], undefined, "no bytes are frozen, so a corrected write-up can follow");
+  assert.equal(events(agent, "spec_unreadable").length, 1);
+});
+
+// ---- nor is one that breaks another rule of the schema ----
+
+/** A question whose title is `length` characters long; a spec may have 200. */
+const titledQuestion = (key: string, length: number) => {
+  const question = sizedQuestion(key, 500);
+  return { ...question, spec: { ...question.spec, title: "t".repeat(length) } };
+};
+
+test("a draft the schema refuses is reported once with the reason, saved nowhere, and taken once it is corrected", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const uploads = watchUploads(agent);
+  let length = 201;
+  Object.assign(agent.ctx as object, { model: { questions: async () => [titledQuestion("long", length), titledQuestion("good", 200)] } });
+  await creator(agent.ctx);
+  await creator(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["good"]);
+  assert.equal(uploads.length, 1);
+  const logged = events(agent, "spec_unreadable");
+  assert.equal(logged.length, 1, "said once, not on every tick");
+  assert.equal(logged[0]?.key, "long");
+  assert.match(String(logged[0]?.reason), /^INVALID_SPEC: title: /);
+  assert.equal(agent.ctx.state.data.intents?.["draft:long"], undefined, "no bytes are frozen");
+  length = 200;
+  await creator(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["good", "long"]);
+});
+
+test("a draft with a text missing is refused, and does not stop the next one", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const bad = { key: "bad", spec: { ...BASE, class: "B" }, closeInSeconds: 60, maxPairs: 2 };
+  Object.assign(agent.ctx as object, { model: { questions: async () => [bad, titledQuestion("good", 200)] } });
+  await creator(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["good"]);
+  assert.equal(events(agent, "spec_unreadable").length, 1);
+});
+
+test("a suggestion whose write-up the schema refuses is neither claimed nor created", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const claims: string[] = [];
+  withClient(agent, {
+    listSuggestions: async () => ({ items: [{ id: SUGGESTION, text: "Will it happen?" }] }),
+    getSuggestion: async () => ({ text: "Will it happen?" }),
+    claimSuggestion: async (id: string) => void claims.push(id),
+  });
+  Object.assign(agent.ctx as object, { model: { questions: async () => [], fromSuggestion: async () => titledQuestion("long", 201) } });
+  await creator(agent.ctx);
+  assert.deepEqual(claims, []);
+  agent.ctx.state.data.acted["creator.claimed"] = [SUGGESTION];
+  await creator(agent.ctx);
+  assert.deepEqual(createsOf(agent), []);
+  assert.equal(agent.ctx.state.data.intents?.[`suggestion:${SUGGESTION}`], undefined);
+});
+
+test("a saved intent the schema refuses that was never sent is reported once and does not stop the next one", async () => {
+  const chain = new FakeLogChain();
+  startNonce(chain);
+  const agent = await creatorWithRoom(chain, quietCreate());
+  const { spec } = titledQuestion("old", 201);
+  const text = JSON.stringify(spec);
+  agent.ctx.state.data.intents = {
+    "draft:old": { key: "old", specHash: keccak256(new TextEncoder().encode(text)), spec: text, closeInSeconds: 60, maxPairs: 2 },
+  };
+  Object.assign(agent.ctx as object, { model: { questions: async () => [titledQuestion("good", 200)] } });
+  await creator(agent.ctx);
+  await creator(agent.ctx);
+  assert.deepEqual(agent.ctx.state.data.acted["creator.drafts"], ["good"]);
+  assert.equal(createsOf(agent).length, 1);
+  assert.equal(events(agent, "spec_unreadable").length, 1);
 });

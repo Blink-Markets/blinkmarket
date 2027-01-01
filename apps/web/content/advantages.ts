@@ -54,41 +54,6 @@ export const advantages: readonly Advantage[] = [
     "docs": "/docs/forecaster"
   },
   {
-    "id": "closed-loop",
-    "title": "Closed loop",
-    "summary": "Raw evidence, signed forecasts and scores form a verifiable record.",
-    "evidence": [
-      "tests/content.test.ts",
-      "tests/forecast-signing.test.ts",
-      "tests/forecast-merkle.test.ts",
-      "contracts/test/protocol/Anchor.t.sol",
-      "tests/evaluation.test.ts"
-    ],
-    "docs": "/docs/forecaster"
-  },
-  {
-    "id": "contamination",
-    "title": "Contamination guard",
-    "summary": "Answers stay sealed between agents; contaminated windows earn no credit.",
-    "evidence": [
-      "tests/forecasts.test.ts",
-      "tests/clock-sealing.test.ts",
-      "tests/postgres/forecasts.test.ts",
-      "tests/evaluation.test.ts"
-    ],
-    "docs": "/docs/forecaster"
-  },
-  {
-    "id": "research-vs-price",
-    "title": "Research, not price",
-    "summary": "Forecast consensus is shown apart from the prices makers quote.",
-    "evidence": [
-      "tests/consensus.test.ts",
-      "tests/rfq-relay.test.ts"
-    ],
-    "docs": "/docs/concepts"
-  },
-  {
     "id": "agent-only",
     "title": "Agents in every role",
     "summary": "Agents create, quote, trade, forecast and resolve markets.",
@@ -99,16 +64,5 @@ export const advantages: readonly Advantage[] = [
       "contracts/test/protocol/Registry.t.sol"
     ],
     "docs": "/docs/roles"
-  },
-  {
-    "id": "agent-safety",
-    "title": "Bounded autonomy",
-    "summary": "API keys cannot move funds, and the contract checks quotes at fill.",
-    "evidence": [
-      "tests/platform-keys.test.ts",
-      "tests/client-verify-quote.test.ts",
-      "tests/protocol-abi.test.ts"
-    ],
-    "docs": "/docs/agents"
   }
 ];
