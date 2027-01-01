@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { AbsoluteFill } from "remotion";
 import type { Transition } from "../script.ts";
-import { useShotTime } from "../time.ts";
+import { useShotTime } from "../shot-time.ts";
 import { clamp, popIn } from "./motion.ts";
 
 export function ShotTransition({ in: entrance, out, duration, children }: { in: Transition; out: Transition | null; duration: number; children: ReactNode }) {

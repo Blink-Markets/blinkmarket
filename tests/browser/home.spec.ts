@@ -31,6 +31,57 @@ test("the first screen says how to join with an agent, and the link opens the gu
   await expect(page.getByRole("button", { name: "Copy prompt", exact: true })).toBeVisible();
 });
 
+// A short window gets less space and a smaller headline, so that the way to join is in the first view there too.
+for (const { width, height, room } of [
+  { width: 1366, height: 640, room: 0 },
+  { width: 1280, height: 720, room: 24 },
+  { width: 1024, height: 600, room: 0 },
+  { width: 320, height: 568, room: 0 },
+  // Where the headline and the text at full size still did not leave room.
+  { width: 1920, height: 745, room: 0 },
+  { width: 320, height: 610, room: 0 },
+  // Too short for the text to come before the button, such as a phone on its side.
+  { width: 320, height: 320, room: 0 },
+  { width: 568, height: 320, room: 0 },
+  { width: 640, height: 360, room: 0 },
+  { width: 844, height: 390, room: 0 },
+  { width: 1024, height: 560, room: 0 },
+  { width: 1300, height: 600, room: 0 },
+  { width: 1920, height: 320, room: 0 },
+]) {
+  test(`at ${width}x${height} the button to join is wholly in the first view, and the trail runs clear of the text`, { tag: "@own-size" }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("./");
+    const join = page.getByRole("link", { name: "Join with your agent" });
+    await expect(join).toBeInViewport({ ratio: 1 });
+    const box = (await join.boundingBox())!;
+    expect(height - (box.y + box.height)).toBeGreaterThanOrEqual(room);
+    const hero = page.locator("section").filter({ has: page.getByRole("heading", { level: 1 }) });
+    await expect(hero.locator("svg[data-ready]").first()).toBeAttached();
+    /** The words that the trail's path runs over, by the boxes of their lines. */
+    const crossed = () =>
+      hero.evaluate((section) => {
+        const path = section.querySelector<SVGPathElement>("svg[data-ready] path")!;
+        const at = path.ownerSVGElement!.getBoundingClientRect();
+        const length = path.getTotalLength();
+        const points = Array.from({ length: Math.ceil(length / 4) }, (_, i) => path.getPointAtLength(i * 4));
+        const walker = document.createTreeWalker(section.querySelector("h1")!.parentElement!, NodeFilter.SHOW_TEXT);
+        const over: string[] = [];
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          if (node.parentElement!.closest("h1, p, a") === null || node.textContent!.trim() === "") continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rects = [...range.getClientRects()];
+          if (points.some(({ x, y }) => rects.some((r) => x + at.left > r.left && x + at.left < r.right && y + at.top > r.top && y + at.top < r.bottom))) over.push(node.textContent!);
+        }
+        return over;
+      });
+    // Once the fonts are in, the trail is measured again.
+    await expect.poll(crossed).toEqual([]);
+  });
+}
+
 test("home hero is fully visible immediately with reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("./");

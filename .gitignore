@@ -24,3 +24,5 @@ apps/web/public/docs/
 apps/web/public/deployments/
 # Local controller working notes, never committed
 .claude/handoff/
+# Written by an install of the video's dependencies, which the repository does not carry (video/README.md)
+video/pnpm-lock.yaml

@@ -91,12 +91,18 @@ function Agent({ address, onMissing }: { address: string; onMissing: (address: s
   useEffect(() => {
     // The first read of a visit is skipped while the kept one is fresh; Refresh always reads.
     if (attempt === 0 && recent.peek(address) !== undefined && !recent.isOld(address)) return;
-    // The reader takes no signal: an answer that arrives after the page was left is dropped here.
+    // The reader takes no signal: what becomes of an answer that a Refresh or leaving the page overtook is decided here.
     let active = true;
     const readAt = Date.now();
     void load(address).then((loaded) => {
       if (loaded.phase === "ready") recent.keep(address, loaded.view, readAt);
-      if (!active) return;
+      if (!active) {
+        // A Refresh overtook this read. Only one that has failed takes the newest read there is, which can be this one, and
+        // still says that it failed; the view on screen stays when none is kept, as after five other agents were kept
+        // meanwhile. After the page is left, React drops this.
+        setResult((current) => (current?.loaded.phase === "ready" && current.loaded.failed !== undefined ? { ...current, loaded: { ...current.loaded, view: recent.peek(address) ?? current.loaded.view } } : current));
+        return;
+      }
       // What the visitor has stays when it could not be read again, and the page says so. It is looked up now: a read that a
       // Refresh overtook may have kept a newer one. Nobody can unregister, so "unknown" for a known agent is a failure too.
       const kept = recent.peek(address);

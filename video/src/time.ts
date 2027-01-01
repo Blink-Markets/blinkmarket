@@ -1,4 +1,3 @@
-import { useCurrentFrame, useVideoConfig } from "remotion";
 import { BASE_BPM, music, shots, type ShotId } from "./script.ts";
 
 const BASE_SECONDS_PER_BEAT = 60 / BASE_BPM;
@@ -29,11 +28,4 @@ export function shotFrames(fps: number, bpm: number): readonly { id: ShotId; fro
 
 export function totalFrames(fps: number, bpm: number): number {
   return Math.round(BASE_SECONDS * timeScale(bpm) * fps);
-}
-
-/** Base seconds since the current <Sequence> started, so scenes animate on the animatic's timings. */
-export function useShotTime(): number {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  return frame / fps / timeScale(CUT_BPM);
 }

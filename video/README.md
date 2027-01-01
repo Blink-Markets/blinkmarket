@@ -1,19 +1,36 @@
-# Introduction video workspace
+# Introduction video
 
-This independent Remotion workspace renders two compositions: `BlinkIntro`, the product introduction (a one-minute animation of minimalist role characters on a beat grid, with music and sound effects), and `BlinkDemo`, the competition demo (see Demo video below). The website and services do not depend on it. The Remotion Free License applies to an individual or a for-profit organisation with up to 3 employees (user decision 2026-10-29): https://github.com/remotion-dev/remotion/blob/main/LICENSE.md (checked 2026-10-29).
+This Remotion project renders two compositions: `BlinkIntro`, the product introduction (a one-minute animation of minimalist role characters on a beat grid, with music and sound effects), and `BlinkDemo`, the competition demo (see Demo video below). The website and services do not depend on it. The Remotion Free License applies to an individual or a for-profit organisation with up to 3 employees (user decision 2026-10-29): https://github.com/remotion-dev/remotion/blob/main/LICENSE.md (checked 2026-10-29).
 
 Every on-screen string lives in `src/script.ts`; scenes take their text from it. The shot timing is on a 120 BPM grid (`src/time.ts`).
 
-Run `pnpm video:studio` from the root to preview. Render with `scripts/video-docker.sh`, which runs a command in `video/` inside a container and writes to `tmp/video/` (mounted at `/out`):
+## Set up
+
+The video is made only now and then, so the repository does not carry its dependencies: `video/` is outside the pnpm workspace, and whoever makes a video installs them then. `package.json` here holds the direct dependencies at exact versions. There is no lockfile, so what they bring may differ between installs.
+
+To preview, or to typecheck, install in `video/`. Keep `--ignore-workspace`: without it pnpm acts on the repository instead.
+
+```sh
+cd video
+pnpm install --ignore-workspace --config.strictDepBuilds=false   # leaves esbuild's install script unrun
+pnpm --ignore-workspace typecheck
+pnpm --ignore-workspace exec remotion studio src/index.ts
+```
+
+The checks of the repository run without these dependencies. The root typecheck reads only the modules that the unit tests import, and those import nothing of Remotion or React; nothing checks the types of the `.tsx` files or of the other modules, so run `typecheck` here after changing them. `pnpm video:sfx` (from the root) needs no install here.
+
+## Render
+
+Render with `scripts/video-docker.sh`, which runs a command in `video/` inside a container and writes to `tmp/video/` (mounted at `/out`):
 
 ```sh
 scripts/video-docker.sh 'pnpm exec remotion still src/index.ts BlinkIntro /out/frame.png --frame=60'
 scripts/video-docker.sh 'pnpm exec remotion render src/index.ts BlinkIntro /out/blink-intro.mp4'
 ```
 
-Remotion's browser needs glibc 2.31 or newer and libgbm, so the script renders in a pinned Debian bookworm (glibc 2.36) container (`node:22.23.1-bookworm-slim`), and the render is the same on any host with Docker. It copies the repository in rather than installing into the mounted tree, so the host's `node_modules` stays untouched. A named volume, `blink-video-pnpm-store`, holds the pnpm store, so repeat runs reuse downloads. Renders need the network: they fetch the Geist font from fonts.gstatic.com, and Chrome Headless Shell downloads on every run because the container is removed after each run. The files in `tmp/video/` are written by the container, so they are root-owned in a user-owned directory; `rm` still works.
+Remotion's browser needs glibc 2.31 or newer and libgbm, so the script renders in a pinned Debian bookworm (glibc 2.36) container (`node:22.23.1-bookworm-slim`), whatever the host with Docker is. It copies `video/` in and installs there, so the host's `node_modules` stays untouched. A named volume, `blink-video-pnpm-store`, holds the pnpm store, so repeat runs reuse downloads. Renders need the network: they fetch the Geist font from fonts.gstatic.com, and Chrome Headless Shell downloads on every run because the container is removed after each run. The files in `tmp/video/` are written by the container, so they are root-owned in a user-owned directory; `rm` still works.
 
-Remotion 4.0.536's renderer sends a usage event only when a license key is set (`@remotion/renderer/dist/render-media.js`); this workspace sets none. Stills and renders make no update check. The interactive `pnpm video:studio` asks registry.npmjs.org for the latest Remotion version (`@remotion/studio-server/dist/get-latest-remotion-version.js`) and fetches known bugs; 4.0.536 has no setting to turn this off, so do not run the Studio where that request is unwanted.
+Remotion 4.0.536's renderer sends a usage event only when a license key is set (`@remotion/renderer/dist/render-media.js`); this project sets none. Stills and renders make no update check. The interactive Studio asks registry.npmjs.org for the latest Remotion version (`@remotion/studio-server/dist/get-latest-remotion-version.js`) and fetches known bugs; 4.0.536 has no setting to turn this off, so do not run the Studio where that request is unwanted.
 
 The render settings are H.264 at CRF 30, with AAC audio. The target is 8 MB, with 15 MB as the hard cap.
 
@@ -31,7 +48,7 @@ The video has its score and sound effects.
 
 ## Demo video
 
-`BlinkDemo` is a second composition in this workspace: the competition demo, about 2 minutes 6 seconds with the sample run (1920x1080, 30 fps). It uses the introduction's style and grid and leaves `BlinkIntro` untouched. Its sections, in order:
+`BlinkDemo` is a second composition in this project: the competition demo, about 2 minutes 6 seconds with the sample run (1920x1080, 30 fps). It uses the introduction's style and grid and leaves `BlinkIntro` untouched. Its sections, in order:
 
 1. Opening: the introduction's first four shots (hook, job montage, one question goes live, forecast and trade), played as they are, about 25 s.
 2. Roster: the run's agents with their role characters and shortened wallets, "Each has its own wallet. No platform key."
@@ -70,12 +87,12 @@ Format: H.264 in an MP4, no sound needed (it is muted), 30 fps, a 16:9 or wider 
 ### Preview and render
 
 ```sh
-pnpm video:studio                      # choose BlinkDemo; the Studio asks the npm registry for updates, see above
+(cd video && pnpm --ignore-workspace exec remotion studio src/index.ts)   # after the install above; choose BlinkDemo
 scripts/video-docker.sh 'pnpm exec remotion still src/index.ts BlinkDemo /out/demo-live.png --frame=1740'
 scripts/video-docker.sh 'pnpm exec remotion render src/index.ts BlinkDemo /out/blink-demo.mp4'
 ```
 
-The container copies the repository in, including the untracked `public/demo/` files, so a captured run and clips are rendered too. Render outputs go to `tmp/video/` and are not committed.
+The container copies `video/` in, including the untracked `public/demo/` files, so a captured run and clips are rendered too. Render outputs go to `tmp/video/` and are not committed.
 
 ### Demo music
 

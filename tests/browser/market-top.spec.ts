@@ -157,6 +157,24 @@ test("a market opened or reloaded at #res-h lands on How it resolves below the h
   }
 });
 
+// A browser draws a ring around what a script focuses on a page nobody has touched; a mouse visitor gets none here.
+test("a market opened or reloaded at #res-h moves the focus there with no ring, and the link draws one for the keyboard as before", { tag: "@own-size" }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await stubApi(page, { ...liveRoutes(), "/v1/markets/7": { body: body({ question: HUGE }) } });
+  for (const load of [() => page.goto("./markets/live/?id=7#res-h"), () => page.reload()]) {
+    await load();
+    await expect(rules(page)).toBeFocused();
+    await expect(rules(page)).toHaveCSS("outline-style", "none");
+  }
+  // What a browser sends when the window loses the focus: the heading still has it, and still no ring.
+  await rules(page).dispatchEvent("blur");
+  await expect(rules(page)).toHaveCSS("outline-style", "none");
+  await jump(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(rules(page)).toBeFocused();
+  await expect(rules(page)).toHaveCSS("outline-style", "solid");
+});
+
 /** Market 7 whose answer waits until `release` is called; each call of `hold` makes the next reads wait again. */
 async function heldMarket(page: Page) {
   let release = () => {};
@@ -206,6 +224,38 @@ test("a market left before it arrived and reached again with Back does not jump 
   await expect(page).toHaveURL(/id=7#res-h$/);
   market.release();
   await expect(page.getByTestId("live-state")).toBeVisible();
+  await expect(rules(page)).not.toBeInViewport();
+});
+
+// A click that comes before the page has come to life does that first and is then followed in the page, before the
+// market's own part of it has run: what the visitor did then counts too.
+test("a market left before the page had come to life and reached again with Back does not jump to #res-h", { tag: "@own-size" }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  const market = await heldMarket(page);
+  // React takes its turns through a MessagePort. Held, the page has its scripts and has not come to life, as on a slow
+  // processor.
+  await page.addInitScript(() => {
+    const post = MessagePort.prototype.postMessage as (this: MessagePort, message: unknown) => void;
+    const turns: (() => void)[] = [];
+    let held = true;
+    MessagePort.prototype.postMessage = function (this: MessagePort, message: unknown) {
+      if (held) turns.push(() => post.call(this, message));
+      else post.call(this, message);
+    };
+    Object.assign(window, { takeTurns: () => ((held = false), turns.splice(0).forEach((turn) => turn())) });
+  });
+  await page.goto("./markets/live/?id=7#res-h");
+  // Nothing of the app has written to the history yet: the page has not come to life.
+  expect(await page.evaluate(() => window.history.state)).toBeNull();
+  await page.locator("header").getByRole("link", { name: "Team" }).click();
+  await page.evaluate(() => (window as unknown as { takeTurns: () => void }).takeTurns());
+  await expect(page.locator("main h1")).toHaveText("The people behind Blink");
+  await page.goBack();
+  await expect(page).toHaveURL(/id=7#res-h$/);
+  market.release();
+  await expect(page.getByTestId("live-state")).toBeVisible();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await page.evaluate(() => "takeTurns" in window), "it was not loaded anew").toBe(true);
   await expect(rules(page)).not.toBeInViewport();
 });
 

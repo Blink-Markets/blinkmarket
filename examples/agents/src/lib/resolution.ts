@@ -5,7 +5,7 @@ import { BaseError, ContractFunctionRevertedError, type Hex } from "viem";
 import { OUTCOME, ROLE, agentAbi, collateralOf, resolutionRulesOf } from "@blink/client";
 import type { AgentContext, BlinkClient } from "./env.ts";
 import type { MarketView } from "./model.ts";
-import { send } from "./session.ts";
+import { InsufficientFunds, send } from "./session.ts";
 
 /** One market of `listMarkets`: the indexed market and the parse of its spec bytes. */
 export type MarketItem = Awaited<ReturnType<BlinkClient["listMarkets"]>>["items"][number];
@@ -66,6 +66,20 @@ export async function readDispute(ctx: AgentContext, disputeId: bigint) {
     args: [disputeId],
   });
   return { dispute, round };
+}
+
+/**
+ * The share check of one item of a tick (`ensureRoleShares`, `ensureVaultShares`): false when its bond cannot be
+ * paid, which is logged already, so that the tick goes on with its next item and asks again for this one next tick.
+ */
+export async function canPay(shares: Promise<void>): Promise<boolean> {
+  try {
+    await shares;
+    return true;
+  } catch (error) {
+    if (!(error instanceof InsufficientFunds)) throw error;
+    return false;
+  }
 }
 
 /** What BlinkResolution takes as a bond: bondBps of the market's maximum payout, less this account's credit discount. */

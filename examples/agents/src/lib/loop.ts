@@ -31,6 +31,10 @@ const isBackoff = (error: unknown): error is BlinkApiError =>
   error instanceof BlinkApiError &&
   (error.status === 429 || (error.status === 503 && error.body.code === "INDEX_STALE"));
 
+/** The line a failed tick leaves in the log. */
+export const logTickError = (ctx: AgentContext, error: unknown) =>
+  ctx.log("tick_error", { code: error instanceof BlinkApiError ? error.body.code : errorCode(error) });
+
 /**
  * Runs every tick, in order, each round. A backoff answer skips the rest of that round and waits
  * for the server's Retry-After (5 seconds without one); any other error is logged and the loop
@@ -54,9 +58,7 @@ export async function runAgent(
           waitMs = seconds * 1000;
           break;
         }
-        ctx.log("tick_error", {
-          code: error instanceof BlinkApiError ? error.body.code : errorCode(error),
-        });
+        logTickError(ctx, error);
       }
       // The tick that was running has finished; do not start the next role's.
       if (signal?.aborted) return;
