@@ -142,6 +142,15 @@ async function startActors(world: World, worldPath: string, apiUrl: string, rpcU
   }
 }
 
+/** Ends every agent and waits until its process is gone; one that has ended already is left as it is. */
+async function stopActors(actors: Actor[]) {
+  for (const actor of actors) actor.child.kill("SIGTERM");
+  await Promise.all(actors.map((actor) => new Promise<void>((done) => {
+    if (actor.child.exitCode !== null || actor.child.signalCode !== null) return done();
+    const kill = setTimeout(() => actor.child.kill("SIGKILL"), 10_000); actor.child.once("exit", () => (clearTimeout(kill), done()));
+  })));
+}
+
 async function main() {
   const config = argsOf(process.argv.slice(2));
   assertNoRoleKeys(process.env);
@@ -169,18 +178,19 @@ async function main() {
   process.once("SIGINT", onSigint);
   process.once("SIGTERM", onSigterm);
   const ids: Record<string, string> = {};
+  const checkAgents = () => {
+    const exited = actors.find((actor) => actor.child.exitCode !== null && actor.child.exitCode !== 0);
+    if (exited && !abort.signal.aborted) {
+      agentExited = exited;
+      failure ??= new Error(`AGENT_EXIT:${exited.name}:${exited.child.exitCode}:address=${exited.account.address}`);
+      abort.abort();
+    }
+  };
   const lastStates: Record<string, string> = {};
   try {
     platform = await startAlphaPlatform({ backend: config.backend, forecastSchedule: ALPHA_FORECAST_SCHEDULE, publicReadLimit: readLimit, accountCount: 32 } as never);
     await startActors(world, config.world, platform.apiUrl, platform.rpcUrl, stateDir, actors);
-    agentHealth = setInterval(() => {
-      const exited = actors.find((actor) => actor.child.exitCode !== null && actor.child.exitCode !== 0);
-      if (exited && !abort.signal.aborted) {
-        agentExited = exited;
-        failure ??= new Error(`AGENT_EXIT:${exited.name}:${exited.child.exitCode}:address=${exited.account.address}`);
-        abort.abort();
-      }
-    }, 500);
+    agentHealth = setInterval(checkAgents, 500);
     const api = apiClient = createBlinkClient(platform.apiUrl);
     const deployment = (await api.getDeployment()).deployment;
     // What the local deployment counts in: the vault's shares, their address and unit.
@@ -381,10 +391,21 @@ async function main() {
     await Promise.all(running);
     if (failure) throw failure;
 
+    // A last look for an agent that crashed: the ends of the agents from here on are the drill's own.
+    checkAgents();
+    clearInterval(agentHealth);
     if (agentExited) {
       const balanceOf = (token: string) => platform!.anvil.publicClient.readContract({ address: token as Address, abi: agentAbi.usd, functionName: "balanceOf", args: [agentExited!.account.address] });
       failure = new Error(`AGENT_EXIT:${agentExited.name}:${agentExited.child.exitCode}:address=${agentExited.account.address}:assetBalance=${await balanceOf(collateral.asset!)}:collateralBalance=${await balanceOf(collateral.address)}`);
     }
+
+    // Anvil can answer an eth_call at the head block from a later block while that one is being mined. So the index and
+    // the chain are compared only once nothing mines: no agent sends, and the platform's heartbeat is paused.
+    await stopActors(actors);
+    await platform.heartbeat.pause();
+    const head = await platform.anvil.publicClient.getBlockNumber();
+    const index = postgresProtocolIndexStore((platform as any).indexerPool);
+    await waitFor(`index at block ${head}`, Date.now() + 60_000, async () => (await index.loadCursor(platform!.deploymentId))!.blockNumber >= head);
 
     for (const actor of actors) for (const role of actor.roles) if (roleId[role] !== undefined) {
       const account = await api.getAccount({ address: actor.account.address });
@@ -392,14 +413,13 @@ async function main() {
       const apiRole = (role === "trader" ? "TAKER" : role.toUpperCase()) as keyof typeof account.roles;
       assert.equal(BigInt(account.roles[apiRole].credit), BigInt(chainCredit), `${actor.name}/${role} credit`);
     }
-    // All five reads at one block: the agents are still running.
-    const at = await platform.anvil.publicClient.getBlockNumber();
+    // All five reads at one block, the head.
     const jurors = deployment.generation.jurors as Address;
     const covered = await assertJurorsCovered((what) => {
       const call = what === "balance"
         ? { address: collateral.address as Address, abi: erc20Abi, functionName: "balanceOf", args: [jurors] }
         : { address: jurors, abi: protocolAbi.jurors, functionName: what };
-      return platform!.anvil.publicClient.readContract({ ...call, blockNumber: at } as never) as Promise<bigint>;
+      return platform!.anvil.publicClient.readContract({ ...call, blockNumber: head } as never) as Promise<bigint>;
     });
     jurorSums = Object.fromEntries(Object.entries(covered).map(([name, value]) => [name, String(value)]));
     const platformProcesses = (platform as any).processes as Record<string, { env: NodeJS.ProcessEnv }> | undefined;
@@ -410,8 +430,9 @@ async function main() {
         assert.ok(!Object.values(service.env).includes(key), `role key leaked into platform environment (${actor.name})`);
       }
     }
-    const verification = await rebuildChainProjection(postgresProtocolIndexStore((platform as any).indexerPool), platform.deploymentId, { verify: true, workerId: "alpha-autonomous-verify", reader: (platform as any).logReader });
+    const verification = await rebuildChainProjection(index, platform.deploymentId, { verify: true, workerId: "alpha-autonomous-verify", reader: (platform as any).logReader });
     assert.deepEqual(verification.differences, []); assert.ok(verification.eventCount > 0);
+    assert.equal(await platform.anvil.publicClient.getBlockNumber(), head, "a block was mined during the final comparison");
     if (failure) throw failure;
   } catch (error) {
     failure ??= error;
@@ -428,11 +449,7 @@ async function main() {
     process.off("SIGINT", onSigint);
     process.off("SIGTERM", onSigterm);
     activeSignal = undefined;
-    for (const actor of actors) actor.child.kill("SIGTERM");
-    await Promise.all(actors.map((actor) => new Promise<void>((done) => {
-      if (actor.child.exitCode !== null || actor.child.signalCode !== null) return done();
-      const kill = setTimeout(() => actor.child.kill("SIGKILL"), 10_000); actor.child.once("exit", () => (clearTimeout(kill), done()));
-    })));
+    await stopActors(actors);
     try { await platform?.stop(); }
     catch (error) { failure ??= error; }
   }
