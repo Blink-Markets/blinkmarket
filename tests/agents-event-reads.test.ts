@@ -526,15 +526,21 @@ test("a proposer whose saved appeal was mined in a block that is not confirmed y
   agent.ctx.state.data.acted["proposer.appeal-intent"] = [JSON.stringify({ disputeId: DISPUTE_ID.toString(), nonce: 7 })];
   setNonceHistory(chain, [0, 7], [LONG_HEAD - 1, 8]);
   chain.add(LONG_HEAD - 1, RESOLUTION, "Appealed", { disputeId: DISPUTE_ID, round: 1n, appealRound: 1, appellant: ME, bond: 5n });
+  // What the chain answers once the appeal has landed: a new round, which is not settled.
+  Object.assign(agent.ctx.publicClient as object, {
+    readContract: async () => [
+      { appealRound: 1, lastBond: 5n },
+      { settled: false, restarted: false, leadingChoice: 0, appealEnd: 0n },
+    ],
+  });
   await proposer(agent.ctx);
-  assert.ok(!chain.calls.some((c) => c.startsWith("readContract:")), "the dispute is not even read: the saved appeal may have landed");
-  assert.deepEqual(writes.filter((w) => w.startsWith("appeal") && w !== "appeal:7"), []);
+  assert.deepEqual(writes, [], "the saved appeal may have landed: nothing is sent");
   assert.equal(actedList(agent, "proposer.appeal-intent").length, 1, "the intent stays");
   chain.head += 3;
   await proposer(agent.ctx);
   assert.deepEqual(agent.ctx.state.data.acted["proposer.appealed"], [DISPUTE_ID.toString()]);
   assert.deepEqual(actedList(agent, "proposer.appeal-intent"), []);
-  assert.ok(!chain.calls.some((c) => c.startsWith("readContract:")));
+  assert.deepEqual(writes, []);
 });
 
 // A creator with room for the draft, whose wallet is a small model of a node: a transaction that is

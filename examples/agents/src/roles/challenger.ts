@@ -4,6 +4,7 @@
 //
 // An agent outside this repository imports the same names from "@blink/client".
 import { CREATION_GROUND, OUTCOME, ROLE, resolutionAbiFor, resolutionRulesOf } from "@blink/client";
+import type { Hex } from "viem";
 import type { AgentContext } from "../lib/env.ts";
 import type { RoleTick } from "../lib/loop.ts";
 import {
@@ -35,10 +36,12 @@ async function challenge(
   marketId: string,
   maxPairs: string,
   functionName: "challengeCreation" | "challengeResult",
-  args: readonly unknown[],
+  evidence: Uint8Array,
+  argsWith: (evidenceHash: Hex) => readonly unknown[],
 ) {
   const bond = await bondOf(ctx, ROLE.CHALLENGER, ctx.deployment.params.challengeBondBps, maxPairs);
   if (!(await canPay(ensureRoleShares(ctx, "challenger", bond)))) return;
+  const args = argsWith(await uploadEvidence(ctx, evidence));
   await approveBond(ctx, bond);
   const fields = { marketId };
   const done = await attempt(
@@ -62,8 +65,7 @@ async function objectToCreations(ctx: AgentContext, now: number) {
     const view = viewOf(item);
     const objection = view && (await ctx.model.creationObjection(view));
     if (!objection) continue;
-    const evidenceHash = await uploadEvidence(ctx, objection.evidence);
-    await challenge(ctx, market.marketId, market.maxPairs, "challengeCreation", [
+    await challenge(ctx, market.marketId, market.maxPairs, "challengeCreation", objection.evidence, (evidenceHash) => [
       BigInt(market.marketId),
       CREATION_GROUND[objection.ground],
       evidenceHash,
@@ -85,13 +87,8 @@ async function challengeResults(ctx: AgentContext, now: number) {
     const claim = choiceFor(ctx, answer.outcome);
     if (claim === undefined || claim === OUTCOME[proposal.outcome]) continue;
     const id = BigInt(market.marketId);
-    const evidenceHash = await uploadEvidence(ctx, answer.evidence);
     // p2-alpha-1 takes no claim: its challenge is for the other of YES and NO.
-    await challenge(
-      ctx,
-      market.marketId,
-      market.maxPairs,
-      "challengeResult",
+    await challenge(ctx, market.marketId, market.maxPairs, "challengeResult", answer.evidence, (evidenceHash) =>
       resolutionRulesOf(ctx.deployment) === "p2-alpha-1" ? [id, evidenceHash] : [id, claim, evidenceHash],
     );
   }

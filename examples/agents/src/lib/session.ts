@@ -82,22 +82,43 @@ const read = (ctx: AgentContext, request: Record<string, unknown>) =>
 const balanceOf = (ctx: AgentContext, token: string) =>
   read(ctx, { address: token, abi: agentAbi.usd, functionName: "balanceOf", args: [ctx.account.address] }) as Promise<bigint>;
 
+/** What `shares` of the vault cost in its asset now. */
+const costOf = (ctx: AgentContext, shares: bigint) =>
+  read(ctx, {
+    address: collateralOf(ctx.deployment).address,
+    abi: agentAbi.vault,
+    functionName: "previewMint",
+    args: [shares],
+  }) as Promise<bigint>;
+
+/** The deposit (its approval, its send or its receipt) failed. It keeps the message and name of its cause, and so every log code. */
+export class DepositFailed extends Error {
+  constructor(cause: unknown) {
+    super((cause as Error).message, { cause });
+    this.name = (cause as Error).name;
+  }
+}
+
 /** Turns `assets` base units of the vault's asset into the agent's shares. */
 async function depositAssets(ctx: AgentContext, assets: bigint) {
   const collateral = collateralOf(ctx.deployment);
   const vault = collateral.address as Hex;
-  await send(ctx, "APPROVE_DEPOSIT", {
-    address: collateral.asset as Hex,
-    abi: agentAbi.usd,
-    functionName: "approve",
-    args: [vault, assets],
-  });
-  await send(ctx, "DEPOSIT_ASSETS", {
-    address: vault,
-    abi: agentAbi.vault,
-    functionName: "deposit",
-    args: [assets, ctx.account.address],
-  });
+  try {
+    await send(ctx, "APPROVE_DEPOSIT", {
+      address: collateral.asset as Hex,
+      abi: agentAbi.usd,
+      functionName: "approve",
+      args: [vault, assets],
+    });
+    await send(ctx, "DEPOSIT_ASSETS", {
+      address: vault,
+      abi: agentAbi.vault,
+      functionName: "deposit",
+      args: [assets, ctx.account.address],
+    });
+  } catch (error) {
+    throw new DepositFailed(error);
+  }
   ctx.log("shares_deposited", { assets: assets.toString() });
 }
 
@@ -159,26 +180,19 @@ export async function ensureShares(ctx: AgentContext, needed: bigint): Promise<v
     return;
   }
   const asset = collateral.asset as Hex;
-  const costOf = (shares: bigint) =>
-    read(ctx, {
-      address: collateral.address,
-      abi: agentAbi.vault,
-      functionName: "previewMint",
-      args: [shares],
-    }) as Promise<bigint>;
   const short = (lacking: bigint, cost: bigint) => {
     const amount = lacking + (cost + 999n) / 1000n;
     ctx.log("insufficient_funds", { lacking: amount.toString(), asset, address: owner });
     return new InsufficientFunds(amount, asset, owner);
   };
   const assets = await balanceOf(ctx, asset);
-  const buys = await costOf(needed - held);
+  const buys = await costOf(ctx, needed - held);
   if (assets < buys) throw short(buys - assets, buys);
   await depositAssets(ctx, assets);
   const bought = await balanceOf(ctx, collateral.address);
   if (bought >= needed) return;
   // All the asset is deposited by now, so the whole cost of the rest is still missing.
-  const rest = await costOf(needed - bought);
+  const rest = await costOf(ctx, needed - bought);
   throw short(rest, rest);
 }
 
@@ -191,15 +205,33 @@ export async function ensureVaultShares(ctx: AgentContext, needed: bigint): Prom
 }
 
 /**
+ * `ensureShares` where no deposit is to be tried: "pay" when the shares held are `inShares` or more and, with what
+ * the asset would buy, `total` or more; "wait" when they are `total` only with the asset but fewer than `inShares`;
+ * "short" when both together do not make `total`. The shares are read first, so that a deposit mined between the
+ * two reads is never counted twice.
+ */
+export async function sharesWithoutDeposit(ctx: AgentContext, inShares: bigint, total: bigint): Promise<"pay" | "wait" | "short"> {
+  const collateral = collateralOf(ctx.deployment);
+  const held = await balanceOf(ctx, collateral.address);
+  if (held < total && (await balanceOf(ctx, collateral.asset as Hex)) < (await costOf(ctx, total - held))) return "short";
+  return held < inShares ? "wait" : "pay";
+}
+
+/**
  * `ensureVaultShares` for a call that only a holder of the role may make. A role is not held when it was never
  * joined (a juror with stake goes on without one it could not pay for), when it was slashed below the minimum,
  * or when it is exiting. Its tick runs all the same: where it would make such a call, this sends nothing and
  * throws `<ROLE>_ROLE_NOT_HELD`.
  */
 export async function ensureRoleShares(ctx: AgentContext, role: RoleName, needed: bigint): Promise<void> {
-  if (hasHouseContracts(ctx.deployment)) return;
-  if (!(await roleHeld(ctx, ROLE_ID[role]!))) throw new Error(`${role.toUpperCase()}_ROLE_NOT_HELD`);
-  await ensureShares(ctx, needed);
+  await ensureRole(ctx, role);
+  await ensureVaultShares(ctx, needed);
+}
+
+/** The role check of `ensureRoleShares` alone. */
+export async function ensureRole(ctx: AgentContext, role: RoleName): Promise<void> {
+  if (!hasHouseContracts(ctx.deployment) && !(await roleHeld(ctx, ROLE_ID[role]!)))
+    throw new Error(`${role.toUpperCase()}_ROLE_NOT_HELD`);
 }
 
 /**
