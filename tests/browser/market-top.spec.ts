@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, agentNote, batchBody, batchItem, defaultWindows, freshnessBody, listItem, liveRoutes, marketBody, marketsPageBody, noteHash } from "./live-fixtures.ts";
+import { FIRST_DEADLINE, FORECASTERS, MARKET_TITLE, agentNote, batchBody, batchItem, defaultWindows, freshnessBody, listItem, liveRoutes, marketBody, marketsRoute, noteHash } from "./live-fixtures.ts";
 import { stubApi } from "./helpers.ts";
 
 // The top of a market's page: what stands under the title, the four facts, and the whole question and the
@@ -322,7 +322,7 @@ for (const width of [1440, 768, 375, 320]) {
   test(`at ${width} px no box of the list of markets needs a long word to break for its own width`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await stubApi(page, {
-      "/v1/markets": { body: marketsPageBody([listItem("1", { title: WORD.slice(0, 160) }), listItem("2", { title: WORD.slice(0, 160), state: "FINAL", finalOutcome: "YES" })]) },
+      "/v1/markets": marketsRoute([listItem("1", { title: WORD.slice(0, 160) }), listItem("2", { title: WORD.slice(0, 160), state: "FINAL", finalOutcome: "YES" })]),
       "/v1/markets/freshness": { body: batchBody([batchItem("2"), batchItem("1")]) },
     });
     for (const path of ["./markets", "./"]) {

@@ -154,10 +154,20 @@ test("a transaction's link has a constant host, and the pages that show one buil
   const reasoning = read("components/markets/TradeReasoning.tsx");
   assert.doesNotMatch(reasoning, /\bhref=|<a\b|<Link\b/);
   assert.match(reasoning, /dir="auto"/);
-  const dashboard = read("components/dashboard/AgentDashboard.tsx");
-  // A market's link: to-agent.ts builds its path from an id that isMarketId accepted.
-  assert.deepEqual([...dashboard.matchAll(/<(?:a|Link)\b[^>]*>/g)].map((match) => match[0]), ["<Link href={href}>"]);
-  for (const source of [link, reasoning, dashboard]) {
+  // The dashboard's links, in every file of it: a market's path, which to-agent.ts builds from an id that isMarketId
+  // accepted; a tab of the page; and an agent kept in this browser, whose address opened-agents.ts has checked.
+  const dashboard = readdirSync("apps/web/components/dashboard").filter((name) => name.endsWith(".tsx")).map((name) => [name, read(`components/dashboard/${name}`)] as const);
+  const links = dashboard.flatMap(([name, source]) => [...source.matchAll(/<(a|Link)\b[^<]*?\bhref=(\{`[^`]*`\}|\{[^}]*\}|"[^"]*")/g)].map((match) => `${name} ${match[1]} ${match[2]}`));
+  assert.deepEqual(links.sort(), [
+    "AgentCard.tsx a {`#${to}`}",
+    "Attention.tsx Link {item.href}",
+    "OpenedAgents.tsx Link {`/dashboard/?address=${address}`}",
+    "Row.tsx Link {href}",
+  ]);
+  // No link is made another way, and the rows are handed the paths of the view only.
+  assert.equal(dashboard.reduce((n, [, source]) => n + (source.match(/<(?:a|Link)\b/g)?.length ?? 0), 0), links.length);
+  for (const [name, source] of dashboard) if (name === "shelves.tsx") assert.deepEqual([...new Set([...source.matchAll(/\bhref=\{([^}]*)\}/g)].map((match) => match[1]))].sort(), ["m.href", "null", "p.href", "t.href"]);
+  for (const source of [link, reasoning, ...dashboard.map(([, source]) => source)]) {
     assert.doesNotMatch(source, /dangerouslySetInnerHTML|innerHTML|markdown-it|react-markdown/);
     for (const match of source.matchAll(/<TransactionLink\b[^>]*>/g)) assert.match(match[0], /^<TransactionLink hash=\{(?:fill\.tx|t\.txHash)\} \/>$/);
   }
@@ -181,14 +191,14 @@ test("the live page files carry no status words, platform names or invitations, 
     "The API could not be reached.",
     "The API is busy; try again in",
     "Try again",
-    "Read from the public API at",
+    "Updated ",
     "Base Sepolia testnet",
     "Testnet market",
     "Trade reasoning",
     "Blink checks neither them nor the fills",
   ]) assert.ok(all.includes(text), text);
-  // The notice lines of the market page and of the list no longer say it.
-  for (const source of [all, read("components/markets/LiveMarkets.tsx")]) assert.doesNotMatch(source, /Test assets have no value/);
+  // The notice lines of the market page and of the list say when the data was read, and no more.
+  for (const source of [all, read("components/markets/LiveMarkets.tsx")]) assert.doesNotMatch(source, /Test assets have no value|Read from the public API/);
   assert.ok(readdirSync("apps/web/app/markets").includes("live"));
 });
 
@@ -223,6 +233,13 @@ test("list rows are newest first and link to the live page by a validated id", a
   assert.equal(byId["007"].href, null);
   assert.equal(byId["0"].href, null);
   for (const r of rows) assert.equal(r.read, null);
+});
+
+test("a page the API already answered newest first keeps its order", async () => {
+  const view = await load(TO_VIEW);
+  const items = [marketItem("12"), marketItem("11"), marketItem("10")];
+  assert.deepEqual(view.toLiveRows(items, 0, "desc").map((r: Loose) => r.id), ["12", "11", "10"]);
+  assert.deepEqual(items.map((item) => (item.market as Loose).marketId), ["12", "11", "10"], "the answer itself is left as it was");
 });
 
 test("a finished market's state names its outcome, in the list and on its page", async () => {
@@ -393,6 +410,21 @@ test("a kept read is old after 30 seconds, is not replaced by an earlier one, an
   // "b" is now the one kept longest ago.
   reads.keep("c", "c", 4_000);
   assert.deepEqual(["a", "b", "c"].map((key) => reads.peek(key)), ["second", undefined, "c"]);
+});
+
+test("rows added to a kept read change what it holds and not how old it is", async () => {
+  const { RecentReads } = await load("apps/web/components/markets/recent-reads.ts");
+  const reads = new RecentReads(2);
+  reads.add("a", "nothing was kept");
+  assert.equal(reads.peek("a"), undefined);
+  reads.keep("a", "one page", 1_000);
+  reads.add("a", "two pages");
+  assert.equal(reads.peek("a"), "two pages");
+  assert.equal(reads.isOld("a", 31_001), true);
+  assert.equal(reads.isOld("a", 31_000), false);
+  // A read that began after the one kept still replaces it.
+  reads.keep("a", "read anew", 1_001);
+  assert.equal(reads.peek("a"), "read anew");
 });
 
 test("an incomplete read is always old, and is kept in the order the reads began", async () => {

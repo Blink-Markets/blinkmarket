@@ -1,13 +1,15 @@
 import {
-  applyProtocolEvent,
+  applyProtocolEvents,
   ChainProjectionError,
   compareEvents,
   foldProtocolEvents,
+  mapInParallel,
   projectionChanges,
   type ProtocolProjection,
   type ProtocolEvent,
 } from "@blink/domain";
 import type { FoldParams } from "@blink/schemas";
+import { CHAIN_READS_AT_ONCE } from "@blink/ports";
 import type {
   ChainBlock,
   ChainGateReason,
@@ -102,11 +104,8 @@ function tryAdvance(
   events: readonly ProtocolEvent[],
   { params, unit }: FoldRules,
 ): ProtocolProjection | null {
-  let next = base;
   try {
-    for (const event of events)
-      next = applyProtocolEvent(next, event, params, unit);
-    return next;
+    return applyProtocolEvents(base, events, params, unit);
   } catch (error) {
     if (error instanceof ChainProjectionError) return null;
     throw error;
@@ -133,6 +132,11 @@ export function createChainIndexer(deps: {
   const baselineNumber = deps.deploymentBlock - 1n;
   let chainVerified = false;
   let rules: FoldRules;
+  // The blocks one call reads at most. A provider may refuse a range with many logs, or not answer in time, and would do
+  // so every time: a range that fails is halved for the next call, and one that is stored doubles it again. After a
+  // single block fails, the full size is next: a provider may answer contract reads only for a range that ends near the head.
+  let window = rangeSize;
+  let reading = 0n;
 
   const result = (
     gateReason: string | null,
@@ -203,8 +207,8 @@ export function createChainIndexer(deps: {
     return result("REORG_IN_PROGRESS", { reorgedTo: ancestor.number });
   }
 
-  return {
-    async syncOnce(signal?: AbortSignal): Promise<ChainSyncResult> {
+  const indexer = {
+    async syncRange(signal?: AbortSignal): Promise<ChainSyncResult> {
       const checkpoint = () => {
         if (signal?.aborted)
           throw signal.reason instanceof Error
@@ -249,9 +253,9 @@ export function createChainIndexer(deps: {
         return reorg(lease, cursor, head.number, finalized);
 
       const to =
-        head.number < cursor.blockNumber + rangeSize
+        head.number < cursor.blockNumber + window
           ? head.number
-          : cursor.blockNumber + rangeSize;
+          : cursor.blockNumber + window;
       const atHead = to === head.number;
       // The reorg gate lifts once a verified sync reaches the head. A mismatch gate lifts only
       // below, after a cross-check that passed in this very call.
@@ -273,6 +277,7 @@ export function createChainIndexer(deps: {
         return result(gateReason);
       }
 
+      reading = to - cursor.blockNumber;
       // Pin the range end before reading anything that belongs to the range.
       const end = await reader.block(to);
       if (!end) return result(cursor.gateReason);
@@ -304,11 +309,15 @@ export function createChainIndexer(deps: {
         if (!finalizedBlock) return result(cursor.gateReason);
         headers.set(finalized, finalizedBlock);
       }
-      for (const event of events) {
-        if (headers.has(event.blockNumber)) continue;
-        const header = await reader.block(event.blockNumber);
+      const heights = [...new Set(events.map((e) => e.blockNumber))].filter(
+        (height) => !headers.has(height),
+      );
+      const found = await mapInParallel(heights, CHAIN_READS_AT_ONCE, (height) =>
+        reader.block(height),
+      );
+      for (const [i, header] of found.entries()) {
         if (!header) return result(cursor.gateReason);
-        headers.set(event.blockNumber, header);
+        headers.set(heights[i]!, header);
       }
       // A log whose block is not the header read for its height in this pass came from another branch.
       if (
@@ -326,11 +335,15 @@ export function createChainIndexer(deps: {
           h.hash,
         ]),
       ];
-      for (const [height, hash] of anchors) {
-        const again = await reader.block(height);
-        if (!again || !sameHash(again.hash, hash))
-          return result(cursor.gateReason);
-      }
+      const unchanged = await mapInParallel(
+        anchors,
+        CHAIN_READS_AT_ONCE,
+        async ([height, hash]) => {
+          const again = await reader.block(height);
+          return !!again && sameHash(again.hash, hash);
+        },
+      );
+      if (!unchanged.every(Boolean)) return result(cursor.gateReason);
 
       // Journal membership is audited without RPC; only this range's touched entities are RPC-checked.
       const before = await store.loadProjection(deploymentId);
@@ -394,6 +407,22 @@ export function createChainIndexer(deps: {
         await store.now(),
       );
     },
+  };
+  return {
+    async syncOnce(signal?: AbortSignal): Promise<ChainSyncResult> {
+      reading = 0n;
+      try {
+        const synced = await indexer.syncRange(signal);
+        if (synced.advancedTo !== null)
+          window = window * 2n < rangeSize ? window * 2n : rangeSize;
+        return synced;
+      } catch (error) {
+        if (reading > 0n && !signal?.aborted)
+          window = reading > 1n ? reading / 2n : rangeSize;
+        throw error;
+      }
+    },
+    health: indexer.health,
   };
 }
 

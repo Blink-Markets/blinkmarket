@@ -1,0 +1,58 @@
+/* The left card: who the agent is, and its figures. */
+.card { position: relative; min-width: 0; padding: 24px; border: 1px solid var(--rule); background: #fff; }
+.who { display: flex; gap: 16px; align-items: center; }
+.mark { width: 76px; height: 76px; flex: none; background: var(--cobalt-tint); }
+.mark circle { transform-box: fill-box; transform-origin: center; }
+.cool { fill: var(--cobalt); }
+.warm { fill: var(--terracotta); }
+.identity { min-width: 0; }
+.address { display: flex; align-items: center; gap: 4px; }
+.short { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+.copy { display: grid; place-items: center; width: 36px; height: 36px; flex: none; padding: 0; border: 0; background: none; color: var(--ink-soft); cursor: pointer; }
+.copy:hover { color: var(--cobalt); }
+.said { position: absolute; top: 4px; right: 12px; color: var(--cobalt); }
+.roles { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 6px 0 0; padding: 0; }
+.chip { font-family: var(--font-mono); font-size: 11px; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid var(--rule); padding: 3px 7px; }
+
+.figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 14px; margin-top: 24px; }
+.figures[data-count="2"], .figures[data-count="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.figure { position: relative; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 16px 0 14px; border-top: 1px solid var(--rule); font-size: 13px; line-height: 1.35; color: var(--ink-soft); overflow-wrap: anywhere; }
+.label { font-size: 11px; color: var(--ink-soft); }
+.value { display: block; max-width: 100%; margin-top: 2px; font-size: 22px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.3; font-variant-numeric: tabular-nums; color: var(--ink); }
+.unit { display: block; font-size: 13px; font-weight: 400; letter-spacing: 0; line-height: 1.35; color: var(--ink-soft); }
+.note { display: block; margin-top: 2px; }
+/* A figure that leads to its tab: its link covers the whole of it. */
+.jump { display: flex; flex-direction: column; align-items: flex-start; max-width: 100%; color: inherit; text-decoration: none; }
+.jump::after { content: ""; position: absolute; inset: 0; }
+.jump:focus-visible { outline: none; }
+.jump:focus-visible::after { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+.jump:focus-visible .value { color: var(--cobalt); }
+@media (hover: hover) {
+  .card:hover { border-color: var(--ink); }
+  .figure:hover .value { color: var(--cobalt); }
+}
+
+@media (max-width: 860px), (pointer: coarse) {
+  .copy { width: 44px; height: 44px; }
+}
+@media (max-width: 860px) {
+  .card { padding: 18px; }
+  .figures { column-gap: 8px; }
+  .label { font-size: 10px; letter-spacing: 0.03em; }
+  .value { font-size: 19px; }
+  .figure { font-size: 12px; }
+}
+
+/* Motion, for those who have not asked for less of it. Each animation ends on the element as it is drawn anyway. */
+@media (prefers-reduced-motion: no-preference) {
+  .card { transition: border-color 0.2s var(--ease-out); }
+  .card[data-enter] { animation: rise 0.45s var(--ease-out) backwards; }
+  .mark[data-enter] circle { animation: pop 0.45s var(--ease-out) backwards; animation-delay: calc(var(--i) * 12ms); }
+  .value { transition: color 0.2s var(--ease-out), transform 0.3s var(--ease-out); }
+  .figure:hover .value { transform: translateX(3px); }
+  /* A figure that the last Refresh changed. */
+  .changed { animation: changed 2.4s var(--ease-out); }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes pop { from { transform: scale(0); } }
+@keyframes changed { 0%, 30% { background-color: color-mix(in srgb, var(--terracotta) 30%, transparent); } 100% { background-color: transparent; } }

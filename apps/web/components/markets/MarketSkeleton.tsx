@@ -55,7 +55,6 @@ export function MarketSkeleton({ id, status }: { id: string | null; status: stri
         <div className={`${styles.section} ${styles.bones}`}>
           <Bone width={300} height={32} />
           <Bone width="64ch" />
-          <Bone width="64ch" />
           <Bone height={360} />
         </div>
       </Placeholder>

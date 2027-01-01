@@ -46,13 +46,13 @@ const groups: Record<MarketStateName, LiveGroup> = {
 export const LIVE_FRESHNESS_ROWS = 20;
 
 /**
- * The rows of the testnet markets list, newest first. The route lists oldest first by id, so this is the
- * reverse of one page. The title is the spec's, else "Market N" (nothing of a spec error is kept). The
- * link is built from the id only when it is a market id; an address from the API is never a link.
- * `readAt` (unix seconds) is when the list was read.
+ * The rows of a list of markets, newest first. `order` is the order the items are in: the route's own is oldest
+ * first by id. The title is the spec's, else "Market N" (nothing of a spec error is kept). The link is built from
+ * the id only when it is a market id; an address from the API is never a link. `readAt` (unix seconds) is when the
+ * list was read.
  */
-export function toLiveRows(items: MarketListItems, readAt: number): LiveRowView[] {
-  return items
+export function toLiveRows(items: MarketListItems, readAt: number, order: "asc" | "desc" = "asc"): LiveRowView[] {
+  return (order === "asc" ? [...items].reverse() : items)
     .map((item): LiveRowView => {
       const id = String(item.market.marketId);
       return {
@@ -64,8 +64,7 @@ export function toLiveRows(items: MarketListItems, readAt: number): LiveRowView[
         group: isPastClose(item.market, readAt) ? "resolving" : groups[item.market.state],
         read: null,
       };
-    })
-    .reverse();
+    });
 }
 
 /** The ids for the one batch request: the newest rows that can be linked, in any state, newest first. */

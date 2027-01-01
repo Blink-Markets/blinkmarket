@@ -216,6 +216,7 @@ The home page lists testnet markets where its sample markets used to be, at the 
 - **Tests.** `tests/browser/home.spec.ts` covers the three rows and their links, that nothing is read before the section comes near, the two requests, and the section when the API fails. The browser specs that scroll the home page stub the API.
 - **Verification.** The new node tests failed before the change and pass after it. The check that nothing is read early was seen failing with an observer that reports every element as on screen. Against the static export, the home, routes, reveal, footer, live-market and market-detail specs passed on Chromium and Firefox; WebKit was not run locally; CI runs it.
 - **Limits.** The list route returns the oldest markets first, 100 to a page, and the site reads one page. With more than 100 markets the section shows the newest of the first 100, and says so. Issue #161 tracks a newest-first order. A market that is not open shows no consensus and no freshness, as on `/markets`.
+- **Updated 2026-12-31.** The site now asks for the newest markets first, and `/markets` loads older ones on request ([record](D1_EVENT_DRIVEN_PROGRESS.md#the-newest-markets-first-and-older-ones-on-request-issue-161-2026-12-31)).
 
 ## The outcome of a finished market in the list (2026-12-23)
 

@@ -19,9 +19,6 @@ export function EvidenceChanges({ windows }: Props) {
   const omitted = windows.filter((w) => w.changesOmitted > 0);
   return (
     <>
-      <p className={styles.lede}>
-        The latest changes in the sources that forecasters watch, newest first.
-      </p>
       {changes.length === 0 ? (
         <p className={styles.none}>No source change was reported in these windows.</p>
       ) : (

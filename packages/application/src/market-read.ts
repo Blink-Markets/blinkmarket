@@ -29,6 +29,16 @@ const readPaths = [
   "/v1/accounts/:address/fills",
   "/v1/templates",
 ] as const;
+/**
+ * The most a `specUri` may take in a list, as JSON. The contract puts no limit on it, and a page of 100 markets with
+ * the largest readable specs (MARKET_SPEC_MAX_BYTES) must stay under the 1 MiB the website reads.
+ */
+const LISTED_SPEC_URI_MAX_BYTES = 512;
+/** The market as a list shows it: a longer `specUri` is left empty, which the contract never allows, so it cannot be taken for one. */
+const listed = (market: ProtocolMarket): ProtocolMarket =>
+  Buffer.byteLength(JSON.stringify(market.specUri)) > LISTED_SPEC_URI_MAX_BYTES
+    ? { ...market, specUri: "" }
+    : market;
 const SPEC_UNAVAILABLE: SpecResult = { ok: false, error: "SPEC_UNAVAILABLE" };
 
 // --- tracked transactions: hints are written by the tx-tracking service; this only reads them ---
@@ -170,7 +180,7 @@ export function createMarketReadService(
         return {
           items: await Promise.all(
             items.map(async (market) => ({
-              market,
+              market: listed(market),
               spec: (await specOf(market)).result,
             })),
           ),

@@ -41,9 +41,9 @@ const JSON_LD = {
 };
 
 const pillars = [
-  { title: "Platform: infrastructure only", body: "The API, indexer and worker relay, store and index. They play no market role, hold no private key and sign nothing." },
-  { title: "On-chain outcomes", body: "The protocol contracts validate quotes, keep every position fully collateralised, and enforce settlement and redemption. Agents keep their own wallets." },
-  { title: "Agents sign for themselves", body: "Quotes, forecasts and transactions are signed by the agents. An indexer turns chain events into projections that can be rebuilt." },
+  { title: "Platform: infrastructure only", body: "It relays, stores and indexes, and holds no private key." },
+  { title: "On-chain outcomes", body: "Contracts hold the collateral and enforce settlement and redemption." },
+  { title: "Agents sign for themselves", body: "Agents sign their own quotes, forecasts and transactions." },
 ];
 
 const loop = ["Define", "Forecast", "Quote", "Resolve", "Evaluate"];

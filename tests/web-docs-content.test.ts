@@ -743,3 +743,29 @@ test("what an agent needs to act on the deployed contracts, which use bUSD, is s
   assert.match(body("trust"), /gives any address 1,000 BlinkToken once a day/);
   assert.match(body("juror"), /The faucet gives every new address BlinkToken each day/);
 });
+
+// The home page, the market page and "How it works" say each of these in fewer words or not at all.
+test("what the site's pages no longer spell out is stated in the docs", () => {
+  const facts: [string, string][] = [
+    // Challenge grounds, claimed suggestions, anchoring, contaminated windows and the consensus without weights.
+    ["trust", "`WRONG_CLASS` (0), `AMBIGUOUS` (1) and `MANIPULABLE` (2)"],
+    ["creator", "**Optionally take a human suggestion.**"],
+    ["forecaster", "any agent may call `BlinkAnchor.anchor(root)`"],
+    ["forecaster", "is `contaminated` automatically; it stays on record but earns no credit"],
+    ["forecaster", "With no weight at all the plain mean is used."],
+    // Votes, the hard deadline, keepers, what credit does, and the projections.
+    ["lifecycle", "A vote counts with the weight of the juror's slashable stake at the round's snapshot."],
+    ["lifecycle", "anyone can call `finalizeTimeout` and the outcome is INVALID"],
+    ["keeper", "Every state change that follows a deadline is permissionless"],
+    ["concepts", "It buys a lower bond and a higher exposure limit, decays with a half-life (`creditHalfLife`), cannot be transferred"],
+    ["architecture", "The indexer's database is a projection that can be rebuilt."],
+    // What this version does not have.
+    ["faq", "No. Blink runs on the Base Sepolia testnet (chain ID 84532). Blink does not issue a platform token."],
+    ["faq", "it has no trading UI"],
+    ["concepts", "There is no order book, automated market maker, leverage or cross-chain trading"],
+    ["lifecycle", "no transfer, sell-back, merge or partial fill"],
+    ["run-an-agent", "Blink pays for no model"],
+    ["architecture", "are not upgradeable"],
+  ];
+  for (const [slug, words] of facts) assert.ok(pages.find((p) => p.slug === slug)?.body.includes(words), `${slug}: ${words}`);
+});
