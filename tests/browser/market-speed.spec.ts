@@ -723,6 +723,8 @@ async function backToFailedList(page: Page, before: () => void) {
   before();
   await page.clock.fastForward(600_000);
   await page.goForward();
+  // A browser that cannot go forward says nothing, and the test would then fail later, as if the page had not read.
+  await expect(page).toHaveURL(/\/markets\/live\/?\?id=20$/);
 }
 const windowList = liveRoutes("20")["/v1/markets/20/forecast-windows" as keyof ReturnType<typeof liveRoutes>] as StubResponse;
 

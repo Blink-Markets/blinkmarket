@@ -40,6 +40,14 @@ for (const { width, height, room } of [
   // Where the headline and the text at full size still did not leave room.
   { width: 1920, height: 745, room: 0 },
   { width: 320, height: 610, room: 0 },
+  // Too short for the text to come before the button, such as a phone on its side.
+  { width: 320, height: 320, room: 0 },
+  { width: 568, height: 320, room: 0 },
+  { width: 640, height: 360, room: 0 },
+  { width: 844, height: 390, room: 0 },
+  { width: 1024, height: 560, room: 0 },
+  { width: 1300, height: 600, room: 0 },
+  { width: 1920, height: 320, room: 0 },
 ]) {
   test(`at ${width}x${height} the button to join is wholly in the first view, and the trail runs clear of the text`, { tag: "@own-size" }, async ({ page }) => {
     await page.setViewportSize({ width, height });
