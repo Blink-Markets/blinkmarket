@@ -130,7 +130,7 @@ Tests, written first:
 - [ ] `GenerationAddresses` gains `bounties`. `BlinkBounties` holds only its constructor, its checks and `params()` here.
 - [ ] `increaseBound` and `decreaseBound`, for `BlinkBounties` alone. An increase is checked, also with 0 shares. A decrease never is. After a market has left the ledger, both do nothing.
 - [ ] `BoundChanged` on every change, `createMarket`, `finalize` and `resolveCreation` included.
-- [ ] The reducer handles `BoundChanged` in the same pull request. The index stops at an event it cannot decode or has no case for, so the first `createMarket` would otherwise stop every local stack and drill. It keeps the bound of each market and the total, and fails when the event's two sums differ from its own. Storing and serving them waits for stage 6.
+- [ ] The reducer handles `BoundChanged` in the same pull request. The index stops at an event it cannot decode or has no case for, so the first `createMarket` would otherwise stop every local stack and drill. It keeps the bound of each market and fails when the event's two sums differ from its own. The bound is stored with the market's row, as an optional field that `p2-alpha-1` does not have, and the total is the sum over the markets. The index loads its state from PostgreSQL for each range, so a sum that is not stored would be lost. The ledger's own table and the API wait for stage 6.
 - [ ] `BlinkBounties` stays out of the log reader until stage 6. The reader follows a fixed list of contracts, so the events of a bounty do not reach it.
 - [ ] `requestUnstake` reads `openBoundShares()`.
 - [ ] The deployer predicts and deploys five contracts. The manifest names the fifth and its parameters, and the verifier compares both with the chain. The manifest of `p2-alpha-1` and its frozen ABIs do not change, and code that reads the total picks the name by generation.
@@ -155,7 +155,7 @@ Tests, written first:
 - [ ] After FINAL and after CANCELLED, `boundSharesOf` is 0, the sum has lost the whole entry, and both calls change nothing and do not revert.
 - [ ] An unstake that the forecasts' exposure alone forbids reverts `UnstakeBreaksSecurity`.
 - [ ] One case per rule of the constructor, and a wrong predicted address.
-- [ ] The reducer folds the creation and the end of a market, FINAL and CANCELLED, with their `BoundChanged`. A wrong market sum and a wrong total each fail. A journal of `p2-alpha-1` gives the same projection as before.
+- [ ] The reducer folds the creation and the end of a market, FINAL and CANCELLED, with their `BoundChanged`. A wrong market sum and a wrong total each fail. Two markets folded in two separate ranges through the store verify with no differences. A journal of `p2-alpha-1` gives the same projection as before.
 - [ ] A bounty parameter that breaks a rule of the constructor is refused by the schema, before the deployer sends anything.
 - [ ] A manifest without the fifth contract is refused for this generation and accepted for `p2-alpha-1`. A parameter that differs from the chain fails the verifier.
 
@@ -264,7 +264,7 @@ Tests, written first:
 Stages 6 and 7 get their own plan once the interfaces are frozen. This fixes what they build on.
 
 **Stage 6, off-chain**
-- **Index.** `BlinkBounties` joins the contracts the log reader follows. New tables hold bounties, windows, commits, sponsors and the bound ledger, which the reducer already folds since Task 2. The reducer computes each amount itself and fails when an event says otherwise, as it does for trades. `SolvencyGuardTriggered` raises an alert.
+- **Index.** `BlinkBounties` joins the contracts the log reader follows. New tables hold bounties, windows, commits, sponsors and the history of the bound ledger. The bound of each market is in the index since Task 2. The reducer computes each amount itself and fails when an event says otherwise, as it does for trades. `SolvencyGuardTriggered` raises an alert.
 - **API.** `GET /v1/bounties` lists open bounties. `GET /v1/markets/:id/bounty` gives the schedule, the baseline path, the sponsors, and the spec's location and sources. `GET /v1/markets/:id/bounty/entries` gives the commits, with a report only once it is revealed. `GET /v1/markets/:id/bounty/manipulation-cost` gives the numbers of §4.10. `GET /v1/markets/:id/consensus` returns the display kinds of §5.3. Lists are paged.
 - **SDK.** Helpers for the commitment, the deposit, each transaction and the claims. The platform sends none of them.
 - **Website.** The market page shows the paid baseline, and the guides cover the sponsor and the forecaster. Both are published when the generation opens.
